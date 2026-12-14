@@ -21,12 +21,14 @@
 #   RK_IDENTITY          the signing identity's common name
 #   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its name>
 #   RK_MIN_MACOS         the oldest macOS release it runs on, for the notes
+#   RK_ARCHS             the architectures it runs on, for the notes: arm64,
+#                        x86_64 or both (optional; default arm64)
 #   RK_VERSION_CHECK     a file holding the version as "X.Y.Z", which must
 #                        match VERSION (optional)
 #   RK_RELEASE_BRANCH    the branch releases are made from (default main)
 #   RK_RECORD_LINE       a line that ends the description and the tag's
 #                        message (optional; rk_approve may set it)
-#   RK_BINARY_COPIES, RK_STAGED_PATHS, RK_ALLOWED_LIBRARY_ROOTS
+#   RK_BINARY_COPIES, RK_STAGED_PATHS, RK_ALLOWED_LIBRARY_ROOTS, RK_ENTITLEMENTS
 #                        as bin/package takes them (package-core.sh)
 #
 # with the signing settings signing-env.sh lists, and defines:
@@ -112,6 +114,8 @@ declare -F rk_release_checks >/dev/null || rk_usage_die "the app defines no rk_r
 RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
 RK_DESCRIPTION_NOUN="${RK_DESCRIPTION_NOUN:-$RK_DISPLAY_NAME}"
 rk_settings_check bin/release "$RK_ROOT" || exit 2
+rkr_archs="$(rk_archs_named bin/release)" || exit 2
+rkr_fetch="$(rk_setting fetch "$RK_ROOT")"
 
 dry_run=false
 rkr_fresh=false
@@ -380,10 +384,18 @@ rkr_notes="$rkr_verify/notes.md"
   echo "Install or update:"
   echo
   echo '```bash'
-  echo "gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash"
+  if [[ "$rkr_fetch" == curl ]]; then
+    echo "curl -fsSL https://raw.githubusercontent.com/$RK_REPO/HEAD/install.sh | bash"
+  else
+    echo "gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash"
+  fi
   echo '```'
   echo
-  echo "Needs \`gh\`, signed in with access to $RK_REPO. Apple Silicon, macOS $RK_MIN_MACOS or later."
+  if [[ "$rkr_fetch" == curl ]]; then
+    echo "$rkr_archs, macOS $RK_MIN_MACOS or later."
+  else
+    echo "Needs \`gh\`, signed in with access to $RK_REPO. $rkr_archs, macOS $RK_MIN_MACOS or later."
+  fi
   echo "Install with the script, not a browser download: $RK_DESCRIPTION_NOUN is self-signed,"
   echo "and macOS blocks a browser download of it."
   echo

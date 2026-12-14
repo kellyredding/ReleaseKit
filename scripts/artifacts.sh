@@ -119,6 +119,46 @@ rk_runtime_wanted() {
   esac
 }
 
+# The identifier PATH is signed as: a bundle's own CFBundleIdentifier (a
+# framework's is under Resources), a file's RK_BINARY_ID_PREFIX.<its name>.
+# Usage: rk_code_identifier PATH
+rk_code_identifier() {
+  local plist
+  if [[ -d "$1" ]]; then
+    for plist in "$1/Contents/Info.plist" "$1/Resources/Info.plist"; do
+      if [[ -f "$plist" ]]; then rk_plist_value "$plist" CFBundleIdentifier; return 0; fi
+    done
+  else
+    printf '%s.%s' "$RK_BINARY_ID_PREFIX" "${1##*/}"
+  fi
+}
+
+# Returns 2, saying why, unless every RK_ENTITLEMENTS word is IDENTIFIER=PLIST,
+# the plist a property list. A relative PLIST is under RK_ROOT (else here).
+# Usage: rk_entitlements_check WHO
+rk_entitlements_check() {
+  local who="$1" word file
+  for word in ${RK_ENTITLEMENTS:-}; do
+    if [[ ! "$word" =~ ^[^=/]+=.+$ ]]; then
+      echo "$who: RK_ENTITLEMENTS takes IDENTIFIER=PLIST words, not '$word'" >&2
+      return 2
+    fi
+    file="$(rk_entitlements_path "${word#*=}")"
+    plutil -lint -s "$file" >/dev/null 2>&1 \
+      || { echo "$who: RK_ENTITLEMENTS gives ${word%%=*} $file, which is no property list" >&2; return 2; }
+  done
+}
+rk_entitlements_path() { if [[ "$1" == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "${RK_ROOT:-$PWD}" "$1"; fi; }
+
+# The entitlements file RK_ENTITLEMENTS gives IDENTIFIER, or nothing.
+# Usage: rk_entitlements_for IDENTIFIER
+rk_entitlements_for() {
+  local word
+  for word in ${RK_ENTITLEMENTS:-}; do
+    if [[ "${word%%=*}" == "$1" ]]; then rk_entitlements_path "${word#*=}"; return 0; fi
+  done
+}
+
 # Refuses PATH unless it is signed as HOW says: adhoc (any signature),
 # identity (by some identity) or pinned (by RK_IDENTITY, whose certificate is
 # RK_RELEASE_SHA1); as ID, unless ID is empty; and with the hardened runtime
@@ -146,6 +186,16 @@ rk_check_signed() {
     $has || rk_die "$label is signed without the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}") asks for"
   else
     ! $has || rk_die "$label is signed with the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}") leaves off"
+  fi
+  # Entitlements RK_ENTITLEMENTS gives it, as they were signed in.
+  if [[ -n "${RK_ENTITLEMENTS:-}" ]] && $has; then
+    local file signed wanted
+    file="$(rk_entitlements_for "${id:-$(rk_code_identifier "$path")}")"
+    if [[ -n "$file" ]]; then
+      signed="$(codesign -d --entitlements - --xml "$path" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null || true)"
+      wanted="$(plutil -convert xml1 -o - "$file" 2>/dev/null || true)"
+      [[ -n "$wanted" && "$signed" == "$wanted" ]] || rk_die "$label is not signed with the entitlements in $file"
+    fi
   fi
   [[ "$how" == pinned ]] || return 0
   # The name alone can be forged by any identity; the pin can't.

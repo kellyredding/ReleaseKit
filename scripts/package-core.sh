@@ -19,7 +19,9 @@
 #   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its
 #                        name>; each bundle's CFBundleIdentifier is this prefix
 #                        or starts with it and a dot
-#   RK_MIN_MACOS         the oldest macOS release it builds on (a major version)
+#   RK_MIN_MACOS         the oldest macOS release it runs on (a major version)
+#   RK_BUILD_MIN_MACOS   the oldest it builds on (optional; default
+#                        RK_MIN_MACOS)
 #   RK_TOOLS             the commands its checks and build need, beyond the
 #                        core's own (optional)
 #   RK_DISPLAY_NAME      its name in messages (optional; default RK_TOOL)
@@ -35,6 +37,9 @@
 #                        (optional)
 #   RK_ALLOWED_LIBRARY_ROOTS  roots under Homebrew or /usr/local an artifact
 #                        may load libraries from (optional; default none)
+#   RK_ENTITLEMENTS      IDENTIFIER=PLIST words: the code signed as IDENTIFIER
+#                        carries PLIST's entitlements, with the hardened
+#                        runtime, PLIST under the app's root (optional)
 #
 # and defines:
 #
@@ -79,6 +84,10 @@ rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
 
 rkp_usage() {
+  local signs="Signs with the release identity when op is installed, ad-hoc
+               otherwise."
+  [[ "$rkp_local_sign" != op ]] || signs="Signs with the release identity or fails, never falling back
+               to ad hoc (local_sign=op)."
   cat <<USAGE
 Builds $RK_DISPLAY_NAME optimized, once its checks pass, signs it, and writes
 one archive for install.sh: <out>/$RK_ASSET and its .sha256.
@@ -87,8 +96,7 @@ Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
        bin/package --preflight
 
   --local      Allow uncommitted changes (for an update from a checkout).
-               Signs with the release identity when op is installed, ad-hoc
-               otherwise. Pass --sign adhoc to skip 1Password on purpose.
+               $signs Pass --sign adhoc to skip 1Password on purpose.
   --sign       Force a signing mode. A release (no --local) always uses op.
   --out        Where to write the archive (default: dist/).
   --preflight  Check only that this machine can build a release (Apple
@@ -108,6 +116,7 @@ RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
 RK_SIGNING_LABEL="${RK_SIGNING_LABEL:-$RK_DISPLAY_NAME}"
 RK_SIGNING_PROGRESS_LABEL="${RK_SIGNING_PROGRESS_LABEL:-$RK_SIGNING_LABEL}"
 rk_settings_check bin/package "$RK_ROOT" || exit 2
+rkp_local_sign="$(rk_setting local_sign "$RK_ROOT")"
 
 rkp_local=false
 rkp_preflight=false
@@ -144,12 +153,14 @@ for rkp_word in ${RK_STAGED_PATHS:-}; do
     || { echo "bin/package: RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json or a bundle), not '$rkp_word'" >&2; exit 2; }
   rkp_staged_paths+=("$rkp_word")
 done
+rk_entitlements_check bin/package || exit 2
 
 # --- Preflight ---------------------------------------------------------------
 
 [[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_DISPLAY_NAME releases are built on Apple Silicon (arm64) only."
 rkp_macos="$(sw_vers -productVersion)"
-(( ${rkp_macos%%.*} >= RK_MIN_MACOS )) || rk_die "macOS $RK_MIN_MACOS or later is required (this machine runs $rkp_macos)."
+rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
+(( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
 for rkp_cmd in git gh xcrun tar shasum otool codesign ditto ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
@@ -173,13 +184,20 @@ fi
 
 # Local builds sign with the release identity whenever op is installed, and
 # fail rather than fall back: an ad-hoc build makes macOS announce a launch
-# agent that runs it as new, which is easy to miss in the output.
+# agent that runs it as new, which is easy to miss in the output. With
+# local_sign=op a local build without op is refused instead of signed ad hoc.
 if [[ -z "$rkp_sign" ]]; then
-  if ! $rkp_local || command -v op >/dev/null; then
+  if ! $rkp_local || [[ "$rkp_local_sign" == op ]] || command -v op >/dev/null; then
     rkp_sign=op
   else
     rkp_sign=adhoc
   fi
+fi
+if $rkp_local && [[ "$rkp_local_sign" == op && "$rkp_sign" == op ]] \
+   && ! command -v op >/dev/null && ! declare -F rk_key_source >/dev/null; then
+  echo "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed." >&2
+  echo "To build without it: bin/package --local --sign adhoc" >&2
+  exit 1
 fi
 if ! $rkp_local && [[ "$rkp_sign" != "op" ]]; then
   rk_die "a release must be signed with the release identity (--sign op)."

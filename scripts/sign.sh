@@ -11,7 +11,9 @@
 # first (each loose Mach-O file as RK_BINARY_ID_PREFIX.<its name>), then the
 # bundle, as its Info.plist's CFBundleIdentifier. The hardened runtime goes on
 # what the app's hardened_runtime setting says (default: nothing), read from
-# RK_ROOT's releasekit.conf when RK_ROOT is set.
+# RK_ROOT's releasekit.conf when RK_ROOT is set. Code signed with it carries
+# the entitlements RK_ENTITLEMENTS gives its identifier: IDENTIFIER=PLIST words,
+# a relative PLIST under RK_ROOT.
 #
 # op:    signs with the release identity, fetched into a throwaway keychain
 #        that is deleted on exit: from 1Password at this machine, or from
@@ -51,11 +53,38 @@ rk_sign() (
   [[ -n "${RK_BINARY_ID_PREFIX:-}" ]] || { echo "sign.sh: RK_BINARY_ID_PREFIX is not set" >&2; exit 2; }
   rk_settings_check sign.sh "${RK_ROOT:-}" || exit 2
 
+  rk_entitlements_check sign.sh || exit 2
+  # Every RK_ENTITLEMENTS identifier must be code signed here with the
+  # hardened runtime, the only signature that carries them.
+  if [[ -n "${RK_ENTITLEMENTS:-}" ]]; then
+    local hardened=" " word nested
+    for path in "${rks_paths[@]}"; do
+      if rk_is_bundle "$path"; then
+        if rk_runtime_wanted bundle; then
+          hardened+="$(rk_code_identifier "$path") "
+          while IFS= read -r nested; do hardened+="$(rk_code_identifier "$nested") "; done < <(rk_bundle_code "$path")
+        fi
+      elif rk_runtime_wanted binary; then
+        hardened+="$(rk_code_identifier "$path") "
+      fi
+    done
+    for word in $RK_ENTITLEMENTS; do
+      [[ "$hardened" == *" ${word%%=*} "* ]] || {
+        echo "sign.sh: RK_ENTITLEMENTS gives entitlements to ${word%%=*}, but nothing signed here is that, with the hardened runtime (hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}"))" >&2
+        exit 2
+      }
+    done
+  fi
+
   # Usage: rks_sign_one IDENTITY PATH KIND IDENTIFIER <codesign options>...
   rks_sign_one() {
-    local identity="$1" path="$2" kind="$3" id="$4" opts=()
+    local identity="$1" path="$2" kind="$3" id="$4" opts=() entitlements
     shift 4
-    if rk_runtime_wanted "$kind"; then opts+=(--options runtime); fi
+    if rk_runtime_wanted "$kind"; then
+      opts+=(--options runtime)
+      entitlements="$(rk_entitlements_for "${id:-$(rk_code_identifier "$path")}")"
+      [[ -z "$entitlements" ]] || opts+=(--entitlements "$entitlements")
+    fi
     [[ -z "$id" ]] || opts+=(--identifier "$id")
     codesign --force "$@" ${opts[@]+"${opts[@]}"} --sign "$identity" --timestamp=none "$path" 2>&1 \
       | { grep -v "replacing existing signature" || true; }

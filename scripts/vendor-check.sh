@@ -39,8 +39,9 @@ fi
 # VERSION's first line is the tag, its second the tag's commit.
 rkv_tag() { head -1 "$rkv_vendor/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 
-# The assembly: a header, then install.app.sh and install-core.sh, each less
-# its shebang, inside one { … }. Usage: rkv_assemble > FILE
+# The assembly: a header, then the app's fetch setting, install.app.sh and
+# install-core.sh, each less its shebang, inside one { … }.
+# Usage: rkv_assemble > FILE
 rkv_assemble() {
   local tag
   tag="$(rkv_tag)"
@@ -50,7 +51,8 @@ rkv_assemble() {
     '# (vendor/ReleaseKit/scripts). Edit install.app.sh, then run' \
     '# vendor/ReleaseKit/bin/assemble; vendor/ReleaseKit/bin/check refuses any' \
     '# other edit.' \
-    '{'
+    '{' \
+    "rki_fetch=$(rk_setting fetch "$rkv_app")   # releasekit.conf's fetch"
   sed '1{/^#!/d;}' "$rkv_app/install.app.sh"
   sed '1{/^#!/d;}' "$rkv_vendor/scripts/install-core.sh"
   printf '}\n'

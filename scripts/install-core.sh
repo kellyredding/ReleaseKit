@@ -18,6 +18,16 @@
 #   RK_DISPLAY_NAME  its name in messages (default: RK_TOOL)
 #   RK_APPS_DIR    where each .app bundle at the archive folder's top is
 #                  installed (default: ~/Applications)
+#   RK_ARCHS       the architectures it runs on: arm64, x86_64 or both
+#                  (default: arm64)
+#   RK_RELEASE_SHA1  the pinned certificate's SHA-1: when set, every binary
+#                  and bundle must verify, signed with that certificate, or
+#                  nothing is installed (default: unset, no pin)
+#   RK_IDENTITY    with RK_RELEASE_SHA1, the name each must be signed by too
+#
+# bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
+# release fetched through gh) or curl (a public repository's release, through
+# curl).
 #
 # and may define rk_after_install, called after the record is written, which
 # reads RK_REGISTER (false under --no-register, the sandbox flag) and may print
@@ -38,6 +48,14 @@ set -euo pipefail
 RK_BINARIES="${RK_BINARIES:-$RK_TOOL}"
 RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
 RK_APPS_DIR="${RK_APPS_DIR:-$HOME/Applications}"
+rki_fetch="${rki_fetch:-gh}"
+if [[ "$rki_fetch" == curl ]]; then
+  rki_how="curl"
+  rki_command="curl -fsSL https://raw.githubusercontent.com/$RK_REPO/HEAD/install.sh | bash"
+else
+  rki_how="gh"
+  rki_command="gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash"
+fi
 read -r -a rki_binaries <<<"$RK_BINARIES"
 rki_main="${rki_binaries[0]}"
 RK_BIN_DIR="$RK_ROOT_DIR/bin"
@@ -58,9 +76,9 @@ while [[ $# -gt 0 ]]; do
     --no-register|--no-launchd) RK_REGISTER=false ;;
     -h|--help|help)
       printf '%s\n' \
-        "Installs or updates $RK_DISPLAY_NAME from its latest release on GitHub, through gh:" \
+        "Installs or updates $RK_DISPLAY_NAME from its latest release on GitHub, through $rki_how:" \
         "" \
-        "  gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash" \
+        "  $rki_command" \
         "" \
         "Options (after bash -s -- when piped):" \
         "  --version X.Y.Z   Install that release instead of the latest" \
@@ -83,7 +101,15 @@ rk_die() { printf '%sinstall.sh: %s%s\n' "$rki_red" "$*" "$rki_nc" >&2; exit 1; 
 # --- This machine ------------------------------------------------------------
 
 [[ "$(uname -s)" == "Darwin" ]] || rk_die "$RK_DISPLAY_NAME runs on macOS only."
-[[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_DISPLAY_NAME releases are built for Apple Silicon (arm64) only."
+rki_archs=""
+for rki_arch in ${RK_ARCHS:-arm64}; do
+  case "$rki_arch" in
+    arm64) rki_archs+="${rki_archs:+ or }Apple Silicon (arm64)" ;;
+    x86_64) rki_archs+="${rki_archs:+ or }Intel (x86_64)" ;;
+    *) rk_die "RK_ARCHS takes arm64 and x86_64, not $rki_arch" ;;
+  esac
+done
+[[ " ${RK_ARCHS:-arm64} " == *" $(uname -m) "* ]] || rk_die "$RK_DISPLAY_NAME releases are built for $rki_archs only."
 rki_macos="$(sw_vers -productVersion)"
 (( ${rki_macos%%.*} >= RK_MIN_MACOS )) || rk_die "$RK_DISPLAY_NAME needs macOS $RK_MIN_MACOS or later; this machine runs $rki_macos."
 
@@ -105,6 +131,20 @@ if [[ -n "$rki_from" ]]; then
     sed "s/[^ ]*$/$RK_ASSET/" "$rki_from.sha256" > "$rki_work/$RK_ASSET.sha256"
   fi
   rki_source="$rki_from"
+elif [[ "$rki_fetch" == curl ]]; then
+  # Through curl, from a public repository's release, by its download URL:
+  # curl, like gh, sets no quarantine flag. Each call reads /dev/null, so none
+  # can take the rest of a piped script as its input.
+  if [[ -n "$rki_version" ]]; then
+    rki_base="https://github.com/$RK_REPO/releases/download/v$rki_version"
+  else
+    rki_base="https://github.com/$RK_REPO/releases/latest/download"
+  fi
+  for rki_f in "$RK_ASSET" "$RK_ASSET.sha256"; do
+    curl -fsSL "$rki_base/$rki_f" -o "$rki_work/$rki_f" </dev/null 2>/dev/null \
+      || rk_die "could not download $rki_base/$rki_f${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
+  done
+  rki_source="$rki_base"
 else
   # Through gh: a private repository's release assets are not served at a
   # plain download URL. gh, like curl, sets no quarantine flag, which is what
@@ -140,6 +180,33 @@ rki_bundles=()
 for rki_a in "$rki_pkg"/*.app; do
   if [[ -d "$rki_a" ]]; then rki_bundles+=("$(basename "$rki_a")"); fi
 done
+
+# With a pin, each binary and bundle must verify, signed with the pinned
+# certificate: a name alone can be forged, and macOS ties what it grants an app
+# to its signature.
+if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
+  rki_n=0
+  for rki_code in "${rki_binaries[@]/#/bin/}" ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+    rki_n=$((rki_n + 1))
+    rki_deep=()
+    [[ "$rki_code" == bin/* ]] || rki_deep=(--deep)
+    codesign --verify ${rki_deep[@]+"${rki_deep[@]}"} --strict "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 \
+      || rk_die "$rki_code in $RK_ASSET does not verify; nothing was installed"
+    if [[ -n "${RK_IDENTITY:-}" ]]; then
+      rki_shown="$(codesign -dv --verbose=2 "$rki_pkg/$rki_code" </dev/null 2>&1 || true)"
+      [[ "$rki_shown" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] \
+        || rk_die "$rki_code in $RK_ASSET is not signed by $RK_IDENTITY; nothing was installed"
+    fi
+    mkdir -p "$rki_work/certificates/$rki_n"
+    codesign -d --extract-certificates="$rki_work/certificates/$rki_n/cert" "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 || true
+    rki_sha1="unreadable (signed ad hoc?)"
+    if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then
+      rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+    fi
+    [[ "$rki_sha1" == "$RK_RELEASE_SHA1" ]] \
+      || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not the pinned $RK_RELEASE_SHA1; nothing was installed"
+  done
+fi
 
 rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
 rki_new_version="$(rki_manifest_field version "$rki_pkg/manifest.json")"
@@ -180,6 +247,7 @@ done
 # announces one whose signature it hasn't seen.
 rki_signer="$(codesign -dv --verbose=2 "$rki_pkg/bin/$rki_main" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
 [[ -n "$rki_signer" ]] || rki_signer="ad-hoc (macOS will announce its background items as new)"
+[[ -z "${RK_RELEASE_SHA1:-}" ]] || rki_signer+=", the pinned certificate"
 rk_step "Signed by: $rki_signer"
 
 if $rki_preview; then

@@ -60,6 +60,9 @@ printf '%s\n' \
   'RK_BINARY_COPIES="${RKT_COPIES:-}"' \
   'RK_STAGED_PATHS="${RKT_STAGED:-}"' \
   'RK_ALLOWED_LIBRARY_ROOTS="${RKT_LIB_ROOTS:-}"' \
+  'RK_ENTITLEMENTS="${RKT_ENTITLEMENTS:-}"' \
+  'RK_BUILD_MIN_MACOS="${RKT_BUILD_MIN_MACOS:-}"' \
+  '[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
 
@@ -184,6 +187,30 @@ rkt_check "a library under an allowed root: packages" test "$rkt_status" = 0
 package RKT_FAT_FOREIGN=1
 rkt_check "a universal binary, one slice of which links Homebrew: refused" rkt_says "sample-fat links a library outside the system"
 rkt_check "a universal binary, one slice of which links Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
+echo "package-core: entitlements"
+
+package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"
+rkt_check "entitlements for the bundle: packages, verified" test "$rkt_status" = 0
+has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q com.apple.security.cs.allow-jit; }
+lacks_jit() { ! has_jit "$1"; }
+rkt_check "entitlements for the bundle: it carries them" has_jit "$viewer"
+rkt_check "entitlements for the bundle: its helper none" lacks_jit "$viewer/Contents/Helpers/sample-helper"
+package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/nothing.entitlements"
+rkt_check "entitlements from a file that isn't there: exits 2 before building" \
+  test "$rkt_status/$(grep -c '^build' "$RKT_HOOKS")" = 2/0
+rkt_check "entitlements from a file that isn't there: names it" rkt_says "src/viewer/nothing.entitlements, which is no property list"
+package RKT_ENTITLEMENTS="com.example.sample-tool.sample-tool=src/viewer/viewer.entitlements"
+rkt_check "entitlements for the bare binary, which the sample signs without the runtime: exits 2" test "$rkt_status" = 2
+
+echo "package-core: the build's macOS floor"
+
+rkt_run "$app" env RKT_BUILD_MIN_MACOS=999 bin/package --preflight
+rkt_check "RK_BUILD_MIN_MACOS above this machine's: refused" rkt_says "macOS 999 or later is required"
+rkt_run "$app" env RKT_MIN_MACOS=999 RKT_BUILD_MIN_MACOS=14 bin/package --preflight
+rkt_check "RK_BUILD_MIN_MACOS within it: builds, whatever RK_MIN_MACOS, the run floor, says" test "$rkt_status" = 0
+rkt_run "$app" env RKT_MIN_MACOS=999 bin/package --preflight
+rkt_check "no RK_BUILD_MIN_MACOS: RK_MIN_MACOS is the build floor too" rkt_says "macOS 999 or later is required"
+
 echo "package-core: rk_preflight and rk_manifest_fields"
 
 : >"$RKT_HOOKS"

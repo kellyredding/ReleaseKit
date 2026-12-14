@@ -43,6 +43,12 @@
 #   rk_key_done SIGNING signed|failed [MESSAGE]
 #       Called once, after a remote key, with how the signing ended. Its own
 #       status is ignored.
+#   rk_fetch_failed ERROR
+#       Called once when 1Password at this machine gives up for good, with
+#       op's last error, after ReleaseKit's own lines (rk_signing_at_machine),
+#       everything it prints going to stderr: advice only the app knows. Its
+#       status is ignored. A key source hook that fetches some other way calls
+#       it itself when its own fetch gives up.
 
 RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 [[ -n "${RK_PIN_WHERE:-}" ]] || RK_PIN_WHERE="RK_RELEASE_SHA1 in the app's settings"
@@ -65,7 +71,23 @@ rk_signing_at_machine() {
   done
   rm -f "${errors:?}"
   echo "1Password never provided what $label needs. Last error from op: $last_error" >&2
+  rk_signing_fetch_failed "$last_error"
   return 1
+}
+
+# 1Password at this machine gave up for good: the app's rk_fetch_failed ERROR,
+# when it defines one, with op's last error, all its output on stderr, for
+# advice only the app knows. In a subshell under set -e, never in a ||; its
+# status is ignored, and the caller's own set -e is as it was.
+# Usage: rk_signing_fetch_failed ERROR
+rk_signing_fetch_failed() {
+  declare -F rk_fetch_failed >/dev/null || return 0
+  local errexit=false
+  [[ $- != *e* ]] || errexit=true
+  set +e
+  (set -e; rk_fetch_failed "$1") >&2
+  if $errexit; then set -e; fi
+  return 0
 }
 
 # The account the app's setting names, or empty.
@@ -106,7 +128,8 @@ rk_signing_obtain() {
     echo "rk_key_source set RK_KEY_VIA to '$RK_KEY_VIA', not local or remote" >&2
     return 1
   fi
-  rk_signing_at_machine "$2" "$4" || return
+  # Bare, so set -e holds in the app's rk_fetch_failed, which it may call.
+  rk_signing_at_machine "$2" "$4"
   RK_KEY_VIA=local
 }
 

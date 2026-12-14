@@ -8,13 +8,33 @@
 #   installer=assembled|own            default assembled
 #   wrapped=true|false                 default true
 #   hardened_runtime=none|bundles|all  default none
+#   fetch=gh|curl                      default gh
+#   local_sign=auto|op                 default auto
 
 # Each setting, then every value it takes, its default first.
 rk_settings_known() {
   printf '%s\n' \
     'installer assembled own' \
     'wrapped true false' \
-    'hardened_runtime none bundles all'
+    'hardened_runtime none bundles all' \
+    'fetch gh curl' \
+    'local_sign auto op'
+}
+
+# The architectures RK_ARCHS lists (default arm64) as people know them, joined
+# with "or": "Apple Silicon or Intel". Returns 2, saying so, for a word that
+# isn't arm64 or x86_64. Usage: rk_archs_named WHO
+rk_archs_named() {
+  local who="$1" arch named=""
+  for arch in ${RK_ARCHS:-arm64}; do
+    case "$arch" in
+      arm64) named+="${named:+ or }Apple Silicon" ;;
+      x86_64) named+="${named:+ or }Intel" ;;
+      *) printf '%s: RK_ARCHS takes arm64 and x86_64, not %s\n' "$who" "$arch" >&2; return 2 ;;
+    esac
+  done
+  [[ -n "$named" ]] || { printf '%s: RK_ARCHS names no architecture\n' "$who" >&2; return 2; }
+  printf '%s' "$named"
 }
 
 # The conf file of the app at ROOT, or nothing without a ROOT.

@@ -5,7 +5,12 @@
 # it with wrapped=false. sample-app: bin/vendor assembles its install.sh from
 # install.app.sh and install-core.sh, its bin/package over package-core.sh
 # writes the archive its expected-layout lists, a binary and a bundle, and the
-# assembled installer installs both and passes.
+# assembled installer installs both and passes. Then fetch: a gh installer held
+# to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
+# through the fake curl, and fails held to gh; RK_ARCHS: an installer for
+# Intel alone refuses this machine; and a pinned installer refuses the ad hoc
+# archive until --certificate and --authority give it a throwaway
+# certificate's, and refuses another certificate of the same name.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 fixtures="$here/fixtures/example-tool"
@@ -103,4 +108,96 @@ diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample
   --keep .sample-tool/state/settings.json \
   --version-cmd .local/bin/sample-tool \
   || st_fail "the sample's assembled installer fails"
+
+# Usage: st_vendored APP [OPTION]...: APP's vendored installer test on its own
+# install.sh and the sample's archive, its output in $scratch/out.
+st_vendored() {
+  local app_dir="$1"
+  shift
+  st_status=0
+  TMPDIR="$scratch" "$app_dir/vendor/ReleaseKit/test/installer" --install-sh "$app_dir/install.sh" \
+    --archive "$sample_archive" --pass --no-register --expect .sample-tool/bin/sample-tool \
+    --version-cmd .local/bin/sample-tool "$@" >"$scratch/out" 2>&1 || st_status=$?
+}
+# Usage: st_refused_at_2 SAYS: the last run failed check 2, its install saying SAYS.
+st_refused_at_2() {
+  local log
+  [ "$st_status" = 1 ] || { cat "$scratch/out" >&2; st_fail "it exits $st_status, not 1"; }
+  log="$(sed -n 's/^FAIL  2 --from exits [0-9]*: //p' "$scratch/out")"
+  if [ -z "$log" ] || ! grep -qF -- "$1" "$log"; then
+    cat "$scratch/out" "${log:-/dev/null}" >&2
+    st_fail "check 2 did not fail saying: $1"
+  fi
+}
+
+echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
+output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"
+case "$output" in
+  *"FAIL  3 the release run fetched nothing through curl"*) ;;
+  *) st_fail "a gh installer held to fetch=curl did not fail check 3: $output" ;;
+esac
+
+echo "installer-selftest: the sample app with fetch=curl, for arm64 and x86_64"
+curl_app="$scratch/sample-curl"
+rkt_sample_app "$scratch/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
+printf 'RK_ARCHS="arm64 x86_64"\n' >>"$curl_app/install.app.sh"
+"$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$curl_app/install.sh" || st_fail "the assembly does not carry fetch=curl"
+st_vendored "$curl_app"
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's curl installer fails"; }
+grep -q '^ok    3 the same release through curl is up to date' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "the vendored test did not read fetch=curl"; }
+st_vendored "$curl_app" --fetch gh
+grep -q '^FAIL  3 the release run fetched nothing through gh' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "a curl installer held to fetch=gh did not fail check 3"; }
+
+# A curl that answers nothing, logging what it is asked, so the URL a release
+# by tag is fetched from shows in the installer's refusal.
+mkdir -p "$scratch/no-net" "$scratch/home-curl"
+printf '#!/bin/sh\necho "curl $*" >>"%s/curl.log"\nexit 22\n' "$scratch" >"$scratch/no-net/curl"
+chmod +x "$scratch/no-net/curl"
+st_status=0
+(cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="$scratch/no-net:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \
+  bash "$curl_app/install.sh" --version 0.0.1 --no-register) >"$scratch/out" 2>&1 || st_status=$?
+grep -qF "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a sample-tool release?)" "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "a release by tag is not fetched from its download URL"; }
+
+echo "installer-selftest: an installer for Intel alone, on this machine"
+intel_app="$scratch/sample-intel"
+rkt_sample_app "$scratch/snapshot" "$intel_app"
+printf 'RK_ARCHS="x86_64"\n' >>"$intel_app/install.app.sh"
+"$intel_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+st_status=0
+(cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \
+  bash "$intel_app/install.sh" --from "$sample_archive" --no-register) >"$scratch/out" 2>&1 || st_status=$?
+if [ "$(uname -m)" = arm64 ]; then
+  if [ "$st_status" != 1 ] || ! grep -qF "sample-tool releases are built for Intel (x86_64) only." "$scratch/out"; then
+    cat "$scratch/out" >&2
+    st_fail "an installer for Intel alone did not refuse this machine"
+  fi
+fi
+
+echo "installer-selftest: a pinned installer, its certificate a throwaway one"
+certs="$scratch/certs"
+mkdir -p "$certs"
+for st_cert in pinned other; do
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$certs/$st_cert.key" -out "$certs/$st_cert.pem" \
+    -subj "/CN=Sample Tool Release Signing" -addext "extendedKeyUsage=critical,codeSigning" 2>/dev/null
+  /usr/bin/openssl x509 -in "$certs/$st_cert.pem" -outform der -out "$certs/$st_cert.der"
+done
+pin="$(shasum -a 1 "$certs/pinned.der" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+pinned_app="$scratch/sample-pinned"
+rkt_sample_app "$scratch/snapshot" "$pinned_app"
+printf 'RK_IDENTITY="Sample Tool Release Signing"\nRK_RELEASE_SHA1="%s"\n' "$pin" >>"$pinned_app/install.app.sh"
+"$pinned_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+st_vendored "$pinned_app"
+st_refused_at_2 "bin/sample-tool in sample-tool-darwin-arm64.tar.gz is not signed by Sample Tool Release Signing; nothing was installed"
+st_vendored "$pinned_app" --authority "Sample Tool Release Signing"
+st_refused_at_2 "is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the pinned $pin; nothing was installed"
+st_vendored "$pinned_app" --certificate "$certs/other.der" --authority "Sample Tool Release Signing"
+st_refused_at_2 "not the pinned $pin; nothing was installed"
+st_vendored "$pinned_app" --certificate "$certs/pinned.der" --authority "Sample Tool Release Signing"
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the pinned installer fails with its certificate and authority given"; }
+grep -q '^ok    7 .*codesign only showed or verified' "$scratch/out" \
+  || st_fail "with --certificate, codesign did more than show or verify"
 echo "installer-selftest: ok"

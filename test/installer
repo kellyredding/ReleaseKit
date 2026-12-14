@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Checks an app's install.sh against RULES.md in a sandbox: a temporary HOME
 # and TMPDIR, an environment holding nothing else but PATH, LANG and what
-# --env sets, and a PATH whose gh, launchctl, lsregister, security and codesign
-# are fakes (codesign only displays and verifies). Nothing reaches the network
-# or this machine's own HOME, and no variable of the caller's redirects the
-# install.
+# --env sets, and a PATH whose gh, curl, launchctl, lsregister, security and
+# codesign are fakes (codesign only displays and verifies). gh and curl serve
+# the archive under test as the latest release, and nothing else. Nothing
+# reaches the network or this machine's own HOME, and no variable of the
+# caller's redirects the install.
 #
 #   test/installer --install-sh FILE --archive FILE [--pass ARG]... \
 #       [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
-#       [--env NAME=VALUE]... [--wrapped true|false]
+#       [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] \
+#       [--certificate FILE] [--authority NAME]
 #
 #   --install-sh FILE   the installer under test, fed to `bash -s --` on stdin
 #   --archive FILE      a .tar.gz the app's package script wrote, holding a
@@ -22,13 +24,23 @@
 #   --wrapped BOOL      whether check 6 holds the installer to rule 1's { … }
 #                       (default true; vendored into an app, the app's
 #                       releasekit.conf wrapped= setting)
+#   --fetch HOW         how check 3's release run must fetch the archive:
+#                       through gh, or curl from the release's download URLs
+#                       (default gh; vendored, the app's fetch= setting)
+#   --certificate FILE  the fake codesign gives FILE, a DER certificate (the
+#                       app's own, or a throwaway one), as the certificate of
+#                       every signature it shows, so an installer that refuses
+#                       anything not signed with its pinned certificate can be
+#                       tested on an archive signed ad hoc
+#   --authority NAME    the fake codesign shows every signature as signed by
+#                       NAME (Authority=NAME); --verify stays the real one's
 #
 # PATHs are relative to the sandbox HOME. One line per check; exit 1 at the
 # first failure, keeping the sandbox for inspection.
 set -euo pipefail
 
 it_usage() {
-  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--env NAME=VALUE]... [--wrapped true|false]" >&2
+  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]" >&2
   exit 2
 }
 
@@ -40,10 +52,16 @@ expects=()
 keeps=()
 envs=()
 wrapped=""
+fetch=""
+certificate=""
+authority=""
 it_here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --wrapped) wrapped="${2:?--wrapped needs true or false}"; shift ;;
+    --fetch) fetch="${2:?--fetch needs gh or curl}"; shift ;;
+    --certificate) certificate="${2:?--certificate needs a file}"; shift ;;
+    --authority) authority="${2:?--authority needs a name}"; shift ;;
     --env)
       case "${2:-}" in [A-Za-z_]*=*) envs+=("$2") ;; *) echo "installer: --env takes NAME=VALUE" >&2; it_usage ;; esac
       shift ;;
@@ -60,19 +78,24 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$install_sh" ] && [ -n "$archive" ] || it_usage
 # Vendored at APP/vendor/ReleaseKit/test, the app's releasekit.conf says.
-if [ -z "$wrapped" ]; then
+if [ -z "$wrapped" ] || [ -z "$fetch" ]; then
   case "$it_here" in
     */vendor/ReleaseKit/test)
       it_settings="$(bash "$it_here/../scripts/vendor-check.sh" settings "$it_here/../../..")" || exit 2
-      wrapped="$(sed -n 's/^wrapped=//p' <<<"$it_settings")" ;;
-    *) wrapped=true ;;
+      [ -n "$wrapped" ] || wrapped="$(sed -n 's/^wrapped=//p' <<<"$it_settings")"
+      [ -n "$fetch" ] || fetch="$(sed -n 's/^fetch=//p' <<<"$it_settings")" ;;
   esac
+  wrapped="${wrapped:-true}"
+  fetch="${fetch:-gh}"
 fi
 [ "$wrapped" = true ] || [ "$wrapped" = false ] || { echo "installer: --wrapped takes true or false, not '$wrapped'" >&2; exit 2; }
+[ "$fetch" = gh ] || [ "$fetch" = curl ] || { echo "installer: --fetch takes gh or curl, not '$fetch'" >&2; exit 2; }
 [ -f "$install_sh" ] || { echo "installer: no install.sh at $install_sh" >&2; exit 2; }
 [ -f "$archive" ] || { echo "installer: no archive at $archive" >&2; exit 2; }
+[ -z "$certificate" ] || [ -f "$certificate" ] || { echo "installer: no certificate at $certificate" >&2; exit 2; }
 install_sh="$(cd "$(dirname "$install_sh")" && pwd)/$(basename "$install_sh")"
 archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
+[ -z "$certificate" ] || certificate="$(cd "$(dirname "$certificate")" && pwd)/$(basename "$certificate")"
 
 # Under TMPDIR by name: macOS's mktemp alone ignores it.
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-installer.XXXXXX")"
@@ -157,6 +180,42 @@ exit 1
 FAKE
 } >"$sandbox/bin/gh"
 
+# curl serves the archive and its checksum at a release's download URLs, the
+# latest or by tag, to -o FILE or stdout; anything else is a 404, logged.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\nfake_name=%q\n' "$sandbox/logs/curl" "$copy" "$name"
+  cat <<'FAKE'
+fake_out=""
+fake_url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o|--output) fake_out="$2"; shift ;;
+    http://*|https://*) fake_url="$1" ;;
+  esac
+  shift
+done
+case "$fake_url" in
+  https://github.com/*/*/releases/latest/download/*|https://github.com/*/*/releases/download/v*/*)
+    case "${fake_url##*/}" in
+      "$fake_name")
+        printf 'served %s\n' "$fake_url" >>"$fake_log"
+        if [ -n "$fake_out" ]; then cp "$fake_archive" "$fake_out"; else cat "$fake_archive"; fi
+        exit 0 ;;
+      "$fake_name.sha256")
+        printf 'served %s\n' "$fake_url" >>"$fake_log"
+        fake_hash="$(cut -d' ' -f1 <"$fake_archive.sha256")"
+        if [ -n "$fake_out" ]; then printf '%s  %s\n' "$fake_hash" "$fake_name" >"$fake_out"
+        else printf '%s  %s\n' "$fake_hash" "$fake_name"; fi
+        exit 0 ;;
+    esac ;;
+esac
+printf 'refused %s\n' "${fake_url:-(no URL)}" >>"$fake_log"
+echo "curl: (22) The requested URL returned error: 404" >&2
+exit 22
+FAKE
+} >"$sandbox/bin/curl"
+
 for it_tool in launchctl lsregister security; do
   {
     echo '#!/usr/bin/env bash'
@@ -165,20 +224,40 @@ for it_tool in launchctl lsregister security; do
   } >"$sandbox/bin/$it_tool"
 done
 # codesign shows and verifies signatures as the real one does; asked to do
-# anything else, it logs and fails.
+# anything else, it logs and fails. With --certificate, a signature it shows
+# has that certificate (--extract-certificates writes it as PREFIX0); with
+# --authority, it is shown as signed by that name.
 {
   echo '#!/usr/bin/env bash'
-  printf 'fake_log=%q\n' "$sandbox/logs/codesign-signing"
+  printf 'fake_log=%q\nfake_cert=%q\nfake_authority=%q\n' "$sandbox/logs/codesign-signing" "$certificate" "$authority"
   cat <<'FAKE'
 case "${1:-}" in
-  -d*|--display|-v|-vv|-vvv|--verify) exec /usr/bin/codesign "$@" ;;
+  -v|-vv|-vvv|--verify) exec /usr/bin/codesign "$@" ;;
+  -d*|--display)
+    [ -n "$fake_cert$fake_authority" ] || exec /usr/bin/codesign "$@"
+    fake_status=0
+    fake_shown="$(/usr/bin/codesign "$@" 2>&1)" || fake_status=$?
+    for fake_arg in "$@"; do
+      case "$fake_arg" in
+        --extract-certificates) fake_prefix=codesign ;;
+        --extract-certificates=*) fake_prefix="${fake_arg#--extract-certificates=}" ;;
+        *) continue ;;
+      esac
+      [ -z "$fake_cert" ] || { cp "$fake_cert" "${fake_prefix}0"; fake_status=0; }
+    done
+    if [ -n "$fake_authority" ]; then
+      printf '%s\n' "$fake_shown" | awk -v a="Authority=$fake_authority" 'NR == 1 { print; print a; next } { print }' >&2
+    else
+      printf '%s\n' "$fake_shown" >&2
+    fi
+    exit "$fake_status" ;;
 esac
 printf '%s\n' "$*" >>"$fake_log"
 exit 1
 FAKE
 } >"$sandbox/bin/codesign"
-chmod +x "$sandbox/bin/gh" "$sandbox/bin/launchctl" "$sandbox/bin/lsregister" "$sandbox/bin/security" \
-  "$sandbox/bin/codesign"
+chmod +x "$sandbox/bin/gh" "$sandbox/bin/curl" "$sandbox/bin/launchctl" "$sandbox/bin/lsregister" \
+  "$sandbox/bin/security" "$sandbox/bin/codesign"
 
 # --- Running it ------------------------------------------------------------------
 
@@ -246,7 +325,14 @@ it_run "$home" "$sandbox/out/up-to-date.log"
 grep -qi 'up to date' "$sandbox/out/up-to-date.log" \
   || it_fail "3 the release run does not say it is up to date: $sandbox/out/up-to-date.log"
 [ "$(it_expected_stamps)" = "$before" ] || it_fail "3 the up-to-date run moved an expected path"
-it_ok "3 the same release through gh is up to date, and nothing moved"
+if [ "$fetch" = curl ]; then
+  grep -q '^served .*/download/.*' "$sandbox/logs/curl" 2>/dev/null \
+    || it_fail "3 the release run fetched nothing through curl from the release's download URLs, as fetch=curl says: $sandbox/out/up-to-date.log"
+else
+  grep -q '^release download ' "$sandbox/logs/gh" 2>/dev/null \
+    || it_fail "3 the release run fetched nothing through gh release download, as fetch=gh says: $sandbox/out/up-to-date.log"
+fi
+it_ok "3 the same release through $fetch is up to date, and nothing moved"
 
 if [ -n "$version_cmd" ]; then
   inode_before="$(stat -L -f %i "$home/$version_cmd")"

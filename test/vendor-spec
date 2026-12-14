@@ -57,11 +57,11 @@ rkt_check "vendors: the cores, what they share, sign.sh and the installer test" 
   -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -x "$app/vendor/ReleaseKit/test/installer"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "
 mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=auto "
 mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_check "vendors: no self-test, fixture or sample" \
   test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
@@ -103,6 +103,17 @@ cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
 printf 'installer=own\n' >"$app/releasekit.conf"
 check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
 cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_check "the assembly carries fetch=gh by default" grep -qx 'rki_fetch=gh   # releasekit.conf.s fetch' "$app/install.sh"
+printf 'fetch=curl\n' >>"$app/releasekit.conf"
+check_fails "fetch=curl, not assembled again" "install.sh differs from its assembly"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "fetch=curl, assembled again: the assembly carries it" grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$app/install.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "fetch=curl, assembled again: bin/check passes" test "$rkt_status" = 0
+rkt_run "$app" shellcheck install.sh
+rkt_check "fetch=curl, assembled again: shellcheck passes it" test "$rkt_status" = 0
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
 
 # --- An app that keeps its own installer ----------------------------------------
 

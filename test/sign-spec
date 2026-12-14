@@ -25,7 +25,10 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   status N      the hook returns N
 #   via X         the hook sets RK_KEY_VIA to X
 #   midfail       a command in the hook fails before it would answer remote
-# With RKT_DONE_FAILS set, rk_key_done fails before its last line.
+#   machine       the hook runs rk_signing_at_machine, as a hook falling back does
+# With RKT_DONE_FAILS set, rk_key_done fails before its last line; with
+# RKT_FETCH_HINT set, the app defines rk_fetch_failed, which gives its advice
+# on stdout, then fails partway and returns 3.
 driver="$rkt_tmp/driver.sh"
 cat >"$driver" <<'EOF'
 set -euo pipefail
@@ -40,10 +43,20 @@ rk_key_done() {
   [ -z "${RKT_DONE_FAILS:-}" ] || false
   echo "key done $*" >>"$RKT_HOOKS"
 }
+if [ -n "${RKT_FETCH_HINT:-}" ]; then
+  rk_fetch_failed() {
+    echo "fetch failed $*" >>"$RKT_HOOKS"
+    echo "The app's advice: relaunch the app, then run again."
+    [ -z "${RKT_HINT_FAILS:-}" ] || false
+    echo "after the failure" >>"$RKT_HOOKS"
+    return 3
+  }
+fi
 case "$RKT_HOOK" in
   none) unset -f rk_key_done ;;
   remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
   local) rk_key_source() { echo "source $1 $2 $3" >>"$RKT_HOOKS"; "$4" || return; RK_KEY_VIA=local; } ;;
+  machine) rk_key_source() { rk_signing_at_machine "$2" "$4"; RK_KEY_VIA=local; } ;;
   status) rk_key_source() { return "$RKT_HOOK_ARG"; } ;;
   via) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA="$RKT_HOOK_ARG" RK_KEY_PASSWORD=stand-in; } ;;
   midfail) rk_key_source() { false; printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
@@ -167,6 +180,45 @@ signs "rk_key_done failing" remote -- RKT_DONE_FAILS=1
 rkt_check "rk_key_done failing: the signing still succeeds" test "$rkt_status" = 0
 rkt_check "rk_key_done failing: set -e holds inside it" test "$(grep -c '^key done' "$RKT_HOOKS")" = 0
 
+# --- rk_fetch_failed ------------------------------------------------------------
+
+# As signs does, but stdout apart, in $rkt_tmp/stdout; stderr in $rkt_tmp/out.
+signs_apart() {
+  local hook="$2"
+  shift 3
+  cp /usr/bin/true "$rkt_tmp/stand-in"
+  : >"$RKT_HOOKS"
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_status=0
+  (cd "$rkt_tmp" && env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="" "${account[@]}" "$@" \
+    bash "$driver" op "$rkt_tmp/stand-in") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+
+signs_apart "1Password giving up, no hook" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3 RKT_FETCH_HINT=1
+rkt_check "rk_fetch_failed: the signing still fails 1, whatever it returns" test "$rkt_status" = 1
+rkt_check "rk_fetch_failed: called once, with op's last error" \
+  test "$(grep -c '^fetch failed' "$RKT_HOOKS")/$(grep -c '^fetch failed \[ERROR\] not yet$' "$RKT_HOOKS")" = 1/1
+rkt_check "rk_fetch_failed: only once 1Password gave up, after every try" test "$(rkt_calls op)" = 3
+rkt_check "rk_fetch_failed: its advice on stderr" rkt_says "The app's advice: relaunch the app, then run again."
+rkt_check "rk_fetch_failed: nothing on stdout" test ! -s "$rkt_tmp/stdout"
+rkt_check "rk_fetch_failed: after ReleaseKit's own line" \
+  test "$(line_of '1Password never provided')" -lt "$(line_of "The app's advice")"
+rkt_check "rk_fetch_failed: before the signing's last words" \
+  test "$(line_of "The app's advice")" -lt "$(line_of 'To build without it')"
+signs_apart "rk_fetch_failed failing partway" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RKT_FETCH_HINT=1 RKT_HINT_FAILS=1
+rkt_check "rk_fetch_failed failing partway: set -e holds inside it" test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
+rkt_check "rk_fetch_failed failing partway: the signing fails 1 as before" test "$rkt_status" = 1
+signs_apart "1Password providing, with rk_fetch_failed" none -- RKT_OP_FAILS=1 RKT_FETCH_HINT=1
+rkt_check "1Password providing after a retry: signs" test "$rkt_status" = 0
+rkt_check "1Password providing after a retry: rk_fetch_failed is never called" test "$(grep -c '^fetch failed' "$RKT_HOOKS")" = 0
+signs_apart "a key source hook falling back to 1Password here" machine -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RKT_FETCH_HINT=1
+rkt_check "a hook running rk_signing_at_machine: rk_fetch_failed once when it gives up" \
+  test "$rkt_status/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/1
+signs_apart "a key source hook fetching itself" local -- RKT_OP_FAILS=99 RKT_FETCH_HINT=1
+rkt_check "a hook whose own fetch fails: ReleaseKit calls no rk_fetch_failed; the hook's side does" \
+  test "$rkt_status/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/0
+
 # --- Bundles ----------------------------------------------------------------------
 
 echo "sign.sh, bundles"
@@ -246,6 +298,53 @@ rkt_check "hardened_runtime=all: the bare binary has it too" test "$(flags_of "$
 printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
 sign_bundle RK_ROOT="$rkt_tmp/root"
 rkt_check "hardened_runtime=none: the bundle has none" test "$(flags_of "$bundle")" = "adhoc"
+echo "sign.sh, entitlements"
+
+printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+  '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>' \
+  >"$rkt_tmp/root/jit.entitlements"
+printf 'not a property list\n' >"$rkt_tmp/root/broken.entitlements"
+has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q 'com.apple.security.cs.allow-jit'; }
+lacks_jit() { ! has_jit "$1"; }
+# rk_check_signed, as package and release verification run it, on the bundle.
+# Usage: bundle_verifies [ENV]...
+bundle_verifies() {
+  env PATH="$system_path" RKT_SCRIPTS="$scripts" RK_ROOT="$rkt_tmp/root" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    bash -c '. "$RKT_SCRIPTS/settings.sh"; . "$RKT_SCRIPTS/artifacts.sh"; rk_die() { echo "$*" >&2; exit 1; }
+      rk_check_bundle_signed adhoc "$0" com.example.sample-tool.tiny' "$bundle" >"$rkt_tmp/out" 2>&1
+}
+tiny_jit="com.example.sample-tool.tiny=jit.entitlements com.example.sample-tool.tiny-helper=jit.entitlements"
+
+printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
+rkt_check "entitlements: signs" test "$rkt_status" = 0
+rkt_check "entitlements: the bundle carries them" has_jit "$bundle"
+rkt_check "entitlements: the helper named for them carries them" has_jit "$bundle/Contents/Helpers/tiny-helper"
+rkt_check "entitlements: a framework not named has none" lacks_jit "$bundle/Contents/Frameworks/Inner.framework"
+rkt_check "entitlements: given with the hardened runtime" grep -q -- "--options runtime --entitlements $rkt_tmp/root/jit.entitlements --sign - .*Tiny Thing.app\$" "$rkt_tmp/logs/codesign"
+rkt_check "entitlements: verification holds the bundle to them" bundle_verifies RK_ENTITLEMENTS="$tiny_jit"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "entitlements: none named, none given" eval '! grep -q -- --entitlements "$rkt_tmp/logs/codesign"'
+rkt_check "entitlements: a bundle signed without them is refused" eval '! bundle_verifies RK_ENTITLEMENTS="$tiny_jit"'
+rkt_check "entitlements: a bundle signed without them is refused, naming the file" \
+  rkt_says "Tiny Thing.app is not signed with the entitlements in $rkt_tmp/root/jit.entitlements"
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
+rkt_check "entitlements for code signed without the hardened runtime: exits 2" test "$rkt_status" = 2
+rkt_check "entitlements for code signed without the hardened runtime: says so" \
+  rkt_says "RK_ENTITLEMENTS gives entitlements to com.example.sample-tool.plain, but nothing signed here is that, with the hardened runtime (hardened_runtime=bundles)"
+rkt_check "entitlements refused: nothing was signed" eval '! grep -q -- --sign "$rkt_tmp/logs/codesign"'
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.tiny"
+rkt_check "entitlements, a word that isn't IDENTIFIER=PLIST: exits 2" test "$rkt_status" = 2
+rkt_check "entitlements, a word that isn't IDENTIFIER=PLIST: says so" rkt_says "RK_ENTITLEMENTS takes IDENTIFIER=PLIST words"
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.tiny=broken.entitlements"
+rkt_check "entitlements, a file that isn't a property list: refused" rkt_says "which is no property list"
+printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
+rkt_check "entitlements with hardened_runtime=none: exits 2, never signing without them" test "$rkt_status" = 2
+printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
+rkt_check "entitlements for a bare binary, hardened_runtime=all: carried" eval 'test "$rkt_status" = 0 && has_jit "$rkt_tmp/plain"'
+
 printf 'hardened_runtime=always\n' >"$rkt_tmp/root/releasekit.conf"
 sign_bundle RK_ROOT="$rkt_tmp/root"
 rkt_check "a hardened_runtime it doesn't know: exits 2" test "$rkt_status" = 2

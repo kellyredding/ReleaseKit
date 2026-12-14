@@ -5,7 +5,7 @@
 # and the two allowances pass, and the allowances allow nothing else.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-boundary.XXXXXX")"
 trap 'rm -rf "${tmp:?}"' EXIT
 
 failures=0

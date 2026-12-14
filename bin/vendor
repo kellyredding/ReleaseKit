@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vendors a tagged ReleaseKit into an app: that tag's scripts/ and
-# test/installer into APP/vendor/ReleaseKit/, with VERSION holding the tag and
-# SHA256SUMS every file's checksum, and writes vendor/ReleaseKit/bin/check for
+# test/installer into APP/vendor/ReleaseKit/, with VERSION holding the tag and,
+# on its second line, the tag's commit, and SHA256SUMS every file's checksum, and writes vendor/ReleaseKit/bin/check for
 # the app's own checks. Nothing is fetched while the app builds.
 #
 # What it does with the installer follows the app's releasekit.conf:
@@ -31,12 +31,12 @@ git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null \
 app="$(cd "$app" && pwd)"
 [[ "$app" != "$root" ]] || rkvd_die "an app vendors ReleaseKit, not ReleaseKit itself."
 
-stage="$(mktemp -d)"
+stage="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor.XXXXXX")"
 trap 'rm -rf "${stage:?}"' EXIT
 vendored="$stage/ReleaseKit"
 mkdir -p "$vendored/bin"
 git -C "$root" archive "$tag" scripts test/installer | tar -x -C "$vendored"
-printf '%s\n' "$tag" > "$vendored/VERSION"
+printf '%s\n%s\n' "$tag" "$(git -C "$root" rev-parse "$tag^{commit}")" > "$vendored/VERSION"
 
 # The tag's own reading of releasekit.conf, which refuses what it doesn't know.
 settings="$(bash "$vendored/scripts/vendor-check.sh" settings "$app")" || exit

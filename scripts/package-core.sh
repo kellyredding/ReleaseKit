@@ -1,42 +1,73 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
-# Packages an app: once the app's checks pass, builds its binaries, signs each,
-# and writes one archive for its install.sh:
+# Packages an app: once the app's checks pass, builds its artifacts, signs
+# each, and writes one archive for its install.sh:
 #
 #   <out>/RK_ASSET
 #   <out>/RK_ASSET.sha256
 #
-# The archive holds one folder, RK_TOOL, with bin/<each binary>, VERSION and
-# manifest.json. Sourced, with the script's own arguments, by the app's
-# bin/package:
+# The archive holds one folder, RK_TOOL, with bin/<each binary>, each .app
+# bundle, the paths RK_STAGED_PATHS names, VERSION and manifest.json. Sourced,
+# with the script's own arguments, by the app's bin/package:
 #
 #   . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
 #
 # The app sets first:
 #
-#   RK_TOOL              its name: the archive's folder, and its messages
+#   RK_TOOL              its name: the archive's folder, and its main binary
 #   RK_ASSET             the archive's name, as its releases carry it
-#   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its name>
+#   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its
+#                        name>; each bundle's CFBundleIdentifier is this prefix
+#                        or starts with it and a dot
 #   RK_MIN_MACOS         the oldest macOS release it builds on (a major version)
 #   RK_TOOLS             the commands its checks and build need, beyond the
 #                        core's own (optional)
+#   RK_DISPLAY_NAME      its name in messages (optional; default RK_TOOL)
+#   RK_SIGNING_LABEL     what is signed, to whoever approves the signing
+#                        (optional; default RK_DISPLAY_NAME)
+#   RK_BINARY_COPIES     COPY=SOURCE words: bin/COPY is a copy of the signed
+#                        binary SOURCE, made after signing, carrying its
+#                        signature (optional)
+#   RK_STAGED_PATHS      SRC=DEST words: SRC, under the app's root, staged as
+#                        DEST in the archive folder, as it is and unsigned
+#                        (optional)
+#   RK_ALLOWED_LIBRARY_ROOTS  roots under Homebrew or /usr/local an artifact
+#                        may load libraries from (optional; default none)
 #
 # and defines:
 #
 #   rk_checks   the app's gates before the build; a failure stops packaging
-#   rk_build    builds optimized, printing each built binary's path, one a line,
-#               and nothing else on stdout
+#   rk_build    builds optimized, printing each artifact's path, one a line,
+#               and nothing else on stdout: a binary, or a .app bundle whose
+#               CFBundleShortVersionString is VERSION's
 #
-# with the signing settings signing-env.sh lists. Both functions run in this
-# shell; rk_say prints a step's line, rk_run_logged NAME COMMAND... keeps a
-# step's output in a log shown only when it fails, and RK_LOG_DIR holds those
-# logs. The app's root is RK_ROOT,
-# by default the folder above its bin/package; VERSION there holds X.Y.Z.
+# and, optionally:
+#
+#   rk_preflight          more of what this machine needs to build a release,
+#                         run with --preflight and before every build; a
+#                         non-zero status refuses the build
+#   rk_manifest_fields VERSION
+#                         prints manifest fields of the app's own, one a line,
+#                         each "key": <one line of JSON>
+#
+# with the signing settings signing-env.sh lists. The checks and the build run
+# in this shell, with gh's GitHub sign-in lent to git (git-credentials.sh);
+# rk_say prints a step's line, rk_run_logged NAME COMMAND... keeps a step's
+# output in a log shown only when it fails, RK_LOG_DIR holds those logs, and
+# rk_xcodebuild is xcodebuild using the system's git. The app's root is
+# RK_ROOT, by default the folder above its bin/package; VERSION there holds
+# X.Y.Z, and releasekit.conf its choices (settings.sh).
 
 rkp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$rkp_dir/settings.sh"
+# shellcheck source=SCRIPTDIR/artifacts.sh
+. "$rkp_dir/artifacts.sh"
+# shellcheck source=SCRIPTDIR/git-credentials.sh
+. "$rkp_dir/git-credentials.sh"
 
-# Within rk_build, whose stdout is its list of binaries, a step's line goes to
+# Within rk_build, whose stdout is its list of artifacts, a step's line goes to
 # stderr.
 rkp_in_build=false
 rk_say() {
@@ -46,8 +77,8 @@ rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
 
 rkp_usage() {
   cat <<USAGE
-Builds $RK_TOOL optimized, once its checks pass, signs it, and writes one
-archive for install.sh: <out>/$RK_ASSET and its .sha256.
+Builds $RK_DISPLAY_NAME optimized, once its checks pass, signs it, and writes
+one archive for install.sh: <out>/$RK_ASSET and its .sha256.
 
 Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
        bin/package --preflight
@@ -70,6 +101,9 @@ done
 for rkp_hook in rk_checks rk_build; do
   declare -F "$rkp_hook" >/dev/null || { echo "bin/package: the app defines no $rkp_hook" >&2; exit 2; }
 done
+RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
+RK_SIGNING_LABEL="${RK_SIGNING_LABEL:-$RK_DISPLAY_NAME}"
+rk_settings_check bin/package "$RK_ROOT" || exit 2
 
 rkp_local=false
 rkp_preflight=false
@@ -90,15 +124,40 @@ done
   || { echo "bin/package: --sign takes op or adhoc, not '$rkp_sign'" >&2; exit 2; }
 [[ "$rkp_out" == /* ]] || rkp_out="$PWD/$rkp_out"
 
+# The app's word lists, refused here rather than after the build.
+rkp_copies=()
+for rkp_word in ${RK_BINARY_COPIES:-}; do
+  [[ "$rkp_word" =~ ^[^=/]+=[^=/]+$ ]] \
+    || { echo "bin/package: RK_BINARY_COPIES takes COPY=SOURCE words, not '$rkp_word'" >&2; exit 2; }
+  rkp_copies+=("$rkp_word")
+done
+rkp_staged_paths=()
+for rkp_word in ${RK_STAGED_PATHS:-}; do
+  rkp_dest="${rkp_word#*=}"
+  [[ "$rkp_word" == ?*=?* && "$rkp_dest" != /* && "/$rkp_dest/" != */../* \
+     && "$rkp_dest" != bin && "$rkp_dest" != bin/* && "$rkp_dest" != VERSION \
+     && "$rkp_dest" != manifest.json && "${rkp_dest%%/*}" != *.app ]] \
+    || { echo "bin/package: RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json or a bundle), not '$rkp_word'" >&2; exit 2; }
+  rkp_staged_paths+=("$rkp_word")
+done
+
 # --- Preflight ---------------------------------------------------------------
 
-[[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_TOOL releases are built on Apple Silicon (arm64) only."
+[[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_DISPLAY_NAME releases are built on Apple Silicon (arm64) only."
 rkp_macos="$(sw_vers -productVersion)"
 (( ${rkp_macos%%.*} >= RK_MIN_MACOS )) || rk_die "macOS $RK_MIN_MACOS or later is required (this machine runs $rkp_macos)."
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
-for rkp_cmd in git xcrun tar shasum otool codesign ${RK_TOOLS:-}; do
+for rkp_cmd in git gh xcrun tar shasum otool codesign ditto ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
 done
+# Called bare in a subshell, so set -e holds inside the hook.
+if declare -F rk_preflight >/dev/null; then
+  set +e
+  (set -e; cd "$RK_ROOT"; rk_preflight)
+  rkp_status=$?
+  set -e
+  (( rkp_status == 0 )) || rk_die "rk_preflight says this machine can't build $RK_DISPLAY_NAME (exit $rkp_status)."
+fi
 $rkp_preflight && exit 0
 
 cd "$RK_ROOT"
@@ -141,7 +200,10 @@ rkp_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 rkp_built_from="$rkp_commit"
 $rkp_dirty && rkp_built_from+=", uncommitted changes"
 
-rk_say "Packaging $RK_TOOL $rkp_version ($rkp_built_from), signing: $rkp_sign"
+# Private packages are fetched with gh's sign-in, lent to this build alone.
+rk_git_credentials_from_gh bin/package || exit 1
+
+rk_say "Packaging $RK_DISPLAY_NAME $rkp_version ($rkp_built_from), signing: $rkp_sign"
 
 # Build tools are loud on stderr even when they succeed. Keep each step's
 # output in a log and show its tail only when the step fails.
@@ -164,16 +226,39 @@ rkp_in_build=true
 rk_build > "$rkp_built"
 rkp_in_build=false
 rkp_binaries=()
+rkp_bundles=()
 while IFS= read -r rkp_line; do
   [[ -n "$rkp_line" ]] || continue
-  [[ -x "$rkp_line" && -f "$rkp_line" ]] || rk_die "rk_build printed $rkp_line, which is no built binary"
-  rkp_binaries+=("$rkp_line")
+  if rk_is_bundle "$rkp_line"; then
+    rkp_bundles+=("$rkp_line")
+  elif [[ -x "$rkp_line" && -f "$rkp_line" ]]; then
+    rkp_binaries+=("$rkp_line")
+  else
+    rk_die "rk_build printed $rkp_line, which is no built binary or .app bundle"
+  fi
 done < "$rkp_built"
-(( ${#rkp_binaries[@]} > 0 )) || rk_die "rk_build printed no binary"
+(( ${#rkp_binaries[@]} + ${#rkp_bundles[@]} > 0 )) || rk_die "rk_build printed no artifact"
+
+# A bundle's name, version and identifier, refused before anything is staged.
+for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
+  rkp_name="$(basename "$rkp_bundle")"
+  [[ "$rkp_name" != *[\"\\]* ]] || rk_die "the bundle $rkp_name has a quote or a backslash in its name"
+  rkp_plist="$rkp_bundle/Contents/Info.plist"
+  [[ -f "$rkp_plist" ]] || rk_die "$rkp_name has no Contents/Info.plist"
+  rkp_exe="$(rk_plist_value "$rkp_plist" CFBundleExecutable)"
+  rk_is_macho "$rkp_bundle/Contents/MacOS/$rkp_exe" \
+    || rk_die "$rkp_name's CFBundleExecutable, '$rkp_exe', is no Mach-O file in Contents/MacOS"
+  rkp_bundle_version="$(rk_plist_value "$rkp_plist" CFBundleShortVersionString)"
+  [[ "$rkp_bundle_version" == "$rkp_version" ]] \
+    || rk_die "$rkp_name's CFBundleShortVersionString is '$rkp_bundle_version', but VERSION says $rkp_version. Bump both."
+  rkp_bundle_id="$(rk_plist_value "$rkp_plist" CFBundleIdentifier)"
+  [[ "$rkp_bundle_id" == "$RK_BINARY_ID_PREFIX" || "$rkp_bundle_id" == "$RK_BINARY_ID_PREFIX".* ]] \
+    || rk_die "$rkp_name's CFBundleIdentifier, '$rkp_bundle_id', is not $RK_BINARY_ID_PREFIX or under it"
+done
 
 # --- Stage -------------------------------------------------------------------
 
-rkp_work="$(mktemp -d)"
+rkp_work="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-stage.XXXXXX")"
 rkp_packaged=false
 # shellcheck disable=SC2329 # run by the trap below
 rkp_cleanup() {
@@ -186,26 +271,41 @@ trap rkp_cleanup EXIT
 rkp_stage="$rkp_work/$RK_TOOL"
 mkdir -p "$rkp_stage/bin"
 rkp_staged=()
-for rkp_binary in "${rkp_binaries[@]}"; do
+for rkp_binary in ${rkp_binaries[@]+"${rkp_binaries[@]}"}; do
   rkp_name="$(basename "$rkp_binary")"
   [[ ! -e "$rkp_stage/bin/$rkp_name" ]] || rk_die "rk_build printed two binaries named $rkp_name"
   cp "$rkp_binary" "$rkp_stage/bin/$rkp_name"
   rkp_staged+=("$rkp_stage/bin/$rkp_name")
 done
-
-# A release binary that loads a library from Homebrew or /usr/local starts
-# only on machines that happen to have that library where this one does.
-for rkp_binary in "${rkp_staged[@]}"; do
-  rkp_libs="$(otool -L "$rkp_binary")"
-  [[ "$rkp_libs" != *"/opt/homebrew/"* && "$rkp_libs" != *"/usr/local/"* ]] \
-    || rk_die "$(basename "$rkp_binary") links a library outside the system:"$'\n'"$rkp_libs"
+for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
+  rkp_name="$(basename "$rkp_bundle")"
+  [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "rk_build printed two bundles named $rkp_name"
+  ditto "$rkp_bundle" "$rkp_stage/$rkp_name"
+  rkp_staged+=("$rkp_stage/$rkp_name")
+done
+for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
+  [[ -f "$rkp_stage/bin/${rkp_copy#*=}" ]] \
+    || rk_die "RK_BINARY_COPIES copies ${rkp_copy#*=}, which rk_build printed no binary of"
+  [[ ! -e "$rkp_stage/bin/${rkp_copy%%=*}" ]] \
+    || rk_die "RK_BINARY_COPIES makes ${rkp_copy%%=*}, which rk_build already printed"
+done
+for rkp_path in ${rkp_staged_paths[@]+"${rkp_staged_paths[@]}"}; do
+  rkp_src="${rkp_path%%=*}"
+  rkp_dest="${rkp_path#*=}"
+  [[ -e "$RK_ROOT/$rkp_src" ]] || rk_die "RK_STAGED_PATHS stages $rkp_src, which isn't there"
+  [[ ! -e "$rkp_stage/$rkp_dest" ]] || rk_die "RK_STAGED_PATHS stages two things as $rkp_dest"
+  ditto "$RK_ROOT/$rkp_src" "$rkp_stage/$rkp_dest"
 done
 
-rk_say "Signing $RK_TOOL ($rkp_sign)"
+for rkp_artifact in "${rkp_staged[@]}"; do
+  rk_check_libraries "$rkp_artifact"
+done
+
+rk_say "Signing $RK_SIGNING_LABEL ($rkp_sign)"
 # Not logged and not piped: op talks to the 1Password app on the user's
 # behalf, and signing may need to ask the user to approve it.
 # shellcheck disable=SC2034 # what sign.sh tells the key source is being signed
-RK_SIGNING_WHAT="$RK_TOOL $rkp_version ($rkp_built_from)"
+RK_SIGNING_WHAT="$RK_DISPLAY_NAME $rkp_version ($rkp_built_from)"
 # shellcheck source=SCRIPTDIR/sign.sh
 . "$rkp_dir/sign.sh"
 # Called bare, not in an if or a ||, so the signing's own set -e holds.
@@ -219,42 +319,98 @@ if (( rkp_status != 0 )); then
   exit "$rkp_status"
 fi
 
-rkp_sums=()
-for rkp_binary in "${rkp_staged[@]}"; do
-  rkp_name="$(basename "$rkp_binary")"
-  codesign --verify --strict "$rkp_binary" || rk_die "the signed $rkp_name does not verify"
-  # Output is captured before matching: under pipefail, `| grep -q` exits on
-  # its match, the writer dies of SIGPIPE, and the pipeline fails.
-  rkp_signature="$(codesign -dv --verbose=2 "$rkp_binary" 2>&1)"
-  [[ "$rkp_signature" == *$'\nAuthority='* || "$rkp_sign" == "adhoc" ]] \
-    || rk_die "signing $rkp_name with the release identity failed"
-  [[ "$rkp_signature" == *$'\n'"Identifier=$RK_BINARY_ID_PREFIX.$rkp_name"$'\n'* ]] \
-    || rk_die "$rkp_name is not signed as $RK_BINARY_ID_PREFIX.$rkp_name"
-  rkp_sums+=("$rkp_name:$(shasum -a 256 "$rkp_binary" | cut -d' ' -f1)")
+# A copy carries its source's signature: copied after signing, byte for byte.
+for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
+  cp -p "$rkp_stage/bin/${rkp_copy#*=}" "$rkp_stage/bin/${rkp_copy%%=*}"
 done
+
+rkp_how=identity
+[[ "$rkp_sign" == op ]] || rkp_how=adhoc
+rkp_sums=()
+for rkp_binary in "$rkp_stage"/bin/*; do
+  [[ -f "$rkp_binary" ]] || continue
+  rkp_name="$(basename "$rkp_binary")"
+  rkp_id_name="$rkp_name"
+  for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
+    [[ "${rkp_copy%%=*}" != "$rkp_name" ]] || rkp_id_name="${rkp_copy#*=}"
+  done
+  rk_check_signed "$rkp_how" "$rkp_binary" binary "$RK_BINARY_ID_PREFIX.$rkp_id_name" "$rkp_name"
+  rkp_sums+=("$rkp_name:$(rk_artifact_sha256 "$rkp_binary")")
+done
+rkp_bundle_lines=()
+for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
+  rkp_name="$(basename "$rkp_bundle")"
+  rkp_bundle_id="$(rk_plist_value "$rkp_stage/$rkp_name/Contents/Info.plist" CFBundleIdentifier)"
+  rk_check_bundle_signed "$rkp_how" "$rkp_stage/$rkp_name" "$rkp_bundle_id"
+  rkp_bundle_lines+=("$(printf '{"name": "%s", "identifier": "%s", "version": "%s", "sha256": "%s"}' \
+    "$rkp_name" "$rkp_bundle_id" "$rkp_version" "$(rk_artifact_sha256 "$rkp_stage/$rkp_name")")")
+done
+
+# The app's own fields: one a line, each "key": <one line of JSON>.
+rkp_fields=()
+if declare -F rk_manifest_fields >/dev/null; then
+  set +e
+  rkp_field_text="$(set -e; rk_manifest_fields "$rkp_version")"
+  rkp_status=$?
+  set -e
+  (( rkp_status == 0 )) || rk_die "rk_manifest_fields failed (exit $rkp_status)"
+  while IFS= read -r rkp_line; do
+    [[ -n "$rkp_line" ]] || continue
+    [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
+      || rk_die "rk_manifest_fields printed '$rkp_line', not \"key\": <one line of JSON>"
+    case "${BASH_REMATCH[1]}" in
+      version|commit|dirty|built_at|signing|binary_sha256|binaries_sha256|bundles)
+        rk_die "rk_manifest_fields printed \"${BASH_REMATCH[1]}\", which the manifest's own field is" ;;
+    esac
+    rkp_fields+=("${rkp_line%,}")
+  done <<<"$rkp_field_text"
+fi
 
 printf '%s\n' "$rkp_version" > "$rkp_stage/VERSION"
 # One field a line, two spaces in: install-core.sh's rki_manifest_field reads
-# it so. One binary's checksum is binary_sha256; several are name:sha256 pairs.
+# it so. One binary's checksum is binary_sha256; several are name:sha256
+# pairs. Each bundle is a line of the bundles list.
+rkp_manifest_lines=(
+  "\"version\": \"$rkp_version\""
+  "\"commit\": \"$rkp_commit\""
+  "\"dirty\": $rkp_dirty"
+  "\"built_at\": \"$rkp_built_at\""
+  "\"signing\": \"$rkp_sign\""
+)
+if (( ${#rkp_sums[@]} == 1 )); then
+  rkp_manifest_lines+=("\"binary_sha256\": \"${rkp_sums[0]#*:}\"")
+elif (( ${#rkp_sums[@]} > 1 )); then
+  rkp_manifest_lines+=("\"binaries_sha256\": \"${rkp_sums[*]}\"")
+fi
+rkp_manifest_lines+=(${rkp_fields[@]+"${rkp_fields[@]}"})
 {
   printf '{\n'
-  printf '  "version": "%s",\n' "$rkp_version"
-  printf '  "commit": "%s",\n' "$rkp_commit"
-  printf '  "dirty": %s,\n' "$rkp_dirty"
-  printf '  "built_at": "%s",\n' "$rkp_built_at"
-  printf '  "signing": "%s",\n' "$rkp_sign"
-  if (( ${#rkp_sums[@]} == 1 )); then
-    printf '  "binary_sha256": "%s"\n' "${rkp_sums[0]#*:}"
-  else
-    printf '  "binaries_sha256": "%s"\n' "${rkp_sums[*]}"
+  rkp_last=$(( ${#rkp_manifest_lines[@]} - 1 ))
+  for rkp_i in "${!rkp_manifest_lines[@]}"; do
+    rkp_sep=","
+    (( rkp_i < rkp_last || ${#rkp_bundle_lines[@]} > 0 )) || rkp_sep=""
+    printf '  %s%s\n' "${rkp_manifest_lines[$rkp_i]}" "$rkp_sep"
+  done
+  if (( ${#rkp_bundle_lines[@]} > 0 )); then
+    printf '  "bundles": [\n'
+    rkp_last=$(( ${#rkp_bundle_lines[@]} - 1 ))
+    for rkp_i in "${!rkp_bundle_lines[@]}"; do
+      rkp_sep=","
+      (( rkp_i < rkp_last )) || rkp_sep=""
+      printf '    %s%s\n' "${rkp_bundle_lines[$rkp_i]}" "$rkp_sep"
+    done
+    printf '  ]\n'
   fi
   printf '}\n'
 } > "$rkp_stage/manifest.json"
+# A field of the app's that isn't JSON would reach every install record.
+plutil -convert xml1 -o /dev/null -- "$rkp_stage/manifest.json" >/dev/null 2>&1 \
+  || rk_die "manifest.json is not JSON a property list can hold; check rk_manifest_fields:"$'\n'"$(cat "$rkp_stage/manifest.json")"
 
 # --- Archive -----------------------------------------------------------------
 
 mkdir -p "$rkp_out"
-# No AppleDouble (._) entries for the binaries' extended attributes.
+# No AppleDouble (._) entries for the artifacts' extended attributes.
 COPYFILE_DISABLE=1 tar -czf "$rkp_out/$RK_ASSET" -C "$rkp_work" "$RK_TOOL"
 (cd "$rkp_out" && shasum -a 256 "$RK_ASSET" > "$RK_ASSET.sha256")
 

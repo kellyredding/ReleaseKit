@@ -1,8 +1,5 @@
 #!/usr/bin/env bash
 # Installs example-tool, a stand-in kept to RULES.md for test/installer.
-
-# One compound command, so bash reads all of it before running any: a script
-# cut short on its way in runs nothing.
 {
 set -euo pipefail
 
@@ -34,7 +31,7 @@ done
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/example-tool.XXXXXX")"
 trap 'rm -rf "${work:?}"' EXIT
 
 # --- Fetch -------------------------------------------------------------------

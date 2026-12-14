@@ -27,17 +27,20 @@
 # 1Password at this machine (rk_signing_at_machine).
 #
 #   rk_key_source SIGNING LABEL WHAT FETCH FILE
-#       Gets the identity into FILE. Sets RK_KEY_VIA to local, when FETCH ran
-#       in this shell at this machine and wrote FILE and the password
-#       (rk_signing_at_machine LABEL FETCH does that), or remote, when the hook
-#       wrote FILE itself and set RK_KEY_PASSWORD. Either way, once it returns
-#       0 the key is the hook's: ReleaseKit never reads 1Password again. A
-#       non-zero return refuses the signing, and its status passes through
-#       sign.sh, bin/package and bin/release unchanged (an app's own codes,
-#       such as 3 to 6, are never remapped). WHAT says what is being signed,
-#       for whoever approves it.
+#       Gets the identity into FILE. Returns 0 having set RK_KEY_VIA to one of
+#       two words, the hook's whole answer: local, when FETCH ran in this shell
+#       at this machine and wrote FILE and the password (rk_signing_at_machine
+#       LABEL FETCH does that), or remote, when the hook wrote FILE itself and
+#       set RK_KEY_PASSWORD. Either way the key is then the hook's: ReleaseKit
+#       never reads 1Password again. Any other status refuses the signing and
+#       is the exit status of sign.sh, bin/package and bin/release, unchanged;
+#       ReleaseKit gives no code a meaning of its own. A hook that would rather
+#       fall back to 1Password than refuse runs rk_signing_at_machine itself
+#       and answers local. It is called bare, so set -e holds inside it. WHAT
+#       says what is being signed, for whoever approves it.
 #   rk_key_done SIGNING signed|failed [MESSAGE]
-#       Called once, after a remote key, with how the signing ended.
+#       Called once, after a remote key, with how the signing ended. Its own
+#       status is ignored.
 
 RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 [[ -n "${RK_PIN_WHERE:-}" ]] || RK_PIN_WHERE="RK_RELEASE_SHA1 in the app's settings"
@@ -48,7 +51,7 @@ RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 rk_signing_at_machine() {
   local label="$1" fetch="$2" tries="${RK_SIGNING_TRIES:-20}" pause="${RK_SIGNING_PAUSE:-3}"
   local errors attempt last_error=""
-  errors="$(mktemp)"
+  errors="$(mktemp "${TMPDIR:-/tmp}/releasekit-op.XXXXXX")"
   for (( attempt = 1; attempt <= tries; attempt++ )); do
     if "$fetch" >/dev/null 2>"$errors"; then
       rm -f "${errors:?}"
@@ -88,12 +91,13 @@ rk_wait_for_op() {
 
 # Gets the identity into FILE through the app's key source hook, or 1Password
 # at this machine without one. Sets RK_KEY_VIA (local or remote) and, for
-# remote, RK_KEY_PASSWORD. Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
+# remote, RK_KEY_PASSWORD. Called bare, under set -e: a hook's non-zero status
+# ends the caller with that status. Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
 rk_signing_obtain() {
   # shellcheck disable=SC2034 # read by sign.sh
   RK_KEY_VIA="" RK_KEY_PASSWORD=""
   if declare -F rk_key_source >/dev/null; then
-    rk_key_source "$@" || return
+    rk_key_source "$@"
     case "$RK_KEY_VIA" in
       local|remote) return 0 ;;
     esac
@@ -108,7 +112,11 @@ rk_signing_obtain() {
 # rk_key_done. Usage: rk_signing_done SIGNING signed|failed [MESSAGE]
 rk_signing_done() {
   declare -F rk_key_done >/dev/null || return 0
-  rk_key_done "$@" || true
+  # In a subshell under set -e, never in a ||, so a failing command in the hook
+  # ends it there; its status is then ignored.
+  set +e
+  (set -e; rk_key_done "$@")
+  set -e
 }
 
 # Returns 1 naming the account variable when it is unset or empty, never

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# The sample app, packaged, signed and verified with a real identity: a
+# throwaway self-signed certificate made here, handed to the signing by the
+# key source hook, in a sandboxed HOME, so the keychain search list it changes
+# is the sandbox's and never this machine's. bin/release --dry-run then checks
+# the bundle, its nested code and the binary against that pin, with the real
+# security and codesign; gh and op are fakes, and op is never asked.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-bundle-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+rkt_snapshot "$rkt_tmp/snapshot"
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+rm -f "${fakebin:?}/security" "${fakebin:?}/codesign"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+real_list="$(security list-keychains -d user)"
+
+# The throwaway identity, named as the sample app's.
+identity="$rkt_tmp/identity"
+mkdir -p "$identity"
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -keyout "$identity/key.pem" -out "$identity/cert.pem" -subj "/CN=$RKT_IDENTITY" \
+  -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
+  -addext "basicConstraints=critical,CA:false" 2>/dev/null
+export RKT_P12="$identity/signing.p12" RKT_P12_PASSWORD="throwaway-$$"
+/usr/bin/openssl pkcs12 -export -inkey "$identity/key.pem" -in "$identity/cert.pem" \
+  -out "$RKT_P12" -passout "pass:$RKT_P12_PASSWORD" -name "$RKT_IDENTITY"
+pin="$(/usr/bin/openssl x509 -in "$identity/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+# shellcheck disable=SC2016 # expanded when the app runs
+printf '%s\n' \
+  "RK_RELEASE_SHA1=\"$pin\"" \
+  'rk_key_source() { cp "$RKT_P12" "$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_P12_PASSWORD"; }' \
+  'rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }' \
+  >>"$app/bin/lib/app.sh"
+rkt_git -C "$app" commit -qam "sample-tool's throwaway identity"
+origin="$rkt_tmp/origin.git"
+rkt_git init -q --bare "$origin"
+rkt_git -C "$app" remote add origin "$origin"
+rkt_git -C "$app" push -q origin main
+
+home="$rkt_tmp/home"
+mkdir -p "$home/Library/Preferences"
+
+echo "a bundle, with a throwaway identity"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" env -i PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" TMPDIR="$rkt_tmp" \
+  RKT_LOGS="$RKT_LOGS" RKT_STATE="$RKT_STATE" RKT_ASSET="$RKT_ASSET" RKT_HOOKS="$RKT_HOOKS" \
+  RKT_P12="$RKT_P12" RKT_P12_PASSWORD="$RKT_P12_PASSWORD" \
+  SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item \
+  bin/release --dry-run
+rkt_check "a dry run: exits 0" test "$rkt_status" = 0
+rkt_check "a dry run: verifies every artifact against the throwaway pin" \
+  rkt_says "archive verified: sample-tool 0.0.1, signed by $RKT_IDENTITY ($pin)"
+rkt_check "a dry run: the signing is reported signed, once" test "$(grep -c '^key done sample-tool signed' "$RKT_HOOKS")" = 1
+rkt_check "a dry run: never asked op" test "$(rkt_calls op)" = 0
+rkt_check "this machine's keychain search list is as it was" test "$(security list-keychains -d user)" = "$real_list"
+rkt_check "the sandbox's search list is as it was, empty" \
+  test -z "$(HOME="$home" security list-keychains -d user)"
+
+unpacked="$rkt_tmp/unpacked"
+mkdir -p "$unpacked"
+tar -xzf "$app/dist/$RKT_ASSET" -C "$unpacked"
+viewer="$unpacked/sample-tool/Sample Viewer.app"
+signature() { codesign -dv --verbose=2 "$1" 2>&1; }
+for piece in "" /Contents/Helpers/sample-helper /Contents/Frameworks/libsample.dylib; do
+  signature "$viewer$piece" >"$rkt_tmp/out"
+  rkt_check "Sample Viewer.app$piece: signed by the throwaway identity" rkt_says "Authority=$RKT_IDENTITY"
+  rkt_check "Sample Viewer.app$piece: with the hardened runtime" rkt_says "(runtime)"
+done
+rkt_check "Sample Viewer.app: verifies with its nested code" codesign --verify --deep --strict "$viewer"
+signature "$unpacked/sample-tool/bin/sample-tool" >"$rkt_tmp/out"
+rkt_check "bin/sample-tool: signed by the throwaway identity" rkt_says "Authority=$RKT_IDENTITY"
+rkt_check "bin/sample-tool: without the hardened runtime" rkt_not_says "runtime"
+
+rkt_done bundle-spec

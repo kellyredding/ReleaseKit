@@ -4,7 +4,7 @@
 # reading the app's wrapped setting.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -48,10 +48,16 @@ rkt_check "refuses an assembled installer without install.app.sh, naming install
 fresh_app "$app"
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
 rkt_check "vendors: exits 0" test "$rkt_status" = 0
-rkt_check "vendors: VERSION holds the tag" test "$(cat "$app/vendor/ReleaseKit/VERSION")" = v0.0.0
-rkt_check "vendors: the cores, sign.sh and the installer test" \
+rkt_check "vendors: VERSION's first line is the tag" test "$(head -1 "$app/vendor/ReleaseKit/VERSION")" = v0.0.0
+rkt_check "vendors: VERSION's second line is the tag's commit" \
+  test "$(sed -n 2p "$app/vendor/ReleaseKit/VERSION")" = "$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}')"
+rkt_check "vendors: the cores, what they share, sign.sh and the installer test" \
   test -f "$app/vendor/ReleaseKit/scripts/release-core.sh" -a -f "$app/vendor/ReleaseKit/scripts/sign.sh" \
-  -a -x "$app/vendor/ReleaseKit/test/installer"
+  -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
+  -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -x "$app/vendor/ReleaseKit/test/installer"
+rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+rkt_check "vendor-check.sh settings: every choice, with its default" \
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles "
 rkt_check "vendors: no self-test, fixture or sample" \
   test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
 rkt_check "assembles install.sh with one line { of its own" test "$(grep -cx '{' "$app/install.sh")" = 1

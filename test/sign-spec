@@ -7,7 +7,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
-rkt_tmp="$(mktemp -d)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -24,6 +24,8 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   local         the hook runs FETCH, as an app's machine route does
 #   status N      the hook returns N
 #   via X         the hook sets RK_KEY_VIA to X
+#   midfail       a command in the hook fails before it would answer remote
+# With RKT_DONE_FAILS set, rk_key_done fails before its last line.
 driver="$rkt_tmp/driver.sh"
 cat >"$driver" <<'EOF'
 set -euo pipefail
@@ -33,13 +35,17 @@ RK_IDENTITY="Sample Tool Release Signing"
 RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
 RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
 RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
-rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
+rk_key_done() {
+  [ -z "${RKT_DONE_FAILS:-}" ] || false
+  echo "key done $*" >>"$RKT_HOOKS"
+}
 case "$RKT_HOOK" in
   none) unset -f rk_key_done ;;
   remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
   local) rk_key_source() { echo "source $1 $2 $3" >>"$RKT_HOOKS"; "$4" || return; RK_KEY_VIA=local; } ;;
   status) rk_key_source() { return "$RKT_HOOK_ARG"; } ;;
   via) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA="$RKT_HOOK_ARG" RK_KEY_PASSWORD=stand-in; } ;;
+  midfail) rk_key_source() { false; printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
 esac
 . "$RKT_SCRIPTS/sign.sh"
 rk_sign "$@"
@@ -133,6 +139,110 @@ rkt_check "the hook refusing: says how to build without it" rkt_says "To build w
 signs "the hook saying neither local nor remote" via elsewhere --
 rkt_check "neither local nor remote: refused" test "$rkt_status" = 1
 rkt_check "neither local nor remote: says so" rkt_says "rk_key_source set RK_KEY_VIA to 'elsewhere', not local or remote"
+
+: >"$rkt_tmp/logs/codesign"
+signs "a command failing inside the hook" midfail --
+rkt_check "a command failing inside the hook: set -e holds there, and the signing ends 1" test "$rkt_status" = 1
+rkt_check "a command failing inside the hook: nothing was signed" \
+  test "$(grep -c -- '--sign' "$rkt_tmp/logs/codesign" 2>/dev/null || true)" = 0
+
+: >"$rkt_tmp/logs/codesign"
+signs "rk_key_done failing" remote -- RKT_DONE_FAILS=1
+rkt_check "rk_key_done failing: the signing still succeeds" test "$rkt_status" = 0
+rkt_check "rk_key_done failing: set -e holds inside it" test "$(grep -c '^key done' "$RKT_HOOKS")" = 0
+
+# --- Bundles ----------------------------------------------------------------------
+
+echo "sign.sh, bundles"
+
+# Usage: tiny_plist EXECUTABLE IDENTIFIER PACKAGE-TYPE
+tiny_plist() {
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+    '<plist version="1.0"><dict>' \
+    "<key>CFBundleExecutable</key><string>$1</string>" \
+    "<key>CFBundleIdentifier</key><string>$2</string>" \
+    "<key>CFBundlePackageType</key><string>$3</string>" \
+    '<key>CFBundleShortVersionString</key><string>0.0.1</string>' \
+    '</dict></plist>'
+}
+
+# A bundle whose executable, helper and framework are copies of a system
+# binary, made fresh for each case. Usage: tiny_bundle DIR
+tiny_bundle() {
+  local inner="$1/Contents/Frameworks/Inner.framework"
+  rm -rf "${1:?}"
+  mkdir -p "$1/Contents/MacOS" "$1/Contents/Helpers" "$inner/Versions/A/Resources"
+  cp /usr/bin/true "$1/Contents/MacOS/Tiny"
+  cp /usr/bin/true "$1/Contents/Helpers/tiny-helper"
+  cp /usr/bin/true "$inner/Versions/A/Inner"
+  ln -s A "$inner/Versions/Current"
+  ln -s Versions/Current/Inner "$inner/Inner"
+  ln -s Versions/Current/Resources "$inner/Resources"
+  tiny_plist Tiny com.example.sample-tool.tiny APPL >"$1/Contents/Info.plist"
+  tiny_plist Inner com.example.sample-tool.inner FMWK >"$inner/Versions/A/Resources/Info.plist"
+  cp /usr/bin/true "$rkt_tmp/plain"
+}
+bundle="$rkt_tmp/Tiny Thing.app"
+# Usage: sign_bundle [ENV]...: signs the bundle and the plain binary ad hoc,
+# through the fake codesign, which signs for real and logs each call.
+sign_bundle() {
+  tiny_bundle "$bundle"
+  : >"$rkt_tmp/logs/codesign"
+  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    "$scripts/sign.sh" adhoc "$bundle" "$rkt_tmp/plain"
+}
+# The line of the codesign log that signed PATH. Usage: signed_line PATH
+signed_line() { grep -n -- "--sign - .*--timestamp=none $1\$" "$rkt_tmp/logs/codesign" | head -1; }
+flags_of() { codesign -dv "$1" 2>&1 | sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p'; }
+
+sign_bundle
+rkt_check "a bundle: signs" test "$rkt_status" = 0
+rkt_check "a bundle: verifies with its nested code" codesign --verify --deep --strict "$bundle"
+helper_at="$(signed_line "$bundle/Contents/Helpers/tiny-helper" | cut -d: -f1)"
+inner_at="$(signed_line "$bundle/Contents/Frameworks/Inner.framework" | cut -d: -f1)"
+inner_bin_at="$(signed_line "$bundle/Contents/Frameworks/Inner.framework/Versions/A/Inner" | cut -d: -f1)"
+bundle_at="$(signed_line "$bundle" | cut -d: -f1)"
+rkt_check "a bundle: inside-out, the helper before the bundle" test "${helper_at:-99}" -lt "${bundle_at:-0}"
+rkt_check "a bundle: inside-out, a framework's binary before the framework" test "${inner_bin_at:-99}" -lt "${inner_at:-0}"
+rkt_check "a bundle: inside-out, the framework before the bundle" test "${inner_at:-99}" -lt "${bundle_at:-0}"
+rkt_check "a bundle: its own executable is signed with it, not alone" test -z "$(signed_line "$bundle/Contents/MacOS/Tiny")"
+rkt_check "a bundle: no link is signed" test -z "$(signed_line "$bundle/Contents/Frameworks/Inner.framework/Inner")"
+rkt_check "a bundle: a loose piece is named under the prefix" \
+  grep -q -- "--identifier com.example.sample-tool.tiny-helper --sign" "$rkt_tmp/logs/codesign"
+codesign -dv "$bundle" >"$rkt_tmp/out" 2>&1 || true
+rkt_check "a bundle: signed as its CFBundleIdentifier" rkt_says "Identifier=com.example.sample-tool.tiny"
+rkt_check "a bundle: the hardened runtime, by default" test "$(flags_of "$bundle")" = "adhoc,runtime"
+rkt_check "a bundle: its nested code with the hardened runtime too" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc,runtime"
+rkt_check "a bare binary: no hardened runtime by default" test "$(flags_of "$rkt_tmp/plain")" = "adhoc"
+
+mkdir -p "$rkt_tmp/root"
+printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "hardened_runtime=all: the bare binary has it too" test "$(flags_of "$rkt_tmp/plain")" = "adhoc,runtime"
+printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "hardened_runtime=none: the bundle has none" test "$(flags_of "$bundle")" = "adhoc"
+printf 'hardened_runtime=always\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "a hardened_runtime it doesn't know: exits 2" test "$rkt_status" = 2
+rkt_check "a hardened_runtime it doesn't know: names the line" rkt_says "releasekit.conf: not a setting: hardened_runtime=always"
+
+mkdir -p "$rkt_tmp/Not A Bundle"
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/Not A Bundle"
+rkt_check "sign.sh refuses a folder that isn't a .app" rkt_says "sign.sh: not a binary or a .app bundle"
+ln -s "$bundle" "$rkt_tmp/Linked.app"
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/Linked.app"
+rkt_check "sign.sh refuses a link to a bundle" rkt_says "sign.sh: not a binary or a .app bundle"
+
+tiny_bundle "$bundle"
+cp /usr/bin/true "$rkt_tmp/stand-in"
+: >"$RKT_HOOKS"
+rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
+  bash "$driver" op "$bundle" "$rkt_tmp/stand-in"
+rkt_check "a bundle with the release identity: signs" test "$rkt_status" = 0
+rkt_check "a bundle with the release identity: through the throwaway keychain" \
+  grep -q -- "--keychain .*--timestamp=none $bundle\$" "$rkt_tmp/logs/codesign"
+rkt_check "a bundle with the release identity: one signing, reported once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
 
 # --- signing-env.sh -------------------------------------------------------------
 

@@ -1,4 +1,15 @@
 sample-tool/
+sample-tool/Sample Viewer.app/
+sample-tool/Sample Viewer.app/Contents/
+sample-tool/Sample Viewer.app/Contents/Frameworks/
+sample-tool/Sample Viewer.app/Contents/Frameworks/libsample.dylib
+sample-tool/Sample Viewer.app/Contents/Helpers/
+sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper
+sample-tool/Sample Viewer.app/Contents/Info.plist
+sample-tool/Sample Viewer.app/Contents/MacOS/
+sample-tool/Sample Viewer.app/Contents/MacOS/Sample Viewer
+sample-tool/Sample Viewer.app/Contents/_CodeSignature/
+sample-tool/Sample Viewer.app/Contents/_CodeSignature/CodeResources
 sample-tool/VERSION
 sample-tool/bin/
 sample-tool/bin/sample-tool

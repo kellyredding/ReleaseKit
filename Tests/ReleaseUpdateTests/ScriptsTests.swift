@@ -8,7 +8,8 @@ final class ScriptsTests: XCTestCase {
     func testShellcheckPassesEveryScript() throws {
         let scripts = try Self.files(in: "scripts") + Self.files(in: "bin") + [
             "test/installer", "test/installer-selftest",
-            "test/release-core-spec", "test/sign-spec", "test/vendor-spec",
+            "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
+            "test/git-credentials-spec", "test/vendor-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -24,8 +25,20 @@ final class ScriptsTests: XCTestCase {
         try assertPasses(["test/release-core-spec"])
     }
 
+    func testPackagingArtifactsAndTheAppsSettings() throws {
+        try assertPasses(["test/package-spec"])
+    }
+
     func testSigningAndTheKeySourceHook() throws {
         try assertPasses(["test/sign-spec"])
+    }
+
+    func testABundleSignedAndVerifiedWithAThrowawayIdentity() throws {
+        try assertPasses(["test/bundle-spec"])
+    }
+
+    func testGitBorrowsGhsSignInForTheBuildAlone() throws {
+        try assertPasses(["test/git-credentials-spec"])
     }
 
     func testVendoring() throws {

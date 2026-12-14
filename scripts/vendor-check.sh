@@ -11,11 +11,8 @@
 #                                    install.app.sh (an assembled installer
 #                                    only)
 #
-# The app's own releasekit.conf, when it has one, holds its settings, one
-# KEY=VALUE a line (README.md, "The app's settings"):
-#
-#   installer=assembled|own   default assembled
-#   wrapped=true|false        default true
+# The app's own releasekit.conf, when it has one, holds its choices
+# (settings.sh lists them). settings prints each, its value or its default.
 #
 # Usage: vendor-check.sh check|assemble|settings APP
 set -euo pipefail
@@ -25,46 +22,28 @@ rkv_usage() { echo "usage: vendor-check.sh check|assemble|settings APP" >&2; exi
 rkv_mode="$1"
 rkv_app="$2"
 rkv_vendor="$rkv_app/vendor/ReleaseKit"
-rkv_conf="$rkv_app/releasekit.conf"
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/settings.sh"
 
-# Prints KEY's value from releasekit.conf, or DEFAULT. Usage: rkv_setting KEY DEFAULT
-rkv_setting() {
-  local value=""
-  [[ -f "$rkv_conf" ]] && value="$(sed -n "s/^$1=//p" "$rkv_conf" | tail -1)"
-  printf '%s' "${value:-$2}"
-}
-
-# Exits 2 naming whatever in releasekit.conf isn't a setting or a value it takes.
-rkv_settings_valid() {
-  local line bad=()
-  if [[ -f "$rkv_conf" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      case "$line" in
-        ''|'#'*|installer=assembled|installer=own|wrapped=true|wrapped=false) ;;
-        *) bad+=("$line") ;;
-      esac
-    done < "$rkv_conf"
-  fi
-  (( ${#bad[@]} == 0 )) && return 0
-  printf 'vendor-check: releasekit.conf: not a setting: %s\n' "${bad[@]}" >&2
-  echo "vendor-check: it takes installer=assembled|own and wrapped=true|false" >&2
-  exit 2
-}
-
-rkv_settings_valid
-rkv_installer="$(rkv_setting installer assembled)"
+rk_settings_check vendor-check "$rkv_app" || exit 2
+rkv_installer="$(rk_setting installer "$rkv_app")"
 
 if [[ "$rkv_mode" == settings ]]; then
-  printf 'installer=%s\nwrapped=%s\n' "$rkv_installer" "$(rkv_setting wrapped true)"
+  while read -r rkv_key _; do
+    printf '%s=%s\n' "$rkv_key" "$(rk_setting "$rkv_key" "$rkv_app")"
+  done < <(rk_settings_known)
   exit 0
 fi
 [[ -d "$rkv_vendor" ]] || { echo "vendor-check: no vendor/ReleaseKit in $rkv_app" >&2; exit 2; }
+
+# VERSION's first line is the tag, its second the tag's commit.
+rkv_tag() { head -1 "$rkv_vendor/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 
 # The assembly: a header, then install.app.sh and install-core.sh, each less
 # its shebang, inside one { … }. Usage: rkv_assemble > FILE
 rkv_assemble() {
   local tag
-  tag="$(tr -d '[:space:]' < "$rkv_vendor/VERSION")"
+  tag="$(rkv_tag)"
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     "# Assembled from install.app.sh and ReleaseKit $tag's install-core.sh" \
@@ -95,9 +74,9 @@ case "$rkv_mode" in
     rkv_failures=()
     rkv_sums="$rkv_vendor/SHA256SUMS"
     [[ -f "$rkv_sums" ]] || { echo "vendor-check: vendor/ReleaseKit/SHA256SUMS is missing; vendor again" >&2; exit 1; }
-    rkv_tag="$(tr -d '[:space:]' < "$rkv_vendor/VERSION" 2>/dev/null || true)"
-    rkv_listed="$(mktemp)"
-    rkv_found="$(mktemp)"
+    rkv_tag="$(rkv_tag || true)"
+    rkv_listed="$(mktemp "${TMPDIR:-/tmp}/releasekit-listed.XXXXXX")"
+    rkv_found="$(mktemp "${TMPDIR:-/tmp}/releasekit-found.XXXXXX")"
     trap 'rm -f "${rkv_listed:?}" "${rkv_found:?}"' EXIT
     while read -r rkv_sum rkv_file; do
       printf '%s\n' "$rkv_file" >> "$rkv_listed"

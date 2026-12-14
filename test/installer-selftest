@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Proves test/installer against two stand-ins. fixtures/example-tool: the
-# installer written to RULES.md passes, the same installer without its { … }
-# fails the cut-in-half check, and passes it with wrapped=false. sample-app:
-# bin/vendor assembles its install.sh from install.app.sh and install-core.sh,
-# its bin/package over package-core.sh writes the archive its expected-layout
-# lists, and the assembled installer passes.
+# installer written to RULES.md passes, with or without a comment above its {,
+# the same installer without its { … } fails the cut-in-half check, and passes
+# it with wrapped=false. sample-app: bin/vendor assembles its install.sh from
+# install.app.sh and install-core.sh, its bin/package over package-core.sh
+# writes the archive its expected-layout lists, a binary and a bundle, and the
+# assembled installer installs both and passes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 fixtures="$here/fixtures/example-tool"
-scratch="$(mktemp -d)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-selftest.XXXXXX")"
 trap 'rm -rf "${scratch:?}"' EXIT
 
 st_fail() {
@@ -51,6 +52,11 @@ st_installer() {
 echo "installer-selftest: the example installer"
 st_installer "$fixtures/install.sh" || st_fail "the example installer fails"
 
+echo "installer-selftest: the example installer with a comment above its {"
+awk '/^\{$/ { print "# A comment of its own, above the wrapper." } { print }' "$fixtures/install.sh" >"$scratch/commented.sh"
+[ "$(grep -c '^# A comment of its own' "$scratch/commented.sh")" = 1 ] || st_fail "the commented variant has no comment above its {"
+st_installer "$scratch/commented.sh" || st_fail "the example installer with a comment above its { fails"
+
 echo "installer-selftest: the example installer without its { … }"
 status=0
 output="$(st_installer "$fixtures/unwrapped.sh" 2>&1)" || status=$?
@@ -77,7 +83,12 @@ rkt_snapshot "$scratch/snapshot"
 app="$scratch/sample-app"
 rkt_sample_app "$scratch/snapshot" "$app"
 [ "$(grep -cx '{' "$app/install.sh")" = 1 ] || st_fail "the sample's assembled install.sh has no line { of its own"
-"$app/bin/package" --local --sign adhoc --out "$scratch/dist" >"$scratch/package.log" 2>&1 \
+# A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
+mkdir -p "$scratch/gh"
+printf '#!/bin/sh\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
+chmod +x "$scratch/gh/gh"
+PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$app/bin/package" --local --sign adhoc --out "$scratch/dist" \
+  >"$scratch/package.log" 2>&1 \
   || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package fails"; }
 sample_archive="$scratch/dist/sample-tool-darwin-arm64.tar.gz"
 diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample-app/expected-layout") \
@@ -87,6 +98,8 @@ diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample
   --expect .sample-tool/bin/sample-tool \
   --expect .local/bin/sample-tool \
   --expect .sample-tool/installed-manifest.json \
+  --expect "Applications/Sample Viewer.app/Contents/MacOS/Sample Viewer" \
+  --expect "Applications/Sample Viewer.app/Contents/Helpers/sample-helper" \
   --keep .sample-tool/state/settings.json \
   --version-cmd .local/bin/sample-tool \
   || st_fail "the sample's assembled installer fails"

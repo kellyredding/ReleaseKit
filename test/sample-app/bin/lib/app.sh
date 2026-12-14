@@ -17,17 +17,36 @@ RK_VERSION_CHECK="src/version.h"
 
 rk_checks() {
   rk_say "Checking sample-tool's source"
-  rk_run_logged syntax xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c
+  rk_run_logged syntax xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c src/viewer/viewer.c src/viewer/helper.c
 }
 
+# The command-line tool, and Sample Viewer.app: its executable, a helper and a
+# library inside, which signing reaches before the bundle.
 rk_build() {
-  local out="$RK_LOG_DIR/build"
-  mkdir -p "$out"
-  rk_say "Building sample-tool, optimized"
+  local out="$RK_LOG_DIR/build" app
+  app="$RK_LOG_DIR/build/Sample Viewer.app/Contents"
+  mkdir -p "$out" "$app/MacOS" "$app/Helpers" "$app/Frameworks"
+  rk_say "Building sample-tool and Sample Viewer.app, optimized"
   rk_run_logged build xcrun clang -O2 -Wall -Werror -o "$out/sample-tool" src/sample-tool.c
+  rk_run_logged build-viewer xcrun clang -O2 -Wall -Werror -o "$app/MacOS/Sample Viewer" src/viewer/viewer.c
+  rk_run_logged build-helper xcrun clang -O2 -Wall -Werror -o "$app/Helpers/sample-helper" src/viewer/helper.c
+  rk_run_logged build-library xcrun clang -O2 -Wall -Werror -dynamiclib \
+    -install_name @rpath/libsample.dylib -o "$app/Frameworks/libsample.dylib" src/viewer/greeting.c
+  cp src/viewer/Info.plist "$app/Info.plist"
   echo "$out/sample-tool"
+  echo "$out/Sample Viewer.app"
 }
 
 rk_release_checks() {
-  xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c
+  xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c src/viewer/viewer.c src/viewer/helper.c
+}
+
+# ReleaseKit's own checks have passed: the bundle's helper must be there too.
+rk_verify() {
+  [[ -x "$1/Sample Viewer.app/Contents/Helpers/sample-helper" ]] \
+    || { echo "rk_verify: Sample Viewer.app holds no sample-helper" >&2; return 1; }
+}
+
+rk_description_preamble() {
+  echo "Sample Viewer.app installs into ~/Applications beside the sample-tool command."
 }

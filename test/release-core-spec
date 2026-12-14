@@ -6,7 +6,7 @@
 # but the system's, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -48,11 +48,26 @@ printf '%s\n' \
   '  esac' \
   '}' \
   'rk_key_source() {' \
+  '  echo "key source $2 | $3" >>"$RKT_HOOKS"' \
   '  [ -z "${RKT_KEY_STATUS:-}" ] || return "$RKT_KEY_STATUS"' \
   '  printf "stand-in p12" >"$5"' \
   '  RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in' \
   '}' \
   'rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }' \
+  'rk_verify() {' \
+  '  echo "verify ${1##*/} $2 $(test -d "$1/Sample Viewer.app" && echo with-bundle)" >>"$RKT_HOOKS"' \
+  '  case "${RKT_VERIFY:-}" in' \
+  '    refuse) echo "the viewer says 0.0.0, not $2"; return 3 ;;' \
+  '    fail-first) false; echo "after the failure" >>"$RKT_HOOKS" ;;' \
+  '  esac' \
+  '}' \
+  'rk_description_preamble() {' \
+  '  [ -z "${RKT_PREAMBLE_FAILS:-}" ] || return 4' \
+  '  echo "Sample Viewer $1 installs into ~/Applications."' \
+  '}' \
+  'RK_DISPLAY_NAME="${RKT_DISPLAY_NAME:-}"' \
+  'RK_SIGNING_LABEL="${RKT_SIGNING_LABEL:-}"' \
+  '[ -z "${RKT_NO_NEW_HOOKS:-}" ] || unset -f rk_verify rk_description_preamble' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
 origin="$rkt_tmp/origin.git"
@@ -157,6 +172,65 @@ refuses "a check writing into the tree" 1 "the checks modified the working tree"
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
 
+# --- The app's own verification, the preamble, and the names -------------------
+
+: >"$RKT_HOOKS"
+refuses "rk_verify refusing" 1 "rk_verify stopped the release (exit 3); nothing was tagged or published." \
+  "${signing[@]}" RKT_VERIFY=refuse bin/release --dry-run
+rkt_check "rk_verify refusing: its own words say why" rkt_says "the viewer says 0.0.0, not 0.0.1"
+rkt_check "rk_verify runs once ReleaseKit's own verification has passed" \
+  test "$(grep -n 'archive verified' "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n 'the viewer says' "$rkt_tmp/out" | cut -d: -f1)"
+rkt_check "rk_verify is given the unpacked archive folder, with its bundle, and the version" \
+  grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
+rkt_check "rk_verify refusing: the archive is not marked checked" test ! -e "$app/dist/.checked-commit"
+
+: >"$RKT_HOOKS"
+refuses "a failing command in rk_verify" 1 "rk_verify stopped the release (exit 1)" \
+  "${signing[@]}" RKT_VERIFY=fail-first bin/release --dry-run
+rkt_check "a failing command in rk_verify: set -e holds inside it" test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
+
+refuses "rk_description_preamble failing" 1 "rk_description_preamble failed (exit 4); nothing was tagged or published." \
+  "${signing[@]}" RKT_PREAMBLE_FAILS=1 bin/release --dry-run
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_NO_NEW_HOOKS=1 bin/release --dry-run
+rkt_check "an app without the new hooks: exits 0" test "$rkt_status" = 0
+rkt_check "an app without the new hooks: no verification of its own" rkt_not_says "Running the app's own verification"
+rkt_check "an app without the new hooks: the description is as it was, What's new after the install steps" \
+  test "$(grep -A2 'and macOS blocks a browser download of it.' "$rkt_tmp/out" | tail -2 | tr '\n' '|')" = "|## What's new|"
+
+# A reused archive is verified as hard as a new one: a bundle changed after the
+# dry run that checked it, its archive's checksum made to match again.
+tamper="$rkt_tmp/tamper"
+mkdir -p "$tamper"
+tar -xzf "$app/dist/$RKT_ASSET" -C "$tamper"
+printf '<!-- changed -->\n' >>"$tamper/sample-tool/Sample Viewer.app/Contents/Info.plist"
+(cd "$tamper" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+: >"$RKT_HOOKS"
+refuses "a bundle changed after it was checked" 1 "Sample Viewer.app's checksum is not the manifest's" \
+  "${signing[@]}" bin/release --dry-run
+rkt_check "a bundle changed after it was checked: the archive was reused" rkt_says "Reusing the archive a dry run checked"
+rkt_check "a bundle changed after it was checked: rk_verify never ran" test "$(grep -c '^verify' "$RKT_HOOKS")" = 0
+rm -rf "${app:?}/dist"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" bin/release --dry-run
+rkt_check "RK_DISPLAY_NAME: exits 0" test "$rkt_status" = 0
+rkt_check "RK_DISPLAY_NAME: names the release" rkt_says "Releasing Sample Tool 0.0.1"
+rkt_check "RK_DISPLAY_NAME: names what was verified" rkt_says "archive verified: Sample Tool 0.0.1, signed by"
+rkt_check "RK_DISPLAY_NAME: names it in the description" rkt_says "Sample Tool is self-signed"
+rkt_check "RK_DISPLAY_NAME: the key source is told the name, and what is signed" \
+  grep -q "^key source Sample Tool | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
+  bin/package --local --sign op --out "$rkt_tmp/dist-label"
+rkt_check "RK_SIGNING_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_LABEL: names what is signed" rkt_says "Signing Sample Viewer.app (op)"
+rkt_check "RK_SIGNING_LABEL: the key source's label, beside the display name" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+rm -rf "${app:?}/dist"
+
 # --- A dry run and a release, end to end ---------------------------------------
 
 : >"$RKT_HOOKS"
@@ -166,6 +240,12 @@ rkt_check "a dry run: verifies the archive" rkt_says "archive verified: sample-t
 rkt_check "a dry run: the description ends with the record line" \
   test "$(sed '/^$/d' "$rkt_tmp/out" | tail -1)" = "Released on the app's own check, by someone."
 rkt_check "a dry run: the notes are in the description" rkt_says "- The first release of sample-tool"
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+rkt_check "a dry run: the preamble follows the install steps" \
+  test "$(line_of 'and macOS blocks a browser download')" -lt "$(line_of 'Sample Viewer 0.0.1 installs into')"
+rkt_check "a dry run: the preamble comes before the release notes" \
+  test "$(line_of 'Sample Viewer 0.0.1 installs into')" -lt "$(line_of "## What's new")"
+rkt_check "a dry run: rk_verify ran" grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
 rkt_check "a dry run: the key source's signing is reported signed, once" \
   test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
 rkt_check "a dry run: reported signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"

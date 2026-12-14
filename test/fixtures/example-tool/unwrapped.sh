@@ -32,7 +32,7 @@ done
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/example-tool.XXXXXX")"
 trap 'rm -rf "${work:?}"' EXIT
 
 # --- Fetch -------------------------------------------------------------------

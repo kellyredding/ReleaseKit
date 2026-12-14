@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
-# Signs an app's binaries, each with the identifier RK_BINARY_ID_PREFIX.<its
-# name>. Sourced by package-core.sh, which calls rk_sign; or run directly, with
-# the app's settings in the environment and no key source hook.
+# Signs an app's artifacts. Sourced by package-core.sh, which calls rk_sign; or
+# run directly, with the app's settings in the environment and no key source
+# hook.
 #
-# Usage: rk_sign op|adhoc <binary>...     (sign.sh op|adhoc <binary>...)
+# Usage: rk_sign op|adhoc <artifact>...     (sign.sh op|adhoc <artifact>...)
+#
+# An artifact is a bare binary, signed as RK_BINARY_ID_PREFIX.<its name>, or a
+# .app bundle, signed inside-out: each piece of its nested code first, deepest
+# first (each loose Mach-O file as RK_BINARY_ID_PREFIX.<its name>), then the
+# bundle, as its Info.plist's CFBundleIdentifier. The hardened runtime goes on
+# what the app's hardened_runtime setting says (default: bundles, with their
+# nested code), read from RK_ROOT's releasekit.conf when RK_ROOT is set.
 #
 # op:    signs with the release identity, fetched into a throwaway keychain
 #        that is deleted on exit: from 1Password at this machine, or from
@@ -16,30 +23,56 @@
 # adhoc: signs with no identity. Works anywhere, but macOS treats each ad-hoc
 #        build as a new program, announcing a launch agent that runs it as a
 #        new background item.
+#
+# What is signed is named, to whoever approves it, by RK_SIGNING_LABEL
+# (default RK_DISPLAY_NAME, default RK_TOOL) and RK_SIGNING_WHAT.
 
 rks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$rks_dir/settings.sh"
+# shellcheck source=SCRIPTDIR/artifacts.sh
+. "$rks_dir/artifacts.sh"
 
 # A subshell, so its trap and its exits end the signing, not the caller.
 rk_sign() (
   set -euo pipefail
-  rks_usage() { echo "usage: sign.sh op|adhoc <binary>..." >&2; exit 2; }
+  rks_usage() { echo "usage: sign.sh op|adhoc <artifact>..." >&2; exit 2; }
   local mode="${1:-}" path
   [[ "$mode" == op || "$mode" == adhoc ]] || rks_usage
   shift
   (( $# > 0 )) || rks_usage
   rks_paths=("$@")
   for path in "${rks_paths[@]}"; do
-    [[ -f "$path" && ! -L "$path" ]] || { echo "sign.sh: not a binary: $path" >&2; exit 2; }
+    [[ ( -f "$path" && ! -L "$path" ) ]] || rk_is_bundle "$path" \
+      || { echo "sign.sh: not a binary or a .app bundle: $path" >&2; exit 2; }
   done
   [[ -n "${RK_BINARY_ID_PREFIX:-}" ]] || { echo "sign.sh: RK_BINARY_ID_PREFIX is not set" >&2; exit 2; }
+  rk_settings_check sign.sh "${RK_ROOT:-}" || exit 2
 
-  # Usage: rks_sign_all <identity> <codesign options>...
+  # Usage: rks_sign_one IDENTITY PATH KIND IDENTIFIER <codesign options>...
+  rks_sign_one() {
+    local identity="$1" path="$2" kind="$3" id="$4" opts=()
+    shift 4
+    if rk_runtime_wanted "$kind"; then opts+=(--options runtime); fi
+    [[ -z "$id" ]] || opts+=(--identifier "$id")
+    codesign --force "$@" ${opts[@]+"${opts[@]}"} --sign "$identity" --timestamp=none "$path" 2>&1 \
+      | { grep -v "replacing existing signature" || true; }
+  }
+  # Usage: rks_sign_all IDENTITY <codesign options>...
   rks_sign_all() {
-    local identity="$1" path; shift
+    local identity="$1" path nested id
+    shift
     for path in "${rks_paths[@]}"; do
-      codesign --force "$@" --sign "$identity" --identifier "$RK_BINARY_ID_PREFIX.$(basename "$path")" \
-        --timestamp=none "$path" 2>&1 \
-        | { grep -v "replacing existing signature" || true; }
+      if rk_is_bundle "$path"; then
+        while IFS= read -r nested; do
+          id=""
+          [[ -d "$nested" ]] || id="$RK_BINARY_ID_PREFIX.$(basename "$nested")"
+          rks_sign_one "$identity" "$nested" bundle "$id" "$@"
+        done < <(rk_bundle_code "$path")
+        rks_sign_one "$identity" "$path" bundle "" "$@"
+      else
+        rks_sign_one "$identity" "$path" binary "$RK_BINARY_ID_PREFIX.$(basename "$path")" "$@"
+      fi
     done
   }
 
@@ -54,9 +87,9 @@ rk_sign() (
   rk_require_signing_env sign.sh
   rks_account="$(rk_signing_account)"
   rks_item="${!RK_SIGNING_OP_ITEM_VAR}"
-  rks_label="${RK_TOOL:-the release}"
+  rks_label="${RK_SIGNING_LABEL:-${RK_DISPLAY_NAME:-${RK_TOOL:-the release}}}"
 
-  rks_work="$(mktemp -d)"
+  rks_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign.XXXXXX")"
   rks_kc="$rks_work/release-signing.keychain-db"
   rks_kcpass="$(/usr/bin/openssl rand -hex 24)"
 
@@ -80,10 +113,12 @@ rk_sign() (
     exit 1
   }
 
+  rks_obtaining=false
   # shellcheck disable=SC2329 # run by the trap below
   rks_cleanup() {
+    if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&2; fi
     rks_report failed "signing $rks_label failed at this machine"
-    security list-keychains -d user -s "${rks_orig_list[@]}" || true
+    security list-keychains -d user -s ${rks_orig_list[@]+"${rks_orig_list[@]}"} || true
     security delete-keychain "$rks_kc" 2>/dev/null || true
     rm -rf "${rks_work:?}"
   }
@@ -95,14 +130,13 @@ rk_sign() (
     op read --account "$rks_account" --out-file "$rks_work/signing.p12" --force "$rks_item/signing/p12" || return
     rks_p12pass="$(op read --account "$rks_account" "$rks_item/password")" || return
   }
-  # The hook's status passes through unchanged: an app's codes (declined, no
-  # answer, refused, restarted) reach whoever runs bin/package or bin/release.
+  # Called bare, so set -e holds inside the key source hook, and a status it
+  # returns ends the signing unchanged: an app's own codes reach whoever runs
+  # bin/package or bin/release.
   rks_p12pass=""
-  rk_signing_obtain "$RK_SIGNING_NAME" "$rks_label" "${RK_SIGNING_WHAT:-$rks_label}" rks_fetch "$rks_work/signing.p12" || {
-    rks_status=$?
-    echo "To build without it: bin/package --local --sign adhoc" >&2
-    exit "$rks_status"
-  }
+  rks_obtaining=true
+  rk_signing_obtain "$RK_SIGNING_NAME" "$rks_label" "${RK_SIGNING_WHAT:-$rks_label}" rks_fetch "$rks_work/signing.p12"
+  rks_obtaining=false
   # Whatever the hook gave is used as given: 1Password is never read again.
   rks_from="1Password's"
   [[ "$RK_KEY_VIA" == remote ]] && rks_from="The key source's"
@@ -132,7 +166,7 @@ rk_sign() (
     || rks_fail "the identity isn't the pinned one" "$rks_from identity isn't the pinned $rks_identity ($RK_PIN_WHERE)."
 
   # codesign --keychain only searches keychains already on the search list.
-  security list-keychains -d user -s "${rks_orig_list[@]}" "$rks_kc"
+  security list-keychains -d user -s ${rks_orig_list[@]+"${rks_orig_list[@]}"} "$rks_kc"
 
   rks_sign_all "$rks_identity" --keychain "$rks_kc"
   rks_report signed

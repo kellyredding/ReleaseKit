@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Checks an app's install.sh against RULES.md in a sandbox: a temporary HOME,
-# and a PATH whose gh, launchctl and security are fakes. Nothing reaches the
-# network or this machine's own HOME.
+# Checks an app's install.sh against RULES.md in a sandbox: a temporary HOME
+# and TMPDIR, an environment holding nothing else but PATH, LANG and what
+# --env sets, and a PATH whose gh, launchctl, lsregister, security and codesign
+# are fakes (codesign only displays and verifies). Nothing reaches the network
+# or this machine's own HOME, and no variable of the caller's redirects the
+# install.
 #
 #   test/installer --install-sh FILE --archive FILE [--pass ARG]... \
-#       [--expect PATH]... [--keep PATH]... [--version-cmd PATH]
+#       [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
+#       [--env NAME=VALUE]... [--wrapped true|false]
 #
 #   --install-sh FILE   the installer under test, fed to `bash -s --` on stdin
 #   --archive FILE      a .tar.gz the app's package script wrote, holding a
@@ -14,6 +18,7 @@
 #   --keep PATH         seeded before the first install; must survive untouched
 #   --version-cmd PATH  the installed command; must answer --version, and is
 #                       the binary whose inode --force must change
+#   --env NAME=VALUE    set for every run, in the otherwise empty environment
 #   --wrapped BOOL      whether check 6 holds the installer to rule 1's { … }
 #                       (default true; vendored into an app, the app's
 #                       releasekit.conf wrapped= setting)
@@ -23,7 +28,7 @@
 set -euo pipefail
 
 it_usage() {
-  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--wrapped true|false]" >&2
+  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--env NAME=VALUE]... [--wrapped true|false]" >&2
   exit 2
 }
 
@@ -33,11 +38,15 @@ version_cmd=""
 passes=()
 expects=()
 keeps=()
+envs=()
 wrapped=""
 it_here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
     --wrapped) wrapped="${2:?--wrapped needs true or false}"; shift ;;
+    --env)
+      case "${2:-}" in [A-Za-z_]*=*) envs+=("$2") ;; *) echo "installer: --env takes NAME=VALUE" >&2; it_usage ;; esac
+      shift ;;
     --install-sh) install_sh="${2:?--install-sh needs a file}"; shift ;;
     --archive) archive="${2:?--archive needs a file}"; shift ;;
     --pass) passes+=("${2:?--pass needs an argument}"); shift ;;
@@ -77,8 +86,7 @@ home="$sandbox/home"
 fresh="$sandbox/fresh-home"
 mkdir -p "$home" "$fresh" "$sandbox/bin" "$sandbox/logs" "$sandbox/tmp" "$sandbox/archive" \
   "$sandbox/unpacked" "$sandbox/kept" "$sandbox/out"
-: >"$sandbox/logs/launchctl"
-: >"$sandbox/logs/security"
+for it_tool in launchctl lsregister security codesign-signing; do : >"$sandbox/logs/$it_tool"; done
 
 it_ok() { printf 'ok    %s\n' "$*"; }
 it_fail() {
@@ -149,16 +157,38 @@ exit 1
 FAKE
 } >"$sandbox/bin/gh"
 
-for it_tool in launchctl security; do
+for it_tool in launchctl lsregister security; do
   {
     echo '#!/usr/bin/env bash'
     printf 'printf "%%s\\n" "$*" >>%q\n' "$sandbox/logs/$it_tool"
     echo 'exit 1'
   } >"$sandbox/bin/$it_tool"
 done
-chmod +x "$sandbox/bin/gh" "$sandbox/bin/launchctl" "$sandbox/bin/security"
+# codesign shows and verifies signatures as the real one does; asked to do
+# anything else, it logs and fails.
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\n' "$sandbox/logs/codesign-signing"
+  cat <<'FAKE'
+case "${1:-}" in
+  -d*|--display|-v|-vv|-vvv|--verify) exec /usr/bin/codesign "$@" ;;
+esac
+printf '%s\n' "$*" >>"$fake_log"
+exit 1
+FAKE
+} >"$sandbox/bin/codesign"
+chmod +x "$sandbox/bin/gh" "$sandbox/bin/launchctl" "$sandbox/bin/lsregister" "$sandbox/bin/security" \
+  "$sandbox/bin/codesign"
 
 # --- Running it ------------------------------------------------------------------
+
+# it_env HOME COMMAND...: COMMAND in the sandbox's environment and nothing else.
+it_env() {
+  local run_home="$1"
+  shift
+  env -i HOME="$run_home" PATH="$sandbox/bin:$PATH" TMPDIR="$sandbox/tmp" LANG="${LANG:-en_US.UTF-8}" \
+    ${envs[@]+"${envs[@]}"} "$@"
+}
 
 # it_run HOME LOG [ARG]...: install.sh on stdin with the pass args after ARGs;
 # sets it_status.
@@ -168,8 +198,7 @@ it_run() {
   it_status=0
   (
     cd "$sandbox/tmp"
-    HOME="$run_home" PATH="$sandbox/bin:$PATH" TMPDIR="$sandbox/tmp" \
-      bash -s -- "$@" ${passes[@]+"${passes[@]}"} <"$install_sh"
+    it_env "$run_home" bash -s -- "$@" ${passes[@]+"${passes[@]}"} <"$install_sh"
   ) >"$log" 2>&1 || it_status=$?
 }
 
@@ -206,7 +235,7 @@ installed_manifest="$(find "$home" -name installed-manifest.json -type f | head 
 cmp -s "$installed_manifest" "$archive_manifest" \
   || it_fail "2 the installed manifest differs from the archive's: $installed_manifest"
 if [ -n "$version_cmd" ]; then
-  (cd "$sandbox/tmp" && HOME="$home" PATH="$sandbox/bin:$PATH" "$home/$version_cmd" --version) \
+  (cd "$sandbox/tmp" && it_env "$home" "$home/$version_cmd" --version) \
     >"$sandbox/out/version.log" 2>&1 || it_fail "2 $version_cmd --version fails: $sandbox/out/version.log"
 fi
 it_ok "2 --from installs: ${#expects[@]} expected path(s), the archive's manifest${version_cmd:+, $version_cmd --version}"
@@ -246,13 +275,21 @@ if [ "$wrapped" = true ]; then
   (
     cd "$sandbox/tmp"
     head -c "$((size / 2))" "$install_sh" \
-      | HOME="$fresh" PATH="$sandbox/bin:$PATH" TMPDIR="$sandbox/tmp" \
-        bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
+      | it_env "$fresh" bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
   ) >"$sandbox/out/cut.log" 2>&1 || it_status=$?
   [ "$it_status" != 0 ] || it_fail "6 the script cut in half exits 0: $sandbox/out/cut.log"
   [ -z "$(find "$fresh" -mindepth 1 | head -1)" ] \
     || it_fail "6 the script cut in half ran: it left files under a fresh HOME ($fresh); wrap it in { … }"
-  it_ok "6 the script cut in half runs nothing"
+  # A half that happens to fail early proves less than the wrapper does: its
+  # first command opens the { and its last closes it, with comments and blank
+  # lines free either side.
+  it_code="$(grep -Ev '^[[:space:]]*(#|$)' "$install_sh" || true)"
+  it_first="${it_code%%$'\n'*}"
+  it_last="${it_code##*$'\n'}"
+  if [[ ! "$it_first" =~ ^\{([[:space:]]|$) || ! "$it_last" =~ ^\}([[:space:]]|\;|$) ]]; then
+    it_fail "6 the script is not one { … }: its first command must open it and its last close it"
+  fi
+  it_ok "6 the script cut in half runs nothing, and the whole of it is one { … }"
 else
   it_ok "6 not checked: the app's setting is wrapped=false, so a cut-off script may run in part"
 fi
@@ -262,9 +299,12 @@ for k in ${keeps[@]+"${keeps[@]}"}; do
   cmp -s "$home/$k" "$sandbox/kept/$i" || it_fail "7 the kept path $k changed"
   i=$((i + 1))
 done
-[ ! -s "$sandbox/logs/launchctl" ] || it_fail "7 launchctl was called: $sandbox/logs/launchctl"
-[ ! -s "$sandbox/logs/security" ] || it_fail "7 security was called: $sandbox/logs/security"
-it_ok "7 every kept path is as seeded, and neither launchctl nor security was called"
+for it_tool in launchctl lsregister security; do
+  [ ! -s "$sandbox/logs/$it_tool" ] || it_fail "7 $it_tool was called: $sandbox/logs/$it_tool"
+done
+[ ! -s "$sandbox/logs/codesign-signing" ] \
+  || it_fail "7 codesign was asked to do more than show or verify: $sandbox/logs/codesign-signing"
+it_ok "7 every kept path is as seeded; launchctl, lsregister and security were never called, and codesign only showed or verified"
 
 it_passed=true
 echo "installer: $(basename "$install_sh") passes"

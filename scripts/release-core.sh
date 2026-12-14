@@ -10,9 +10,10 @@
 #
 # The app sets first:
 #
-#   RK_TOOL              its name, for the release's title and messages; also
-#                        its main binary, which must answer --version with
-#                        "RK_TOOL X.Y.Z"
+#   RK_TOOL              its name: the archive's folder, and its main binary,
+#                        which must answer --version with "RK_TOOL X.Y.Z"
+#   RK_DISPLAY_NAME      its name in the release's title, the tag's message
+#                        and the messages (optional; default RK_TOOL)
 #   RK_REPO              owner/name on GitHub
 #   RK_ASSET             the archive's name, as bin/package writes it
 #   RK_IDENTITY          the signing identity's common name
@@ -23,12 +24,14 @@
 #   RK_RELEASE_BRANCH    the branch releases are made from (default main)
 #   RK_RECORD_LINE       a line that ends the description and the tag's
 #                        message (optional; rk_approve may set it)
+#   RK_BINARY_COPIES, RK_STAGED_PATHS, RK_ALLOWED_LIBRARY_ROOTS
+#                        as bin/package takes them (package-core.sh)
 #
 # with the signing settings signing-env.sh lists, and defines:
 #
 #   rk_release_checks    every check the release runs before packaging
 #
-# and, optionally, the approval hook:
+# and, optionally:
 #
 #   rk_app_option OPTION [VALUE]
 #       Takes an option the core doesn't know: returns 0 having set
@@ -38,11 +41,22 @@
 #       Runs before anything else can refuse the release, DRY_RUN being true
 #       or false. A non-zero return refuses it; a line it leaves in
 #       RK_RECORD_LINE ends the description and the tag's message.
+#   rk_verify PKG VERSION
+#       Runs once ReleaseKit's own verification of the archive passes, before
+#       anything is tagged, with PKG the unpacked archive folder. Exit 0 to go
+#       on; anything else stops the release, its own output saying why.
+#   rk_description_preamble VERSION
+#       Prints Markdown that goes after the install steps and before the
+#       release notes in the release's description.
 #
 # RK_HELP, when set, is printed after the core's own help.
 
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$rkr_dir/settings.sh"
+# shellcheck source=SCRIPTDIR/artifacts.sh
+. "$rkr_dir/artifacts.sh"
 
 rk_say() { printf '==> %s\n' "$*"; }
 rk_die() { printf 'bin/release: %s\n' "$*" >&2; exit 1; }
@@ -87,6 +101,8 @@ for rkr_setting in RK_TOOL RK_REPO RK_ASSET RK_IDENTITY RK_BINARY_ID_PREFIX RK_M
   [[ -n "${!rkr_setting:-}" ]] || rk_usage_die "the app sets no $rkr_setting"
 done
 declare -F rk_release_checks >/dev/null || rk_usage_die "the app defines no rk_release_checks"
+RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
+rk_settings_check bin/release "$RK_ROOT" || exit 2
 
 dry_run=false
 rkr_fresh=false
@@ -97,6 +113,8 @@ while (( $# )); do
     -h|--help) rkr_usage; exit 0 ;;
     *)
       RK_OPTION_TAKES=1
+      # The one hook called in an if: its non-zero status is its answer, "not
+      # mine", rather than a failure.
       if declare -F rk_app_option >/dev/null && rk_app_option "$@"; then
         (( RK_OPTION_TAKES == 2 )) && shift
       else
@@ -171,7 +189,7 @@ elif [[ "$rkr_found" != "release not found" ]]; then
 fi
 
 if [[ "$rkr_release_state" == complete && "$rkr_tag_commit" == "$rkr_head" ]]; then
-  rk_say "$RK_TOOL $version is already released from ${rkr_head:0:12}: https://github.com/$RK_REPO/releases/tag/$tag"
+  rk_say "$RK_DISPLAY_NAME $version is already released from ${rkr_head:0:12}: https://github.com/$RK_REPO/releases/tag/$tag"
   exit 0
 fi
 
@@ -184,7 +202,7 @@ command -v op >/dev/null || rk_die "the 1Password CLI (op) is not installed."
 rk_require_signing_env bin/release
 rk_require_pin bin/release
 
-rk_say "Releasing $RK_TOOL $version"
+rk_say "Releasing $RK_DISPLAY_NAME $version"
 if [[ -n "$rkr_tag_commit" ]]; then
   if $rkr_tag_pushed; then rkr_left="tagged and pushed"; else rkr_left="tagged, not pushed"; fi
   if [[ "$rkr_release_state" != none ]]; then rkr_left="$rkr_left, with an incomplete GitHub release"; fi
@@ -236,7 +254,7 @@ fi
 # --- Verify, always: a reused archive is checked as hard as a new one -------
 
 rk_say "Verifying the archive"
-rkr_verify="$(mktemp -d)"
+rkr_verify="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-verify.XXXXXX")"
 trap 'rm -rf "${rkr_verify:?}"' EXIT
 (cd "$rkr_dist" && shasum -a 256 -c "$RK_ASSET.sha256" >/dev/null) || rk_die "checksum does not match"
 tar -xzf "$rkr_dist/$RK_ASSET" -C "$rkr_verify"
@@ -250,36 +268,104 @@ rkr_manifest="$(cat "$rkr_pkg/manifest.json")"
 [[ -x "$rkr_pkg/bin/$RK_TOOL" ]] || rk_die "the archive holds no bin/$RK_TOOL"
 rkr_have="$("$rkr_pkg/bin/$RK_TOOL" --version </dev/null)"
 [[ "$rkr_have" == "$RK_TOOL $version" ]] || rk_die "$RK_TOOL reports '$rkr_have', not '$RK_TOOL $version'"
-rkr_n=0
+
+# Each binary: its checksum as the manifest records it, its libraries, and its
+# signature, by the pinned identity, as RK_BINARY_ID_PREFIX.<its name> (a copy:
+# its source's name, and its source's bytes).
+rkr_one="$(sed -n 's/^  "binary_sha256": "\([0-9a-f]*\)",\{0,1\}$/\1/p' <<<"$rkr_manifest")"
+rkr_many="$(sed -n 's/^  "binaries_sha256": "\([^"]*\)",\{0,1\}$/\1/p' <<<"$rkr_manifest")"
+rkr_binaries=()
 for rkr_binary in "$rkr_pkg"/bin/*; do
-  rkr_name="$(basename "$rkr_binary")"
-  rkr_libs="$(otool -L "$rkr_binary")"
-  [[ "$rkr_libs" != *"/opt/homebrew/"* && "$rkr_libs" != *"/usr/local/"* ]] \
-    || rk_die "$rkr_name links a library outside the system:"$'\n'"$rkr_libs"
-  codesign --verify --strict "$rkr_binary" || rk_die "$rkr_name does not verify"
-  # Captured before matching: under pipefail, `| grep -q` exits on its match,
-  # codesign dies of SIGPIPE writing the lines after it, and the check fails.
-  rkr_signature="$(codesign -dv --verbose=2 "$rkr_binary" 2>&1)"
-  [[ "$rkr_signature" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] || rk_die "$rkr_name is not signed by $RK_IDENTITY"
-  [[ "$rkr_signature" == *$'\n'"Identifier=$RK_BINARY_ID_PREFIX.$rkr_name"$'\n'* ]] \
-    || rk_die "$rkr_name is not signed as $RK_BINARY_ID_PREFIX.$rkr_name"
-  # The name alone can be forged by any identity; the pin can't.
-  rkr_certs="$rkr_verify/certs-$rkr_n"
-  mkdir "$rkr_certs"
-  (cd "$rkr_certs" && codesign -d --extract-certificates=cert "$rkr_binary" >/dev/null 2>&1)
-  [[ -f "$rkr_certs/cert0" ]] || rk_die "no certificate could be read from $rkr_name's signature"
-  rkr_sha1="$(shasum -a 1 "$rkr_certs/cert0" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
-  [[ "$rkr_sha1" == "$RK_RELEASE_SHA1" ]] \
-    || rk_die "$rkr_name is signed by certificate $rkr_sha1, not the pinned $RK_RELEASE_SHA1"
-  rkr_n=$((rkr_n + 1))
+  if [[ -f "$rkr_binary" && ! -L "$rkr_binary" ]]; then rkr_binaries+=("$rkr_binary"); fi
 done
-echo "    archive verified: $RK_TOOL $version, signed by $RK_IDENTITY ($rkr_sha1)"
+rkr_recorded=()
+if [[ -n "$rkr_one" ]]; then
+  (( ${#rkr_binaries[@]} == 1 )) || rk_die "the manifest records one binary, but the archive's bin/ holds ${#rkr_binaries[@]}"
+  rkr_recorded=("$(basename "${rkr_binaries[0]}"):$rkr_one")
+else
+  read -r -a rkr_recorded <<<"$rkr_many"
+fi
+for rkr_entry in ${rkr_recorded[@]+"${rkr_recorded[@]}"}; do
+  [[ -f "$rkr_pkg/bin/${rkr_entry%%:*}" ]] || rk_die "the manifest records bin/${rkr_entry%%:*}, which the archive doesn't hold"
+done
+for rkr_binary in "${rkr_binaries[@]}"; do
+  rkr_name="$(basename "$rkr_binary")"
+  rkr_want=""
+  for rkr_entry in ${rkr_recorded[@]+"${rkr_recorded[@]}"}; do
+    [[ "${rkr_entry%%:*}" != "$rkr_name" ]] || rkr_want="${rkr_entry#*:}"
+  done
+  [[ -n "$rkr_want" ]] || rk_die "bin/$rkr_name is in the archive, but not in its manifest"
+  [[ "$(rk_artifact_sha256 "$rkr_binary")" == "$rkr_want" ]] || rk_die "bin/$rkr_name's checksum is not the manifest's"
+  rkr_id_name="$rkr_name"
+  for rkr_copy in ${RK_BINARY_COPIES:-}; do
+    [[ "${rkr_copy%%=*}" == "$rkr_name" ]] || continue
+    rkr_id_name="${rkr_copy#*=}"
+    cmp -s "$rkr_binary" "$rkr_pkg/bin/$rkr_id_name" || rk_die "bin/$rkr_name is not a copy of bin/$rkr_id_name"
+  done
+  rk_check_libraries "$rkr_binary"
+  rk_check_signed pinned "$rkr_binary" binary "$RK_BINARY_ID_PREFIX.$rkr_id_name" "$rkr_name"
+done
+
+# Each bundle: as the manifest records it (its checksum, version and
+# identifier), at VERSION, its libraries, and its whole signature, nested code
+# and all, by the pinned identity.
+rkr_bundle_names=()
+while IFS= read -r rkr_line; do
+  [[ "$rkr_line" =~ ^\ \ \ \ \{\"name\":\ \"([^\"]+)\",\ \"identifier\":\ \"([^\"]+)\",\ \"version\":\ \"([^\"]+)\",\ \"sha256\":\ \"([0-9a-f]+)\"\},?$ ]] \
+    || continue
+  rkr_name="${BASH_REMATCH[1]}"
+  rkr_id="${BASH_REMATCH[2]}"
+  rkr_bundle_version="${BASH_REMATCH[3]}"
+  rkr_sum="${BASH_REMATCH[4]}"
+  rkr_bundle="$rkr_pkg/$rkr_name"
+  rkr_bundle_names+=("$rkr_name")
+  rk_is_bundle "$rkr_bundle" || rk_die "the manifest records $rkr_name, which the archive doesn't hold"
+  [[ "$(rk_artifact_sha256 "$rkr_bundle")" == "$rkr_sum" ]] || rk_die "$rkr_name's checksum is not the manifest's"
+  rkr_plist="$rkr_bundle/Contents/Info.plist"
+  [[ "$rkr_bundle_version" == "$version" && "$(rk_plist_value "$rkr_plist" CFBundleShortVersionString)" == "$version" ]] \
+    || rk_die "$rkr_name is not version $version"
+  [[ "$(rk_plist_value "$rkr_plist" CFBundleIdentifier)" == "$rkr_id" ]] \
+    || rk_die "$rkr_name's CFBundleIdentifier is not the manifest's $rkr_id"
+  [[ "$rkr_id" == "$RK_BINARY_ID_PREFIX" || "$rkr_id" == "$RK_BINARY_ID_PREFIX".* ]] \
+    || rk_die "$rkr_name's identifier, $rkr_id, is not $RK_BINARY_ID_PREFIX or under it"
+  rk_check_libraries "$rkr_bundle"
+  rk_check_bundle_signed pinned "$rkr_bundle" "$rkr_id"
+done < <(sed -n '/^  "bundles": \[$/,/^  \]$/p' <<<"$rkr_manifest")
+for rkr_bundle in "$rkr_pkg"/*.app; do
+  [[ -e "$rkr_bundle" ]] || continue
+  rkr_name="$(basename "$rkr_bundle")"
+  [[ " ${rkr_bundle_names[*]-} " == *" $rkr_name "* ]] || rk_die "$rkr_name is in the archive, but not in its manifest"
+done
+for rkr_path in ${RK_STAGED_PATHS:-}; do
+  [[ -e "$rkr_pkg/${rkr_path#*=}" ]] || rk_die "the archive holds no ${rkr_path#*=}, which RK_STAGED_PATHS stages"
+done
+echo "    archive verified: $RK_DISPLAY_NAME $version, signed by $RK_IDENTITY ($RK_RELEASE_SHA1)"
+
+# The app's own verification, once ReleaseKit's passes. Called bare in a
+# subshell, so set -e holds inside; its own output says why it stops a release.
+if declare -F rk_verify >/dev/null; then
+  rk_say "Running the app's own verification"
+  set +e
+  (set -e; rk_verify "$rkr_pkg" "$version")
+  rkr_verified=$?
+  set -e
+  (( rkr_verified == 0 )) || rk_die "rk_verify stopped the release (exit $rkr_verified); nothing was tagged or published."
+fi
 printf '%s\n' "$rkr_head" > "$rkr_stamp"
 
 # --- Release description ---------------------------------------------------
 
 # The summary is written by hand with the version bump, so it is reviewed
-# before it is published; this only adds the install steps.
+# before it is published; this only adds the install steps, and the app's
+# preamble after them. Called in a subshell under set -e, as rk_verify is.
+rkr_preamble=""
+if declare -F rk_description_preamble >/dev/null; then
+  set +e
+  rkr_preamble="$(set -e; rk_description_preamble "$version")"
+  rkr_status=$?
+  set -e
+  (( rkr_status == 0 )) || rk_die "rk_description_preamble failed (exit $rkr_status); nothing was tagged or published."
+fi
 rkr_notes="$rkr_verify/notes.md"
 {
   echo "Install or update:"
@@ -289,9 +375,13 @@ rkr_notes="$rkr_verify/notes.md"
   echo '```'
   echo
   echo "Needs \`gh\`, signed in with access to $RK_REPO. Apple Silicon, macOS $RK_MIN_MACOS or later."
-  echo "Install with the script, not a browser download: $RK_TOOL is self-signed,"
+  echo "Install with the script, not a browser download: $RK_DISPLAY_NAME is self-signed,"
   echo "and macOS blocks a browser download of it."
   echo
+  if [[ -n "$rkr_preamble" ]]; then
+    printf '%s\n' "$rkr_preamble"
+    echo
+  fi
   echo "## What's new"
   echo
   cat "$release_notes"
@@ -313,7 +403,7 @@ fi
 
 if [[ -z "$rkr_tag_commit" ]]; then
   rk_say "Tagging $tag"
-  rkr_tag_message=(-m "$RK_TOOL $version")
+  rkr_tag_message=(-m "$RK_DISPLAY_NAME $version")
   [[ -z "$RK_RECORD_LINE" ]] || rkr_tag_message+=(-m "$RK_RECORD_LINE")
   git tag -a "$tag" "${rkr_tag_message[@]}"
 fi
@@ -325,12 +415,12 @@ fi
 # Marked latest explicitly, both ways: install.sh installs whatever is latest.
 if [[ "$rkr_release_state" == none ]]; then
   rk_say "Publishing the GitHub release"
-  gh release create "$tag" --repo "$RK_REPO" --title "$RK_TOOL $version" --notes-file "$rkr_notes" --latest \
+  gh release create "$tag" --repo "$RK_REPO" --title "$RK_DISPLAY_NAME $version" --notes-file "$rkr_notes" --latest \
     "$rkr_dist/$RK_ASSET" "$rkr_dist/$RK_ASSET.sha256"
 else
   rk_say "Finishing the GitHub release"
   gh release upload "$tag" --repo "$RK_REPO" --clobber "$rkr_dist/$RK_ASSET" "$rkr_dist/$RK_ASSET.sha256"
-  gh release edit "$tag" --repo "$RK_REPO" --title "$RK_TOOL $version" --notes-file "$rkr_notes" --draft=false --latest
+  gh release edit "$tag" --repo "$RK_REPO" --title "$RK_DISPLAY_NAME $version" --notes-file "$rkr_notes" --draft=false --latest
 fi
 
 rk_say "Released $tag: https://github.com/$RK_REPO/releases/tag/$tag"

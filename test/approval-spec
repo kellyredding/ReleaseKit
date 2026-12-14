@@ -22,7 +22,8 @@ rkt_name_status() {
   [ -z "$1" ] || env+=(RK_TOOL="$1")
   [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
   local status=0
-  "${env[@]}" bash -c '. "$1"; rk_words_name_app "$2"' _ "$rkt_approval" "$3" >"$rkt_tmp/out" 2>&1 || status=$?
+  "${env[@]}" bash -c '. "$1"; rk_words_name_app "$2"; s=$?; printf "%s" "$RK_NAME_CHECK_ERROR"; exit "$s"' \
+    _ "$rkt_approval" "$3" >"$rkt_tmp/out" 2>&1 || status=$?
   echo "$status"
 }
 
@@ -98,13 +99,45 @@ while IFS= read -r rkt_jq; do
   rkt_doesnt "a name with a full stop, any character in its place" "release xay now"
 done <<<"$rkt_jqs"
 
-rkt_jq_dir="${rkt_jq%/*}"
+rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
+rkt_jq_dir_found="${rkt_jq_dir_found%/*}"
+rkt_jq_dir="$rkt_jq_dir_found"
 rkt_check "no names: returns 2" test "$(rkt_name_status "" "" "release it")" = 2
-rkt_check "no names: says so" rkt_says "bin/release: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
+rkt_check "no names: leaves why in RK_NAME_CHECK_ERROR, printing nothing" \
+  test "$(cat "$rkt_tmp/out")" = "RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
 rkt_check "only commas and spaces: returns 2" test "$(rkt_name_status sample-tool " , " "release sample-tool")" = 2
+rkt_check "naming it: RK_NAME_CHECK_ERROR is empty" \
+  test "$(rkt_name_status sample-tool "" "release sample-tool"):$(cat "$rkt_tmp/out")" = "0:"
 rkt_jq_dir="$rkt_tmp/empty"
 rkt_check "no jq: returns 2" test "$(rkt_name_status sample-tool "" "release sample-tool")" = 2
-rkt_check "no jq: says so" rkt_says "needs jq, which is not installed: brew install jq"
+rkt_check "no jq: leaves why in RK_NAME_CHECK_ERROR" \
+  test "$(cat "$rkt_tmp/out")" = "matching words against the app's names needs jq, which is not installed: brew install jq"
+
+# The form an app's rk_approve uses, with each of rk_words_name_app's three
+# answers, under set -e as bin/release runs it.
+# Usage: rkt_holds TOOL NAMES JQ-DIR TEXT
+rkt_holds() {
+  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$3:/bin")
+  [ -z "$1" ] || env+=(RK_TOOL="$1")
+  [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
+  rkt_status=0
+  "${env[@]}" bash -c 'set -euo pipefail; . "$1"
+    rk_words_name_app "$2" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
+    echo "went on"' _ "$rkt_approval" "$4" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+rkt_holds sample-tool "" "$rkt_jq_dir_found" "release sample-tool"
+rkt_check "the documented form, words naming the app: goes on" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+rkt_holds sample-tool "" "$rkt_jq_dir_found" "release sample"
+rkt_check "the documented form, words not naming it: exits 1 saying so" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words doesn't name sample-tool as a word of its own: quote the words that name it."
+rkt_holds sample-tool "" "$rkt_tmp/empty" "release sample-tool"
+rkt_check "the documented form, no jq: exits 2, saying it couldn't tell, and why" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words names sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
+rkt_holds "" "" "$rkt_jq_dir_found" "release sample-tool"
+rkt_check "the documented form, no names: exits 2, saying it couldn't tell, and why" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words names the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
+rkt_check "the documented form, couldn't tell: never says the words don't name it" rkt_not_says "doesn't name"
 
 # Usage: rkt_refuse NAMES ARGUMENT...
 rkt_refuse() {
@@ -122,5 +155,12 @@ rkt_check "rk_refuse_unnamed adds why, ending it once" \
 rkt_refuse " Q+ , Q Plus" "the question"
 rkt_check "rk_refuse_unnamed names the first of several names" \
   test "$(cat "$rkt_tmp/out")" = "bin/release: the question doesn't name Q+ as a word of its own."
+# Far more names than a pipe holds, under set -e and pipefail, as bin/release runs.
+rkt_long_names="first-name$(printf ', name-%05d' $(seq 1 20000))"
+rkt_status=0
+env -u RK_TOOL RK_APPROVAL_NAMES="$rkt_long_names" bash -c 'set -euo pipefail; . "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
+  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+rkt_check "rk_refuse_unnamed, 20,000 names: still refuses, exiting 1, naming the first" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the question doesn't name first-name as a word of its own."
 
 rkt_done approval-spec

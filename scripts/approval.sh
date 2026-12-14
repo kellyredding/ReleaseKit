@@ -10,10 +10,14 @@
 #
 #   rk_words_name_app TEXT
 #       Returns 0 when TEXT names the app as a word of its own, 1 when it
-#       doesn't, and 2, saying why, when it can't tell (no names, no jq).
+#       doesn't, and 2 when it can't tell (no names, no jq), leaving why in
+#       RK_NAME_CHECK_ERROR, which is empty after a 0 or a 1.
 #   rk_refuse_unnamed WHAT [WHY]
 #       Exits 1 with "bin/release: WHAT doesn't name APP as a word of its
-#       own[: WHY]."
+#       own[: WHY].", or, when the last rk_words_name_app couldn't tell,
+#       exits 2 with "bin/release: couldn't tell whether WHAT names APP:
+#       REASON." So `rk_words_name_app "$words" || rk_refuse_unnamed WHAT WHY`
+#       holds all three answers.
 #
 # A name counts in any case, with any run of whitespace for each space in it,
 # beside neither a letter, a digit, "_" or "-", nor any other character one of
@@ -33,13 +37,14 @@ rka_names() {
 
 rk_words_name_app() {
   local names status=0
+  RK_NAME_CHECK_ERROR=""
   names="$(rka_names)"
   if [[ -z "$names" ]]; then
-    echo "bin/release: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name" >&2
+    RK_NAME_CHECK_ERROR="RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
     return 2
   fi
   if ! command -v jq >/dev/null; then
-    echo "bin/release: matching words against the app's names needs jq, which is not installed: brew install jq" >&2
+    RK_NAME_CHECK_ERROR="matching words against the app's names needs jq, which is not installed: brew install jq"
     return 2
   fi
   jq -e -n --arg text "${1-}" --arg names "$names" '
@@ -51,13 +56,20 @@ rk_words_name_app() {
     | $text | test($re; "i")' >/dev/null || status=$?
   case "$status" in
     0|1) return "$status" ;;
-    *) echo "bin/release: could not match words against the app's names (jq exited $status)" >&2; return 2 ;;
+    *) RK_NAME_CHECK_ERROR="jq exited $status matching words against the app's names"; return 2 ;;
   esac
 }
 
 rk_refuse_unnamed() {
   local what="$1" why="${2:-}" app
-  app="$(rka_names | head -1)"
+  # Not through head: under pipefail, a list longer than a pipe holds would
+  # end the refusal with SIGPIPE before it says anything.
+  app="$(rka_names)"
+  app="${app%%$'\n'*}"
+  if [[ -n "${RK_NAME_CHECK_ERROR:-}" ]]; then
+    printf "bin/release: couldn't tell whether %s names %s: %s.\n" "$what" "${app:-the app}" "${RK_NAME_CHECK_ERROR%.}" >&2
+    exit 2
+  fi
   printf "bin/release: %s doesn't name %s as a word of its own%s.\n" "$what" "${app:-the app}" "${why:+: ${why%.}}" >&2
   exit 1
 }

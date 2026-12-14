@@ -435,8 +435,9 @@ app with two functions `bin/release` gives it, from `scripts/approval.sh`,
 which needs `jq`:
 
 - `rk_words_name_app TEXT` returns 0 when `TEXT` holds one of
-  `RK_APPROVAL_NAMES` as a word of its own, 1 when it doesn't, and 2, saying
-  why, when it can't tell (no names, or no `jq`). A name counts in any case,
+  `RK_APPROVAL_NAMES` as a word of its own, 1 when it doesn't, and 2 when it
+  can't tell (no names, or no `jq`), leaving why in `RK_NAME_CHECK_ERROR`,
+  which is empty after a 0 or a 1. A name counts in any case,
   with any run of whitespace for each space in it, followed by a possessive or
   punctuation, but not beside a letter, a digit, `_`, `-` or any other
   character one of the names holds: "Release Sample-Tool's notes" names
@@ -444,7 +445,13 @@ which needs `jq`:
   don't, and "Q++" doesn't name `Q+`.
 - `rk_refuse_unnamed WHAT [WHY]` refuses the release, exiting 1 with
   `bin/release: WHAT doesn't name NAME as a word of its own[: WHY].`, `NAME`
-  being the first of `RK_APPROVAL_NAMES`.
+  being the first of `RK_APPROVAL_NAMES`; or, when the last
+  `rk_words_name_app` couldn't tell, exiting 2 with
+  `bin/release: couldn't tell whether WHAT names NAME: REASON.`, never saying
+  the words don't name it.
+
+So one line holds each text to all three answers: it goes on, is refused as
+not naming the app, or is refused as unchecked, with the reason.
 
 ```bash
 rk_words_name_app "$words" || rk_refuse_unnamed "the quoted words" "quote the words that name it."

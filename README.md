@@ -21,10 +21,10 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.1.0. Holds what one or more command-line binaries need: building,
-signing each binary, an optional launch agent restarted by the app's own
-installer step, and updates. Pin it exactly, and expect breaking changes in
-minor versions while the major version is zero.
+v0.2.0. Holds what one or more command-line binaries and `.app` bundles
+need: building, signing each artifact, an optional launch agent restarted by
+the app's own installer step, and updates. Pin it exactly, and expect
+breaking changes in minor versions while the major version is zero.
 
 ## Requirements
 
@@ -387,7 +387,7 @@ sandbox for inspection.
 ## ReleaseUpdate
 
 ```swift
-.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.1.0")
+.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.2.0")
 ```
 
 ```swift

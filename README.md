@@ -136,10 +136,11 @@ checksum: SHA-256 over one line for each file and link in it, sorted by path,
 
 A build borrows `gh`'s GitHub sign-in for itself alone, and this is the one
 way it does. Before the app's checks and build, `bin/package` asks
-`gh auth status` and, signed in, exports for that process only:
+`gh auth status` and, signed in, exports for that process only, after any
+`GIT_CONFIG_COUNT` entries already set, which stay:
 
 ```bash
-GIT_CONFIG_COUNT=2
+GIT_CONFIG_COUNT=2                                      # with none set before
 GIT_CONFIG_KEY_0=credential.https://github.com.helper
 GIT_CONFIG_VALUE_0=                                     # no keychain helper
 GIT_CONFIG_KEY_1=credential.https://github.com.helper
@@ -147,13 +148,22 @@ GIT_CONFIG_VALUE_1='!gh auth git-credential'
 GIT_TERMINAL_PROMPT=0                                   # fail, never prompt
 ```
 
-Signed out, it refuses in one line saying to run `gh auth login`. No git
+Called again with those two already last, it adds nothing. Signed out, or
+with no `gh`, it refuses in one line saying to run `gh auth login`. No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is
 printed. `swift build` and `swift test` use git, and so these variables. An
 app that runs `xcodebuild` runs `rk_xcodebuild` instead, which adds
 `-scmProvider system`, so Xcode uses that git rather than its own, which asks
 the keychain. The helper is `rk_git_credentials_from_gh` in
-`scripts/git-credentials.sh`, for an app's own scripts too.
+`scripts/git-credentials.sh`, and needs bash. An app's Makefile gives each
+build command one prefix:
+
+```make
+GH_GIT = . vendor/ReleaseKit/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
+
+build:
+	$(GH_GIT) swift build -c release
+```
 
 ### Releasing
 
@@ -236,7 +246,10 @@ reaches ReleaseKit.
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
-`rk_say`, `rk_run_logged NAME COMMAND...` and `rk_xcodebuild`.
+`rk_say`, `rk_run_logged NAME COMMAND...` and `rk_xcodebuild`, with gh's
+sign-in lent. An app's own scripts and Makefile source
+`scripts/git-credentials.sh` for `rk_git_credentials_from_gh WHO` (the
+`GH_GIT` prefix, above).
 
 ### Choices: `releasekit.conf`
 

@@ -57,13 +57,24 @@ rkt_not_says() {
 # machine's keychain search list changed since rkt_sandbox_home.
 rkt_done() {
   if [ -n "${rkt_real_home:-}" ]; then
-    rkt_check "this machine's keychain search list is as it was" \
-      test "$(rkt_real_list)" = "$rkt_real_list_before"
-    rkt_check "this machine's keychain search list still has its login keychain" \
-      grep -qF "\"$rkt_real_home/Library/Keychains/login.keychain-db\"" <<<"$(rkt_real_list)"
+    rkt_check "this machine's keychain search list is as it was" rkt_real_list_same
+    rkt_check "this machine's keychain search list still has its login keychain" rkt_real_list_has_login
   fi
   echo "$1: $rkt_passed passed, $rkt_failed failed"
   [ "$rkt_failed" = 0 ]
+}
+
+# The real-list guard again, last in each spec's EXIT trap, so a spec that
+# ends before rkt_done, a failing command or a signal, still checks. A list
+# changed since rkt_sandbox_home, or without its login keychain, fails the run
+# (exit 1) whatever the spec's own status; otherwise that status stands, and
+# before rkt_sandbox_home it checks nothing.
+# Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+rkt_exit_guard() {
+  [ -n "${rkt_real_home:-}" ] || return 0
+  if rkt_real_list_same && rkt_real_list_has_login; then return 0; fi
+  echo "  FAIL  this machine's keychain search list changed while the spec ran, or lost its login keychain" >&2
+  exit 1
 }
 
 # This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
@@ -94,7 +105,8 @@ rkt_sample_app() {
 # HOME, exported, a sandbox of the spec's own with Library/Preferences, where
 # security keeps the user keychain search list: a real security reached by
 # mistake changes the sandbox's list, never this machine's. This machine's list
-# is read first, and again by rkt_done; reading it is all a spec does to it.
+# is read first, and again by rkt_done and rkt_exit_guard; reading it is all a
+# spec does to it.
 # Usage: rkt_sandbox_home, before any signing
 rkt_sandbox_home() {
   rkt_real_home="$HOME"
@@ -103,6 +115,10 @@ rkt_sandbox_home() {
   mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains"
 }
 rkt_real_list() { HOME="$rkt_real_home" /usr/bin/security list-keychains -d user; }
+rkt_real_list_same() { test "$(rkt_real_list)" = "$rkt_real_list_before"; }
+rkt_real_list_has_login() {
+  grep -qF "\"$rkt_real_home/Library/Keychains/login.keychain-db\"" <<<"$(rkt_real_list)"
+}
 
 # The fake security's search list (RKT_KEYCHAIN_LIST, one path a line) back to
 # the one keychain it starts with, which exists. Usage: rkt_keychains_reset

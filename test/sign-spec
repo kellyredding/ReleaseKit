@@ -9,7 +9,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"' EXIT
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 rkt_sandbox_home
@@ -775,5 +775,48 @@ rkt_check "signing-identity: RK_OP_WAIT_TRIES, when set, still caps the asks" te
 identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RK_SIGNING_WAIT=abc RK_OP_WAIT_TRIES=2
 rkt_check "signing-identity, a wait that isn't a number: says so once, and waits the default" \
   test "$(grep -cxF 'The signing wait "abc" isn'"'"'t a number of seconds; waiting the default 2 minutes.' "$rkt_tmp/out")/$(grep -cxF 'Waiting up to 2 minutes for it; Ctrl-C stops.' "$rkt_tmp/out")" = 1/1
+
+# --- The suite guard --------------------------------------------------------------
+
+echo "the suite guard"
+
+# A spec in small, with the specs' EXIT trap, ending as END says. It reads this
+# machine's list, under its real HOME, and does nothing else to it: it signs
+# nothing, and "changed" changes only what it remembers the list was.
+guarded="$rkt_tmp/guarded-spec"
+cat >"$guarded" <<'EOF'
+set -euo pipefail
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-guarded-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+. "$RKT_HELPERS"
+rkt_sandbox_home
+echo "$rkt_tmp" >"$RKT_GUARDED_TMP"
+[ "$1" != changed ] || rkt_real_list_before="a list this machine never had"
+case "$2" in
+  fail) false ;;
+  *) exit "$2" ;;
+esac
+EOF
+# Usage: guarded same|changed fail|STATUS; its status in guarded_status.
+guarded() {
+  guarded_status=0
+  env HOME="$rkt_real_home" RKT_HELPERS="$here/lib/helpers.sh" RKT_GUARDED_TMP="$rkt_tmp/guarded-tmp" \
+    bash "$guarded" "$1" "$2" >"$rkt_tmp/out" 2>&1 || guarded_status=$?
+}
+guarded changed fail
+rkt_check "the suite guard: a spec dying early, the list changed, fails the run (1)" test "$guarded_status" = 1
+rkt_check "the suite guard: says so" \
+  rkt_says "FAIL  this machine's keychain search list changed while the spec ran, or lost its login keychain"
+rkt_check "the suite guard: the spec's folder is still removed" test ! -e "$(cat "$rkt_tmp/guarded-tmp")"
+guarded changed 3
+rkt_check "the suite guard: a spec ending 3, the list changed, ends 1, the guard's failure" test "$guarded_status" = 1
+guarded changed 0
+rkt_check "the suite guard: a spec ending 0, the list changed, still fails the run (1)" test "$guarded_status" = 1
+guarded same 3
+rkt_check "the suite guard: the list as it was, the spec's own status stands" test "$guarded_status" = 3
+rkt_check "the suite guard: the list as it was, nothing said" rkt_not_says "FAIL"
+guarded same fail
+rkt_check "the suite guard: the list as it was, a spec dying early still fails as it would (1)" \
+  test "$guarded_status" = 1
 
 rkt_done sign-spec

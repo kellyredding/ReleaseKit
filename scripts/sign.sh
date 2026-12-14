@@ -182,6 +182,19 @@ rk_sign() (
     exit 1
   }
 
+  # codesign --keychain only searches keychains already on the search list. One
+  # that names no keychain that exists, an empty one above all, is left alone:
+  # adding to it would drop the login keychain for good. Checked before the key
+  # is asked for, so no one approves a signing that can't happen, and again on
+  # the list as it is when the keychain is added. Leaves the list in rks_list.
+  rks_check_list() {
+    local path
+    rks_read_list
+    for path in ${rks_list[@]+"${rks_list[@]}"}; do [[ ! -e "$path" ]] || return 0; done
+    rks_fail "the keychain search list names no keychain that exists" \
+      "the keychain search list names no keychain that exists, so it was left as it is."
+  }
+
   rks_obtaining=false
   # The trap writes to stderr as the signing began with it: a Ctrl-C during an
   # ask of op's runs the trap while stderr is op's error file.
@@ -207,6 +220,7 @@ rk_sign() (
     op read --account "$rks_account" --out-file "$rks_work/signing.p12" --force "$rks_item/signing/p12" || return
     rks_p12pass="$(op read --account "$rks_account" "$rks_item/password")" || return
   }
+  rks_check_list
   # Called bare, so set -e holds inside the key source hook, and a status it
   # returns ends the signing unchanged: an app's own codes reach whoever runs
   # bin/package or bin/release.
@@ -252,14 +266,7 @@ rk_sign() (
     '$1 ~ /^[0-9]+\)$/ && toupper($2) == pin { hit = 1 } END { exit !hit }' <<<"$rks_found" \
     || rks_fail "the identity isn't the pinned one" "$rks_from identity isn't the pinned $rks_identity ($RK_PIN_WHERE)."
 
-  # codesign --keychain only searches keychains already on the search list. One
-  # that names no keychain that exists, an empty one above all, is left alone:
-  # adding to it would drop the login keychain for good.
-  rks_read_list
-  rks_any=false
-  for path in ${rks_list[@]+"${rks_list[@]}"}; do [[ ! -e "$path" ]] || rks_any=true; done
-  $rks_any || rks_fail "the keychain search list names no keychain that exists" \
-    "the keychain search list names no keychain that exists, so it was left as it is."
+  rks_check_list
   "$rks_security" list-keychains -d user -s "${rks_list[@]}" "$rks_kc"
 
   rks_sign_all "$rks_identity" --keychain "$rks_kc"

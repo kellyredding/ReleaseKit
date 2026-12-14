@@ -110,8 +110,9 @@ says how in its README commit.
   absolute path, and makes every call through it: a call by name can reach
   another `security` than the one that read the list, and write a fake's list
   into the machine's (OBSERVED: a test's fake `security`, deleted while its
-  signings still ran, let their restores reach the real one). It checks every
-  path before it writes the list back: it adds and removes only its own
+  signings still ran, let their restores reach the real one). It checks the
+  list before the key is asked for, so no one approves a signing it would then
+  refuse, and checks every path before it writes the list back: it adds and removes only its own
   keychain, on the list as it is at that moment, never a copy read earlier, so
   signings side by side keep each other's; it never sets an empty list or a
   keychain that doesn't exist; and it ignores Ctrl-C through its whole

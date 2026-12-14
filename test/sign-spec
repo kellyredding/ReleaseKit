@@ -342,8 +342,9 @@ waits "1Password providing after a retry, in a TMPDIR of its own" none -- RKT_OP
 rkt_check "providing after a retry: signs, leaving nothing in TMPDIR" test "$rkt_status/$(left_in_tmp)" = 0/0
 
 # Ctrl-C, as a terminal sends it: SIGINT to the signing's whole process group,
-# while op's first ask is running; the search list reading empty then, as a
-# 0.3.0 signing once read it and put the empty list back.
+# while op's first ask is running; the search list reading empty once the
+# check before the ask has passed, as a 0.3.0 signing once read it and put the
+# empty list back.
 rm -rf "${run_tmp:?}"
 mkdir "$run_tmp"
 rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/op-ended"
@@ -352,7 +353,7 @@ rkt_keychains_reset
 cp /usr/bin/true "$rkt_tmp/stand-in"
 set -m
 env PATH="$fakebin:$system_path" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" RKT_OP_FAILS=99 RKT_OP_SLEEP=5 \
-  RKT_EMPTY_READS=1 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
+  RKT_EMPTY_FROM=2 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
 ctrlc_pid=$!
 set +m
 for _ in $(seq 100); do [ ! -s "$rkt_tmp/logs/op" ] || break; sleep 0.1; done
@@ -411,11 +412,31 @@ rkt_check "a list of keychains that don't exist: says so, in one plain line" \
   rkt_says "Nothing was signed: the keychain search list names no keychain that exists, so it was left as it is."
 rkt_check "a list of keychains that don't exist: as it was" \
   test "$(cat "$rkt_tmp/keychains/bad-list")" = /Users/example/Library/Keychains/login.keychain-db
+rkt_check "a list of keychains that don't exist: refused before the key source, never reported to it" \
+  test ! -s "$RKT_HOOKS"
+rkt_check "a list of keychains that don't exist: refused before any keychain is made" \
+  eval '! grep -q "^create-keychain" "$rkt_tmp/logs/security"'
+# The local hook logs its call, then asks op: neither may happen.
+signs "a search list naming a keychain that doesn't exist, the key from 1Password" local -- \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/bad-list"
+rkt_check "a list of keychains that don't exist, 1Password: nothing is signed" test "$rkt_status" = 1
+rkt_check "a list of keychains that don't exist, 1Password: no op call, no hook call" \
+  test "$(rkt_calls op)/$(wc -c <"$RKT_HOOKS" | tr -d ' ')" = 0/0
+rkt_check "a list of keychains that don't exist, 1Password: says so, and nothing else" \
+  test "$(cat "$rkt_tmp/out")" = "Nothing was signed: the keychain search list names no keychain that exists, so it was left as it is."
 
 signs "a search list reading empty" remote -- RKT_EMPTY_READS=1
 rkt_check "a list reading empty: nothing is signed, no search list is set" \
   eval 'test "$rkt_status" = 1 && ! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
 rkt_check "a list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "a list reading empty: refused before the key source, never reported to it" test ! -s "$RKT_HOOKS"
+# The list is checked again as the keychain is added: one that empties while
+# the key is fetched still refuses, before anything is written.
+signs "a search list reading empty once the key is fetched" remote -- RKT_EMPTY_FROM=2
+rkt_check "a list empty once the key is fetched: nothing is signed, no search list is set" \
+  eval 'test "$rkt_status" = 1 && ! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "a list empty once the key is fetched: reported to the key source as failed" \
+  grep -qx "key done sample-tool failed the keychain search list names no keychain that exists" "$RKT_HOOKS"
 
 # A keychain on the list that is gone by the time the list is put back.
 : >"$rkt_tmp/keychains/extra.keychain-db"

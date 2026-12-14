@@ -115,7 +115,8 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # before it answers) and RKT_OP_ERROR (what it says), RKT_OP_SLEEP (seconds each
 # op call takes, logged as op-ended when it has), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
 # published). security keeps its search list in RKT_KEYCHAIN_LIST; its first
-# RKT_EMPTY_READS reads of it answer nothing, and its RKT_SLOW_SET'th write
+# RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
+# RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
 # leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
 # leaves GATE.waiting and signs once GATE exists. Usage: rkt_fakes DIR
 rkt_fakes() {
@@ -156,6 +157,7 @@ case "$1" in
     if [ $# -eq 3 ]; then
       reads="$(grep -cx 'list-keychains -d user' "$RKT_LOGS/security")"
       [ "$reads" -gt "${RKT_EMPTY_READS:-0}" ] || exit 0
+      [ -z "${RKT_EMPTY_FROM:-}" ] || [ "$reads" -lt "$RKT_EMPTY_FROM" ] || exit 0
       while IFS= read -r kc; do printf '    "%s"\n' "$kc"; done <"$RKT_KEYCHAIN_LIST"
     else
       shift 4

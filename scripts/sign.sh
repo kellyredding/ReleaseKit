@@ -145,9 +145,12 @@ rk_sign() (
   }
 
   rks_obtaining=false
+  # The trap writes to stderr as the signing began with it: a Ctrl-C during an
+  # ask of op's runs the trap while stderr is op's error file.
+  exec 4>&2
   # shellcheck disable=SC2329 # run by the trap below
   rks_cleanup() {
-    if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&2; fi
+    if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&4; fi
     rks_report failed "signing $rks_label failed at this machine"
     security list-keychains -d user -s ${rks_orig_list[@]+"${rks_orig_list[@]}"} || true
     security delete-keychain "$rks_kc" 2>/dev/null || true
@@ -166,7 +169,12 @@ rk_sign() (
   # bin/package or bin/release.
   rks_p12pass=""
   rks_obtaining=true
+  # TMPDIR is the work folder meanwhile, so what getting the key leaves there,
+  # op's errors included, goes with it however the signing ends, Ctrl-C too.
+  rks_tmpdir="${TMPDIR-}" rks_tmpdir_set="${TMPDIR+set}"
+  export TMPDIR="$rks_work"
   rk_signing_obtain "$RK_SIGNING_NAME" "$rks_label" "${RK_SIGNING_WHAT:-$rks_label}" rks_fetch "$rks_work/signing.p12"
+  if [[ -n "$rks_tmpdir_set" ]]; then TMPDIR="$rks_tmpdir"; else unset TMPDIR; fi
   rks_obtaining=false
   # Whatever the hook gave is used as given: 1Password is never read again.
   rks_source="${RK_KEY_SOURCE_NAME:-the key source}"

@@ -224,7 +224,8 @@ verification holds it to them; entitlements for code signed without the
 hardened runtime are refused.
 
 While 1Password's prompt is unanswered, signing asks again, every 3 seconds
-up to 20 times. When `op` says its
+for up to 2 minutes from the first ask (`RK_SIGNING_WAIT`), never cutting
+short an ask already running. When `op` says its
 CLI isn't signed in ("not currently signed in", "account is not signed in"),
 which no approval changes, it stops at once: "Nothing was signed: 1Password's
 CLI isn't signed in at this machine…". When 1Password at this machine gives
@@ -345,6 +346,7 @@ reaches ReleaseKit.
 | `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
+| `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it (RK_SIGNING_WAIT); Ctrl-C stops." `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), when set, also caps the asks. Set to anything but a whole number above 0 (empty included), it is warned of in one line, `RK_SIGNING_WAIT is "VALUE", not a number of seconds; waiting the default 2 minutes.`, and the default holds |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | the key source hook's name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …" |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
@@ -399,7 +401,7 @@ answer.
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key | ignored |
-| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (after its tries, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
+| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
@@ -420,7 +422,8 @@ it. A hook that would rather fall back to 1Password than refuse runs
 `rk_signing_at_machine` itself and answers `local`. `LABEL` is
 `RK_SIGNING_LABEL`, and `WHAT` says what is signed (`RK_DISPLAY_NAME VERSION
 (commit)`), for whoever approves it. Messages about a `remote` key name its
-source as `RK_KEY_SOURCE_NAME` says.
+source as `RK_KEY_SOURCE_NAME` says. While the hook runs, `TMPDIR` is a
+folder of the signing's own, removed when the signing ends, Ctrl-C included.
 
 **Who may release.** ReleaseKit decides nothing about it either; an app that
 wants a check supplies `rk_approve`, with `rk_app_option` for the options it

@@ -65,7 +65,8 @@ Releases are tags only; there are no GitHub releases.
 `test/compat-spec` holds an app on the last minor's names, choices and hooks
 to that minor's output, byte for byte: its fixtures, `test/fixtures/compat`,
 were written by the spec run against that tag's scripts. A change that sets
-nothing new must leave them as they are. To move them to a new minor, run the
+nothing new must leave them as they are, but for a line meant for every app,
+added to its fixture by hand and named in the spec's header. To move them to a new minor, run the
 spec from a clone at its tag with `RKT_WRITE_GOLDEN=DIR` and copy `DIR` in,
 in a commit of its own.
 
@@ -86,6 +87,12 @@ says how in its README commit.
   `rk_signing_at_machine` in a `||`, where bash ignores `set -e` throughout,
   so set -e holds inside it only on ReleaseKit's own path, which calls
   `rk_signing_at_machine` bare. Its status is ignored either way.
+- 1Password at this machine is waited for by time (`RK_SIGNING_WAIT`), never
+  by a count of tries: an unanswered prompt takes `op` about a minute to give
+  up (OBSERVED by an adopting app), so twenty tries once kept a signing
+  waiting about twenty minutes, while fast failures used them up in one. The
+  bound is checked only between asks, so one whose prompt is being approved
+  always runs to its end.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

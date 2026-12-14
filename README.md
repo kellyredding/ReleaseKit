@@ -151,10 +151,7 @@ GIT_TERMINAL_PROMPT=0                                   # fail, never prompt
 Called again with those two already last, it adds nothing. Signed out, or
 with no `gh`, it refuses in one line saying to run `gh auth login`. No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is
-printed. `swift build` and `swift test` use git, and so these variables. An
-app that runs `xcodebuild` runs `rk_xcodebuild` instead, which adds
-`-scmProvider system`, so Xcode uses that git rather than its own, which asks
-the keychain. The helper is `rk_git_credentials_from_gh` in
+printed. The helper is `rk_git_credentials_from_gh` in
 `scripts/git-credentials.sh`, and needs bash. An app's Makefile gives each
 build command one prefix:
 
@@ -246,8 +243,7 @@ reaches ReleaseKit.
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
-`rk_say`, `rk_run_logged NAME COMMAND...` and `rk_xcodebuild`, with gh's
-sign-in lent. An app's own scripts and Makefile source
+`rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's own scripts and Makefile source
 `scripts/git-credentials.sh` for `rk_git_credentials_from_gh WHO` (the
 `GH_GIT` prefix, above).
 

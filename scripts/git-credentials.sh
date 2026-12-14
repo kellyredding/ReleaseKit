@@ -59,8 +59,3 @@ rk_git_credentials_from_gh() {
   export "GIT_CONFIG_VALUE_$((n + 1))=$helper"
   export GIT_TERMINAL_PROMPT=0
 }
-
-# xcodebuild with Xcode's source control set to the system's git, which reads
-# the variables above; Xcode's built-in git asks the keychain, and can hang
-# there. Usage: rk_xcodebuild ARG...
-rk_xcodebuild() { xcodebuild -scmProvider system "$@"; }

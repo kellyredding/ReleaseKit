@@ -53,10 +53,9 @@
 # with the signing settings signing-env.sh lists. The checks and the build run
 # in this shell, with gh's GitHub sign-in lent to git (git-credentials.sh);
 # rk_say prints a step's line, rk_run_logged NAME COMMAND... keeps a step's
-# output in a log shown only when it fails, RK_LOG_DIR holds those logs, and
-# rk_xcodebuild is xcodebuild using the system's git. The app's root is
-# RK_ROOT, by default the folder above its bin/package; VERSION there holds
-# X.Y.Z, and releasekit.conf its choices (settings.sh).
+# output in a log shown only when it fails, and RK_LOG_DIR holds those logs.
+# The app's root is RK_ROOT, by default the folder above its bin/package;
+# VERSION there holds X.Y.Z, and releasekit.conf its choices (settings.sh).
 
 rkp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"

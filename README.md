@@ -29,7 +29,8 @@ breaking changes in minor versions while the major version is zero.
 ## Requirements
 
 - macOS 14+ on Apple Silicon, with Xcode's command-line tools
-- `gh`, signed in, for builds, releases and installs
+- `gh`, signed in, for builds and releases, and for installs unless the app
+  says `fetch=curl`
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
 - Swift tools 6.0 (language mode 5) for `ReleaseUpdate`
@@ -88,7 +89,14 @@ rk_after_install() {
 
 It installs each binary into `RK_ROOT_DIR/bin`, linked into `~/.local/bin`,
 and each `.app` bundle the archive holds into `RK_APPS_DIR`
-(`~/Applications` by default), each renamed into place.
+(`~/Applications` by default), each renamed into place. It runs on the
+architectures `RK_ARCHS` lists (`arm64` by default). With `fetch=curl` it
+fetches a public repository's release with `curl` from the release's download
+URLs, and is itself fetched with `curl` from the default branch
+(`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh | bash`).
+An `install.app.sh` that sets `RK_RELEASE_SHA1`, and `RK_IDENTITY` with it,
+installs nothing that isn't signed with that certificate, by that name, an
+archive from `--from` included.
 
 An app may keep its own `install.sh` instead, as long as it keeps
 `RULES.md`; it says so with `installer=own`, and bin/vendor then leaves out
@@ -122,8 +130,10 @@ path; a bundle's `CFBundleShortVersionString` must be `VERSION`'s, and its
 `CFBundleIdentifier` `RK_BINARY_ID_PREFIX` or under it. The core writes one
 archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
-`--local` allows a dirty tree, `--sign op|adhoc` picks the signing,
-`--preflight` checks only the machine and tools. `test/sample-app` is a whole
+`--local` allows a dirty tree, and signs with the release identity when `op`
+is installed, ad hoc otherwise, unless `local_sign=op` says it never falls
+back; `--sign op|adhoc` picks the signing, `--preflight` checks only the
+machine and tools. `test/sample-app` is a whole
 app built this way, with a bundle.
 
 The manifest records each artifact. One binary's checksum is
@@ -180,8 +190,9 @@ It then verifies the archive: its checksum and manifest, the main binary's
 hardened runtime as `hardened_runtime` says), a bundle's version and every
 piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
 it has one. Only then is it tagged and published, marked latest, its
-description the install steps, the app's `rk_description_preamble`, and the
-notes. A failing check stops it, and is fixed, never rerun past. Run again
+description the install steps (through `gh` or `curl`, as `fetch` says, for
+the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, and
+the notes. A failing check stops it, and is fixed, never rerun past. Run again
 after a failure, it finishes what was left.
 
 ### Signing
@@ -204,8 +215,14 @@ A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
 signed inside-out: each piece of its nested code first, deepest first, then
 the bundle itself, as its `CFBundleIdentifier`. Nothing is signed with the
 hardened runtime unless `hardened_runtime` asks for it, on bundles and their
-nested code or on every artifact. ReleaseKit takes no entitlements, so an app
-whose code needs one under the hardened runtime leaves it off.
+nested code or on every artifact. Code signed with it carries the
+entitlements `RK_ENTITLEMENTS` gives the identifier it is signed as, and
+verification holds it to them; entitlements for code signed without the
+hardened runtime are refused.
+
+When 1Password at this machine gives up for good, after ReleaseKit's own
+lines, the app's `rk_fetch_failed`, if it has one, can say what only the app
+knows (relaunching something, say).
 
 ## Adopting ReleaseKit: a checklist
 
@@ -213,8 +230,15 @@ whose code needs one under the hardened runtime leaves it off.
    `bin/vendor ~/path/to/app vX.Y.Z`. Commit `vendor/ReleaseKit/` as it is,
    and never edit it.
 2. Write `releasekit.conf` with only the choices that differ from the
-   defaults: `installer`, `wrapped`, `hardened_runtime` (`none` unless the app
-   wants the hardened runtime on its bundles or on everything).
+   defaults ("Choices"):
+   - `installer` and `wrapped`, for the installer (step 7);
+   - `hardened_runtime`: `none` unless the app wants the hardened runtime on
+     its bundles or on everything;
+   - `fetch=curl` when the repository is public and installs with `curl`
+     rather than a signed-in `gh`;
+   - `local_sign=op` when a `--local` build must be signed with the release
+     identity or fail, never ad hoc (an app whose permissions hang on its
+     signature, say).
 3. Set the required names: `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
    `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS`, `RK_IDENTITY`, `RK_RELEASE_SHA1`
    and the two `RK_SIGNING_OP_*_VAR`. Then set any optional name the app
@@ -222,7 +246,10 @@ whose code needs one under the hardened runtime leaves it off.
    messages should read differently from `RK_TOOL`: `RK_DISPLAY_NAME` for its
    name, `RK_DESCRIPTION_NOUN` for what the release description calls it,
    `RK_SIGNING_LABEL` for what whoever approves a signing sees, and
-   `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line.
+   `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line. `RK_ARCHS` when it
+   runs on Intel too, `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
+   than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
+   runtime needs entitlements.
 4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
    `rk_preflight` and `rk_manifest_fields` if needed, then source
    `package-core.sh "$@"`.
@@ -235,18 +262,28 @@ whose code needs one under the hardened runtime leaves it off.
    can release.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
-     needed), then run `vendor/ReleaseKit/bin/assemble`.
-   - **Your own:** set `installer=own`, and keep `RULES.md`.
+     needed, `RK_ARCHS` as in step 3, and `RK_RELEASE_SHA1` and
+     `RK_IDENTITY` if it must refuse anything not signed with the pinned
+     certificate), then run `vendor/ReleaseKit/bin/assemble`, and again after
+     changing `fetch`.
+   - **Your own:** set `installer=own`, and keep `RULES.md`, fetching as
+     `fetch` says.
 8. Make the signing identity with `bin/signing-identity create`, and pin its
    SHA-1. To get the key some way other than 1Password at this machine,
    define `rk_key_source`, plus `rk_key_done` if the key comes back as
    `remote`, and name that source in messages with `RK_KEY_SOURCE_NAME`.
+   For advice of the app's own when 1Password at this machine gives up,
+   define `rk_fetch_failed`; a key source that fetches some other way calls
+   it itself when its own fetch gives up.
 9. Give every build command in the Makefile the `GH_GIT` prefix, so it
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build.
 10. Wire `make check` to run `vendor/ReleaseKit/bin/check` alongside the app's
     own checks. Wire `make install-test` to run
     `bin/package --local --sign adhoc`, then `vendor/ReleaseKit/test/installer`.
+    An installer that refuses anything not signed with its pinned
+    certificate is given `--certificate` (the app's public certificate, DER)
+    and `--authority` (its identity's name), so the ad hoc archive passes.
 11. Run the gates: `make check`, `make install-test`,
     `bin/package --preflight` and `bin/release --dry-run`. Do it before the
     first real release.
@@ -271,17 +308,20 @@ reaches ReleaseKit.
 | `RK_REPO` | release, installer | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
-| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it builds and runs on (a major version) |
+| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a major version), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise |
+| `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
+| `RK_ARCHS` | release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel") |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
+| `RK_ENTITLEMENTS` | package, release, signing | no (none) | `IDENTIFIER=PLIST` words: the code signed as `IDENTIFIER` (a bundle's `CFBundleIdentifier`, a binary's `PREFIX.<its name>`) carries `PLIST`'s entitlements, a path under the app's root. Given only with the hardened runtime, so one for code `hardened_runtime` leaves off is refused; verification holds the code to them |
 | `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
-| `RK_IDENTITY` | release, signing | yes | the signing identity's common name |
-| `RK_RELEASE_SHA1` | signing | yes | the identity's certificate SHA-1, upper case, no colons |
+| `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
+| `RK_RELEASE_SHA1` | signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
 | `RK_PIN_WHERE` | signing | no | where the app keeps its pin, for messages |
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
 | `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |
@@ -319,6 +359,8 @@ a line they don't know, naming it.
 | `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
+| `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to |
+| `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed, ad hoc otherwise (`auto`), or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook). `--sign adhoc` still signs ad hoc |
 
 ### Hooks
 
@@ -340,6 +382,7 @@ answer.
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key | ignored |
+| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good, after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
@@ -371,7 +414,8 @@ reads. Without it there is no such check.
 ```bash
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
     [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
-    [--env NAME=VALUE]... [--wrapped true|false]
+    [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] \
+    [--certificate FILE] [--authority NAME]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
@@ -379,10 +423,18 @@ package script wrote, named as the release asset. `--pass` carries the
 installer's sandbox flag to every run. Each run gets an environment of
 nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG` and what `--env`
 sets, so no variable of the caller's can point the install elsewhere, and
-fakes for `gh`, `launchctl`, `lsregister`, `security` and `codesign` (which
-only shows and verifies). Vendored, it reads the app's `wrapped` setting. It
-prints one line per check and exits 1 at the first failure, keeping the
-sandbox for inspection.
+fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
+(which only shows and verifies). `gh` and `curl` serve the archive as the
+latest release, `curl` at the release's download URLs alone, so nothing
+reaches the network either way; check 3 requires the release run to fetch
+the way `--fetch` says. `--certificate` makes every signature the fake
+`codesign` shows have that certificate (DER, as
+`codesign --extract-certificates` writes it), and `--authority` shows each as
+signed by that name, `--verify` staying the real one's: an installer that
+refuses anything not signed with its pinned certificate passes on an ad hoc
+archive, given the app's certificate, without its identity. Vendored, it reads
+the app's `wrapped` and `fetch` settings. It prints one line per check and
+exits 1 at the first failure, keeping the sandbox for inspection.
 
 ## ReleaseUpdate
 
@@ -402,15 +454,19 @@ let options = try UpdateArguments.parse(arguments)
 exit(await Updater(settings: settings).run(options))
 ```
 
+It fetches `install.sh` through `gh`, so an app with `fetch=curl` keeps its
+own `update` command.
+
 ## The gate
 
 `swift test` from the repository root runs everything: the specs, the
 optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
 `test/` (one signs and verifies the sample app's bundle with a throwaway
-identity made for the run, in a sandboxed `HOME`), the installer self-test
-against both stand-ins (`fixtures/example-tool` and `test/sample-app`), and
-the boundary (`bin/check-boundary`, which refuses any app's or person's name).
+identity made for the run, in a sandboxed `HOME`; another holds an app on the
+last minor's settings to that minor's output, byte for byte), the installer
+self-test against both stand-ins (`fixtures/example-tool` and
+`test/sample-app`), and the boundary (`bin/check-boundary`, which refuses any app's or person's name).
 It needs `ast-grep` and `shellcheck` (`brew install ast-grep shellcheck`).
 
 `MAINTAINING.md` covers changing and releasing ReleaseKit.

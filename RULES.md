@@ -12,6 +12,9 @@ is not checked there.
 1. **`install.sh` lives at the repository root on the default branch.** It is
    fetched by path with an authenticated `gh`
    (`gh api -H 'Accept: application/vnd.github.raw' repos/OWNER/NAME/contents/install.sh`),
+   or, for a public repository whose `releasekit.conf` says `fetch=curl`,
+   with `curl`
+   (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`),
    and, unless the app's setting says otherwise, runs with the whole script
    inside `{ … }`, so bash reads all of it before running any. Piped into
    bash, a script is run as it arrives: a download cut off partway runs the
@@ -35,7 +38,11 @@ is not checked there.
    archive is a `.tar.gz` holding a `manifest.json` at its top or one folder
    down, with a `"commit"` and a `"dirty": true|false` field.
    - Check 3 installs through a fake `gh` that answers the latest release as
-     `v0.0.0` and serves only the archive and its `.sha256`, by name.
+     `v0.0.0` and serves only the archive and its `.sha256`, by name; or,
+     with `fetch=curl`, through a fake `curl` that serves only those two, at
+     the release's download URLs (`releases/latest/download/NAME`, or
+     `releases/download/vX.Y.Z/NAME`). It fails unless the release run
+     fetched through the one the setting names.
    - That "latest" is the newest release is not checked here: GitHub decides
      it, from how the release is published.
 
@@ -80,11 +87,15 @@ is not checked there.
      them byte for byte.
 
 10. **A release is signed with the app's own identity, verified before it is
-    tagged, and installed through `gh`, never a browser,** which would
-    quarantine a self-signed binary. Every artifact is signed with it, each
-    bundle with every piece of its nested code.
+    tagged, and installed through `gh` or `curl`, never a browser,** which
+    would quarantine a self-signed binary. Every artifact is signed with it,
+    each bundle with every piece of its nested code. An installer may refuse
+    anything not signed with the pinned certificate.
     - Not checked here: signing belongs to the app's package script, and the
-      test installs an unsigned stand-in through a fake `gh`.
+      test installs an archive signed ad hoc through a fake `gh` or `curl`.
+      An installer that refuses it is given the app's certificate and
+      identity's name with `--certificate` and `--authority`, which the fake
+      `codesign` shows as the archive's.
 
 11. **A release's checks are deterministic: a failing check stops the release
     and is fixed, never rerun past.** A check that passes on a second try

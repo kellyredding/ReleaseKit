@@ -62,6 +62,13 @@ Releases are tags only; there are no GitHub releases.
 4. Tag that commit with a lightweight tag `vX.Y.Z`, push the tag, and confirm
    with `git ls-remote --tags origin vX.Y.Z`.
 
+`test/compat-spec` holds an app on the last minor's names, choices and hooks
+to that minor's output, byte for byte: its fixtures, `test/fixtures/compat`,
+were written by the spec run against that tag's scripts. A change that sets
+nothing new must leave them as they are. To move them to a new minor, run the
+spec from a clone at its tag with `RKT_WRITE_GOLDEN=DIR` and copy `DIR` in,
+in a commit of its own.
+
 A minor release brings new surface or behaviour an app notices: a new hook, a
 new setting, a change in what a core refuses. A patch is a fix with neither.
 While the major version is zero, a minor release may also break an app, and
@@ -75,6 +82,10 @@ says how in its README commit.
   `set +e` around it to read the status. The one exception is `rk_app_option`,
   in `release-core.sh`'s `if`: its non-zero status is its answer, "not mine",
   not a failure.
+- `rk_fetch_failed` can be reached from a key source hook that calls
+  `rk_signing_at_machine` in a `||`, where bash ignores `set -e` throughout,
+  so set -e holds inside it only on ReleaseKit's own path, which calls
+  `rk_signing_at_machine` bare. Its status is ignored either way.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

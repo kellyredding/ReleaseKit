@@ -1,0 +1,87 @@
+# The rules an app's installer and release keep
+
+Every app released this way ships an `install.sh` and a release that keep
+these rules, so one installer test (`test/installer`) serves them all, and
+one `update` command (`ReleaseUpdate`) can. An app may keep its own `install.sh`
+rather than assemble one from ReleaseKit's, and its own `update` command
+rather than `ReleaseUpdate`, as long as both keep these rules: the installer
+test is what holds them to it. Each rule names the check of `test/installer`
+that holds an installer to it, by the number that check prints, or says why it
+is not checked there.
+
+1. **`install.sh` lives at the repository root on the default branch.** It is
+   fetched by path with an authenticated `gh`
+   (`gh api -H 'Accept: application/vnd.github.raw' repos/OWNER/NAME/contents/install.sh`),
+   and, unless the app's setting says otherwise, runs with the whole script
+   inside `{ … }`, so bash reads all of it before running any. Piped into
+   bash, a script is run as it arrives: a download cut off partway runs the
+   part that came, which can stop an install halfway or run a line cut
+   short, and a command in it that reads stdin swallows the rest of the
+   script. Inside `{ … }`, a cut-off script is a syntax error and runs
+   nothing.
+   - Check 6 feeds the script cut in half to `bash -s --`: it must exit
+     non-zero and leave nothing under a fresh `HOME`.
+   - The setting is `wrapped` in the app's `releasekit.conf`, `true` unless it
+     says `wrapped=false`; the vendored `test/installer` reads it, and with
+     `false` reports check 6 as not checked. `--wrapped` overrides it. An
+     assembled `install.sh` is always wrapped.
+   - Where it lives is not checked here: `ReleaseUpdate`'s specs hold the
+     fetch to that path.
+
+2. **Tags are `vX.Y.Z`. Each release carries one archive and its `.sha256`,
+   with fixed names, and "latest" always means the app's newest release.** The
+   archive is a `.tar.gz` holding a `manifest.json` at its top or one folder
+   down, with a `"commit"` and a `"dirty": true|false` field.
+   - Check 3 installs through a fake `gh` that answers the latest release as
+     `v0.0.0` and serves only the archive and its `.sha256`, by name.
+   - That "latest" is the newest release is not checked here: GitHub decides
+     it, from how the release is published.
+
+3. **The checksum is checked before unpacking. A release without one is
+   refused, and only `--from` may lack one.**
+   - Check 3 installs through a matching checksum.
+   - A mismatch or a missing checksum is not checked here: the fake `gh`
+     always serves a good one.
+
+4. **Every file is installed by rename, never copied over a running binary.**
+   A new file moved over the old one leaves a running copy its pages, and
+   macOS sees a fresh signature.
+   - Check 4: `--force` must change the installed command's inode.
+
+5. **The install record (`installed-manifest.json`) is written last,** a copy
+   of the archive's `manifest.json`, so it never names a half-installed build.
+   - Check 2: after `--from`, the record must equal the archive's manifest.
+   - That it is written last is not checked here: it would take stopping an
+     install partway.
+
+6. **`--from` always installs. A release is up to date when it is the same
+   commit with no local edits,** and the installer says it "is up to date".
+   - Check 2 installs with `--from`; check 3 runs the same release again and
+     expects "up to date", with no expected path's inode or time moved.
+
+7. **`--preview` changes nothing, and `--force` reinstalls.** A preview says
+   "nothing was changed".
+   - Check 5: `--preview` must say so, and nothing under `HOME` may move.
+   - Check 4: `--force` must exit 0 and reinstall.
+
+8. **A sandbox flag keeps the install away from launchd and any other system
+   registration.** The test passes it with `--pass`.
+   - Check 7: the fake `launchctl` and `security` must never have been called.
+
+9. **Nothing the app keeps across installs (its state, its keychain items) is
+   touched.**
+   - Check 1 seeds each `--keep` path with random bytes; check 7 compares
+     them byte for byte.
+
+10. **A release is signed with the app's own identity, verified before it is
+    tagged, and installed through `gh`, never a browser,** which would
+    quarantine a self-signed binary.
+    - Not checked here: signing belongs to the app's package script, and the
+      test installs an unsigned stand-in through a fake `gh`.
+
+11. **A release's checks are deterministic: a failing check stops the release
+    and is fixed, never rerun past.** A check that passes on a second try
+    without a change is a flaw in the check or in what it checks, and a
+    release is no time to ship either.
+    - Not checked here: `release-core.sh` stops at the first failing check,
+      and its spec holds it to that; rerunning past one is a person's act.

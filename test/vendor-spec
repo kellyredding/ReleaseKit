@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# bin/vendor and the vendored bin/check and bin/assemble, for an assembled
+# installer and for an app that keeps its own, with the vendored installer test
+# reading the app's wrapped setting.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d)"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+snapshot="$rkt_tmp/snapshot"
+rkt_snapshot "$snapshot"
+fixtures="$here/fixtures/example-tool"
+
+# A fresh copy of the sample app, not yet vendored. Usage: fresh_app DIR
+fresh_app() {
+  rm -rf "${1:?}"
+  mkdir -p "$1"
+  (cd "$here/sample-app" && tar -cf - .) | tar -xf - -C "$1"
+}
+
+echo "bin/vendor"
+
+app="$rkt_tmp/app"
+fresh_app "$app"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" 0.0.0
+rkt_check "refuses a tag that isn't vX.Y.Z" rkt_says "'0.0.0' is not a release tag like v1.2.3."
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v9.9.9
+rkt_check "refuses a tag the checkout doesn't have" rkt_says "this ReleaseKit checkout has no tag v9.9.9."
+: >"$snapshot/untracked"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses a ReleaseKit tree with changes" rkt_says "this ReleaseKit checkout has changes"
+rm -f "${snapshot:?}/untracked"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$snapshot" v0.0.0
+rkt_check "refuses to vendor into ReleaseKit itself" rkt_says "an app vendors ReleaseKit, not ReleaseKit itself."
+rkt_check "every refusal left the app unvendored" test ! -e "$app/vendor" -a ! -e "$app/install.sh"
+
+printf 'installer=sometimes\n' >"$app/releasekit.conf"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses a releasekit.conf it doesn't know" rkt_says "releasekit.conf: not a setting: installer=sometimes"
+rm -f "${app:?}/releasekit.conf" "${app:?}/install.app.sh"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses an assembled installer without install.app.sh, naming installer=own" rkt_says "installer=own"
+
+# --- An assembled installer -----------------------------------------------------
+
+fresh_app "$app"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "vendors: exits 0" test "$rkt_status" = 0
+rkt_check "vendors: VERSION holds the tag" test "$(cat "$app/vendor/ReleaseKit/VERSION")" = v0.0.0
+rkt_check "vendors: the cores, sign.sh and the installer test" \
+  test -f "$app/vendor/ReleaseKit/scripts/release-core.sh" -a -f "$app/vendor/ReleaseKit/scripts/sign.sh" \
+  -a -x "$app/vendor/ReleaseKit/test/installer"
+rkt_check "vendors: no self-test, fixture or sample" \
+  test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
+rkt_check "assembles install.sh with one line { of its own" test "$(grep -cx '{' "$app/install.sh")" = 1
+rkt_check "assembles install.sh: install.app.sh before install-core.sh" \
+  test "$(grep -n 'RK_REPO="example/sample-tool"' "$app/install.sh" | cut -d: -f1)" -lt \
+  "$(grep -n 'rki_record=' "$app/install.sh" | cut -d: -f1)"
+rkt_check "assembles install.sh: ending in }" test "$(tail -1 "$app/install.sh")" = "}"
+rkt_run "$app" shellcheck install.sh
+rkt_check "assembles install.sh: shellcheck passes it" test "$rkt_status" = 0
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/check passes on what bin/vendor wrote" test "$rkt_status" = 0
+
+check_fails() { # name says
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "$1: bin/check fails" test "$rkt_status" = 1
+  rkt_check "$1: names it" rkt_says "$2"
+}
+cp "$app/vendor/ReleaseKit/scripts/sign.sh" "$rkt_tmp/sign.sh"
+printf '# edited\n' >>"$app/vendor/ReleaseKit/scripts/sign.sh"
+check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
+cp "$rkt_tmp/sign.sh" "$app/vendor/ReleaseKit/scripts/sign.sh"
+: >"$app/vendor/ReleaseKit/scripts/extra.sh"
+check_fails "a file added" "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's"
+rm -f "${app:?}/vendor/ReleaseKit/scripts/extra.sh"
+mv "$app/vendor/ReleaseKit/test/installer" "$rkt_tmp/installer"
+check_fails "a file removed" "vendor/ReleaseKit/test/installer is missing"
+mv "$rkt_tmp/installer" "$app/vendor/ReleaseKit/test/installer"
+cp "$app/install.sh" "$rkt_tmp/install.sh"
+printf '# edited\n' >>"$app/install.sh"
+check_fails "install.sh edited by hand" "install.sh differs from its assembly"
+cp "$rkt_tmp/install.sh" "$app/install.sh"
+printf '# a new line\n' >>"$app/install.app.sh"
+check_fails "install.app.sh edited, not assembled" "edit install.app.sh, then run vendor/ReleaseKit/bin/assemble"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/assemble, then bin/check passes" test "$rkt_status" = 0
+printf 'installer=own\n' >"$app/releasekit.conf"
+check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
+rm -f "${app:?}/releasekit.conf"
+
+# --- An app that keeps its own installer ----------------------------------------
+
+own="$rkt_tmp/own"
+fresh_app "$own"
+rm -f "${own:?}/install.app.sh"
+cp "$fixtures/install.sh" "$own/install.sh"
+printf 'installer=own\n' >"$own/releasekit.conf"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$own" v0.0.0
+rkt_check "own installer: vendors" test "$rkt_status" = 0
+rkt_check "own installer: install.sh is the app's, untouched" cmp -s "$fixtures/install.sh" "$own/install.sh"
+rkt_check "own installer: no install-core.sh and no bin/assemble" \
+  test ! -e "$own/vendor/ReleaseKit/scripts/install-core.sh" -a ! -e "$own/vendor/ReleaseKit/bin/assemble"
+rkt_check "own installer: the cores and the installer test" \
+  test -f "$own/vendor/ReleaseKit/scripts/package-core.sh" -a -x "$own/vendor/ReleaseKit/test/installer"
+printf '# the app changes its own installer\n' >>"$own/install.sh"
+rkt_run "$own" vendor/ReleaseKit/bin/check
+rkt_check "own installer: bin/check passes after the app edits its install.sh" test "$rkt_status" = 0
+rkt_check "own installer: bin/check says the installer is the app's own" rkt_says "install.sh is the app's own"
+
+# The vendored installer test, against the app's own installer, reads the
+# app's wrapped setting.
+stage="$rkt_tmp/stage/example-tool"
+mkdir -p "$stage/bin"
+printf '#!/bin/sh\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
+chmod +x "$stage/bin/example-tool"
+printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$stage/manifest.json"
+archive="$rkt_tmp/example-tool-darwin-arm64.tar.gz"
+(cd "$rkt_tmp/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
+vendored_installer() {
+  rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$1" --archive "$archive" \
+    --pass --no-register --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool
+}
+vendored_installer "$fixtures/install.sh"
+rkt_check "own installer, wrapped by default: the vendored test passes" test "$rkt_status" = 0
+rkt_check "own installer, wrapped by default: check 6 ran" rkt_says "ok    6 the script cut in half runs nothing"
+vendored_installer "$fixtures/unwrapped.sh"
+rkt_check "own installer, wrapped by default, unwrapped: fails check 6" rkt_says "FAIL  6 "
+printf 'installer=own\nwrapped=false\n' >"$own/releasekit.conf"
+vendored_installer "$fixtures/unwrapped.sh"
+rkt_check "own installer, wrapped=false, unwrapped: passes" test "$rkt_status" = 0
+rkt_check "own installer, wrapped=false: says check 6 was not checked" rkt_says "ok    6 not checked"
+rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$fixtures/unwrapped.sh" --archive "$archive" \
+  --pass --no-register --wrapped true
+rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
+
+rkt_done vendor-spec

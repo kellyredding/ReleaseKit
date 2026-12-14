@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Checks an app's install.sh against RULES.md in a sandbox: a temporary HOME,
+# and a PATH whose gh, launchctl and security are fakes. Nothing reaches the
+# network or this machine's own HOME.
+#
+#   test/installer --install-sh FILE --archive FILE [--pass ARG]... \
+#       [--expect PATH]... [--keep PATH]... [--version-cmd PATH]
+#
+#   --install-sh FILE   the installer under test, fed to `bash -s --` on stdin
+#   --archive FILE      a .tar.gz the app's package script wrote, holding a
+#                       manifest.json at its top or one folder down
+#   --pass ARG          passed to every run (the installer's sandbox flag)
+#   --expect PATH       must exist after an install
+#   --keep PATH         seeded before the first install; must survive untouched
+#   --version-cmd PATH  the installed command; must answer --version, and is
+#                       the binary whose inode --force must change
+#   --wrapped BOOL      whether check 6 holds the installer to rule 1's { … }
+#                       (default true; vendored into an app, the app's
+#                       releasekit.conf wrapped= setting)
+#
+# PATHs are relative to the sandbox HOME. One line per check; exit 1 at the
+# first failure, keeping the sandbox for inspection.
+set -euo pipefail
+
+it_usage() {
+  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--wrapped true|false]" >&2
+  exit 2
+}
+
+install_sh=""
+archive=""
+version_cmd=""
+passes=()
+expects=()
+keeps=()
+wrapped=""
+it_here="$(cd "$(dirname "$0")" && pwd)"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --wrapped) wrapped="${2:?--wrapped needs true or false}"; shift ;;
+    --install-sh) install_sh="${2:?--install-sh needs a file}"; shift ;;
+    --archive) archive="${2:?--archive needs a file}"; shift ;;
+    --pass) passes+=("${2:?--pass needs an argument}"); shift ;;
+    --expect) expects+=("${2:?--expect needs a path}"); shift ;;
+    --keep) keeps+=("${2:?--keep needs a path}"); shift ;;
+    --version-cmd) version_cmd="${2:?--version-cmd needs a path}"; shift ;;
+    -h|--help) it_usage ;;
+    *) echo "installer: unknown option '$1'" >&2; it_usage ;;
+  esac
+  shift
+done
+[ -n "$install_sh" ] && [ -n "$archive" ] || it_usage
+# Vendored at APP/vendor/ReleaseKit/test, the app's releasekit.conf says.
+if [ -z "$wrapped" ]; then
+  case "$it_here" in
+    */vendor/ReleaseKit/test)
+      it_settings="$(bash "$it_here/../scripts/vendor-check.sh" settings "$it_here/../../..")" || exit 2
+      wrapped="$(sed -n 's/^wrapped=//p' <<<"$it_settings")" ;;
+    *) wrapped=true ;;
+  esac
+fi
+[ "$wrapped" = true ] || [ "$wrapped" = false ] || { echo "installer: --wrapped takes true or false, not '$wrapped'" >&2; exit 2; }
+[ -f "$install_sh" ] || { echo "installer: no install.sh at $install_sh" >&2; exit 2; }
+[ -f "$archive" ] || { echo "installer: no archive at $archive" >&2; exit 2; }
+install_sh="$(cd "$(dirname "$install_sh")" && pwd)/$(basename "$install_sh")"
+archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
+
+# Under TMPDIR by name: macOS's mktemp alone ignores it.
+sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-installer.XXXXXX")"
+it_passed=false
+it_cleanup() {
+  if $it_passed; then rm -rf "${sandbox:?}"; fi
+}
+trap it_cleanup EXIT
+
+home="$sandbox/home"
+fresh="$sandbox/fresh-home"
+mkdir -p "$home" "$fresh" "$sandbox/bin" "$sandbox/logs" "$sandbox/tmp" "$sandbox/archive" \
+  "$sandbox/unpacked" "$sandbox/kept" "$sandbox/out"
+: >"$sandbox/logs/launchctl"
+: >"$sandbox/logs/security"
+
+it_ok() { printf 'ok    %s\n' "$*"; }
+it_fail() {
+  printf 'FAIL  %s\n' "$*"
+  echo "installer: the sandbox is kept for inspection: $sandbox" >&2
+  exit 1
+}
+
+# --- The archive ---------------------------------------------------------------
+
+# A copy, so a dirty build can be marked clean: the up-to-date check then runs
+# against whatever tree built the archive.
+name="$(basename "$archive")"
+copy="$sandbox/archive/$name"
+tar -xzf "$archive" -C "$sandbox/unpacked" || it_fail "the archive does not unpack: $archive"
+archive_manifest=""
+for it_m in "$sandbox"/unpacked/manifest.json "$sandbox"/unpacked/*/manifest.json; do
+  if [ -f "$it_m" ]; then archive_manifest="$it_m"; break; fi
+done
+[ -n "$archive_manifest" ] || it_fail "the archive holds no manifest.json at its top or one folder down"
+if grep -Eq '"dirty": *true' "$archive_manifest"; then
+  sed -E 's/"dirty": *true/"dirty": false/' "$archive_manifest" >"$sandbox/manifest.clean"
+  mv "$sandbox/manifest.clean" "$archive_manifest"
+  (
+    shopt -s dotglob
+    cd "$sandbox/unpacked"
+    COPYFILE_DISABLE=1 tar -czf "$copy" -- *
+  )
+else
+  cp "$archive" "$copy"
+fi
+(cd "$sandbox/archive" && shasum -a 256 "$name" >"$name.sha256")
+
+# --- The fakes -------------------------------------------------------------------
+
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\n' "$sandbox/logs/gh" "$copy"
+  cat <<'FAKE'
+printf '%s\n' "$*" >>"$fake_log"
+case "${1:-} ${2:-}" in
+  "auth status") exit 0 ;;
+  "release view")
+    case " $* " in *" .tagName "*) echo v0.0.0; exit 0 ;; esac ;;
+  "release download")
+    shift 2
+    fake_dir=""
+    fake_patterns=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dir) fake_dir="$2"; shift ;;
+        --pattern) fake_patterns+=("$2"); shift ;;
+      esac
+      shift
+    done
+    [ -n "$fake_dir" ] && [ "${#fake_patterns[@]}" -gt 0 ] || exit 1
+    fake_hash="$(cut -d' ' -f1 <"$fake_archive.sha256")"
+    for fake_p in "${fake_patterns[@]}"; do
+      case "$fake_p" in
+        *.sha256) printf '%s  %s\n' "$fake_hash" "${fake_p%.sha256}" >"$fake_dir/$fake_p" ;;
+        *) cp "$fake_archive" "$fake_dir/$fake_p" ;;
+      esac
+    done
+    exit 0 ;;
+esac
+echo "fake gh: no answer for: gh $*" >&2
+exit 1
+FAKE
+} >"$sandbox/bin/gh"
+
+for it_tool in launchctl security; do
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'printf "%%s\\n" "$*" >>%q\n' "$sandbox/logs/$it_tool"
+    echo 'exit 1'
+  } >"$sandbox/bin/$it_tool"
+done
+chmod +x "$sandbox/bin/gh" "$sandbox/bin/launchctl" "$sandbox/bin/security"
+
+# --- Running it ------------------------------------------------------------------
+
+# it_run HOME LOG [ARG]...: install.sh on stdin with the pass args after ARGs;
+# sets it_status.
+it_run() {
+  local run_home="$1" log="$2"
+  shift 2
+  it_status=0
+  (
+    cd "$sandbox/tmp"
+    HOME="$run_home" PATH="$sandbox/bin:$PATH" TMPDIR="$sandbox/tmp" \
+      bash -s -- "$@" ${passes[@]+"${passes[@]}"} <"$install_sh"
+  ) >"$log" 2>&1 || it_status=$?
+}
+
+# Inode and modification time of each --expect path, the path itself.
+it_expected_stamps() {
+  local e
+  for e in ${expects[@]+"${expects[@]}"}; do
+    stat -f '%N %i %Fm' "$home/$e" 2>/dev/null || echo "$home/$e missing"
+  done
+}
+
+it_home_stamps() {
+  (cd "$home" && find . -exec stat -f '%N %i %Fm' {} +) | LC_ALL=C sort
+}
+
+# --- The checks ------------------------------------------------------------------
+
+i=0
+for k in ${keeps[@]+"${keeps[@]}"}; do
+  mkdir -p "$(dirname "$home/$k")"
+  head -c 4096 /dev/urandom >"$home/$k"
+  cp "$home/$k" "$sandbox/kept/$i"
+  i=$((i + 1))
+done
+it_ok "1 seeded ${#keeps[@]} kept path(s) with random bytes"
+
+it_run "$home" "$sandbox/out/from.log" --from "$copy"
+[ "$it_status" = 0 ] || it_fail "2 --from exits $it_status: $sandbox/out/from.log"
+for e in ${expects[@]+"${expects[@]}"}; do
+  [ -e "$home/$e" ] || [ -L "$home/$e" ] || it_fail "2 --from installed no $e"
+done
+installed_manifest="$(find "$home" -name installed-manifest.json -type f | head -1)"
+[ -n "$installed_manifest" ] || it_fail "2 --from wrote no installed-manifest.json"
+cmp -s "$installed_manifest" "$archive_manifest" \
+  || it_fail "2 the installed manifest differs from the archive's: $installed_manifest"
+if [ -n "$version_cmd" ]; then
+  (cd "$sandbox/tmp" && HOME="$home" PATH="$sandbox/bin:$PATH" "$home/$version_cmd" --version) \
+    >"$sandbox/out/version.log" 2>&1 || it_fail "2 $version_cmd --version fails: $sandbox/out/version.log"
+fi
+it_ok "2 --from installs: ${#expects[@]} expected path(s), the archive's manifest${version_cmd:+, $version_cmd --version}"
+
+before="$(it_expected_stamps)"
+it_run "$home" "$sandbox/out/up-to-date.log"
+[ "$it_status" = 0 ] || it_fail "3 the release run exits $it_status: $sandbox/out/up-to-date.log"
+grep -qi 'up to date' "$sandbox/out/up-to-date.log" \
+  || it_fail "3 the release run does not say it is up to date: $sandbox/out/up-to-date.log"
+[ "$(it_expected_stamps)" = "$before" ] || it_fail "3 the up-to-date run moved an expected path"
+it_ok "3 the same release through gh is up to date, and nothing moved"
+
+if [ -n "$version_cmd" ]; then
+  inode_before="$(stat -L -f %i "$home/$version_cmd")"
+fi
+it_run "$home" "$sandbox/out/force.log" --force
+[ "$it_status" = 0 ] || it_fail "4 --force exits $it_status: $sandbox/out/force.log"
+if [ -n "$version_cmd" ]; then
+  [ "$(stat -L -f %i "$home/$version_cmd")" != "$inode_before" ] \
+    || it_fail "4 --force left $version_cmd's inode as it was: it was copied over, not renamed into place"
+  it_ok "4 --force reinstalls, renaming $version_cmd into place"
+else
+  it_ok "4 --force reinstalls (no --version-cmd, so the rename is not checked)"
+fi
+
+before="$(it_home_stamps)"
+it_run "$home" "$sandbox/out/preview.log" --preview
+[ "$it_status" = 0 ] || it_fail "5 --preview exits $it_status: $sandbox/out/preview.log"
+grep -qi 'nothing was changed' "$sandbox/out/preview.log" \
+  || it_fail "5 --preview does not say nothing was changed: $sandbox/out/preview.log"
+[ "$(it_home_stamps)" = "$before" ] || it_fail "5 --preview moved something under HOME"
+it_ok "5 --preview says nothing was changed, and nothing moved"
+
+if [ "$wrapped" = true ]; then
+  size="$(wc -c <"$install_sh" | tr -d ' ')"
+  it_status=0
+  (
+    cd "$sandbox/tmp"
+    head -c "$((size / 2))" "$install_sh" \
+      | HOME="$fresh" PATH="$sandbox/bin:$PATH" TMPDIR="$sandbox/tmp" \
+        bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
+  ) >"$sandbox/out/cut.log" 2>&1 || it_status=$?
+  [ "$it_status" != 0 ] || it_fail "6 the script cut in half exits 0: $sandbox/out/cut.log"
+  [ -z "$(find "$fresh" -mindepth 1 | head -1)" ] \
+    || it_fail "6 the script cut in half ran: it left files under a fresh HOME ($fresh); wrap it in { … }"
+  it_ok "6 the script cut in half runs nothing"
+else
+  it_ok "6 not checked: the app's setting is wrapped=false, so a cut-off script may run in part"
+fi
+
+i=0
+for k in ${keeps[@]+"${keeps[@]}"}; do
+  cmp -s "$home/$k" "$sandbox/kept/$i" || it_fail "7 the kept path $k changed"
+  i=$((i + 1))
+done
+[ ! -s "$sandbox/logs/launchctl" ] || it_fail "7 launchctl was called: $sandbox/logs/launchctl"
+[ ! -s "$sandbox/logs/security" ] || it_fail "7 security was called: $sandbox/logs/security"
+it_ok "7 every kept path is as seeded, and neither launchctl nor security was called"
+
+it_passed=true
+echo "installer: $(basename "$install_sh") passes"

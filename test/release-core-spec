@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# release-core.sh and package-core.sh through the sample app: each refusal
+# before the slow part, the approval hook, a failing check, and a dry run and
+# a release end to end. The app's origin is a bare repository in the scratch
+# folder; gh, op, security and codesign are fakes, and PATH holds nothing else
+# but the system's, so no case can reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d)"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+rkt_snapshot "$rkt_tmp/snapshot"
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+
+# The sample app, with the hooks every case drives through RKT_APPROVE and
+# RKT_CHECKS, its pin the fake certificate's, and a key source in place of
+# 1Password; committed and pushed to its origin on main.
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+# shellcheck disable=SC2016 # expanded when the app runs
+printf '%s\n' \
+  "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
+  'rk_app_option() {' \
+  '  case "$1" in' \
+  '    --approver) [ $# -ge 2 ] || rk_usage_die "--approver needs a value"; RKT_APPROVER="$2"; RK_OPTION_TAKES=2 ;;' \
+  '    *) return 1 ;;' \
+  '  esac' \
+  '}' \
+  'rk_approve() {' \
+  '  echo "approve $* by ${RKT_APPROVER:-no one}" >>"$RKT_HOOKS"' \
+  '  case "${RKT_APPROVE:-}" in' \
+  '    refuse) return 1 ;;' \
+  '    die) rk_die "the app says no" ;;' \
+  '    record) RK_RECORD_LINE="Released on the app'"'"'s own check, by ${RKT_APPROVER:-no one}." ;;' \
+  '  esac' \
+  '}' \
+  'rk_release_checks() {' \
+  '  echo "checks" >>"$RKT_HOOKS"' \
+  '  case "${RKT_CHECKS:-}" in' \
+  '    fail-first) false; echo "after the failure" >>"$RKT_HOOKS" ;;' \
+  '    write) : >untracked-by-a-check ;;' \
+  '  esac' \
+  '}' \
+  'rk_key_source() {' \
+  '  [ -z "${RKT_KEY_STATUS:-}" ] || return "$RKT_KEY_STATUS"' \
+  '  printf "stand-in p12" >"$5"' \
+  '  RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in' \
+  '}' \
+  'rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }' \
+  >>"$app/bin/lib/app.sh"
+rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
+origin="$rkt_tmp/origin.git"
+rkt_git init -q --bare "$origin"
+rkt_git -C "$app" remote add origin "$origin"
+rkt_git -C "$app" push -q origin main
+
+signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+# Nothing was tagged here or at the origin, nothing published, op never asked.
+untouched() {
+  [ -z "$(git -C "$app" tag -l)" ] && [ -z "$(git -C "$origin" tag -l)" ] \
+    && ! grep -qs '^release create' "$rkt_tmp/logs/gh" && [ "$(rkt_calls op)" = 0 ]
+}
+
+# Usage: refuses NAME STATUS WHY COMMAND...
+refuses() {
+  local name="$1" status="$2" why="$3"
+  shift 3
+  rkt_run "$app" "$@"
+  rkt_check "$name: exits $status" test "$rkt_status" = "$status"
+  rkt_check "$name: says $why" rkt_says "$why"
+  rkt_check "$name: nothing tagged or published" untouched
+}
+
+echo "release-core"
+
+refuses "an unknown option" 2 "unknown option '--nope'" bin/release --dry-run --nope
+refuses "an app option without its value" 2 "--approver needs a value" bin/release --approver
+
+: >"$RKT_HOOKS"
+refuses "the approval hook returning 1" 1 "not approved; nothing was tagged or published" \
+  env RKT_APPROVE=refuse bin/release --dry-run
+rkt_check "the approval hook runs before every other refusal, given the dry run, tool and version" \
+  grep -qx "approve true sample-tool 0.0.1 by no one" "$RKT_HOOKS"
+rkt_check "the approval hook refusing: no check ran" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
+  env RKT_APPROVE=die bin/release
+: >"$RKT_HOOKS"
+rkt_run "$app" bin/release --approver someone --dry-run
+rkt_check "an app option reaches the approval hook" grep -qx "approve true sample-tool 0.0.1 by someone" "$RKT_HOOKS"
+
+printf 'nope\n' >"$app/VERSION"
+refuses "a malformed VERSION" 1 "VERSION holds 'nope', not a version like 1.2.3." bin/release --dry-run
+printf '9.9.9\n' >"$app/VERSION"
+refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
+  bin/release --dry-run
+rkt_git -C "$app" checkout -q VERSION
+
+rkt_git -C "$app" switch -qc elsewhere
+refuses "a branch other than main" 1 "releases are made from main (currently on elsewhere)." bin/release --dry-run
+rkt_git -C "$app" switch -q main
+
+: >"$app/untracked"
+refuses "a working tree with changes" 1 "the working tree has changes." bin/release --dry-run
+rm -f "${app:?}/untracked"
+
+rkt_git -C "$app" commit -q --allow-empty -m "unpushed"
+refuses "main ahead of origin/main" 1 "main is not origin/main" bin/release --dry-run
+rkt_git -C "$app" reset -q --hard origin/main
+
+rkt_git -C "$app" rm -q release-notes/v0.0.1.md
+rkt_git -C "$app" commit -qm "no notes"
+rkt_git -C "$app" push -q origin main
+refuses "missing release notes" 1 "release-notes/v0.0.1.md is missing" bin/release --dry-run
+rkt_git -C "$app" revert --no-edit HEAD >/dev/null
+rkt_git -C "$app" push -q origin main
+
+refuses "gh signed out" 1 "gh is not signed in" env RKT_GH_SIGNED_OUT=1 bin/release --dry-run
+
+rkt_git -C "$app" tag v0.0.1 HEAD~1
+rkt_run "$app" bin/release --dry-run
+rkt_check "a tag at another commit: exits 1" test "$rkt_status" = 1
+rkt_check "a tag at another commit: says so" rkt_says "v0.0.1 already exists at"
+rkt_git -C "$app" tag -d v0.0.1 >/dev/null
+
+mkdir -p "$rkt_tmp/no-op"
+for tool in gh security codesign; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done
+refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
+  env PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+
+refuses "unset signing variables" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
+rkt_check "unset signing variables: names the item too" rkt_says "SAMPLE_TOOL_SIGNING_OP_ITEM is not set"
+refuses "a malformed item" 2 "must be a 1Password item" \
+  env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item/field bin/release --dry-run
+
+refuses "bin/package --sign op with unset signing variables, before building" 2 \
+  "SAMPLE_TOOL_SIGNING_OP_ITEM is not set" bin/package --local --sign op
+rkt_check "bin/package --sign op with unset signing variables: offers ad-hoc" \
+  rkt_says "To build without them: bin/package --local --sign adhoc"
+refuses "bin/package refuses a release signed ad hoc" 1 "a release must be signed with the release identity" \
+  bin/package --sign adhoc
+refuses "bin/package refuses an unknown signing" 2 "--sign takes op or adhoc, not 'other'" bin/package --sign other
+
+: >"$RKT_HOOKS"
+refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then release again." \
+  "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
+rkt_check "a failing check that isn't the last still fails the release" \
+  test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
+rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
+refuses "a check writing into the tree" 1 "the checks modified the working tree" \
+  "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
+rm -f "${app:?}/untracked-by-a-check"
+
+# --- A dry run and a release, end to end ---------------------------------------
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone --dry-run
+rkt_check "a dry run: exits 0" test "$rkt_status" = 0
+rkt_check "a dry run: verifies the archive" rkt_says "archive verified: sample-tool 0.0.1, signed by $RKT_IDENTITY ($RKT_PIN)"
+rkt_check "a dry run: the description ends with the record line" \
+  test "$(sed '/^$/d' "$rkt_tmp/out" | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "a dry run: the notes are in the description" rkt_says "- The first release of sample-tool"
+rkt_check "a dry run: the key source's signing is reported signed, once" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+rkt_check "a dry run: reported signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a dry run: nothing tagged or published" untouched
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone
+rkt_check "the release: exits 0" test "$rkt_status" = 0
+rkt_check "the release: reuses the dry run's archive" rkt_says "Reusing the archive a dry run checked and built"
+rkt_check "the release: runs no check again" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+rkt_check "the release: pushes v0.0.1 to the origin" test "$(git -C "$origin" tag -l)" = v0.0.1
+rkt_check "the release: the tag's message ends with the record line" \
+  test "$(git -C "$origin" tag -l --format='%(contents)' v0.0.1 | sed '/^$/d' | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "the release: publishes it marked latest" grep -q '^release create v0.0.1 --repo example/sample-tool --title sample-tool 0.0.1 .*--latest' "$rkt_tmp/logs/gh"
+rkt_check "the release: never asked op" test "$(rkt_calls op)" = 0
+
+rkt_run "$app" "${signing[@]}" bin/release
+rkt_check "a release already made: exits 0" test "$rkt_status" = 0
+rkt_check "a release already made: says so" rkt_says "sample-tool 0.0.1 is already released"
+
+# --- The key source's status passes through ------------------------------------
+
+for code in 3 4 5 6; do
+  rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS="$code" bin/package --local --sign op --out "$rkt_tmp/dist-$code"
+  rkt_check "bin/package: the key source's $code passes through" test "$rkt_status" = "$code"
+done
+# A release whose GitHub release is gone again packages afresh, signing anew.
+rm -f "${RKT_STATE:?}/released"
+rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
+rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
+rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
+
+rkt_done release-core-spec

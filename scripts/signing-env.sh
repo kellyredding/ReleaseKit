@@ -1,0 +1,179 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # the app's settings, set before this is sourced
+# Where an app's release identity lives in 1Password, the pin every signing
+# checks against, and the key source hook. Sourced by sign.sh,
+# package-core.sh, release-core.sh and signing-identity, after the app has set:
+#
+#   RK_SIGNING_OP_ACCOUNT_VAR  the name of the variable holding the 1Password
+#                              account (op --account): its sign-in address or
+#                              account ID
+#   RK_SIGNING_OP_ITEM_VAR     the name of the variable holding the identity's
+#                              item, op://VAULT/ITEM
+#   RK_RELEASE_SHA1            the identity's certificate SHA-1, upper case
+#                              without colons; empty until the identity exists
+#   RK_IDENTITY                the identity's common name
+#
+# and, optionally:
+#
+#   RK_SIGNING_NAME            the signing's name, passed to the key source hook
+#                              (default: RK_TOOL)
+#   RK_PIN_WHERE               where the app keeps its pin, for messages
+#                              (default: RK_RELEASE_SHA1 in the app's settings)
+#
+# The two variables the *_VAR settings name are set in the maintainer's own
+# shell profile, never in a repository, and neither has a default.
+#
+# The key source hook. With neither function defined, the key comes from
+# 1Password at this machine (rk_signing_at_machine).
+#
+#   rk_key_source SIGNING LABEL WHAT FETCH FILE
+#       Gets the identity into FILE. Sets RK_KEY_VIA to local, when FETCH ran
+#       in this shell at this machine and wrote FILE and the password
+#       (rk_signing_at_machine LABEL FETCH does that), or remote, when the hook
+#       wrote FILE itself and set RK_KEY_PASSWORD. Either way, once it returns
+#       0 the key is the hook's: ReleaseKit never reads 1Password again. A
+#       non-zero return refuses the signing, and its status passes through
+#       sign.sh, bin/package and bin/release unchanged (an app's own codes,
+#       such as 3 to 6, are never remapped). WHAT says what is being signed,
+#       for whoever approves it.
+#   rk_key_done SIGNING signed|failed [MESSAGE]
+#       Called once, after a remote key, with how the signing ended.
+
+RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
+[[ -n "${RK_PIN_WHERE:-}" ]] || RK_PIN_WHERE="RK_RELEASE_SHA1 in the app's settings"
+
+# 1Password at this machine alone: FETCH until it succeeds or the tries run out.
+# RK_SIGNING_TRIES (default 20) and RK_SIGNING_PAUSE (seconds, default 3) shape
+# the retries. Usage: rk_signing_at_machine LABEL FETCH
+rk_signing_at_machine() {
+  local label="$1" fetch="$2" tries="${RK_SIGNING_TRIES:-20}" pause="${RK_SIGNING_PAUSE:-3}"
+  local errors attempt last_error=""
+  errors="$(mktemp)"
+  for (( attempt = 1; attempt <= tries; attempt++ )); do
+    if "$fetch" >/dev/null 2>"$errors"; then
+      rm -f "${errors:?}"
+      return 0
+    fi
+    last_error="$(tail -n 1 "$errors")"
+    (( attempt == 1 )) && echo "Approve the 1Password prompt to sign $label (op said: $last_error)" >&2
+    (( attempt < tries )) && sleep "$pause"
+  done
+  rm -f "${errors:?}"
+  echo "1Password never provided what $label needs. Last error from op: $last_error" >&2
+  return 1
+}
+
+# The account the app's setting names, or empty.
+rk_signing_account() {
+  [[ -n "${RK_SIGNING_OP_ACCOUNT_VAR:-}" ]] || return 0
+  printf '%s' "${!RK_SIGNING_OP_ACCOUNT_VAR:-}"
+}
+
+# Waits until op reaches the account through the 1Password app, whose approval
+# prompt the first call raises. Not `op whoami`: it reports "not signed in"
+# without ever prompting. op gives up on the app within a few seconds, often
+# while its prompt is still on screen, hence the retries: RK_OP_WAIT_TRIES
+# (default 40) and RK_SIGNING_PAUSE (seconds, default 3).
+# Usage: rk_wait_for_op <the caller's name>
+rk_wait_for_op() {
+  local who="$1" tries="${RK_OP_WAIT_TRIES:-40}" pause="${RK_SIGNING_PAUSE:-3}" attempt
+  for (( attempt = 1; attempt <= tries; attempt++ )); do
+    op vault list --account "$(rk_signing_account)" >/dev/null 2>&1 && return 0
+    (( attempt == 1 )) && echo "Approve the 1Password prompt to continue..." >&2
+    (( attempt < tries )) && sleep "$pause"
+  done
+  echo "$who: 1Password never approved this shell." >&2
+  return 1
+}
+
+# Gets the identity into FILE through the app's key source hook, or 1Password
+# at this machine without one. Sets RK_KEY_VIA (local or remote) and, for
+# remote, RK_KEY_PASSWORD. Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
+rk_signing_obtain() {
+  # shellcheck disable=SC2034 # read by sign.sh
+  RK_KEY_VIA="" RK_KEY_PASSWORD=""
+  if declare -F rk_key_source >/dev/null; then
+    rk_key_source "$@" || return
+    case "$RK_KEY_VIA" in
+      local|remote) return 0 ;;
+    esac
+    echo "rk_key_source set RK_KEY_VIA to '$RK_KEY_VIA', not local or remote" >&2
+    return 1
+  fi
+  rk_signing_at_machine "$2" "$4" || return
+  RK_KEY_VIA=local
+}
+
+# Reports how a signing with a remote key ended, when the app defines
+# rk_key_done. Usage: rk_signing_done SIGNING signed|failed [MESSAGE]
+rk_signing_done() {
+  declare -F rk_key_done >/dev/null || return 0
+  rk_key_done "$@" || true
+}
+
+# Returns 1 naming the account variable when it is unset or empty, never
+# echoing its value. Usage: rk_require_signing_account <the caller's name>
+rk_require_signing_account() {
+  local who="$1"
+  if [[ -z "${RK_SIGNING_OP_ACCOUNT_VAR:-}" ]]; then
+    echo "$who: the app sets no RK_SIGNING_OP_ACCOUNT_VAR" >&2
+    return 1
+  fi
+  [[ -n "$(rk_signing_account)" ]] && return 0
+  echo "$who: $RK_SIGNING_OP_ACCOUNT_VAR is not set. Set it in your shell profile to the 1Password account that holds the signing keys, its sign-in address or account ID:" >&2
+  echo "  export $RK_SIGNING_OP_ACCOUNT_VAR='<account>.1password.com'" >&2
+  return 1
+}
+
+# Splits an op://VAULT/ITEM reference into RK_ITEM_VAULT and RK_ITEM_TITLE, or
+# names the variable and returns 1. Usage: rk_split_item <who> <variable name>
+rk_split_item() {
+  local who="$1" name="$2" value="${!2:-}"
+  if [[ -z "$value" ]]; then
+    echo "$who: $name is not set. Set it in your shell profile to the 1Password item (bin/signing-identity create prints it):" >&2
+    echo "  export $name='op://<vault>/<item>'" >&2
+    return 1
+  fi
+  if [[ "$value" =~ ^op://([^/]*[^/[:space:]][^/]*)/([^/]*[^/[:space:]][^/]*)$ ]]; then
+    RK_ITEM_VAULT="${BASH_REMATCH[1]}"
+    RK_ITEM_TITLE="${BASH_REMATCH[2]}"
+    return 0
+  fi
+  echo "$who: $name must be a 1Password item, op://VAULT/ITEM, with no field:" >&2
+  echo "  export $name='op://<vault>/<item>'" >&2
+  return 1
+}
+
+# The signing identity. Exits 2 naming each variable that is unset, empty or
+# malformed; otherwise sets RK_SIGNING_VAULT and RK_SIGNING_TITLE.
+# Usage: rk_require_signing_env <the caller's name, for its messages>
+rk_require_signing_env() {
+  local who="$1" ok=1
+  rk_require_signing_account "$who" || ok=0
+  if [[ -z "${RK_SIGNING_OP_ITEM_VAR:-}" ]]; then
+    echo "$who: the app sets no RK_SIGNING_OP_ITEM_VAR" >&2
+    ok=0
+  elif rk_split_item "$who" "$RK_SIGNING_OP_ITEM_VAR"; then
+    # shellcheck disable=SC2034 # read by the app's scripts
+    RK_SIGNING_VAULT="$RK_ITEM_VAULT"
+    # shellcheck disable=SC2034 # read by the app's scripts
+    RK_SIGNING_TITLE="$RK_ITEM_TITLE"
+  else
+    ok=0
+  fi
+  (( ok )) || exit 2
+}
+
+# Exits 2 unless RK_RELEASE_SHA1 holds a SHA-1, saying how to set it.
+# Usage: rk_require_pin <the caller's name, for its messages>
+rk_require_pin() {
+  local who="$1"
+  [[ "${RK_RELEASE_SHA1:-}" =~ ^[0-9A-F]{40}$ ]] && return 0
+  if [[ -z "${RK_RELEASE_SHA1:-}" ]]; then
+    echo "$who: no signing identity is pinned: $RK_PIN_WHERE is empty." >&2
+  else
+    echo "$who: $RK_PIN_WHERE is not a SHA-1 in upper case without colons." >&2
+  fi
+  echo "  Run bin/signing-identity show (create, the first time), then pin what it prints, in a commit." >&2
+  exit 2
+}

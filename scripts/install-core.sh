@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034 # the app's settings, and what its hook reads
+# The installer's core. bin/vendor assembles an app's install.sh from its
+# install.app.sh and this file, in that order, inside one { … }, so bash reads
+# all of it before running any: piped in, a cut-off download or a command
+# reading stdin would otherwise end the script partway through an install.
+#
+# install.app.sh sets:
+#
+#   RK_TOOL        the app's name: the archive's folder, and its messages
+#   RK_REPO        owner/name on GitHub
+#   RK_ASSET       the archive's name, as its releases carry it
+#   RK_ROOT_DIR    where it installs, under HOME: RK_ROOT_DIR/bin holds the
+#                  binaries, RK_ROOT_DIR/installed-manifest.json the record
+#   RK_MIN_MACOS   the oldest macOS release it runs on (a major version)
+#   RK_BINARIES    the binaries the archive's bin/ holds, each linked into
+#                  ~/.local/bin (default: RK_TOOL)
+#
+# and may define rk_after_install, called after the record is written, which
+# reads RK_REGISTER (false under --no-register, the sandbox flag) and may print
+# with rk_say and rk_step. It never fails an install that is done.
+#
+# Options (after `bash -s --` when piped):
+#
+#   --version X.Y.Z   Install that release instead of the latest
+#   --from ARCHIVE    Install a local archive written by bin/package
+#   --preview         Show what would change, change nothing
+#   --force           Reinstall even when already up to date
+#   --no-register     Leave launchd and every other registration alone
+#                     (sandboxed tests); --no-launchd is the same
+
+set -euo pipefail
+
+RK_BINARIES="${RK_BINARIES:-$RK_TOOL}"
+read -r -a rki_binaries <<<"$RK_BINARIES"
+rki_main="${rki_binaries[0]}"
+RK_BIN_DIR="$RK_ROOT_DIR/bin"
+RK_LOCAL_BIN="$HOME/.local/bin"
+rki_record="$RK_ROOT_DIR/installed-manifest.json"
+
+rki_version=""
+rki_from=""
+rki_preview=false
+rki_force=false
+RK_REGISTER=true
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --version) rki_version="${2:?--version needs X.Y.Z}"; rki_version="${rki_version#v}"; shift ;;
+    --from) rki_from="${2:?--from needs an archive path}"; shift ;;
+    --preview|preview) rki_preview=true ;;
+    --force|force) rki_force=true ;;
+    --no-register|--no-launchd) RK_REGISTER=false ;;
+    -h|--help|help)
+      printf '%s\n' \
+        "Installs or updates $RK_TOOL from its latest release on GitHub, through gh:" \
+        "" \
+        "  gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash" \
+        "" \
+        "Options (after bash -s -- when piped):" \
+        "  --version X.Y.Z   Install that release instead of the latest" \
+        "  --from ARCHIVE    Install a local archive written by bin/package" \
+        "  --preview         Show what would change, change nothing" \
+        "  --force           Reinstall even when already up to date" \
+        "  --no-register     Leave launchd and every other registration alone"
+      exit 0 ;;
+    *) echo "install.sh: unknown option '$1'" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if [[ -t 1 ]]; then rki_bold=$'\033[1m'; rki_red=$'\033[31m'; rki_green=$'\033[32m'; rki_nc=$'\033[0m'
+else rki_bold=""; rki_red=""; rki_green=""; rki_nc=""; fi
+rk_say() { printf '%s\n' "$*"; }
+rk_step() { printf '  %s\n' "$*"; }
+rk_die() { printf '%sinstall.sh: %s%s\n' "$rki_red" "$*" "$rki_nc" >&2; exit 1; }
+
+# --- This machine ------------------------------------------------------------
+
+[[ "$(uname -s)" == "Darwin" ]] || rk_die "$RK_TOOL runs on macOS only."
+[[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_TOOL releases are built for Apple Silicon (arm64) only."
+rki_macos="$(sw_vers -productVersion)"
+(( ${rki_macos%%.*} >= RK_MIN_MACOS )) || rk_die "$RK_TOOL needs macOS $RK_MIN_MACOS or later; this machine runs $rki_macos."
+
+rki_work="$(mktemp -d)"
+rki_installed=false
+# shellcheck disable=SC2329 # run by the trap below
+rki_cleanup() {
+  if $rki_installed || $rki_preview; then rm -rf "${rki_work:?}"
+  else printf 'Working files kept for inspection: %s\n' "$rki_work" >&2; fi
+}
+trap rki_cleanup EXIT
+
+# --- Fetch -------------------------------------------------------------------
+
+if [[ -n "$rki_from" ]]; then
+  [[ -f "$rki_from" ]] || rk_die "no archive at $rki_from"
+  cp "$rki_from" "$rki_work/$RK_ASSET"
+  if [[ -f "$rki_from.sha256" ]]; then
+    sed "s/[^ ]*$/$RK_ASSET/" "$rki_from.sha256" > "$rki_work/$RK_ASSET.sha256"
+  fi
+  rki_source="$rki_from"
+else
+  # Through gh: a private repository's release assets are not served at a
+  # plain download URL. gh, like curl, sets no quarantine flag, which is what
+  # lets a self-signed binary run without a Gatekeeper prompt. Each gh call
+  # reads /dev/null, so none can take the rest of a piped script as its input.
+  command -v gh >/dev/null || rk_die "the GitHub CLI (gh) is required: $RK_TOOL's releases install through it."
+  gh auth status </dev/null >/dev/null 2>&1 || rk_die "gh is not signed in. Run: gh auth login"
+  rki_tag="${rki_version:+v$rki_version}"
+  if [[ -z "$rki_tag" ]]; then
+    rki_tag="$(gh release view --repo "$RK_REPO" --json tagName --jq .tagName </dev/null 2>/dev/null)" \
+      || rk_die "could not find the latest $RK_TOOL release (does gh have access to $RK_REPO?)"
+  fi
+  gh release download "$rki_tag" --repo "$RK_REPO" --dir "$rki_work" \
+    --pattern "$RK_ASSET" --pattern "$RK_ASSET.sha256" </dev/null 2>/dev/null \
+    || rk_die "could not download $RK_ASSET from $rki_tag${rki_version:+ (is v$rki_version a $RK_TOOL release?)}"
+  rki_source="$RK_REPO@$rki_tag"
+fi
+
+if [[ -f "$rki_work/$RK_ASSET.sha256" ]]; then
+  (cd "$rki_work" && shasum -a 256 -c "$RK_ASSET.sha256" >/dev/null) \
+    || rk_die "checksum mismatch for $RK_ASSET; nothing was installed"
+elif [[ -z "$rki_from" ]]; then
+  rk_die "no checksum for $RK_ASSET; nothing was installed"
+fi
+
+tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work" || rk_die "could not unpack $RK_ASSET"
+rki_pkg="$rki_work/$RK_TOOL"
+[[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a $RK_TOOL release archive"
+for rki_b in "${rki_binaries[@]}"; do
+  [[ -x "$rki_pkg/bin/$rki_b" ]] || rk_die "$RK_ASSET is not a $RK_TOOL release archive (no bin/$rki_b)"
+done
+
+rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
+rki_new_version="$(rki_manifest_field version "$rki_pkg/manifest.json")"
+rki_new_commit="$(rki_manifest_field commit "$rki_pkg/manifest.json")"
+rki_new_dirty="$(rki_manifest_field dirty "$rki_pkg/manifest.json")"
+if [[ -f "$rki_record" ]]; then
+  rki_cur_version="$(rki_manifest_field version "$rki_record")"
+  rki_cur_commit="$(rki_manifest_field commit "$rki_record")"
+  rki_cur_dirty="$(rki_manifest_field dirty "$rki_record")"
+elif [[ -x "$RK_BIN_DIR/$rki_main" ]]; then
+  rki_cur_version="unknown (installed from source)"; rki_cur_commit=""; rki_cur_dirty=""
+else
+  rki_cur_version="not installed"; rki_cur_commit=""; rki_cur_dirty=""
+fi
+
+rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
+
+# A release is up to date when it is the same commit with no local edits.
+# --from always installs, because a local archive is installed on purpose.
+if [[ -z "$rki_from" ]] && ! $rki_force && ! $rki_preview \
+   && [[ "$rki_cur_commit" == "$rki_new_commit" && "$rki_cur_dirty" != "true" ]]; then
+  rk_say "${rki_green}$RK_TOOL is up to date: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")${rki_nc}"
+  rki_installed=true
+  exit 0
+fi
+
+rk_say "${rki_bold}$([[ "$rki_cur_version" == "not installed" ]] && echo Installing || echo Updating) $RK_TOOL${rki_nc}"
+rk_step "From:      $rki_source"
+rk_step "Installed: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")"
+rk_step "New:       $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_new_dirty")"
+for rki_b in "${rki_binaries[@]}"; do
+  rk_step "Binary:    $RK_BIN_DIR/$rki_b (linked into $RK_LOCAL_BIN)"
+done
+# macOS tells a program's background items apart by its signature, and
+# announces one whose signature it hasn't seen.
+rki_signer="$(codesign -dv --verbose=2 "$rki_pkg/bin/$rki_main" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
+[[ -n "$rki_signer" ]] || rki_signer="ad-hoc (macOS will announce its background items as new)"
+rk_step "Signed by: $rki_signer"
+
+if $rki_preview; then
+  rk_say ""
+  rk_say "Preview only: nothing was changed. Run without --preview to install."
+  exit 0
+fi
+rk_say ""
+
+# --- Install -----------------------------------------------------------------
+
+mkdir -p "$RK_BIN_DIR" "$RK_LOCAL_BIN"
+# A new file moved over the old one, rather than copied onto it, so a running
+# copy keeps its pages and macOS sees a fresh signature.
+for rki_b in "${rki_binaries[@]}"; do
+  install -m 755 "$rki_pkg/bin/$rki_b" "$RK_BIN_DIR/.$rki_b.new"
+  mv -f "$RK_BIN_DIR/.$rki_b.new" "$RK_BIN_DIR/$rki_b"
+  ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"
+  rk_step "Installed $rki_b"
+done
+
+# Last, so the record never names a half-installed build.
+cp "$rki_pkg/manifest.json" "$rki_record"
+rki_installed=true
+
+# --- Next steps --------------------------------------------------------------
+
+rk_say ""
+rk_say "${rki_green}$RK_TOOL $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_new_dirty") is installed.${rki_nc}"
+case ":$PATH:" in
+  *":$RK_LOCAL_BIN:"*) ;;
+  *) rk_say "Add $RK_LOCAL_BIN to your PATH to use the $rki_main command." ;;
+esac
+if declare -F rk_after_install >/dev/null; then
+  rk_after_install || true
+fi
+exit 0

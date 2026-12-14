@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Vendors a tagged ReleaseKit into an app: that tag's scripts/ and
+# test/installer into APP/vendor/ReleaseKit/, with VERSION holding the tag and
+# SHA256SUMS every file's checksum, and writes vendor/ReleaseKit/bin/check for
+# the app's own checks. Nothing is fetched while the app builds.
+#
+# What it does with the installer follows the app's releasekit.conf:
+#
+#   installer=assembled  (the default) assembles APP/install.sh from the app's
+#                        install.app.sh and install-core.sh, and writes
+#                        vendor/ReleaseKit/bin/assemble for after an edit to
+#                        install.app.sh
+#   installer=own        the app keeps its own install.sh: install-core.sh is
+#                        left out, and nothing assembles the installer
+#
+# Usage: bin/vendor APP vX.Y.Z
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+rkvd_die() { echo "bin/vendor: $*" >&2; exit 1; }
+[[ $# -eq 2 ]] || { echo "usage: bin/vendor APP vX.Y.Z" >&2; exit 2; }
+app="$1"
+tag="$2"
+
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || rkvd_die "'$tag' is not a release tag like v1.2.3."
+[[ -z "$(git -C "$root" status --porcelain)" ]] \
+  || rkvd_die "this ReleaseKit checkout has changes; vendor from a clean tree."
+git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null \
+  || rkvd_die "this ReleaseKit checkout has no tag $tag."
+[[ -d "$app" ]] || rkvd_die "no app checkout at $app."
+app="$(cd "$app" && pwd)"
+[[ "$app" != "$root" ]] || rkvd_die "an app vendors ReleaseKit, not ReleaseKit itself."
+
+stage="$(mktemp -d)"
+trap 'rm -rf "${stage:?}"' EXIT
+vendored="$stage/ReleaseKit"
+mkdir -p "$vendored/bin"
+git -C "$root" archive "$tag" scripts test/installer | tar -x -C "$vendored"
+printf '%s\n' "$tag" > "$vendored/VERSION"
+
+# The tag's own reading of releasekit.conf, which refuses what it doesn't know.
+settings="$(bash "$vendored/scripts/vendor-check.sh" settings "$app")" || exit
+installer="$(sed -n 's/^installer=//p' <<<"$settings")"
+wrappers=(check)
+if [[ "$installer" == assembled ]]; then
+  [[ -f "$app/install.app.sh" ]] \
+    || rkvd_die "$app has no install.app.sh, the app's half of an assembled install.sh. An app that keeps its own install.sh says installer=own in releasekit.conf (README.md)."
+  wrappers+=(assemble)
+else
+  rm -f "${vendored:?}/scripts/install-core.sh"
+fi
+
+for rkvd_wrapper in "${wrappers[@]}"; do
+  # shellcheck disable=SC2016 # expanded by the wrapper, not here
+  {
+    printf '%s\n' \
+      '#!/usr/bin/env bash' \
+      "# Written by ReleaseKit's bin/vendor: scripts/vendor-check.sh $rkvd_wrapper, for this app." \
+      'set -euo pipefail' \
+      'vendored="$(cd "$(dirname "$0")/.." && pwd)"' \
+      "exec bash \"\$vendored/scripts/vendor-check.sh\" $rkvd_wrapper \"\$(cd \"\$vendored/../..\" && pwd)\""
+  } > "$vendored/bin/$rkvd_wrapper"
+  chmod 755 "$vendored/bin/$rkvd_wrapper"
+done
+
+(cd "$vendored" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) \
+  > "$stage/SHA256SUMS"
+mv "$stage/SHA256SUMS" "$vendored/SHA256SUMS"
+
+mkdir -p "$app/vendor"
+rm -rf "${app:?}/vendor/ReleaseKit"
+mv "$vendored" "$app/vendor/ReleaseKit"
+[[ "$installer" != assembled ]] || "$app/vendor/ReleaseKit/bin/assemble"
+"$app/vendor/ReleaseKit/bin/check"
+echo "bin/vendor: vendored ReleaseKit $tag into $app/vendor/ReleaseKit (installer=$installer)"

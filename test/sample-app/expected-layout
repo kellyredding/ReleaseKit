@@ -1,0 +1,5 @@
+sample-tool/
+sample-tool/VERSION
+sample-tool/bin/
+sample-tool/bin/sample-tool
+sample-tool/manifest.json

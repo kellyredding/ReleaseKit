@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
+# sign.sh, signing-env.sh and signing-identity: ad-hoc signing, the refusals
+# before 1Password, and the key source hook's contract. op, security and
+# codesign are fakes (codesign signs ad hoc), and PATH holds nothing else but
+# the system's, so no case reaches 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+scripts="$(cd "$here/../scripts" && pwd)"
+rkt_tmp="$(mktemp -d)"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+system_path="/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
+
+# The app's settings, then one of the hooks below, then sign.sh's rk_sign:
+#   none          no hook: 1Password at this machine
+#   remote        the hook writes the file and gives the password
+#   local         the hook runs FETCH, as an app's machine route does
+#   status N      the hook returns N
+#   via X         the hook sets RK_KEY_VIA to X
+driver="$rkt_tmp/driver.sh"
+cat >"$driver" <<'EOF'
+set -euo pipefail
+RK_TOOL=sample-tool
+RK_BINARY_ID_PREFIX=com.example.sample-tool
+RK_IDENTITY="Sample Tool Release Signing"
+RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
+RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
+RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
+rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
+case "$RKT_HOOK" in
+  none) unset -f rk_key_done ;;
+  remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
+  local) rk_key_source() { echo "source $1 $2 $3" >>"$RKT_HOOKS"; "$4" || return; RK_KEY_VIA=local; } ;;
+  status) rk_key_source() { return "$RKT_HOOK_ARG"; } ;;
+  via) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA="$RKT_HOOK_ARG" RK_KEY_PASSWORD=stand-in; } ;;
+esac
+. "$RKT_SCRIPTS/sign.sh"
+rk_sign "$@"
+EOF
+export RKT_SCRIPTS="$scripts"
+
+account=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+# Usage: signs NAME HOOK [ARG] -- ENV...; signs a fresh stand-in binary.
+signs() {
+  local hook="$2" arg=""
+  shift 2
+  if [ "$1" != -- ]; then arg="$1"; shift; fi
+  shift
+  cp /usr/bin/true "$rkt_tmp/stand-in"
+  : >"$RKT_HOOKS"
+  rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
+  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="$arg" \
+    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+}
+
+echo "sign.sh"
+
+cp /usr/bin/true "$rkt_tmp/true"
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$scripts/sign.sh" adhoc "$rkt_tmp/true"
+rkt_check "sign.sh adhoc signs" test "$rkt_status" = 0
+rkt_check "sign.sh adhoc: the signature verifies" codesign --verify --strict "$rkt_tmp/true"
+codesign -dv "$rkt_tmp/true" >"$rkt_tmp/out" 2>&1 || true
+rkt_check "sign.sh adhoc: names the binary com.example.sample-tool.true" rkt_says "Identifier=com.example.sample-tool.true"
+
+rkt_run "$rkt_tmp" env PATH="$system_path" "$scripts/sign.sh" sometimes "$rkt_tmp/true"
+rkt_check "sign.sh refuses a mode it doesn't know" test "$rkt_status" = 2
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/none"
+rkt_check "sign.sh refuses a path that isn't a binary" rkt_says "sign.sh: not a binary"
+
+signs "an empty pin" remote -- RKT_PIN_SET=""
+rkt_check "an empty pin: exits 2" test "$rkt_status" = 2
+rkt_check "an empty pin: says so" rkt_says "sign.sh: no signing identity is pinned: RK_RELEASE_SHA1 in the app's settings is empty."
+rkt_check "an empty pin: refused before any keychain or 1Password" test "$(rkt_calls security)$(rkt_calls op)" = 00
+signs "unset signing variables" none -- SAMPLE_TOOL_SIGNING_OP_ACCOUNT= SAMPLE_TOOL_SIGNING_OP_ITEM=
+rkt_check "unset signing variables: exits 2" test "$rkt_status" = 2
+rkt_check "unset signing variables: names the account" rkt_says "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set"
+rkt_check "unset signing variables: names the item" rkt_says "SAMPLE_TOOL_SIGNING_OP_ITEM is not set"
+rkt_check "unset signing variables: never reached 1Password" test "$(rkt_calls op)" = 0
+
+# --- 1Password at this machine, with no hook ------------------------------------
+
+signs "no hook" none -- RKT_OP_FAILS=1
+rkt_check "no hook: signs" test "$rkt_status" = 0
+rkt_check "no hook: retries 1Password, then reads the file and its password once" test "$(rkt_calls op)" = 3
+rkt_check "no hook: says to approve 1Password's prompt" rkt_says "Approve the 1Password prompt to sign sample-tool"
+rkt_check "no hook: signs as com.example.sample-tool.stand-in" \
+  grep -q -- "--identifier com.example.sample-tool.stand-in" "$rkt_tmp/logs/codesign"
+rkt_check "no hook: puts the keychain search list back" \
+  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | tail -1)" = "list-keychains -d user -s /Users/example/Library/Keychains/login.keychain-db"
+
+# --- The key source hook --------------------------------------------------------
+
+signs "a remote key" remote --
+rkt_check "a remote key: signs" test "$rkt_status" = 0
+rkt_check "a remote key: rk_key_done is called once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+rkt_check "a remote key: with signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a remote key: 1Password is never read" test "$(rkt_calls op)" = 0
+
+signs "a local key the hook fetched" local --
+rkt_check "a local key: signs" test "$rkt_status" = 0
+rkt_check "a local key: the hook is given the signing, label and what" \
+  grep -qx "source sample-tool sample-tool sample-tool" "$RKT_HOOKS"
+rkt_check "a local key: 1Password is read once, by the hook, never again" test "$(rkt_calls op)" = 2
+rkt_check "a local key: rk_key_done is not called" test "$(grep -c '^key done' "$RKT_HOOKS")" = 0
+
+signs "a remote key whose password fails" remote -- RKT_IMPORT_FAILS=1
+rkt_check "a password that fails: exits 1" test "$rkt_status" = 1
+rkt_check "a password that fails: says nothing was signed" rkt_says "Nothing was signed: the password from the key source didn't open its identity file."
+rkt_check "a password that fails: rk_key_done is called once, with failed" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")" = 1 -a "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
+
+signs "a remote key that isn't the pinned one" remote -- RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an identity not pinned: exits 1" test "$rkt_status" = 1
+rkt_check "an identity not pinned: says so" rkt_says "The key source's identity isn't the pinned $RKT_PIN"
+rkt_check "an identity not pinned: rk_key_done is called once, with failed" \
+  grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
+
+for code in 1 3 4 5 6; do
+  signs "the hook returning $code" status "$code" --
+  rkt_check "the hook returning $code: sign.sh exits $code, unchanged" test "$rkt_status" = "$code"
+  rkt_check "the hook returning $code: 1Password is never read" test "$(rkt_calls op)" = 0
+done
+rkt_check "the hook refusing: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
+
+signs "the hook saying neither local nor remote" via elsewhere --
+rkt_check "neither local nor remote: refused" test "$rkt_status" = 1
+rkt_check "neither local nor remote: says so" rkt_says "rk_key_source set RK_KEY_VIA to 'elsewhere', not local or remote"
+
+# --- signing-env.sh -------------------------------------------------------------
+
+echo "signing-env.sh"
+
+pin_case() { # pin
+  rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" RKT_PIN_VALUE="$1" bash -c \
+    '. "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1="$RKT_PIN_VALUE"; rk_require_pin test'
+}
+pin_case ""
+rkt_check "rk_require_pin refuses an empty pin" test "$rkt_status" = 2
+rkt_check "rk_require_pin refuses an empty pin: says how to set it" rkt_says "bin/signing-identity show"
+pin_case "ab:cd"
+rkt_check "rk_require_pin refuses a malformed pin" rkt_says "not a SHA-1"
+pin_case "$(printf '%040d' 0)"
+rkt_check "rk_require_pin takes a SHA-1" test "$rkt_status" = 0
+rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c \
+  'RK_PIN_WHERE="THE_PIN in bin/lib/settings.sh"; . "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1=""; rk_require_pin test'
+rkt_check "rk_require_pin names where the app keeps its pin" rkt_says "THE_PIN in bin/lib/settings.sh is empty"
+
+# --- signing-identity -----------------------------------------------------------
+
+echo "signing-identity"
+
+# Usage: identity VERB [ENV]...
+identity() {
+  local verb="$1"
+  shift
+  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_SCRIPTS="$scripts" "$@" bash -c \
+    'RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" "$0"' "$verb"
+}
+rm -f "${rkt_tmp:?}/logs/op"
+identity show
+rkt_check "signing-identity refuses an unset account" test "$rkt_status" = 2
+rkt_check "signing-identity refuses an unset account: names it" rkt_says "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set"
+identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault
+rkt_check "signing-identity refuses a malformed item" rkt_says "must be a 1Password item"
+identity other
+rkt_check "signing-identity refuses a verb it doesn't know" test "$rkt_status" = 2
+rkt_check "signing-identity: no refusal reached 1Password" test "$(rkt_calls op)" = 0
+
+rkt_done sign-spec

@@ -1,0 +1,90 @@
+import XCTest
+
+/// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
+/// shellcheck over every script, the script specs under test/, the installer
+/// self-test against both stand-ins, and the boundary with its own test.
+final class ScriptsTests: XCTestCase {
+
+    func testShellcheckPassesEveryScript() throws {
+        let scripts = try Self.files(in: "scripts") + Self.files(in: "bin") + [
+            "test/installer", "test/installer-selftest",
+            "test/release-core-spec", "test/sign-spec", "test/vendor-spec",
+            "test/lib/helpers.sh",
+            "test/sample-app/install.app.sh", "test/sample-app/bin/package",
+            "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
+        ]
+        try assertPasses(["shellcheck", "-x"] + scripts, missing: "shellcheck is missing. Run: brew install shellcheck")
+    }
+
+    func testTheInstallerTestPassesItsSelfTest() throws {
+        try assertPasses(["test/installer-selftest"])
+    }
+
+    func testReleaseCoreAndPackageCore() throws {
+        try assertPasses(["test/release-core-spec"])
+    }
+
+    func testSigningAndTheKeySourceHook() throws {
+        try assertPasses(["test/sign-spec"])
+    }
+
+    func testVendoring() throws {
+        try assertPasses(["test/vendor-spec"])
+    }
+
+    func testTheBoundaryCheckPassesItsOwnTest() throws {
+        try assertPasses(["bin/test-check-boundary"])
+    }
+
+    func testNothingHereNamesAnAppOrAPerson() throws {
+        try assertPasses(["bin/check-boundary"])
+    }
+
+    // MARK: - Helpers
+
+    private static let packageRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+
+    /// The files directly in a folder of the package, relative to its root.
+    private static func files(in folder: String) throws -> [String] {
+        let url = packageRoot.appendingPathComponent(folder)
+        return try FileManager.default.contentsOfDirectory(atPath: url.path)
+            .filter { name in
+                var isDirectory: ObjCBool = false
+                FileManager.default.fileExists(atPath: url.appendingPathComponent(name).path, isDirectory: &isDirectory)
+                return !isDirectory.boolValue
+            }
+            .sorted()
+            .map { "\(folder)/\($0)" }
+    }
+
+    /// Runs argv from the package root through env, failing with its output
+    /// unless it exits 0; with `missing`, when env can't find the command.
+    private func assertPasses(_ argv: [String], missing: String? = nil,
+                              file: StaticString = #filePath, line: UInt = #line) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = argv
+        process.currentDirectoryURL = Self.packageRoot
+        let output = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-kit-\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: output.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let handle = try FileHandle(forWritingTo: output)
+        process.standardOutput = handle
+        process.standardError = handle
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        try handle.close()
+        let text = (try? String(contentsOf: output, encoding: .utf8)) ?? ""
+        // env exits 127 when it can't find the command.
+        if process.terminationStatus == 127, let missing {
+            XCTFail(missing, file: file, line: line)
+            return
+        }
+        XCTAssertEqual(process.terminationStatus, 0, "\(argv.joined(separator: " ")):\n\(text)", file: file, line: line)
+    }
+}

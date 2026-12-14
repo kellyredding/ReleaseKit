@@ -1,0 +1,169 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154,SC2034 # rkt_tmp is the caller's, rkt_status its to read
+# What the script specs share: a tagged snapshot of this working tree to vendor
+# from, the sample app vendored from it, fakes for gh, op, security and
+# codesign, and the ok/FAIL lines. The fakes log every call and reach neither
+# GitHub, 1Password nor this machine's keychains; codesign signs ad hoc.
+#
+# The caller sets rkt_tmp (a scratch folder it removes) before using any.
+
+rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+rkt_passed=0
+rkt_failed=0
+
+# git with no hooks, signing or identity from the user's own configuration.
+rkt_git() {
+  git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c tag.gpgsign=false \
+    -c user.name=Example -c user.email=example@example.com -c init.defaultBranch=main "$@"
+}
+
+# Usage: rkt_check NAME COMMAND...
+rkt_check() {
+  local name="$1"
+  shift
+  if "$@"; then
+    rkt_passed=$((rkt_passed + 1))
+    echo "  ok    $name"
+  else
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  $name" >&2
+  fi
+}
+
+# Runs COMMAND... in DIR, its output in $rkt_tmp/out; sets rkt_status.
+# Usage: rkt_run DIR COMMAND...
+rkt_run() {
+  local dir="$1"
+  shift
+  rkt_status=0
+  (cd "$dir" && "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+
+# The last output holds TEXT, or is shown.
+rkt_says() {
+  grep -qF -- "$1" "$rkt_tmp/out" || {
+    sed 's/^/        /' "$rkt_tmp/out" >&2
+    return 1
+  }
+}
+rkt_not_says() {
+  ! grep -qF -- "$1" "$rkt_tmp/out" || {
+    sed 's/^/        /' "$rkt_tmp/out" >&2
+    return 1
+  }
+}
+
+# Usage: rkt_done SPEC-NAME; exits 1 when a check failed.
+rkt_done() {
+  echo "$1: $rkt_passed passed, $rkt_failed failed"
+  [ "$rkt_failed" = 0 ]
+}
+
+# This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
+# vendor what is here now. Usage: rkt_snapshot DEST
+rkt_snapshot() {
+  local dest="$1"
+  mkdir -p "$dest"
+  (cd "$rkt_root" && git ls-files -co --exclude-standard -z | xargs -0 tar -cf -) | tar -xf - -C "$dest"
+  rkt_git -C "$dest" init -q
+  rkt_git -C "$dest" add -A
+  rkt_git -C "$dest" commit -qm "snapshot"
+  rkt_git -C "$dest" tag v0.0.0
+}
+
+# The sample app in DEST, with releasekit.conf holding CONF's lines when given,
+# vendored from SNAPSHOT and committed on main. Usage: rkt_sample_app SNAPSHOT DEST [CONF]
+rkt_sample_app() {
+  local snapshot="$1" dest="$2" conf="${3:-}"
+  mkdir -p "$dest"
+  (cd "$rkt_root/test/sample-app" && tar -cf - .) | tar -xf - -C "$dest"
+  [ -z "$conf" ] || printf '%s\n' "$conf" >"$dest/releasekit.conf"
+  "$snapshot/bin/vendor" "$dest" v0.0.0 >/dev/null
+  rkt_git -C "$dest" init -q
+  rkt_git -C "$dest" add -A
+  rkt_git -C "$dest" commit -qm "sample-tool"
+}
+
+# Fakes in DIR for gh, op, security and codesign, logging to $rkt_tmp/logs.
+# Their answers follow RKT_* variables: RKT_IDENTITY and RKT_CERT (the
+# signature codesign reports, and its certificate's bytes), RKT_FOUND_SHA1 (the
+# identity security finds), RKT_IMPORT_FAILS, RKT_OP_FAILS (op's failures
+# before it answers), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
+# published). Usage: rkt_fakes DIR
+rkt_fakes() {
+  local dir="$1"
+  mkdir -p "$dir" "$rkt_tmp/logs"
+  export RKT_LOGS="$rkt_tmp/logs"
+  cat >"$dir/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/gh"
+case "${1:-} ${2:-}" in
+  "auth status") [ -z "${RKT_GH_SIGNED_OUT:-}" ] ;;
+  "release view")
+    if [ -e "$RKT_STATE/released" ]; then cat "$RKT_STATE/released"; exit 0; fi
+    echo "release not found" >&2; exit 1 ;;
+  "release create")
+    printf 'false %s %s.sha256\n' "$RKT_ASSET" "$RKT_ASSET" >"$RKT_STATE/released" ;;
+  *) echo "fake gh: no answer for: gh $*" >&2; exit 1 ;;
+esac
+EOF
+  cat >"$dir/op" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/op"
+n="$(wc -l <"$RKT_LOGS/op" | tr -d ' ')"
+[ "$n" -gt "${RKT_OP_FAILS:-0}" ] || { echo "[ERROR] not yet" >&2; exit 1; }
+case " $* " in
+  *" --out-file "*)
+    while [ $# -gt 0 ]; do [ "$1" = --out-file ] && { printf 'stand-in p12' >"$2"; exit 0; }; shift; done ;;
+  *"/password "*) echo "stand-in-password"; exit 0 ;;
+esac
+exit 1
+EOF
+  cat >"$dir/security" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/security"
+case "$1" in
+  list-keychains)
+    [ $# -eq 3 ] && echo '    "/Users/example/Library/Keychains/login.keychain-db"'
+    exit 0 ;;
+  import) [ -z "${RKT_IMPORT_FAILS:-}" ] ;;
+  find-identity) printf '  1) %s "%s"\n     1 identities found\n' "${RKT_FOUND_SHA1:-$RKT_PIN}" "$RKT_IDENTITY" ;;
+  *) exit 0 ;;
+esac
+EOF
+  cat >"$dir/codesign" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/codesign"
+case " $* " in
+  *" --sign "*)
+    args=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --sign) args+=(--sign -); shift ;;
+        --keychain) shift ;;
+        *) args+=("$1") ;;
+      esac
+      shift
+    done
+    exec /usr/bin/codesign "${args[@]}" ;;
+  *" --extract-certificates"*) printf '%s' "$RKT_CERT" >cert0 ;;
+  *" -dv "*)
+    out="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
+    printf '%s\n' "$out" | awk -v a="Authority=$RKT_IDENTITY" 'NR == 1 { print; print a; next } { print }' >&2 ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac
+EOF
+  chmod +x "$dir/gh" "$dir/op" "$dir/security" "$dir/codesign"
+  export RKT_IDENTITY="Sample Tool Release Signing"
+  export RKT_CERT="sample-tool's stand-in certificate"
+  RKT_PIN="$(printf '%s' "$RKT_CERT" | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+  export RKT_PIN
+  export RKT_ASSET="sample-tool-darwin-arm64.tar.gz"
+  export RKT_STATE="$rkt_tmp/state"
+  mkdir -p "$RKT_STATE"
+}
+
+# The number of lines in a fake's log. Usage: rkt_calls TOOL
+rkt_calls() {
+  if [ -f "$rkt_tmp/logs/$1" ]; then wc -l <"$rkt_tmp/logs/$1" | tr -d ' '; else echo 0; fi
+}

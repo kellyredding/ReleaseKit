@@ -16,7 +16,9 @@
 #       Exits 1 with "bin/release: WHAT doesn't name APP as a word of its
 #       own[: WHY].", or, when the last rk_words_name_app couldn't tell,
 #       exits 2 with "bin/release: couldn't tell whether WHAT names APP:
-#       REASON." So `rk_words_name_app "$words" || rk_refuse_unnamed WHAT WHY`
+#       REASON." The verb agrees with WHAT: when its last word ends in "s"
+#       but not "ss" or "us" ("the quoted words"), it is "don't name" and
+#       "name". So `rk_words_name_app "$words" || rk_refuse_unnamed WHAT WHY`
 #       holds all three answers.
 #
 # A name counts in any case, with any run of whitespace for each space in it,
@@ -61,15 +63,22 @@ rk_words_name_app() {
 }
 
 rk_refuse_unnamed() {
-  local what="$1" why="${2:-}" app
+  local what="$1" why="${2:-}" app last verb="names" not="doesn't"
   # Not through head: under pipefail, a list longer than a pipe holds would
   # end the refusal with SIGPIPE before it says anything.
   app="$(rka_names)"
   app="${app%%$'\n'*}"
+  # What is named is plural when its last word ends in "s" but not "ss" or
+  # "us" ("the quoted words", "the messages"): "don't name", not "doesn't".
+  last="${what##*[[:space:]]}"
+  case "$last" in
+    *ss|*us) ;;
+    *s) verb="name" not="don't" ;;
+  esac
   if [[ -n "${RK_NAME_CHECK_ERROR:-}" ]]; then
-    printf "bin/release: couldn't tell whether %s names %s: %s.\n" "$what" "${app:-the app}" "${RK_NAME_CHECK_ERROR%.}" >&2
+    printf "bin/release: couldn't tell whether %s %s %s: %s.\n" "$what" "$verb" "${app:-the app}" "${RK_NAME_CHECK_ERROR%.}" >&2
     exit 2
   fi
-  printf "bin/release: %s doesn't name %s as a word of its own%s.\n" "$what" "${app:-the app}" "${why:+: ${why%.}}" >&2
+  printf "bin/release: %s %s name %s as a word of its own%s.\n" "$what" "$not" "${app:-the app}" "${why:+: ${why%.}}" >&2
   exit 1
 }

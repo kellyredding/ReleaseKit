@@ -449,7 +449,9 @@ which needs `jq`:
   being the first of `RK_APPROVAL_NAMES`; or, when the last
   `rk_words_name_app` couldn't tell, exiting 2 with
   `bin/release: couldn't tell whether WHAT names NAME: REASON.`, never saying
-  the words don't name it.
+  the words don't name it. The verb agrees with `WHAT`: when its last word
+  ends in "s" but not "ss" or "us" ("the quoted words"), the lines say "don't
+  name" and "name".
 
 So one line holds each text to all three answers: it goes on, is refused as
 not naming the app, or is refused as unchecked, with the reason.

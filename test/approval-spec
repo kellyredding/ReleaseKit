@@ -130,13 +130,13 @@ rkt_check "the documented form, words naming the app: goes on" \
   test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
 rkt_holds sample-tool "" "$rkt_jq_dir_found" "release sample"
 rkt_check "the documented form, words not naming it: exits 1 saying so" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words doesn't name sample-tool as a word of its own: quote the words that name it."
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own: quote the words that name it."
 rkt_holds sample-tool "" "$rkt_tmp/empty" "release sample-tool"
 rkt_check "the documented form, no jq: exits 2, saying it couldn't tell, and why" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words names sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words name sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
 rkt_holds "" "" "$rkt_jq_dir_found" "release sample-tool"
 rkt_check "the documented form, no names: exits 2, saying it couldn't tell, and why" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words names the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
 rkt_check "the documented form, couldn't tell: never says the words don't name it" rkt_not_says "doesn't name"
 
 # Usage: rkt_refuse NAMES ARGUMENT...
@@ -152,6 +152,15 @@ rkt_check "rk_refuse_unnamed names the app" \
 rkt_refuse "" "message m-0001" "a release goes only on words about it; ask again."
 rkt_check "rk_refuse_unnamed adds why, ending it once" \
   test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name sample-tool as a word of its own: a release goes only on words about it; ask again."
+rkt_refuse "" "the messages"
+rkt_check "rk_refuse_unnamed, a plural: don't name" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: the messages don't name sample-tool as a word of its own."
+rkt_refuse "" "the status"
+rkt_check "rk_refuse_unnamed, a singular ending in us: doesn't name" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: the status doesn't name sample-tool as a word of its own."
+rkt_refuse "" "the class"
+rkt_check "rk_refuse_unnamed, a singular ending in ss: doesn't name" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: the class doesn't name sample-tool as a word of its own."
 rkt_refuse " Q+ , Q Plus" "the question"
 rkt_check "rk_refuse_unnamed names the first of several names" \
   test "$(cat "$rkt_tmp/out")" = "bin/release: the question doesn't name Q+ as a word of its own."

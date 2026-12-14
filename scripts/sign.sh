@@ -122,7 +122,7 @@ rk_sign() (
 
   # Every security call goes through this one path, found once: found again by
   # name, a later call could reach another security than the one that read.
-  rks_security="$(type -P security)" || { echo "Nothing was signed: macOS's security tool isn't on PATH." >&2; exit 1; }
+  rks_security="$(type -P security)" || { echo "Nothing was signed: there's no security command on PATH." >&2; exit 1; }
   [[ "$rks_security" == /* ]] || rks_security="$PWD/$rks_security"
 
   rks_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign.XXXXXX")"

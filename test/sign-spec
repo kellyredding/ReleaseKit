@@ -384,6 +384,18 @@ rkt_check "security gone before the trap: no other security is ever reached" tes
 rkt_check "security gone before the trap: the restore fails quietly" rkt_not_says "security"
 rkt_check "security gone before the trap: HOME is the sandbox's" test "$HOME" = "$rkt_tmp/signing-home"
 
+# No security on PATH at all: every other system tool is, and the fake op.
+nosecurity="$rkt_tmp/nosecurity"
+mkdir -p "$nosecurity"
+ln -s "$fakebin/op" "$nosecurity/op"
+for tool in /usr/bin/*; do [ "${tool##*/}" = security ] || ln -s "$tool" "$nosecurity/${tool##*/}"; done
+signs "no security on PATH" local -- PATH="$nosecurity:/bin:/usr/sbin:/sbin"
+rkt_check "no security on PATH: nothing is signed (1)" test "$rkt_status" = 1
+rkt_check "no security on PATH: says so, in one plain line" \
+  test "$(cat "$rkt_tmp/out")" = "Nothing was signed: there's no security command on PATH."
+rkt_check "no security on PATH: refused before the key source or 1Password" \
+  test "$(rkt_calls op)/$(wc -c <"$RKT_HOOKS" | tr -d ' ')" = 0/0
+
 # The list the incident read: a keychain that doesn't exist here.
 printf '%s\n' /Users/example/Library/Keychains/login.keychain-db >"$rkt_tmp/keychains/bad-list"
 signs "a search list naming a keychain that doesn't exist" remote -- RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/bad-list"

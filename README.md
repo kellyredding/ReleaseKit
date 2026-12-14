@@ -187,7 +187,8 @@ then runs the checks and packages.
 
 It then verifies the archive: its checksum and manifest, the main binary's
 `--version`, and each artifact's checksum against the manifest, its libraries
-(system ones only, or under `RK_ALLOWED_LIBRARY_ROOTS`), and its signature (by
+(system ones only, or under `RK_ALLOWED_LIBRARY_ROOTS`), its architectures
+(a slice for each `RK_ARCHS` lists, when the app sets it), and its signature (by
 `RK_IDENTITY`, its certificate the pinned one, as its identifier, with the
 hardened runtime as `hardened_runtime` says), a bundle's version and every
 piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
@@ -254,7 +255,8 @@ up for good, either way, after ReleaseKit's own lines, the app's
    name, `RK_DESCRIPTION_NOUN` for what the release description calls it,
    `RK_SIGNING_LABEL` for what whoever approves a signing sees, and
    `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line. `RK_ARCHS` when it
-   runs on Intel too, `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
+   runs on Intel too, or to have each artifact's slices checked (where
+   `bin/package` and `bin/release` both see it), `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
    than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
    runtime needs entitlements.
 4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
@@ -321,7 +323,7 @@ reaches ReleaseKit.
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a major version), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
-| `RK_ARCHS` | release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel") |
+| `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed); unset, nothing is checked |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |

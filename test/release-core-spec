@@ -82,7 +82,7 @@ printf '%s\n' \
   'RK_ARCHS="${RKT_ARCHS:-}"' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
-  '  rkt_sample_rk_build' \
+  '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_sample_rk_build; else rkt_sample_rk_build; fi' \
   '  [ -z "${RKT_TOOL_SAYS:-}" ] || rkt_tool_saying "$RKT_TOOL_SAYS" "$RK_LOG_DIR/build/sample-tool"' \
   '}' \
   'rkt_tool_saying() {' \
@@ -321,6 +321,25 @@ dry_run RKT_ARCHS="x86_64"
 rkt_check "RK_ARCHS=x86_64: Intel alone" rkt_says "sample-tool. Intel, macOS 14 or later."
 refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes arm64 and x86_64, not ppc" \
   "${signing[@]}" RKT_ARCHS="arm64 ppc" bin/release --dry-run
+
+# Every Mach-O file holds a slice for each architecture RK_ARCHS lists, when
+# the app sets it: the binary, the bundle's executable, helper and library.
+dry_run RKT_ARCHS="arm64 x86_64"
+rkt_check "RK_ARCHS, both: a universal build verifies" test "$rkt_status" = 0
+for rkt_file in "sample-tool/bin/sample-tool" "sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper"; do
+  rkt_check "RK_ARCHS, both: ${rkt_file##*/} holds both slices" \
+    eval "tar -xzOf '$app/dist/sample-tool-darwin-arm64.tar.gz' '$rkt_file' >'$rkt_tmp/slices' && test \"\$(lipo -archs '$rkt_tmp/slices')\" = 'x86_64 arm64'"
+done
+refuses "RK_ARCHS, both, packaging a thin build" 1 \
+  "bin/package: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
+  "${signing[@]}" RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --fresh --dry-run
+rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" test "$(rkt_calls op)" = 0
+dry_run RKT_THIN=1
+rkt_check "RK_ARCHS unset: a thin build verifies, as before" test "$rkt_status" = 0
+refuses "RK_ARCHS, both, verifying a reused thin archive" 1 \
+  "bin/release: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
+  "${signing[@]}" RKT_ARCHS="arm64 x86_64" bin/release --dry-run
+rkt_check "RK_ARCHS, both, verifying a reused thin archive: the archive was reused" rkt_says "Reusing the archive"
 rm -rf "${app:?}/dist"
 
 # --- local_sign ------------------------------------------------------------------

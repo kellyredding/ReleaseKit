@@ -21,16 +21,18 @@ rk_checks() {
 }
 
 # The command-line tool, and Sample Viewer.app: its executable, a helper and a
-# library inside, which signing reaches before the bundle.
+# library inside, which signing reaches before the bundle. Each for arm64, and
+# for Intel too when RK_ARCHS lists it, so it runs here whatever it lists.
 rk_build() {
-  local out="$RK_LOG_DIR/build" app
+  local out="$RK_LOG_DIR/build" app cc=(xcrun clang -O2 -Wall -Werror -arch arm64)
+  if [[ " ${RK_ARCHS:-} " == *" x86_64 "* ]]; then cc+=(-arch x86_64); fi
   app="$RK_LOG_DIR/build/Sample Viewer.app/Contents"
   mkdir -p "$out" "$app/MacOS" "$app/Helpers" "$app/Frameworks"
   rk_say "Building sample-tool and Sample Viewer.app, optimized"
-  rk_run_logged build xcrun clang -O2 -Wall -Werror -o "$out/sample-tool" src/sample-tool.c
-  rk_run_logged build-viewer xcrun clang -O2 -Wall -Werror -o "$app/MacOS/Sample Viewer" src/viewer/viewer.c
-  rk_run_logged build-helper xcrun clang -O2 -Wall -Werror -o "$app/Helpers/sample-helper" src/viewer/helper.c
-  rk_run_logged build-library xcrun clang -O2 -Wall -Werror -dynamiclib \
+  rk_run_logged build "${cc[@]}" -o "$out/sample-tool" src/sample-tool.c
+  rk_run_logged build-viewer "${cc[@]}" -o "$app/MacOS/Sample Viewer" src/viewer/viewer.c
+  rk_run_logged build-helper "${cc[@]}" -o "$app/Helpers/sample-helper" src/viewer/helper.c
+  rk_run_logged build-library "${cc[@]}" -dynamiclib \
     -install_name @rpath/libsample.dylib -o "$app/Frameworks/libsample.dylib" src/viewer/greeting.c
   cp src/viewer/Info.plist "$app/Info.plist"
   echo "$out/sample-tool"

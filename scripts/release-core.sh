@@ -322,6 +322,7 @@ for rkr_binary in "${rkr_binaries[@]}"; do
     cmp -s "$rkr_binary" "$rkr_pkg/bin/$rkr_id_name" || rk_die "bin/$rkr_name is not a copy of bin/$rkr_id_name"
   done
   rk_check_libraries "$rkr_binary"
+  rk_check_archs "$rkr_binary"
   rk_check_signed pinned "$rkr_binary" binary "$RK_BINARY_ID_PREFIX.$rkr_id_name" "$rkr_name"
 done
 
@@ -348,6 +349,7 @@ while IFS= read -r rkr_line; do
   [[ "$rkr_id" == "$RK_BINARY_ID_PREFIX" || "$rkr_id" == "$RK_BINARY_ID_PREFIX".* ]] \
     || rk_die "$rkr_name's identifier, $rkr_id, is not $RK_BINARY_ID_PREFIX or under it"
   rk_check_libraries "$rkr_bundle"
+  rk_check_archs "$rkr_bundle"
   rk_check_bundle_signed pinned "$rkr_bundle" "$rkr_id"
 done < <(sed -n '/^  "bundles": \[$/,/^  \]$/p' <<<"$rkr_manifest")
 for rkr_bundle in "$rkr_pkg"/*.app; do

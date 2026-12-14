@@ -162,7 +162,7 @@ rkp_macos="$(sw_vers -productVersion)"
 rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
 (( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
-for rkp_cmd in git gh xcrun tar shasum otool codesign ditto ${RK_TOOLS:-}; do
+for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
 done
 # Called bare in a subshell, so set -e holds inside the hook.
@@ -319,6 +319,7 @@ done
 
 for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_libraries "$rkp_artifact"
+  rk_check_archs "$rkp_artifact"
 done
 
 rk_say "Signing $RK_SIGNING_PROGRESS_LABEL ($rkp_sign)"

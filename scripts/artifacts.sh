@@ -109,6 +109,26 @@ rk_check_libraries() {
   done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
 }
 
+# Refuses, naming it, a Mach-O file of ARTIFACT without a slice for each
+# architecture RK_ARCHS lists, when the app sets it; other slices are allowed.
+# Unset, nothing is checked. Usage: rk_check_archs ARTIFACT
+rk_check_archs() {
+  [[ -n "${RK_ARCHS:-}" ]] || return 0
+  local file arch
+  for arch in $RK_ARCHS; do
+    case "$arch" in
+      arm64|x86_64) ;;
+      *) rk_die "RK_ARCHS takes arm64 and x86_64, not $arch" ;;
+    esac
+  done
+  while IFS= read -r file; do
+    for arch in $RK_ARCHS; do
+      lipo "$file" -verify_arch "$arch" 2>/dev/null \
+        || rk_die "${file##*/} has no $arch slice, though RK_ARCHS says it runs on $arch (it holds: $(lipo -archs "$file" 2>/dev/null || echo none))"
+    done
+  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+}
+
 # Whether the app's hardened_runtime setting asks for it on KIND, binary or
 # bundle (a bundle's nested code goes with its bundle).
 rk_runtime_wanted() {

@@ -43,7 +43,8 @@
 #       TMPDIR is then the signing's own folder, removed when it ends.
 #   rk_key_done SIGNING signed|failed [MESSAGE]
 #       Called once, after a remote key, with how the signing ended. Its own
-#       status is ignored.
+#       status is ignored. On a Ctrl-C, or a failure ReleaseKit didn't
+#       foresee, it runs in the signing's cleanup, which Ctrl-C can't stop.
 #   rk_fetch_failed ERROR
 #       Called once when 1Password at this machine gives up for good (once
 #       its wait is up, or at once when op isn't signed in), with op's last error,

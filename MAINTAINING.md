@@ -114,7 +114,11 @@ says how in its README commit.
   path before it writes the list back: it adds and removes only its own
   keychain, on the list as it is at that moment, never a copy read earlier, so
   signings side by side keep each other's; it never sets an empty list or a
-  keychain that doesn't exist; and it ignores Ctrl-C while it writes.
+  keychain that doesn't exist; and it ignores Ctrl-C through its whole
+  cleanup, the key source's report through the keychain's deletion: MEASURED
+  (bash 5.3), a second SIGINT ends an EXIT trap a first began, so a Ctrl-C
+  during the report left the unlocked keychain on disk and on the list. Bash
+  3.2 ignores that second SIGINT, so the spec runs under both.
 - Every spec that runs `sign.sh` sets `HOME` to a sandbox before it signs
   (`rkt_sandbox_home`), and `rkt_done` fails it if this machine's keychain
   search list changed. `security` keeps the user search list under `HOME`

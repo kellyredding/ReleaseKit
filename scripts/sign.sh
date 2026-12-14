@@ -188,11 +188,13 @@ rk_sign() (
   exec 4>&2
   # shellcheck disable=SC2329 # run by the trap below
   rks_cleanup() {
+    # Nothing stops the cleanup once it begins: a second Ctrl-C anywhere in it,
+    # the key source's report included, could leave the unlocked keychain that
+    # holds the release identity on disk and on the list, or cut the list's
+    # write short. The report's hook can't be stopped by one either.
+    trap '' INT TERM HUP
     if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&4; fi
     rks_report failed "signing $rks_label failed at this machine"
-    # A second Ctrl-C would cut the list's write short, leaving it naming the
-    # keychain deleted next.
-    trap '' INT TERM HUP
     rks_restore
     "$rks_security" delete-keychain "$rks_kc" 2>/dev/null || true
     rm -rf "${rks_work:?}"

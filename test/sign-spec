@@ -30,7 +30,8 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   machine       the hook runs rk_signing_at_machine, as a hook falling back does
 # With RKT_DONE_FAILS set, rk_key_done fails before its last line; with
 # RKT_DONE_GATE set, it leaves GATE.waiting and reports once GATE exists; with
-# RKT_DONE_REMOVES set, it removes that file, as the signing ends; with
+# RKT_DONE_REMOVES set, it removes each file it names, one a line, as the
+# signing ends; with
 # RKT_FETCH_HINT set, the app defines rk_fetch_failed, which gives its advice
 # on stdout, then fails partway and returns 3.
 driver="$rkt_tmp/driver.sh"
@@ -50,7 +51,9 @@ rk_key_done() {
     for _ in $(seq 100); do [ ! -e "$RKT_DONE_GATE" ] || break; sleep 0.1; done
   fi
   echo "key done $*" >>"$RKT_HOOKS"
-  [ -z "${RKT_DONE_REMOVES:-}" ] || rm -f "${RKT_DONE_REMOVES:?}"
+  if [ -n "${RKT_DONE_REMOVES:-}" ]; then
+    while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_DONE_REMOVES"
+  fi
 }
 if [ -n "${RKT_FETCH_HINT:-}" ]; then
   rk_fetch_failed() {
@@ -447,6 +450,19 @@ rkt_check "a keychain gone by the restore: signs" test "$rkt_status" = 0
 rkt_check "a keychain gone by the restore: put back without it" test "$(cat "$rkt_tmp/keychains/two-list")" = "$login"
 rkt_check "a keychain gone by the restore: says so, in one plain line" \
   rkt_says "The keychain search list was put back without $rkt_tmp/keychains/extra.keychain-db, which doesn't exist."
+# Two gone: named in one line, a comma between them.
+: >"$rkt_tmp/keychains/extra.keychain-db"
+: >"$rkt_tmp/keychains/other.keychain-db"
+printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" "$rkt_tmp/keychains/other.keychain-db" \
+  >"$rkt_tmp/keychains/three-list"
+signs "two keychains gone before the list is put back" remote -- \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/three-list" \
+  RKT_DONE_REMOVES="$(printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" "$rkt_tmp/keychains/other.keychain-db")"
+rkt_check "two keychains gone by the restore: signs" test "$rkt_status" = 0
+rkt_check "two keychains gone by the restore: put back without either" \
+  test "$(cat "$rkt_tmp/keychains/three-list")" = "$login"
+rkt_check "two keychains gone by the restore: names both, a comma between them, in one line" \
+  test "$(cat "$rkt_tmp/out")" = "The keychain search list was put back without $rkt_tmp/keychains/extra.keychain-db, $rkt_tmp/keychains/other.keychain-db, which don't exist."
 : >"$rkt_tmp/keychains/extra.keychain-db"
 printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/one-list"
 signs "every other keychain gone before the list is put back" remote -- \

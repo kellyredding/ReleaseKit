@@ -148,7 +148,7 @@ rk_sign() (
   rks_restore() {
     [[ -x "$rks_security" ]] || return 0
     rks_read_list 2>/dev/null || return 0
-    local path on=false kept=() gone=()
+    local path on=false kept=() gone=() joined
     for path in ${rks_list[@]+"${rks_list[@]}"}; do
       if [[ "$path" == "$rks_kc" || "$path" == "$rks_kc_physical" ]]; then on=true
       elif [[ -e "$path" ]]; then kept+=("$path")
@@ -163,7 +163,8 @@ rk_sign() (
     if (( ${#gone[@]} == 1 )); then
       echo "The keychain search list was put back without ${gone[0]}, which doesn't exist." >&4
     elif (( ${#gone[@]} > 1 )); then
-      echo "The keychain search list was put back without ${gone[*]}, which don't exist." >&4
+      printf -v joined '%s, ' "${gone[@]}"
+      echo "The keychain search list was put back without ${joined%, }, which don't exist." >&4
     fi
     "$rks_security" list-keychains -d user -s "${kept[@]}" 2>/dev/null || true
   }

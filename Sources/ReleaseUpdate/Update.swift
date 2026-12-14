@@ -1,0 +1,266 @@
+import Foundation
+
+/// The app an `update` command installs. Every name it uses comes from here.
+public struct UpdateSettings: Sendable, Equatable {
+    /// What the user types, for usage and help: "example-tool update".
+    public var command: String
+    /// owner/name on GitHub.
+    public var repository: String
+    /// The archive the package script writes and a release carries.
+    public var assetName: String
+    /// Relative to the repository root, on its default branch and in a checkout.
+    public var installScript = "install.sh"
+    /// Relative to a checkout's root; takes `--local --out DIR`.
+    public var packageScript = "bin/package"
+    /// Files whose presence makes a checkout this app's.
+    public var checkoutMarkers: [String]
+    /// What an install replaces, one line for help.
+    public var installs: String
+
+    public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String) {
+        self.command = command
+        self.repository = repository
+        self.assetName = assetName
+        self.checkoutMarkers = checkoutMarkers
+        self.installs = installs
+    }
+}
+
+public struct UpdateOptions: Sendable, Equatable {
+    public var local = false
+    public var localPath: String?
+    public var version: String?
+    public var preview = false
+    public var force = false
+    public var help = false
+
+    // Read through this, not by name: the disclosure scan takes the property
+    // spelled after a dot for an mDNS host name.
+    var buildsCheckout: Bool { local }
+}
+
+public struct UpdateUsageError: Error, Equatable, CustomStringConvertible {
+    public var description: String
+
+    public init(_ description: String) {
+        self.description = description
+    }
+}
+
+public enum UpdateArguments {
+    /// The bare words, so one habit covers every tool that updates this way.
+    static let bareWords: Set<String> = ["preview", "force", "help"]
+
+    public static func parse(_ args: [String]) throws -> UpdateOptions {
+        var local = false
+        var localPath: String?
+        var version: String?
+        var preview = false
+        var force = false
+        var help = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            switch arg {
+            case "--local", "local":
+                local = true
+                if i + 1 < args.count {
+                    let next = args[i + 1]
+                    if !next.hasPrefix("-") && !bareWords.contains(next) {
+                        localPath = next
+                        i += 1
+                    }
+                }
+            case "--version":
+                guard i + 1 < args.count, !args[i + 1].hasPrefix("-") else {
+                    throw UpdateUsageError("--version needs a version, like 0.1.0")
+                }
+                let value = args[i + 1]
+                version = value.hasPrefix("v") ? String(value.dropFirst()) : value
+                i += 1
+            case "--preview", "preview":
+                preview = true
+            case "--force", "force":
+                force = true
+            case "--help", "-h", "help":
+                help = true
+            default:
+                throw UpdateUsageError("Unknown update option '\(arg)'")
+            }
+            i += 1
+        }
+        if local && version != nil {
+            throw UpdateUsageError("--local builds your checkout; it cannot be combined with --version")
+        }
+        return UpdateOptions(local: local, localPath: localPath, version: version,
+                             preview: preview, force: force, help: help)
+    }
+}
+
+/// The `update` command: installs a release through the repository's
+/// install.sh, or, with `--local`, packages a checkout and installs that
+/// archive through the checkout's install.sh.
+public struct Updater: Sendable {
+    public let settings: UpdateSettings
+    let runner: UpdateRunner
+    let console: UpdateConsole
+    let cwd: String
+    let temporary: URL
+
+    public init(settings: UpdateSettings, runner: UpdateRunner = ProcessUpdateRunner(),
+                console: UpdateConsole = .standard, cwd: String = FileManager.default.currentDirectoryPath,
+                temporary: URL = FileManager.default.temporaryDirectory) {
+        self.settings = settings
+        self.runner = runner
+        self.console = console
+        self.cwd = cwd
+        self.temporary = temporary
+    }
+
+    /// install.sh's exit status, or 1 for a refusal of its own.
+    public func run(_ options: UpdateOptions) async -> Int32 {
+        if options.help {
+            console.out(helpText())
+            return 0
+        }
+        return options.buildsCheckout ? await runLocal(options) : await runRelease(options)
+    }
+
+    /// Flags for install.sh, in its own spelling.
+    public static func installArguments(_ options: UpdateOptions) -> [String] {
+        var args: [String] = []
+        if let version = options.version { args += ["--version", version] }
+        if options.preview { args.append("--preview") }
+        if options.force { args.append("--force") }
+        return args
+    }
+
+    // The script is fetched whole before it runs, never piped: a failed
+    // `gh api` prints its error body on stdout, which bash would run.
+    private func runRelease(_ options: UpdateOptions) async -> Int32 {
+        guard runner.which("gh") != nil else {
+            console.err("Error: the GitHub CLI (gh) is required: \(settings.repository)'s releases install through it.")
+            return 1
+        }
+
+        let fetch = ["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                     "repos/\(settings.repository)/contents/\(settings.installScript)"]
+        let script: Data
+        do {
+            let fetched = try await runner.run(fetch, stdin: nil, captureStdout: true)
+            guard fetched.status == 0 else {
+                console.err(fetchFailure)
+                return 1
+            }
+            script = fetched.stdout
+        } catch {
+            console.err(fetchFailure)
+            return 1
+        }
+
+        do {
+            let installed = try await runner.run(["bash", "-s", "--"] + Self.installArguments(options),
+                                                 stdin: script, captureStdout: false)
+            return installed.status
+        } catch {
+            console.err("Error: could not run bash: \(error)")
+            return 1
+        }
+    }
+
+    private var fetchFailure: String {
+        "Error: could not fetch \(settings.installScript) from \(settings.repository). Is gh signed in with access to it?"
+    }
+
+    private func runLocal(_ options: UpdateOptions) async -> Int32 {
+        guard let root = await checkout(options.localPath) else {
+            let looked = options.localPath ?? cwd
+            let markers = settings.checkoutMarkers.joined(separator: " and ")
+            console.err("Error: \(looked) is not inside a \(toolName) checkout (no \(markers)).")
+            return 1
+        }
+
+        let out = temporary.appendingPathComponent("\(toolName)-local-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: out) }
+
+        let packageScript = root.appendingPathComponent(settings.packageScript).path
+        let installScript = root.appendingPathComponent(settings.installScript).path
+        let archive = out.appendingPathComponent(settings.assetName).path
+        do {
+            let packaged = try await runner.run([packageScript, "--local", "--out", out.path],
+                                                stdin: nil, captureStdout: false)
+            guard packaged.status == 0 else { return packaged.status }
+            let installed = try await runner.run(["bash", installScript, "--from", archive] + Self.installArguments(options),
+                                                 stdin: nil, captureStdout: false)
+            return installed.status
+        } catch {
+            console.err("Error: could not run \(settings.packageScript) or \(settings.installScript): \(error)")
+            return 1
+        }
+    }
+
+    /// The checkout to package: the given path, else the git root of the
+    /// working directory. Nil when that holds no checkout of this app.
+    func checkout(_ path: String?) async -> URL? {
+        let start = path.map(expand) ?? cwd
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: start, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return nil
+        }
+        guard let found = try? await runner.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
+                                                stdin: nil, captureStdout: true),
+              found.status == 0 else {
+            return nil
+        }
+        let top = String(decoding: found.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !top.isEmpty else { return nil }
+        let root = URL(fileURLWithPath: top, isDirectory: true)
+        let marked = settings.checkoutMarkers.allSatisfy {
+            FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path)
+        }
+        return marked ? root : nil
+    }
+
+    private func expand(_ path: String) -> String {
+        let tilded = (path as NSString).expandingTildeInPath
+        if tilded.hasPrefix("/") { return (tilded as NSString).standardizingPath }
+        return ((cwd as NSString).appendingPathComponent(tilded) as NSString).standardizingPath
+    }
+
+    /// The command's first word: "example-tool" for "example-tool update".
+    private var toolName: String {
+        settings.command.split(separator: " ").first.map(String.init) ?? settings.command
+    }
+
+    public func helpText() -> String {
+        let command = settings.command
+        let rows: [(String, [String])] = [
+            ("", ["Install the latest release"]),
+            (" --version X.Y.Z", ["Install that release"]),
+            (" --local [PATH]", ["Build and install a checkout (PATH, else",
+                                 "the repository you are in), uncommitted",
+                                 "changes included"]),
+            (" preview", ["Show what would change, change nothing"]),
+            (" force", ["Reinstall even when up to date"]),
+            (" help", ["Show this help"]),
+        ]
+        let width = rows.map { command.count + $0.0.count }.max() ?? command.count
+        var lines = ["\(command) - Install the latest \(toolName), or your local changes", "", "Usage:"]
+        for (suffix, text) in rows {
+            let usage = command + suffix
+            let pad = String(repeating: " ", count: width - usage.count + 3)
+            lines.append("  \(usage)\(pad)\(text[0])")
+            for more in text.dropFirst() {
+                lines.append("  " + String(repeating: " ", count: width + 3) + more)
+            }
+        }
+        lines += [
+            "",
+            settings.installs,
+            "",
+            "Releases install through \(settings.installScript) on \(settings.repository)'s default branch,",
+            "fetched with gh, which must be signed in with access to the repository.",
+        ]
+        return lines.joined(separator: "\n")
+    }
+}

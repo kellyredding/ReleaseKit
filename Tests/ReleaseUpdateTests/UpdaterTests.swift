@@ -1,0 +1,222 @@
+import XCTest
+@testable import ReleaseUpdate
+
+final class UpdaterTests: XCTestCase {
+    private let settings = UpdateSettings(
+        command: "example-tool update",
+        repository: "example/example-tool",
+        assetName: "example-tool-darwin-arm64.tar.gz",
+        checkoutMarkers: ["bin/package", "install.sh"],
+        installs: "Updates ~/.example-tool and its command in ~/.local/bin."
+    )
+    private let fetch = ["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                         "repos/example/example-tool/contents/install.sh"]
+    private var scratch: URL!
+
+    override func setUpWithError() throws {
+        let made = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-update-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        scratch = URL(fileURLWithPath: try Self.realPath(made.path), isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let scratch { try? FileManager.default.removeItem(at: scratch) }
+    }
+
+    // MARK: - A release
+
+    func testWithoutGhItRefusesAndRunsNothing() async {
+        let runner = FakeRunner(onPath: ["bash", "git"])
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines).run(UpdateOptions())
+
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.err.contains("the GitHub CLI (gh) is required"), lines.err)
+        XCTAssertEqual(runner.calls, [])
+    }
+
+    func testAFailedFetchNeverRunsBash() async {
+        let runner = FakeRunner(replies: [
+            (["gh", "api"], FakeReply(status: 1, stdout: Data(#"{"message":"Not Found"}"#.utf8))),
+            (["bash"], FakeReply()),
+        ])
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines).run(UpdateOptions())
+
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.err.contains("could not fetch install.sh from example/example-tool"), lines.err)
+        XCTAssertEqual(runner.calls.map(\.argv), [fetch])
+    }
+
+    func testTheFetchedScriptRunsOnBashsStdinAndItsStatusPassesThrough() async {
+        let script = Data("{\necho installing\nexit 7\n}\n".utf8)
+        let runner = FakeRunner(replies: [
+            (["gh", "api"], FakeReply(stdout: script)),
+            (["bash"], FakeReply(status: 7)),
+        ])
+        let status = await updater(runner).run(UpdateOptions(version: "1.2.3", force: true))
+
+        XCTAssertEqual(status, 7)
+        XCTAssertEqual(runner.calls, [
+            FakeCall(argv: fetch, stdin: nil),
+            FakeCall(argv: ["bash", "-s", "--", "--version", "1.2.3", "--force"], stdin: script),
+        ])
+    }
+
+    func testHelpPrintsAndRunsNothing() async {
+        let runner = FakeRunner()
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines).run(UpdateOptions(help: true))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(lines.out, updater(runner).helpText())
+        XCTAssertEqual(runner.calls, [])
+    }
+
+    // MARK: - A local checkout
+
+    func testLocalOutsideAGitRepositoryNamesWhereItLooked() async {
+        let plain = scratch.appendingPathComponent("plain")
+        try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let runner = FakeRunner(replies: [([], FakeReply())], realGit: true)
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines).run(UpdateOptions(local: true, localPath: plain.path))
+
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.err.contains("\(plain.path) is not inside a example-tool checkout"), lines.err)
+        XCTAssertTrue(lines.err.contains("bin/package and install.sh"), lines.err)
+        XCTAssertEqual(runner.programCalls, [])
+    }
+
+    func testLocalInACheckoutWithoutTheMarkersNamesWhereItLooked() async throws {
+        let repo = try makeCheckout(markers: ["install.sh"])
+        let runner = FakeRunner(replies: [([], FakeReply())], realGit: true)
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines, cwd: repo.path).run(UpdateOptions(local: true))
+
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.err.contains("\(repo.path) is not inside a example-tool checkout"), lines.err)
+        XCTAssertEqual(runner.programCalls, [])
+    }
+
+    func testLocalPackagesTheCheckoutAndInstallsItsArchive() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let nested = repo.appendingPathComponent("src/deep")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let temporary = try makeTemporary()
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["bash"], FakeReply(status: 0)),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: nested.path, temporary: temporary)
+            .run(UpdateOptions(local: true, preview: true))
+
+        XCTAssertEqual(status, 0)
+        let calls = runner.programCalls.map(\.argv)
+        XCTAssertEqual(calls.count, 2, "\(calls)")
+        guard calls.count == 2 else { return }
+        let out = calls[0][3]
+        XCTAssertEqual(calls[0], [repo.appendingPathComponent("bin/package").path, "--local", "--out", out])
+        XCTAssertEqual(URL(fileURLWithPath: out).deletingLastPathComponent().path, temporary.path)
+        XCTAssertEqual(calls[1], ["bash", repo.appendingPathComponent("install.sh").path,
+                                  "--from", "\(out)/example-tool-darwin-arm64.tar.gz", "--preview"])
+        XCTAssertNil(runner.programCalls[1].stdin)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
+    }
+
+    func testLocalTakesAPathAndRemovesItsTemporaryFolderWhenPackagingFails() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let temporary = try makeTemporary()
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(status: 3, effect: Self.writeArchive)),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: scratch.path, temporary: temporary)
+            .run(UpdateOptions(local: true, localPath: repo.path))
+
+        XCTAssertEqual(status, 3)
+        XCTAssertEqual(runner.programCalls.count, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
+    }
+
+    func testCheckoutResolvesARelativePathAgainstTheWorkingDirectory() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let runner = FakeRunner(realGit: true)
+        let found = await updater(runner, cwd: scratch.path).checkout(repo.lastPathComponent)
+
+        XCTAssertEqual(found?.path, repo.path)
+    }
+
+    // MARK: - Help
+
+    func testHelpNamesItsCommandAndRepositoryAndNoOtherTool() {
+        let help = updater(FakeRunner()).helpText()
+        XCTAssertTrue(help.contains("example-tool update --local [PATH]"), help)
+        XCTAssertTrue(help.contains("example/example-tool"), help)
+        XCTAssertTrue(help.contains(settings.installs), help)
+
+        var other = settings
+        other.command = "other-app update"
+        other.repository = "someone/other-app"
+        other.installs = "Updates ~/.other-app."
+        let otherHelp = Updater(settings: other, runner: FakeRunner()).helpText()
+        XCTAssertTrue(otherHelp.contains("other-app update preview"), otherHelp)
+        XCTAssertFalse(otherHelp.contains("example"), otherHelp)
+    }
+
+    func testHelpLinesUpItsColumns() {
+        let usage = updater(FakeRunner()).helpText().split(separator: "\n").filter { $0.hasPrefix("  example-tool update") }
+        let columns = Set(usage.map { line in
+            line.range(of: "   [A-Z]", options: .regularExpression).map { line.distance(from: line.startIndex, to: $0.upperBound) }
+        })
+        XCTAssertEqual(usage.count, 6)
+        XCTAssertEqual(columns.count, 1, "\(usage)")
+    }
+
+    // MARK: - Helpers
+
+    private func updater(_ runner: FakeRunner, _ lines: ConsoleLines = ConsoleLines(),
+                         cwd: String? = nil, temporary: URL? = nil) -> Updater {
+        Updater(settings: settings, runner: runner, console: lines.console,
+                cwd: cwd ?? scratch.path, temporary: temporary ?? scratch)
+    }
+
+    private func makeCheckout(markers: [String]) throws -> URL {
+        let repo = scratch.appendingPathComponent("checkout-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        for marker in markers {
+            let file = repo.appendingPathComponent(marker)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        let initialised = Process()
+        initialised.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        initialised.arguments = ["git", "init", "-q", repo.path]
+        try initialised.run()
+        initialised.waitUntilExit()
+        XCTAssertEqual(initialised.terminationStatus, 0)
+        return repo
+    }
+
+    private func makeTemporary() throws -> URL {
+        let temporary = scratch.appendingPathComponent("tmp")
+        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        return temporary
+    }
+
+    /// What a package script leaves in its --out folder.
+    private static let writeArchive: @Sendable ([String]) -> Void = { argv in
+        let out = URL(fileURLWithPath: argv[3])
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        try? Data("archive".utf8).write(to: out.appendingPathComponent("example-tool-darwin-arm64.tar.gz"))
+    }
+
+    private static func realPath(_ path: String) throws -> String {
+        guard let resolved = realpath(path, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+}

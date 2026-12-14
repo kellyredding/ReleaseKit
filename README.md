@@ -15,8 +15,9 @@ its own names, its build and its checks; ReleaseKit holds the rest:
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
 
-It names no app. Every name an app has (its tool, repository, archive, signing
-identity, bundle identifiers) is a setting the app passes in.
+It names no app. Every way one app differs from another is a name it sets, a
+choice it makes in `releasekit.conf`, or a hook it defines, each listed once,
+under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
@@ -28,7 +29,7 @@ minor versions while the major version is zero.
 ## Requirements
 
 - macOS 14+ on Apple Silicon, with Xcode's command-line tools
-- `gh`, signed in, for releases and installs
+- `gh`, signed in, for builds, releases and installs
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
 - Swift tools 6.0 (language mode 5) for `ReleaseUpdate`
@@ -44,10 +45,21 @@ bin/vendor ~/path/to/app vX.Y.Z
 ```
 
 copies that tag's `scripts/` and `test/installer` into the app's
-`vendor/ReleaseKit/`, with `VERSION` holding the tag and `SHA256SUMS` each
-file's checksum, and writes `vendor/ReleaseKit/bin/check`, which the app's own
-checks run: it fails, naming the file, when a vendored file isn't the tag's.
-The app commits `vendor/ReleaseKit/` as it is and never edits it.
+`vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its second line,
+the tag's commit, and `SHA256SUMS` each file's checksum, and writes
+`vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored file
+isn't the tag's. The app commits `vendor/ReleaseKit/` as it is and never edits
+it.
+
+### In every app
+
+The same two commands, under the same names, wherever an app is checked:
+
+- **`make check`** runs `vendor/ReleaseKit/bin/check` with the app's own
+  checks.
+- **`make install-test`** packages with `bin/package --local --sign adhoc` and
+  runs `vendor/ReleaseKit/test/installer` on that archive with the app's
+  `install.sh`.
 
 ### The installer
 
@@ -74,19 +86,14 @@ rk_after_install() {
 }
 ```
 
+It installs each binary into `RK_ROOT_DIR/bin`, linked into `~/.local/bin`,
+and each `.app` bundle the archive holds into `RK_APPS_DIR`
+(`~/Applications` by default), each renamed into place.
+
 An app may keep its own `install.sh` instead, as long as it keeps
-`RULES.md`; it says so in its settings (below), and bin/vendor then leaves out
+`RULES.md`; it says so with `installer=own`, and bin/vendor then leaves out
 `install-core.sh` and assembles nothing. Likewise an app may keep its own
 `update` command rather than `ReleaseUpdate`.
-
-### The app's settings
-
-`releasekit.conf` at the app's root, optional, one `KEY=VALUE` a line:
-
-| Setting | Values | Default | What it says |
-|---|---|---|---|
-| `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
-| `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 
 ### Packaging
 
@@ -102,7 +109,7 @@ RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name
 RK_MIN_MACOS=14
 RK_TOOLS="swift"                                 # beyond the core's own tools
 rk_checks() { rk_run_logged specs swift test -c release; }
-rk_build() {                                     # prints each binary's path
+rk_build() {                                     # prints each artifact's path
   rk_run_logged build swift build -c release --product example-tool
   echo "$(swift build -c release --show-bin-path)/example-tool"
 }
@@ -110,10 +117,43 @@ rk_build() {                                     # prints each binary's path
 . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
 ```
 
-It writes one archive, `RK_TOOL/` holding `bin/<each binary>`, `VERSION` and
-`manifest.json`, and its `.sha256`. `--local` allows a dirty tree, `--sign
-op|adhoc` picks the signing, `--preflight` checks only the machine and tools.
-`test/sample-app` is a whole app built this way.
+An artifact is a bare binary or a `.app` bundle. `rk_build` prints each one's
+path; a bundle's `CFBundleShortVersionString` must be `VERSION`'s, and its
+`CFBundleIdentifier` `RK_BINARY_ID_PREFIX` or under it. The core writes one
+archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
+`RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
+`--local` allows a dirty tree, `--sign op|adhoc` picks the signing,
+`--preflight` checks only the machine and tools. `test/sample-app` is a whole
+app built this way, with a bundle.
+
+The manifest records each artifact. One binary's checksum is
+`binary_sha256`, several are `binaries_sha256` (`name:sha256` pairs), and each
+bundle is a line of `bundles`, with its name, identifier, version and
+checksum: SHA-256 over one line for each file and link in it, sorted by path,
+`<file's SHA-256> ./<path>` or `link ./<path> -> <target>`.
+
+### Fetching private packages
+
+A build borrows `gh`'s GitHub sign-in for itself alone, and this is the one
+way it does. Before the app's checks and build, `bin/package` asks
+`gh auth status` and, signed in, exports for that process only:
+
+```bash
+GIT_CONFIG_COUNT=2
+GIT_CONFIG_KEY_0=credential.https://github.com.helper
+GIT_CONFIG_VALUE_0=                                     # no keychain helper
+GIT_CONFIG_KEY_1=credential.https://github.com.helper
+GIT_CONFIG_VALUE_1='!gh auth git-credential'
+GIT_TERMINAL_PROMPT=0                                   # fail, never prompt
+```
+
+Signed out, it refuses in one line saying to run `gh auth login`. No git
+config file is written, so `gh auth setup-git` isn't needed, and no token is
+printed. `swift build` and `swift test` use git, and so these variables. An
+app that runs `xcodebuild` runs `rk_xcodebuild` instead, which adds
+`-scmProvider system`, so Xcode uses that git rather than its own, which asks
+the keychain. The helper is `rk_git_credentials_from_gh` in
+`scripts/git-credentials.sh`, for an app's own scripts too.
 
 ### Releasing
 
@@ -124,10 +164,18 @@ defines `rk_release_checks` (every check the release runs) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
 tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
 exist, `gh` is signed in, the tag is free and the signing settings are set;
-then runs the checks, packages, verifies the archive (checksum, manifest,
-`--version`, system-only links, each binary's signature against the pin), tags
-and publishes the release marked latest. A failing check stops it, and is
-fixed, never rerun past. Run again after a failure, it finishes what was left.
+then runs the checks and packages.
+
+It then verifies the archive: its checksum and manifest, the main binary's
+`--version`, and each artifact's checksum against the manifest, its libraries
+(system ones only, or under `RK_ALLOWED_LIBRARY_ROOTS`), and its signature (by
+`RK_IDENTITY`, its certificate the pinned one, as its identifier, with the
+hardened runtime as `hardened_runtime` says), a bundle's version and every
+piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
+it has one. Only then is it tagged and published, marked latest, its
+description the install steps, the app's `rk_description_preamble`, and the
+notes. A failing check stops it, and is fixed, never rerun past. Run again
+after a failure, it finishes what was left.
 
 ### Signing
 
@@ -145,53 +193,125 @@ RK_RELEASE_SHA1="…"   # bin/signing-identity show prints it
 
 Signing fetches the identity into a throwaway keychain, checks it is the
 pinned one, signs, and deletes the keychain. The login keychain is never used.
+A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
+signed inside-out: each piece of its nested code first, deepest first, then
+the bundle itself, as its `CFBundleIdentifier`. The hardened runtime goes on
+bundles and their nested code, unless `hardened_runtime` says otherwise.
 
-## The hooks
+## Settings and hooks
 
-Each hook is a bash function the app defines before sourcing a core. Every one
-is optional but `rk_checks`, `rk_build` and `rk_release_checks`.
+The whole list, in one place: what an app sets or defines, and what
+ReleaseKit does with it. Names are `RK_` variables the app's scripts set
+before sourcing a core; choices are lines of `releasekit.conf`; hooks are bash
+functions the app defines before sourcing a core. Nothing else of an app's
+reaches ReleaseKit.
 
-**The release approval hook.** ReleaseKit decides nothing about who may
-release; an app that wants a check of its own supplies it:
+### Names
 
-- `rk_approve DRY_RUN TOOL VERSION` runs before anything else can refuse a
-  release, with `DRY_RUN` `true` or `false`. A non-zero return, or an exit,
-  refuses it, and nothing is tagged or published. A line it leaves in
-  `RK_RECORD_LINE` ends the release description and is the tag's second
-  message. Without the hook there is no such check; an app may also set
-  `RK_RECORD_LINE` itself before sourcing.
-- `rk_app_option OPTION [VALUE]` takes an option the core doesn't know:
-  it returns 0, setting `RK_OPTION_TAKES` to 1 or 2 (the option and its
-  value), or non-zero when it doesn't know it either.
+| Name | Read by | Required | What it is |
+|---|---|---|---|
+| `RK_TOOL` | every core | yes | the app's name: the archive's folder, and its main binary, which answers `--version` with `RK_TOOL X.Y.Z` |
+| `RK_DISPLAY_NAME` | every core | no (`RK_TOOL`) | its name in messages, the release's title and the tag's message |
+| `RK_REPO` | release, installer | yes | `owner/name` on GitHub |
+| `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
+| `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
+| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it builds and runs on (a major version) |
+| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
+| `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
+| `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
+| `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
+| `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
+| `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
+| `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
+| `RK_HELP` | release | no | printed after `bin/release --help` |
+| `RK_IDENTITY` | release, signing | yes | the signing identity's common name |
+| `RK_RELEASE_SHA1` | signing | yes | the identity's certificate SHA-1, upper case, no colons |
+| `RK_PIN_WHERE` | signing | no | where the app keeps its pin, for messages |
+| `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
+| `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |
+| `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |
+| `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say) |
+| `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
+| `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
+| `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 
-**The key source hook.** Without it, the identity comes from 1Password at this
-machine, with retries while its approval prompt is up. An app that gets the
-key another way supplies:
+`bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
+`rk_say`, `rk_run_logged NAME COMMAND...` and `rk_xcodebuild`.
 
-- `rk_key_source SIGNING LABEL WHAT FETCH FILE` sets `RK_KEY_VIA` to `local`,
-  having run `FETCH` in this shell (which reads 1Password into `FILE` and the
-  password), or `remote`, having written `FILE` itself and set
-  `RK_KEY_PASSWORD`. Once it returns 0 the key is the hook's: ReleaseKit
-  never reads 1Password again. A non-zero status refuses the signing and
-  passes through `sign.sh`, `bin/package` and `bin/release` unchanged, so an
-  app's own codes (3 to 6, say, for declined, no answer, refused and
-  restarted) reach whoever ran it. The identity is checked against the pin
-  whichever way it came.
-- `rk_key_done SIGNING signed|failed [MESSAGE]` is called once after a
-  `remote` key, with how the signing ended.
+### Choices: `releasekit.conf`
+
+At the app's root, optional, one `KEY=VALUE` a line, with `#` comments.
+bin/vendor, `bin/check`, `bin/package`, `bin/release` and `sign.sh` each refuse
+a line they don't know, naming it.
+
+| Choice | Values | Default | What it says |
+|---|---|---|---|
+| `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
+| `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
+| `hardened_runtime` | `bundles`, `all`, `none` | `bundles` | what is signed with the hardened runtime: bundles and their nested code, every artifact, or nothing; verification holds each signature to it both ways |
+
+### Hooks
+
+Every hook but `rk_checks`, `rk_build` and `rk_release_checks` is optional.
+A core never calls a hook in an `if`, `||` or `&&`, where bash would drop
+`set -e` inside it; `rk_app_option` alone is, since its non-zero status is an
+answer.
+
+| Hook | Called by | When | What it returns |
+|---|---|---|---|
+| `rk_checks` | package | before the build | non-zero stops packaging |
+| `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout |
+| `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: this machine can't build the app |
+| `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns, or what a property list can't hold (`null`), is refused |
+| `rk_release_checks` | release | before packaging, in a subshell | non-zero stops the release |
+| `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
+| `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |
+| `rk_verify PKG VERSION` | release | once ReleaseKit's verification passes, before the tag, in a subshell; `PKG` is the unpacked archive folder | 0 goes on; anything else stops the release, its own output saying why |
+| `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
+| `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
+| `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key | ignored |
+| `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
+
+**The key source hook.** ReleaseKit decides nothing about where a key comes
+from but 1Password at this machine; an app that gets it another way supplies
+`rk_key_source`. Its whole answer is one of two words in `RK_KEY_VIA`, with
+status 0:
+
+- `local`: it ran `FETCH` in this shell, at this machine, which read
+  1Password into `FILE` and the password (`rk_signing_at_machine LABEL FETCH`
+  does that, with retries while 1Password's prompt is up);
+- `remote`: it wrote `FILE` itself and set `RK_KEY_PASSWORD`.
+
+Either way ReleaseKit never reads 1Password again, and checks the identity
+against the pin. Any other status refuses the signing, and is the exit status
+of `sign.sh`, `bin/package` and `bin/release`, unchanged: ReleaseKit gives no
+code a meaning of its own, so whichever codes a hook returns reach whoever ran
+it. A hook that would rather fall back to 1Password than refuse runs
+`rk_signing_at_machine` itself and answers `local`. `LABEL` is
+`RK_SIGNING_LABEL`, and `WHAT` says what is signed (`RK_DISPLAY_NAME VERSION
+(commit)`), for whoever approves it.
+
+**Who may release.** ReleaseKit decides nothing about it either; an app that
+wants a check supplies `rk_approve`, with `rk_app_option` for the options it
+reads. Without it there is no such check.
 
 ## The installer test
 
 ```bash
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
-    [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--wrapped true|false]
+    [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
+    [--env NAME=VALUE]... [--wrapped true|false]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
 package script wrote, named as the release asset. `--pass` carries the
-installer's sandbox flag to every run. Vendored, it reads the app's `wrapped`
-setting. It prints one line per check and exits 1 at the first failure,
-keeping the sandbox for inspection.
+installer's sandbox flag to every run. Each run gets an environment of
+nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG` and what `--env`
+sets, so no variable of the caller's can point the install elsewhere, and
+fakes for `gh`, `launchctl`, `lsregister`, `security` and `codesign` (which
+only shows and verifies). Vendored, it reads the app's `wrapped` setting. It
+prints one line per check and exits 1 at the first failure, keeping the
+sandbox for inspection.
 
 ## ReleaseUpdate
 
@@ -216,9 +336,10 @@ exit(await Updater(settings: settings).run(options))
 `swift test` from the repository root runs everything: the specs, the
 optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
-`test/`, the installer self-test against both stand-ins (`fixtures/example-tool`
-and `test/sample-app`), and the boundary (`bin/check-boundary`, which refuses
-any app's or person's name). It needs `ast-grep` and `shellcheck`
-(`brew install ast-grep shellcheck`).
+`test/` (one signs and verifies the sample app's bundle with a throwaway
+identity made for the run, in a sandboxed `HOME`), the installer self-test
+against both stand-ins (`fixtures/example-tool` and `test/sample-app`), and
+the boundary (`bin/check-boundary`, which refuses any app's or person's name).
+It needs `ast-grep` and `shellcheck` (`brew install ast-grep shellcheck`).
 
 `MAINTAINING.md` covers changing and releasing ReleaseKit.

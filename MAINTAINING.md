@@ -4,23 +4,32 @@
 
 ReleaseKit names no app, no person and no person's tool, and no device a key
 might come from: it talks only to GitHub and the machine's own disk. Every
-name an app has is a setting or a hook the app supplies, which is what lets
+name an app has comes in as a name, a choice or a hook (below), which lets
 any app take it and keeps the repository fit to open. `bin/check-boundary`
 refuses the names it knows in every file and file name, and `swift test` runs
 it with its own test. The only exceptions are this repository's URL in
 `README.md` and here, and the `Copyright` line of `LICENSE`.
 
-A new piece that seems to need an app's name needs a setting or a hook
-instead, named generically and documented in `README.md`.
+## One way for every app
+
+Every app's packaging, signing, release and install go through the same cores,
+the same way. Each way an app differs is one of three things, and nothing
+else: a name (an `RK_` variable the app sets: its names, paths and lists), a
+choice (a `releasekit.conf` line, one of a few values ReleaseKit knows,
+listed in `scripts/settings.sh`), or a hook (an `rk_` function the app
+defines). A new difference gets a generic name in one of those, a line in
+`README.md`'s "Settings and hooks", and a spec; never a branch of a core that
+only one app takes, and never an app's name.
 
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/` and `test/installer` into `APP/vendor/ReleaseKit/`, and the app
-  commits them. Its own checks run `vendor/ReleaseKit/bin/check`. An app with
-  an assembled installer edits `install.app.sh` and runs
-  `vendor/ReleaseKit/bin/assemble`; one that keeps its own `install.sh` says
-  `installer=own` in its `releasekit.conf`.
+  commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
+  `make install-test` runs `vendor/ReleaseKit/test/installer` (`README.md`,
+  "In every app"). An app with an assembled installer edits `install.app.sh`
+  and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
+  `install.sh` says `installer=own` in its `releasekit.conf`.
 - **`ReleaseUpdate`**, pinned exactly by URL:
   `.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "X.Y.Z")`.
 
@@ -62,9 +71,18 @@ says how in its README commit.
 
 - A core never calls a hook in an `if`, a `||` or a `&&`: bash ignores `set -e`
   inside a function called that way, so a hook's failing command would pass
-  silently. `release-core.sh` and `package-core.sh` call hooks bare, or in a
-  subshell with `set +e` around it to read the status.
+  silently. Every core calls hooks bare, or in a subshell under `set -e` with
+  `set +e` around it to read the status. The one exception is `rk_app_option`,
+  in `release-core.sh`'s `if`: its non-zero status is its answer, "not mine",
+  not a failure.
 - A key source's status is never remapped on its way out of `sign.sh`,
-  `bin/package` or `bin/release`.
+  `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
+  inside `rk_sign`'s subshell, so its status ends the signing as it is.
+- Every temporary file or folder is made under `TMPDIR` by name,
+  `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
+  `TMPDIR`, and a sandboxed run's files would land outside the sandbox.
 - `test/installer` and everything under `scripts/` reach apps by vendoring, so
   each must run from `APP/vendor/ReleaseKit/` as well as from here.
+- The signing specs that use a real identity make it for the run and set
+  `HOME` to a sandbox: the keychain search list `sign.sh` changes is then the
+  sandbox's, never the machine's.

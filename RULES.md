@@ -20,7 +20,9 @@ is not checked there.
    script. Inside `{ … }`, a cut-off script is a syntax error and runs
    nothing.
    - Check 6 feeds the script cut in half to `bash -s --`: it must exit
-     non-zero and leave nothing under a fresh `HOME`.
+     non-zero and leave nothing under a fresh `HOME`. Then the script's first
+     command must open the `{` and its last close it; comments and blank lines
+     before and after are free.
    - The setting is `wrapped` in the app's `releasekit.conf`, `true` unless it
      says `wrapped=false`; the vendored `test/installer` reads it, and with
      `false` reports check 6 as not checked. `--wrapped` overrides it. An
@@ -45,7 +47,8 @@ is not checked there.
 
 4. **Every file is installed by rename, never copied over a running binary.**
    A new file moved over the old one leaves a running copy its pages, and
-   macOS sees a fresh signature.
+   macOS sees a fresh signature. A bundle is renamed into place whole, the old
+   one moved aside first.
    - Check 4: `--force` must change the installed command's inode.
 
 5. **The install record (`installed-manifest.json`) is written last,** a copy
@@ -66,7 +69,10 @@ is not checked there.
 
 8. **A sandbox flag keeps the install away from launchd and any other system
    registration.** The test passes it with `--pass`.
-   - Check 7: the fake `launchctl` and `security` must never have been called.
+   - Check 7: the fake `launchctl`, `lsregister` and `security` must never
+     have been called, and the fake `codesign` only asked to show or verify a
+     signature. `lsregister` is faked by name on `PATH`: an installer that
+     calls it by its full path is held to the rule by its sandbox flag alone.
 
 9. **Nothing the app keeps across installs (its state, its keychain items) is
    touched.**
@@ -75,7 +81,8 @@ is not checked there.
 
 10. **A release is signed with the app's own identity, verified before it is
     tagged, and installed through `gh`, never a browser,** which would
-    quarantine a self-signed binary.
+    quarantine a self-signed binary. Every artifact is signed with it, each
+    bundle with every piece of its nested code.
     - Not checked here: signing belongs to the app's package script, and the
       test installs an unsigned stand-in through a fake `gh`.
 

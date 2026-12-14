@@ -2,9 +2,10 @@
 # package-core.sh through the sample app, signing ad hoc: its artifacts (a
 # binary and a bundle) and their manifest, the hardened runtime setting, a
 # bundle's version and identifier, copied binaries, staged paths, the allowed
-# library roots, rk_preflight, rk_manifest_fields, and gh's sign-in lent to the
-# build. gh, op, security and codesign are fakes (codesign signs ad hoc for
-# real), and PATH holds nothing else but the system's.
+# library roots, rk_preflight, rk_manifest_fields, a hook's own lines reaching
+# the terminal while the rest is logged, and gh's sign-in lent to the build.
+# gh, op, security and codesign are fakes (codesign signs ad hoc for real), and
+# PATH holds nothing else but the system's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-spec.XXXXXX")"
@@ -39,7 +40,16 @@ printf '%s\n' \
   '  echo "preflight" >>"$RKT_HOOKS"' \
   '  [ -z "${RKT_PREFLIGHT_FAILS:-}" ] || { echo "no graphics card here" >&2; return 1; }' \
   '}' \
-  'rk_manifest_fields() { [ -z "${RKT_FIELDS:-}" ] || printf "%s\n" "$RKT_FIELDS"; }' \
+  'rk_manifest_fields() { rk_say "Adding the app'"'"'s fields"; [ -z "${RKT_FIELDS:-}" ] || printf "%s\n" "$RKT_FIELDS"; }' \
+  'eval "rkt_sample_$(declare -f rk_checks)"' \
+  'rkt_lint() {' \
+  '  rk_say "lint passed in 0 s"' \
+  '  echo "lint noise"' \
+  '  echo "lint noise on stderr" >&2' \
+  '  echo "lint, straight to the terminal" >&3' \
+  '  [ -z "${RKT_LINT_FAILS:-}" ]' \
+  '}' \
+  'rk_checks() { rkt_sample_rk_checks; rk_run_logged lint rkt_lint; }' \
   'RK_BINARY_COPIES="${RKT_COPIES:-}"' \
   'RK_STAGED_PATHS="${RKT_STAGED:-}"' \
   'RK_ALLOWED_LIBRARY_ROOTS="${RKT_LIB_ROOTS:-}"' \
@@ -72,9 +82,9 @@ rkt_check "the bundle verifies, nested code and all" codesign --verify --deep --
 rkt_check "the bundle signed as its CFBundleIdentifier" test "$(identifier_of "$viewer")" = com.example.sample-tool.viewer
 rkt_check "the bundle's helper signed under the prefix" \
   test "$(identifier_of "$viewer/Contents/Helpers/sample-helper")" = com.example.sample-tool.sample-helper
-rkt_check "the bundle and its library with the hardened runtime" \
+rkt_check "the bundle and its library with the hardened runtime, as the sample's hardened_runtime=bundles asks" \
   test "$(flags_of "$viewer")/$(flags_of "$viewer/Contents/Frameworks/libsample.dylib")" = "adhoc,runtime/adhoc,runtime"
-rkt_check "the binary without it, as before" test "$(flags_of "$pkg/bin/sample-tool")" = adhoc
+rkt_check "the binary without it" test "$(flags_of "$pkg/bin/sample-tool")" = adhoc
 rkt_check "the manifest keeps one binary's binary_sha256" \
   manifest_has "  \"binary_sha256\": \"$(shasum -a 256 "$pkg/bin/sample-tool" | cut -d' ' -f1)\","
 viewer_sum="$(bash -c '. "$1/scripts/settings.sh"; . "$1/scripts/artifacts.sh"; rk_tree_sha256 "$2"' _ "$rkt_root" "$viewer")"
@@ -85,6 +95,12 @@ rkt_check "rk_preflight ran" grep -qx preflight "$RKT_HOOKS"
 
 echo "package-core: hardened_runtime"
 
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+rm -f "${app:?}/releasekit.conf"
+package
+rkt_check "no releasekit.conf: packages" test "$rkt_status" = 0
+rkt_check "no releasekit.conf: the bundle without the hardened runtime" test "$(flags_of "$viewer")" = adhoc
+rkt_check "no releasekit.conf: nor its nested code" test "$(flags_of "$viewer/Contents/Helpers/sample-helper")" = adhoc
 printf 'hardened_runtime=all\n' >"$app/releasekit.conf"
 package
 rkt_check "hardened_runtime=all: the binary has it too" test "$(flags_of "$pkg/bin/sample-tool")" = "adhoc,runtime"
@@ -95,8 +111,26 @@ printf 'hardened_runtime=sometimes\n' >"$app/releasekit.conf"
 package
 rkt_check "a value it doesn't know: exits 2" test "$rkt_status" = 2
 rkt_check "a value it doesn't know: names the line" rkt_says "bin/package: releasekit.conf: not a setting: hardened_runtime=sometimes"
-rkt_check "a value it doesn't know: lists what it takes" rkt_says "hardened_runtime=bundles|all|none"
-rm -f "${app:?}/releasekit.conf"
+rkt_check "a value it doesn't know: lists what it takes, the default first" rkt_says "hardened_runtime=none|bundles|all"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+
+echo "package-core: a hook's own lines"
+
+package
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+rkt_check "rk_say in a logged step: reaches the terminal" rkt_says "==> lint passed in 0 s"
+rkt_check "rk_say in a logged step: as the step runs, before the signing" \
+  test "$(line_of 'lint passed in 0 s')" -lt "$(line_of '==> Signing')"
+rkt_check "a logged step writing to descriptor 3: reaches the terminal" rkt_says "lint, straight to the terminal"
+rkt_check "a logged step's other output: kept in its log" rkt_not_says "lint noise"
+rkt_check "rk_say in rk_build: reaches the terminal" rkt_says "==> Building sample-tool and Sample Viewer.app"
+rkt_check "rk_say in rk_manifest_fields: reaches the terminal" rkt_says "==> Adding the app's fields"
+manifest_lacks() { ! grep -qF -- "$1" "$pkg/manifest.json"; }
+rkt_check "rk_say in rk_manifest_fields: never a field" manifest_lacks "fields"
+package RKT_LINT_FAILS=1
+rkt_check "a logged step failing: its log is shown" rkt_says "lint noise on stderr"
+rkt_check "a logged step failing: its rk_say line shown once, not again from the log" \
+  test "$(grep -c 'lint passed in 0 s' "$rkt_tmp/out")" = 1
 
 echo "package-core: a bundle's version and identifier"
 
@@ -140,7 +174,6 @@ rkt_check "a library from Homebrew: refused" rkt_says "sample-foreign links a li
 rkt_check "a library from Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
 package RKT_FOREIGN=1 RKT_LIB_ROOTS="/opt/homebrew/lib/"
 rkt_check "a library under an allowed root: packages" test "$rkt_status" = 0
-
 echo "package-core: rk_preflight and rk_manifest_fields"
 
 : >"$RKT_HOOKS"

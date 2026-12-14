@@ -19,6 +19,8 @@
 #                              (default: RK_TOOL)
 #   RK_PIN_WHERE               where the app keeps its pin, for messages
 #                              (default: RK_RELEASE_SHA1 in the app's settings)
+#   RK_KEY_SOURCE_NAME         what the key source hook is called in messages
+#                              about a remote key (default: the key source)
 #
 # The two variables the *_VAR settings name are set in the maintainer's own
 # shell profile, never in a repository, and neither has a default.

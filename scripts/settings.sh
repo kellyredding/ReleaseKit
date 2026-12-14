@@ -7,14 +7,14 @@
 #
 #   installer=assembled|own            default assembled
 #   wrapped=true|false                 default true
-#   hardened_runtime=bundles|all|none  default bundles
+#   hardened_runtime=none|bundles|all  default none
 
 # Each setting, then every value it takes, its default first.
 rk_settings_known() {
   printf '%s\n' \
     'installer assembled own' \
     'wrapped true false' \
-    'hardened_runtime bundles all none'
+    'hardened_runtime none bundles all'
 }
 
 # The conf file of the app at ROOT, or nothing without a ROOT.

@@ -14,6 +14,8 @@
 #                        which must answer --version with "RK_TOOL X.Y.Z"
 #   RK_DISPLAY_NAME      its name in the release's title, the tag's message
 #                        and the messages (optional; default RK_TOOL)
+#   RK_DESCRIPTION_NOUN  what the release's description calls it, as in "NOUN
+#                        is self-signed" (optional; default RK_DISPLAY_NAME)
 #   RK_REPO              owner/name on GitHub
 #   RK_ASSET             the archive's name, as bin/package writes it
 #   RK_IDENTITY          the signing identity's common name
@@ -49,7 +51,10 @@
 #       Prints Markdown that goes after the install steps and before the
 #       release notes in the release's description.
 #
-# RK_HELP, when set, is printed after the core's own help.
+# RK_HELP, when set, is printed after the core's own help. rk_say prints a
+# step's line to file descriptor 3, which reaches the terminal from every hook,
+# rk_release_checks too, whose other output is kept in a log shown only when a
+# check fails; a command may write there itself (>&3).
 
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,7 +63,10 @@ rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/artifacts.sh
 . "$rkr_dir/artifacts.sh"
 
-rk_say() { printf '==> %s\n' "$*"; }
+# A step's line goes where this script's own output goes, whatever a hook's
+# output is logged or captured into.
+exec 3>&1
+rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/release: %s\n' "$*" >&2; exit 1; }
 rk_usage_die() { echo "bin/release: $*" >&2; exit 2; }
 
@@ -102,6 +110,7 @@ for rkr_setting in RK_TOOL RK_REPO RK_ASSET RK_IDENTITY RK_BINARY_ID_PREFIX RK_M
 done
 declare -F rk_release_checks >/dev/null || rk_usage_die "the app defines no rk_release_checks"
 RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
+RK_DESCRIPTION_NOUN="${RK_DESCRIPTION_NOUN:-$RK_DISPLAY_NAME}"
 rk_settings_check bin/release "$RK_ROOT" || exit 2
 
 dry_run=false
@@ -375,7 +384,7 @@ rkr_notes="$rkr_verify/notes.md"
   echo '```'
   echo
   echo "Needs \`gh\`, signed in with access to $RK_REPO. Apple Silicon, macOS $RK_MIN_MACOS or later."
-  echo "Install with the script, not a browser download: $RK_DISPLAY_NAME is self-signed,"
+  echo "Install with the script, not a browser download: $RK_DESCRIPTION_NOUN is self-signed,"
   echo "and macOS blocks a browser download of it."
   echo
   if [[ -n "$rkr_preamble" ]]; then

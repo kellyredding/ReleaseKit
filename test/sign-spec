@@ -35,6 +35,7 @@ RK_IDENTITY="Sample Tool Release Signing"
 RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
 RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
 RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
+[ -z "${RKT_KEY_SOURCE_NAME:-}" ] || RK_KEY_SOURCE_NAME="$RKT_KEY_SOURCE_NAME"
 rk_key_done() {
   [ -z "${RKT_DONE_FAILS:-}" ] || false
   echo "key done $*" >>"$RKT_HOOKS"
@@ -129,6 +130,21 @@ rkt_check "an identity not pinned: says so" rkt_says "The key source's identity 
 rkt_check "an identity not pinned: rk_key_done is called once, with failed" \
   grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
 
+signs "RK_KEY_SOURCE_NAME, an identity not pinned" remote -- \
+  RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "RK_KEY_SOURCE_NAME: names the key source, a sentence's first word" \
+  rkt_says "The signing service's identity isn't the pinned $RKT_PIN"
+signs "RK_KEY_SOURCE_NAME, a password that fails" remote -- \
+  RKT_KEY_SOURCE_NAME="Example Vault" RKT_IMPORT_FAILS=1
+rkt_check "RK_KEY_SOURCE_NAME: names the key source the password came from" \
+  rkt_says "Nothing was signed: the password from Example Vault didn't open its identity file."
+rkt_check "RK_KEY_SOURCE_NAME: the key source's own report is as before" \
+  grep -qx "key done sample-tool failed the password didn't open the identity" "$RKT_HOOKS"
+signs "RK_KEY_SOURCE_NAME, a key read from 1Password" local -- \
+  RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "RK_KEY_SOURCE_NAME: a local key is still 1Password's" \
+  rkt_says "1Password's identity isn't the pinned $RKT_PIN"
+
 for code in 1 3 4 5 6; do
   signs "the hook returning $code" status "$code" --
   rkt_check "the hook returning $code: sign.sh exits $code, unchanged" test "$rkt_status" = "$code"
@@ -211,11 +227,19 @@ rkt_check "a bundle: a loose piece is named under the prefix" \
   grep -q -- "--identifier com.example.sample-tool.tiny-helper --sign" "$rkt_tmp/logs/codesign"
 codesign -dv "$bundle" >"$rkt_tmp/out" 2>&1 || true
 rkt_check "a bundle: signed as its CFBundleIdentifier" rkt_says "Identifier=com.example.sample-tool.tiny"
-rkt_check "a bundle: the hardened runtime, by default" test "$(flags_of "$bundle")" = "adhoc,runtime"
-rkt_check "a bundle: its nested code with the hardened runtime too" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc,runtime"
+rkt_check "a bundle: no hardened runtime by default" test "$(flags_of "$bundle")" = "adhoc"
+rkt_check "a bundle: its nested code none by default either" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc"
 rkt_check "a bare binary: no hardened runtime by default" test "$(flags_of "$rkt_tmp/plain")" = "adhoc"
 
 mkdir -p "$rkt_tmp/root"
+: >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "a releasekit.conf without the setting: no hardened runtime" test "$(flags_of "$bundle")" = "adhoc"
+printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
+sign_bundle RK_ROOT="$rkt_tmp/root"
+rkt_check "hardened_runtime=bundles: the bundle has it" test "$(flags_of "$bundle")" = "adhoc,runtime"
+rkt_check "hardened_runtime=bundles: its nested code too" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc,runtime"
+rkt_check "hardened_runtime=bundles: the bare binary hasn't" test "$(flags_of "$rkt_tmp/plain")" = "adhoc"
 printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
 sign_bundle RK_ROOT="$rkt_tmp/root"
 rkt_check "hardened_runtime=all: the bare binary has it too" test "$(flags_of "$rkt_tmp/plain")" = "adhoc,runtime"

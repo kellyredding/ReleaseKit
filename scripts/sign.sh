@@ -10,8 +10,8 @@
 # .app bundle, signed inside-out: each piece of its nested code first, deepest
 # first (each loose Mach-O file as RK_BINARY_ID_PREFIX.<its name>), then the
 # bundle, as its Info.plist's CFBundleIdentifier. The hardened runtime goes on
-# what the app's hardened_runtime setting says (default: bundles, with their
-# nested code), read from RK_ROOT's releasekit.conf when RK_ROOT is set.
+# what the app's hardened_runtime setting says (default: nothing), read from
+# RK_ROOT's releasekit.conf when RK_ROOT is set.
 #
 # op:    signs with the release identity, fetched into a throwaway keychain
 #        that is deleted on exit: from 1Password at this machine, or from
@@ -25,7 +25,9 @@
 #        new background item.
 #
 # What is signed is named, to whoever approves it, by RK_SIGNING_LABEL
-# (default RK_DISPLAY_NAME, default RK_TOOL) and RK_SIGNING_WHAT.
+# (default RK_DISPLAY_NAME, default RK_TOOL) and RK_SIGNING_WHAT. A key from
+# the key source hook's remote answer is named in messages by
+# RK_KEY_SOURCE_NAME (default "the key source").
 
 rks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh
@@ -138,12 +140,17 @@ rk_sign() (
   rk_signing_obtain "$RK_SIGNING_NAME" "$rks_label" "${RK_SIGNING_WHAT:-$rks_label}" rks_fetch "$rks_work/signing.p12"
   rks_obtaining=false
   # Whatever the hook gave is used as given: 1Password is never read again.
+  rks_source="${RK_KEY_SOURCE_NAME:-the key source}"
   rks_from="1Password's"
-  [[ "$RK_KEY_VIA" == remote ]] && rks_from="The key source's"
+  if [[ "$RK_KEY_VIA" == remote ]]; then
+    rks_from="$(printf '%s' "${rks_source:0:1}" | tr '[:lower:]' '[:upper:]')${rks_source:1}'s"
+  fi
   [[ -z "${RK_KEY_PASSWORD:-}" ]] || rks_p12pass="$RK_KEY_PASSWORD"
   RK_KEY_PASSWORD=""
+  rks_returned="the key source"
+  [[ "$RK_KEY_VIA" != remote ]] || rks_returned="$rks_source"
   [[ -f "$rks_work/signing.p12" && -n "$rks_p12pass" ]] \
-    || rks_fail "no identity came back" "the key source returned no identity file or no password."
+    || rks_fail "no identity came back" "$rks_returned returned no identity file or no password."
   rks_identity="$RK_RELEASE_SHA1"
 
   security create-keychain -p "$rks_kcpass" "$rks_kc"
@@ -153,7 +160,7 @@ rk_sign() (
   security unlock-keychain -p "$rks_kcpass" "$rks_kc"
   if ! security import "$rks_work/signing.p12" -k "$rks_kc" -P "$rks_p12pass" -T /usr/bin/codesign >/dev/null; then
     [[ "$RK_KEY_VIA" == remote ]] || exit 1
-    rks_fail "the password didn't open the identity" "the password from the key source didn't open its identity file."
+    rks_fail "the password didn't open the identity" "the password from $rks_source didn't open its identity file."
   fi
   rks_p12pass=""
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$rks_kcpass" "$rks_kc" >/dev/null

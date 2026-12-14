@@ -39,7 +39,7 @@ rk_git_credentials_from_gh() {
       ;;
   esac
   if ! gh auth status >/dev/null 2>&1; then
-    echo "$1: gh is not signed in, and the build fetches private packages with it. Run: gh auth login" >&2
+    echo "$1: gh is not signed in; the build borrows gh's GitHub sign-in to fetch packages. Run: gh auth login" >&2
     return 1
   fi
   n=$((10#$n))

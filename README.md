@@ -202,8 +202,56 @@ Signing fetches the identity into a throwaway keychain, checks it is the
 pinned one, signs, and deletes the keychain. The login keychain is never used.
 A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
 signed inside-out: each piece of its nested code first, deepest first, then
-the bundle itself, as its `CFBundleIdentifier`. The hardened runtime goes on
-bundles and their nested code, unless `hardened_runtime` says otherwise.
+the bundle itself, as its `CFBundleIdentifier`. Nothing is signed with the
+hardened runtime unless `hardened_runtime` asks for it, on bundles and their
+nested code or on every artifact. ReleaseKit takes no entitlements, so an app
+whose code needs one under the hardened runtime leaves it off.
+
+## Adopting ReleaseKit: a checklist
+
+1. Pick a tag. From a clean ReleaseKit checkout, run
+   `bin/vendor ~/path/to/app vX.Y.Z`. Commit `vendor/ReleaseKit/` as it is,
+   and never edit it.
+2. Write `releasekit.conf` with only the choices that differ from the
+   defaults: `installer`, `wrapped`, `hardened_runtime` (`none` unless the app
+   wants the hardened runtime on its bundles or on everything).
+3. Set the required names: `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
+   `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS`, `RK_IDENTITY`, `RK_RELEASE_SHA1`
+   and the two `RK_SIGNING_OP_*_VAR`. Then set any optional name the app
+   needs, each in the script that reads it ("Settings and hooks"). Where its
+   messages should read differently from `RK_TOOL`: `RK_DISPLAY_NAME` for its
+   name, `RK_DESCRIPTION_NOUN` for what the release description calls it,
+   `RK_SIGNING_LABEL` for what whoever approves a signing sees, and
+   `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line.
+4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
+   `rk_preflight` and `rk_manifest_fields` if needed, then source
+   `package-core.sh "$@"`.
+5. Write `bin/release`: define `rk_release_checks`, plus `rk_verify` and
+   `rk_description_preamble` if needed, then source `release-core.sh`. A
+   check's progress lines go through `rk_say`, so they reach the terminal
+   while the rest of its output stays in the log.
+6. Decide who may release. To release on someone's word, define `rk_approve`,
+   with `rk_app_option` for its options. Without them, anyone who can sign
+   can release.
+7. Choose the installer:
+   - **Assembled:** write `install.app.sh` (with `rk_after_install` if
+     needed), then run `vendor/ReleaseKit/bin/assemble`.
+   - **Your own:** set `installer=own`, and keep `RULES.md`.
+8. Make the signing identity with `bin/signing-identity create`, and pin its
+   SHA-1. To get the key some way other than 1Password at this machine,
+   define `rk_key_source`, plus `rk_key_done` if the key comes back as
+   `remote`, and name that source in messages with `RK_KEY_SOURCE_NAME`.
+9. Give every build command in the Makefile the `GH_GIT` prefix, so it
+   borrows gh's sign-in. `bin/package` already does this for its own checks
+   and build.
+10. Wire `make check` to run `vendor/ReleaseKit/bin/check` alongside the app's
+    own checks. Wire `make install-test` to run
+    `bin/package --local --sign adhoc`, then `vendor/ReleaseKit/test/installer`.
+11. Run the gates: `make check`, `make install-test`,
+    `bin/package --preflight` and `bin/release --dry-run`. Do it before the
+    first real release.
+12. Report anything the app needs that has no name, choice or hook. Never
+    patch `vendor/ReleaseKit/` to work around one.
 
 ## Settings and hooks
 
@@ -219,6 +267,7 @@ reaches ReleaseKit.
 |---|---|---|---|
 | `RK_TOOL` | every core | yes | the app's name: the archive's folder, and its main binary, which answers `--version` with `RK_TOOL X.Y.Z` |
 | `RK_DISPLAY_NAME` | every core | no (`RK_TOOL`) | its name in messages, the release's title and the tag's message |
+| `RK_DESCRIPTION_NOUN` | release | no (`RK_DISPLAY_NAME`) | what the release's description calls it: "NOUN is self-signed" (`the app`, say) |
 | `RK_REPO` | release, installer | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
@@ -237,15 +286,27 @@ reaches ReleaseKit.
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
 | `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |
 | `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |
-| `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say) |
+| `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
+| `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
+| `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | the key source hook's name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …" |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
-`rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's own scripts and Makefile source
-`scripts/git-credentials.sh` for `rk_git_credentials_from_gh WHO` (the
-`GH_GIT` prefix, above).
+`rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's
+own scripts and Makefile source `scripts/git-credentials.sh` for
+`rk_git_credentials_from_gh WHO` (the `GH_GIT` prefix, above).
+
+**A hook's own lines.** `bin/package` and `bin/release` each open file
+descriptor 3 on their own output before running any hook, and `rk_say TEXT`
+writes `==> TEXT` there. So a line a hook says with `rk_say` reaches the
+terminal as it runs, from a hook whose output is logged (`rk_release_checks`,
+a step of `rk_run_logged`) or captured (`rk_build`, `rk_manifest_fields`,
+`rk_description_preamble`) too, while everything else the hook prints stays in
+its log, shown only when it fails. A command a hook runs may write there
+itself, `>&3`. Within `rk_build` the descriptor is stderr, since stdout is its
+list of artifacts.
 
 ### Choices: `releasekit.conf`
 
@@ -257,7 +318,7 @@ a line they don't know, naming it.
 |---|---|---|---|
 | `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
-| `hardened_runtime` | `bundles`, `all`, `none` | `bundles` | what is signed with the hardened runtime: bundles and their nested code, every artifact, or nothing; verification holds each signature to it both ways |
+| `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
 
 ### Hooks
 
@@ -298,7 +359,8 @@ code a meaning of its own, so whichever codes a hook returns reach whoever ran
 it. A hook that would rather fall back to 1Password than refuse runs
 `rk_signing_at_machine` itself and answers `local`. `LABEL` is
 `RK_SIGNING_LABEL`, and `WHAT` says what is signed (`RK_DISPLAY_NAME VERSION
-(commit)`), for whoever approves it.
+(commit)`), for whoever approves it. Messages about a `remote` key name its
+source as `RK_KEY_SOURCE_NAME` says.
 
 **Who may release.** ReleaseKit decides nothing about it either; an app that
 wants a check supplies `rk_approve`, with `rk_app_option` for the options it

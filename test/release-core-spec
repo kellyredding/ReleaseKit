@@ -42,6 +42,8 @@ printf '%s\n' \
   '}' \
   'rk_release_checks() {' \
   '  echo "checks" >>"$RKT_HOOKS"' \
+  '  rk_say "a check passed in 0 s"' \
+  '  echo "a passing check'"'"'s noise"' \
   '  case "${RKT_CHECKS:-}" in' \
   '    fail-first) false; echo "after the failure" >>"$RKT_HOOKS" ;;' \
   '    write) : >untracked-by-a-check ;;' \
@@ -67,6 +69,8 @@ printf '%s\n' \
   '}' \
   'RK_DISPLAY_NAME="${RKT_DISPLAY_NAME:-}"' \
   'RK_SIGNING_LABEL="${RKT_SIGNING_LABEL:-}"' \
+  'RK_SIGNING_PROGRESS_LABEL="${RKT_SIGNING_PROGRESS_LABEL:-}"' \
+  'RK_DESCRIPTION_NOUN="${RKT_DESCRIPTION_NOUN:-}"' \
   '[ -z "${RKT_NO_NEW_HOOKS:-}" ] || unset -f rk_verify rk_description_preamble' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
@@ -168,6 +172,9 @@ refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then 
 rkt_check "a failing check that isn't the last still fails the release" \
   test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
 rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
+rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
+rkt_check "a failing check: a line it said with rk_say is shown once, not again from the log" \
+  test "$(grep -c 'a check passed in 0 s' "$rkt_tmp/out")" = 1
 refuses "a check writing into the tree" 1 "the checks modified the working tree" \
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
@@ -222,12 +229,27 @@ rkt_check "RK_DISPLAY_NAME: names what was verified" rkt_says "archive verified:
 rkt_check "RK_DISPLAY_NAME: names it in the description" rkt_says "Sample Tool is self-signed"
 rkt_check "RK_DISPLAY_NAME: the key source is told the name, and what is signed" \
   grep -q "^key source Sample Tool | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_DESCRIPTION_NOUN="the app" bin/release --dry-run
+rkt_check "RK_DESCRIPTION_NOUN: exits 0" test "$rkt_status" = 0
+rkt_check "RK_DESCRIPTION_NOUN: the description's noun" rkt_says "browser download: the app is self-signed,"
+rkt_check "RK_DESCRIPTION_NOUN: the description names nothing else so" rkt_not_says "Sample Tool is self-signed"
+rkt_check "RK_DESCRIPTION_NOUN: the display name still names the release" rkt_says "Releasing Sample Tool 0.0.1"
+rkt_check "RK_DESCRIPTION_NOUN: and what was verified" rkt_says "archive verified: Sample Tool 0.0.1, signed by"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
   bin/package --local --sign op --out "$rkt_tmp/dist-label"
 rkt_check "RK_SIGNING_LABEL: packages" test "$rkt_status" = 0
 rkt_check "RK_SIGNING_LABEL: names what is signed" rkt_says "Signing Sample Viewer.app (op)"
 rkt_check "RK_SIGNING_LABEL: the key source's label, beside the display name" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
+  RKT_SIGNING_PROGRESS_LABEL="Sample Viewer.app and the command" bin/package --local --sign op --out "$rkt_tmp/dist-progress"
+rkt_check "RK_SIGNING_PROGRESS_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_PROGRESS_LABEL: names the signing's progress line" \
+  rkt_says "==> Signing Sample Viewer.app and the command (op)"
+rkt_check "RK_SIGNING_PROGRESS_LABEL: the key source's label is still RK_SIGNING_LABEL" \
   grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
 rm -rf "${app:?}/dist"
 

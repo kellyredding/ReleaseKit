@@ -56,8 +56,13 @@ rkt_check "vendors: the cores, what they share, sign.sh and the installer test" 
   -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
   -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -x "$app/vendor/ReleaseKit/test/installer"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
-rkt_check "vendor-check.sh settings: every choice, with its default" \
+rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
   test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles "
+mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none "
+mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_check "vendors: no self-test, fixture or sample" \
   test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
 rkt_check "assembles install.sh with one line { of its own" test "$(grep -cx '{' "$app/install.sh")" = 1
@@ -94,9 +99,10 @@ check_fails "install.app.sh edited, not assembled" "edit install.app.sh, then ru
 rkt_run "$app" vendor/ReleaseKit/bin/assemble
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "bin/assemble, then bin/check passes" test "$rkt_status" = 0
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
 printf 'installer=own\n' >"$app/releasekit.conf"
 check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
-rm -f "${app:?}/releasekit.conf"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 
 # --- An app that keeps its own installer ----------------------------------------
 

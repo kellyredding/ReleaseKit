@@ -25,6 +25,8 @@
 #   RK_DISPLAY_NAME      its name in messages (optional; default RK_TOOL)
 #   RK_SIGNING_LABEL     what is signed, to whoever approves the signing
 #                        (optional; default RK_DISPLAY_NAME)
+#   RK_SIGNING_PROGRESS_LABEL  what the "Signing LABEL (op)" line names
+#                        (optional; default RK_SIGNING_LABEL)
 #   RK_BINARY_COPIES     COPY=SOURCE words: bin/COPY is a copy of the signed
 #                        binary SOURCE, made after signing, carrying its
 #                        signature (optional)
@@ -54,8 +56,11 @@
 # in this shell, with gh's GitHub sign-in lent to git (git-credentials.sh);
 # rk_say prints a step's line, rk_run_logged NAME COMMAND... keeps a step's
 # output in a log shown only when it fails, and RK_LOG_DIR holds those logs.
-# The app's root is RK_ROOT, by default the folder above its bin/package;
-# VERSION there holds X.Y.Z, and releasekit.conf its choices (settings.sh).
+# rk_say writes to file descriptor 3, which reaches the terminal from every
+# hook, a logged step's command or a hook whose output is captured too; a
+# command may write there itself (>&3). The app's root is RK_ROOT, by default
+# the folder above its bin/package; VERSION there holds X.Y.Z, and
+# releasekit.conf its choices (settings.sh).
 
 rkp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -66,12 +71,11 @@ RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=SCRIPTDIR/git-credentials.sh
 . "$rkp_dir/git-credentials.sh"
 
-# Within rk_build, whose stdout is its list of artifacts, a step's line goes to
-# stderr.
-rkp_in_build=false
-rk_say() {
-  if $rkp_in_build; then printf '==> %s\n' "$*" >&2; else printf '==> %s\n' "$*"; fi
-}
+# A step's line goes where this script's own output goes, whatever a hook's
+# output is logged or captured into. Within rk_build, whose stdout is its list
+# of artifacts, the descriptor is stderr instead.
+exec 3>&1
+rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
 
 rkp_usage() {
@@ -102,6 +106,7 @@ for rkp_hook in rk_checks rk_build; do
 done
 RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
 RK_SIGNING_LABEL="${RK_SIGNING_LABEL:-$RK_DISPLAY_NAME}"
+RK_SIGNING_PROGRESS_LABEL="${RK_SIGNING_PROGRESS_LABEL:-$RK_SIGNING_LABEL}"
 rk_settings_check bin/package "$RK_ROOT" || exit 2
 
 rkp_local=false
@@ -221,9 +226,7 @@ rk_run_logged() {
 
 rk_checks
 rkp_built="$RK_LOG_DIR/built"
-rkp_in_build=true
-rk_build > "$rkp_built"
-rkp_in_build=false
+rk_build 3>&2 > "$rkp_built"
 rkp_binaries=()
 rkp_bundles=()
 while IFS= read -r rkp_line; do
@@ -300,7 +303,7 @@ for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_libraries "$rkp_artifact"
 done
 
-rk_say "Signing $RK_SIGNING_LABEL ($rkp_sign)"
+rk_say "Signing $RK_SIGNING_PROGRESS_LABEL ($rkp_sign)"
 # Not logged and not piped: op talks to the 1Password app on the user's
 # behalf, and signing may need to ask the user to approve it.
 # shellcheck disable=SC2034 # what sign.sh tells the key source is being signed

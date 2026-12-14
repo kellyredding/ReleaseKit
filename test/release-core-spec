@@ -113,6 +113,24 @@ refuses() {
   rkt_check "$name: nothing tagged or published" untouched
 }
 
+# The app's tip comes on the line right after the refusal's own.
+# Usage: tip_after TEXT TIP
+tip_after() {
+  [ "$(grep -A1 -F -- "$1" "$rkt_tmp/out" | sed -n 2p)" = "$2" ] || {
+    sed 's/^/        /' "$rkt_tmp/out" >&2
+    return 1
+  }
+}
+# Runs COMMAND... with RK_TIP_NAME set, then checks the tip follows TEXT.
+# Usage: tipped NAME TEXT COMMAND...
+tipped() {
+  local name="$1" text="$2"
+  shift 2
+  rkt_run "$app" env "RK_TIP_$name=The app's tip for $name." "$@"
+  rkt_check "RK_TIP_$name: the app's tip follows the refusal" tip_after "$text" "The app's tip for $name."
+}
+last_line_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ]; }
+
 echo "release-core"
 
 refuses "an unknown option" 2 "unknown option '--nope'" bin/release --dry-run --nope
@@ -124,6 +142,9 @@ refuses "the approval hook returning 1" 1 "not approved; nothing was tagged or p
 rkt_check "the approval hook runs before every other refusal, given the dry run, tool and version" \
   grep -qx "approve true sample-tool 0.0.1 by no one" "$RKT_HOOKS"
 rkt_check "the approval hook refusing: no check ran" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+rkt_check "no tip set: the refusal is the last line, as before" \
+  last_line_is "bin/release: not approved; nothing was tagged or published."
+tipped NOT_APPROVED "not approved; nothing was tagged or published." env RKT_APPROVE=refuse bin/release --dry-run
 refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
   env RKT_APPROVE=die bin/release
 : >"$RKT_HOOKS"
@@ -145,6 +166,11 @@ refuses "words not naming the app" 1 \
 rkt_check "words not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
 refuses "words naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "the question doesn't name Sample as a word of its own" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample-tool" bin/release
+refuses "words that can't be checked" 2 \
+  "bin/release: couldn't tell whether the question names the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name." \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES=" , " RKT_WORDS="release sample-tool" bin/release
+rkt_check "words that can't be checked: never said not to name the app" rkt_not_says "doesn't name"
+rkt_check "words that can't be checked: not approved" rkt_says "not approved; nothing was tagged or published"
 printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run
@@ -157,34 +183,44 @@ rkt_check "no pin: refused before any check or build" test "$(grep -c '^checks' 
 
 rkt_git -C "$app" switch -qc elsewhere
 refuses "a branch other than main" 1 "releases are made from main (currently on elsewhere)." bin/release --dry-run
+rkt_check "a branch other than main, no tip set: the refusal is the last line, as before" \
+  last_line_is "bin/release: releases are made from main (currently on elsewhere)."
+tipped NOT_ON_MAIN "releases are made from main (currently on elsewhere)." bin/release --dry-run
 rkt_git -C "$app" switch -q main
 
 : >"$app/untracked"
 refuses "a working tree with changes" 1 "the working tree has changes." bin/release --dry-run
+tipped DIRTY_TREE "bin/release: the working tree has changes." bin/release --dry-run
 rm -f "${app:?}/untracked"
 
 rkt_git -C "$app" commit -q --allow-empty -m "unpushed"
 refuses "main ahead of origin/main" 1 "main is not origin/main" bin/release --dry-run
+tipped NOT_PUSHED "main is not origin/main" bin/release --dry-run
 rkt_git -C "$app" reset -q --hard origin/main
 
 rkt_git -C "$app" rm -q release-notes/v0.0.1.md
 rkt_git -C "$app" commit -qm "no notes"
 rkt_git -C "$app" push -q origin main
 refuses "missing release notes" 1 "release-notes/v0.0.1.md is missing" bin/release --dry-run
+tipped NO_NOTES "release-notes/v0.0.1.md is missing" bin/release --dry-run
 rkt_git -C "$app" revert --no-edit HEAD >/dev/null
 rkt_git -C "$app" push -q origin main
 
 refuses "gh signed out" 1 "gh is not signed in" env RKT_GH_SIGNED_OUT=1 bin/release --dry-run
+tipped GH_SIGNED_OUT "bin/release: gh is not signed in" env RKT_GH_SIGNED_OUT=1 bin/release --dry-run
 
 rkt_git -C "$app" tag v0.0.1 HEAD~1
 rkt_run "$app" bin/release --dry-run
 rkt_check "a tag at another commit: exits 1" test "$rkt_status" = 1
 rkt_check "a tag at another commit: says so" rkt_says "v0.0.1 already exists at"
+tipped TAG_EXISTS "v0.0.1 already exists at" bin/release --dry-run
 rkt_git -C "$app" tag -d v0.0.1 >/dev/null
 
 mkdir -p "$rkt_tmp/no-op"
 for tool in gh security codesign; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done
 refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
+  env PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+tipped MISSING_TOOL "the 1Password CLI (op) is not installed." \
   env PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
 
 refuses "unset signing variables" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
@@ -209,6 +245,7 @@ rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSE
 rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
 rkt_check "a failing check: a line it said with rk_say is shown once, not again from the log" \
   test "$(grep -c 'a check passed in 0 s' "$rkt_tmp/out")" = 1
+tipped CHECK_FAILED "a check failed; nothing was packaged." "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
 refuses "a check writing into the tree" 1 "the checks modified the working tree" \
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
@@ -365,6 +402,10 @@ rkt_check "local_sign=op, no op and no key source: says why" \
 rkt_check "local_sign=op, no op and no key source: says how to build without it" \
   rkt_says "To build without it: bin/package --local --sign adhoc"
 rkt_check "local_sign=op, no op and no key source: refused before the checks and build" rkt_not_says "==> Checking"
+rkt_run "$app" "${signing[@]}" PATH="$no_op_path" RKT_NO_KEY_SOURCE=1 RK_TIP_MISSING_TOOL="Install op: see SETUP.md." \
+  bin/package --local --out "$rkt_tmp/dist-op"
+rkt_check "local_sign=op, no op: the app's tip follows the refusal's lines" \
+  tip_after "To build without it: bin/package --local --sign adhoc" "Install op: see SETUP.md."
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" bin/package --local --out "$rkt_tmp/dist-op"
 rkt_check "local_sign=op, no op, a key source: signs with the identity" \
   eval 'test "$rkt_status" = 0 && rkt_says "signing: op" && grep -q "^key source" "$RKT_HOOKS"'
@@ -421,5 +462,10 @@ rm -f "${RKT_STATE:?}/released"
 rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
 rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
 rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
+rkt_check "signing failed, no tip set: its line is the last, as before" last_line_is "bin/package: signing failed"
+rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 RK_TIP_SIGNING_FAILED="See SETUP.md about signing." \
+  bin/package --local --sign op --out "$rkt_tmp/dist-tip"
+rkt_check "RK_TIP_SIGNING_FAILED: the app's tip follows, the status still passes through" \
+  eval 'test "$rkt_status" = 4 && tip_after "bin/package: signing failed" "See SETUP.md about signing."'
 
 rkt_done release-core-spec

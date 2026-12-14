@@ -37,6 +37,14 @@ rk_archs_named() {
   printf '%s' "$named"
 }
 
+# The app's own advice after a refusal: RK_TIP_<NAME>, when the app sets it,
+# printed as it is on stderr, after the refusal's lines. README.md, "Tips",
+# lists each NAME and the refusals that take it. Usage: rk_tip NAME
+rk_tip() {
+  local tip="RK_TIP_$1"
+  [[ -z "${!tip:-}" ]] || printf '%s\n' "${!tip}" >&2
+}
+
 # The conf file of the app at ROOT, or nothing without a ROOT.
 # Usage: rk_settings_file ROOT
 rk_settings_file() { [[ -z "$1" ]] || printf '%s/releasekit.conf' "$1"; }

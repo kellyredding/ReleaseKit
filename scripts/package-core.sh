@@ -82,6 +82,9 @@ RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 exec 3>&1
 rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
+# As rk_die, then the app's tip for the refusal, if it has one (settings.sh).
+# Usage: rk_die_tip NAME MESSAGE
+rk_die_tip() { local tip="$1"; shift; printf 'bin/package: %s\n' "$*" >&2; rk_tip "$tip"; exit 1; }
 
 rkp_usage() {
   local signs="Signs with the release identity when op is installed, ad-hoc
@@ -157,13 +160,13 @@ rk_entitlements_check bin/package || exit 2
 
 # --- Preflight ---------------------------------------------------------------
 
-[[ "$(uname -m)" == "arm64" ]] || rk_die "$RK_DISPLAY_NAME releases are built on Apple Silicon (arm64) only."
+[[ "$(uname -m)" == "arm64" ]] || rk_die_tip CANT_BUILD "$RK_DISPLAY_NAME releases are built on Apple Silicon (arm64) only."
 rkp_macos="$(sw_vers -productVersion)"
 rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
-(( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
+(( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die_tip CANT_BUILD "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
 for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto ${RK_TOOLS:-}; do
-  command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
+  command -v "$rkp_cmd" >/dev/null || rk_die_tip MISSING_TOOL "'$rkp_cmd' is not installed."
 done
 # Called bare in a subshell, so set -e holds inside the hook. The last line it
 # prints, on stdout or stderr, is its reason when it refuses.
@@ -177,7 +180,7 @@ if declare -F rk_preflight >/dev/null; then
   else
     rkp_reason="${rkp_said##*$'\n'}"
     [[ "$rkp_said" != *$'\n'* ]] || printf '%s\n' "${rkp_said%$'\n'*}" >&2
-    rk_die "this machine can't build $RK_DISPLAY_NAME${rkp_reason:+: ${rkp_reason%.}}."
+    rk_die_tip CANT_BUILD "this machine can't build $RK_DISPLAY_NAME${rkp_reason:+: ${rkp_reason%.}}."
   fi
 fi
 $rkp_preflight && exit 0
@@ -186,7 +189,7 @@ cd "$RK_ROOT"
 rkp_dirty=false
 [[ -n "$(git status --porcelain)" ]] && rkp_dirty=true
 if ! $rkp_local && $rkp_dirty; then
-  rk_die "the working tree has changes. Commit them, or use --local."
+  rk_die_tip DIRTY_TREE "the working tree has changes. Commit them, or use --local."
 fi
 
 # Local builds sign with the release identity whenever op is installed, and
@@ -204,6 +207,7 @@ if $rkp_local && [[ "$rkp_local_sign" == op && "$rkp_sign" == op ]] \
    && ! command -v op >/dev/null && ! declare -F rk_key_source >/dev/null; then
   echo "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed." >&2
   echo "To build without it: bin/package --local --sign adhoc" >&2
+  rk_tip MISSING_TOOL
   exit 1
 fi
 if ! $rkp_local && [[ "$rkp_sign" != "op" ]]; then
@@ -243,7 +247,7 @@ rk_run_logged() {
   local log="$RK_LOG_DIR/$name.log"
   if ! "$@" > "$log" 2>&1; then
     tail -40 "$log" >&2
-    rk_die "$name failed; nothing was packaged or signed. Full log: $log"
+    rk_die_tip CHECK_FAILED "$name failed; nothing was packaged or signed. Full log: $log"
   fi
 }
 
@@ -345,6 +349,7 @@ set -e
 # The signing's status passes through unchanged, the key source's codes too.
 if (( rkp_status != 0 )); then
   printf 'bin/package: signing failed\n' >&2
+  rk_tip SIGNING_FAILED
   exit "$rkp_status"
 fi
 

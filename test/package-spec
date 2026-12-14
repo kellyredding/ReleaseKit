@@ -234,6 +234,35 @@ rkt_check "rk_preflight passing: what it said is still shown" \
 package RKT_PREFLIGHT_FAILS=1
 rkt_check "rk_preflight refusing: nothing is built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
 
+echo "package-core: the app's tips"
+
+tip_after() {
+  [ "$(grep -A1 -F -- "$1" "$rkt_tmp/out" | sed -n 2p)" = "$2" ] || {
+    sed 's/^/        /' "$rkt_tmp/out" >&2
+    return 1
+  }
+}
+rkt_run "$app" env RKT_PREFLIGHT_FAILS=1 RK_TIP_CANT_BUILD="See SETUP.md." bin/package --preflight
+rkt_check "RK_TIP_CANT_BUILD, rk_preflight refusing: the tip follows" \
+  tip_after "bin/package: this machine can't build sample-tool: no graphics card here." "See SETUP.md."
+rkt_run "$app" env RKT_BUILD_MIN_MACOS=999 RK_TIP_CANT_BUILD="See SETUP.md." bin/package --preflight
+rkt_check "RK_TIP_CANT_BUILD, macOS too old: the tip follows" tip_after "macOS 999 or later is required" "See SETUP.md."
+rkt_run "$app" env RK_TOOLS=rkt-no-such-tool RK_TIP_MISSING_TOOL="brew bundle, then try again." bin/package --preflight
+rkt_check "RK_TIP_MISSING_TOOL: the tip follows" \
+  tip_after "bin/package: 'rkt-no-such-tool' is not installed." "brew bundle, then try again."
+rkt_run "$app" env RK_TOOLS=rkt-no-such-tool bin/package --preflight
+rkt_check "no tip set: the refusal is the last line, as before" \
+  test "$(tail -1 "$rkt_tmp/out")" = "bin/package: 'rkt-no-such-tool' is not installed."
+: >"$app/untracked"
+rkt_run "$app" env RK_TIP_DIRTY_TREE="Commit first." bin/package --sign adhoc --out "$out"
+rkt_check "RK_TIP_DIRTY_TREE: the tip follows" tip_after "the working tree has changes. Commit them, or use --local." "Commit first."
+rm -f "${app:?}/untracked"
+package RKT_LINT_FAILS=1 RK_TIP_CHECK_FAILED="make lint shows it."
+rkt_check "RK_TIP_CHECK_FAILED, a logged step failing: the tip follows" tip_after "lint failed; nothing was packaged or signed." "make lint shows it."
+package RKT_GH_SIGNED_OUT=1 RK_TIP_GH_SIGNED_OUT="Sign gh in as the release account."
+rkt_check "RK_TIP_GH_SIGNED_OUT, building: the tip follows" \
+  tip_after "gh is not signed in; the build borrows gh's GitHub sign-in" "Sign gh in as the release account."
+
 package RKT_FIELDS='"tools": {"sample-tool": "0.0.1"}'
 rkt_check "a field of the app's: packages" test "$rkt_status" = 0
 rkt_check "a field of the app's: in the manifest" grep -qF '  "tools": {"sample-tool": "0.0.1"},' "$pkg/manifest.json"

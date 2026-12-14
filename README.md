@@ -338,6 +338,7 @@ reaches ReleaseKit.
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
+| `RK_TIP_<NAME>` | package, release | no | one line of the app's own advice, printed after the refusal `NAME` names ("Tips", below) |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
 | `RK_PIN_WHERE` | signing | no | where the app keeps its pin, for messages |
@@ -455,6 +456,33 @@ not naming the app, or is refused as unchecked, with the reason.
 
 ```bash
 rk_words_name_app "$words" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
+```
+
+### Tips
+
+An app may add one line of its own advice to a refusal by setting
+`RK_TIP_<NAME>` where its `bin/package` and `bin/release` both see it (its
+shared settings file, say). The line is printed as it is, on stderr, right
+after the refusal's own lines; the refusal and its exit status are unchanged.
+Unset, the refusal reads as it does without tips. The installer takes none.
+
+| Tip | Follows |
+|---|---|
+| `RK_TIP_NOT_ON_MAIN` | release: "releases are made from BRANCH (currently on …)." |
+| `RK_TIP_DIRTY_TREE` | release: "the working tree has changes."; package, without `--local`: "the working tree has changes. Commit them, or use --local." |
+| `RK_TIP_NOT_PUSHED` | release: "BRANCH is not origin/BRANCH. …" |
+| `RK_TIP_NO_NOTES` | release: "release-notes/vX.Y.Z.md is missing. …" |
+| `RK_TIP_TAG_EXISTS` | release: "vX.Y.Z already exists at …, not this commit (…). Bump VERSION first." |
+| `RK_TIP_GH_SIGNED_OUT` | release: "gh is not signed in. Run: gh auth login"; package (and `rk_git_credentials_from_gh` anywhere): "gh is not signed in; the build borrows gh's GitHub sign-in …" |
+| `RK_TIP_MISSING_TOOL` | package: "'TOOL' is not installed."; package with `local_sign=op`: its two lines about `op`; release: "the 1Password CLI (op) is not installed." |
+| `RK_TIP_CANT_BUILD` | package: the Apple Silicon and macOS refusals, and "this machine can't build NAME[: REASON]." (`rk_preflight`) |
+| `RK_TIP_CHECK_FAILED` | release: "a check failed; nothing was packaged. …"; package: "STEP failed; nothing was packaged or signed. …" (a step of `rk_run_logged`) |
+| `RK_TIP_SIGNING_FAILED` | package (and so release): "bin/package: signing failed" |
+| `RK_TIP_NOT_APPROVED` | release: "not approved; nothing was tagged or published.", after whatever `rk_approve` said |
+
+```bash
+RK_TIP_NOT_ON_MAIN="Merge, then release."
+RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 ```
 
 ## The installer test

@@ -392,7 +392,7 @@ answer.
 |---|---|---|---|
 | `rk_checks` | package | before the build | non-zero stops packaging |
 | `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout |
-| `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: this machine can't build the app |
+| `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns, or what a property list can't hold (`null`), is refused |
 | `rk_release_checks` | release | before packaging, in a subshell | non-zero stops the release |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |

@@ -370,7 +370,7 @@ if declare -F rk_verify >/dev/null; then
   (set -e; rk_verify "$rkr_pkg" "$version")
   rkr_verified=$?
   set -e
-  (( rkr_verified == 0 )) || rk_die "rk_verify stopped the release (exit $rkr_verified); nothing was tagged or published."
+  (( rkr_verified == 0 )) || rk_die "the app's own checks of the archive stopped the release; nothing was tagged or published."
 fi
 printf '%s\n' "$rkr_head" > "$rkr_stamp"
 
@@ -385,7 +385,7 @@ if declare -F rk_description_preamble >/dev/null; then
   rkr_preamble="$(set -e; rk_description_preamble "$version")"
   rkr_status=$?
   set -e
-  (( rkr_status == 0 )) || rk_die "rk_description_preamble failed (exit $rkr_status); nothing was tagged or published."
+  (( rkr_status == 0 )) || rk_die "the app's part of the release description failed; nothing was tagged or published."
 fi
 rkr_notes="$rkr_verify/notes.md"
 {

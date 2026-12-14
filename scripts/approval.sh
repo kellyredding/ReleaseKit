@@ -56,7 +56,7 @@ rk_words_name_app() {
     | $text | test($re; "i")' >/dev/null || status=$?
   case "$status" in
     0|1) return "$status" ;;
-    *) RK_NAME_CHECK_ERROR="jq exited $status matching words against the app's names"; return 2 ;;
+    *) RK_NAME_CHECK_ERROR="jq failed matching words against the app's names"; return 2 ;;
   esac
 }
 

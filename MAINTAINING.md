@@ -93,6 +93,11 @@ says how in its README commit.
   waiting about twenty minutes, while fast failures used them up in one. The
   bound is checked only between asks, so one whose prompt is being approved
   always runs to its end.
+- A refusal says what went wrong in plain words, for whoever runs the app's
+  scripts, with no hook name, internal name or exit status in its line. A
+  hook's name goes on a second, indented line only where it tells the app's
+  developer what to fix. Names an app sets (`RK_…`, `releasekit.conf`
+  choices) stay in the lines about them, since they are what to change.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

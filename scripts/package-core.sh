@@ -165,13 +165,20 @@ rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
 for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
 done
-# Called bare in a subshell, so set -e holds inside the hook.
+# Called bare in a subshell, so set -e holds inside the hook. The last line it
+# prints, on stdout or stderr, is its reason when it refuses.
 if declare -F rk_preflight >/dev/null; then
   set +e
-  (set -e; cd "$RK_ROOT"; rk_preflight)
+  rkp_said="$(set -e; cd "$RK_ROOT"; rk_preflight 2>&1)"
   rkp_status=$?
   set -e
-  (( rkp_status == 0 )) || rk_die "rk_preflight says this machine can't build $RK_DISPLAY_NAME (exit $rkp_status)."
+  if (( rkp_status == 0 )); then
+    [[ -z "$rkp_said" ]] || printf '%s\n' "$rkp_said" >&2
+  else
+    rkp_reason="${rkp_said##*$'\n'}"
+    [[ "$rkp_said" != *$'\n'* ]] || printf '%s\n' "${rkp_said%$'\n'*}" >&2
+    rk_die "this machine can't build $RK_DISPLAY_NAME${rkp_reason:+: ${rkp_reason%.}}."
+  fi
 fi
 $rkp_preflight && exit 0
 
@@ -244,6 +251,7 @@ rk_run_logged() {
 
 rk_checks
 rkp_built="$RK_LOG_DIR/built"
+rkp_build_prints="  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
 rk_build 3>&2 > "$rkp_built"
 rkp_binaries=()
 rkp_bundles=()
@@ -254,10 +262,10 @@ while IFS= read -r rkp_line; do
   elif [[ -x "$rkp_line" && -f "$rkp_line" ]]; then
     rkp_binaries+=("$rkp_line")
   else
-    rk_die "rk_build printed $rkp_line, which is no built binary or .app bundle"
+    rk_die "the app's build named $rkp_line, which is no built binary or .app bundle."$'\n'"$rkp_build_prints"
   fi
 done < "$rkp_built"
-(( ${#rkp_binaries[@]} + ${#rkp_bundles[@]} > 0 )) || rk_die "rk_build printed no artifact"
+(( ${#rkp_binaries[@]} + ${#rkp_bundles[@]} > 0 )) || rk_die "the app's build named no binary or .app bundle."$'\n'"$rkp_build_prints"
 
 # A bundle's name, version and identifier, refused before anything is staged.
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
@@ -293,21 +301,21 @@ mkdir -p "$rkp_stage/bin"
 rkp_staged=()
 for rkp_binary in ${rkp_binaries[@]+"${rkp_binaries[@]}"}; do
   rkp_name="$(basename "$rkp_binary")"
-  [[ ! -e "$rkp_stage/bin/$rkp_name" ]] || rk_die "rk_build printed two binaries named $rkp_name"
+  [[ ! -e "$rkp_stage/bin/$rkp_name" ]] || rk_die "the app's build made two binaries named $rkp_name"
   cp "$rkp_binary" "$rkp_stage/bin/$rkp_name"
   rkp_staged+=("$rkp_stage/bin/$rkp_name")
 done
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
   rkp_name="$(basename "$rkp_bundle")"
-  [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "rk_build printed two bundles named $rkp_name"
+  [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "the app's build made two bundles named $rkp_name"
   ditto "$rkp_bundle" "$rkp_stage/$rkp_name"
   rkp_staged+=("$rkp_stage/$rkp_name")
 done
 for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
   [[ -f "$rkp_stage/bin/${rkp_copy#*=}" ]] \
-    || rk_die "RK_BINARY_COPIES copies ${rkp_copy#*=}, which rk_build printed no binary of"
+    || rk_die "RK_BINARY_COPIES copies ${rkp_copy#*=}, which the app's build made no binary of"
   [[ ! -e "$rkp_stage/bin/${rkp_copy%%=*}" ]] \
-    || rk_die "RK_BINARY_COPIES makes ${rkp_copy%%=*}, which rk_build already printed"
+    || rk_die "RK_BINARY_COPIES makes ${rkp_copy%%=*}, which the app's build already made"
 done
 for rkp_path in ${rkp_staged_paths[@]+"${rkp_staged_paths[@]}"}; do
   rkp_src="${rkp_path%%=*}"
@@ -374,14 +382,14 @@ if declare -F rk_manifest_fields >/dev/null; then
   rkp_field_text="$(set -e; rk_manifest_fields "$rkp_version")"
   rkp_status=$?
   set -e
-  (( rkp_status == 0 )) || rk_die "rk_manifest_fields failed (exit $rkp_status)"
+  (( rkp_status == 0 )) || rk_die "the app's own manifest fields failed; nothing was packaged."
   while IFS= read -r rkp_line; do
     [[ -n "$rkp_line" ]] || continue
     [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
-      || rk_die "rk_manifest_fields printed '$rkp_line', not \"key\": <one line of JSON>"
+      || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
     case "${BASH_REMATCH[1]}" in
       version|commit|dirty|built_at|signing|binary_sha256|binaries_sha256|bundles)
-        rk_die "rk_manifest_fields printed \"${BASH_REMATCH[1]}\", which the manifest's own field is" ;;
+        rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
     esac
     rkp_fields+=("${rkp_line%,}")
   done <<<"$rkp_field_text"
@@ -426,7 +434,7 @@ rkp_manifest_lines+=(${rkp_fields[@]+"${rkp_fields[@]}"})
 } > "$rkp_stage/manifest.json"
 # A field of the app's that isn't JSON would reach every install record.
 plutil -convert xml1 -o /dev/null -- "$rkp_stage/manifest.json" >/dev/null 2>&1 \
-  || rk_die "manifest.json is not JSON a property list can hold; check rk_manifest_fields:"$'\n'"$(cat "$rkp_stage/manifest.json")"
+  || rk_die "manifest.json is not JSON a property list can hold; check the app's manifest fields:"$'\n'"$(cat "$rkp_stage/manifest.json")"
 
 # --- Archive -----------------------------------------------------------------
 

@@ -30,6 +30,7 @@ printf '%s\n' \
   'rk_build() {' \
   '  echo "build ${GIT_CONFIG_COUNT:-unset} ${GIT_CONFIG_KEY_1:-} ${GIT_CONFIG_VALUE_1:-} prompt=${GIT_TERMINAL_PROMPT:-}" >>"$RKT_HOOKS"' \
   '  rkt_sample_rk_build' \
+  '  [ -z "${RKT_BUILD_STRAY:-}" ] || echo "$RK_ROOT/nothing-built"' \
   '  if [ -n "${RKT_FOREIGN:-}" ]; then' \
   '    xcrun clang -dynamiclib -install_name /opt/homebrew/lib/libgreet.dylib -o "$RK_LOG_DIR/libgreet.dylib" src/viewer/greeting.c' \
   '    xcrun clang -o "$RK_LOG_DIR/build/sample-foreign" src/sample-tool.c "$RK_LOG_DIR/libgreet.dylib"' \
@@ -45,9 +46,11 @@ printf '%s\n' \
   '}' \
   'rk_preflight() {' \
   '  echo "preflight" >>"$RKT_HOOKS"' \
-  '  [ -z "${RKT_PREFLIGHT_FAILS:-}" ] || { echo "no graphics card here" >&2; return 1; }' \
+  '  [ "${RKT_PREFLIGHT_FAILS:-}" != quiet ] || return 1' \
+  '  [ -z "${RKT_PREFLIGHT_FAILS:-}${RKT_PREFLIGHT_SAYS:-}" ] || echo "checking for a graphics card"' \
+  '  [ -z "${RKT_PREFLIGHT_FAILS:-}" ] || { echo "no graphics card here." >&2; return 1; }' \
   '}' \
-  'rk_manifest_fields() { rk_say "Adding the app'"'"'s fields"; [ -z "${RKT_FIELDS:-}" ] || printf "%s\n" "$RKT_FIELDS"; }' \
+  'rk_manifest_fields() { rk_say "Adding the app'"'"'s fields"; [ -z "${RKT_FIELDS_FAIL:-}" ] || return 3; [ -z "${RKT_FIELDS:-}" ] || printf "%s\n" "$RKT_FIELDS"; }' \
   'eval "rkt_sample_$(declare -f rk_checks)"' \
   'rkt_lint() {' \
   '  rk_say "lint passed in 0 s"' \
@@ -166,7 +169,7 @@ rkt_check "a copy: carries its source's identifier" test "$(identifier_of "$pkg/
 rkt_check "a copy: never signed itself" test "$(grep -- '--sign' "$rkt_tmp/logs/codesign" | grep -c 'sample-copy' || true)" = 0
 rkt_check "a copy: both binaries in binaries_sha256" grep -q '"binaries_sha256": "sample-copy:[0-9a-f]* sample-tool:' "$pkg/manifest.json"
 package RKT_COPIES="sample-copy=nothing"
-rkt_check "a copy of no binary: refused" rkt_says "RK_BINARY_COPIES copies nothing, which rk_build printed no binary of"
+rkt_check "a copy of no binary: refused" rkt_says "RK_BINARY_COPIES copies nothing, which the app's build made no binary of"
 package RKT_COPIES="a=b=c"
 rkt_check "a malformed copy: exits 2" test "$rkt_status" = 2
 
@@ -219,8 +222,15 @@ rkt_check "--preflight runs rk_preflight" grep -qx preflight "$RKT_HOOKS"
 rkt_check "--preflight: builds nothing" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
 rkt_run "$app" env RKT_PREFLIGHT_FAILS=1 bin/package --preflight
 rkt_check "rk_preflight refusing: exits 1" test "$rkt_status" = 1
-rkt_check "rk_preflight refusing: its words" rkt_says "no graphics card here"
-rkt_check "rk_preflight refusing: says so" rkt_says "rk_preflight says this machine can't build sample-tool"
+rkt_check "rk_preflight refusing: says so, its last line the reason" \
+  test "$(cat "$rkt_tmp/out")" = "checking for a graphics card
+bin/package: this machine can't build sample-tool: no graphics card here."
+rkt_run "$app" env RKT_PREFLIGHT_FAILS=quiet bin/package --preflight
+rkt_check "rk_preflight refusing without a word: says so, with no reason" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/package: this machine can't build sample-tool."
+rkt_run "$app" env RKT_PREFLIGHT_SAYS=1 bin/package --preflight
+rkt_check "rk_preflight passing: what it said is still shown" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:checking for a graphics card"
 package RKT_PREFLIGHT_FAILS=1
 rkt_check "rk_preflight refusing: nothing is built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
 
@@ -229,11 +239,21 @@ rkt_check "a field of the app's: packages" test "$rkt_status" = 0
 rkt_check "a field of the app's: in the manifest" grep -qF '  "tools": {"sample-tool": "0.0.1"},' "$pkg/manifest.json"
 rkt_check "a field of the app's: the manifest is still JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
 package RKT_FIELDS='"version": "9.9.9"'
-rkt_check "a field the manifest owns: refused" rkt_says "rk_manifest_fields printed \"version\", which the manifest's own field is"
+rkt_check "a field the manifest owns: refused" rkt_says "the app's manifest fields hold \"version\", which is the manifest's own field"
 package RKT_FIELDS='"tools": {"sample-tool": '
 rkt_check "a field that isn't JSON: refused" rkt_says "manifest.json is not JSON a property list can hold"
 package RKT_FIELDS='tools = 1'
-rkt_check "a line that isn't a field: refused" rkt_says "rk_manifest_fields printed 'tools = 1'"
+rkt_check "a line that isn't a field: refused" rkt_says "the app's manifest fields hold 'tools = 1'"
+package RKT_FIELDS_FAIL=1
+rkt_check "rk_manifest_fields failing: exits 1" test "$rkt_status" = 1
+rkt_check "rk_manifest_fields failing: says so in plain words" \
+  rkt_says "bin/package: the app's own manifest fields failed; nothing was packaged."
+rkt_check "rk_manifest_fields failing: names neither the hook nor its status" rkt_not_says "rk_manifest_fields"
+package RKT_BUILD_STRAY=1
+rkt_check "the build naming a path that is no artifact: refused in plain words" \
+  rkt_says "/nothing-built, which is no built binary or .app bundle."
+rkt_check "the build naming a path that is no artifact: the hook's contract on a second line" \
+  rkt_says "  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
 
 echo "package-core: gh's sign-in, lent to the build"
 

@@ -200,7 +200,8 @@ rk_signing_obtain() {
     case "$RK_KEY_VIA" in
       local|remote) return 0 ;;
     esac
-    echo "rk_key_source set RK_KEY_VIA to '$RK_KEY_VIA', not local or remote" >&2
+    echo "the app's key source answered '$RK_KEY_VIA', not local or remote" >&2
+    echo "  (rk_key_source sets RK_KEY_VIA to local or remote.)" >&2
     return 1
   fi
   # Bare, so set -e holds in the app's rk_fetch_failed, which it may call.

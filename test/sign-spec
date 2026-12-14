@@ -167,7 +167,9 @@ rkt_check "the hook refusing: says how to build without it" rkt_says "To build w
 
 signs "the hook saying neither local nor remote" via elsewhere --
 rkt_check "neither local nor remote: refused" test "$rkt_status" = 1
-rkt_check "neither local nor remote: says so" rkt_says "rk_key_source set RK_KEY_VIA to 'elsewhere', not local or remote"
+rkt_check "neither local nor remote: says so, in plain words" rkt_says "the app's key source answered 'elsewhere', not local or remote"
+rkt_check "neither local nor remote: the hook's contract, on a second line" \
+  rkt_says "  (rk_key_source sets RK_KEY_VIA to local or remote.)"
 
 : >"$rkt_tmp/logs/codesign"
 signs "a command failing inside the hook" midfail --

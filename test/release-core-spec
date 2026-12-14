@@ -216,8 +216,9 @@ rm -f "${app:?}/untracked-by-a-check"
 # --- The app's own verification, the preamble, and the names -------------------
 
 : >"$RKT_HOOKS"
-refuses "rk_verify refusing" 1 "rk_verify stopped the release (exit 3); nothing was tagged or published." \
+refuses "rk_verify refusing" 1 "bin/release: the app's own checks of the archive stopped the release; nothing was tagged or published." \
   "${signing[@]}" RKT_VERIFY=refuse bin/release --dry-run
+rkt_check "rk_verify refusing: names neither the hook nor its status" eval 'rkt_not_says "rk_verify" && rkt_not_says "exit 3"'
 rkt_check "rk_verify refusing: its own words say why" rkt_says "the viewer says 0.0.0, not 0.0.1"
 rkt_check "rk_verify runs once ReleaseKit's own verification has passed" \
   test "$(grep -n 'archive verified' "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n 'the viewer says' "$rkt_tmp/out" | cut -d: -f1)"
@@ -226,12 +227,14 @@ rkt_check "rk_verify is given the unpacked archive folder, with its bundle, and 
 rkt_check "rk_verify refusing: the archive is not marked checked" test ! -e "$app/dist/.checked-commit"
 
 : >"$RKT_HOOKS"
-refuses "a failing command in rk_verify" 1 "rk_verify stopped the release (exit 1)" \
+refuses "a failing command in rk_verify" 1 "the app's own checks of the archive stopped the release" \
   "${signing[@]}" RKT_VERIFY=fail-first bin/release --dry-run
 rkt_check "a failing command in rk_verify: set -e holds inside it" test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
 
-refuses "rk_description_preamble failing" 1 "rk_description_preamble failed (exit 4); nothing was tagged or published." \
+refuses "rk_description_preamble failing" 1 "bin/release: the app's part of the release description failed; nothing was tagged or published." \
   "${signing[@]}" RKT_PREAMBLE_FAILS=1 bin/release --dry-run
+rkt_check "rk_description_preamble failing: names neither the hook nor its status" \
+  eval 'rkt_not_says "rk_description_preamble" && rkt_not_says "exit 4"'
 
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" RKT_NO_NEW_HOOKS=1 bin/release --dry-run

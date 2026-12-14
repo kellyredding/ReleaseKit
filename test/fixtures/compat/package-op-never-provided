@@ -3,7 +3,7 @@
 ==> Building sample-tool and Sample Viewer.app, optimized
 ==> Signing sample-tool (op)
 Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
-Waiting up to 2 minutes for it (RK_SIGNING_WAIT); Ctrl-C stops.
+Waiting up to 2 minutes for it; Ctrl-C stops.
 1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
 To build without it: bin/package --local --sign adhoc
 bin/package: signing failed

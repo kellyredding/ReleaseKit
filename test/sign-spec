@@ -279,10 +279,10 @@ rkt_check "RK_SIGNING_WAIT: stops by time, after 2 or 3 asks, not 20" \
 rkt_check "RK_SIGNING_WAIT: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"
 rkt_check "RK_SIGNING_WAIT: stopped in the bound plus one ask" eval 'test "$waited" -ge 2 -a "$waited" -le 5'
 rkt_check "RK_SIGNING_WAIT: says how long it waits, once, from the setting" \
-  test "$(grep -cxF "Waiting up to 3 seconds for it (RK_SIGNING_WAIT); Ctrl-C stops." "$rkt_tmp/out")" = 1
+  test "$(grep -cxF "Waiting up to 3 seconds for it; Ctrl-C stops." "$rkt_tmp/out")" = 1
 rkt_check "RK_SIGNING_WAIT: the lines and their order are 0.2.0's, the new line after the first failure" \
   test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
-Waiting up to 3 seconds for it (RK_SIGNING_WAIT); Ctrl-C stops.
+Waiting up to 3 seconds for it; Ctrl-C stops.
 1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
 The app's advice: relaunch the app, then run again.
 To build without it: bin/package --local --sign adhoc"
@@ -305,17 +305,17 @@ rkt_check "a pause longer than the wait: stops by the bound, not the pause" test
 waits "RK_SIGNING_TRIES with a long wait" none -- RKT_OP_FAILS=99 RK_SIGNING_WAIT=60 RK_SIGNING_TRIES=3
 rkt_check "RK_SIGNING_TRIES, when set, still caps the asks" test "$(rkt_calls op)/$rkt_status" = 3/1
 rkt_check "RK_SIGNING_TRIES: the wait's line still worded from RK_SIGNING_WAIT" \
-  rkt_says "Waiting up to 1 minute for it (RK_SIGNING_WAIT); Ctrl-C stops."
+  rkt_says "Waiting up to 1 minute for it; Ctrl-C stops."
 waits "the default wait" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2
-rkt_check "the default wait: 2 minutes" rkt_says "Waiting up to 2 minutes for it (RK_SIGNING_WAIT); Ctrl-C stops."
+rkt_check "the default wait: 2 minutes" rkt_says "Waiting up to 2 minutes for it; Ctrl-C stops."
 waits "a wait of 90" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=90
-rkt_check "a wait of 90: 90 seconds" rkt_says "Waiting up to 90 seconds for it (RK_SIGNING_WAIT); Ctrl-C stops."
+rkt_check "a wait of 90: 90 seconds" rkt_says "Waiting up to 90 seconds for it; Ctrl-C stops."
 for bad_wait in "" 0 -5 abc 1.5; do
   waits "a wait of '$bad_wait'" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT="$bad_wait"
   rkt_check "a wait of '$bad_wait': says so once, first, and waits the default" \
-    test "$(cat "$rkt_tmp/out")" = "RK_SIGNING_WAIT is \"$bad_wait\", not a number of seconds; waiting the default 2 minutes.
+    test "$(cat "$rkt_tmp/out")" = "The signing wait \"$bad_wait\" isn't a number of seconds; waiting the default 2 minutes.
 Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
-Waiting up to 2 minutes for it (RK_SIGNING_WAIT); Ctrl-C stops.
+Waiting up to 2 minutes for it; Ctrl-C stops.
 1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
 To build without it: bin/package --local --sign adhoc"
   rkt_check "a wait of '$bad_wait': still asks, and fails 1 as before" test "$(rkt_calls op)/$rkt_status" = 2/1
@@ -546,7 +546,7 @@ rkt_check "signing-identity, never approved: every ask ran to its end" test "$(e
 rkt_check "signing-identity, never approved: in the bound plus one ask" eval 'test "$waited" -ge 2 -a "$waited" -le 5'
 rkt_check "signing-identity, never approved: the lines, the new one once after the first failure" \
   test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to continue...
-Waiting up to 3 seconds for it (RK_SIGNING_WAIT); Ctrl-C stops.
+Waiting up to 3 seconds for it; Ctrl-C stops.
 bin/signing-identity: 1Password never approved this shell."
 rkt_check "signing-identity, never approved: exits 1" test "$rkt_status" = 1
 rm -f "${rkt_tmp:?}/logs/op"
@@ -554,6 +554,6 @@ identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=
 rkt_check "signing-identity: RK_OP_WAIT_TRIES, when set, still caps the asks" test "$(rkt_calls op)/$rkt_status" = 2/1
 identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RK_SIGNING_WAIT=abc RK_OP_WAIT_TRIES=2
 rkt_check "signing-identity, a wait that isn't a number: says so once, and waits the default" \
-  test "$(grep -cxF 'RK_SIGNING_WAIT is "abc", not a number of seconds; waiting the default 2 minutes.' "$rkt_tmp/out")/$(grep -cxF 'Waiting up to 2 minutes for it (RK_SIGNING_WAIT); Ctrl-C stops.' "$rkt_tmp/out")" = 1/1
+  test "$(grep -cxF 'The signing wait "abc" isn'"'"'t a number of seconds; waiting the default 2 minutes.' "$rkt_tmp/out")/$(grep -cxF 'Waiting up to 2 minutes for it; Ctrl-C stops.' "$rkt_tmp/out")" = 1/1
 
 rkt_done sign-spec

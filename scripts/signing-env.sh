@@ -78,7 +78,7 @@ rk_op_wait() {
   elif [[ "$bound" =~ ^[0-9]+$ ]] && (( 10#$bound > 0 )); then
     printf '%s' "$(( 10#$bound ))"
   else
-    echo "RK_SIGNING_WAIT is \"$bound\", not a number of seconds; waiting the default 2 minutes." >&2
+    echo "The signing wait \"$bound\" isn't a number of seconds; waiting the default 2 minutes." >&2
     printf '%s' 120
   fi
 }
@@ -89,7 +89,7 @@ rk_op_say_waiting() {
   local count="$1" unit=second
   if (( count >= 60 && count % 60 == 0 )); then count=$(( count / 60 )) unit=minute; fi
   if (( count != 1 )); then unit+=s; fi
-  echo "Waiting up to $count $unit for it (RK_SIGNING_WAIT); Ctrl-C stops." >&2
+  echo "Waiting up to $count $unit for it; Ctrl-C stops." >&2
 }
 
 # Succeeds when op is to be asked again after failing ATTEMPT times: the wait,

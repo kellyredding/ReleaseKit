@@ -1,0 +1,13 @@
+Builds sample-tool optimized, once its checks pass, signs it, and writes
+one archive for install.sh: <out>/sample-tool-darwin-arm64.tar.gz and its .sha256.
+
+Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
+       bin/package --preflight
+
+  --local      Allow uncommitted changes (for an update from a checkout).
+               Signs with the release identity when op is installed, ad-hoc
+               otherwise. Pass --sign adhoc to skip 1Password on purpose.
+  --sign       Force a signing mode. A release (no --local) always uses op.
+  --out        Where to write the archive (default: dist/).
+  --preflight  Check only that this machine can build a release (Apple
+               Silicon, macOS, the tools), then stop. bin/release runs it first.

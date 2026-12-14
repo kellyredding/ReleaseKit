@@ -1,15 +1,16 @@
 import XCTest
 
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
-/// shellcheck over every script, the script specs under test/, the installer
-/// self-test against both stand-ins, and the boundary with its own test.
+/// shellcheck over every script, the script specs under test/ (an app on
+/// 0.2.0's settings seeing 0.2.0's output among them), the installer self-test
+/// against both stand-ins, and the boundary with its own test.
 final class ScriptsTests: XCTestCase {
 
     func testShellcheckPassesEveryScript() throws {
         let scripts = try Self.files(in: "scripts") + Self.files(in: "bin") + [
             "test/installer", "test/installer-selftest",
             "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
-            "test/git-credentials-spec", "test/vendor-spec",
+            "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -43,6 +44,10 @@ final class ScriptsTests: XCTestCase {
 
     func testVendoring() throws {
         try assertPasses(["test/vendor-spec"])
+    }
+
+    func testAnAppOnTheLastMinorsSettingsSeesNoChange() throws {
+        try assertPasses(["test/compat-spec"])
     }
 
     func testTheBoundaryCheckPassesItsOwnTest() throws {

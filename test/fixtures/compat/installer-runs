@@ -1,0 +1,51 @@
+Installing sample-tool
+  From:      TMP/dist/sample-tool-darwin-arm64.tar.gz
+  Installed: not installed
+  New:       0.0.1 (COMMIT)
+  Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  App:       TMP/home/Applications/Sample Viewer.app
+  Signed by: ad-hoc (macOS will announce its background items as new)
+
+  Installed sample-tool
+  Installed Sample Viewer.app
+
+sample-tool 0.0.1 (COMMIT) is installed.
+Add TMP/home/.local/bin to your PATH to use the sample-tool command.
+exit 0
+sample-tool is up to date: 0.0.1 (COMMIT)
+exit 0
+Updating sample-tool
+  From:      example/sample-tool@v0.0.1
+  Installed: 0.0.1 (COMMIT)
+  New:       0.0.1 (COMMIT)
+  Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  App:       TMP/home/Applications/Sample Viewer.app
+  Signed by: ad-hoc (macOS will announce its background items as new)
+
+  Installed sample-tool
+  Installed Sample Viewer.app
+
+sample-tool 0.0.1 (COMMIT) is installed.
+Add TMP/home/.local/bin to your PATH to use the sample-tool command.
+exit 0
+Updating sample-tool
+  From:      example/sample-tool@v0.0.1
+  Installed: 0.0.1 (COMMIT)
+  New:       0.0.1 (COMMIT)
+  Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  App:       TMP/home/Applications/Sample Viewer.app
+  Signed by: ad-hoc (macOS will announce its background items as new)
+
+Preview only: nothing was changed. Run without --preview to install.
+exit 0
+Installs or updates sample-tool from its latest release on GitHub, through gh:
+
+  gh api -H 'Accept: application/vnd.github.raw' repos/example/sample-tool/contents/install.sh | bash
+
+Options (after bash -s -- when piped):
+  --version X.Y.Z   Install that release instead of the latest
+  --from ARCHIVE    Install a local archive written by bin/package
+  --preview         Show what would change, change nothing
+  --force           Reinstall even when already up to date
+  --no-register     Leave launchd and every other registration alone
+exit 0

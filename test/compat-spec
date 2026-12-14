@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# An app that sets none of the names, choices or hooks newer than 0.2.0 sees
+# what it saw on 0.2.0, byte for byte: the sample app's help, packaging, codesign
+# calls, manifest, a failing 1Password at this machine, a release's dry run and
+# its description, its assembled installer's every run, and test/installer's
+# lines. Each is compared with fixtures/compat, written by this spec run
+# against v0.2.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once
+# temporary paths, commits, checksums, dates and sizes are masked. gh, op,
+# security and codesign are fakes, and PATH holds nothing else but the system's.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+golden="${RKT_WRITE_GOLDEN:-}"
+expected="$here/fixtures/compat"
+mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/seen"
+export TMPDIR="$rkt_tmp/tmp"
+
+rkt_snapshot "$rkt_tmp/snapshot"
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
+export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
+
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+# shellcheck disable=SC2016 # expanded when the app runs
+printf '%s\n' \
+  "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
+  'rk_key_source() { printf "stand-in p12" >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }' \
+  '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source' \
+  >>"$app/bin/lib/app.sh"
+rkt_git -C "$app" commit -qam "sample-tool's pin and key source for the spec"
+origin="$rkt_tmp/origin.git"
+rkt_git init -q --bare "$origin"
+rkt_git -C "$app" remote add origin "$origin"
+rkt_git -C "$app" push -q origin main
+signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+# What differs from run to run, masked.
+compat_mask() {
+  sed -E \
+    -e "s#$rkt_tmp#TMP#g" \
+    -e 's#TMP/tmp/([^/ ]+)\.[A-Za-z0-9]{6}#TMP/tmp/\1.XXXXXX#g' \
+    -e 's#[0-9a-f]{64}#SHA256#g' \
+    -e 's#(^|[^0-9a-f])[0-9a-f]{12}([^0-9a-f]|$)#\1COMMIT\2#g' \
+    -e 's#(^|[^0-9a-f])[0-9a-f]{12}([^0-9a-f]|$)#\1COMMIT\2#g' \
+    -e 's#[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z#DATE#g' \
+    -e 's#\(([0-9.]+[KMB])\)#(SIZE)#g'
+}
+
+# Keeps the masked FILE as NAME, then compares it with the fixture or writes it.
+# Usage: same NAME FILE
+same() {
+  local name="$1"
+  compat_mask <"$2" >"$rkt_tmp/seen/$name"
+  if [ -n "$golden" ]; then
+    mkdir -p "$golden"
+    cp "$rkt_tmp/seen/$name" "$golden/$name"
+    echo "  wrote $name"
+    return 0
+  fi
+  rkt_check "$name: as 0.2.0 had it, byte for byte" \
+    diff -u "$expected/$name" "$rkt_tmp/seen/$name"
+}
+
+echo "compat: an app on 0.2.0's settings"
+
+rkt_run "$app" bin/package --help
+same package-help "$rkt_tmp/out"
+rkt_run "$app" bin/release --help
+same release-help "$rkt_tmp/out"
+
+: >"$rkt_tmp/logs/codesign"
+rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
+same package-adhoc "$rkt_tmp/out"
+same package-adhoc-codesign "$rkt_tmp/logs/codesign"
+mkdir -p "$rkt_tmp/unpacked"
+tar -xzf "$rkt_tmp/dist/$RKT_ASSET" -C "$rkt_tmp/unpacked"
+same manifest "$rkt_tmp/unpacked/sample-tool/manifest.json"
+
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+printf 'exit %s\n' "$rkt_status" >>"$rkt_tmp/out"
+same package-op-never-provided "$rkt_tmp/out"
+
+: >"$rkt_tmp/logs/codesign"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+printf 'exit %s\n' "$rkt_status" >>"$rkt_tmp/out"
+same release-dry-run "$rkt_tmp/out"
+same release-dry-run-codesign "$rkt_tmp/logs/codesign"
+
+# The assembled installer, run as a release installs it: from the archive, from
+# the release through a fake gh, forced, previewed, and asked for help.
+home="$rkt_tmp/home"
+mkdir -p "$home" "$rkt_tmp/inst-bin"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-gh" "$rkt_tmp/dist/$RKT_ASSET"
+  cat <<'FAKE'
+printf '%s\n' "$*" >>"$fake_log"
+case "${1:-} ${2:-}" in
+  "auth status") exit 0 ;;
+  "release view") echo v0.0.1; exit 0 ;;
+  "release download")
+    shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dir) dir="$2"; shift ;;
+        --pattern) case "$2" in *.sha256) cp "$fake_archive.sha256" "$dir/$2" ;; *) cp "$fake_archive" "$dir/$2" ;; esac; shift ;;
+      esac
+      shift
+    done
+    exit 0 ;;
+esac
+exit 1
+FAKE
+} >"$rkt_tmp/inst-bin/gh"
+chmod +x "$rkt_tmp/inst-bin/gh"
+: >"$rkt_tmp/logs/inst-gh"
+installs() {
+  (cd "$rkt_tmp/tmp" && env -i HOME="$home" PATH="$rkt_tmp/inst-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 bash -s -- "$@" --no-register <"$app/install.sh") 2>&1
+  echo "exit $?"
+}
+{
+  installs --from "$rkt_tmp/dist/$RKT_ASSET" || true
+  installs || true
+  installs --force || true
+  installs --preview || true
+  installs --help || true
+} >"$rkt_tmp/installs.out"
+same installer-runs "$rkt_tmp/installs.out"
+same installer-gh-calls "$rkt_tmp/logs/inst-gh"
+
+rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
+  --pass --no-register --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+same installer-test "$rkt_tmp/out"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+same vendor-check "$rkt_tmp/out"
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-spec

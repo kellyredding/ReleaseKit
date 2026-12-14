@@ -1,0 +1,8 @@
+ok    1 seeded 0 kept path(s) with random bytes
+ok    2 --from installs: 1 expected path(s), the archive's manifest, .local/bin/sample-tool --version
+ok    3 the same release through gh is up to date, and nothing moved
+ok    4 --force reinstalls, renaming .local/bin/sample-tool into place
+ok    5 --preview says nothing was changed, and nothing moved
+ok    6 the script cut in half runs nothing, and the whole of it is one { … }
+ok    7 every kept path is as seeded; launchctl, lsregister and security were never called, and codesign only showed or verified
+installer: install.sh passes

@@ -1,0 +1,24 @@
+Releases the version in VERSION: checks, packages a signed archive, verifies
+it, then tags vX.Y.Z and publishes a GitHub release marked latest with the
+archive and the notes in release-notes/vX.Y.Z.md, which must already be
+committed.
+
+Usage: bin/release [--dry-run] [--fresh]
+
+  --dry-run   Do everything up to the tag, and stop. Nothing is pushed or
+              published; the verified archive is left in dist/.
+  --fresh     Rerun the checks and rebuild, even when dist/ already holds an
+              archive checked and verified for this commit.
+
+A release right after a dry run of the same commit reuses that run's archive
+instead of rerunning every check and rebuilding; it is verified again first.
+
+A failing check stops the release. Fix it and release again: a check is never
+rerun until it passes.
+
+Safe to run again. After a failure it finishes what the earlier run left
+undone (the tag, its push, the GitHub release); once the release is complete
+it says so and exits.
+
+Run it from a real terminal: signing reads the release identity from
+1Password, whose approval does not reach a shell without one.

@@ -1,0 +1,31 @@
+==> Releasing sample-tool 0.0.1
+==> Running every check
+==> Packaging
+==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
+==> Checking sample-tool's source
+==> Building sample-tool and Sample Viewer.app, optimized
+==> Signing sample-tool (op)
+==> Wrote TMP/app/dist/sample-tool-darwin-arm64.tar.gz (SIZE)
+TMP/app/dist/sample-tool-darwin-arm64.tar.gz
+==> Verifying the archive
+    archive verified: sample-tool 0.0.1, signed by Sample Tool Release Signing (3064171442FE48CA98C043401B3449F73CA463B8)
+==> Running the app's own verification
+==> Dry run: stopping before the tag. Archive: TMP/app/dist/sample-tool-darwin-arm64.tar.gz
+==> The release description would be:
+
+Install or update:
+
+```bash
+gh api -H 'Accept: application/vnd.github.raw' repos/example/sample-tool/contents/install.sh | bash
+```
+
+Needs `gh`, signed in with access to example/sample-tool. Apple Silicon, macOS 14 or later.
+Install with the script, not a browser download: sample-tool is self-signed,
+and macOS blocks a browser download of it.
+
+Sample Viewer.app installs into ~/Applications beside the sample-tool command.
+
+## What's new
+
+- The first release of sample-tool, ReleaseKit's stand-in app.
+exit 0

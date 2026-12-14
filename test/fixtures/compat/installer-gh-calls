@@ -1,0 +1,9 @@
+auth status
+release view --repo example/sample-tool --json tagName --jq .tagName
+release download v0.0.1 --repo example/sample-tool --dir TMP/tmp/sample-tool-install.XXXXXX --pattern sample-tool-darwin-arm64.tar.gz --pattern sample-tool-darwin-arm64.tar.gz.sha256
+auth status
+release view --repo example/sample-tool --json tagName --jq .tagName
+release download v0.0.1 --repo example/sample-tool --dir TMP/tmp/sample-tool-install.XXXXXX --pattern sample-tool-darwin-arm64.tar.gz --pattern sample-tool-darwin-arm64.tar.gz.sha256
+auth status
+release view --repo example/sample-tool --json tagName --jq .tagName
+release download v0.0.1 --repo example/sample-tool --dir TMP/tmp/sample-tool-install.XXXXXX --pattern sample-tool-darwin-arm64.tar.gz --pattern sample-tool-darwin-arm64.tar.gz.sha256

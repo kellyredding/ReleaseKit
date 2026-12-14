@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "commit": "COMMIT",
+  "dirty": false,
+  "built_at": "DATE",
+  "signing": "adhoc",
+  "binary_sha256": "SHA256",
+  "bundles": [
+    {"name": "Sample Viewer.app", "identifier": "com.example.sample-tool.viewer", "version": "0.0.1", "sha256": "SHA256"}
+  ]
+}

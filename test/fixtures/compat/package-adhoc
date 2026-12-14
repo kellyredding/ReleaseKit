@@ -1,0 +1,6 @@
+==> Packaging sample-tool 0.0.1 (COMMIT), signing: adhoc
+==> Checking sample-tool's source
+==> Building sample-tool and Sample Viewer.app, optimized
+==> Signing sample-tool (adhoc)
+==> Wrote TMP/dist/sample-tool-darwin-arm64.tar.gz (SIZE)
+TMP/dist/sample-tool-darwin-arm64.tar.gz

@@ -88,7 +88,7 @@ rkt_sample_app() {
 # Their answers follow RKT_* variables: RKT_IDENTITY and RKT_CERT (the
 # signature codesign reports, and its certificate's bytes), RKT_FOUND_SHA1 (the
 # identity security finds), RKT_IMPORT_FAILS, RKT_OP_FAILS (op's failures
-# before it answers), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
+# before it answers) and RKT_OP_ERROR (what it says), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
 # published). Usage: rkt_fakes DIR
 rkt_fakes() {
   local dir="$1"
@@ -111,7 +111,7 @@ EOF
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$RKT_LOGS/op"
 n="$(wc -l <"$RKT_LOGS/op" | tr -d ' ')"
-[ "$n" -gt "${RKT_OP_FAILS:-0}" ] || { echo "[ERROR] not yet" >&2; exit 1; }
+[ "$n" -gt "${RKT_OP_FAILS:-0}" ] || { echo "${RKT_OP_ERROR:-[ERROR] not yet}" >&2; exit 1; }
 case " $* " in
   *" --out-file "*)
     while [ $# -gt 0 ]; do [ "$1" = --out-file ] && { printf 'stand-in p12' >"$2"; exit 0; }; shift; done ;;

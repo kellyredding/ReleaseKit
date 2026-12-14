@@ -222,9 +222,14 @@ entitlements `RK_ENTITLEMENTS` gives the identifier it is signed as, and
 verification holds it to them; entitlements for code signed without the
 hardened runtime are refused.
 
-When 1Password at this machine gives up for good, after ReleaseKit's own
-lines, the app's `rk_fetch_failed`, if it has one, can say what only the app
-knows (relaunching something, say).
+While 1Password's prompt is unanswered, signing asks again, every 3 seconds
+up to 20 times. When `op` says its
+CLI isn't signed in ("not currently signed in", "account is not signed in"),
+which no approval changes, it stops at once: "Nothing was signed: 1Password's
+CLI isn't signed in at this machine…". When 1Password at this machine gives
+up for good, either way, after ReleaseKit's own lines, the app's
+`rk_fetch_failed`, if it has one, can say what only the app knows
+(relaunching something, say).
 
 ## Adopting ReleaseKit: a checklist
 
@@ -389,7 +394,7 @@ answer.
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key | ignored |
-| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good, after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
+| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (after its tries, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes

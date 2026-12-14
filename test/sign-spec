@@ -219,6 +219,41 @@ signs_apart "a key source hook fetching itself" local -- RKT_OP_FAILS=99 RKT_FET
 rkt_check "a hook whose own fetch fails: ReleaseKit calls no rk_fetch_failed; the hook's side does" \
   test "$rkt_status/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/0
 
+# --- op signed out: no approval can help, so no retries ----------------------------
+
+# op 2.34.0's three ways of saying its CLI isn't signed in, each inside a line
+# shaped like op's errors.
+for signed_out in \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions" \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in this account" \
+  "[ERROR] 2026/01/02 03:04:05 the example.1password.com account is not signed in"; do
+  signs_apart "op signed out" none -- RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
+  rkt_check "op signed out (${signed_out:28}): asks op once, never again" test "$(rkt_calls op)" = 1
+  rkt_check "op signed out (${signed_out:28}): the signing fails 1" test "$rkt_status" = 1
+  rkt_check "op signed out (${signed_out:28}): rk_fetch_failed once, with op's error" \
+    test "$(grep -c '^fetch failed' "$RKT_HOOKS")/$(grep -cxF "fetch failed $signed_out" "$RKT_HOOKS")" = 1/1
+done
+rkt_check "op signed out: says nothing was signed, and why" \
+  rkt_says "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what sample-tool needs. op said: $signed_out"
+rkt_check "op signed out: says what to check" \
+  rkt_says "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+rkt_check "op signed out: never asks for an approval" rkt_not_says "Approve the 1Password prompt"
+rkt_check "op signed out: never says 1Password gave up after its tries" rkt_not_says "1Password never provided"
+rkt_check "op signed out: rk_fetch_failed after ReleaseKit's lines" \
+  test "$(line_of "Check that the 1Password app")" -lt "$(line_of "The app's advice")"
+rkt_check "op signed out: rk_fetch_failed before the signing's last words" \
+  test "$(line_of "The app's advice")" -lt "$(line_of 'To build without it')"
+signs_apart "op signed out, no rk_fetch_failed" none -- RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out"
+rkt_check "op signed out, no rk_fetch_failed: stops at once all the same" \
+  test "$rkt_status/$(rkt_calls op)" = 1/1
+signs_apart "op signed out, through a key source hook falling back to 1Password here" machine -- \
+  RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
+rkt_check "op signed out, through a hook running rk_signing_at_machine: stops at once, rk_fetch_failed once" \
+  test "$rkt_status/$(rkt_calls op)/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/1/1
+signs_apart "op failing another way" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3 RKT_FETCH_HINT=1 \
+  RKT_OP_ERROR="[ERROR] 2026/01/02 03:04:05 authorization prompt dismissed, please try again"
+rkt_check "op's other errors: still retried every try" test "$(rkt_calls op)/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 3/1
+
 # --- Bundles ----------------------------------------------------------------------
 
 echo "sign.sh, bundles"

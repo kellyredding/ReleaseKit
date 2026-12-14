@@ -44,8 +44,9 @@
 #       Called once, after a remote key, with how the signing ended. Its own
 #       status is ignored.
 #   rk_fetch_failed ERROR
-#       Called once when 1Password at this machine gives up for good, with
-#       op's last error, after ReleaseKit's own lines (rk_signing_at_machine),
+#       Called once when 1Password at this machine gives up for good (after
+#       its tries, or at once when op isn't signed in), with op's last error,
+#       after ReleaseKit's own lines (rk_signing_at_machine),
 #       everything it prints going to stderr: advice only the app knows. Its
 #       status is ignored. A key source hook that fetches some other way calls
 #       it itself when its own fetch gives up.
@@ -53,9 +54,20 @@
 RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 [[ -n "${RK_PIN_WHERE:-}" ]] || RK_PIN_WHERE="RK_RELEASE_SHA1 in the app's settings"
 
-# 1Password at this machine alone: FETCH until it succeeds or the tries run out.
-# RK_SIGNING_TRIES (default 20) and RK_SIGNING_PAUSE (seconds, default 3) shape
-# the retries. Usage: rk_signing_at_machine LABEL FETCH
+# Succeeds when op's ERROR says its CLI isn't signed in, which no approval
+# changes. op exits 1 for every failure, so its words are all there is to tell:
+# op 2.34.0's are "You are not currently signed in", "You are not currently
+# signed in this account" and "account is not signed in". MEASURED by an
+# adopting app: op run from that app, just replaced, fails so until it relaunches.
+# Usage: rk_op_signed_out ERROR
+rk_op_signed_out() {
+  [[ "$1" == *"not currently signed in"* || "$1" == *"account is not signed in"* ]]
+}
+
+# 1Password at this machine alone: FETCH until it succeeds or the tries run out,
+# or at once when op's CLI isn't signed in. RK_SIGNING_TRIES (default 20) and
+# RK_SIGNING_PAUSE (seconds, default 3) shape the retries, which give a prompt
+# still on screen time to be approved. Usage: rk_signing_at_machine LABEL FETCH
 rk_signing_at_machine() {
   local label="$1" fetch="$2" tries="${RK_SIGNING_TRIES:-20}" pause="${RK_SIGNING_PAUSE:-3}"
   local errors attempt last_error=""
@@ -66,6 +78,13 @@ rk_signing_at_machine() {
       return 0
     fi
     last_error="$(tail -n 1 "$errors")"
+    if rk_op_signed_out "$last_error"; then
+      rm -f "${errors:?}"
+      echo "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what $label needs. op said: $last_error" >&2
+      echo "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again." >&2
+      rk_signing_fetch_failed "$last_error"
+      return 1
+    fi
     (( attempt == 1 )) && echo "Approve the 1Password prompt to sign $label (op said: $last_error)" >&2
     (( attempt < tries )) && sleep "$pause"
   done

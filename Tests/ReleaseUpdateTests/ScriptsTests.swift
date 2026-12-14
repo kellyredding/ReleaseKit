@@ -10,7 +10,7 @@ final class ScriptsTests: XCTestCase {
         let scripts = try Self.files(in: "scripts") + Self.files(in: "bin") + [
             "test/installer", "test/installer-selftest",
             "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
-            "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec",
+            "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -36,6 +36,10 @@ final class ScriptsTests: XCTestCase {
 
     func testABundleSignedAndVerifiedWithAThrowawayIdentity() throws {
         try assertPasses(["test/bundle-spec"])
+    }
+
+    func testApprovalWordsNameTheAppAsAWordOfItsOwn() throws {
+        try assertPasses(["test/approval-spec"])
     }
 
     func testGitBorrowsGhsSignInForTheBuildAlone() throws {

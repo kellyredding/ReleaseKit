@@ -28,6 +28,8 @@
 #   RK_RELEASE_BRANCH    the branch releases are made from (default main)
 #   RK_RECORD_LINE       a line that ends the description and the tag's
 #                        message (optional; rk_approve may set it)
+#   RK_APPROVAL_NAMES    the names words approving a release must use, comma-
+#                        separated (optional; default RK_TOOL; approval.sh)
 #   RK_BINARY_COPIES, RK_STAGED_PATHS, RK_ALLOWED_LIBRARY_ROOTS, RK_ENTITLEMENTS
 #                        as bin/package takes them (package-core.sh)
 #
@@ -44,7 +46,9 @@
 #   rk_approve DRY_RUN TOOL VERSION
 #       Runs before anything else can refuse the release, DRY_RUN being true
 #       or false. A non-zero return refuses it; a line it leaves in
-#       RK_RECORD_LINE ends the description and the tag's message.
+#       RK_RECORD_LINE ends the description and the tag's message. Words it
+#       takes as approval are held to naming the app with rk_words_name_app
+#       and rk_refuse_unnamed (approval.sh, over RK_APPROVAL_NAMES).
 #   rk_verify PKG VERSION
 #       Runs once ReleaseKit's own verification of the archive passes, before
 #       anything is tagged, with PKG the unpacked archive folder. Exit 0 to go
@@ -64,6 +68,8 @@ rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$rkr_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
 . "$rkr_dir/artifacts.sh"
+# shellcheck source=SCRIPTDIR/approval.sh
+. "$rkr_dir/approval.sh"
 
 # A step's line goes where this script's own output goes, whatever a hook's
 # output is logged or captured into.

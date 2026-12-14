@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script is as written
+# approval.sh: whether words approving a release name the app as a word of its
+# own (rk_words_name_app), and the refusal when they don't (rk_refuse_unnamed).
+# Each case runs with every jq on PATH. bin/release's own use of them is in
+# release-core-spec.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+rkt_approval="$rkt_root/scripts/approval.sh"
+mkdir "$rkt_tmp/empty"
+
+# The status of rk_words_name_app TEXT, with the names RK_TOOL and
+# RK_APPROVAL_NAMES give (each unset when empty) and jq from $rkt_jq_dir.
+# Usage: rkt_name_status TOOL NAMES TEXT
+rkt_name_status() {
+  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$rkt_jq_dir:/bin")
+  [ -z "$1" ] || env+=(RK_TOOL="$1")
+  [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
+  local status=0
+  "${env[@]}" bash -c '. "$1"; rk_words_name_app "$2"' _ "$rkt_approval" "$3" >"$rkt_tmp/out" 2>&1 || status=$?
+  echo "$status"
+}
+
+# The app's one name, as RK_TOOL gives it by default, or several.
+rkt_tool=""
+rkt_names=""
+rkt_names_it() { rkt_check "${rkt_jq_label}names it: $1" test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2")" = 0; }
+rkt_doesnt() { rkt_check "${rkt_jq_label}doesn't name it: $1" test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2")" = 1; }
+# Each text is judged alone: one naming the app doesn't carry another that doesn't.
+# Usage: rkt_doesnt_beside NAME NAMING NOT-NAMING
+rkt_doesnt_beside() {
+  rkt_check "${rkt_jq_label}doesn't name it: $1" \
+    test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2") $(rkt_name_status "$rkt_tool" "$rkt_names" "$3")" = "0 1"
+}
+
+echo "approval"
+
+rkt_jqs="$(type -ap jq | awk '!seen[$0]++')"
+[ -n "$rkt_jqs" ] || { echo "approval-spec: jq is not installed: brew install jq" >&2; exit 1; }
+while IFS= read -r rkt_jq; do
+  rkt_jq_dir="${rkt_jq%/*}"
+  rkt_jq_label="($("$rkt_jq" --version)) "
+
+  rkt_tool="sample-tool"
+  rkt_names=""
+  # As a lead's message, the words quoted from it, or a release-notes question.
+  rkt_names_it "a message in capitals, after a curly apostrophe and a run of spaces" \
+    "Notes look good. Go ahead, it’s   time to RELEASE Sample-Tool."
+  rkt_names_it "the words quoted from a message" "it's time to release sample-tool"
+  rkt_names_it "after a comma, at the end" "sounds good, sample-tool"
+  rkt_names_it "a question" "Do you approve the release notes for sample-tool 1.2.3, so the release can go ahead?"
+  rkt_names_it "a question in capitals, with a possessive" \
+    "Do you approve the release notes for (SAMPLE-TOOL's) 1.2.3, so the release can go ahead?"
+  rkt_names_it "with a curly possessive" "sample-tool’s notes look good"
+  rkt_names_it "before a full stop" "release sample-tool."
+  rkt_names_it "after a line break" $'Looks good.\nsample-tool can go'
+  rkt_doesnt "a message naming only its first part" "it's time to release sample"
+  rkt_doesnt "a message naming it inside another word" "it's time to release sample-tool-extras"
+  rkt_doesnt_beside "words naming only its first part, from a message that names it at its start" \
+    "sample-tool is ready: it's time to release sample" "it's time to release sample"
+  rkt_doesnt_beside "words that don't name it, from a message that does before a colon" \
+    "Go ahead with sample-tool: it's time to release it" "it's time to release it"
+  rkt_doesnt_beside "a question naming only its first part, though its summary names it" \
+    "The notes for sample-tool 1.2.3 are attached." \
+    "Do you approve the release notes for sample 1.2.3, so the release can go ahead?"
+  rkt_doesnt "a question naming it inside another word" \
+    "Do you approve the release notes for mysample-tool 1.2.3, so the release can go ahead?"
+  rkt_doesnt "with an underscore after it" "release sample-tool_2"
+  rkt_doesnt "with a digit after it" "release sample-tool2"
+  rkt_doesnt "with an underscore for its hyphen" "release sample_tool"
+  rkt_doesnt "with a space for its hyphen" "release sample tool"
+  rkt_doesnt "no words" ""
+
+  rkt_names="Q+, Q Plus, q-plus"
+  rkt_names_it "the first of several names" "release Q+"
+  rkt_names_it "a name with a +, in lower case, before a full stop" "go ahead, release q+."
+  rkt_names_it "a name with a +, with a curly possessive" "Q+’s notes look good"
+  rkt_names_it "a name with a +, in parentheses" "the notes (Q+) look good"
+  rkt_names_it "a name of two words" "Release Q Plus"
+  rkt_names_it "a name of two words, with a line break and spaces between" $'release q\n  plus now'
+  rkt_names_it "a hyphenated name, in capitals, with a possessive" "Q-PLUS's notes look good"
+  rkt_doesnt "only a name's first letter" "release Q"
+  rkt_doesnt "a name with a +, with another + after it" "release Q++"
+  rkt_doesnt "a name with a +, with a + before it" "release C+Q+"
+  rkt_doesnt "a name with a +, with a letter after it" "release Q+x"
+  rkt_doesnt "a name of two words, inside a longer word" "release Q Plusses"
+  rkt_doesnt "a name of two words, run together" "release qplus"
+  rkt_doesnt "a hyphenated name inside another word" "release q-plus-extras"
+  rkt_doesnt "RK_TOOL, when RK_APPROVAL_NAMES names the app" "release sample-tool"
+
+  rkt_names="x.y"
+  rkt_names_it "a name with a full stop" "release x.y now"
+  rkt_doesnt "a name with a full stop, any character in its place" "release xay now"
+done <<<"$rkt_jqs"
+
+rkt_jq_dir="${rkt_jq%/*}"
+rkt_check "no names: returns 2" test "$(rkt_name_status "" "" "release it")" = 2
+rkt_check "no names: says so" rkt_says "bin/release: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
+rkt_check "only commas and spaces: returns 2" test "$(rkt_name_status sample-tool " , " "release sample-tool")" = 2
+rkt_jq_dir="$rkt_tmp/empty"
+rkt_check "no jq: returns 2" test "$(rkt_name_status sample-tool "" "release sample-tool")" = 2
+rkt_check "no jq: says so" rkt_says "needs jq, which is not installed: brew install jq"
+
+# Usage: rkt_refuse NAMES ARGUMENT...
+rkt_refuse() {
+  rkt_status=0
+  env -u RK_TOOL RK_TOOL=sample-tool RK_APPROVAL_NAMES="$1" bash -c '. "$1"; shift; rk_refuse_unnamed "$@"; echo "went on"' \
+    _ "$rkt_approval" "${@:2}" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+rkt_refuse "" "message m-0001"
+rkt_check "rk_refuse_unnamed exits 1" test "$rkt_status" = 1
+rkt_check "rk_refuse_unnamed names the app" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name sample-tool as a word of its own."
+rkt_refuse "" "message m-0001" "a release goes only on words about it; ask again."
+rkt_check "rk_refuse_unnamed adds why, ending it once" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name sample-tool as a word of its own: a release goes only on words about it; ask again."
+rkt_refuse " Q+ , Q Plus" "the question"
+rkt_check "rk_refuse_unnamed names the first of several names" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: the question doesn't name Q+ as a word of its own."
+
+rkt_done approval-spec

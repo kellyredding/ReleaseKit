@@ -15,6 +15,9 @@ trap 'rm -rf "${rkt_tmp:?}"' EXIT
 rkt_snapshot "$rkt_tmp/snapshot"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+# The one real tool beside the system's: approval.sh matches words with jq.
+rkt_jq="$(command -v jq)" || { echo "release-core-spec: jq is not installed: brew install jq" >&2; exit 1; }
+ln -s "$rkt_jq" "$fakebin/jq"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
 export RKT_HOOKS="$rkt_tmp/hooks.log"
@@ -39,6 +42,7 @@ printf '%s\n' \
   '    refuse) return 1 ;;' \
   '    die) rk_die "the app says no" ;;' \
   '    record) RK_RECORD_LINE="Released on the app'"'"'s own check, by ${RKT_APPROVER:-no one}." ;;' \
+  '    named) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \
   '  esac' \
   '}' \
   'rk_release_checks() {' \
@@ -69,6 +73,7 @@ printf '%s\n' \
   '  echo "Sample Viewer $1 installs into ~/Applications."' \
   '}' \
   'RK_DISPLAY_NAME="${RKT_DISPLAY_NAME:-}"' \
+  'RK_APPROVAL_NAMES="${RKT_APPROVAL_NAMES:-}"' \
   'RK_SIGNING_LABEL="${RKT_SIGNING_LABEL:-}"' \
   'RK_SIGNING_PROGRESS_LABEL="${RKT_SIGNING_PROGRESS_LABEL:-}"' \
   'RK_DESCRIPTION_NOUN="${RKT_DESCRIPTION_NOUN:-}"' \
@@ -127,6 +132,19 @@ rkt_check "an app option reaches the approval hook" grep -qx "approve true sampl
 
 printf 'nope\n' >"$app/VERSION"
 refuses "a malformed VERSION" 1 "VERSION holds 'nope', not a version like 1.2.3." bin/release --dry-run
+
+# The approval hook holds words to naming the app with approval.sh's
+# functions, which the core gives it; a malformed VERSION is the next refusal.
+refuses "words naming the app, as RK_TOOL names it, pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_WORDS="Release Sample-Tool's notes" bin/release
+refuses "words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
+refuses "words not naming the app" 1 \
+  "bin/release: the question doesn't name sample-tool as a word of its own: it approves another app's release." \
+  env RKT_APPROVE=named RKT_WORDS="release sample-tool-extras" bin/release
+rkt_check "words not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "words naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "the question doesn't name Sample as a word of its own" \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample-tool" bin/release
 printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run

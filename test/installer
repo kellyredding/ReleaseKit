@@ -31,7 +31,9 @@
 #                       app's own, or a throwaway one), as the certificate of
 #                       every signature it shows, so an installer that refuses
 #                       anything not signed with its pinned certificate can be
-#                       tested on an archive signed ad hoc
+#                       tested on an archive signed ad hoc. For the app's own:
+#                       codesign -d --extract-certificates=PREFIX ARTIFACT, on
+#                       anything its release signed, writes it as PREFIX0
 #   --authority NAME    the fake codesign shows every signature as signed by
 #                       NAME (Authority=NAME); --verify stays the real one's
 #

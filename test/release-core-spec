@@ -29,7 +29,7 @@ app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
-  "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
+  'RK_RELEASE_SHA1="${RKT_PIN_SET-'"$RKT_PIN"'}"' \
   'rk_app_option() {' \
   '  case "$1" in' \
   '    --approver) [ $# -ge 2 ] || rk_usage_die "--approver needs a value"; RKT_APPROVER="$2"; RK_OPTION_TAKES=2 ;;' \
@@ -149,6 +149,11 @@ printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run
 rkt_git -C "$app" checkout -q VERSION
+
+: >"$RKT_HOOKS"
+refuses "no pin" 2 "bin/release: no signing identity is pinned: RK_RELEASE_SHA1 in bin/lib/app.sh is empty." \
+  "${signing[@]}" RKT_PIN_SET="" bin/release --dry-run
+rkt_check "no pin: refused before any check or build" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
 
 rkt_git -C "$app" switch -qc elsewhere
 refuses "a branch other than main" 1 "releases are made from main (currently on elsewhere)." bin/release --dry-run

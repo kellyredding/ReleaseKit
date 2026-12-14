@@ -297,6 +297,9 @@ up for good, either way, after ReleaseKit's own lines, the app's
     An installer that refuses anything not signed with its pinned
     certificate is given `--certificate` (the app's public certificate, DER)
     and `--authority` (its identity's name), so the ad hoc archive passes.
+    To get the certificate, run
+    `codesign -d --extract-certificates=PREFIX ARTIFACT` on any artifact a
+    release signed. It writes the certificate as `PREFIX0`; commit that file.
 11. Run the gates: `make check`, `make install-test`,
     `bin/package --preflight` and `bin/release --dry-run`. Do it before the
     first real release.
@@ -335,7 +338,7 @@ reaches ReleaseKit.
 | `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
-| `RK_RELEASE_SHA1` | signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
+| `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
 | `RK_PIN_WHERE` | signing | no | where the app keeps its pin, for messages |
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
 | `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |

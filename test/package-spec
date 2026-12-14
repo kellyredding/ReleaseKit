@@ -35,6 +35,13 @@ printf '%s\n' \
   '    xcrun clang -o "$RK_LOG_DIR/build/sample-foreign" src/sample-tool.c "$RK_LOG_DIR/libgreet.dylib"' \
   '    echo "$RK_LOG_DIR/build/sample-foreign"' \
   '  fi' \
+  '  if [ -n "${RKT_FAT_FOREIGN:-}" ]; then' \
+  '    xcrun clang -arch x86_64 -dynamiclib -install_name /opt/homebrew/lib/libgreet.dylib -o "$RK_LOG_DIR/libgreet.dylib" src/viewer/greeting.c' \
+  '    xcrun clang -arch x86_64 -o "$RK_LOG_DIR/fat-x86_64" src/sample-tool.c "$RK_LOG_DIR/libgreet.dylib"' \
+  '    xcrun clang -arch arm64 -o "$RK_LOG_DIR/fat-arm64" src/sample-tool.c' \
+  '    lipo -create -output "$RK_LOG_DIR/build/sample-fat" "$RK_LOG_DIR/fat-arm64" "$RK_LOG_DIR/fat-x86_64"' \
+  '    echo "$RK_LOG_DIR/build/sample-fat"' \
+  '  fi' \
   '}' \
   'rk_preflight() {' \
   '  echo "preflight" >>"$RKT_HOOKS"' \
@@ -174,6 +181,9 @@ rkt_check "a library from Homebrew: refused" rkt_says "sample-foreign links a li
 rkt_check "a library from Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
 package RKT_FOREIGN=1 RKT_LIB_ROOTS="/opt/homebrew/lib/"
 rkt_check "a library under an allowed root: packages" test "$rkt_status" = 0
+package RKT_FAT_FOREIGN=1
+rkt_check "a universal binary, one slice of which links Homebrew: refused" rkt_says "sample-fat links a library outside the system"
+rkt_check "a universal binary, one slice of which links Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
 echo "package-core: rk_preflight and rk_manifest_fields"
 
 : >"$RKT_HOOKS"

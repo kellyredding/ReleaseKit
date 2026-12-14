@@ -79,8 +79,9 @@ rk_artifact_sha256() {
 }
 
 # The libraries FILE loads from Homebrew or /usr/local, one a line, but those
-# under a root RK_ALLOWED_LIBRARY_ROOTS lists. A release binary that loads one
-# starts only on machines that happen to have it where this one does.
+# under a root RK_ALLOWED_LIBRARY_ROOTS lists, from every slice of a universal
+# file. A release binary that loads one starts only on machines that happen to
+# have it where this one does.
 # Usage: rk_foreign_libraries FILE
 rk_foreign_libraries() {
   local line lib root allowed
@@ -94,7 +95,7 @@ rk_foreign_libraries() {
       if [[ "$lib" == "$root"* ]]; then allowed=true; fi
     done
     if ! $allowed; then printf '%s\n' "$lib"; fi
-  done < <(otool -L "$1" 2>/dev/null)
+  done < <(otool -arch all -L "$1" 2>/dev/null)
 }
 
 # Refuses, naming it, a library ARTIFACT's Mach-O files load from outside the

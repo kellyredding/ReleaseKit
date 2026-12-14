@@ -214,6 +214,23 @@ RK_RELEASE_SHA1="…"   # bin/signing-identity show prints it
 
 Signing fetches the identity into a throwaway keychain, checks it is the
 pinned one, signs, and deletes the keychain. The login keychain is never used.
+While it signs, the throwaway keychain is on the user keychain search list:
+every `security` call goes through the one `security` found on `PATH` when the
+signing starts, and when it ends, Ctrl-C included, the throwaway keychain is
+taken off the list as it is then, leaving any other keychain on it. The list
+is never set empty or to a keychain that doesn't exist. A list with no
+keychain on it that exists refuses the signing before anything is added, and
+one whose other keychains are gone by the end is put back without them, or
+left as it is, with one line saying so.
+
+**An app that signs on its own,** outside `sign.sh`, and changes the keychain
+search list should do the same: find `security` once, as an absolute path, and
+make every call through it, so a call can never reach another `security` than
+the one that read the list; add and remove only its own keychain, on the list
+as read at that moment, never a copy read earlier; never set an empty list or
+one naming a keychain that doesn't exist; ignore Ctrl-C while it writes the
+list; and run its tests with `HOME` set to a sandbox, since `security` keeps
+the user search list under `HOME`.
 A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
 signed inside-out: each piece of its nested code first, deepest first, then
 the bundle itself, as its `CFBundleIdentifier`. Nothing is signed with the
@@ -540,8 +557,9 @@ own `update` command.
 `swift test` from the repository root runs everything: the specs, the
 optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
-`test/` (one signs and verifies the sample app's bundle with a throwaway
-identity made for the run, in a sandboxed `HOME`; another holds an app on the
+`test/` (every one that signs does so in a sandboxed `HOME`, and fails if this
+machine's keychain search list changed; one signs and verifies the sample
+app's bundle with a throwaway identity made for the run; another holds an app on the
 last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-boundary`, which refuses any app's or person's name).

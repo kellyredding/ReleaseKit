@@ -106,6 +106,20 @@ says how in its README commit.
   `TMPDIR`, and a sandboxed run's files would land outside the sandbox.
 - `test/installer` and everything under `scripts/` reach apps by vendoring, so
   each must run from `APP/vendor/ReleaseKit/` as well as from here.
-- The signing specs that use a real identity make it for the run and set
-  `HOME` to a sandbox: the keychain search list `sign.sh` changes is then the
-  sandbox's, never the machine's.
+- A script that changes the keychain search list finds `security` once, as an
+  absolute path, and makes every call through it: a call by name can reach
+  another `security` than the one that read the list, and write a fake's list
+  into the machine's (OBSERVED: a test's fake `security`, deleted while its
+  signings still ran, let their restores reach the real one). It checks every
+  path before it writes the list back: it adds and removes only its own
+  keychain, on the list as it is at that moment, never a copy read earlier, so
+  signings side by side keep each other's; it never sets an empty list or a
+  keychain that doesn't exist; and it ignores Ctrl-C while it writes.
+- Every spec that runs `sign.sh` sets `HOME` to a sandbox before it signs
+  (`rkt_sandbox_home`), and `rkt_done` fails it if this machine's keychain
+  search list changed. `security` keeps the user search list under `HOME`
+  (MEASURED, macOS 26.6: `security list-keychains -d user` lists nothing under
+  an empty sandboxed `HOME`, and the sandbox's own login keychain once one is
+  there), so even a real `security` reached by mistake changes only the
+  sandbox's. The specs that use a real identity make it for the run, and a
+  login keychain for the sandbox.

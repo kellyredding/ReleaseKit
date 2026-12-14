@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# The boundary's own test: a clean copy of this checkout passes; each word the
+# boundary refuses, planted alone in a fresh copy, fails it with the planted
+# file and line named; a file named for one fails naming its path; near misses
+# and the two allowances pass, and the allowances allow nothing else.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp:?}"' EXIT
+
+failures=0
+tcb_fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
+
+# A fresh copy of this checkout, less its build products and git, at $tmp/copy.
+tcb_copy() {
+  rm -rf "${tmp:?}/copy"
+  mkdir "$tmp/copy"
+  (cd "$root" && tar -cf - --exclude ./.build --exclude ./.swiftpm --exclude ./.git .) | (cd "$tmp/copy" && tar -xf -)
+}
+
+# Runs the check on the copy; sets tcb_status and tcb_output.
+tcb_run() {
+  tcb_status=0
+  tcb_output="$("$root/bin/check-boundary" "$tmp/copy" 2>&1)" || tcb_status=$?
+}
+
+# Usage: tcb_refuses WHAT EXPECTED-IN-OUTPUT
+tcb_refuses() {
+  tcb_run
+  if [ "$tcb_status" != 1 ]; then
+    tcb_fail "$1 exits $tcb_status, not 1"
+  elif [[ $tcb_output != *"$2"* ]]; then
+    tcb_fail "$1 isn't reported as $2: $tcb_output"
+  fi
+}
+
+tcb_copy
+tcb_run
+[ "$tcb_status" = 0 ] || tcb_fail "the clean copy fails: $tcb_output"
+
+refused=(
+  '// Kx' 'let kx = 1' 'kx-hub' 'kx_hub' 'KxHub' 'kxhub' 'machine_id' 'import Publisher' '@testable import Publisher'
+  'import KartPublish' 'kart-cloud' 'kart' 'PocketBase' 'pocketbase' 'hub' 'pb-api' 'KartKit' '.package(path: "../kit")'
+  'a-plus' 'a_plus' 'A_PLUS_LEAD_PROJECT' 'APlus' 'A Plus' 'A+' 'workspace_id' 'signing-route.sh' 'ap_signing_obtain'
+  'com.kellyredding.Example' 'Kelly' 'kelly' 'Galaxy' 'Assist Ant' 'claude-persona' 'Conduit' 'Berth' 'Trellis'
+  'Mac' 'this mac' 'phone' 'Phone' 'Android' 'android-keystore' 'mac-p12'
+)
+for word in "${refused[@]}"; do
+  tcb_copy
+  printf 'import Foundation\n\n%s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
+  tcb_refuses "'$word'" "Sources/ReleaseUpdate/Planted.swift:3:"
+done
+
+tcb_copy
+: >"$tmp/copy/test/fixtures/hub.sh"
+tcb_refuses "a file named hub.sh" "test/fixtures/hub.sh"
+tcb_copy
+mkdir "$tmp/copy/Galaxy"
+tcb_refuses "a folder named Galaxy" "Galaxy"
+
+for word in 'GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+'; do
+  tcb_copy
+  printf 'import Foundation\n\n// %s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
+  tcb_run
+  [ "$tcb_status" = 0 ] || tcb_fail "the near miss '$word' fails: $tcb_output"
+done
+
+url='https://github.com/kellyredding/ReleaseKit.git'
+tcb_copy
+printf '\n%s\n' "$url" >>"$tmp/copy/README.md"
+printf '\n%s\n' "$url" >>"$tmp/copy/MAINTAINING.md"
+tcb_run
+[ "$tcb_status" = 0 ] || tcb_fail "the repository's URL in README.md and MAINTAINING.md fails: $tcb_output"
+tcb_copy
+printf '// %s\n' "$url" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
+tcb_refuses "the repository's URL in a .swift file" "Planted.swift:1:"
+tcb_copy
+printf '\n%s, for Kelly\n' "$url" >>"$tmp/copy/README.md"
+tcb_refuses "a refused word beside the URL in README.md" "README.md:"
+tcb_copy
+printf '\nhttps://github.com/kellyredding/OtherKit\n' >>"$tmp/copy/README.md"
+tcb_refuses "another of the owner's repositories in README.md" "README.md:"
+tcb_copy
+printf '\nKelly\n' >>"$tmp/copy/LICENSE"
+tcb_refuses "a name on a LICENSE line other than Copyright" "LICENSE:"
+
+if [ "$failures" -ne 0 ]; then
+  echo "test-check-boundary: $failures failed" >&2
+  exit 1
+fi
+echo "test-check-boundary: ok"

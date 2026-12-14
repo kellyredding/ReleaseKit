@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ReleaseKit names no app, no person and no person's tool, so any app can take
+# it: every app's names are settings it passes in. Refuses each such name in
+# any file, and in any file's or folder's name. Prints each hit as file:line,
+# and each path whose name holds one.
+#
+#   bin/check-boundary [DIR]     # DIR defaults to this checkout
+#
+# The repository's own URL may appear in README.md and MAINTAINING.md, and
+# LICENSE's Copyright line names its holder; nothing else is allowed. This
+# script and its test hold the names they refuse, and are not scanned.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+[ $# -le 1 ] || { echo "usage: bin/check-boundary [DIR]" >&2; exit 2; }
+dir="${1:-$root}"
+[ -d "$dir" ] || { echo "check-boundary: no directory $dir" >&2; exit 2; }
+
+# One alternative a line, matched with grep -E. Word-bounded where a near miss
+# is common: GitHub, macOS, hubris and karts all pass.
+cb_patterns=(
+  -e '(^|[^A-Za-z0-9_])[Kk][Xx]([^A-Za-z0-9_]|$)'
+  -e 'kx-hub|kx_hub|KxHub|kxhub|machine_id'
+  -e '^[[:space:]]*(@testable[[:space:]]+)?import[[:space:]]+(Publisher|KartPublish)([^A-Za-z0-9_]|$)'
+  -e '(^|[^A-Za-z0-9_])([Kk]art|[Hh]ub|pb-api)([^A-Za-z0-9_]|$)'
+  -e 'kart-cloud|[Pp]ocket[Bb]ase|KartKit|KartPublish|\.\./kit'
+  -e 'a-plus|a_plus|A_PLUS|APlus|A Plus|workspace_id|signing-route|ap_signing'
+  -e '(^|[^A-Za-z0-9_])A\+'
+  -e 'com\.kellyredding\.'
+  -e '[Kk]elly'
+  -e '(^|[^A-Za-z0-9_])(Galaxy|Assist Ant|claude-persona|Conduit|Berth|Trellis)([^A-Za-z0-9_]|$)'
+  -e '(^|[^A-Za-z0-9_])([Mm]ac|[Pp]hone|[Aa]ndroid)([^A-Za-z0-9_]|$)'
+)
+
+# The text of FILE as the check reads it: README.md and MAINTAINING.md less
+# the repository's URL, LICENSE less its Copyright line. Usage: cb_text FILE
+cb_text() {
+  case "$1" in
+    ./README.md|./MAINTAINING.md) sed 's#github\.com/kellyredding/ReleaseKit##g' "$1" ;;
+    ./LICENSE) sed 's/^Copyright .*$//' "$1" ;;
+    *) cat "$1" ;;
+  esac
+}
+
+hits=""
+names=""
+cd "$dir"
+while IFS= read -r -d '' file; do
+  case "$file" in ./bin/check-boundary|./bin/test-check-boundary) continue ;; esac
+  # Binary files are skipped, as grep -I skips them.
+  grep -Iq . "$file" 2>/dev/null || continue
+  found="$(cb_text "$file" | grep -nE "${cb_patterns[@]}" || true)"
+  # shellcheck disable=SC2001 # a prefix on every line of several
+  [ -z "$found" ] || hits+="$(sed "s|^|${file#./}:|" <<<"$found")"$'\n'
+done < <(find . \( -name .git -o -name .build -o -name .swiftpm \) -prune -o -type f -print0)
+names="$(find . \( -name .git -o -name .build -o -name .swiftpm \) -prune -o -mindepth 1 -print \
+  | sed 's|^\./||' | grep -E "${cb_patterns[@]}" || true)"
+
+if [ -n "$hits$names" ]; then
+  [ -z "$hits" ] || printf '%s' "$hits" >&2
+  [ -z "$names" ] || printf '%s\n' "$names" >&2
+  echo "check-boundary: ReleaseKit names an app, a person or a person's tool; an app passes its names in as settings" >&2
+  exit 1
+fi
+echo "check-boundary: clean"

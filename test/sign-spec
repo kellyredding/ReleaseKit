@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
 # sign.sh, signing-env.sh and signing-identity: ad-hoc signing, the refusals
-# before 1Password, and the key source hook's contract. op, security and
-# codesign are fakes (codesign signs ad hoc), and PATH holds nothing else but
-# the system's, so no case reaches 1Password or a keychain.
+# before 1Password, the key source hook's contract, and the keychain search
+# list put back. op, security and codesign are fakes (codesign signs ad hoc),
+# PATH holds nothing else but the system's, and HOME is a sandbox, so no case
+# reaches 1Password or a keychain, and this machine's search list stays as it is.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
@@ -11,6 +12,7 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_sandbox_home
 
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
@@ -27,6 +29,7 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   midfail       a command in the hook fails before it would answer remote
 #   machine       the hook runs rk_signing_at_machine, as a hook falling back does
 # With RKT_DONE_FAILS set, rk_key_done fails before its last line; with
+# RKT_DONE_REMOVES set, it removes that file, as the signing ends; with
 # RKT_FETCH_HINT set, the app defines rk_fetch_failed, which gives its advice
 # on stdout, then fails partway and returns 3.
 driver="$rkt_tmp/driver.sh"
@@ -42,6 +45,7 @@ RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
 rk_key_done() {
   [ -z "${RKT_DONE_FAILS:-}" ] || false
   echo "key done $*" >>"$RKT_HOOKS"
+  [ -z "${RKT_DONE_REMOVES:-}" ] || rm -f "${RKT_DONE_REMOVES:?}"
 }
 if [ -n "${RKT_FETCH_HINT:-}" ]; then
   rk_fetch_failed() {
@@ -77,9 +81,14 @@ signs() {
   cp /usr/bin/true "$rkt_tmp/stand-in"
   : >"$RKT_HOOKS"
   rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
+  rkt_keychains_reset
   rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="$arg" \
     "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
 }
+# The keychain the fake security starts its list with, and the throwaway one
+# the last signing made.
+login="$rkt_tmp/keychains/login.keychain-db"
+kc_of_run() { sed -n 's/^create-keychain -p [^ ]* //p' "$rkt_tmp/logs/security" | tail -1; }
 
 echo "sign.sh"
 
@@ -113,8 +122,11 @@ rkt_check "no hook: retries 1Password, then reads the file and its password once
 rkt_check "no hook: says to approve 1Password's prompt" rkt_says "Approve the 1Password prompt to sign sample-tool"
 rkt_check "no hook: signs as com.example.sample-tool.stand-in" \
   grep -q -- "--identifier com.example.sample-tool.stand-in" "$rkt_tmp/logs/codesign"
+rkt_check "no hook: adds the throwaway keychain to the search list as it was" \
+  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | head -1)" = "list-keychains -d user -s $login $(kc_of_run)"
 rkt_check "no hook: puts the keychain search list back" \
-  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | tail -1)" = "list-keychains -d user -s /Users/example/Library/Keychains/login.keychain-db"
+  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | tail -1)" = "list-keychains -d user -s $login"
+rkt_check "no hook: the search list is as it was, exactly" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 
 # --- The key source hook --------------------------------------------------------
 
@@ -191,6 +203,7 @@ signs_apart() {
   cp /usr/bin/true "$rkt_tmp/stand-in"
   : >"$RKT_HOOKS"
   rm -f "${rkt_tmp:?}/logs/op"
+  rkt_keychains_reset
   rkt_status=0
   (cd "$rkt_tmp" && env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="" "${account[@]}" "$@" \
     bash "$driver" op "$rkt_tmp/stand-in") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
@@ -324,15 +337,17 @@ waits "1Password providing after a retry, in a TMPDIR of its own" none -- RKT_OP
 rkt_check "providing after a retry: signs, leaving nothing in TMPDIR" test "$rkt_status/$(left_in_tmp)" = 0/0
 
 # Ctrl-C, as a terminal sends it: SIGINT to the signing's whole process group,
-# while op's first ask is running.
+# while op's first ask is running; the search list reading empty then, as a
+# 0.3.0 signing once read it and put the empty list back.
 rm -rf "${run_tmp:?}"
 mkdir "$run_tmp"
 rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/op-ended"
 : >"$rkt_tmp/logs/security"
+rkt_keychains_reset
 cp /usr/bin/true "$rkt_tmp/stand-in"
 set -m
 env PATH="$fakebin:$system_path" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" RKT_OP_FAILS=99 RKT_OP_SLEEP=5 \
-  RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
+  RKT_EMPTY_READS=1 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
 ctrlc_pid=$!
 set +m
 for _ in $(seq 100); do [ ! -s "$rkt_tmp/logs/op" ] || break; sleep 0.1; done
@@ -344,9 +359,117 @@ rkt_check "Ctrl-C: op's error file was in the signing's work folder" test "$ctrl
 rkt_check "Ctrl-C: ends the signing (130)" test "$ctrlc_status" = 130
 rkt_check "Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$ctrlc_pid" 2>/dev/null'
 rkt_check "Ctrl-C: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
-rkt_check "Ctrl-C: puts the keychain search list back" \
-  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | tail -1)" = "list-keychains -d user -s /Users/example/Library/Keychains/login.keychain-db"
+rkt_check "Ctrl-C before the throwaway keychain was added: sets no search list" \
+  eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "Ctrl-C, the list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "Ctrl-C: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
+
+# --- The keychain search list -----------------------------------------------------
+
+echo "sign.sh, the keychain search list"
+
+# The incident it guards: the fake security gone before the signing's trap
+# runs, a working security later on PATH. The trap must never reach it.
+vanishing="$rkt_tmp/vanishing" tripwire="$rkt_tmp/tripwire"
+mkdir -p "$vanishing" "$tripwire"
+cp "$fakebin/security" "$vanishing/security"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$tripwire/security"
+chmod +x "$tripwire/security"
+rm -f "${rkt_tmp:?}/logs/tripwire"
+signs "the fake security gone before the trap" remote -- \
+  PATH="$vanishing:$tripwire:$fakebin:$system_path" RKT_DONE_REMOVES="$vanishing/security"
+rkt_check "security gone before the trap: the signing still ends 0" test "$rkt_status" = 0
+rkt_check "security gone before the trap: the fake was used until then" test "$(rkt_calls security)" -gt 0
+rkt_check "security gone before the trap: no other security is ever reached" test "$(rkt_calls tripwire)" = 0
+rkt_check "security gone before the trap: the restore fails quietly" rkt_not_says "security"
+rkt_check "security gone before the trap: HOME is the sandbox's" test "$HOME" = "$rkt_tmp/signing-home"
+
+# The list the incident read: a keychain that doesn't exist here.
+printf '%s\n' /Users/example/Library/Keychains/login.keychain-db >"$rkt_tmp/keychains/bad-list"
+signs "a search list naming a keychain that doesn't exist" remote -- RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/bad-list"
+rkt_check "a list of keychains that don't exist: nothing is signed" test "$rkt_status" = 1
+rkt_check "a list of keychains that don't exist: no search list is set" \
+  eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "a list of keychains that don't exist: says so, in one plain line" \
+  rkt_says "Nothing was signed: the keychain search list names no keychain that exists, so it was left as it is."
+rkt_check "a list of keychains that don't exist: as it was" \
+  test "$(cat "$rkt_tmp/keychains/bad-list")" = /Users/example/Library/Keychains/login.keychain-db
+
+signs "a search list reading empty" remote -- RKT_EMPTY_READS=1
+rkt_check "a list reading empty: nothing is signed, no search list is set" \
+  eval 'test "$rkt_status" = 1 && ! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "a list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+
+# A keychain on the list that is gone by the time the list is put back.
+: >"$rkt_tmp/keychains/extra.keychain-db"
+printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/two-list"
+signs "a keychain gone before the list is put back" remote -- \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/two-list" RKT_DONE_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
+rkt_check "a keychain gone by the restore: signs" test "$rkt_status" = 0
+rkt_check "a keychain gone by the restore: put back without it" test "$(cat "$rkt_tmp/keychains/two-list")" = "$login"
+rkt_check "a keychain gone by the restore: says so, in one plain line" \
+  rkt_says "The keychain search list was put back without $rkt_tmp/keychains/extra.keychain-db, which doesn't exist."
+: >"$rkt_tmp/keychains/extra.keychain-db"
+printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/one-list"
+signs "every other keychain gone before the list is put back" remote -- \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/one-list" RKT_DONE_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
+rkt_check "every other keychain gone by the restore: never sets the list empty" \
+  test "$(grep -c '^list-keychains -d user -s' "$rkt_tmp/logs/security")" = 1
+rkt_check "every other keychain gone by the restore: says so, in one plain line" \
+  rkt_says "The keychain search list wasn't put back: no keychain on it but the signing's own exists."
+
+# Two signings at once: the first holds in codesign, its keychain on the list,
+# while the second runs from start to end.
+cp /usr/bin/true "$rkt_tmp/stand-in-first"
+cp /usr/bin/true "$rkt_tmp/stand-in-second"
+rkt_keychains_reset
+: >"$rkt_tmp/logs/security"
+gate="$rkt_tmp/gate"
+rm -f "${gate:?}" "${gate:?}.waiting"
+env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
+  bash "$driver" op "$rkt_tmp/stand-in-first" >"$rkt_tmp/first.out" 2>&1 &
+first_pid=$!
+for _ in $(seq 100); do [ ! -e "$gate.waiting" ] || break; sleep 0.1; done
+first_kc="$(kc_of_run)"
+rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
+  bash "$driver" op "$rkt_tmp/stand-in-second"
+second_status="$rkt_status"
+second_kc="$(kc_of_run)"
+list_between="$(cat "$RKT_KEYCHAIN_LIST")"
+: >"$gate"
+first_status=0
+wait "$first_pid" || first_status=$?
+rkt_check "two signings at once: both sign" test "$first_status/$second_status" = 0/0
+rkt_check "two signings at once: the second adds its keychain to the first's" \
+  grep -qxF "list-keychains -d user -s $login $first_kc $second_kc" "$rkt_tmp/logs/security"
+rkt_check "two signings at once: the second, done, leaves the first's keychain on the list" \
+  test "$list_between" = "$(printf '%s\n' "$login" "$first_kc")"
+rkt_check "two signings at once: the list is as it was once both are done" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+
+# A second Ctrl-C while the list is being put back: the first while codesign
+# runs, the second once the restore's write has begun.
+rm -f "${gate:?}" "${gate:?}.waiting" "${rkt_tmp:?}/logs/set-begun"
+rkt_keychains_reset
+: >"$rkt_tmp/logs/security"
+set -m
+env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
+  RKT_SLOW_SET=2 bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
+twice_pid=$!
+set +m
+for _ in $(seq 100); do [ ! -e "$gate.waiting" ] || break; sleep 0.1; done
+twice_kc="$(kc_of_run)"
+kill -INT -- "-$twice_pid"
+for _ in $(seq 100); do [ ! -e "$rkt_tmp/logs/set-begun" ] || break; sleep 0.1; done
+twice_began="$(test -e "$rkt_tmp/logs/set-begun" && echo yes || echo no)"
+kill -INT -- "-$twice_pid" 2>/dev/null || true
+twice_status=0
+wait "$twice_pid" || twice_status=$?
+twice_dead="$(grep -cxF "$twice_kc" "$RKT_KEYCHAIN_LIST" || true)"
+rkt_check "a second Ctrl-C: reached while the list was being put back" test "$twice_began" = yes
+rkt_check "a second Ctrl-C: the first ends the signing (130)" test "$twice_status" = 130
+rkt_check "a second Ctrl-C: the list names no deleted keychain" test "$twice_dead" = 0
+rkt_check "a second Ctrl-C: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "a second Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$twice_pid" 2>/dev/null'
 
 # --- Bundles ----------------------------------------------------------------------
 
@@ -489,6 +612,7 @@ rkt_check "sign.sh refuses a link to a bundle" rkt_says "sign.sh: not a binary o
 tiny_bundle "$bundle"
 cp /usr/bin/true "$rkt_tmp/stand-in"
 : >"$RKT_HOOKS"
+rkt_keychains_reset
 rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
   bash "$driver" op "$bundle" "$rkt_tmp/stand-in"
 rkt_check "a bundle with the release identity: signs" test "$rkt_status" = 0

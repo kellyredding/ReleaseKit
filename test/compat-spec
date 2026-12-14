@@ -9,7 +9,7 @@
 # added by hand since, and every app sees it: package-op-never-provided's
 # "Waiting up to 2 minutes for it; Ctrl-C stops.", which 0.3.0 prints once
 # 1Password has failed once (RK_SIGNING_WAIT). gh, op, security and codesign
-# are fakes, and PATH holds nothing else but the system's.
+# are fakes, PATH holds nothing else but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-spec.XXXXXX")"
@@ -24,6 +24,7 @@ mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/seen"
 export TMPDIR="$rkt_tmp/tmp"
 
 rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # The sample app, packaged, signed and verified with a real identity: a
 # throwaway self-signed certificate made here, handed to the signing by the
-# key source hook, in a sandboxed HOME, so the keychain search list it changes
-# is the sandbox's and never this machine's. bin/release --dry-run then checks
-# the bundle, its nested code and the binary against that pin, with the real
-# security and codesign; gh and op are fakes, and op is never asked.
+# key source hook, in a sandboxed HOME with a login keychain of its own, so the
+# keychain search list it changes is the sandbox's and never this machine's.
+# bin/release --dry-run then checks the bundle, its nested code and the binary
+# against that pin, with the real security and codesign; gh and op are fakes,
+# and op is never asked.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-bundle-spec.XXXXXX")"
@@ -13,12 +14,16 @@ trap 'rm -rf "${rkt_tmp:?}"' EXIT
 . "$here/lib/helpers.sh"
 
 rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
+home="$HOME"
+# Signing refuses a search list with no keychain on it that exists.
+/usr/bin/security create-keychain -p "throwaway-$$" "$home/Library/Keychains/login.keychain-db"
+sandbox_list="$(/usr/bin/security list-keychains -d user)"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 rm -f "${fakebin:?}/security" "${fakebin:?}/codesign"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"
-real_list="$(security list-keychains -d user)"
 
 # The throwaway identity, named as the sample app's.
 identity="$rkt_tmp/identity"
@@ -46,9 +51,6 @@ rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
 rkt_git -C "$app" push -q origin main
 
-home="$rkt_tmp/home"
-mkdir -p "$home/Library/Preferences"
-
 echo "a bundle, with a throwaway identity"
 
 : >"$RKT_HOOKS"
@@ -62,9 +64,9 @@ rkt_check "a dry run: verifies every artifact against the throwaway pin" \
   rkt_says "archive verified: sample-tool 0.0.1, signed by $RKT_IDENTITY ($pin)"
 rkt_check "a dry run: the signing is reported signed, once" test "$(grep -c '^key done sample-tool signed' "$RKT_HOOKS")" = 1
 rkt_check "a dry run: never asked op" test "$(rkt_calls op)" = 0
-rkt_check "this machine's keychain search list is as it was" test "$(security list-keychains -d user)" = "$real_list"
-rkt_check "the sandbox's search list is as it was, empty" \
-  test -z "$(HOME="$home" security list-keychains -d user)"
+rkt_check "the sandbox's search list held its own login keychain" \
+  grep -q "^ *\".*/signing-home/Library/Keychains/login.keychain-db\"\$" <<<"$sandbox_list"
+rkt_check "the sandbox's search list is as it was" test "$(/usr/bin/security list-keychains -d user)" = "$sandbox_list"
 
 unpacked="$rkt_tmp/unpacked"
 mkdir -p "$unpacked"

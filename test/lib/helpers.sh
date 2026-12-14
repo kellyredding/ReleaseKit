@@ -53,8 +53,15 @@ rkt_not_says() {
   }
 }
 
-# Usage: rkt_done SPEC-NAME; exits 1 when a check failed.
+# Usage: rkt_done SPEC-NAME; exits 1 when a check failed, or when this
+# machine's keychain search list changed since rkt_sandbox_home.
 rkt_done() {
+  if [ -n "${rkt_real_home:-}" ]; then
+    rkt_check "this machine's keychain search list is as it was" \
+      test "$(rkt_real_list)" = "$rkt_real_list_before"
+    rkt_check "this machine's keychain search list still has its login keychain" \
+      grep -qF "\"$rkt_real_home/Library/Keychains/login.keychain-db\"" <<<"$(rkt_real_list)"
+  fi
   echo "$1: $rkt_passed passed, $rkt_failed failed"
   [ "$rkt_failed" = 0 ]
 }
@@ -84,13 +91,33 @@ rkt_sample_app() {
   rkt_git -C "$dest" commit -qm "sample-tool"
 }
 
+# HOME, exported, a sandbox of the spec's own with Library/Preferences, where
+# security keeps the user keychain search list: a real security reached by
+# mistake changes the sandbox's list, never this machine's. This machine's list
+# is read first, and again by rkt_done; reading it is all a spec does to it.
+# Usage: rkt_sandbox_home, before any signing
+rkt_sandbox_home() {
+  rkt_real_home="$HOME"
+  rkt_real_list_before="$(rkt_real_list)"
+  export HOME="$rkt_tmp/signing-home"
+  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains"
+}
+rkt_real_list() { HOME="$rkt_real_home" /usr/bin/security list-keychains -d user; }
+
+# The fake security's search list (RKT_KEYCHAIN_LIST, one path a line) back to
+# the one keychain it starts with, which exists. Usage: rkt_keychains_reset
+rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$RKT_KEYCHAIN_LIST"; }
+
 # Fakes in DIR for gh, op, security and codesign, logging to $rkt_tmp/logs.
 # Their answers follow RKT_* variables: RKT_IDENTITY and RKT_CERT (the
 # signature codesign reports, and its certificate's bytes), RKT_FOUND_SHA1 (the
 # identity security finds), RKT_IMPORT_FAILS, RKT_OP_FAILS (op's failures
 # before it answers) and RKT_OP_ERROR (what it says), RKT_OP_SLEEP (seconds each
 # op call takes, logged as op-ended when it has), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
-# published). Usage: rkt_fakes DIR
+# published). security keeps its search list in RKT_KEYCHAIN_LIST; its first
+# RKT_EMPTY_READS reads of it answer nothing, and its RKT_SLOW_SET'th write
+# leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
+# leaves GATE.waiting and signs once GATE exists. Usage: rkt_fakes DIR
 rkt_fakes() {
   local dir="$1"
   mkdir -p "$dir" "$rkt_tmp/logs"
@@ -126,8 +153,21 @@ EOF
 printf '%s\n' "$*" >>"$RKT_LOGS/security"
 case "$1" in
   list-keychains)
-    [ $# -eq 3 ] && echo '    "/Users/example/Library/Keychains/login.keychain-db"'
+    if [ $# -eq 3 ]; then
+      reads="$(grep -cx 'list-keychains -d user' "$RKT_LOGS/security")"
+      [ "$reads" -gt "${RKT_EMPTY_READS:-0}" ] || exit 0
+      while IFS= read -r kc; do printf '    "%s"\n' "$kc"; done <"$RKT_KEYCHAIN_LIST"
+    else
+      shift 4
+      if [ "$(grep -c '^list-keychains -d user -s' "$RKT_LOGS/security")" = "${RKT_SLOW_SET:-}" ]; then
+        : >"$RKT_LOGS/set-begun"
+        sleep 1
+      fi
+      if [ $# -eq 0 ]; then : >"$RKT_KEYCHAIN_LIST"; else printf '%s\n' "$@" >"$RKT_KEYCHAIN_LIST"; fi
+    fi
     exit 0 ;;
+  create-keychain) : >"${!#}" ;;
+  delete-keychain) rm -f "${2:?}" ;;
   import) [ -z "${RKT_IMPORT_FAILS:-}" ] ;;
   find-identity) printf '  1) %s "%s"\n     1 identities found\n' "${RKT_FOUND_SHA1:-$RKT_PIN}" "$RKT_IDENTITY" ;;
   *) exit 0 ;;
@@ -138,6 +178,10 @@ EOF
 printf '%s\n' "$*" >>"$RKT_LOGS/codesign"
 case " $* " in
   *" --sign "*)
+    if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
+      : >"$RKT_CODESIGN_GATE.waiting"
+      for _ in $(seq 200); do [ ! -e "$RKT_CODESIGN_GATE" ] || break; sleep 0.1; done
+    fi
     args=()
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -162,7 +206,10 @@ EOF
   export RKT_PIN
   export RKT_ASSET="sample-tool-darwin-arm64.tar.gz"
   export RKT_STATE="$rkt_tmp/state"
-  mkdir -p "$RKT_STATE"
+  mkdir -p "$RKT_STATE" "$rkt_tmp/keychains"
+  : >"$rkt_tmp/keychains/login.keychain-db"
+  export RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/list"
+  rkt_keychains_reset
 }
 
 # The number of lines in a fake's log. Usage: rkt_calls TOOL

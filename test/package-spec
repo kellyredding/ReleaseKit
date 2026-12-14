@@ -4,8 +4,8 @@
 # bundle's version and identifier, copied binaries, staged paths, the allowed
 # library roots, rk_preflight, rk_manifest_fields, a hook's own lines reaching
 # the terminal while the rest is logged, and gh's sign-in lent to the build.
-# gh, op, security and codesign are fakes (codesign signs ad hoc for real), and
-# PATH holds nothing else but the system's.
+# gh, op, security and codesign are fakes (codesign signs ad hoc for real),
+# PATH holds nothing else but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-spec.XXXXXX")"
@@ -14,6 +14,7 @@ trap 'rm -rf "${rkt_tmp:?}"' EXIT
 . "$here/lib/helpers.sh"
 
 rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"

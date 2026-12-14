@@ -3,8 +3,9 @@
 # release-core.sh and package-core.sh through the sample app: each refusal
 # before the slow part, the approval hook, a failing check, and a dry run and
 # a release end to end. The app's origin is a bare repository in the scratch
-# folder; gh, op, security and codesign are fakes, and PATH holds nothing else
-# but the system's, so no case can reach GitHub, 1Password or a keychain.
+# folder; gh, op, security and codesign are fakes, PATH holds nothing else but
+# the system's, and HOME is a sandbox, so no case can reach GitHub, 1Password
+# or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-spec.XXXXXX")"
@@ -13,6 +14,7 @@ trap 'rm -rf "${rkt_tmp:?}"' EXIT
 . "$here/lib/helpers.sh"
 
 rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 # The one real tool beside the system's: approval.sh matches words with jq.

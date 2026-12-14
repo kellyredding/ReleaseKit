@@ -120,15 +120,53 @@ rk_sign() (
   rks_item="${!RK_SIGNING_OP_ITEM_VAR}"
   rks_label="${RK_SIGNING_LABEL:-${RK_DISPLAY_NAME:-${RK_TOOL:-the release}}}"
 
+  # Every security call goes through this one path, found once: found again by
+  # name, a later call could reach another security than the one that read.
+  rks_security="$(type -P security)" || { echo "Nothing was signed: macOS's security tool isn't on PATH." >&2; exit 1; }
+  [[ "$rks_security" == /* ]] || rks_security="$PWD/$rks_security"
+
   rks_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign.XXXXXX")"
   rks_kc="$rks_work/release-signing.keychain-db"
+  # The list may name it by its physical path: TMPDIR is under /var, a link.
+  rks_kc_physical="$(cd "$rks_work" && pwd -P)/release-signing.keychain-db"
   rks_kcpass="$(/usr/bin/openssl rand -hex 24)"
 
-  rks_orig_list=()
-  while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"; line="${line%\"}"; line="${line#\"}"
-    [[ -n "$line" ]] && rks_orig_list+=("$line")
-  done < <(security list-keychains -d user)
+  # The user keychain search list as it is now, one path a line, into rks_list.
+  rks_read_list() {
+    local out line
+    out="$("$rks_security" list-keychains -d user)" || return
+    rks_list=()
+    while IFS= read -r line; do
+      line="${line#"${line%%[![:space:]]*}"}"; line="${line%\"}"; line="${line#\"}"
+      [[ -z "$line" ]] || rks_list+=("$line")
+    done <<<"$out"
+  }
+  # Takes this signing's keychain off the list as it is now, so a signing
+  # running beside this one keeps its own. Never sets an empty list, or a path
+  # that doesn't exist.
+  # shellcheck disable=SC2329 # run by the trap below
+  rks_restore() {
+    [[ -x "$rks_security" ]] || return 0
+    rks_read_list 2>/dev/null || return 0
+    local path on=false kept=() gone=()
+    for path in ${rks_list[@]+"${rks_list[@]}"}; do
+      if [[ "$path" == "$rks_kc" || "$path" == "$rks_kc_physical" ]]; then on=true
+      elif [[ -e "$path" ]]; then kept+=("$path")
+      else gone+=("$path")
+      fi
+    done
+    $on || return 0
+    if (( ${#kept[@]} == 0 )); then
+      echo "The keychain search list wasn't put back: no keychain on it but the signing's own exists." >&4
+      return 0
+    fi
+    if (( ${#gone[@]} == 1 )); then
+      echo "The keychain search list was put back without ${gone[0]}, which doesn't exist." >&4
+    elif (( ${#gone[@]} > 1 )); then
+      echo "The keychain search list was put back without ${gone[*]}, which don't exist." >&4
+    fi
+    "$rks_security" list-keychains -d user -s "${kept[@]}" 2>/dev/null || true
+  }
 
   # A signing whose key came from the hook tells it how it ended, once,
   # however the signing ends.
@@ -152,8 +190,11 @@ rk_sign() (
   rks_cleanup() {
     if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&4; fi
     rks_report failed "signing $rks_label failed at this machine"
-    security list-keychains -d user -s ${rks_orig_list[@]+"${rks_orig_list[@]}"} || true
-    security delete-keychain "$rks_kc" 2>/dev/null || true
+    # A second Ctrl-C would cut the list's write short, leaving it naming the
+    # keychain deleted next.
+    trap '' INT TERM HUP
+    rks_restore
+    "$rks_security" delete-keychain "$rks_kc" 2>/dev/null || true
     rm -rf "${rks_work:?}"
   }
   trap rks_cleanup EXIT
@@ -190,27 +231,34 @@ rk_sign() (
     || rks_fail "no identity came back" "$rks_returned returned no identity file or no password."
   rks_identity="$RK_RELEASE_SHA1"
 
-  security create-keychain -p "$rks_kcpass" "$rks_kc"
+  "$rks_security" create-keychain -p "$rks_kcpass" "$rks_kc"
   # No auto-lock and no lock on sleep: a keychain that locks mid-run raises a
   # password dialog for a password no one knows.
-  security set-keychain-settings "$rks_kc"
-  security unlock-keychain -p "$rks_kcpass" "$rks_kc"
-  if ! security import "$rks_work/signing.p12" -k "$rks_kc" -P "$rks_p12pass" -T /usr/bin/codesign >/dev/null; then
+  "$rks_security" set-keychain-settings "$rks_kc"
+  "$rks_security" unlock-keychain -p "$rks_kcpass" "$rks_kc"
+  if ! "$rks_security" import "$rks_work/signing.p12" -k "$rks_kc" -P "$rks_p12pass" -T /usr/bin/codesign >/dev/null; then
     [[ "$RK_KEY_VIA" == remote ]] || exit 1
     rks_fail "the password didn't open the identity" "the password from $rks_source didn't open its identity file."
   fi
   rks_p12pass=""
-  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$rks_kcpass" "$rks_kc" >/dev/null
+  "$rks_security" set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$rks_kcpass" "$rks_kc" >/dev/null
 
   # The identity in the file must be the pinned one, wherever it came from. Not
   # `find-identity -v`: MEASURED on macOS 26, it lists no self-signed identity.
-  rks_found="$(security find-identity -p codesigning "$rks_kc")"
+  rks_found="$("$rks_security" find-identity -p codesigning "$rks_kc")"
   awk -v pin="$rks_identity" \
     '$1 ~ /^[0-9]+\)$/ && toupper($2) == pin { hit = 1 } END { exit !hit }' <<<"$rks_found" \
     || rks_fail "the identity isn't the pinned one" "$rks_from identity isn't the pinned $rks_identity ($RK_PIN_WHERE)."
 
-  # codesign --keychain only searches keychains already on the search list.
-  security list-keychains -d user -s ${rks_orig_list[@]+"${rks_orig_list[@]}"} "$rks_kc"
+  # codesign --keychain only searches keychains already on the search list. One
+  # that names no keychain that exists, an empty one above all, is left alone:
+  # adding to it would drop the login keychain for good.
+  rks_read_list
+  rks_any=false
+  for path in ${rks_list[@]+"${rks_list[@]}"}; do [[ ! -e "$path" ]] || rks_any=true; done
+  $rks_any || rks_fail "the keychain search list names no keychain that exists" \
+    "the keychain search list names no keychain that exists, so it was left as it is."
+  "$rks_security" list-keychains -d user -s "${rks_list[@]}" "$rks_kc"
 
   rks_sign_all "$rks_identity" --keychain "$rks_kc"
   rks_report signed

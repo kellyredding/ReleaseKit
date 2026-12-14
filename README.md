@@ -33,6 +33,8 @@ breaking changes in minor versions while the major version is zero.
   says `fetch=curl`
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
+- `jq` for an app whose approval holds words to naming it
+  (`rk_words_name_app`)
 - Swift tools 6.0 (language mode 5) for `ReleaseUpdate`
 
 ## How an app uses it
@@ -259,7 +261,11 @@ knows (relaunching something, say).
    while the rest of its output stays in the log.
 6. Decide who may release. To release on someone's word, define `rk_approve`,
    with `rk_app_option` for its options. Without them, anyone who can sign
-   can release.
+   can release. When that word must name the app, set `RK_APPROVAL_NAMES` to
+   every name it goes by (unless `RK_TOOL` is its only one), and have
+   `rk_approve` hold each text it takes as approval to it with
+   `rk_words_name_app`, refusing with `rk_refuse_unnamed` ("Words that name
+   the app"), rather than matching names itself.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
      needed, `RK_ARCHS` as in step 3, and `RK_RELEASE_SHA1` and
@@ -319,6 +325,7 @@ reaches ReleaseKit.
 | `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
+| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
@@ -408,6 +415,27 @@ source as `RK_KEY_SOURCE_NAME` says.
 **Who may release.** ReleaseKit decides nothing about it either; an app that
 wants a check supplies `rk_approve`, with `rk_app_option` for the options it
 reads. Without it there is no such check.
+
+**Words that name the app.** Whatever words `rk_approve` takes as approval (a
+message, a quote from it, a question answered), it holds them to naming the
+app with two functions `bin/release` gives it, from `scripts/approval.sh`,
+which needs `jq`:
+
+- `rk_words_name_app TEXT` returns 0 when `TEXT` holds one of
+  `RK_APPROVAL_NAMES` as a word of its own, 1 when it doesn't, and 2, saying
+  why, when it can't tell (no names, or no `jq`). A name counts in any case,
+  with any run of whitespace for each space in it, followed by a possessive or
+  punctuation, but not beside a letter, a digit, `_`, `-` or any other
+  character one of the names holds: "Release Sample-Tool's notes" names
+  `sample-tool`, while "sample", "sample-tool-extras" and "mysample-tool"
+  don't, and "Q++" doesn't name `Q+`.
+- `rk_refuse_unnamed WHAT [WHY]` refuses the release, exiting 1 with
+  `bin/release: WHAT doesn't name NAME as a word of its own[: WHY].`, `NAME`
+  being the first of `RK_APPROVAL_NAMES`.
+
+```bash
+rk_words_name_app "$words" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
+```
 
 ## The installer test
 

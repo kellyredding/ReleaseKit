@@ -103,11 +103,12 @@ rk_signing_account() {
 
 # Waits until op reaches the account through the 1Password app, whose approval
 # prompt the first call raises. Not `op whoami`: it reports "not signed in"
-# without ever prompting. op gives up on the app within a few seconds, often
-# while its prompt is still on screen, hence the retries, for as long as
-# signing waits (RK_SIGNING_WAIT, RK_SIGNING_PAUSE apart), and no more than
-# RK_OP_WAIT_TRIES, a whole number above 0, when set. Refuses at once, with
-# rk_require_signing_account's lines, when there is no account to ask for.
+# without ever prompting. MEASURED (op 2.34.0): an unanswered prompt keeps op
+# waiting about a minute, then it fails with "authorization timeout".
+# It asks again for as long as signing waits (RK_SIGNING_WAIT, RK_SIGNING_PAUSE
+# apart), and no more than RK_OP_WAIT_TRIES, a whole number above 0, when set.
+# Refuses at once, with rk_require_signing_account's lines, when there is no
+# account to ask for.
 # Usage: rk_wait_for_op <the caller's name>
 rk_wait_for_op() {
   local who="$1" tries="" bound start attempt=0

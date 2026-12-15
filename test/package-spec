@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
 # package-core.sh through the sample app, signing ad hoc: its artifacts (a
 # binary and a bundle) and their manifest, the hardened runtime setting, a
 # bundle's version and identifier, copied binaries, staged paths, the allowed
@@ -71,6 +72,7 @@ printf '%s\n' \
   'RK_ENTITLEMENTS="${RKT_ENTITLEMENTS:-}"' \
   'RK_BUILD_MIN_MACOS="${RKT_BUILD_MIN_MACOS:-}"' \
   '[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"' \
+  '[ -z "${RKT_PIN_SET:-}" ] || RK_RELEASE_SHA1="$RKT_PIN_SET"' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
 
@@ -288,6 +290,51 @@ rkt_check "the build naming a path that is no artifact: refused in plain words" 
   rkt_says "/nothing-built, which is no built binary or .app bundle."
 rkt_check "the build naming a path that is no artifact: the hook's contract on a second line" \
   rkt_says "  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
+
+echo "package-core: an installed key source, loaded before the build"
+
+installed="$HOME/key-sources"
+for kind in plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
+signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item RKT_PIN_SET="$RKT_PIN")
+too_old_line="Signing at this machine: the key source at ~/key-sources/old.sh is older than sample-tool's signing; install it again"
+signed_out="[ERROR] You are not currently signed in."
+: >"$RKT_HOOKS"
+rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" \
+  bin/package --local --sign op --out "$out"
+rkt_check "--sign op, a too-old key source: its line before packaging begins" \
+  test "$(line_of "$too_old_line")" -lt "$(line_of '==> Packaging')"
+rkt_check "--sign op, a too-old key source: said once, the file sourced once" \
+  test "$(grep -cxF "$too_old_line" "$rkt_tmp/out")/$(grep -c '^sourced' "$RKT_HOOKS")" = 1/1
+rkt_check "--sign op, a too-old key source: then 1Password at this machine" rkt_says "1Password's CLI isn't signed in at this machine"
+for never in "--sign adhoc" --preflight --help; do
+  : >"$RKT_HOOKS"
+  # shellcheck disable=SC2086 # the words of each option
+  rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" bin/package --local $never --out "$out"
+  rkt_check "$never: the key source is never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS" && rkt_not_says "key source"'
+done
+
+# local_sign=op with no op: a key source that can sign lets the build go on.
+nop="$rkt_tmp/fakebin-no-op"
+mkdir -p "$nop"
+for tool in gh security codesign; do ln -s "$fakebin/$tool" "$nop/$tool"; done
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+printf 'local_sign=op\n' >>"$app/releasekit.conf"
+no_op=(env PATH="$nop:/usr/bin:/bin:/usr/sbin:/sbin" "${signing[@]}")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/package --local --out "$out"
+rkt_check "local_sign=op, no op, a key source that can sign: packages" test "$rkt_status" = 0
+rkt_check "local_sign=op, no op, a key source that can sign: signed with its key, reported" \
+  eval 'grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS" && grep -qx "key done sample-tool signed" "$RKT_HOOKS"'
+for where in nothing.sh old.sh; do
+  : >"$RKT_HOOKS"
+  rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/$where" bin/package --local --out "$out"
+  rkt_check "local_sign=op, no op, the key source at $where: refused before the build" \
+    test "$rkt_status/$(grep -c '^build' "$RKT_HOOKS")" = 1/0
+  rkt_check "local_sign=op, no op, the key source at $where: says op isn't installed" \
+    rkt_says "local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."
+done
+rkt_check "local_sign=op, no op, a too-old key source: says that first" test "$(head -1 "$rkt_tmp/out")" = "$too_old_line"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 
 echo "package-core: gh's sign-in, lent to the build"
 

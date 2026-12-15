@@ -203,6 +203,14 @@ if [[ -z "$rkp_sign" ]]; then
     rkp_sign=adhoc
   fi
 fi
+# An installed key source is loaded now, before the checks and the build, so
+# a line about it comes before minutes of building, and the refusal below sees
+# what it loaded; signing then finds it loaded.
+if [[ "$rkp_sign" == "op" ]]; then
+  # shellcheck source=SCRIPTDIR/signing-env.sh
+  . "$rkp_dir/signing-env.sh"
+  rk_key_source_load || true
+fi
 if $rkp_local && [[ "$rkp_local_sign" == op && "$rkp_sign" == op ]] \
    && ! command -v op >/dev/null && ! declare -F rk_key_source >/dev/null; then
   echo "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed." >&2
@@ -216,8 +224,6 @@ fi
 # Checked before the build, so a missing variable or pin costs seconds, not
 # minutes. Each check exits, so each runs in a subshell and both are reported.
 if [[ "$rkp_sign" == "op" ]]; then
-  # shellcheck source=SCRIPTDIR/signing-env.sh
-  . "$rkp_dir/signing-env.sh"
   rkp_ready=true
   (rk_require_signing_env bin/package) || rkp_ready=false
   (rk_require_pin bin/package) || rkp_ready=false

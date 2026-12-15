@@ -128,7 +128,9 @@ says how in its README commit.
   top level makes a local of the loader's. `~/.local/bin` is added to `PATH`
   only for the file's own command, and last, never first: in front, an `op`,
   `codesign` or build tool there would shadow the one already on `PATH` for
-  the rest of the build.
+  the rest of the build. `package-core.sh` loads it before the app's checks
+  and build whenever it signs with `op`, so its lines keep their place ahead
+  of a build of minutes; signing's own load is then a no-op.
 - `rk_key_source_possible` runs in a subshell under `set -e`, its caller's
   errexit given back exactly as found, never `set +e … set -e`, which would
   turn it on for a caller that never had it. Its answer is its status, so

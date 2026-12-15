@@ -459,7 +459,11 @@ runs; the app sets neither.
 RK_KEY_SOURCE_PATH="${RK_KEY_SOURCE_PATH:-$HOME/.example-signer/lib/key-source.sh}"
 ```
 
-Signing loads it when it gets the key (`rk_signing_obtain`), through
+`bin/package` loads it before the app's checks and build whenever it will
+sign with `op` (never with `--sign adhoc`, `--preflight` or `--help`), so a
+line about it comes before the build, and `local_sign=op` counts a ready one
+as a key source; signing loads it when it gets the key (`rk_signing_obtain`)
+otherwise, as when `sign.sh` runs alone. Both go through
 `rk_key_source_load`, which an app's own script may also call. It loads once:
 called again, or in a subshell after, it answers as before and says nothing.
 It returns 0 only when the file is ready, and leaves what it decided in
@@ -478,7 +482,9 @@ It returns 0 only when the file is ready, and leaves what it decided in
   COMMAND, which isn't on PATH or in ~/.local/bin".
 - `ready`: the file's functions are the key source hook. A command it found
   only in `~/.local/bin` has that folder added to `PATH`, last, so nothing
-  else there shadows a tool `PATH` already has.
+  else there shadows a tool `PATH` already has. It stays there for the rest
+  of `bin/package`, the app's checks and build included, or, loaded by a
+  signing alone (`sign.sh`), for that signing.
 
 `FILE` is shown with `~` for `HOME`, and `APP` is `RK_DISPLAY_NAME` (or
 `RK_TOOL`, or `this app`). Each line goes to stderr, once, and then the key
@@ -672,7 +678,7 @@ a line they don't know, naming it.
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
 | `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to |
-| `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed, ad hoc otherwise (`auto`), or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook). `--sign adhoc` still signs ad hoc |
+| `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed, ad hoc otherwise (`auto`), or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready). `--sign adhoc` still signs ad hoc |
 
 ### Hooks
 

@@ -1,0 +1,3 @@
+install.sh: bin/sample-tool in sample-tool-darwin-arm64.tar.gz is not signed by Sample Tool Release Signing; nothing was installed
+Working files kept for inspection: TMP/tmp/sample-tool-install.XXXXXX
+exit 1

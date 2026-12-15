@@ -1,0 +1,11 @@
+==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
+==> Checking sample-tool's source
+==> Building sample-tool and Sample Viewer.app, optimized
+==> Signing sample-tool (op)
+Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what sample-tool needs. op said: [ERROR] You are not currently signed in.
+Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again.
+Unlock the stand-in vault, then package again (op said: [ERROR] You are not currently signed in.).
+To build without it: bin/package --local --sign adhoc
+bin/package: signing failed
+Unlock the stand-in vault, or package with --sign adhoc.
+exit 1

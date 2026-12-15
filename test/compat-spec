@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# An app that sets none of the names, choices or hooks newer than 0.2.0 sees
-# what it saw on 0.2.0, byte for byte: the sample app's help, packaging, codesign
-# calls, manifest, a failing 1Password at this machine, a release's dry run and
-# its description, its assembled installer's every run, and test/installer's
-# lines. Each is compared with fixtures/compat, written by this spec run
-# against v0.2.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once
-# temporary paths, commits, checksums, dates and sizes are masked. One line was
-# added by hand since, and every app sees it: package-op-never-provided's
-# "Waiting up to 2 minutes for it; Ctrl-C stops.", which 0.3.0 prints once
-# 1Password has failed once (RK_SIGNING_WAIT). gh, op, security and codesign
-# are fakes, PATH holds nothing else but the system's, and HOME is a sandbox.
+# An app on 0.3's names, choices and hooks sees what it saw on 0.3, byte for
+# byte: the sample app's help, packaging, codesign calls, manifest, 1Password
+# at this machine failing, signed out and waited for by a bad setting, a key
+# source's identity refused, the refusals its tips follow, a release's dry run
+# and its description, its approval refused, its pinned installer's every run
+# through gh, through curl and on an archive it refuses, and test/installer's
+# lines. Each is compared with fixtures/compat, written by this spec run against
+# v0.3.2's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once temporary
+# paths, commits, checksums, dates and sizes are masked. gh, op, security,
+# codesign and curl are fakes, PATH holds nothing else but the system's and jq,
+# and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-spec.XXXXXX")"
@@ -27,24 +27,70 @@ rkt_snapshot "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+# The one real tool beside the system's: approval.sh matches words with jq.
+rkt_jq="$(command -v jq)" || { echo "compat-spec: jq is not installed: brew install jq" >&2; exit 1; }
+ln -s "$rkt_jq" "$fakebin/jq"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
 
+# Each name, choice and hook 0.3 added, set away from its default, with the
+# hooks that reach them, in the app's scripts and its installer, assembled again.
 app="$rkt_tmp/app"
-rkt_sample_app "$rkt_tmp/snapshot" "$app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app" "$(printf 'hardened_runtime=bundles\nlocal_sign=op')"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
   "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
+  'RK_BUILD_MIN_MACOS=15' \
+  'RK_ARCHS="arm64 x86_64"' \
+  'RK_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"' \
+  'RK_APPROVAL_NAMES="Sample Tool, sample-tool"' \
+  'RK_SIGNING_WAIT="${RKT_SIGNING_WAIT-90}"' \
+  'RK_KEY_SOURCE_NAME="the stand-in vault"' \
+  'RK_TIP_NOT_ON_MAIN="Merge into main, then release."' \
+  'RK_TIP_DIRTY_TREE="Commit the change, then run it again."' \
+  'RK_TIP_NOT_PUSHED="Push main, then release."' \
+  'RK_TIP_NO_NOTES="Write the notes in release-notes/, and commit them."' \
+  'RK_TIP_TAG_EXISTS="Bump VERSION and src/version.h together."' \
+  'RK_TIP_GH_SIGNED_OUT="Sign gh in: gh auth login"' \
+  'RK_TIP_MISSING_TOOL="sample-tool'"'"'s setup notes list what a build needs."' \
+  'RK_TIP_CANT_BUILD="sample-tool builds where the stand-in toolchain is."' \
+  'RK_TIP_CHECK_FAILED="Run that check alone to see it fail."' \
+  'RK_TIP_SIGNING_FAILED="Unlock the stand-in vault, or package with --sign adhoc."' \
+  'RK_TIP_NOT_APPROVED="Quote the words that release sample-tool."' \
+  'rk_preflight() {' \
+  '  [ -z "${RKT_CANT_BUILD:-}" ] || { echo "looked for the stand-in toolchain"; echo "the stand-in toolchain is not installed"; return 1; }' \
+  '}' \
+  'rk_app_option() {' \
+  '  case "$1" in' \
+  '    --words) [ $# -ge 2 ] || rk_usage_die "--words needs the words that approve the release"; sample_tool_words="$2"; RK_OPTION_TAKES=2 ;;' \
+  '    *) return 1 ;;' \
+  '  esac' \
+  '}' \
+  'rk_approve() {' \
+  '  rk_words_name_app "${sample_tool_words:-}" || rk_refuse_unnamed "the approving words" "quote the words that name it."' \
+  '  RK_RECORD_LINE="Released on the words: $sample_tool_words"' \
+  '}' \
   'rk_key_source() { printf "stand-in p12" >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }' \
-  '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source' \
+  'rk_key_done() { echo "The stand-in vault heard: $*" >&2; }' \
+  'rk_fetch_failed() { echo "Unlock the stand-in vault, then package again (op said: $1)."; }' \
+  '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_done' \
   >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool's pin and key source for the spec"
+installer_lines=('RK_ARCHS="arm64 x86_64"' "RK_IDENTITY=\"$RKT_IDENTITY\"" "RK_RELEASE_SHA1=\"$RKT_PIN\"")
+printf '%s\n' "${installer_lines[@]}" >>"$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" commit -qam "sample-tool's names, choices and hooks for the spec"
 origin="$rkt_tmp/origin.git"
 rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
 rkt_git -C "$app" push -q origin main
 signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+# The same app with fetch=curl, for its installer alone.
+curl_app="$rkt_tmp/app-curl"
+rkt_sample_app "$rkt_tmp/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
+printf '%s\n' "${installer_lines[@]}" >>"$curl_app/install.app.sh"
+"$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 
 # What differs from run to run, masked.
 compat_mask() {
@@ -69,11 +115,18 @@ same() {
     echo "  wrote $name"
     return 0
   fi
-  rkt_check "$name: as 0.2.0 had it, byte for byte" \
+  rkt_check "$name: as 0.3 had it, byte for byte" \
     diff -u "$expected/$name" "$rkt_tmp/seen/$name"
 }
 
-echo "compat: an app on 0.2.0's settings"
+# The last run's output and its exit status, as same keeps them.
+# Usage: same_with_status NAME
+same_with_status() {
+  printf 'exit %s\n' "$rkt_status" >>"$rkt_tmp/out"
+  same "$1" "$rkt_tmp/out"
+}
+
+echo "compat: an app on 0.3's settings"
 
 rkt_run "$app" bin/package --help
 same package-help "$rkt_tmp/out"
@@ -90,19 +143,38 @@ same manifest "$rkt_tmp/unpacked/sample-tool/manifest.json"
 
 rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 \
   bin/package --local --sign op --out "$rkt_tmp/dist-op"
-printf 'exit %s\n' "$rkt_status" >>"$rkt_tmp/out"
-same package-op-never-provided "$rkt_tmp/out"
+same_with_status package-op-never-provided
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 RKT_OP_ERROR="[ERROR] You are not currently signed in." \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-op-signed-out
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 RKT_SIGNING_WAIT=soon \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-op-bad-wait
+rkt_run "$app" "${signing[@]}" RKT_FOUND_SHA1=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-key-source-not-pinned
+
+# local_sign=op with neither op nor a key source, refused before the build.
+mkdir -p "$rkt_tmp/fakebin-no-op"
+ln -s "$fakebin/gh" "$rkt_tmp/fakebin-no-op/gh"
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bin/package --local --out "$rkt_tmp/dist-op"
+same_with_status package-local-op-missing
+rkt_run "$app" env RKT_CANT_BUILD=1 bin/package --preflight
+same_with_status package-cant-build
 
 : >"$rkt_tmp/logs/codesign"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run
-printf 'exit %s\n' "$rkt_status" >>"$rkt_tmp/out"
-same release-dry-run "$rkt_tmp/out"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run --words "Release sample  tool 0.0.1, please."
+same_with_status release-dry-run
 same release-dry-run-codesign "$rkt_tmp/logs/codesign"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run --words "Release the stand-in app."
+same_with_status release-not-approved
 
 # The assembled installer, run as a release installs it: from the archive, from
-# the release through a fake gh, forced, previewed, and asked for help.
-home="$rkt_tmp/home"
-mkdir -p "$home" "$rkt_tmp/inst-bin"
+# the release through a fake gh, forced, previewed, and asked for help; then
+# fetched through a fake curl; then refusing the ad hoc archive as it is. Its
+# fake codesign shows every signature as the pinned identity's.
+mkdir -p "$rkt_tmp/inst-bin" "$rkt_tmp/inst-gh-only"
 {
   echo '#!/usr/bin/env bash'
   printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-gh" "$rkt_tmp/dist/$RKT_ASSET"
@@ -125,13 +197,58 @@ esac
 exit 1
 FAKE
 } >"$rkt_tmp/inst-bin/gh"
-chmod +x "$rkt_tmp/inst-bin/gh"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-curl" "$rkt_tmp/dist/$RKT_ASSET"
+  cat <<'FAKE'
+printf '%s\n' "$*" >>"$fake_log"
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+case "$url" in
+  https://github.com/example/sample-tool/releases/latest/download/*)
+    case "$url" in *.sha256) cp "$fake_archive.sha256" "$out" ;; *) cp "$fake_archive" "$out" ;; esac
+    exit 0 ;;
+esac
+echo "curl: (22) The requested URL returned error: 404" >&2
+exit 22
+FAKE
+} >"$rkt_tmp/inst-bin/curl"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_cert=%q\nfake_authority=%q\n' "$RKT_CERT" "$RKT_IDENTITY"
+  cat <<'FAKE'
+case " $* " in
+  *" -dv "*)
+    shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
+    printf '%s\n' "$shown" | awk -v a="Authority=$fake_authority" 'NR == 1 { print; print a; next } { print }' >&2 ;;
+  *" --extract-certificates="*)
+    for arg in "$@"; do
+      case "$arg" in --extract-certificates=*) printf '%s' "$fake_cert" >"${arg#--extract-certificates=}0" ;; esac
+    done ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac
+FAKE
+} >"$rkt_tmp/inst-bin/codesign"
+chmod +x "$rkt_tmp/inst-bin/gh" "$rkt_tmp/inst-bin/curl" "$rkt_tmp/inst-bin/codesign"
+ln -s "$rkt_tmp/inst-bin/gh" "$rkt_tmp/inst-gh-only/gh"
 : >"$rkt_tmp/logs/inst-gh"
+: >"$rkt_tmp/logs/inst-curl"
+# Usage: installs ARG..., with inst_home, inst_bin and inst_sh set
 installs() {
-  (cd "$rkt_tmp/tmp" && env -i HOME="$home" PATH="$rkt_tmp/inst-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 bash -s -- "$@" --no-register <"$app/install.sh") 2>&1
+  mkdir -p "$inst_home"
+  (cd "$rkt_tmp/tmp" && env -i HOME="$inst_home" PATH="$inst_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 bash -s -- "$@" --no-register <"$inst_sh") 2>&1
   echo "exit $?"
 }
+inst_home="$rkt_tmp/home" inst_bin="$rkt_tmp/inst-bin" inst_sh="$app/install.sh"
 {
   installs --from "$rkt_tmp/dist/$RKT_ASSET" || true
   installs || true
@@ -142,8 +259,23 @@ installs() {
 same installer-runs "$rkt_tmp/installs.out"
 same installer-gh-calls "$rkt_tmp/logs/inst-gh"
 
+inst_home="$rkt_tmp/home-curl" inst_sh="$curl_app/install.sh"
+{
+  installs || true
+  installs || true
+  installs --help || true
+} >"$rkt_tmp/installs-curl.out"
+same installer-curl-runs "$rkt_tmp/installs-curl.out"
+same installer-curl-calls "$rkt_tmp/logs/inst-curl"
+
+inst_home="$rkt_tmp/home-unpinned" inst_bin="$rkt_tmp/inst-gh-only" inst_sh="$app/install.sh"
+installs --from "$rkt_tmp/dist/$RKT_ASSET" >"$rkt_tmp/installs-unpinned.out" || true
+same installer-refuses-unpinned "$rkt_tmp/installs-unpinned.out"
+
+printf '%s' "$RKT_CERT" >"$rkt_tmp/pinned.der"
 rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
-  --pass --no-register --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+  --pass --no-register --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool \
+  --certificate "$rkt_tmp/pinned.der" --authority "$RKT_IDENTITY"
 same installer-test "$rkt_tmp/out"
 rkt_run "$app" vendor/ReleaseKit/bin/check
 same vendor-check "$rkt_tmp/out"

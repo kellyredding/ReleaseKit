@@ -1,0 +1,4 @@
+-fsSL https://github.com/example/sample-tool/releases/latest/download/sample-tool-darwin-arm64.tar.gz -o TMP/tmp/sample-tool-install.XXXXXX/sample-tool-darwin-arm64.tar.gz
+-fsSL https://github.com/example/sample-tool/releases/latest/download/sample-tool-darwin-arm64.tar.gz.sha256 -o TMP/tmp/sample-tool-install.XXXXXX/sample-tool-darwin-arm64.tar.gz.sha256
+-fsSL https://github.com/example/sample-tool/releases/latest/download/sample-tool-darwin-arm64.tar.gz -o TMP/tmp/sample-tool-install.XXXXXX/sample-tool-darwin-arm64.tar.gz
+-fsSL https://github.com/example/sample-tool/releases/latest/download/sample-tool-darwin-arm64.tar.gz.sha256 -o TMP/tmp/sample-tool-install.XXXXXX/sample-tool-darwin-arm64.tar.gz.sha256

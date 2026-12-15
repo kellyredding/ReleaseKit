@@ -5,8 +5,8 @@ Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
        bin/package --preflight
 
   --local      Allow uncommitted changes (for an update from a checkout).
-               Signs with the release identity when op is installed, ad-hoc
-               otherwise. Pass --sign adhoc to skip 1Password on purpose.
+               Signs with the release identity or fails, never falling back
+               to ad hoc (local_sign=op). Pass --sign adhoc to skip 1Password on purpose.
   --sign       Force a signing mode. A release (no --local) always uses op.
   --out        Where to write the archive (default: dist/).
   --preflight  Check only that this machine can build a release (Apple

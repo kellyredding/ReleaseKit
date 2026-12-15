@@ -5,6 +5,7 @@
 ==> Checking sample-tool's source
 ==> Building sample-tool and Sample Viewer.app, optimized
 ==> Signing sample-tool (op)
+The stand-in vault heard: sample-tool signed
 ==> Wrote TMP/app/dist/sample-tool-darwin-arm64.tar.gz (SIZE)
 TMP/app/dist/sample-tool-darwin-arm64.tar.gz
 ==> Verifying the archive
@@ -19,7 +20,7 @@ Install or update:
 gh api -H 'Accept: application/vnd.github.raw' repos/example/sample-tool/contents/install.sh | bash
 ```
 
-Needs `gh`, signed in with access to example/sample-tool. Apple Silicon, macOS 14 or later.
+Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.
 Install with the script, not a browser download: sample-tool is self-signed,
 and macOS blocks a browser download of it.
 
@@ -28,4 +29,6 @@ Sample Viewer.app installs into ~/Applications beside the sample-tool command.
 ## What's new
 
 - The first release of sample-tool, ReleaseKit's stand-in app.
+
+Released on the words: Release sample  tool 0.0.1, please.
 exit 0

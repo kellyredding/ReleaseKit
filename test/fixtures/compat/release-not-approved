@@ -1,0 +1,4 @@
+bin/release: the approving words don't name Sample Tool as a word of its own: quote the words that name it.
+bin/release: not approved; nothing was tagged or published.
+Quote the words that release sample-tool.
+exit 1

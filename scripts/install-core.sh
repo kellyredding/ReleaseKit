@@ -28,15 +28,27 @@
 #                  and bundle must verify, signed with that certificate, or
 #                  nothing is installed (default: unset, no pin)
 #   RK_IDENTITY    with RK_RELEASE_SHA1, the name each must be signed by too
+#   RK_INSTALLED_PATHS  paths in the archive folder, as RK_STAGED_PATHS staged
+#                  them, installed at the same path under RK_ROOT_DIR, never
+#                  writable by group or others (default: none)
+#   RK_LAUNCH_SERVICES  true: each bundle is registered with Launch Services,
+#                  and copies of it in an Xcode build folder unregistered,
+#                  unless --no-register (default: false)
 #
 # bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
 # release fetched through gh) or curl (a public repository's release, through
 # curl).
 #
-# and may define rk_after_install, called after the record is written, which
-# reads RK_REGISTER (false under --no-register, the sandbox flag) and may print
-# with rk_say and rk_step. It runs in a subshell under set -e, and never fails
-# an install that is done.
+# and may define two hooks, each run in a subshell under set -e, reading
+# RK_REGISTER (false under --no-register, the sandbox flag), RK_FIRST_INSTALL
+# (true when nothing of the app's was there before) and RK_PREVIOUS_VERSION
+# (the record's version, or empty), and printing with rk_say and rk_step:
+#
+#   rk_before_record  once everything is in place, before the record is
+#                     written: a failure fails the install, and nothing new
+#                     is recorded
+#   rk_after_install  once the record is written: its status is ignored, so
+#                     it never fails an install that is done
 #
 # Options (after `bash -s --` when piped):
 #
@@ -113,6 +125,16 @@ for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   [[ " $RK_BINARIES " != *" $rki_h "* ]] \
     || rk_die "RK_HELPERS and RK_BINARIES both name $rki_h: a helper is never linked into ~/.local/bin, a binary always is"
 done
+read -r -a rki_paths <<<"${RK_INSTALLED_PATHS:-}"
+for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
+  [[ "$rki_p" != /* && "/$rki_p/" != */../* && "/$rki_p/" != */./* && "$rki_p" != bin && "$rki_p" != bin/* \
+     && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != *.app ]] \
+    || rk_die "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, the record or a bundle, not $rki_p"
+done
+case "${RK_LAUNCH_SERVICES:-false}" in
+  true|false) ;;
+  *) rk_die "RK_LAUNCH_SERVICES takes true or false, not ${RK_LAUNCH_SERVICES}" ;;
+esac
 
 # --- This machine ------------------------------------------------------------
 
@@ -157,7 +179,14 @@ elif [[ "$rki_fetch" == curl ]]; then
     rki_base="https://github.com/$RK_REPO/releases/latest/download"
   fi
   for rki_f in "$RK_ASSET" "$RK_ASSET.sha256"; do
-    curl -fsSL "$rki_base/$rki_f" -o "$rki_work/$rki_f" </dev/null 2>/dev/null \
+    rki_status=0
+    curl -fsSL "$rki_base/$rki_f" -o "$rki_work/$rki_f" </dev/null 2>/dev/null || rki_status=$?
+    # curl -f exits 22 on an HTTP error: the latest release has no such file,
+    # as while one is still being published.
+    if (( rki_status == 22 )) && [[ -z "$rki_version" && "$rki_f" == "$RK_ASSET" ]]; then
+      rk_die "the latest $RK_DISPLAY_NAME release has no $RK_ASSET; if one is being published, try again in a few minutes"
+    fi
+    (( rki_status == 0 )) \
       || rk_die "could not download $rki_base/$rki_f${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
   done
   rki_source="$rki_base"
@@ -173,9 +202,17 @@ else
     rki_tag="$(gh release view --repo "$RK_REPO" --json tagName --jq .tagName </dev/null 2>/dev/null)" \
       || rk_die "could not find the latest $RK_DISPLAY_NAME release (does gh have access to $RK_REPO?)"
   fi
-  gh release download "$rki_tag" --repo "$RK_REPO" --dir "$rki_work" \
-    --pattern "$RK_ASSET" --pattern "$RK_ASSET.sha256" </dev/null 2>/dev/null \
-    || rk_die "could not download $RK_ASSET from $rki_tag${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
+  if ! gh release download "$rki_tag" --repo "$RK_REPO" --dir "$rki_work" \
+       --pattern "$RK_ASSET" --pattern "$RK_ASSET.sha256" </dev/null 2>/dev/null; then
+    # The latest release without the archive, as while one is still being
+    # published, rather than one gh couldn't reach.
+    if [[ -z "$rki_version" ]] \
+       && rki_assets="$(gh release view "$rki_tag" --repo "$RK_REPO" --json assets --jq '.assets[].name' </dev/null 2>/dev/null)" \
+       && [[ $'\n'"$rki_assets"$'\n' != *$'\n'"$RK_ASSET"$'\n'* ]]; then
+      rk_die "the latest $RK_DISPLAY_NAME release has no $RK_ASSET; if one is being published, try again in a few minutes"
+    fi
+    rk_die "could not download $RK_ASSET from $rki_tag${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
+  fi
   rki_source="$RK_REPO@$rki_tag"
 fi
 
@@ -239,6 +276,19 @@ elif [[ -x "$RK_BIN_DIR/$rki_main" ]]; then
 else
   rki_cur_version="not installed"; rki_cur_commit=""; rki_cur_dirty=""
 fi
+# What the hooks read: whether anything of the app's was there before.
+rki_previous=""
+[[ ! -f "$rki_record" ]] || rki_previous="$rki_cur_version"
+rki_first=true
+[[ ! -f "$rki_record" ]] || rki_first=false
+for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  [[ ! -e "$RK_BIN_DIR/$rki_b" ]] || rki_first=false
+done
+for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+  [[ ! -e "$RK_APPS_DIR/$rki_a" ]] || rki_first=false
+done
+# shellcheck disable=SC2034 # read by the app's hooks
+RK_PREVIOUS_VERSION="$rki_previous" RK_FIRST_INSTALL="$rki_first"
 
 rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
 
@@ -266,8 +316,27 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
 done
 # macOS tells a program's background items apart by its signature, and
 # announces one whose signature it hasn't seen.
-rki_signer="$(codesign -dv --verbose=2 "$rki_pkg/bin/$rki_main" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
-[[ -n "$rki_signer" ]] || rki_signer="ad-hoc (macOS will announce its background items as new)"
+rki_signer_of() { codesign -dv --verbose=2 "$1" 2>&1 | sed -n 's/^Authority=//p' | head -1; }
+rki_signer="$(rki_signer_of "$rki_pkg/bin/$rki_main")"
+# Each artifact's signer, named with it, when they aren't all one.
+rki_signers=()
+rki_signed_by=()
+for rki_code in "${rki_binaries[@]/#/bin/}" ${rki_helpers[@]+"${rki_helpers[@]/#/bin/}"} ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+  rki_s="$(rki_signer_of "$rki_pkg/$rki_code")"
+  rki_s="${rki_s:-ad-hoc}"
+  rki_i=0
+  while (( rki_i < ${#rki_signers[@]} )) && [[ "${rki_signers[$rki_i]}" != "$rki_s" ]]; do rki_i=$((rki_i + 1)); done
+  if (( rki_i == ${#rki_signers[@]} )); then rki_signers+=("$rki_s"); rki_signed_by+=("$rki_code")
+  else rki_signed_by[rki_i]+=", $rki_code"; fi
+done
+if (( ${#rki_signers[@]} > 1 )); then
+  rki_signer=""
+  for rki_i in "${!rki_signers[@]}"; do
+    rki_signer+="${rki_signer:+; }${rki_signers[$rki_i]} (${rki_signed_by[$rki_i]})"
+  done
+elif [[ -z "$rki_signer" ]]; then
+  rki_signer="ad-hoc (macOS will announce its background items as new)"
+fi
 [[ -z "${RK_RELEASE_SHA1:-}" ]] || rki_signer+=", the pinned certificate"
 rk_step "Signed by: $rki_signer"
 
@@ -319,6 +388,50 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rm -rf "${rki_dest:?}.old"
   rk_step "Installed $rki_a"
 done
+# Each path renamed into place as a bundle is, never writable by group or
+# others: a file another app sources is refused when they may write it. An
+# archive without one leaves the installed copy as it is.
+for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
+  [[ -e "$rki_pkg/$rki_p" ]] || continue
+  rki_dest="$RK_ROOT_DIR/$rki_p"
+  mkdir -p "$(dirname "$rki_dest")"
+  rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
+  ditto "$rki_pkg/$rki_p" "$rki_dest.new"
+  chmod -R go-w "$rki_dest.new"
+  if [[ -d "$rki_dest" && ! -L "$rki_dest" ]]; then mv "$rki_dest" "$rki_dest.old"; fi
+  mv -f "$rki_dest.new" "$rki_dest"
+  rm -rf "${rki_dest:?}.old"
+  rk_step "Installed $rki_p"
+done
+if [[ "${RK_LAUNCH_SERVICES:-false}" == true ]] && $RK_REGISTER && (( ${#rki_bundles[@]} > 0 )); then
+  # Not on PATH but in a test's sandbox, whose fake stands in for it.
+  rki_lsregister="$(command -v lsregister || true)"
+  rki_lsregister="${rki_lsregister:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
+  for rki_a in "${rki_bundles[@]}"; do
+    "$rki_lsregister" -f "$RK_APPS_DIR/$rki_a" </dev/null >/dev/null 2>&1 \
+      || rk_step "Launch Services didn't take $RK_APPS_DIR/$rki_a; it registers it when it opens"
+    # Copies left in an Xcode build folder share the bundle's identifier, and
+    # Spotlight and open -a can pick whichever Launch Services prefers.
+    while IFS= read -r rki_stale; do
+      "$rki_lsregister" -u "$rki_stale" </dev/null >/dev/null 2>&1 || true
+      rk_step "Unregistered $rki_stale"
+    done < <("$rki_lsregister" -dump </dev/null 2>/dev/null \
+               | sed -n "s/^path: *\(.*\/Build\/Products\/[^/]*\/$(sed 's/[][\.*^$/]/\\&/g' <<<"$rki_a")\) (0x[0-9a-f]*)\$/\1/p" \
+               | sort -u)
+  done
+fi
+
+# The app's last step before the record, in a subshell under set -e, never in
+# a ||, so a failing command ends the hook there and fails the install.
+if declare -F rk_before_record >/dev/null; then
+  set +e
+  (set -e; rk_before_record)
+  rki_status=$?
+  set -e
+  if (( rki_status != 0 )); then
+    rk_die "the install's last step failed (above), so it wasn't recorded; run the install again, with --force if it says it's up to date."
+  fi
+fi
 
 # Last, so the record never names a half-installed build.
 cp "$rki_pkg/manifest.json" "$rki_record"

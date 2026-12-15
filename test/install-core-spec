@@ -5,9 +5,11 @@
 # "without --preview" as before when there is none or it holds a control
 # character. Then RK_HELPERS: a helper installed beside the binaries, never
 # linked into ~/.local/bin, a link an older install made to it removed, and
-# the refusals. The installer is a stand-in app's, assembled as bin/vendor
-# assembles one, run on a local archive in a sandboxed HOME, so nothing is
-# fetched.
+# the refusals. Then RK_INSTALLED_PATHS, RK_LAUNCH_SERVICES with a fake
+# lsregister, rk_before_record and rk_after_install with what they read, the
+# signers, and a latest release still being published, through fake gh and
+# curl. The installer is a stand-in app's, assembled as bin/vendor assembles
+# one, run on a local archive in a sandboxed HOME, so nothing is fetched.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-spec.XXXXXX")"
@@ -138,5 +140,211 @@ assembled "$both_sh" 'RK_BINARIES="example-tool example-helper"' 'RK_HELPERS="ex
 installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"
 rkt_check "a name in RK_HELPERS and RK_BINARIES both: refused before anything is installed" \
   eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-both/.example-tool" && rkt_says "RK_HELPERS and RK_BINARIES both name example-helper"'
+
+echo "install-core.sh, the app's paths, Launch Services and its two hooks"
+
+# An archive with a binary, a bundle, a staged folder of two files and a file
+# whose mode a checkout under umask 002 gives it. Usage: full_archive DIR [SKILL]...
+full_archive() {
+  local dir="$1" pkg skill
+  shift
+  rm -rf "${dir:?}"
+  pkg="$dir/stage/example-tool"
+  mkdir -p "$pkg/bin" "$pkg/Example.app/Contents/MacOS" "$pkg/lib"
+  cp /usr/bin/true "$pkg/bin/example-tool"
+  codesign --force --sign - "$pkg/bin/example-tool" 2>/dev/null
+  cp /usr/bin/true "$pkg/Example.app/Contents/MacOS/Example"
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+    '<key>CFBundleExecutable</key><string>Example</string>' \
+    '<key>CFBundleIdentifier</key><string>com.example.example-tool</string></dict></plist>' >"$pkg/Example.app/Contents/Info.plist"
+  codesign --force --sign - "$pkg/Example.app" 2>/dev/null
+  for skill in "$@"; do mkdir -p "$pkg/skills/$skill"; echo "$skill" >"$pkg/skills/$skill/SKILL.md"; done
+  [ $# -eq 0 ] || chmod -R g+w "$pkg/skills"
+  if [ -z "${RKT_NO_LIB:-}" ]; then echo "a source" >"$pkg/lib/source.sh"; chmod 664 "$pkg/lib/source.sh"; fi
+  printf '{\n  "version": "0.0.2",\n  "commit": "0123456789ac",\n  "dirty": false\n}\n' >"$pkg/manifest.json"
+  (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
+}
+full_archive "$rkt_tmp/full" one two
+full="$rkt_tmp/full/example-tool-darwin-arm64.tar.gz"
+# shellcheck disable=SC2016 # expanded when the installer runs
+hooks=('rk_before_record() {'
+  '  echo "before first=$RK_FIRST_INSTALL previous=$RK_PREVIOUS_VERSION register=$RK_REGISTER lib=$([ -f "$RK_ROOT_DIR/lib/source.sh" ] && echo in) app=$([ -d "$RK_APPS_DIR/Example.app" ] && echo in) record=$([ -f "$RK_ROOT_DIR/installed-manifest.json" ] && echo there)" >>"$HOME/hooks.log"'
+  '  rk_step "the app set itself up"'
+  '  [ ! -e "$HOME/fail-before" ] || { false; echo "never reached" >>"$HOME/hooks.log"; }'
+  '}'
+  'rk_after_install() {'
+  '  echo "after first=$RK_FIRST_INSTALL previous=$RK_PREVIOUS_VERSION record=$([ -f "$RK_ROOT_DIR/installed-manifest.json" ] && echo there)" >>"$HOME/hooks.log"'
+  '  [ ! -e "$HOME/fail-after" ]'
+  '}')
+full_sh="$rkt_tmp/full.sh"
+assembled "$full_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' 'RK_LAUNCH_SERVICES=true' "${hooks[@]}"
+# A fake lsregister that logs, its dump naming two build folders' copies of
+# the bundle and an unrelated one.
+fakes="$rkt_tmp/fakes"
+mkdir -p "$fakes"
+cat >"$fakes/lsregister" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HOME/lsregister.log"
+[ "$1" = -dump ] || exit 0
+printf '%s\n' "path:          /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x1a2)" \
+  "path:          /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Release/Example.app (0x1a3)" \
+  "path:          /Users/example/Applications/Other.app (0x1a4)"
+EOF
+chmod +x "$fakes/lsregister"
+# Usage: full_installs HOME INSTALL-SH ARCHIVE [OPTION]..., registering unless told not to.
+full_installs() {
+  local run_home="$1" script="$2" from="$3"
+  shift 3
+  mkdir -p "$run_home"
+  : >"$run_home/hooks.log"
+  rkt_run "$rkt_tmp" env -i HOME="$run_home" PATH="$fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+    bash "$script" --from "$from" "$@"
+}
+logged() { grep -qxF -- "$1" "$h/hooks.log" || { sed 's/^/        /' "$h/hooks.log" "$rkt_tmp/out" >&2; return 1; }; }
+mode_of() { stat -f %Lp "$1"; }
+
+h="$rkt_tmp/home-full"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "a first install: exits 0" test "$rkt_status" = 0
+rkt_check "a first install: rk_before_record sees it first, nothing before it, everything in place and no record yet" \
+  logged "before first=true previous= register=true lib=in app=in record="
+rkt_check "a first install: rk_after_install after the record, the same answers" logged "after first=true previous= record=there"
+rkt_check "rk_before_record's lines print as steps" rkt_says "  the app set itself up"
+rkt_check "an installed folder: in place under RK_ROOT_DIR, said once" \
+  eval 'test -f "$h/.example-tool/skills/two/SKILL.md" && test "$(grep -c "^  Installed skills$" "$rkt_tmp/out")" = 1'
+rkt_check "an installed file: in place, said" eval 'test -f "$h/.example-tool/lib/source.sh" && rkt_says "  Installed lib/source.sh"'
+rkt_check "a 664 file installs without group write" test "$(mode_of "$h/.example-tool/lib/source.sh")" = 644
+rkt_check "a group-writable folder installs without group write, inside too" \
+  test "$(mode_of "$h/.example-tool/skills")/$(mode_of "$h/.example-tool/skills/one/SKILL.md")" = 755/644
+rkt_check "Launch Services: the installed bundle registered" grep -qxF -- "-f $h/Applications/Example.app" "$h/lsregister.log"
+rkt_check "Launch Services: each build folder's copy unregistered, and said" \
+  eval 'grep -qxF -- "-u /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app" "$h/lsregister.log" \
+    && rkt_says "  Unregistered /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Release/Example.app"'
+rkt_check "Launch Services: nothing else unregistered" eval '! grep -q "^-u .*Other.app" "$h/lsregister.log"'
+rkt_check "the order: paths, Launch Services, the last step, then the record" \
+  test "$(grep -n -e '^  Installed lib/source.sh$' -e '^  Unregistered ' -e '^  the app set itself up$' -e ' is installed\.' "$rkt_tmp/out" | cut -d: -f2- | sed 's/ \/.*//' | uniq | tr '\n' '|')" \
+  = "  Installed lib/source.sh|  Unregistered|  the app set itself up|example-tool 0.0.2 (0123456789ac) is installed.|"
+
+mkdir -p "$h/.example-tool/lib"
+echo "another app's" >"$h/.example-tool/lib/unlisted.sh"
+full_archive "$rkt_tmp/full2" one
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "an update: neither hook sees a first install, both see the version before" \
+  eval 'logged "before first=false previous=0.0.2 register=true lib=in app=in record=there" && logged "after first=false previous=0.0.2 record=there"'
+rkt_check "an update: a folder replaced whole, what the archive dropped gone" \
+  test -f "$h/.example-tool/skills/one/SKILL.md" -a ! -e "$h/.example-tool/skills/two"
+rkt_check "an update: a file under RK_ROOT_DIR no setting names stays" test -f "$h/.example-tool/lib/unlisted.sh"
+rkt_check "an update: nothing left beside what it replaced" \
+  test -z "$(find "$h/.example-tool" -name '*.new' -o -name '*.old' | head -1)"
+echo "kept" >"$h/.example-tool/lib/source.sh"
+RKT_NO_LIB=1 full_archive "$rkt_tmp/no-lib" one
+full_installs "$h" "$full_sh" "$rkt_tmp/no-lib/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive without a listed path: the installed copy stays, unsaid" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$h/.example-tool/lib/source.sh")" = kept && rkt_not_says "Installed lib/source.sh"'
+rm -f "${h:?}/.example-tool/installed-manifest.json"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "its programs there but no record: not a first install, no version before" \
+  logged "before first=false previous= register=true lib=in app=in record="
+
+: >"$h/fail-before"
+cp "$h/.example-tool/installed-manifest.json" "$rkt_tmp/record-before"
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "rk_before_record failing: exits 1, stopped at its failing command" \
+  eval 'test "$rkt_status" = 1 && ! grep -q "never reached" "$h/hooks.log"'
+rkt_check "rk_before_record failing: says so, in plain words" \
+  rkt_says "install.sh: the install's last step failed (above), so it wasn't recorded; run the install again, with --force if it says it's up to date."
+rkt_check "rk_before_record failing: the record is as it was, and rk_after_install never ran" \
+  eval 'cmp -s "$rkt_tmp/record-before" "$h/.example-tool/installed-manifest.json" && ! grep -q "^after" "$h/hooks.log"'
+rm -f "${h:?}/fail-before"
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "...the next run installs, and records it" \
+  eval 'test "$rkt_status" = 0 && grep -q "0123456789ac" "$h/.example-tool/installed-manifest.json" && logged "after first=false previous=0.0.2 record=there"'
+: >"$h/fail-after"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
+rm -f "${h:?}/fail-after"
+
+h="$rkt_tmp/home-no-register"
+full_installs "$h" "$full_sh" "$full" --no-register
+rkt_check "--no-register: Launch Services never called" test ! -e "$h/lsregister.log"
+rkt_check "--no-register: rk_before_record still runs, and reads it" logged "before first=true previous= register=false lib=in app=in record="
+h="$rkt_tmp/home-no-ls"
+plain_ls_sh="$rkt_tmp/plain-ls.sh"
+assembled "$plain_ls_sh" 'RK_INSTALLED_PATHS="skills"'
+full_installs "$h" "$plain_ls_sh" "$full"
+rkt_check "RK_LAUNCH_SERVICES unset: nothing registered, as before" eval 'test "$rkt_status" = 0 -a ! -e "$h/lsregister.log"'
+for bad in '../escape' '/etc/hosts' 'bin/example-tool' 'Example.app/Contents' 'installed-manifest.json'; do
+  bad_sh="$rkt_tmp/bad-path.sh"
+  assembled "$bad_sh" "RK_INSTALLED_PATHS=\"$bad\""
+  full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
+  rkt_check "RK_INSTALLED_PATHS $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad/.example-tool" && rkt_says "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR"'
+done
+assembled "$bad_sh" 'RK_LAUNCH_SERVICES=yes'
+full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
+rkt_check "RK_LAUNCH_SERVICES yes: refused, naming what it takes" rkt_says "RK_LAUNCH_SERVICES takes true or false, not yes"
+
+echo "install-core.sh, who signed it"
+
+# A fake codesign that shows the binaries as signed by an identity and the
+# bundle as ad hoc.
+mixed="$rkt_tmp/mixed"
+mkdir -p "$mixed"
+cat >"$mixed/codesign" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" -dv "*)
+    shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
+    case "${!#}" in */bin/*) printf '%s\nAuthority=Example Signing\n' "$shown" >&2 ;; *) printf '%s\n' "$shown" >&2 ;; esac ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac
+EOF
+chmod +x "$mixed/codesign"
+rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-signers" PATH="$mixed:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+  bash "$full_sh" --from "$full" --preview --no-register
+rkt_check "signers that differ: each named with what it signed" \
+  rkt_says "  Signed by: Example Signing (bin/example-tool); ad-hoc (Example.app)"
+installs "$rkt_tmp/home-one-signer" "$full_sh" "$full" --preview
+rkt_check "one signer: one name, as before" \
+  rkt_says "  Signed by: ad-hoc (macOS will announce its background items as new)"
+
+
+echo "install-core.sh, a release still being published"
+
+# gh finds the latest release without the archive; curl's download URL 404s.
+nofile="$rkt_tmp/nofile"
+mkdir -p "$nofile"
+cat >"$nofile/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "release view") if [ "$3" = v0.0.2 ]; then echo "example-tool-darwin-arm64.tar.gz.part"; else echo v0.0.2; fi ;;
+  *) echo "no assets match the file pattern" >&2; exit 1 ;;
+esac
+EOF
+printf '%s\n' '#!/bin/sh' 'echo "curl: (22) The requested URL returned error: 404" >&2' 'exit 22' >"$nofile/curl"
+chmod +x "$nofile/gh" "$nofile/curl"
+# Usage: fetches INSTALL-SH [OPTION]...
+fetches() {
+  local script="$1"
+  shift
+  rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-fetch" PATH="$nofile:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+    bash "$script" --no-register "$@"
+}
+mkdir -p "$rkt_tmp/home-fetch"
+published="install.sh: the latest example-tool release has no example-tool-darwin-arm64.tar.gz; if one is being published, try again in a few minutes"
+fetches "$install_sh"
+rkt_check "through gh: the latest release without the archive says it may be being published" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$published"'
+fetches "$install_sh" --version 0.0.1
+rkt_check "through gh, --version: as before" rkt_says "could not download example-tool-darwin-arm64.tar.gz from v0.0.1 (is v0.0.1 a example-tool release?)"
+curl_sh="$rkt_tmp/curl.sh"
+assembled "$curl_sh"
+sed -i '' 's/^rki_fetch=gh$/rki_fetch=curl/' "$curl_sh"
+fetches "$curl_sh"
+rkt_check "through curl: the latest release without the archive says it may be being published" rkt_says "$published"
+fetches "$curl_sh" --version 0.0.1
+rkt_check "through curl, --version: as before" \
+  rkt_says "could not download https://github.com/example/example-tool/releases/download/v0.0.1/example-tool-darwin-arm64.tar.gz (is v0.0.1 a example-tool release?)"
 
 rkt_done install-core-spec

@@ -105,11 +105,21 @@ RK_MIN_MACOS=14
 # RK_BINARIES="example-tool example-other"    # default: RK_TOOL
 # RK_HELPERS="releasekit-update"              # installed, never linked
 
-# Called once the install record is written. RK_REGISTER is false under
-# --no-register, the sandbox flag; rk_say and rk_step print.
+# RK_INSTALLED_PATHS="skills lib/key-source.sh"   # staged, installed under RK_ROOT_DIR
+# RK_LAUNCH_SERVICES=true                          # register each bundle
+
+# Called once everything is in place, before the record; a failure fails the
+# install. RK_REGISTER is false under --no-register, the sandbox flag;
+# rk_say and rk_step print.
+rk_before_record() {
+  "$RK_ROOT_DIR/bin/example-tool" setup </dev/null >/dev/null
+  rk_step "Set up example-tool"
+}
+# Called once the install record is written; its status is ignored.
 rk_after_install() {
+  if $RK_FIRST_INSTALL; then rk_say "Start example-tool with: example-tool start"; fi
   $RK_REGISTER || return 0
-  "$RK_ROOT_DIR/bin/example-tool" service restart | while read -r l; do rk_step "$l"; done
+  "$RK_ROOT_DIR/bin/example-tool" service restart </dev/null | while read -r l; do rk_step "$l"; done
 }
 ```
 
@@ -124,7 +134,41 @@ URLs, and is itself fetched with `curl` from the default branch
 (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh | bash`).
 An `install.app.sh` that sets `RK_RELEASE_SHA1`, and `RK_IDENTITY` with it,
 installs nothing that isn't signed with that certificate, by that name, an
-archive from `--from` included.
+archive from `--from` included. The summary's "Signed by:" line names one
+signer, or, when the archive's artifacts aren't all signed by one, each
+signer with what it signed.
+
+Beyond its binaries, helpers and bundles, in this order:
+
+- **`RK_INSTALLED_PATHS`**, paths of the archive folder (as `RK_STAGED_PATHS`
+  staged them), are installed at the same path under `RK_ROOT_DIR`, each
+  renamed into place as a bundle is, a folder replaced whole, with group and
+  other write cleared (`chmod -R go-w`), so a checkout's `664` never installs
+  writable by others: a file another app sources is refused when it is. Each
+  says `Installed PATH`. An archive without one leaves the installed copy as
+  it is, and nothing under `RK_ROOT_DIR` the list doesn't name is touched.
+  Never `bin/`, the record or a bundle.
+- **`RK_LAUNCH_SERVICES=true`** registers each bundle it installed with Launch
+  Services (`lsregister -f`) and unregisters every copy of it in an Xcode
+  build folder (`…/Build/Products/*/NAME.app`), saying `Unregistered PATH`,
+  unless `--no-register`. A registration that fails says so in a line and
+  never fails the install: the bundle registers when it first opens.
+- **`rk_before_record`** runs once all of that is in place and before the
+  record is written, in a subshell under `set -e`, its lines through
+  `rk_step`. A failure fails the install, nothing new is recorded, and the
+  installer says "the install's last step failed (above), so it wasn't
+  recorded; run the install again, with --force if it says it's up to date."
+  It runs under `--no-register` too, reading `RK_REGISTER`.
+- Then the record, "NAME VERSION is installed.", the `PATH` line, and
+  `rk_after_install`, whose status is ignored.
+
+Both hooks read `RK_FIRST_INSTALL`, `true` when nothing of the app's was
+there before (no record, and none of its binaries, helpers or bundles at
+their places), and `RK_PREVIOUS_VERSION`, the record's version, empty without
+one. An app chooses its "Open NAME with …" or "Restart NAME …" line from it.
+A latest release without the archive, as while one is being published, is
+refused with "the latest NAME release has no ASSET; if one is being
+published, try again in a few minutes".
 
 A preview (`--preview`) ends "Preview only: nothing was changed. Run without
 --preview to install." Whatever runs `install.sh` may name the command that
@@ -993,6 +1037,9 @@ reaches ReleaseKit.
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
+| `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
+| `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
+| `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
@@ -1050,7 +1097,8 @@ alone.
 | `rk_key_source_way SIGNING LABEL` | signing | once a signing has a key source hook, just before `rk_key_source`, in a subshell under `set -e`, the caller's `set -e` given back as found; it must end on its own. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words saying where the key is about to come from, for `LABEL`; its first line is shown on stderr as it is, and nothing when it prints nothing, fails or isn't defined. It runs apart from `rk_key_source`, so nothing it learns reaches the hook, and a source that asks something in both may hear two answers |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
-| `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
+| `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
+| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does | ignored: it never fails an install that is done |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 

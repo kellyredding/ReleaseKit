@@ -166,8 +166,10 @@ alike, whatever `HOME` the build has, so a build under a sandboxed `HOME`
 real home comes from the password database (bash's `~name` for the name
 `id -un` gives), never from `HOME`, single-quoted so spaces and quotes hold;
 the rest of `gh`'s environment is the build's. `RK_REAL_HOME` replaces it for
-ReleaseKit's own tests only; no app sets it. A home it can't find refuses.
-Called again with those two already last, it adds nothing. Signed out, or
+ReleaseKit's own tests only; no app sets it. A home it can't find refuses,
+as does a user name that starts with `-` or is all digits, which bash would
+read as another folder. Called again when its two helper entries are already
+the last ones, it adds nothing. Signed out, or
 with no `gh`, it refuses in one line saying to run `gh auth login`. No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is
 printed. The helper is `rk_git_credentials_from_gh` in

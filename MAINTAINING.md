@@ -24,7 +24,8 @@ only one app takes, and never an app's name.
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/` and `test/installer` into `APP/vendor/ReleaseKit/`, and the app
+  `scripts/`, `test/installer` and `bin/side-by-side` into
+  `APP/vendor/ReleaseKit/`, and the app
   commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
   `make install-test` runs `vendor/ReleaseKit/test/installer` (`README.md`,
   "In every app"). An app with an assembled installer edits `install.app.sh`
@@ -123,8 +124,34 @@ says how in its README commit.
 - Every temporary file or folder is made under `TMPDIR` by name,
   `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
   `TMPDIR`, and a sandboxed run's files would land outside the sandbox.
-- `test/installer` and everything under `scripts/` reach apps by vendoring, so
-  each must run from `APP/vendor/ReleaseKit/` as well as from here.
+- `test/installer`, `bin/side-by-side` and everything under `scripts/` reach
+  apps by vendoring, so each must run from `APP/vendor/ReleaseKit/` as well as
+  from here. `bin/vendor` asks for `bin/side-by-side` only from a tag that has
+  it, since `git archive` refuses a path a tag lacks, and an app may vendor a
+  tag older than the runner.
+- `side-by-side.sh` runs each job's `rk_job` bare in a subshell under `set -e`,
+  like every hook, but its caller can still undo that: called in an `if`, `||`
+  or `&&`, bash ignores `set -e` in all the call runs, a job's subshell and
+  its own `set -e` included. So `rk_side_by_side` probes for it first and
+  refuses. The probe is a background subshell, as a job is: MEASURED
+  (`/bin/bash` 3.2), the ignoring carries into a background subshell but not
+  into a `$(…)`, where the probe would always pass; bash 5.3 carries it into
+  both. Its own locals and helpers' all start with `rk_sbs_`, so `rk_job`
+  sees the caller's variables.
+- Each job is forked with job control on (`set -m`) for that fork alone, which
+  makes it a process group holding everything it starts (MEASURED, `/bin/bash`
+  3.2 and bash 5.3, a background subshell and a sleep it started alike), so a
+  stop's `TERM` and `KILL` to the group reach them all. Left on, every
+  poll's `sleep` would be a group of its own too. A job in its own group never
+  hears the terminal's Ctrl-C; the runner's trap stops it.
+- On an interrupt the runner stops every job with no second signal cutting
+  the stop short, puts the caller's traps back, and then, with no trap of the
+  caller's for that signal, sends it to its own shell, so the caller ends by
+  the signal itself, as it would have without the runner, not by a status. With
+  a trap of the caller's, it runs that trap itself: MEASURED (`/bin/bash`
+  3.2), the signal sent with the caller's trap back never ran that trap.
+  `test/side-by-side-spec` holds each, under both bashes, and checks that no
+  process a job started outlives a run by the pids the jobs record.
 - A script that changes the keychain search list finds `security` once, as an
   absolute path, and makes every call through it: a call by name can reach
   another `security` than the one that read the list, and write a fake's list

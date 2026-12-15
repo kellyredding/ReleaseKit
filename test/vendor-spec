@@ -56,6 +56,8 @@ rkt_check "vendors: the cores, what they share, sign.sh and the installer test" 
   -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
   -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -f "$app/vendor/ReleaseKit/scripts/op-ask.sh" \
   -a -x "$app/vendor/ReleaseKit/test/installer"
+rkt_check "vendors: the side-by-side runner, its script and its library" \
+  test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
   test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "
@@ -160,5 +162,16 @@ rkt_check "own installer, wrapped=false: says check 6 was not checked" rkt_says 
 rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$fixtures/unwrapped.sh" --archive "$archive" \
   --pass --no-register --wrapped true
 rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
+
+# A tag from before the side-by-side runner, which has no bin/side-by-side.
+rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh
+rkt_git -C "$snapshot" commit -qm "before the runner"
+rkt_git -C "$snapshot" tag v0.0.1
+older="$rkt_tmp/older"
+fresh_app "$older"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$older" v0.0.1
+rkt_check "a tag from before the runner: vendors" test "$rkt_status" = 0
+rkt_check "a tag from before the runner: no runner, and bin/check passes" \
+  test ! -e "$older/vendor/ReleaseKit/bin/side-by-side" -a ! -e "$older/vendor/ReleaseKit/scripts/side-by-side.sh"
 
 rkt_done vendor-spec

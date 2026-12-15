@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Vendors a tagged ReleaseKit into an app: that tag's scripts/ and
-# test/installer into APP/vendor/ReleaseKit/, with VERSION holding the tag and,
+# Vendors a tagged ReleaseKit into an app: that tag's scripts/, test/installer
+# and bin/side-by-side into APP/vendor/ReleaseKit/, with VERSION holding the tag and,
 # on its second line, the tag's commit, and SHA256SUMS every file's checksum, and writes vendor/ReleaseKit/bin/check for
 # the app's own checks. Nothing is fetched while the app builds.
 #
@@ -35,7 +35,10 @@ stage="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor.XXXXXX")"
 trap 'rm -rf "${stage:?}"' EXIT
 vendored="$stage/ReleaseKit"
 mkdir -p "$vendored/bin"
-git -C "$root" archive "$tag" scripts test/installer | tar -x -C "$vendored"
+rkvd_paths=(scripts test/installer)
+# A tag older than the runner has no bin/side-by-side, and git archive refuses a missing path.
+if git -C "$root" cat-file -e "$tag:bin/side-by-side" 2>/dev/null; then rkvd_paths+=(bin/side-by-side); fi
+git -C "$root" archive "$tag" "${rkvd_paths[@]}" | tar -x -C "$vendored"
 printf '%s\n%s\n' "$tag" "$(git -C "$root" rev-parse "$tag^{commit}")" > "$vendored/VERSION"
 
 # The tag's own reading of releasekit.conf, which refuses what it doesn't know.

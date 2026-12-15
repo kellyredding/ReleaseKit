@@ -87,8 +87,10 @@ rk_signing_at_machine() {
 }
 
 # 1Password at this machine gave up for good: the app's rk_fetch_failed ERROR,
-# as rk_op_hook runs a hook. Kept for a key source that runs its own fetch and
-# gives the app's advice itself. Usage: rk_signing_fetch_failed ERROR
+# as rk_op_hook runs a hook. Kept by name for key sources built before 0.4.0;
+# it is not on the list a key source may use (key-source-api.sh), so a newer
+# one runs rk_op_hook rk_fetch_failed ERROR itself.
+# Usage: rk_signing_fetch_failed ERROR
 rk_signing_fetch_failed() {
   rk_op_hook rk_fetch_failed "$1"
 }

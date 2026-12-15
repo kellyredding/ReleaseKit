@@ -829,8 +829,10 @@ a line they don't know, naming it.
 
 Every hook but `rk_checks`, `rk_build` and `rk_release_checks` is optional.
 A core never calls a hook in an `if`, `||` or `&&`, where bash would drop
-`set -e` inside it; `rk_app_option` alone is, since its non-zero status is an
-answer.
+`set -e` inside it, but for two whose non-zero status is an answer:
+`rk_app_option`, and `rk_key_source_possible`, which a caller of
+`rk_key_source_can_take` tests in an `if`, so it answers with its status
+alone.
 
 | Hook | Called by | When | What it returns |
 |---|---|---|---|

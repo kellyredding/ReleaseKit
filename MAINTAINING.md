@@ -92,9 +92,11 @@ says how in its README commit.
 - A core never calls a hook in an `if`, a `||` or a `&&`: bash ignores `set -e`
   inside a function called that way, so a hook's failing command would pass
   silently. Every core calls hooks bare, or in a subshell under `set -e` with
-  `set +e` around it to read the status. The one exception is `rk_app_option`,
-  in `release-core.sh`'s `if`: its non-zero status is its answer, "not mine",
-  not a failure.
+  `set +e` around it to read the status. The two exceptions are those whose
+  non-zero status is their answer, not a failure: `rk_app_option`, in
+  `release-core.sh`'s `if` ("not mine"), and `rk_key_source_possible`, run by
+  `rk_key_source_can_take`, which its callers test in an `if` ("it couldn't";
+  below).
 - `rk_fetch_failed` can be reached from a key source hook that calls
   `rk_signing_at_machine` in a `||`, where bash ignores `set -e` throughout,
   so set -e holds inside it only on ReleaseKit's own path, which calls

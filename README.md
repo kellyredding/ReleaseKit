@@ -156,10 +156,17 @@ GIT_CONFIG_COUNT=2                                      # with none set before
 GIT_CONFIG_KEY_0=credential.https://github.com.helper
 GIT_CONFIG_VALUE_0=                                     # no keychain helper
 GIT_CONFIG_KEY_1=credential.https://github.com.helper
-GIT_CONFIG_VALUE_1='!gh auth git-credential'
+GIT_CONFIG_VALUE_1="!HOME='/Users/name' gh auth git-credential"  # the real home
 GIT_TERMINAL_PROMPT=0                                   # fail, never prompt
 ```
 
+`gh` runs with `HOME` the user's real home, for `gh auth status` and for git
+alike, whatever `HOME` the build has, so a build under a sandboxed `HOME`
+(a signing spec's, say) still uses `gh`'s own sign-in and never a token. The
+real home comes from the password database (bash's `~name` for the name
+`id -un` gives), never from `HOME`, single-quoted so spaces and quotes hold;
+the rest of `gh`'s environment is the build's. `RK_REAL_HOME` replaces it for
+ReleaseKit's own tests only; no app sets it. A home it can't find refuses.
 Called again with those two already last, it adds nothing. Signed out, or
 with no `gh`, it refuses in one line saying to run `gh auth login`. No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is

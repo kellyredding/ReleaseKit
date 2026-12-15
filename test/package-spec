@@ -20,6 +20,10 @@ rkt_fakes "$fakebin"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"
+# The real home gh's helper runs gh with: a stand-in, so the spec's expectation
+# doesn't depend on this machine's (git-credentials-spec finds the real one).
+export RK_REAL_HOME="$rkt_tmp/real home"
+mkdir -p "$RK_REAL_HOME"
 
 # The sample app, its build wrapped to log what git would be given and to add
 # what each case asks for through RKT_* variables.
@@ -289,7 +293,7 @@ echo "package-core: gh's sign-in, lent to the build"
 
 package
 rkt_check "the build is given the two git pairs, gh's helper last" \
-  grep -qx 'build 2 credential.https://github.com.helper !gh auth git-credential prompt=0' "$RKT_HOOKS"
+  grep -qxF "build 2 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0" "$RKT_HOOKS"
 rkt_check "gh is asked only whether it is signed in" \
   test "$(grep -c -v '^auth status$' "$rkt_tmp/logs/gh" || true)" = 0
 : >"$rkt_tmp/logs/gh"

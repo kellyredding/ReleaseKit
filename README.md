@@ -22,7 +22,7 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.3.2. Holds what one or more command-line binaries and `.app` bundles
+v0.4.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
@@ -1027,7 +1027,7 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 ```swift
 .package(path: "../vendor/ReleaseKit")   // from a package one folder below the app's root
 // or, a second pin beside the vendoring, fetched from GitHub when the app builds:
-.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.3.2")
+.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.4.0")
 ```
 
 By path it builds from the vendored source ("Vendoring the scripts"), fetching

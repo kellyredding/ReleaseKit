@@ -316,9 +316,12 @@ rk_say "${rki_bold}$([[ "$rki_cur_version" == "not installed" ]] && echo Install
 rk_step "From:      $rki_source"
 rk_step "Installed: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")"
 rk_step "New:       $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_new_dirty")"
-for rki_b in "${rki_binaries[@]}"; do
-  rk_step "Binary:    $RK_BIN_DIR/$rki_b (linked into $RK_LOCAL_BIN)"
-done
+# Several binaries in one line, as they differ only in their last word.
+if (( ${#rki_binaries[@]} > 1 )); then
+  rk_step "Binaries:  ${#rki_binaries[@]} in $RK_BIN_DIR (linked into $RK_LOCAL_BIN)"
+else
+  rk_step "Binary:    $RK_BIN_DIR/$rki_main (linked into $RK_LOCAL_BIN)"
+fi
 for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   rk_step "Helper:    $RK_BIN_DIR/$rki_h (not linked)"
 done
@@ -371,8 +374,9 @@ for rki_b in "${rki_binaries[@]}"; do
   install -m 755 "$rki_pkg/bin/$rki_b" "$RK_BIN_DIR/.$rki_b.new"
   mv -f "$RK_BIN_DIR/.$rki_b.new" "$RK_BIN_DIR/$rki_b"
   ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"
-  rk_step "Installed $rki_b"
+  (( ${#rki_binaries[@]} > 1 )) || rk_step "Installed $rki_b"
 done
+(( ${#rki_binaries[@]} == 1 )) || rk_step "Installed ${#rki_binaries[@]} binaries"
 # A helper is run by the app's own commands alone, so it stays off PATH: a link
 # an older install made to it goes.
 for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do

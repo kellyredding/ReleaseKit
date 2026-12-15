@@ -134,7 +134,10 @@ URLs, and is itself fetched with `curl` from the default branch
 (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh | bash`).
 An `install.app.sh` that sets `RK_RELEASE_SHA1`, and `RK_IDENTITY` with it,
 installs nothing that isn't signed with that certificate, by that name, an
-archive from `--from` included. The summary's "Signed by:" line names one
+archive from `--from` included. With more than one binary, the summary says
+`Binaries:  N in DIR (linked into ~/.local/bin)` and the install `Installed N
+binaries`; one binary keeps its `Binary:` and `Installed NAME` lines, and each
+helper its own. The summary's "Signed by:" line names one
 signer, or, when the archive's artifacts aren't all signed by one, each
 signer with what it signed.
 

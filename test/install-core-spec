@@ -141,6 +141,19 @@ installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"
 rkt_check "a name in RK_HELPERS and RK_BINARIES both: refused before anything is installed" \
   eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-both/.example-tool" && rkt_says "RK_HELPERS and RK_BINARIES both name example-helper"'
 
+echo "install-core.sh, several binaries"
+
+installs "$rkt_tmp/home-several" "$linking_sh" "$helper_archive" --preview
+rkt_check "several binaries: one summary line, counting them" \
+  eval 'rkt_says "  Binaries:  2 in $rkt_tmp/home-several/.example-tool/bin (linked into $rkt_tmp/home-several/.local/bin)" && rkt_not_says "Binary:"'
+installs "$rkt_tmp/home-several" "$linking_sh" "$helper_archive"
+rkt_check "several binaries: one installed line, counting them, each linked" \
+  eval 'rkt_says "  Installed 2 binaries" && rkt_not_says "Installed example-tool" \
+    && test -L "$rkt_tmp/home-several/.local/bin/example-tool" -a -L "$rkt_tmp/home-several/.local/bin/example-helper"'
+installs "$rkt_tmp/home-one" "$helper_sh" "$helper_archive"
+rkt_check "one binary and a helper: the binary's own lines, as before, the helper's beside" \
+  eval 'rkt_says "  Installed example-tool" && rkt_says "  Installed example-helper" && rkt_not_says "binaries"'
+
 echo "install-core.sh, the app's paths, Launch Services and its two hooks"
 
 # An archive with a binary, a bundle, a staged folder of two files and a file

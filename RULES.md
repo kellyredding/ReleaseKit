@@ -122,3 +122,20 @@ is not checked there.
     - Every app's release ships `releasekit-update`, so every app's install
       test names it with `--helper`; a run without `--helper` is not held to
       this rule.
+
+13. **The app's `update` only forwards to `releasekit-update`, and with no
+    helper beside its program says ReleaseKit's one line.** It runs the
+    helper beside its program, links resolved, as a child, with the words
+    after `update`, and exits with its status, 128 + N after a signal N.
+    With none there, it exits 1, printing nothing on stdout and on stderr
+    only this line, word for word, `FOLDER` the folder its program is in and
+    `APP` the app's name:
+    `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
+    A bash program gets all of it from `update-forward.sh`'s
+    `rk_update_forward`; a program in another language copies the line.
+    - Check 8, given `--forwards APP`: a copy of `--version-cmd`'s binary,
+      alone in a folder, must exit 1 on `update`, its stdout empty and its
+      stderr that line for that folder and `APP`.
+    - The forwarding itself is not checked here: `update-forward-spec` holds
+      `rk_update_forward` to it, and a run without `--forwards` is not held
+      to this rule.

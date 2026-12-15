@@ -10,7 +10,7 @@
 #   test/installer --install-sh FILE --archive FILE [--pass ARG]... \
 #       [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
 #       [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] \
-#       [--fetch gh|curl] [--certificate FILE] [--authority NAME]
+#       [--fetch gh|curl] [--certificate FILE] [--authority NAME] [--forwards APP]
 #
 #   --install-sh FILE   the installer under test, fed to `bash -s --` on stdin
 #   --archive FILE      a .tar.gz the app's package script wrote, holding a
@@ -42,13 +42,18 @@
 #                       anything its release signed, writes it as PREFIX0
 #   --authority NAME    the fake codesign shows every signature as signed by
 #                       NAME (Authority=NAME); --verify stays the real one's
+#   --forwards APP      check 8: a copy of --version-cmd's binary, alone in a
+#                       folder with no releasekit-update beside it, must exit
+#                       1 on `update`, printing nothing but ReleaseKit's one
+#                       line on stderr (update-forward.sh's
+#                       rk_update_forward_line), naming the app as APP
 #
 # PATHs are relative to the sandbox HOME. One line per check; exit 1 at the
 # first failure, keeping the sandbox for inspection.
 set -euo pipefail
 
 it_usage() {
-  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]" >&2
+  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME] [--forwards APP]" >&2
   exit 2
 }
 
@@ -65,6 +70,7 @@ wrapped=""
 fetch=""
 certificate=""
 authority=""
+forwards=""
 it_here="$(cd "$(dirname "$0")" && pwd)"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -72,6 +78,7 @@ while [ $# -gt 0 ]; do
     --fetch) fetch="${2:?--fetch needs gh or curl}"; shift ;;
     --certificate) certificate="${2:?--certificate needs a file}"; shift ;;
     --authority) authority="${2:?--authority needs a name}"; shift ;;
+    --forwards) forwards="${2:?--forwards needs the name of the app, as the line of its update gives it}"; shift ;;
     --env)
       case "${2:-}" in [A-Za-z_]*=*) envs+=("$2") ;; *) echo "installer: --env takes NAME=VALUE" >&2; it_usage ;; esac
       shift ;;
@@ -105,6 +112,8 @@ fi
 [ -f "$install_sh" ] || { echo "installer: no install.sh at $install_sh" >&2; exit 2; }
 [ -f "$archive" ] || { echo "installer: no archive at $archive" >&2; exit 2; }
 [ -z "$certificate" ] || [ -f "$certificate" ] || { echo "installer: no certificate at $certificate" >&2; exit 2; }
+[ -z "$forwards" ] || [ -n "$version_cmd" ] \
+  || { echo "installer: --forwards needs --version-cmd, the command whose update it runs" >&2; exit 2; }
 install_sh="$(cd "$(dirname "$install_sh")" && pwd)/$(basename "$install_sh")"
 archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
 [ -z "$certificate" ] || certificate="$(cd "$(dirname "$certificate")" && pwd)/$(basename "$certificate")"
@@ -450,6 +459,28 @@ done
 [ ! -s "$sandbox/logs/codesign-signing" ] \
   || it_fail "7 codesign was asked to do more than show or verify: $sandbox/logs/codesign-signing"
 it_ok "7 every kept path is as seeded; launchctl, lsregister and security were never called, and codesign only showed or verified"
+
+# RULES.md's rule 13: an update with no helper beside it says ReleaseKit's
+# line, word for word, whatever the program is written in.
+if [ -n "$forwards" ]; then
+  fw_dir="$sandbox/elsewhere/bin"
+  mkdir -p "$fw_dir"
+  fw_dir="$(cd -P "$fw_dir" && pwd -P)"
+  fw_copy="$fw_dir/$(basename "$version_cmd")"
+  cp "$home/$version_cmd" "$fw_copy"
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$it_here/../scripts/update-forward.sh" && rk_update_forward_line "$forwards" "$fw_dir")"
+  fw_status=0
+  (cd "$sandbox/tmp" && it_env "$home" "$fw_copy" update) </dev/null \
+    >"$sandbox/out/forward.out" 2>"$sandbox/out/forward.err" || fw_status=$?
+  [ "$fw_status" = 1 ] \
+    || it_fail "8 a copy of $version_cmd with no releasekit-update beside it: update exits $fw_status, not 1: $sandbox/out/forward.err"
+  [ ! -s "$sandbox/out/forward.out" ] \
+    || it_fail "8 a copy of $version_cmd with no releasekit-update beside it: update printed on stdout: $sandbox/out/forward.out"
+  [ "$(cat "$sandbox/out/forward.err")" = "$fw_want" ] \
+    || it_fail "8 a copy of $version_cmd with no releasekit-update beside it: update said other than ReleaseKit's line ($sandbox/out/forward.err), which is: $fw_want"
+  it_ok "8 a copy of $version_cmd with no releasekit-update beside it: update exits 1, saying ReleaseKit's line, naming $forwards"
+fi
 
 it_passed=true
 echo "installer: $(basename "$install_sh") passes"

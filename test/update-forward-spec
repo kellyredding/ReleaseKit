@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each stand-in, and each app's script, is expanded when it runs
+# update-forward.sh, under /bin/bash and this bash: a bash app's update
+# forwarding to the releasekit-update beside its program, as a child, and the
+# one line it says when there is none, which the README quotes for every app.
+# The helper is a stand-in that logs what it was given; nothing is installed.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-update-forward-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+forward="$rkt_root/scripts/update-forward.sh"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+
+# An installed app: its program in root/bin beside the helper, linked from
+# .local/bin; a checkout's copy of the program alone; a stand-in helper on
+# PATH, which must never be the one run.
+root="$rkt_tmp/root/bin" local_bin="$rkt_tmp/.local/bin" checkout="$rkt_tmp/checkout/bin" on_path="$rkt_tmp/path"
+mkdir -p "$root" "$local_bin" "$checkout" "$on_path"
+export RKT_LOG="$rkt_tmp/log"
+# The app's program: its update forwards; an EXIT trap stands for what it
+# holds around the run.
+cat >"$root/example-tool" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+. "$RKT_FORWARD"
+[ -z "${RKT_DISPLAY:-}" ] || RK_DISPLAY_NAME="$RKT_DISPLAY"
+[ -z "${RKT_TOOL:-}" ] || RK_TOOL="$RKT_TOOL"
+echo "app $$" >>"$RKT_LOG"
+trap 'echo "app let go" >>"$RKT_LOG"' EXIT
+case "${1:-}" in
+  update) shift; rk_update_forward "$0" "$@" ;;
+esac
+echo "not reached" >>"$RKT_LOG"
+EOF
+chmod +x "$root/example-tool"
+cp "$root/example-tool" "$checkout/example-tool"
+ln -s ../../root/bin/example-tool "$local_bin/example-tool"
+# The helper: logs its parent, its words, one at a time, and its stdin, says
+# a line on each of stdout and stderr, then exits as RKT_HELPER_EXIT says,
+# a signal's name killing itself with that signal.
+cat >"$root/releasekit-update" <<'EOF'
+#!/bin/bash
+echo "helper parent $PPID" >>"$RKT_LOG"
+for w in "$@"; do echo "word <$w>" >>"$RKT_LOG"; done
+[ -t 0 ] || echo "stdin <$(cat)>" >>"$RKT_LOG"
+echo "helper's stdout"
+echo "helper's stderr" >&2
+case "${RKT_HELPER_EXIT:-0}" in
+  [A-Z]*) kill -s "$RKT_HELPER_EXIT" $$; sleep 5 ;;
+  *) exit "${RKT_HELPER_EXIT:-0}" ;;
+esac
+EOF
+chmod +x "$root/releasekit-update"
+printf '#!/bin/sh\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
+chmod +x "$on_path/releasekit-update"
+
+# Usage: runs SHELL PROGRAM [NAME=VALUE]... -- [WORD]...: the program's update
+# with WORDS, stdin "the input", stdout in $rkt_tmp/stdout, stderr in
+# $rkt_tmp/stderr, status in rkt_status.
+runs() {
+  local shell="$1" program="$2" envs=()
+  shift 2
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  : >"$RKT_LOG"
+  rkt_status=0
+  env -i PATH="$on_path:$(dirname "$shell"):/usr/bin:/bin" RKT_LOG="$RKT_LOG" RKT_FORWARD="$forward" \
+    ${envs[@]+"${envs[@]}"} "$shell" "$program" update "$@" \
+    <<<"the input" >"$rkt_tmp/stdout" 2>"$rkt_tmp/stderr" || rkt_status=$?
+}
+logged() { test "$(cat "$RKT_LOG")" = "$1" || { sed 's/^/        /' "$RKT_LOG" >&2; return 1; }; }
+said() { test "$(cat "$rkt_tmp/stderr")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stderr" >&2; return 1; }; }
+printed() { test "$(cat "$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" >&2; return 1; }; }
+app_pid() { sed -n 's/^app \([0-9][0-9]*\)$/\1/p' "$RKT_LOG"; }
+
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+line="$(. "$forward" && rk_update_forward_line APP FOLDER)"
+
+for shell in /bin/bash "$BASH"; do
+  sh_name="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "update-forward.sh, $sh_name: forwarding"
+
+  runs "$shell" "$local_bin/example-tool" -- --version 1.2.3 "two words" "" force
+  rkt_check "$sh_name: through the link in .local/bin, the helper beside the program it names runs, not the one on PATH" \
+    eval '! grep -q "the helper on PATH" "$RKT_LOG" && grep -q "^helper parent" "$RKT_LOG"'
+  rkt_check "$sh_name: the words after update, as they were given, an empty one included" \
+    test "$(grep '^word' "$RKT_LOG")" = "word <--version>
+word <1.2.3>
+word <two words>
+word <>
+word <force>"
+  rkt_check "$sh_name: the helper reads the app's stdin and writes its stdout and stderr" \
+    eval 'grep -qx "stdin <the input>" "$RKT_LOG" && printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
+  rkt_check "$sh_name: run as a child, never exec: the helper's parent is the app" \
+    eval 'grep -qx "helper parent $(app_pid)" "$RKT_LOG"'
+  rkt_check "$sh_name: what the app holds is let go only once the helper has ended" \
+    test "$(grep -v '^word\|^stdin\|^app [0-9]' "$RKT_LOG")" = "helper parent $(app_pid)
+app let go"
+  rkt_check "$sh_name: exits 0 with the helper" test "$rkt_status" = 0
+  runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=3 --
+  rkt_check "$sh_name: exits with the helper's status, 3" test "$rkt_status" = 3
+  runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=2 -- help
+  rkt_check "$sh_name: no words of its own: help is the helper's" \
+    eval 'test "$rkt_status" = 2 && grep -qx "word <help>" "$RKT_LOG" && ! grep -q "not reached" "$RKT_LOG"'
+  runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=TERM --
+  rkt_check "$sh_name: a helper a signal ended: 128 + N, 143 for TERM" test "$rkt_status" = 143
+  runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=INT --
+  rkt_check "$sh_name: a helper ^C ended: 130, and what the app holds let go" \
+    eval 'test "$rkt_status" = 130 && grep -qx "app let go" "$RKT_LOG"'
+
+  echo "update-forward.sh, $sh_name: no helper beside it"
+  runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool -- --version 1.2.3
+  rkt_check "$sh_name: a checkout's program, the helper only on PATH: exits 1, running nothing" \
+    eval 'test "$rkt_status" = 1 && ! grep -q "helper" "$RKT_LOG"'
+  rkt_check "$sh_name: the one line, naming the app by RK_DISPLAY_NAME and its folder" \
+    said "Error: there's no releasekit-update in $checkout, so this copy of Example Tool can't update itself; run the installed copy's update, or install Example Tool again."
+  rkt_check "$sh_name: nothing on stdout" printed ""
+  runs "$shell" "$checkout/example-tool" RKT_TOOL=example-tool --
+  rkt_check "$sh_name: no RK_DISPLAY_NAME: RK_TOOL" \
+    said "Error: there's no releasekit-update in $checkout, so this copy of example-tool can't update itself; run the installed copy's update, or install example-tool again."
+  runs "$shell" "$checkout/example-tool" --
+  rkt_check "$sh_name: neither: this app" \
+    said "Error: there's no releasekit-update in $checkout, so this copy of this app can't update itself; run the installed copy's update, or install this app again."
+done
+
+echo "update-forward.sh: the line every app says"
+rkt_check "rk_update_forward_line APP FOLDER: the line, as the README gives it" \
+  test "$line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again."
+rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$line" "$rkt_root/README.md"
+rkt_check "sourcing it runs nothing and says nothing" \
+  test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
+
+rkt_done update-forward-spec

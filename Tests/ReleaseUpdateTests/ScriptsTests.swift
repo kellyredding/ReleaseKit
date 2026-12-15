@@ -13,6 +13,7 @@ final class ScriptsTests: XCTestCase {
             "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
             "test/op-ask-spec", "test/install-core-spec", "test/side-by-side-spec", "test/key-source-spec",
             "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
+            "test/update-forward-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -74,6 +75,10 @@ final class ScriptsTests: XCTestCase {
 
     func testGitBorrowsGhsSignInForTheBuildAlone() throws {
         try assertPasses(["test/git-credentials-spec"])
+    }
+
+    func testABashAppsUpdateForwardsToTheHelper() throws {
+        try assertPasses(["test/update-forward-spec"])
     }
 
     func testVendoring() throws {

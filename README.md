@@ -80,8 +80,9 @@ check: lint releasekit-check
   adhoc`, gh's sign-in still lent through the real home, then runs
   `vendor/ReleaseKit/test/installer` on the one archive that wrote, with the
   app's `install.sh`, `--pass --no-register`, and then the app's own
-  arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, and
-  `--certificate` with `--authority` for an installer that pins). It exits
+  arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
+  `--forwards`, and `--certificate` with `--authority` for an installer that
+  pins). It exits
   with the installer test's status.
 
 Including the fragment leaves the app's default goal its own, wherever the
@@ -1096,7 +1097,12 @@ rk_key_source() {
     app's `update`"). It sets `RK_HELPERS` and `RK_UPDATE_INSTALLS`, its
     installer keeps the helper unlinked, and its own `update` only forwards
     to it, as a child, exiting with its status. No app keeps an `update` of
-    its own, nor calls `ReleaseUpdate` itself.
+    its own, nor calls `ReleaseUpdate` itself, nor words its own refusal
+    when the helper is missing: a bash program calls the vendored
+    `rk_update_forward`; one in another language says ReleaseKit's line
+    verbatim. Add `--helper` with the helper's installed path
+    (`.example-tool/bin/releasekit-update`, say) and `--forwards APP` to
+    `RK_INSTALL_TEST_ARGS`, so `make install-test` holds both.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 
@@ -1318,7 +1324,7 @@ RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
     [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
     [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] \
-    [--fetch gh|curl] [--certificate FILE] [--authority NAME]
+    [--fetch gh|curl] [--certificate FILE] [--authority NAME] [--forwards APP]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
@@ -1340,7 +1346,11 @@ the way `--fetch` says. `--certificate` makes every signature the fake
 `codesign --extract-certificates` writes it), and `--authority` shows each as
 signed by that name, `--verify` staying the real one's: an installer that
 refuses anything not signed with its pinned certificate passes on an ad hoc
-archive, given the app's certificate, without its identity. Vendored, it reads
+archive, given the app's certificate, without its identity. `--forwards APP`,
+with `--version-cmd`, adds check 8: a copy of that command's binary, alone in
+a folder with no `releasekit-update` beside it, must exit 1 on `update`,
+printing nothing on stdout and on stderr only ReleaseKit's line naming the app
+as `APP` (`RULES.md`, rule 13). Vendored, it reads
 the app's `wrapped` and `fetch` settings. It prints one line per check and
 exits 1 at the first failure, keeping the sandbox for inspection.
 
@@ -1480,8 +1490,39 @@ app's program is written in, Swift included, its `update` command:
   until the helper ends;
 - waits for it and exits with its status, 128 + N when a signal N ended it;
 - has no help or words of its own: `update help` is the helper's;
-- refuses in one line when there is no helper beside it (a build run from a
-  checkout, say).
+- refuses when there is no helper beside it (a build run from a checkout,
+  say), exiting 1 with nothing on stdout and ReleaseKit's one line on stderr,
+  the same in every app (`RULES.md`, rule 13).
+
+The line, word for word, with `FOLDER` the folder the app's program is in,
+links resolved, and `APP` the app's name, `RK_DISPLAY_NAME` or else
+`RK_TOOL`:
+
+```text
+Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.
+```
+
+**A bash program** words none of this: it ships the vendored
+`scripts/update-forward.sh` beside its own files (staged and installed with
+`RK_STAGED_PATHS` and `RK_INSTALLED_PATHS`, say), sources it and calls
+`rk_update_forward`, which does all of the above, the line included, and
+never returns. It names the app from `RK_DISPLAY_NAME`, else `RK_TOOL`, else
+"this app":
+
+```bash
+. "$app_root/lib/update-forward.sh"   # wherever the program installed it
+RK_DISPLAY_NAME="Example Tool"
+case "${1:-}" in
+  update) shift; rk_update_forward "$0" "$@" ;;
+esac
+```
+
+**A program in another language** (Swift, Crystal) copies the line above
+verbatim, filling in `FOLDER` and `APP` and nothing else, and the installer
+test's `--forwards APP` holds it to it (check 8): a copy of the installed
+program, alone in a folder with no helper, must exit 1 on `update` saying
+exactly that line, naming the app as `APP`. Every app's install test passes
+it, with the name its line uses.
 
 ## The gate
 

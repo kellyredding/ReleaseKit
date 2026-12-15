@@ -8,7 +8,9 @@
 # assembled installer installs both and passes. A helper (RK_HELPERS) is
 # installed and held absent from .local/bin, and to RULES.md's rule 12 by
 # --helper; installers that keep the record in the bin folder, put the helper
-# outside it, copy it over the old one or link it fail. Then fetch: a gh installer held
+# outside it, copy it over the old one or link it fail. Its program forwards
+# update, and --forwards holds it to ReleaseKit's line (rule 13), failing it
+# given another name. Then fetch: a gh installer held
 # to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
@@ -136,6 +138,52 @@ st_refused_at_2() {
 echo "installer-selftest: the sample app with a helper, installed but never linked"
 helper_app="$scratch/sample-helper"
 rkt_sample_app "$scratch/snapshot" "$helper_app"
+# Its program forwards update to releasekit-update beside it, as a compiled
+# app's does, and says ReleaseKit's line when there is none.
+cat >"$helper_app/src/sample-tool.c" <<'EOF'
+#include <limits.h>
+#include <libgen.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "version.h"
+
+extern char **environ;
+
+static int forward_update(char **words) {
+    char self[PATH_MAX], real[PATH_MAX], helper[PATH_MAX];
+    uint32_t size = sizeof(self);
+    pid_t pid;
+    int status;
+    if (_NSGetExecutablePath(self, &size) != 0 || realpath(self, real) == NULL) return 1;
+    char *folder = dirname(real);
+    snprintf(helper, sizeof(helper), "%s/releasekit-update", folder);
+    if (access(helper, X_OK) != 0) {
+        fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't update itself; run the installed copy's update, or install %s again.\n",
+                folder, "sample-tool", "sample-tool");
+        return 1;
+    }
+    words[0] = helper;
+    if (posix_spawn(&pid, helper, NULL, NULL, words, environ) != 0) return 1;
+    while (waitpid(pid, &status, 0) < 0) {}
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+        printf("sample-tool %s\n", SAMPLE_TOOL_VERSION);
+        return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "update") == 0) return forward_update(&argv[1]);
+    printf("sample-tool: ReleaseKit's stand-in app\n");
+    return 0;
+}
+EOF
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' 'eval "st_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
@@ -176,6 +224,13 @@ if ! grep -q '^ok    2 --from installs: 1 expected path(s), 1 helper(s) unlinked
   cat "$scratch/out" >&2
   st_fail "checks 2 and 4 did not hold the helper to rule 12"
 fi
+echo "installer-selftest: the same, its update held to ReleaseKit's line by --forwards"
+st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update --forwards sample-tool
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's update with no helper beside it fails --forwards"; }
+grep -q '^ok    8 a copy of .local/bin/sample-tool with no releasekit-update beside it: update exits 1, saying ReleaseKit.s line, naming sample-tool$' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "check 8 did not hold the update to ReleaseKit's line"; }
+st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update --forwards "Sample Tool"
+st_helper_fails "8 a copy of .local/bin/sample-tool with no releasekit-update beside it: update said other than ReleaseKit's line"
 # Installers of the app's own that break rule 12 one way each, made from the
 # assembled one.
 # shellcheck disable=SC2016 # the installer's own variables, in sed's scripts

@@ -965,15 +965,18 @@ RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 ```bash
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
     [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
-    [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] \
-    [--certificate FILE] [--authority NAME]
+    [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] \
+    [--fetch gh|curl] [--certificate FILE] [--authority NAME]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
 package script wrote, named as the release asset. `--pass` carries the
 installer's sandbox flag to every run. An `--expect` path must be there after
-an install, and an `--absent` one must not, not even as a link
-(`.local/bin/NAME` for a helper, which is never linked). Each run gets an environment of
+an install, and an `--absent` one must not, not even as a link. A `--helper`
+path is held to `RULES.md`'s rule 12, what `releasekit-update` relies on: an
+executable file, renamed into place, in the folder holding the binary
+`--version-cmd` runs, with no `.local/bin/NAME` and no link under `HOME`
+reaching it, and the install record in the folder above. Each run gets an environment of
 nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG` and what `--env`
 sets, so no variable of the caller's can point the install elsewhere, and
 fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
@@ -1083,7 +1086,8 @@ RK_UPDATE_INSTALLS=$'Updates ~/.example-tool and Example Tool.app. A running cop
 
 and installs it unlinked: an assembled installer sets `RK_HELPERS` the same
 in `install.app.sh`, and an app's own `install.sh` puts `bin/releasekit-update`
-in its bin folder without linking it into `~/.local/bin`.
+in its bin folder without linking it into `~/.local/bin` (`RULES.md`, rule 12;
+the installer test's `--helper` holds it there).
 
 - **Built by `bin/package`,** after the app's build, from
   `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`,
@@ -1101,7 +1105,8 @@ in its bin folder without linking it into `~/.local/bin`.
   hold newlines, is refused with any control character in it.
 - **It reads them from the install record,** `installed-manifest.json` in the
   folder above the one it is in, links resolved: `RK_ROOT_DIR/bin`'s
-  neighbour, where every installer writes the record (`RULES.md`, rule 5), an
+  neighbour, where every installer writes the record (`RULES.md`, rules 5
+  and 12), an
   app's own included as long as it keeps that layout. With no record there, or
   one without the field, it refuses in one line, exit 1.
 - **It is never on `PATH` and has no `--version`:** `--version` alone is a

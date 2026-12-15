@@ -103,3 +103,18 @@ is not checked there.
     release is no time to ship either.
     - Not checked here: `release-core.sh` stops at the first failing check,
       and its spec holds it to that; rerunning past one is a person's act.
+
+12. **A helper, a binary only the app's own commands run, is installed into
+    the app's bin folder beside its main binary, by rename, and never linked
+    onto `PATH`; the install record is written in the folder above that bin
+    folder.** `releasekit-update` relies on all three: the app's `update`
+    finds it beside its own executable, it reads its settings from the record
+    in the folder above its own, and on `PATH` it would be a command no one is
+    meant to type.
+    - Checks 2 and 4, given `--helper PATH` for each helper: `PATH` must be an
+      executable file, not a link, in the folder holding the binary
+      `--version-cmd` runs when that is given; `.local/bin/NAME` must not be
+      there, and no link under `HOME` may reach it; and the
+      `installed-manifest.json` in the folder above `PATH`'s must equal the
+      archive's manifest. Check 4 also wants `--force` to change its inode.
+    - An installer whose release ships no helper is not held to it.

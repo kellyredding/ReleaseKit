@@ -191,7 +191,8 @@ says how in its README commit.
   is read by helpers built from other releases than the `bin/package` that
   wrote it: a key may be added, optional to the reader, but is never renamed
   or given a new meaning. Every installer keeps the record beside its bin
-  folder (an own installer's too), and that layout is the helper's to rely on.
+  folder (an own installer's too), and that layout is the helper's to rely on:
+  `RULES.md`'s rule 12, which `test/installer --helper` holds an installer to.
 - `test/installer`, `bin/side-by-side` and everything under `scripts/` reach
   apps by vendoring, so each must run from `APP/vendor/ReleaseKit/` as well as
   from here. `bin/vendor` asks for `bin/side-by-side` only from a tag that has

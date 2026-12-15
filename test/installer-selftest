@@ -6,8 +6,9 @@
 # install.app.sh and install-core.sh, its bin/package over package-core.sh
 # writes the archive its expected-layout lists, a binary and a bundle, and the
 # assembled installer installs both and passes. A helper (RK_HELPERS) is
-# installed and held absent from .local/bin, and an installer that links it
-# fails. Then fetch: a gh installer held
+# installed and held absent from .local/bin, and to RULES.md's rule 12 by
+# --helper; installers that keep the record in the bin folder, put the helper
+# outside it, copy it over the old one or link it fail. Then fetch: a gh installer held
 # to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
@@ -148,24 +149,70 @@ PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$helper_app/bin/package" --loc
   >"$scratch/package.log" 2>&1 \
   || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package with a helper fails"; }
 helper_archive="$scratch/dist-helper/sample-tool-darwin-arm64.tar.gz"
-# Usage: st_helper: the helper app's vendored test on its archive.
+# Usage: st_helper INSTALL-SH [OPTION]...: the helper app's vendored test on
+# its archive.
 st_helper() {
+  local install_sh="$1"
+  shift
   st_status=0
-  TMPDIR="$scratch" "$helper_app/vendor/ReleaseKit/test/installer" --install-sh "$helper_app/install.sh" \
+  TMPDIR="$scratch" "$helper_app/vendor/ReleaseKit/test/installer" --install-sh "$install_sh" \
     --archive "$helper_archive" --pass --no-register --version-cmd .local/bin/sample-tool \
-    --expect .sample-tool/bin/sample-tool --expect .sample-tool/bin/sample-update \
-    --absent .local/bin/sample-update >"$scratch/out" 2>&1 || st_status=$?
+    --expect .sample-tool/bin/sample-tool "$@" >"$scratch/out" 2>&1 || st_status=$?
 }
-st_helper
+# Usage: st_helper_fails SAYS: the last run failed, its FAIL line holding SAYS.
+st_helper_fails() {
+  grep -q "^FAIL  $1" "$scratch/out" || { cat "$scratch/out" >&2; st_fail "it did not fail saying: $1"; }
+}
+st_absent=(--expect .sample-tool/bin/sample-update --absent .local/bin/sample-update)
+st_helper "$helper_app/install.sh" "${st_absent[@]}"
 [ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer with a helper fails"; }
 grep -q '^ok    2 --from installs: 2 expected path(s), none of 1 absent one(s)' "$scratch/out" \
   || { cat "$scratch/out" >&2; st_fail "check 2 did not hold the helper absent from .local/bin"; }
+echo "installer-selftest: the same, held to RULES.md's rule 12 by --helper"
+st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer with a helper fails --helper"; }
+if ! grep -q '^ok    2 --from installs: 1 expected path(s), 1 helper(s) unlinked beside the binary and below the record' "$scratch/out" \
+  || ! grep -q '^ok    4 --force reinstalls, renaming .local/bin/sample-tool and 1 helper(s) into place' "$scratch/out"; then
+  cat "$scratch/out" >&2
+  st_fail "checks 2 and 4 did not hold the helper to rule 12"
+fi
+# Installers of the app's own that break rule 12 one way each, made from the
+# assembled one.
+# shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
+{
+  sed 's|^rki_record=.*|rki_record="$RK_BIN_DIR/installed-manifest.json"|' "$helper_app/install.sh" >"$scratch/record-in-bin.sh"
+  sed -e 's|"\$RK_BIN_DIR/\.\$rki_h\.new"|"$RK_ROOT_DIR/.$rki_h.new"|g' \
+    -e 's|^\(  mv -f "\$RK_ROOT_DIR/\.\$rki_h\.new"\) "\$RK_BIN_DIR/\$rki_h"$|\1 "$RK_ROOT_DIR/$rki_h"|' \
+    "$helper_app/install.sh" >"$scratch/helper-outside-bin.sh"
+  sed 's|^  mv -f "\$RK_BIN_DIR/\.\$rki_h\.new" "\$RK_BIN_DIR/\$rki_h"$|  cp "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"|' \
+    "$helper_app/install.sh" >"$scratch/helper-copied.sh"
+}
+for st_variant in record-in-bin helper-outside-bin helper-copied; do
+  ! cmp -s "$helper_app/install.sh" "$scratch/$st_variant.sh" || st_fail "the $st_variant installer is the assembled one"
+done
+echo "installer-selftest: an installer of the app's own keeping the record in the bin folder"
+st_helper "$scratch/record-in-bin.sh" --helper .sample-tool/bin/sample-update
+st_helper_fails "2 wrote no install record equal to the archive's manifest in .sample-tool, the folder above .sample-tool/bin/sample-update's"
+echo "installer-selftest: an installer of the app's own putting the helper outside the bin folder"
+st_helper "$scratch/helper-outside-bin.sh" --helper .sample-tool/sample-update
+st_helper_fails "2 installed .sample-tool/sample-update outside the bin folder holding the binary .local/bin/sample-tool runs"
+echo "installer-selftest: an installer of the app's own copying the helper over the old one"
+st_helper "$scratch/helper-copied.sh" --helper .sample-tool/bin/sample-update
+st_helper_fails "4 --force left .sample-tool/bin/sample-update's inode as it was"
 echo "installer-selftest: the same archive, its helper linked as a binary"
 printf 'RK_HELPERS=""\nRK_BINARIES="sample-tool sample-update"\n' >>"$helper_app/install.app.sh"
 "$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_helper
-grep -q '^FAIL  2 installed .local/bin/sample-update, which must not be there' "$scratch/out" \
-  || { cat "$scratch/out" >&2; st_fail "an installer that links the helper passes --absent"; }
+st_helper "$helper_app/install.sh" "${st_absent[@]}"
+st_helper_fails "2 installed .local/bin/sample-update, which must not be there"
+st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update
+st_helper_fails "2 put .local/bin/sample-update on PATH: a helper is never linked"
+# Linked from elsewhere than .local/bin, a link under HOME still fails it.
+# shellcheck disable=SC2016 # the installer's own variables, in sed's script
+sed 's|^  ln -sfn "\$RK_BIN_DIR/\$rki_b" "\$RK_LOCAL_BIN/\$rki_b"$|  if [[ "$rki_b" == sample-update ]]; then mkdir -p "$HOME/bin"; ln -sfn "$RK_BIN_DIR/$rki_b" "$HOME/bin/$rki_b"; else ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"; fi|' \
+  "$helper_app/install.sh" >"$scratch/helper-linked-elsewhere.sh"
+! cmp -s "$helper_app/install.sh" "$scratch/helper-linked-elsewhere.sh" || st_fail "the helper-linked-elsewhere installer is the assembled one"
+st_helper "$scratch/helper-linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
+st_helper_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
 
 echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
 output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"

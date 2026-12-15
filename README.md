@@ -47,8 +47,8 @@ From a ReleaseKit checkout on a clean tree:
 bin/vendor ~/path/to/app vX.Y.Z
 ```
 
-copies that tag's `scripts/` and `test/installer` into the app's
-`vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its second line,
+copies that tag's `scripts/`, `test/installer` and `bin/side-by-side` into the
+app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its second line,
 the tag's commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored file
 isn't the tag's. The app commits `vendor/ReleaseKit/` as it is and never edits
@@ -214,6 +214,101 @@ description the install steps (through `gh` or `curl`, as `fetch` says, for
 the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, and
 the notes. A failing check stops it, and is fixed, never rerun past. Run again
 after a failure, it finishes what was left.
+
+### Running checks side by side
+
+An app's checks, and the builds a package waits on, can run at once rather
+than one after another. Each job runs in a process group of its own, with its
+output in a log of its own, so no two jobs' output mixes, as it would under
+`make -j`: macOS's `make` 3.81 has no `--output-sync`.
+
+**From a Makefile,** `vendor/ReleaseKit/bin/side-by-side [--stop-on-failure]
+TARGET...` runs `make TARGET` for every target at once, in the folder it is
+run from. Its logs go in a folder it makes under `TMPDIR`
+(`releasekit-side-by-side.*`), removed when every target passes and kept when
+one fails. It exits 0 when every target passed, 1 when one failed and 2 when
+it couldn't run them.
+
+```make
+CHECKS := lint specs scripts-test contracts
+
+check: check-prepare
+	@vendor/ReleaseKit/bin/side-by-side $(CHECKS)
+```
+
+What must happen first (a download two checks share, a package resolve) goes
+in a target that runs before it, and jobs that would write one folder need a
+folder each: the runner can't know either.
+
+**From a hook,** source `vendor/ReleaseKit/scripts/side-by-side.sh`, define
+`rk_job NAME`, which runs the job `NAME`, and call
+`rk_side_by_side [--stop-on-failure] LOGDIR NAME...`:
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/side-by-side.sh"
+rk_release_checks() {
+  local logs
+  logs="$(mktemp -d "${TMPDIR:-/tmp}/example-tool-checks.XXXXXX")"
+  rk_job() { make --no-print-directory "$1"; }
+  rk_side_by_side "$logs" check install-test >&3
+  rm -rf "${logs:?}"
+}
+```
+
+- **`rk_job NAME`** runs one job, a command or several, in a subshell of its
+  own under `set -e`, its input `/dev/null`, its stdout and stderr in
+  `LOGDIR/NAME.log`. Its status is the job's. Every local of the runner's
+  starts with `rk_sbs_`, so `rk_job` sees the caller's variables.
+- **Call `rk_side_by_side` bare,** never in an `if`, `||` or `&&`: there bash
+  ignores `set -e` in everything the call runs, a job's own subshell
+  included, so a job whose failing command isn't its last would pass. It
+  refuses such a call. A bare call that fails ends a caller under `set -e`
+  (`rk_release_checks` stops, and its logs stay); to read the status, put
+  `set +e` around it.
+- **Each `NAME` names its log,** so it can't be empty or hold `/`, and none
+  may repeat. `LOGDIR` must exist.
+- **`--stop-on-failure`** stops the rest at the first failure.
+- **A stop** sends `TERM` to each job's process group, which holds the job and
+  everything it started, and `KILL` to any group still there after
+  `RK_SIDE_BY_SIDE_GRACE` seconds (10).
+- **An interrupt** (Ctrl-C, `TERM` or `HUP`) stops every job the same way and
+  says which it stopped, then ends the caller by that same signal, as it would
+  have ended without the runner (status 130 for Ctrl-C). A caller with a trap
+  of its own for that signal has it run instead, and should the caller go on,
+  `rk_side_by_side` returns 130.
+  Nothing a job started is left running.
+
+It returns 0 when every job passed, 1 when any failed, with `RK_FAILED`
+naming them and `RK_STOPPED` those the first failure stopped, each in the
+order given, and 2 when it couldn't run them, saying why on stderr. Beside
+each log, `NAME.status` holds the job's status and seconds. It runs under
+macOS's `/bin/bash` 3.2 and bash 5.
+
+Everything else it prints goes to stdout, so `>&3` takes it all to the
+terminal from a hook whose output is logged. A line for each job as it ends,
+then, once all have ended, each failed job's log, then one line for the run:
+
+```
+    lint passed in 2 s
+    contracts passed in 9 s
+    specs FAILED in 31 s (exit 2)
+    scripts-test passed in 40 s
+
+--- specs failed; its log has 1520 lines, /tmp/…/specs.log. Its FAIL and error: lines:
+212:FAIL a case early in the run
+1388:error: cannot find 'example' in scope
+--- the last 60 lines of specs's log:
+…
+
+1 of 4 jobs failed side by side in 41 s: specs. Logs: /tmp/…
+```
+
+A failed job's log is shown whole when it is 200 lines or fewer. A longer one
+shows its lines holding `FAIL` or `error:`, numbered (the first 60, and how
+many more), then its last 60 lines: a tail alone would hide a failure early in
+a long log. With every job passing, the last line is
+`4 jobs passed side by side in 38 s`; after a stop it adds
+`; stopped: NAMES` before the logs.
 
 ### Signing
 
@@ -407,7 +502,9 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build.
 10. Wire `make check` to run `vendor/ReleaseKit/bin/check` alongside the app's
-    own checks. Wire `make install-test` to run
+    own checks, side by side through `vendor/ReleaseKit/bin/side-by-side`
+    ("Running checks side by side") when there are several, never a runner
+    of its own. Wire `make install-test` to run
     `bin/package --local --sign adhoc`, then `vendor/ReleaseKit/test/installer`.
     An installer that refuses anything not signed with its pinned
     certificate is given `--certificate` (the app's public certificate, DER)
@@ -466,6 +563,7 @@ reaches ReleaseKit.
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
+| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
 `rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's
@@ -518,6 +616,7 @@ answer.
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
+| `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
 from but 1Password at this machine; an app that gets it another way supplies

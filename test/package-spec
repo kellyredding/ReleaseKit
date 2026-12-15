@@ -3,7 +3,7 @@
 # package-core.sh through the sample app, signing ad hoc: its artifacts (a
 # binary and a bundle) and their manifest, the hardened runtime setting, a
 # bundle's version and identifier, copied binaries, staged paths, the allowed
-# library roots, rk_preflight, rk_manifest_fields, a hook's own lines reaching
+# library roots, Xcode's components, rk_preflight, rk_manifest_fields, a hook's own lines reaching
 # the terminal while the rest is logged, and gh's sign-in lent to the build.
 # gh, op, security and codesign are fakes (codesign signs ad hoc for real),
 # PATH holds nothing else but the system's, and HOME is a sandbox.
@@ -375,6 +375,43 @@ rkt_run "$app" env RKT_MIN_MACOS=999 RKT_BUILD_MIN_MACOS=14 bin/package --prefli
 rkt_check "RK_BUILD_MIN_MACOS within it: builds, whatever RK_MIN_MACOS, the run floor, says" test "$rkt_status" = 0
 rkt_run "$app" env RKT_MIN_MACOS=999 bin/package --preflight
 rkt_check "no RK_BUILD_MIN_MACOS: RK_MIN_MACOS is the build floor too" rkt_says "macOS 999 or later is required"
+
+echo "package-core: Xcode's components"
+
+# A fake xcodebuild: each component RKT_XCODE_HAS names is installed, and
+# with RKT_XCODE_FAILS it answers nothing but an error.
+cat >"$fakebin/xcodebuild" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/xcodebuild"
+[ -z "${RKT_XCODE_FAILS:-}" ] || { echo "xcodebuild: error: no answer" >&2; exit 70; }
+[ "$1" = -showComponent ] || exit 64
+echo "Asset Path: /nowhere"
+case " ${RKT_XCODE_HAS:-} " in
+  *" $2 "*) echo "Status: installed" ;;
+  *) echo "Status: uninstalled" ;;
+esac
+echo "Toolchain Identifier: example"
+EOF
+chmod +x "$fakebin/xcodebuild"
+: >"$rkt_tmp/logs/xcodebuild"
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
+rkt_check "an installed component: the preflight passes, having asked for it" \
+  eval 'test "$rkt_status" = 0 && grep -qx "\-showComponent MetalToolchain" "$rkt_tmp/logs/xcodebuild"'
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain" RK_TIP_CANT_BUILD="See SETUP.md." \
+  bin/package --preflight
+rkt_check "a component that isn't installed: refused, naming it and how to get it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: this machine can'"'"'t build sample-tool: Xcode'"'"'s OtherKit component isn'"'"'t installed. Run: xcodebuild -downloadComponent OtherKit."'
+rkt_check "a component that isn't installed: the tip follows" \
+  test "$(grep -A1 -F "Run: xcodebuild -downloadComponent OtherKit." "$rkt_tmp/out" | sed -n 2p)" = "See SETUP.md."
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_FAILS=1 bin/package --preflight
+rkt_check "xcodebuild refusing to answer: refused as not installed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Xcode'"'"'s MetalToolchain component isn'"'"'t installed"'
+rkt_run "$app" env RK_XCODE_COMPONENTS="Metal;Toolchain" bin/package --preflight
+rkt_check "a word that is no component's name: exits 2" \
+  eval 'test "$rkt_status" = 2 && rkt_says "RK_XCODE_COMPONENTS takes the names of Xcode'"'"'s components"'
+: >"$rkt_tmp/logs/xcodebuild"
+rkt_run "$app" bin/package --preflight
+rkt_check "no RK_XCODE_COMPONENTS: xcodebuild is never asked" test ! -s "$rkt_tmp/logs/xcodebuild"
 
 echo "package-core: rk_preflight and rk_manifest_fields"
 

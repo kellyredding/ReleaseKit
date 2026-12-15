@@ -24,6 +24,9 @@
 #                        RK_MIN_MACOS)
 #   RK_TOOLS             the commands its checks and build need, beyond the
 #                        core's own (optional)
+#   RK_XCODE_COMPONENTS  Xcode's components its build needs, each refused in
+#                        the preflight unless xcodebuild -showComponent says
+#                        it is installed (optional)
 #   RK_DISPLAY_NAME      its name in messages (optional; default RK_TOOL)
 #   RK_SIGNING_LABEL     what is signed, to whoever approves the signing
 #                        (optional; default RK_DISPLAY_NAME)
@@ -170,6 +173,10 @@ for rkp_word in ${RK_STAGED_PATHS:-}; do
   rkp_staged_paths+=("$rkp_word")
 done
 rk_entitlements_check bin/package || exit 2
+for rkp_word in ${RK_XCODE_COMPONENTS:-}; do
+  [[ "$rkp_word" =~ ^[A-Za-z0-9._-]+$ ]] \
+    || { echo "bin/package: RK_XCODE_COMPONENTS takes the names of Xcode's components, not '$rkp_word'" >&2; exit 2; }
+done
 rkp_helpers=()
 rkp_update_helper=false
 for rkp_word in ${RK_HELPERS:-}; do
@@ -216,9 +223,17 @@ rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
 (( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die_tip CANT_BUILD "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
 rkp_more_tools=""
 ! $rkp_update_helper || rkp_more_tools=swift
+[[ -z "${RK_XCODE_COMPONENTS:-}" ]] || rkp_more_tools+=" xcodebuild"
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
 for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die_tip MISSING_TOOL "'$rkp_cmd' is not installed."
+done
+# Each answer captured before it is matched: under pipefail, `| grep -q`
+# exits on its match, and xcodebuild dies of SIGPIPE writing the lines after.
+for rkp_component in ${RK_XCODE_COMPONENTS:-}; do
+  rkp_shown="$(xcodebuild -showComponent "$rkp_component" </dev/null 2>&1)" || rkp_shown=""
+  [[ "$rkp_shown" == *$'\n'"Status: installed"* || "$rkp_shown" == "Status: installed"* ]] \
+    || rk_die_tip CANT_BUILD "this machine can't build $RK_DISPLAY_NAME: Xcode's $rkp_component component isn't installed. Run: xcodebuild -downloadComponent $rkp_component."
 done
 # Called bare in a subshell, so set -e holds inside the hook. The last line it
 # prints, on stdout or stderr, is its reason when it refuses.

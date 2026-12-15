@@ -871,6 +871,7 @@ reaches ReleaseKit.
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed); unset, nothing is checked |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
+| `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT.", then `RK_TIP_CANT_BUILD` |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
@@ -1032,7 +1033,7 @@ Unset, the refusal reads as it does without tips. The installer takes none.
 | `RK_TIP_TAG_EXISTS` | release: "vX.Y.Z already exists at …, not this commit (…). Bump VERSION first." |
 | `RK_TIP_GH_SIGNED_OUT` | release: "gh is not signed in. Run: gh auth login"; package (and `rk_git_credentials_from_gh` anywhere): "gh is not signed in; the build borrows gh's GitHub sign-in …" |
 | `RK_TIP_MISSING_TOOL` | package: "'TOOL' is not installed."; package with `local_sign=op`: its two lines about `op`; release: "the 1Password CLI (op) is not installed." |
-| `RK_TIP_CANT_BUILD` | package: the Apple Silicon and macOS refusals, and "this machine can't build NAME[: REASON]." (`rk_preflight`) |
+| `RK_TIP_CANT_BUILD` | package: the Apple Silicon and macOS refusals, an Xcode component that isn't installed (`RK_XCODE_COMPONENTS`), and "this machine can't build NAME[: REASON]." (`rk_preflight`) |
 | `RK_TIP_CHECK_FAILED` | release: "a check failed; nothing was packaged. …"; package: "STEP failed; nothing was packaged or signed. …" (a step of `rk_run_logged`) |
 | `RK_TIP_SIGNING_FAILED` | package (and so release): "bin/package: signing failed" |
 | `RK_TIP_NOT_APPROVED` | release: "not approved; nothing was tagged or published.", after whatever `rk_approve` said |

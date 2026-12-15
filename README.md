@@ -128,7 +128,15 @@ It installs each binary into `RK_ROOT_DIR/bin`, linked into `~/.local/bin`,
 each helper `RK_HELPERS` names into `RK_ROOT_DIR/bin` too, never linked (a
 link of its name there to it, left by an older install, is removed), and each
 `.app` bundle the archive holds into `RK_APPS_DIR`
-(`~/Applications` by default), each renamed into place. It runs on the
+(`~/Applications` by default), each renamed into place. Its last lines, after
+`rk_after_install`, are the same in every app, so no app prints its own: for
+each bundle, "Restart APP when you're ready to use the new version." when an
+older copy of it was running (a process running its executable, from the
+installed bundle's `Contents/MacOS`), and otherwise "Open APP with: open
+~/Applications/APP.app", or with `RK_OPEN_COMMAND` when the app sets it (once,
+for the app). `APP` is `RK_DISPLAY_NAME` (else `RK_TOOL`), or each bundle's
+own name when there are several. An archive without a bundle has neither.
+It runs on the
 architectures `RK_ARCHS` lists (`arm64` by default). With `fetch=curl` it
 fetches a public repository's release with `curl` from the release's download
 URLs, and is itself fetched with `curl` from the default branch
@@ -1057,7 +1065,9 @@ rk_key_source() {
    the app"), rather than matching names itself.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
-     needed, `RK_ARCHS` as in step 3, and `RK_CERTIFICATE` (or
+     needed, never printing how to open or restart the app, which the
+     installer's closing lines say, with `RK_OPEN_COMMAND` when `open` and
+     the bundle's path isn't how it opens, `RK_ARCHS` as in step 3, and `RK_CERTIFICATE` (or
      `RK_RELEASE_SHA1`) and `RK_IDENTITY` if it must refuse anything not
      signed with the pinned certificate), then run
      `vendor/ReleaseKit/bin/assemble`, and again after changing `fetch` or
@@ -1176,6 +1186,7 @@ reaches ReleaseKit.
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
+| `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
@@ -1237,7 +1248,7 @@ alone.
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
-| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does | ignored: it never fails an install that is done |
+| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing "Open …" or "Restart …" lines come after it, so it prints neither | ignored: it never fails an install that is done |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 

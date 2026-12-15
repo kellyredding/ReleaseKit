@@ -13,7 +13,8 @@
 # app, added to the fixtures by hand: the manifest's archs, min_macos and
 # binary_versions, which every archive carries, and, its install.sh being
 # pinned, the note after "bin/package --local --sign adhoc" that a pinned
-# install.sh refuses such a build. gh, op, security, codesign, curl and swift
+# install.sh refuses such a build; and the installer's closing line opening
+# the app's bundle, "Open APP with: …". gh, op, security, codesign, curl and swift
 # are fakes, PATH holds nothing else but the system's and jq, and HOME is a
 # sandbox.
 set -euo pipefail

@@ -37,6 +37,9 @@
 #   RK_LAUNCH_SERVICES  true: each bundle is registered with Launch Services,
 #                  and copies of it in an Xcode build folder unregistered,
 #                  unless --no-register (default: false)
+#   RK_OPEN_COMMAND  what opens the app, for the closing "Open APP with: …"
+#                  line when the archive holds a bundle (default: open and
+#                  each bundle's path)
 #
 # bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
 # release fetched through gh) or curl (a public repository's release, through
@@ -394,6 +397,15 @@ for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   fi
   rk_step "Installed $rki_h"
 done
+# A bundle an older copy of which is running, for the closing lines: one
+# whose executable a process runs from its Contents/MacOS.
+rki_running=()
+for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+  if [[ -d "$RK_APPS_DIR/$rki_a" ]] && ps -axo command= 2>/dev/null \
+       | awk -v p="$RK_APPS_DIR/$rki_a/Contents/MacOS/" 'index($0, p) == 1 { found = 1 } END { exit !found }'; then
+    rki_running+=("$rki_a")
+  fi
+done
 # A bundle is a folder: the new one is renamed into place, and the old one
 # moved aside first, so a running copy keeps running from it.
 if (( ${#rki_bundles[@]} > 0 )); then mkdir -p "$RK_APPS_DIR"; fi
@@ -484,4 +496,33 @@ if declare -F rk_after_install >/dev/null; then
   (set -e; rk_after_install)
   set -e
 fi
+
+# The last lines, the same in every app: each bundle an older copy of which
+# was running is restarted when the user is ready; otherwise the app is
+# opened with RK_OPEN_COMMAND, or each bundle with open and its path. A bundle
+# is the app's name when it is the only one, else its own.
+# Usage: rki_shown_path PATH: PATH to type, ~ for HOME, quoted when it must be.
+rki_shown_path() {
+  local p="$1" lead=""
+  # shellcheck disable=SC2088 # the ~ the user types, not one to expand
+  if [[ "$p" == "$HOME"/* ]]; then lead="~/"; p="${p#"$HOME"/}"; fi
+  if [[ "$p" =~ ^[A-Za-z0-9._/+-]+$ ]]; then printf '%s%s' "$lead" "$p"; return 0; fi
+  local q="'\\''"
+  printf "%s'%s'" "$lead" "${p//\'/$q}"
+}
+rki_opened=false
+for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+  rki_name="$RK_DISPLAY_NAME"
+  (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
+  rki_was_running=false
+  for rki_r in ${rki_running[@]+"${rki_running[@]}"}; do [[ "$rki_r" != "$rki_a" ]] || rki_was_running=true; done
+  if $rki_was_running; then
+    rk_say "Restart $rki_name when you're ready to use the new version."
+  elif [[ -n "${RK_OPEN_COMMAND:-}" ]]; then
+    $rki_opened || rk_say "Open $RK_DISPLAY_NAME with: $RK_OPEN_COMMAND"
+    rki_opened=true
+  else
+    rk_say "Open $rki_name with: open $(rki_shown_path "$RK_APPS_DIR/$rki_a")"
+  fi
+done
 exit 0

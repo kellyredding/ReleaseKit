@@ -118,6 +118,7 @@ rkt_check "installs the helper into the bin folder, executable" test -x "$h/.exa
 rkt_check "never links the helper into ~/.local/bin" test ! -e "$h/.local/bin/example-helper" -a ! -L "$h/.local/bin/example-helper"
 rkt_check "links the binary, as before" test -L "$h/.local/bin/example-tool"
 rkt_check "says it installed the helper" rkt_says "  Installed example-helper"
+rkt_check "no bundle: no closing line to open or restart one" eval 'rkt_not_says "Open " && rkt_not_says "Restart "'
 
 h="$rkt_tmp/home-older"
 installs "$h" "$linking_sh" "$helper_archive"
@@ -285,6 +286,30 @@ rkt_check "...the next run installs, and records it" \
 full_installs "$h" "$full_sh" "$full"
 rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
 rm -f "${h:?}/fail-after"
+
+echo "install-core: the closing lines"
+h="$rkt_tmp/home-closing"
+full_installs "$h" "$full_sh" "$full" --no-register
+rkt_check "a bundle: the last line opens it, by RK_DISPLAY_NAME (RK_TOOL unset) and its path, ~ for HOME" \
+  test "$(tail -1 "$rkt_tmp/out")" = "Open example-tool with: open ~/Applications/Example.app"
+rkt_check "the closing line comes after rk_after_install ran" logged "after first=true previous= record=there"
+open_sh="$rkt_tmp/open.sh"
+assembled "$open_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"'
+full_installs "$h" "$open_sh" "$full" --no-register --force
+rkt_check "RK_OPEN_COMMAND: the line gives it, naming RK_DISPLAY_NAME" \
+  test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
+# An older copy running from the installed bundle: its executable a sleep.
+cp /bin/sleep "$h/Applications/Example.app/Contents/MacOS/Example"
+codesign --force --sign - "$h/Applications/Example.app" 2>/dev/null
+"$h/Applications/Example.app/Contents/MacOS/Example" 60 &
+running_pid=$!
+full_installs "$h" "$open_sh" "$full" --no-register --force
+kill "$running_pid" 2>/dev/null || true
+wait "$running_pid" 2>/dev/null || true
+rkt_check "an older copy running: the last line says to restart it when ready, and none to open it" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restart Example Tool when you'"'"'re ready to use the new version." && rkt_not_says "Open "'
+full_installs "$h" "$open_sh" "$full" --no-register --force
+rkt_check "...not running: opened again" test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
 
 h="$rkt_tmp/home-no-register"
 full_installs "$h" "$full_sh" "$full" --no-register

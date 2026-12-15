@@ -13,6 +13,7 @@ Installing sample-tool
 
 sample-tool 0.0.1 (COMMIT) is installed.
 Add TMP/home-curl/.local/bin to your PATH to use the sample-tool command.
+Open sample-tool with: open ~/'Applications/Sample Viewer.app'
 exit 0
 sample-tool is up to date: 0.0.1 (COMMIT)
 exit 0

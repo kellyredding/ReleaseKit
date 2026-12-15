@@ -173,6 +173,45 @@ rk_check_min_macos() {
   fi
 }
 
+# Refuses, as WHO, naming each, a bin/ in DIR whose programs aren't the ones
+# an assembled installer installs, RK_BINARIES (RK_TOOL by default) and
+# RK_HELPERS, read from RK_ROOT's install.app.sh: one the build made and no
+# install would put in place, or one named that the build didn't make. MORE
+# are names bin/ will hold beyond DIR's (copies made after signing).
+# Usage: rk_check_program_list WHO DIR [MORE]...
+rk_check_program_list() {
+  local who="$1" dir="$2" tool binaries helpers name made=() bad=false
+  shift 2
+  [[ "$(rk_setting installer "${RK_ROOT:-}")" == assembled && -f "${RK_ROOT:-}/install.app.sh" ]] || return 0
+  tool="$(rk_install_app_value "$RK_ROOT" RK_TOOL)"
+  binaries="$(rk_install_app_value "$RK_ROOT" RK_BINARIES)"
+  binaries="${binaries:-$tool}"
+  helpers="$(rk_install_app_value "$RK_ROOT" RK_HELPERS)"
+  for name in "$dir"/bin/*; do
+    if [[ -e "$name" ]]; then made+=("${name##*/}"); fi
+  done
+  made+=("$@")
+  for name in ${made[@]+"${made[@]}"}; do
+    if [[ " $binaries $helpers " != *" $name "* ]]; then
+      echo "$who: the build made bin/$name, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS, so no install would put it in place." >&2
+      bad=true
+    fi
+  done
+  for name in $binaries; do
+    if [[ " ${made[*]-} " != *" $name "* ]]; then
+      echo "$who: install.app.sh names $name in RK_BINARIES, but the build made no bin/$name, so every install would refuse the archive." >&2
+      bad=true
+    fi
+  done
+  for name in $helpers; do
+    if [[ " ${made[*]-} " != *" $name "* ]]; then
+      echo "$who: install.app.sh names $name in RK_HELPERS, but the build made no bin/$name." >&2
+      bad=true
+    fi
+  done
+  if $bad; then exit 1; fi
+}
+
 # Whether the app's hardened_runtime setting asks for it on KIND, binary or
 # bundle (a bundle's nested code goes with its bundle).
 rk_runtime_wanted() {

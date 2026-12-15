@@ -121,6 +121,9 @@ printf '%s\n' \
   'RK_UPDATE_COMMAND="${RKT_UPDATE_COMMAND:-}"' \
   '[ -z "${RKT_NO_REPO:-}" ] || RK_REPO=""' \
   >>"$app/bin/lib/app.sh"
+# Its own installer, so the programs each case builds needn't be named in an
+# install.app.sh; "the program list" below holds an assembled one to them.
+printf 'installer=own\n' >>"$app/releasekit.conf"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
 
 out="$rkt_tmp/dist"
@@ -522,6 +525,37 @@ done
 package RKT_MIN_MACOS=14.0
 rkt_check "RK_MIN_MACOS not a whole major version: exits 2 before building" \
   eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'14.0'"'"'"'
+
+echo "package-core: the program list"
+
+cp "$app/releasekit.conf" "$rkt_tmp/conf-own"
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+grep -v '^installer=own$' "$rkt_tmp/conf-own" >"$app/releasekit.conf"
+package
+rkt_check "an assembled installer naming what the build made: packages" test "$rkt_status" = 0
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a program the build made and install.app.sh doesn't name: refused before signing" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the build made bin/sample-copy, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS, so no install would put it in place." \
+    && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign"'
+printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a copy named in RK_BINARIES: counted as made, packages" test "$rkt_status" = 0
+package
+rkt_check "a binary install.app.sh names and the build didn't make: refused" \
+  rkt_says "bin/package: install.app.sh names sample-copy in RK_BINARIES, but the build made no bin/sample-copy, so every install would refuse the archive."
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_HELPERS="sample-runner"' >>"$app/install.app.sh"
+package
+rkt_check "a helper install.app.sh names and the build didn't make: refused" \
+  rkt_says "bin/package: install.app.sh names sample-runner in RK_HELPERS, but the build made no bin/sample-runner."
+printf '%s\n' 'RK_BINARIES="sample-tool other"' >>"$app/install.app.sh"
+package
+rkt_check "each mismatch named, one a line, in one run" \
+  eval 'rkt_says "names other in RK_BINARIES" && rkt_says "names sample-runner in RK_HELPERS"'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+cp "$rkt_tmp/conf-own" "$app/releasekit.conf"
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "installer=own: install.app.sh isn't read" test "$rkt_status" = 0
 
 echo "package-core: each slice's macOS"
 

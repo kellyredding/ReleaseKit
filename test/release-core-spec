@@ -302,6 +302,12 @@ rm -rf "${app:?}/dist"
 # app gives, then its archive's manifest changed and its checksum made to
 # match again, so the reused archive is verified anew.
 copying=(RK_BINARY_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
+# The installer names the copy too, as the program list holds it to.
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" commit -qam "install.app.sh names the copy"
+rkt_git -C "$app" push -q origin main
 rkt_run "$app" "${signing[@]}" "${copying[@]}" bin/release --dry-run
 rkt_check "binary_versions: a release verifies each listed binary's --version" test "$rkt_status" = 0
 mkdir -p "$rkt_tmp/fields"
@@ -339,6 +345,18 @@ untampered
 tampered 's/"min_macos": "14"/"min_macos": "15"/'
 refuses "min_macos not RK_MIN_MACOS" 1 "the manifest says the archive needs macOS '15', but RK_MIN_MACOS says 14" \
   "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/^{$/{/'
+cp "$rkt_tmp/fields/sample-tool/bin/sample-tool" "$rkt_tmp/fields/sample-tool/bin/sample-extra"
+(cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+refuses "an archive holding a program install.app.sh doesn't name" 1 \
+  "bin/release: the build made bin/sample-extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" commit -qam "install.app.sh as it was"
+rkt_git -C "$app" push -q origin main
 rm -rf "${app:?}/dist" "${rkt_tmp:?}/fields" "${rkt_tmp:?}/fields.tar.gz"
 
 : >"$RKT_HOOKS"

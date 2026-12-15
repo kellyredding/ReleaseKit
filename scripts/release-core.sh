@@ -298,6 +298,7 @@ rkr_manifest="$(cat "$rkr_pkg/manifest.json")"
 [[ "$rkr_manifest" == *"\"commit\": \"${rkr_head:0:12}\""* ]] \
   || rk_die "the archive was not built from ${rkr_head:0:12}; run with --fresh"
 [[ -x "$rkr_pkg/bin/$RK_TOOL" ]] || rk_die "the archive holds no bin/$RK_TOOL"
+rk_check_program_list bin/release "$rkr_pkg"
 rkr_have="$("$rkr_pkg/bin/$RK_TOOL" --version </dev/null)"
 [[ "$rkr_have" == "$RK_TOOL $version" ]] || rk_die "$RK_TOOL reports '$rkr_have', not '$RK_TOOL $version'"
 

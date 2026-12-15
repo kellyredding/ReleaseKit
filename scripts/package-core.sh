@@ -515,6 +515,12 @@ for rkp_path in ${rkp_staged_paths[@]+"${rkp_staged_paths[@]}"}; do
   ditto "$RK_ROOT/$rkp_src" "$rkp_stage/$rkp_dest"
 done
 
+# The build's programs and the installer's, held to each other before anything
+# is signed: one alone in either would never install.
+rkp_copy_names=()
+for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do rkp_copy_names+=("${rkp_copy%%=*}"); done
+rk_check_program_list bin/package "$rkp_stage" ${rkp_copy_names[@]+"${rkp_copy_names[@]}"}
+
 for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_libraries "$rkp_artifact"
   rk_check_archs "$rkp_artifact"

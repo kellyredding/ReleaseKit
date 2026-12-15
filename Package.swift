@@ -13,9 +13,11 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "ReleaseUpdate", targets: ["ReleaseUpdate"]),
+        .executable(name: "releasekit-update", targets: ["releasekit-update"]),
     ],
     targets: [
         .target(name: "ReleaseUpdate"),
+        .executableTarget(name: "releasekit-update", dependencies: ["ReleaseUpdate"]),
     ] + specs,
     swiftLanguageModes: [.v5]
 )

@@ -10,7 +10,8 @@ its own names, its build and its checks; ReleaseKit holds the rest:
 - **`ReleaseUpdate`**, a Swift library for an app's `update` command, which
   installs the latest release (or one by `--version`) through the
   repository's `install.sh`, or packages and installs a checkout with
-  `--local`.
+  `--local`, and **`releasekit-update`**, that command as a helper
+  `bin/package` builds and ships for an app whose program isn't Swift.
 - **`RULES.md`**, the rules every app's installer and release keep, and
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
@@ -35,7 +36,8 @@ breaking changes in minor versions while the major version is zero.
   source hook gets the key another way
 - `jq` for an app whose approval holds words to naming it
   (`rk_words_name_app`)
-- Swift tools 6.0 (language mode 5) for `ReleaseUpdate`
+- Swift tools 6.0 (language mode 5) for `ReleaseUpdate`, and to build
+  `releasekit-update`
 
 ## How an app uses it
 
@@ -83,7 +85,7 @@ RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_ROOT_DIR="$HOME/.example-tool"
 RK_MIN_MACOS=14
 # RK_BINARIES="example-tool example-other"    # default: RK_TOOL
-# RK_HELPERS="example-helper"                 # installed, never linked
+# RK_HELPERS="releasekit-update"              # installed, never linked
 
 # Called once the install record is written. RK_REGISTER is false under
 # --no-register, the sandbox flag; rk_say and rk_step print.
@@ -156,7 +158,9 @@ The manifest records each artifact. One binary's checksum is
 `binary_sha256`, several are `binaries_sha256` (`name:sha256` pairs), and each
 bundle is a line of `bundles`, with its name, identifier, version and
 checksum: SHA-256 over one line for each file and link in it, sorted by path,
-`<file's SHA-256> ./<path>` or `link ./<path> -> <target>`.
+`<file's SHA-256> ./<path>` or `link ./<path> -> <target>`. With
+`releasekit-update` among `RK_HELPERS`, `update` holds its settings, one line
+of JSON ("`releasekit-update`, for an app whose program isn't Swift").
 
 ### Fetching private packages
 
@@ -754,9 +758,13 @@ rk_key_source() {
 11. Run the gates: `make check`, `make install-test`,
     `bin/package --preflight` and `bin/release --dry-run`. Do it before the
     first real release.
-12. Give the app its `update` command through `ReleaseUpdate` ("ReleaseUpdate"),
-    pinned at the tag it vendored: its settings and `run(arguments:)`, with
-    `fetch` and `displayName` as `releasekit.conf` and `RK_DISPLAY_NAME` say.
+12. Give the app its `update` command. A Swift app uses the library, by path
+    from the vendored source: its settings and `run(arguments:)`, with
+    `fetch` and `displayName` as `releasekit.conf` and `RK_DISPLAY_NAME` say
+    (the section "ReleaseUpdate"). Any other app ships `releasekit-update`
+    (the section after it): it sets
+    `RK_HELPERS` and `RK_UPDATE_INSTALLS`, its installer keeps the helper
+    unlinked, and its own `update` forwards to it.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 
@@ -775,7 +783,7 @@ reaches ReleaseKit.
 | `RK_TOOL` | every core | yes | the app's name: the archive's folder, and its main binary, which answers `--version` with `RK_TOOL X.Y.Z` |
 | `RK_DISPLAY_NAME` | every core | no (`RK_TOOL`) | its name in messages, the release's title and the tag's message |
 | `RK_DESCRIPTION_NOUN` | release | no (`RK_DISPLAY_NAME`) | what the release's description calls it: "NOUN is self-signed" (`the app`, say) |
-| `RK_REPO` | release, installer | yes | `owner/name` on GitHub |
+| `RK_REPO` | release, installer; package with `releasekit-update` | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a major version), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise |
@@ -805,7 +813,11 @@ reaches ReleaseKit.
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
-| `RK_HELPERS` | installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be in `RK_BINARIES`; an archive without one is refused |
+| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused. `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, for an app whose program isn't Swift"); any other is a binary the app's `rk_build` makes |
+| `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
+| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
+| `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
+| `RK_UPDATE_FORMER_ASSETS` | package | no (none) | names an older checkout's `bin/package` wrote its archive under, which `releasekit-update --local` installs too |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
@@ -989,8 +1001,10 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 By path it builds from the vendored source ("Vendoring the scripts"), fetching
 nothing; by URL, pin the tag the app vendored.
 
-An app's `update` command is its settings and one call, as a subcommand of
-its own Swift program or as a small helper of its own:
+A Swift app's `update` command is its settings and one call, a subcommand of
+its own program. An app whose program isn't Swift writes none of this: it
+ships ReleaseKit's own helper ("`releasekit-update`, for an app whose program
+isn't Swift", below).
 
 ```swift
 import Foundation
@@ -1024,9 +1038,6 @@ the same in every app:
   and 2 for words it doesn't take, said on stderr as `TOOL: ERROR`, a blank
   line, then the help.
 
-An app whose program isn't Swift builds the helper beside its other binaries,
-signed and installed with them, and its own `update` starts the helper with
-the words it was given, waits for it and exits with its status.
 `run(_:)` takes options already parsed (`UpdateArguments.parse`) for an app
 that must read them first. `UpdateRunner` and `UpdateConsole` stand in for the
 programs it runs and the lines it prints, so an app's specs run nothing.
@@ -1053,6 +1064,61 @@ help spells them (`example-tool update --version 1.2.3 force`,
 when it holds anything but letters, digits and `. _ / ~ + -`
 (`rerunCommand(_:)`). Without `preview`, the installer's arguments are as
 before.
+
+### `releasekit-update`, for an app whose program isn't Swift
+
+ReleaseKit ships the `update` command ready-built, as its executable product
+`releasekit-update`, so no app writes, builds or keeps a helper of its own,
+and every app's `update` is the same program. The app names it as a helper and
+says what an install replaces, where `bin/package` sees them (its shared
+settings file, say):
+
+```bash
+RK_HELPERS="releasekit-update"
+RK_UPDATE_INSTALLS=$'Updates ~/.example-tool and Example Tool.app. A running copy\nkeeps running; restart it when you are ready.'
+```
+
+and installs it unlinked: an assembled installer sets `RK_HELPERS` the same
+in `install.app.sh`, and an app's own `install.sh` puts `bin/releasekit-update`
+in its bin folder without linking it into `~/.local/bin`.
+
+- **Built by `bin/package`,** after the app's build, from
+  `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`,
+  for each architecture `RK_ARCHS` lists), fetching nothing, in a folder of the
+  build's own, never in `vendor/ReleaseKit`. It is staged in `bin/`, signed in
+  the same signing as the rest, as `RK_BINARY_ID_PREFIX.releasekit-update`,
+  and verified like them. The app's `rk_build` is unchanged; `swift` joins the
+  tools `bin/package` checks for. It runs on macOS 14 or later, so
+  `RK_MIN_MACOS` must be 14 or more.
+- **Its settings are the app's,** typed once: `bin/package` writes them into
+  the manifest's `update` field from `RK_UPDATE_COMMAND` (default
+  `RK_TOOL update`), `RK_REPO`, `RK_ASSET`, `RK_UPDATE_FORMER_ASSETS`,
+  `RK_UPDATE_MARKERS` (default `bin/package install.sh`), `RK_UPDATE_INSTALLS`,
+  `releasekit.conf`'s `fetch` and `RK_DISPLAY_NAME`. Each but
+  `RK_UPDATE_INSTALLS`, which may hold newlines, is refused with any control
+  character in it.
+- **It reads them from the install record,** `installed-manifest.json` in the
+  folder above the one it is in, links resolved: `RK_ROOT_DIR/bin`'s
+  neighbour, where every installer writes the record (`RULES.md`, rule 5), an
+  app's own included as long as it keeps that layout. With no record there, or
+  one without the field, it refuses in one line, exit 1.
+- **It is never on `PATH` and has no `--version`:** `--version` alone is a
+  usage error (exit 2), so an app's own version checks skip every name in
+  `RK_HELPERS`.
+
+**The app's `update` forwards to it.** Whatever the app's program is written
+in, its `update` command:
+
+- finds `releasekit-update` beside its own executable, resolved through links,
+  so in `RK_ROOT_DIR/bin`, never on `PATH`;
+- runs it as a child, never `exec`, with the words after `update` as they were
+  given and its own stdin, stdout and stderr: anything the app holds around
+  the run (a lock, a marker that an install is under way) stays its own, held
+  until the helper ends;
+- waits for it and exits with its status, 128 + N when a signal N ended it;
+- has no help or words of its own: `update help` is the helper's;
+- refuses in one line when there is no helper beside it (a build run from a
+  checkout, say).
 
 ## The gate
 

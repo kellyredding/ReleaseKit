@@ -73,6 +73,10 @@ printf '%s\n' \
   'RK_BUILD_MIN_MACOS="${RKT_BUILD_MIN_MACOS:-}"' \
   '[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"' \
   '[ -z "${RKT_PIN_SET:-}" ] || RK_RELEASE_SHA1="$RKT_PIN_SET"' \
+  'RK_HELPERS="${RKT_HELPERS:-}"' \
+  'RK_UPDATE_INSTALLS="${RKT_UPDATE_INSTALLS:-}"' \
+  'RK_UPDATE_COMMAND="${RKT_UPDATE_COMMAND:-}"' \
+  '[ -z "${RKT_NO_REPO:-}" ] || RK_REPO=""' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
 
@@ -197,6 +201,39 @@ rkt_check "a library under an allowed root: packages" test "$rkt_status" = 0
 package RKT_FAT_FOREIGN=1
 rkt_check "a universal binary, one slice of which links Homebrew: refused" rkt_says "sample-fat links a library outside the system"
 rkt_check "a universal binary, one slice of which links Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
+
+# releasekit-update itself is built, signed, installed and run in vendor-spec;
+# what is refused before any build is held here.
+echo "package-core: helpers"
+
+builds() { grep -c '^build' "$RKT_HOOKS" || true; }
+package RKT_COPIES="sample-copy=sample-tool" RKT_HELPERS="sample-copy"
+rkt_check "a helper the app makes (a copy here): packages, in bin/ beside the rest" \
+  test "$rkt_status" = 0 -a -f "$pkg/bin/sample-copy"
+rkt_check "a helper the app makes: no update settings in the manifest" test -z "$(grep '"update"' "$pkg/manifest.json" || true)"
+package RKT_HELPERS="sample-nothing"
+rkt_check "a helper the build made no binary of: refused" \
+  rkt_says "RK_HELPERS names sample-nothing, which the app's build made no binary of"
+package RKT_HELPERS="sample-tool"
+rkt_check "the main binary as a helper: exits 2 before building" test "$rkt_status/$(builds)" = 2/0
+rkt_check "the main binary as a helper: says what RK_HELPERS takes" \
+  rkt_says "RK_HELPERS takes the names of binaries in bin/ other than sample-tool, not 'sample-tool'"
+package RKT_HELPERS="releasekit-update"
+rkt_check "releasekit-update without RK_UPDATE_INSTALLS: exits 2 before building" test "$rkt_status/$(builds)" = 2/0
+rkt_check "releasekit-update without RK_UPDATE_INSTALLS: says to set it" rkt_says ": set RK_UPDATE_INSTALLS"
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_NO_REPO=1
+rkt_check "releasekit-update without RK_REPO: exits 2 before building, saying so" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "releasekit-update installs from RK_REPO'"'"'s releases"'
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_UPDATE_COMMAND="$(printf 'sample-tool\tupdate')"
+rkt_check "a control character in RK_UPDATE_COMMAND: exits 2 before building" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_UPDATE_COMMAND holds a control character"'
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="$(printf 'Updates it.\033[2J')"
+rkt_check "a control character other than a newline in RK_UPDATE_INSTALLS: exits 2 before building" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_UPDATE_INSTALLS holds a control character other than a newline"'
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_MIN_MACOS=13
+rkt_check "releasekit-update with RK_MIN_MACOS below 14: exits 2 before building" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is 13"'
+
 echo "package-core: entitlements"
 
 package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"
@@ -276,6 +313,9 @@ rkt_check "a field of the app's: in the manifest" grep -qF '  "tools": {"sample-
 rkt_check "a field of the app's: the manifest is still JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
 package RKT_FIELDS='"version": "9.9.9"'
 rkt_check "a field the manifest owns: refused" rkt_says "the app's manifest fields hold \"version\", which is the manifest's own field"
+package RKT_FIELDS='"update": {}'
+rkt_check "update, the field releasekit-update's settings take: the manifest's own, refused" \
+  rkt_says "the app's manifest fields hold \"update\", which is the manifest's own field"
 package RKT_FIELDS='"tools": {"sample-tool": '
 rkt_check "a field that isn't JSON: refused" rkt_says "manifest.json is not JSON a property list can hold"
 package RKT_FIELDS='tools = 1'

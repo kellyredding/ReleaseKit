@@ -186,6 +186,12 @@ says how in its README commit.
 - Every temporary file or folder is made under `TMPDIR` by name,
   `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
   `TMPDIR`, and a sandboxed run's files would land outside the sandbox.
+- `releasekit-update` reads its settings from the install record in the
+  folder above its own, the manifest's copy, so the manifest's `update` field
+  is read by helpers built from other releases than the `bin/package` that
+  wrote it: a key may be added, optional to the reader, but is never renamed
+  or given a new meaning. Every installer keeps the record beside its bin
+  folder (an own installer's too), and that layout is the helper's to rely on.
 - `test/installer`, `bin/side-by-side` and everything under `scripts/` reach
   apps by vendoring, so each must run from `APP/vendor/ReleaseKit/` as well as
   from here. `bin/vendor` asks for `bin/side-by-side` only from a tag that has

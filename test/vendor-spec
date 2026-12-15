@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
 # bin/vendor and the vendored bin/check and bin/assemble, for an assembled
 # installer and for an app that keeps its own, with the vendored installer test
-# reading the app's wrapped setting.
+# reading the app's wrapped setting. Then ReleaseUpdate's vendored source,
+# built by path with the network out of reach, and ReleaseKit's
+# releasekit-update, which the sample app names in RK_HELPERS: built by its
+# bin/package, installed unlinked, and run from there, update --local
+# included, all offline.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-spec.XXXXXX")"
@@ -71,7 +76,6 @@ rkt_check "vendors: the side-by-side runner, its script and its library" \
 rkt_check "vendors: ReleaseUpdate's package and source, for the app to build by path" \
   test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
   -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
-# shellcheck disable=SC2016 # expanded when the check runs
 rkt_check "vendors: SHA256SUMS covers the package and its source" \
   eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
@@ -189,11 +193,11 @@ rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
 echo "ReleaseUpdate, built from the vendored source"
 
 # Every proxy a fetch could use is a port nothing listens on, so anything
-# SwiftPM tried to fetch would fail the build. Usage: offline COMMAND...
-offline() {
-  env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
-    HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0 "$@"
-}
+# SwiftPM tried to fetch would fail the build, as it does a URL dependency's.
+# Usage: offline COMMAND...
+offline_env=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
+  HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0)
+offline() { env "${offline_env[@]}" "$@"; }
 update_pkg="$app/tools/example-update"
 mkdir -p "$update_pkg/Sources/example-update"
 cat >"$update_pkg/Package.swift" <<'EOF'
@@ -228,12 +232,69 @@ rkt_check "...fetching nothing: its build folder's checkouts and repositories ar
   test -z "$(find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null | head -1)"
 rkt_check "...and pinning nothing by URL" test ! -f "$update_pkg/Package.resolved" -o -z "$(grep -l 'https://' "$update_pkg/Package.resolved" 2>/dev/null)"
 rkt_run "$app" "$update_build/release/example-update" help
-# shellcheck disable=SC2016 # expanded when the check runs
 rkt_check "what it built is the update command" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 rm -rf "${app:?}/tools"
+
+echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
+
+helper_app="$rkt_tmp/helper-app"
+rkt_sample_app "$snapshot" "$helper_app"
+cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
+RK_HELPERS="releasekit-update"
+RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nkeeps running; restart it when you are ready.'
+RK_UPDATE_FORMER_ASSETS="sample-tool.tar.gz"
+EOF
+printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
+"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$helper_app" commit -qam "sample-tool ships releasekit-update"
+uv_fakes="$rkt_tmp/uv-fakes"
+uv_home="$rkt_tmp/uv-home"
+mkdir -p "$uv_fakes" "$uv_home" "$rkt_tmp/uv-tmp"
+printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
+printf '#!/bin/sh\nexit 1\n' >"$uv_fakes/launchctl"
+chmod +x "$uv_fakes/gh" "$uv_fakes/launchctl"
+# COMMAND with a sandboxed HOME, gh signed in, no op, and the network out of
+# reach, in an environment of nothing else. Usage: uv COMMAND...
+uv() {
+  env -i HOME="$uv_home" PATH="$uv_fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/uv-tmp" LANG=en_US.UTF-8 \
+    "${offline_env[@]}" "$@"
+}
+uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
+rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
+rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
+mkdir -p "$rkt_tmp/uv-unpacked"
+tar -xzf "$uv_archive" -C "$rkt_tmp/uv-unpacked"
+uv_pkg="$rkt_tmp/uv-unpacked/sample-tool"
+rkt_check "releasekit-update is in the archive's bin/, signed under the app's prefix" \
+  test "$(codesign -dv "$uv_pkg/bin/releasekit-update" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
+rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
+  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "former_assets": ["sample-tool.tar.gz"], "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nkeeps running; restart it when you are ready.", "fetch": "gh", "display_name": "sample-tool"},' \
+  "$uv_pkg/manifest.json"
+rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
+rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'
+
+rkt_run "$rkt_tmp" uv bash "$helper_app/install.sh" --from "$uv_archive" --no-register
+uv_helper="$uv_home/.sample-tool/bin/releasekit-update"
+rkt_check "the installer puts it in the app's bin folder" test "$rkt_status" = 0 -a -x "$uv_helper"
+rkt_check "...and never on PATH" test ! -e "$uv_home/.local/bin/releasekit-update" -a ! -L "$uv_home/.local/bin/releasekit-update"
+rkt_run "$rkt_tmp" uv "$uv_helper" help
+rkt_check "installed, it reads its settings from the install record: its help is the app's update" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes" && rkt_says "Releases install through install.sh on example/sample-tool'"'"'s default branch,"'
+rkt_check "...RK_UPDATE_INSTALLS's two lines as two lines" \
+  eval 'rkt_says "A running \"viewer\"" && grep -qx "keeps running; restart it when you are ready." "$rkt_tmp/out"'
+rkt_run "$rkt_tmp" uv "$uv_helper" --version
+rkt_check "it has no --version: a usage error, 2" test "$rkt_status" = 2
+uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"
+rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+rkt_check "update --local from the installed helper packages and installs the checkout, offline" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update" && rkt_says "is installed."'
+rkt_check "...and the install record is the new archive's" \
+  test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
+rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool
 
 # A tag from before the side-by-side runner, which has no bin/side-by-side.
 rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh

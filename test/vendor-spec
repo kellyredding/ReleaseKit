@@ -68,6 +68,13 @@ rkt_check "vendors: the names a key source may use, for its own check to read" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = 0/rk_op_ask
 rkt_check "vendors: the side-by-side runner, its script and its library" \
   test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
+rkt_check "vendors: ReleaseUpdate's package and source, for the app to build by path" \
+  test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
+  -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
+# shellcheck disable=SC2016 # expanded when the check runs
+rkt_check "vendors: SHA256SUMS covers the package and its source" \
+  eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
   test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "
@@ -97,6 +104,10 @@ cp "$app/vendor/ReleaseKit/scripts/sign.sh" "$rkt_tmp/sign.sh"
 printf '# edited\n' >>"$app/vendor/ReleaseKit/scripts/sign.sh"
 check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
 cp "$rkt_tmp/sign.sh" "$app/vendor/ReleaseKit/scripts/sign.sh"
+cp "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" "$rkt_tmp/Update.swift"
+printf '// edited\n' >>"$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
+check_fails "ReleaseUpdate's vendored source edited" "vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift differs from ReleaseKit v0.0.0's"
+cp "$rkt_tmp/Update.swift" "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
 : >"$app/vendor/ReleaseKit/scripts/extra.sh"
 check_fails "a file added" "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's"
 rm -f "${app:?}/vendor/ReleaseKit/scripts/extra.sh"
@@ -172,6 +183,57 @@ rkt_check "own installer, wrapped=false: says check 6 was not checked" rkt_says 
 rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$fixtures/unwrapped.sh" --archive "$archive" \
   --pass --no-register --wrapped true
 rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
+
+# --- ReleaseUpdate by path, with the network out of reach --------------------
+
+echo "ReleaseUpdate, built from the vendored source"
+
+# Every proxy a fetch could use is a port nothing listens on, so anything
+# SwiftPM tried to fetch would fail the build. Usage: offline COMMAND...
+offline() {
+  env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
+    HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0 "$@"
+}
+update_pkg="$app/tools/example-update"
+mkdir -p "$update_pkg/Sources/example-update"
+cat >"$update_pkg/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "example-update",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../../vendor/ReleaseKit")],
+    targets: [
+        .executableTarget(name: "example-update",
+                          dependencies: [.product(name: "ReleaseUpdate", package: "ReleaseKit")]),
+    ],
+    swiftLanguageModes: [.v5]
+)
+EOF
+cat >"$update_pkg/Sources/example-update/main.swift" <<'EOF'
+import Foundation
+import ReleaseUpdate
+
+let settings = UpdateSettings(command: "sample-tool update", repository: "example/sample-tool",
+                              assetName: "sample-tool-darwin-arm64.tar.gz",
+                              checkoutMarkers: ["bin/package", "install.sh"],
+                              installs: "Updates ~/.sample-tool and its command in ~/.local/bin.")
+exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
+EOF
+update_build="$rkt_tmp/update-build"
+rkt_run "$app" offline swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
+rkt_check "a package depending on vendor/ReleaseKit by path builds with the network out of reach" test "$rkt_status" = 0
+rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
+  test -z "$(find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null | head -1)"
+rkt_check "...and pinning nothing by URL" test ! -f "$update_pkg/Package.resolved" -o -z "$(grep -l 'https://' "$update_pkg/Package.resolved" 2>/dev/null)"
+rkt_run "$app" "$update_build/release/example-update" help
+# shellcheck disable=SC2016 # expanded when the check runs
+rkt_check "what it built is the update command" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
+rm -rf "${app:?}/tools"
 
 # A tag from before the side-by-side runner, which has no bin/side-by-side.
 rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh

@@ -47,12 +47,15 @@ From a ReleaseKit checkout on a clean tree:
 bin/vendor ~/path/to/app vX.Y.Z
 ```
 
-copies that tag's `scripts/`, `test/installer` and `bin/side-by-side` into the
-app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its second line,
-the tag's commit, and `SHA256SUMS` each file's checksum, and writes
-`vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored file
-isn't the tag's. The app commits `vendor/ReleaseKit/` as it is and never edits
-it.
+copies that tag's `scripts/`, `test/installer`, `bin/side-by-side`,
+`Package.swift` and `Sources/` (`ReleaseUpdate`'s source, without its specs)
+into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
+second line, the tag's commit, and `SHA256SUMS` each file's checksum, and
+writes `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a
+vendored file isn't the tag's. The app commits `vendor/ReleaseKit/` as it is
+and never edits it. Swift that uses `ReleaseUpdate` depends on it there by
+path, `.package(path: "vendor/ReleaseKit")` from the app's root, so nothing is
+fetched to build it, offline included, and the vendoring is its one pin.
 
 ### In every app
 
@@ -978,8 +981,13 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 ## ReleaseUpdate
 
 ```swift
+.package(path: "../vendor/ReleaseKit")   // from a package one folder below the app's root
+// or, a second pin beside the vendoring, fetched from GitHub when the app builds:
 .package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.3.2")
 ```
+
+By path it builds from the vendored source ("Vendoring the scripts"), fetching
+nothing; by URL, pin the tag the app vendored.
 
 An app's `update` command is its settings and one call, as a subcommand of
 its own Swift program or as a small helper of its own:

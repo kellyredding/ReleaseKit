@@ -35,15 +35,19 @@ only one app takes, and never an app's name.
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/`, `test/installer` and `bin/side-by-side` into
-  `APP/vendor/ReleaseKit/`, and the app
-  commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
+  `scripts/`, `test/installer`, `bin/side-by-side`, `Package.swift` and
+  `Sources/` into `APP/vendor/ReleaseKit/`, and the app commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
   `make install-test` runs `vendor/ReleaseKit/test/installer` (`README.md`,
   "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
   `install.sh` says `installer=own` in its `releasekit.conf`.
-- **`ReleaseUpdate`**, pinned exactly by URL:
+- **`ReleaseUpdate`**, built from the vendored source by path,
+  `.package(path: "vendor/ReleaseKit")` from the app's root, or pinned exactly
+  by URL:
   `.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "X.Y.Z")`.
+  `Package.swift` declares the specs' target only where `Tests/` is, since a
+  vendored copy has none and SwiftPM fails a package with a target missing its
+  folder.
 
 Each app moves to a new release on its own schedule, scripts and package
 together, and only when it wants what the release brings.

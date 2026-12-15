@@ -50,8 +50,8 @@ bin/vendor ~/path/to/app vX.Y.Z
 ```
 
 copies that tag's `scripts/`, `test/installer`, `bin/side-by-side`,
-`bin/keychain-list-guard`, `Package.swift` and `Sources/` (`ReleaseUpdate`'s
-source, without its specs)
+`bin/keychain-list-guard`, `bin/install-test`, `releasekit.mk`,
+`Package.swift` and `Sources/` (`ReleaseUpdate`'s source, without its specs)
 into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
 second line, the tag's commit, and `SHA256SUMS` each file's checksum, and
 writes `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a
@@ -62,13 +62,30 @@ fetched to build it, offline included, and the vendoring is its one pin.
 
 ### In every app
 
-The same two commands, under the same names, wherever an app is checked:
+The same two commands, under the same names, wherever an app is checked, from
+`vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
 
-- **`make check`** runs `vendor/ReleaseKit/bin/check` with the app's own
-  checks.
-- **`make install-test`** packages with `bin/package --local --sign adhoc` and
-  runs `vendor/ReleaseKit/test/installer` on that archive with the app's
-  `install.sh`.
+```make
+include vendor/ReleaseKit/releasekit.mk
+RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool
+
+check: lint releasekit-check
+```
+
+- **`make releasekit-check`** runs `vendor/ReleaseKit/bin/check`, and the
+  app's `make check` runs it with the app's own checks.
+- **`make install-test`** runs `vendor/ReleaseKit/bin/install-test
+  $(RK_INSTALL_TEST_ARGS)`: in a sandbox `HOME`, under the keychain guard
+  (`rk_sandbox_guard`, below), it packages with `bin/package --local --sign
+  adhoc`, gh's sign-in still lent through the real home, then runs
+  `vendor/ReleaseKit/test/installer` on the one archive that wrote, with the
+  app's `install.sh`, `--pass --no-register`, and then the app's own
+  arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, and
+  `--certificate` with `--authority` for an installer that pins). It exits
+  with the installer test's status.
+
+Including the fragment leaves the app's default goal its own, wherever the
+`include` sits, under macOS's make 3.81.
 
 ### The installer
 
@@ -806,14 +823,16 @@ rk_key_source() {
 9. Give every build command in the Makefile the `GH_GIT` prefix, so it
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build.
-10. Wire `make check` to run `vendor/ReleaseKit/bin/check` alongside the app's
-    own checks, side by side through `vendor/ReleaseKit/bin/side-by-side`
-    ("Running checks side by side") when there are several, never a runner
-    of its own. Wire `make install-test` to run
-    `bin/package --local --sign adhoc`, then `vendor/ReleaseKit/test/installer`.
-    An installer that refuses anything not signed with its pinned
-    certificate is given `--certificate` (the app's public certificate, DER)
-    and `--authority` (its identity's name), so the ad hoc archive passes.
+10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
+    app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
+    `releasekit-check` alongside the app's own checks, side by side through
+    `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
+    there are several, never a runner of its own. Wrap the app's own signing
+    tests in `vendor/ReleaseKit/bin/keychain-list-guard`, or give them
+    `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
+    refuses anything not signed with its pinned certificate is given
+    `--certificate` (the app's public certificate, DER) and `--authority` (its
+    identity's name), so the ad hoc archive passes.
     To get the certificate, run
     `codesign -d --extract-certificates=PREFIX ARTIFACT` on any artifact a
     release signed. It writes the certificate as `PREFIX0`; commit that file.
@@ -880,6 +899,7 @@ reaches ReleaseKit.
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
+| `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,

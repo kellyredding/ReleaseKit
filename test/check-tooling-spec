@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
 # What an app's own checks share: bin/keychain-list-guard around a command,
-# with a fake security standing in for the real one, and scripts/sandbox-home.sh,
+# with a fake security standing in for the real one; scripts/sandbox-home.sh,
 # a test's sandbox HOME and its guard, under set -e and without, reading this
-# machine's list and nothing more.
+# machine's list and nothing more; bin/install-test on the sample app; and
+# releasekit.mk's two targets under macOS's make.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"
@@ -101,5 +102,60 @@ rkt_check "errexit: a test dying early, the list not as it was: the guard still 
   eval 'test "$rkt_status" = 1 && rkt_says FAIL'
 rkt_run "$rkt_tmp" bash -c '. "$1"; rk_sandbox_list_same && rk_sandbox_guard && echo "no sandbox, nothing checked"' _ "$rkt_root/scripts/sandbox-home.sh"
 rkt_check "before any sandbox: the guard checks nothing" eval 'test "$rkt_status" = 0 && rkt_says "no sandbox, nothing checked"'
+
+echo "bin/install-test"
+
+# The sample app, vendored from this tree, packaged ad hoc in a sandbox and
+# held to RULES.md, with gh a fake that is signed in and the real home a
+# stand-in, so nothing reaches GitHub or this machine's keychains.
+rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+it_bin="$rkt_tmp/it-bin"
+mkdir -p "$it_bin" "$rkt_tmp/real home" "$rkt_tmp/it-tmp"
+printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$it_bin/gh"
+chmod +x "$it_bin/gh"
+# Run as an app's Makefile runs it, with this machine's own HOME, whose list
+# its guard reads; it packages in a sandbox of its own.
+# Usage: install_tests [ARG]...
+install_tests() {
+  rkt_run "$app" env -i HOME="$rkt_real_home" PATH="$it_bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/it-tmp" LANG=en_US.UTF-8 \
+    RK_REAL_HOME="$rkt_tmp/real home" vendor/ReleaseKit/bin/install-test "$@"
+}
+install_tests --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+rkt_check "the sample app: packages ad hoc and passes the installer test" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Packaging sample-tool" && rkt_says "signing: adhoc" && rkt_says "ok    1 "'
+rkt_check "the sample app: given the sandbox flag, nothing was registered" \
+  rkt_says "ok    7 every kept path is as seeded; launchctl, lsregister and security were never called"
+rkt_check "the sample app: no line from its own guard" rkt_not_says "keychain search list changed"
+rkt_check "its folder under TMPDIR is gone after" test -z "$(find "$rkt_tmp/it-tmp" -maxdepth 1 -name 'releasekit-install-test.*' | head -1)"
+install_tests --expect .sample-tool/bin/nothing-installs-this
+rkt_check "the app's own arguments reach the installer test: an --expect nothing meets fails it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "FAIL"'
+
+echo "releasekit.mk"
+
+# A stand-in app's Makefile that includes the fragment at its top, as an app
+# would, under macOS's make 3.81. The two scripts it runs are stand-ins.
+mk="$rkt_tmp/mk"
+mkdir -p "$mk/vendor/ReleaseKit/bin"
+cp "$rkt_root/releasekit.mk" "$mk/vendor/ReleaseKit/releasekit.mk"
+printf '#!/bin/sh\necho "check ran"\n' >"$mk/vendor/ReleaseKit/bin/check"
+printf '#!/bin/sh\necho "install-test ran $*"\n' >"$mk/vendor/ReleaseKit/bin/install-test"
+chmod +x "$mk/vendor/ReleaseKit/bin/check" "$mk/vendor/ReleaseKit/bin/install-test"
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' \
+  'RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --keep .example-tool/state' '' \
+  'all:' '	@echo "the app'"'"'s own first target ran"' >"$mk/Makefile"
+rkt_run "$mk" /usr/bin/make --version
+rkt_check "macOS's make is 3.81" rkt_says "GNU Make 3.81"
+rkt_run "$mk" /usr/bin/make
+rkt_check "a bare make runs the app's own first target, never the fragment's" \
+  eval 'test "$rkt_status" = 0 && rkt_says "the app'"'"'s own first target ran" && rkt_not_says "check ran"'
+rkt_run "$mk" /usr/bin/make releasekit-check
+rkt_check "make releasekit-check runs vendor/ReleaseKit/bin/check" eval 'test "$rkt_status" = 0 && rkt_says "check ran"'
+rkt_run "$mk" /usr/bin/make install-test
+rkt_check "make install-test runs bin/install-test with RK_INSTALL_TEST_ARGS, set after the include" \
+  rkt_says "install-test ran --expect .example-tool/bin/example-tool --keep .example-tool/state"
 
 rkt_done check-tooling-spec

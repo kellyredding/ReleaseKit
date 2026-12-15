@@ -134,7 +134,9 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
 # RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
 # leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
-# leaves GATE.waiting and signs once GATE exists. Usage: rkt_fakes DIR
+# leaves GATE.waiting and signs once GATE exists; given RKT_CODESIGN_REMOVES,
+# it removes each file it names, one a line, as it signs, so they are gone
+# before the signing's cleanup. Usage: rkt_fakes DIR
 rkt_fakes() {
   local dir="$1"
   mkdir -p "$dir" "$rkt_tmp/logs"
@@ -199,6 +201,9 @@ case " $* " in
     if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
       : >"$RKT_CODESIGN_GATE.waiting"
       for _ in $(seq 200); do [ ! -e "$RKT_CODESIGN_GATE" ] || break; sleep 0.1; done
+    fi
+    if [ -n "${RKT_CODESIGN_REMOVES:-}" ]; then
+      while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_CODESIGN_REMOVES"
     fi
     args=()
     while [ $# -gt 0 ]; do

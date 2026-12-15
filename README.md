@@ -225,7 +225,9 @@ While it signs, the throwaway keychain is on the user keychain search list:
 every `security` call goes through the one `security` found on `PATH` when the
 signing starts, and when it ends, Ctrl-C included, the throwaway keychain is
 taken off the list as it is then, leaving any other keychain on it, and
-deleted. Once that cleanup begins, Ctrl-C can't stop it. The list is never set
+deleted. Once that cleanup begins, Ctrl-C can't stop it until the keychain is
+gone; only then does a key source hear how the signing ended, so Ctrl-C can
+still stop its report. The list is never set
 empty or to a keychain that doesn't exist. A list with no keychain on it that
 exists refuses the signing before the key is asked for, so no one approves a
 signing that can't happen, and again, on the list as it is then, before the
@@ -237,8 +239,8 @@ search list should do the same: find `security` once, as an absolute path, and
 make every call through it, so a call can never reach another `security` than
 the one that read the list; add and remove only its own keychain, on the list
 as read at that moment, never a copy read earlier; never set an empty list or
-one naming a keychain that doesn't exist; ignore Ctrl-C through its whole
-cleanup, from anything it reports to its keychain's deletion; and run its
+one naming a keychain that doesn't exist; ignore Ctrl-C through its cleanup
+until its keychain is deleted, reporting anything only after that; and run its
 tests with `HOME` set to a sandbox, since `security` keeps the user search
 list under `HOME`.
 A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
@@ -428,7 +430,7 @@ answer.
 | `rk_verify PKG VERSION` | release | once ReleaseKit's verification passes, before the tag, in a subshell; `PKG` is the unpacked archive folder | 0 goes on; anything else stops the release, its own output saying why |
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
-| `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key; on a Ctrl-C, or a failure ReleaseKit didn't foresee, it runs in the signing's cleanup, which Ctrl-C can't stop, so it must end on its own | ignored |
+| `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
 

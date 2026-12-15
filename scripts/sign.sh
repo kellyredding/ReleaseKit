@@ -169,16 +169,13 @@ rk_sign() (
     "$rks_security" list-keychains -d user -s "${kept[@]}" 2>/dev/null || true
   }
 
-  # A signing whose key came from the hook tells it how it ended, once,
-  # however the signing ends.
-  rks_reported=false
-  rks_report() {
-    [[ "${RK_KEY_VIA:-}" == remote && "$rks_reported" == false ]] || return 0
-    rks_reported=true
-    rk_signing_done "$RK_SIGNING_NAME" "$@"
-  }
+  # A signing whose key came from the hook tells it how it ended, once, however
+  # the signing ends, last of all in the cleanup, once its keychain is gone:
+  # this is what it will say, a failure no one foresaw unless something says
+  # otherwise.
+  rks_outcome=(failed "signing $rks_label failed at this machine")
   rks_fail() {
-    rks_report failed "$1"
+    rks_outcome=(failed "$1")
     echo "Nothing was signed: $2" >&2
     exit 1
   }
@@ -202,16 +199,18 @@ rk_sign() (
   exec 4>&2
   # shellcheck disable=SC2329 # run by the trap below
   rks_cleanup() {
-    # Nothing stops the cleanup once it begins: a second Ctrl-C anywhere in it,
-    # the key source's report included, could leave the unlocked keychain that
-    # holds the release identity on disk and on the list, or cut the list's
-    # write short. The report's hook can't be stopped by one either.
+    # Nothing stops the cleanup until the keychain is gone: a second Ctrl-C
+    # could leave the unlocked keychain that holds the release identity on disk
+    # and on the list, or cut the list's write short. The key source's report
+    # comes after, with Ctrl-C back, so a hook that hangs can still be stopped
+    # and nothing it does can keep the keychain alive.
     trap '' INT TERM HUP
     if $rks_obtaining; then echo "To build without it: bin/package --local --sign adhoc" >&4; fi
-    rks_report failed "signing $rks_label failed at this machine"
     rks_restore
     "$rks_security" delete-keychain "$rks_kc" 2>/dev/null || true
     rm -rf "${rks_work:?}"
+    trap - INT TERM HUP
+    [[ "${RK_KEY_VIA:-}" != remote ]] || rk_signing_done "$RK_SIGNING_NAME" "${rks_outcome[@]}"
   }
   trap rks_cleanup EXIT
 
@@ -271,7 +270,7 @@ rk_sign() (
   "$rks_security" list-keychains -d user -s "${rks_list[@]}" "$rks_kc"
 
   rks_sign_all "$rks_identity" --keychain "$rks_kc"
-  rks_report signed
+  rks_outcome=(signed)
 )
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

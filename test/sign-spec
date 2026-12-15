@@ -28,10 +28,10 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   via X         the hook sets RK_KEY_VIA to X
 #   midfail       a command in the hook fails before it would answer remote
 #   machine       the hook runs rk_signing_at_machine, as a hook falling back does
-# With RKT_DONE_FAILS set, rk_key_done fails before its last line; with
-# RKT_DONE_GATE set, it leaves GATE.waiting and reports once GATE exists; with
-# RKT_DONE_REMOVES set, it removes each file it names, one a line, as the
-# signing ends; with
+# rk_key_done first logs what it finds of the signing's keychain, on disk and
+# on the list ("at report: on disk no, listed 0"). With RKT_DONE_FAILS set, it
+# fails before its last line; with RKT_DONE_GATE set, it leaves GATE.waiting
+# and reports once GATE exists; with
 # RKT_FETCH_HINT set, the app defines rk_fetch_failed, which gives its advice
 # on stdout, then fails partway and returns 3.
 driver="$rkt_tmp/driver.sh"
@@ -45,15 +45,15 @@ RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
 RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
 [ -z "${RKT_KEY_SOURCE_NAME:-}" ] || RK_KEY_SOURCE_NAME="$RKT_KEY_SOURCE_NAME"
 rk_key_done() {
+  kc="$(sed -n 's/^create-keychain -p [^ ]* //p' "$RKT_LOGS/security" | tail -1)"
+  printf 'at report: on disk %s, listed %s\n' "$([ -n "$kc" ] && [ -e "$kc" ] && echo yes || echo no)" \
+    "$(grep -c 'release-signing' "$RKT_KEYCHAIN_LIST" || true)" >>"$RKT_HOOKS"
   [ -z "${RKT_DONE_FAILS:-}" ] || false
   if [ -n "${RKT_DONE_GATE:-}" ]; then
     : >"$RKT_DONE_GATE.waiting"
     for _ in $(seq 100); do [ ! -e "$RKT_DONE_GATE" ] || break; sleep 0.1; done
   fi
   echo "key done $*" >>"$RKT_HOOKS"
-  if [ -n "${RKT_DONE_REMOVES:-}" ]; then
-    while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_DONE_REMOVES"
-  fi
 }
 if [ -n "${RKT_FETCH_HINT:-}" ]; then
   rk_fetch_failed() {
@@ -142,6 +142,8 @@ signs "a remote key" remote --
 rkt_check "a remote key: signs" test "$rkt_status" = 0
 rkt_check "a remote key: rk_key_done is called once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
 rkt_check "a remote key: with signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a remote key: reported last, once the keychain is deleted and off the list" \
+  grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
 rkt_check "a remote key: 1Password is never read" test "$(rkt_calls op)" = 0
 
 signs "a local key the hook fetched" local --
@@ -162,6 +164,8 @@ rkt_check "an identity not pinned: exits 1" test "$rkt_status" = 1
 rkt_check "an identity not pinned: says so" rkt_says "The key source's identity isn't the pinned $RKT_PIN"
 rkt_check "an identity not pinned: rk_key_done is called once, with failed" \
   grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
+rkt_check "an identity not pinned: reported last, once the keychain is deleted and off the list" \
+  grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
 
 signs "RK_KEY_SOURCE_NAME, an identity not pinned" remote -- \
   RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
@@ -386,7 +390,7 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$t
 chmod +x "$tripwire/security"
 rm -f "${rkt_tmp:?}/logs/tripwire"
 signs "the fake security gone before the trap" remote -- \
-  PATH="$vanishing:$tripwire:$fakebin:$system_path" RKT_DONE_REMOVES="$vanishing/security"
+  PATH="$vanishing:$tripwire:$fakebin:$system_path" RKT_CODESIGN_REMOVES="$vanishing/security"
 rkt_check "security gone before the trap: the signing still ends 0" test "$rkt_status" = 0
 rkt_check "security gone before the trap: the fake was used until then" test "$(rkt_calls security)" -gt 0
 rkt_check "security gone before the trap: no other security is ever reached" test "$(rkt_calls tripwire)" = 0
@@ -445,7 +449,7 @@ rkt_check "a list empty once the key is fetched: reported to the key source as f
 : >"$rkt_tmp/keychains/extra.keychain-db"
 printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/two-list"
 signs "a keychain gone before the list is put back" remote -- \
-  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/two-list" RKT_DONE_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/two-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
 rkt_check "a keychain gone by the restore: signs" test "$rkt_status" = 0
 rkt_check "a keychain gone by the restore: put back without it" test "$(cat "$rkt_tmp/keychains/two-list")" = "$login"
 rkt_check "a keychain gone by the restore: says so, in one plain line" \
@@ -457,7 +461,7 @@ printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" "$rkt_tmp/keychain
   >"$rkt_tmp/keychains/three-list"
 signs "two keychains gone before the list is put back" remote -- \
   RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/three-list" \
-  RKT_DONE_REMOVES="$(printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" "$rkt_tmp/keychains/other.keychain-db")"
+  RKT_CODESIGN_REMOVES="$(printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" "$rkt_tmp/keychains/other.keychain-db")"
 rkt_check "two keychains gone by the restore: signs" test "$rkt_status" = 0
 rkt_check "two keychains gone by the restore: put back without either" \
   test "$(cat "$rkt_tmp/keychains/three-list")" = "$login"
@@ -466,7 +470,7 @@ rkt_check "two keychains gone by the restore: names both, a comma between them, 
 : >"$rkt_tmp/keychains/extra.keychain-db"
 printf '%s\n' "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/one-list"
 signs "every other keychain gone before the list is put back" remote -- \
-  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/one-list" RKT_DONE_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/one-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
 rkt_check "every other keychain gone by the restore: never sets the list empty" \
   test "$(grep -c '^list-keychains -d user -s' "$rkt_tmp/logs/security")" = 1
 rkt_check "every other keychain gone by the restore: says so, in one plain line" \
@@ -525,11 +529,12 @@ rkt_check "a second Ctrl-C: the list names no deleted keychain" test "$twice_dea
 rkt_check "a second Ctrl-C: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "a second Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$twice_pid" 2>/dev/null'
 
-# A second Ctrl-C while the key source's report runs, before the list is put
-# back: the first while codesign runs, the second once rk_key_done has begun.
-# The whole cleanup goes on: the report, the list, the keychain, the folder.
-# Under this spec's own bash and the system's: MEASURED, bash 5.3 lets a second
-# SIGINT end an EXIT trap the first began, where bash 3.2 ignores it.
+# A second Ctrl-C while the key source's report runs: the first while codesign
+# runs, the second once rk_key_done has begun. The report comes last, so the
+# list, the keychain and the folder are dealt with before it begins, and the
+# second Ctrl-C stops the report, which never opens its gate. Under this spec's
+# own bash and the system's: MEASURED, bash 5.3 lets a second SIGINT end an
+# EXIT trap the first began, where bash 3.2 ignores it.
 done_gate="$rkt_tmp/done-gate"
 report_bashes=("$BASH")
 [ "$BASH" -ef /bin/bash ] || report_bashes+=(/bin/bash)
@@ -549,16 +554,22 @@ for report_bash in "${report_bashes[@]}"; do
   kill -INT -- "-$report_pid"
   for _ in $(seq 100); do [ ! -e "$done_gate.waiting" ] || break; sleep 0.1; done
   report_began="$(test -e "$done_gate.waiting" && echo yes || echo no)"
+  # What the cleanup had done when the report began.
+  report_kc_before="$(test -e "$report_kc" && echo "on disk" || echo gone)"
+  report_list_before="$(cat "$RKT_KEYCHAIN_LIST")"
+  report_work_before="$(test -e "$(dirname "$report_kc")" && echo there || echo gone)"
   kill -INT -- "-$report_pid" 2>/dev/null || true
-  # Long enough for the second SIGINT to end the hook, were it not ignored.
-  sleep 0.3
-  : >"$done_gate"
+  # The gate stays shut: a report the second Ctrl-C didn't stop would wait out
+  # its ten seconds, then log its line.
   report_status=0
   wait "$report_pid" || report_status=$?
   rkt_check "$in_report: reached while rk_key_done ran" test "$report_began" = yes
   rkt_check "$in_report: the first ends the signing (130)" test "$report_status" = 130
-  rkt_check "$in_report: the report still ends, as failed" \
-    grep -qx "key done sample-tool failed signing sample-tool failed at this machine" "$RKT_HOOKS"
+  rkt_check "$in_report: the keychain was deleted before the report began" test "$report_kc_before" = gone
+  rkt_check "$in_report: the list was put back before the report began" test "$report_list_before" = "$login"
+  rkt_check "$in_report: the work folder was gone before the report began" test "$report_work_before" = gone
+  rkt_check "$in_report: the second Ctrl-C stops the report" \
+    test "$(grep -c '^key done' "$RKT_HOOKS" || true)" = 0
   rkt_check "$in_report: no keychain file is left" test -n "$report_kc" -a ! -e "$report_kc"
   rkt_check "$in_report: the list names no keychain of the signing's" \
     test "$(grep -cxF "$report_kc" "$RKT_KEYCHAIN_LIST" || true)" = 0

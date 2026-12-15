@@ -49,7 +49,7 @@ From a ReleaseKit checkout on a clean tree:
 bin/vendor ~/path/to/app vX.Y.Z
 ```
 
-copies that tag's `scripts/`, `test/installer`, `bin/side-by-side`,
+copies that tag's `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `releasekit.mk`,
 `Package.swift` and `Sources/` (`ReleaseUpdate`'s source, without its specs)
 into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
@@ -62,12 +62,14 @@ one pin.
 
 ### In every app
 
-The same two commands, under the same names, wherever an app is checked, from
-`vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
+The same three commands, under the same names, wherever an app is checked,
+from `vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
 
 ```make
 include vendor/ReleaseKit/releasekit.mk
-RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool
+RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool \
+    --helper .example-tool/bin/releasekit-update
+RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool
 
 check: lint releasekit-check
 ```
@@ -81,9 +83,12 @@ check: lint releasekit-check
   `vendor/ReleaseKit/test/installer` on the one archive that wrote, with the
   app's `install.sh`, `--pass --no-register`, and then the app's own
   arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
-  `--forwards`, and `--certificate` with `--authority` for an installer that
-  pins). It exits
-  with the installer test's status.
+  and `--certificate` with `--authority` for an installer that pins). It
+  exits with the installer test's status.
+- **`make forwarder-test`** runs `vendor/ReleaseKit/test/forwarder
+  $(RK_FORWARDER_TEST_ARGS)`, `--app APP` and the app's built program: it
+  holds the program's `update` to `RULES.md`'s rule 13 ("The forwarder
+  test", below). The app's `make check` runs it after its build.
 
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
@@ -1117,8 +1122,9 @@ rk_key_source() {
     when the helper is missing: a bash program calls the vendored
     `rk_update_forward`; one in another language says ReleaseKit's line
     verbatim. Add `--helper` with the helper's installed path
-    (`.example-tool/bin/releasekit-update`, say) and `--forwards APP` to
-    `RK_INSTALL_TEST_ARGS`, so `make install-test` holds both.
+    (`.example-tool/bin/releasekit-update`, say) to `RK_INSTALL_TEST_ARGS`,
+    and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
+    `make install-test` and `make forwarder-test` hold both.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 
@@ -1341,7 +1347,7 @@ RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
     [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
     [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] \
-    [--fetch gh|curl] [--certificate FILE] [--authority NAME] [--forwards APP]
+    [--fetch gh|curl] [--certificate FILE] [--authority NAME]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
@@ -1363,13 +1369,37 @@ the way `--fetch` says. `--certificate` makes every signature the fake
 `codesign --extract-certificates` writes it), and `--authority` shows each as
 signed by that name, `--verify` staying the real one's: an installer that
 refuses anything not signed with its pinned certificate passes on an ad hoc
-archive, given the app's certificate, without its identity. `--forwards APP`,
-with `--version-cmd`, adds check 8: a copy of that command's binary, alone in
-a folder with no `releasekit-update` beside it, must exit 1 on `update`,
-printing nothing on stdout and on stderr only ReleaseKit's line naming the app
-as `APP` (`RULES.md`, rule 13). Vendored, it reads
+archive, given the app's certificate, without its identity. Vendored, it reads
 the app's `wrapped` and `fetch` settings. It prints one line per check and
 exits 1 at the first failure, keeping the sandbox for inspection.
+
+## The forwarder test
+
+```bash
+test/forwarder --app APP PROGRAM
+```
+
+Holds an app's `update` to `RULES.md`'s rule 13, whatever its program is
+written in. `PROGRAM` is the app's built program and `APP` the name its line
+gives (`RK_DISPLAY_NAME`, else `RK_TOOL`). A copy of the program, alone in a
+sandbox folder with a stand-in `releasekit-update` beside it, is run as
+`PROGRAM update WORDS` in an environment of nothing but a sandbox `HOME` and
+`TMPDIR`, `PATH` and `LANG`, and must:
+
+1. run the helper beside it as its child, never `exec`, and end only once
+   the helper has;
+2. pass the words after `update` through as given, an empty one and one with
+   spaces included, and its stdin;
+3. exit with the helper's status;
+4. exit 128 + N when a signal N ends the helper (143 for `TERM`, 137 for
+   `KILL`);
+5. with no helper beside it, exit 1, printing nothing on stdout and on
+   stderr only ReleaseKit's line, naming `APP` and the copy's folder.
+
+The stand-in logs and exits; nothing is installed and nothing of the real
+helper runs. Vendored, it reads the line from the vendored
+`update-forward.sh`. It prints one line per check and exits 1 at the first
+failure, keeping the sandbox for inspection; 2 for words it doesn't take.
 
 ## ReleaseUpdate
 
@@ -1535,11 +1565,9 @@ esac
 ```
 
 **A program in another language** (Swift, Crystal) copies the line above
-verbatim, filling in `FOLDER` and `APP` and nothing else, and the installer
-test's `--forwards APP` holds it to it (check 8): a copy of the installed
-program, alone in a folder with no helper, must exit 1 on `update` saying
-exactly that line, naming the app as `APP`. Every app's install test passes
-it, with the name its line uses.
+verbatim, filling in `FOLDER` and `APP` and nothing else. Every app, bash
+included, holds its built program to all of the above, the line word for
+word, with `make forwarder-test` ("The forwarder test").
 
 ## The gate
 

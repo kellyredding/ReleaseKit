@@ -133,9 +133,10 @@ is not checked there.
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
     A bash program gets all of it from `update-forward.sh`'s
     `rk_update_forward`; a program in another language copies the line.
-    - Check 8, given `--forwards APP`: a copy of `--version-cmd`'s binary,
-      alone in a folder, must exit 1 on `update`, its stdout empty and its
-      stderr that line for that folder and `APP`.
-    - The forwarding itself is not checked here: `update-forward-spec` holds
-      `rk_update_forward` to it, and a run without `--forwards` is not held
-      to this rule.
+    - Not checked by `test/installer`: the app's program is, by
+      `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
+      of it alone in a folder with a stand-in helper beside it. Check 1: the
+      helper runs as its child, never exec'd, and it waits for it; 2: the
+      words after `update`, and stdin, reach the helper as given; 3: it exits
+      with the helper's status; 4: 128 + N after a signal N ends the helper;
+      5: with no helper there, it exits 1 with that line alone, on stderr.

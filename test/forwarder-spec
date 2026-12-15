@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each stand-in program is expanded when it runs; fails_line is read in eval
+# test/forwarder against stand-in apps: a bash program forwarding through
+# update-forward.sh and a compiled one (fixtures/forwarder/forward.c) pass;
+# one breaking rule 13 one way each fails the check that holds it; and words
+# it doesn't take exit 2.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-spec.XXXXXX")"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+apps="$rkt_tmp/apps"
+mkdir -p "$apps" "$rkt_tmp/tmp"
+
+# Usage: stand_in NAME BODY: a bash program whose update runs BODY, with $h
+# the releasekit-update beside it.
+stand_in() {
+  printf '%s\n' '#!/bin/bash' 'h="$(cd "$(dirname "$0")" && pwd -P)/releasekit-update"' \
+    '[ "${1:-}" = update ] || exit 0' 'shift' "$2" >"$apps/$1"
+  chmod +x "$apps/$1"
+}
+stand_in good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; rk_update_forward \"\$0\" \"\$@\""
+stand_in execs 'exec "$h" "$@"'
+stand_in leaves '"$h" "$@" & exit 0'
+stand_in splits '"$h" $*'
+stand_in zero '"$h" "$@"; exit 0'
+stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
+stand_in words "[ -x \"\$h\" ] || { echo 'Error: releasekit-update is missing; reinstall Example Tool.' >&2; exit 1; }; \"\$h\" \"\$@\""
+xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
+
+# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
+forwarder() { rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" "$@"; }
+# Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
+fails() {
+  fails_line="FAIL  $2 $3"
+  rkt_check "$1: fails check $2" eval 'test "$rkt_status" = 1 && rkt_says "$fails_line"'
+}
+
+echo "test/forwarder: forwarders that keep rule 13"
+forwarder --app "Example Tool" "$apps/good"
+rkt_check "a bash program through rk_update_forward: passes, each check" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-5] " "$rkt_tmp/out")" = 5 && rkt_says "forwarder: good passes"'
+forwarder --app "Example Tool" "$apps/forward"
+rkt_check "a compiled program, its line copied from the README: passes" \
+  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forward passes"'
+rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
+
+echo "test/forwarder: forwarders that don't"
+forwarder --app "Example Tool" "$apps/execs"
+fails "exec'ing the helper" 1 "the program exec'd the helper"
+rkt_check "a run that fails keeps its sandbox, and says where" rkt_says "the sandbox is kept for inspection: $rkt_tmp/tmp/release-forwarder."
+forwarder --app "Example Tool" "$apps/leaves"
+fails "not waiting for the helper" 1 "the program ended before the helper did"
+forwarder --app "Example Tool" "$apps/splits"
+fails "the words split and joined again" 2 "the words after update reached the helper changed"
+forwarder --app "Example Tool" "$apps/zero"
+fails "exiting 0 whatever the helper did" 3 "the helper exited 3, the program 0"
+forwarder --app "Example Tool" "$apps/signal"
+fails "a signal's status turned into 1" 4 "SIGTERM ended the helper and the program exited 1, not 143"
+forwarder --app "Example Tool" "$apps/words"
+fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
+forwarder --app "Other Tool" "$apps/forward"
+fails "the line naming another app" 5 "with no helper beside it, update said other than ReleaseKit's line"
+
+echo "test/forwarder: words it doesn't take"
+forwarder "$apps/good"
+rkt_check "no --app: exits 2 with its usage" eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP PROGRAM"'
+forwarder --app "Example Tool" "$apps/nothing-here"
+rkt_check "no program there: exits 2, saying so" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: no program at $apps/nothing-here"'
+forwarder --app "Example Tool" --sideways "$apps/good"
+rkt_check "an option it doesn't know: exits 2" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: unknown option '"'"'--sideways'"'"'"'
+
+rkt_done forwarder-spec

@@ -35,12 +35,13 @@ only one app takes, and never an app's name.
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/`, `test/installer`, `bin/side-by-side`, `bin/keychain-list-guard`,
+  `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
   `bin/install-test`, `releasekit.mk`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
-  `vendor/ReleaseKit/bin/check`, and its `make install-test` runs
-  `vendor/ReleaseKit/bin/install-test` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
+  `vendor/ReleaseKit/bin/check`, its `make install-test` runs
+  `vendor/ReleaseKit/bin/install-test`, and its `make forwarder-test` runs
+  `vendor/ReleaseKit/test/forwarder` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
   `install.sh` says `installer=own` in its `releasekit.conf`.
 - **`releasekit-update`**, every app's `update` command, which the app's

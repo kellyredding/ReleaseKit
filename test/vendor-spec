@@ -80,6 +80,14 @@ rkt_check "vendors: bin/install-test and releasekit.mk, which check-tooling-spec
   test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
 rkt_check "...each listed in SHA256SUMS" \
   eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+# A stand-in bash app forwarding through the vendored update-forward.sh, held
+# by the vendored forwarder test, which reads the line from there too.
+printf '%s\n' '#!/bin/bash' "[ \"\${1:-}\" = update ] || exit 0" 'shift' 'RK_TOOL=sample-tool' \
+  ". '$app/vendor/ReleaseKit/scripts/update-forward.sh'" 'rk_update_forward "$0" "$@"' >"$rkt_tmp/forwarding-tool"
+chmod +x "$rkt_tmp/forwarding-tool"
+rkt_run "$app" env TMPDIR="$rkt_tmp" vendor/ReleaseKit/test/forwarder --app sample-tool "$rkt_tmp/forwarding-tool"
+rkt_check "vendors: test/forwarder and update-forward.sh, the vendored test holding a forwarder through the vendored script" \
+  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forwarding-tool passes" && grep -q "  test/forwarder$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
   bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \

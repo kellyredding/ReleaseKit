@@ -4,7 +4,7 @@
 # with a fake security standing in for the real one; scripts/sandbox-home.sh,
 # a test's sandbox HOME and its guard, under set -e and without, reading this
 # machine's list and nothing more; bin/install-test on the sample app; and
-# releasekit.mk's two targets under macOS's make.
+# releasekit.mk's three targets under macOS's make.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"
@@ -145,15 +145,18 @@ rkt_check "the app's own arguments reach the installer test: an --expect nothing
 echo "releasekit.mk"
 
 # A stand-in app's Makefile that includes the fragment at its top, as an app
-# would, under macOS's make 3.81. The two scripts it runs are stand-ins.
+# would, under macOS's make 3.81. The three scripts it runs are stand-ins.
 mk="$rkt_tmp/mk"
 mkdir -p "$mk/vendor/ReleaseKit/bin"
 cp "$rkt_root/releasekit.mk" "$mk/vendor/ReleaseKit/releasekit.mk"
 printf '#!/bin/sh\necho "check ran"\n' >"$mk/vendor/ReleaseKit/bin/check"
 printf '#!/bin/sh\necho "install-test ran $*"\n' >"$mk/vendor/ReleaseKit/bin/install-test"
-chmod +x "$mk/vendor/ReleaseKit/bin/check" "$mk/vendor/ReleaseKit/bin/install-test"
+mkdir -p "$mk/vendor/ReleaseKit/test"
+printf '#!/bin/sh\nfor w in "$@"; do printf "forwarder ran <%%s>\\n" "$w"; done\n' >"$mk/vendor/ReleaseKit/test/forwarder"
+chmod +x "$mk/vendor/ReleaseKit/bin/check" "$mk/vendor/ReleaseKit/bin/install-test" "$mk/vendor/ReleaseKit/test/forwarder"
 printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' \
-  'RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --keep .example-tool/state' '' \
+  'RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --keep .example-tool/state' \
+  'RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool' '' \
   'all:' '	@echo "the app'"'"'s own first target ran"' >"$mk/Makefile"
 rkt_run "$mk" /usr/bin/make --version
 rkt_check "macOS's make is 3.81" rkt_says "GNU Make 3.81"
@@ -165,5 +168,10 @@ rkt_check "make releasekit-check runs vendor/ReleaseKit/bin/check" eval 'test "$
 rkt_run "$mk" /usr/bin/make install-test
 rkt_check "make install-test runs bin/install-test with RK_INSTALL_TEST_ARGS, set after the include" \
   rkt_says "install-test ran --expect .example-tool/bin/example-tool --keep .example-tool/state"
+rkt_run "$mk" /usr/bin/make forwarder-test
+rkt_check "make forwarder-test runs test/forwarder with RK_FORWARDER_TEST_ARGS, the app's name one word" \
+  test "$(grep '^forwarder ran' "$rkt_tmp/out")" = "forwarder ran <--app>
+forwarder ran <Example Tool>
+forwarder ran <.build/release/example-tool>"
 
 rkt_done check-tooling-spec

@@ -73,6 +73,13 @@ rkt_check "vendors: the names a key source may use, for its own check to read" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = 0/rk_op_ask
 rkt_check "vendors: the side-by-side runner, its script and its library" \
   test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/keychain-list-guard true
+rkt_check "vendors: the keychain guard, which runs from vendor/ReleaseKit/bin" \
+  test -x "$app/vendor/ReleaseKit/bin/keychain-list-guard" -a "$rkt_status" = 0
+rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
+  bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
+rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
 rkt_check "vendors: ReleaseUpdate's package and source, for the app to build by path" \
   test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
   -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"

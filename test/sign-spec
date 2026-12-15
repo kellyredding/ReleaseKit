@@ -1061,7 +1061,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$RKT_HELPERS"
 rkt_sandbox_home
 echo "$rkt_tmp" >"$RKT_GUARDED_TMP"
-[ "$1" != changed ] || rkt_real_list_before="a list this machine never had"
+[ "$1" != changed ] || RK_SANDBOX_REAL_LIST="a list this machine never had"
 case "$2" in
   fail) false ;;
   *) exit "$2" ;;
@@ -1076,7 +1076,7 @@ guarded() {
 guarded changed fail
 rkt_check "the suite guard: a spec dying early, the list changed, fails the run (1)" test "$guarded_status" = 1
 rkt_check "the suite guard: says so" \
-  rkt_says "FAIL  this machine's keychain search list changed while the spec ran, or lost its login keychain"
+  rkt_says "FAIL  this machine's keychain search list changed while the test ran, or lost its login keychain"
 rkt_check "the suite guard: the spec's folder is still removed" test ! -e "$(cat "$rkt_tmp/guarded-tmp")"
 guarded changed 3
 rkt_check "the suite guard: a spec ending 3, the list changed, ends 1, the guard's failure" test "$guarded_status" = 1

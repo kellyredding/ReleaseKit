@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Vendors a tagged ReleaseKit into an app: that tag's scripts/, test/installer,
-# bin/side-by-side, Package.swift and Sources/ (ReleaseUpdate's source, which
-# the app builds by path) into APP/vendor/ReleaseKit/, with VERSION holding the
+# bin/side-by-side, bin/keychain-list-guard, Package.swift and Sources/
+# (ReleaseUpdate's source, which the app builds by path) into
+# APP/vendor/ReleaseKit/, with VERSION holding the
 # tag and, on its second line, the tag's commit, and SHA256SUMS every file's
 # checksum, and writes vendor/ReleaseKit/bin/check for the app's own checks.
 # Nothing is fetched while the app builds.
@@ -38,8 +39,10 @@ trap 'rm -rf "${stage:?}"' EXIT
 vendored="$stage/ReleaseKit"
 mkdir -p "$vendored/bin"
 rkvd_paths=(scripts test/installer Package.swift Sources)
-# A tag older than the runner has no bin/side-by-side, and git archive refuses a missing path.
-if git -C "$root" cat-file -e "$tag:bin/side-by-side" 2>/dev/null; then rkvd_paths+=(bin/side-by-side); fi
+# Each came after the first tags, and git archive refuses a path a tag lacks.
+for rkvd_later in bin/side-by-side bin/keychain-list-guard; do
+  if git -C "$root" cat-file -e "$tag:$rkvd_later" 2>/dev/null; then rkvd_paths+=("$rkvd_later"); fi
+done
 git -C "$root" archive "$tag" "${rkvd_paths[@]}" | tar -x -C "$vendored"
 printf '%s\n%s\n' "$tag" "$(git -C "$root" rev-parse "$tag^{commit}")" > "$vendored/VERSION"
 

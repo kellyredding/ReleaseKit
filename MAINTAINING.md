@@ -35,8 +35,9 @@ only one app takes, and never an app's name.
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/`, `test/installer`, `bin/side-by-side`, `Package.swift` and
-  `Sources/` into `APP/vendor/ReleaseKit/`, and the app commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
+  `scripts/`, `test/installer`, `bin/side-by-side`, `bin/keychain-list-guard`,
+  `Package.swift` and `Sources/` into `APP/vendor/ReleaseKit/`, and the app
+  commits them. Its `make check` runs `vendor/ReleaseKit/bin/check`, and its
   `make install-test` runs `vendor/ReleaseKit/test/installer` (`README.md`,
   "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
@@ -200,11 +201,12 @@ says how in its README commit.
   or given a new meaning. Every installer keeps the record beside its bin
   folder (an own installer's too), and that layout is the helper's to rely on:
   `RULES.md`'s rule 12, which `test/installer --helper` holds an installer to.
-- `test/installer`, `bin/side-by-side` and everything under `scripts/` reach
-  apps by vendoring, so each must run from `APP/vendor/ReleaseKit/` as well as
-  from here. `bin/vendor` asks for `bin/side-by-side` only from a tag that has
-  it, since `git archive` refuses a path a tag lacks, and an app may vendor a
-  tag older than the runner.
+- `test/installer`, every vendored `bin/` file and everything under
+  `scripts/` reach apps by vendoring, so each must run from
+  `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each
+  `bin/` file (and anything else added after the first tags) only from a tag
+  that has it, since `git archive` refuses a path a tag lacks, and an app may
+  vendor a tag older than it.
 - `side-by-side.sh` runs each job's `rk_job` bare in a subshell under `set -e`,
   like every hook, but its caller can still undo that: called in an `if`, `||`
   or `&&`, bash ignores `set -e` in all the call runs, a job's subshell and
@@ -257,7 +259,9 @@ says how in its README commit.
   (`rkt_sandbox_home`), and fails if this machine's keychain search list
   changed: `rkt_done` checks at the end, and `rkt_exit_guard`, last in every
   spec's EXIT trap, checks again however the spec ends, a spec that dies early
-  included, failing the run whatever the spec's own status. `security` keeps the user search list under `HOME`
+  included, failing the run whatever the spec's own status. Both are
+  `scripts/sandbox-home.sh`, the sandbox an app's own tests take, so the
+  specs prove it. `security` keeps the user search list under `HOME`
   (MEASURED, macOS 26.6: `security list-keychains -d user` lists nothing under
   an empty sandboxed `HOME`, and the sandbox's own login keychain once one is
   there), so even a real `security` reached by mistake changes only the

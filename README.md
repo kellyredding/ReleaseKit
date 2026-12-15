@@ -50,7 +50,8 @@ bin/vendor ~/path/to/app vX.Y.Z
 ```
 
 copies that tag's `scripts/`, `test/installer`, `bin/side-by-side`,
-`Package.swift` and `Sources/` (`ReleaseUpdate`'s source, without its specs)
+`bin/keychain-list-guard`, `Package.swift` and `Sources/` (`ReleaseUpdate`'s
+source, without its specs)
 into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
 second line, the tag's commit, and `SHA256SUMS` each file's checksum, and
 writes `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a
@@ -358,6 +359,37 @@ one naming a keychain that doesn't exist; ignore Ctrl-C through its cleanup
 until its keychain is deleted, reporting anything only after that; and run its
 tests with `HOME` set to a sandbox, since `security` keeps the user search
 list under `HOME`.
+
+**An app's own tests that run signing code** take the sandbox and guard
+ReleaseKit's specs use, from `vendor/ReleaseKit/scripts/sandbox-home.sh`:
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/sandbox-home.sh"
+trap 'rm -rf "${tmp:?}"; rk_sandbox_guard' EXIT
+rk_sandbox_home "$tmp/home"
+```
+
+- **`rk_sandbox_home DIR`** reads this machine's search list, makes `DIR` a
+  home with `Library/Preferences` and an empty
+  `Library/Keychains/login.keychain-db` (signing wants the list to name a
+  keychain that exists), and exports `HOME` as `DIR`. `RK_SANDBOX_REAL_HOME`
+  is `HOME` as it was.
+- **`rk_sandbox_list_same`** returns 0 when this machine's list is as it was
+  read and still names its login keychain (or there is no sandbox), 1
+  otherwise, saying nothing.
+- **`rk_sandbox_guard`**, last in the test's `EXIT` trap, exits 1 when it
+  isn't, saying so, whatever the test's own status; otherwise that status
+  stands.
+
+**From a Makefile,** `vendor/ReleaseKit/bin/keychain-list-guard COMMAND
+[ARG...]` runs the command, reading the user search list
+(`/usr/bin/security list-keychains -d user`) before and after it, and fails
+when the list changed or no longer names the login keychain, showing it
+before and after. It never sets the list and puts nothing back. It exits with
+the command's status, 1 when the list isn't as it was, and 2 for usage.
+`RK_GUARD_SECURITY` replaces `/usr/bin/security` for ReleaseKit's own tests
+alone; no app sets it.
+
 A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
 signed inside-out: each piece of its nested code first, deepest first, then
 the bundle itself, as its `CFBundleIdentifier`. Nothing is signed with the

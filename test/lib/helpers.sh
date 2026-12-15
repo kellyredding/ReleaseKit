@@ -8,6 +8,8 @@
 # The caller sets rkt_tmp (a scratch folder it removes) before using any.
 
 rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
+. "$rkt_root/scripts/sandbox-home.sh"
 rkt_passed=0
 rkt_failed=0
 
@@ -57,25 +59,17 @@ rkt_not_says() {
 # machine's keychain search list changed since rkt_sandbox_home.
 rkt_done() {
   if [ -n "${rkt_real_home:-}" ]; then
-    rkt_check "this machine's keychain search list is as it was" rkt_real_list_same
-    rkt_check "this machine's keychain search list still has its login keychain" rkt_real_list_has_login
+    rkt_check "this machine's keychain search list is as it was, its login keychain on it" rk_sandbox_list_same
   fi
   echo "$1: $rkt_passed passed, $rkt_failed failed"
   [ "$rkt_failed" = 0 ]
 }
 
 # The real-list guard again, last in each spec's EXIT trap, so a spec that
-# ends before rkt_done, a failing command or a signal, still checks. A list
-# changed since rkt_sandbox_home, or without its login keychain, fails the run
-# (exit 1) whatever the spec's own status; otherwise that status stands, and
-# before rkt_sandbox_home it checks nothing.
+# ends before rkt_done, a failing command or a signal, still checks: the
+# sandbox's own guard (scripts/sandbox-home.sh), which an app's tests use too.
 # Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-rkt_exit_guard() {
-  [ -n "${rkt_real_home:-}" ] || return 0
-  if rkt_real_list_same && rkt_real_list_has_login; then return 0; fi
-  echo "  FAIL  this machine's keychain search list changed while the spec ran, or lost its login keychain" >&2
-  exit 1
-}
+rkt_exit_guard() { rk_sandbox_guard; }
 
 # This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
 # vendor what is here now. Usage: rkt_snapshot DEST
@@ -102,22 +96,14 @@ rkt_sample_app() {
   rkt_git -C "$dest" commit -qm "sample-tool"
 }
 
-# HOME, exported, a sandbox of the spec's own with Library/Preferences, where
-# security keeps the user keychain search list: a real security reached by
-# mistake changes the sandbox's list, never this machine's. This machine's list
-# is read first, and again by rkt_done and rkt_exit_guard; reading it is all a
-# spec does to it.
+# HOME, exported, the spec's own sandbox (rk_sandbox_home), where security
+# keeps the user keychain search list: a real security reached by mistake
+# changes the sandbox's list, never this machine's, which rkt_done and
+# rkt_exit_guard read again. rkt_real_home is HOME as it was.
 # Usage: rkt_sandbox_home, before any signing
 rkt_sandbox_home() {
-  rkt_real_home="$HOME"
-  rkt_real_list_before="$(rkt_real_list)"
-  export HOME="$rkt_tmp/signing-home"
-  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains"
-}
-rkt_real_list() { HOME="$rkt_real_home" /usr/bin/security list-keychains -d user; }
-rkt_real_list_same() { test "$(rkt_real_list)" = "$rkt_real_list_before"; }
-rkt_real_list_has_login() {
-  grep -qF "\"$rkt_real_home/Library/Keychains/login.keychain-db\"" <<<"$(rkt_real_list)"
+  rk_sandbox_home "$rkt_tmp/signing-home"
+  rkt_real_home="$RK_SANDBOX_REAL_HOME"
 }
 
 # The fake security's search list (RKT_KEYCHAIN_LIST, one path a line) back to

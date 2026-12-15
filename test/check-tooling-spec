@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
+# What an app's own checks share: bin/keychain-list-guard around a command,
+# with a fake security standing in for the real one, and scripts/sandbox-home.sh,
+# a test's sandbox HOME and its guard, under set -e and without, reading this
+# machine's list and nothing more.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+echo "bin/keychain-list-guard"
+
+# A fake security whose list is a file, one path a line; a command run inside
+# the guard changes it through RKT_LIST.
+guard_home="$rkt_tmp/guard-home"
+mkdir -p "$guard_home"
+fake_security="$rkt_tmp/security"
+cat >"$fake_security" <<'EOF'
+#!/usr/bin/env bash
+[ "$*" = "list-keychains -d user" ] || exit 1
+while IFS= read -r kc; do printf '    "%s"\n' "$kc"; done <"$RKT_LIST"
+EOF
+chmod +x "$fake_security"
+export RKT_LIST="$rkt_tmp/list"
+reset_list() { printf '%s\n' "$guard_home/Library/Keychains/login.keychain-db" "$guard_home/other.keychain-db" >"$RKT_LIST"; }
+# Usage: guards COMMAND...
+guards() {
+  reset_list
+  rkt_run "$rkt_tmp" env HOME="$guard_home" RK_GUARD_SECURITY="$fake_security" "$rkt_root/bin/keychain-list-guard" "$@"
+}
+
+guards true
+rkt_check "the list as it was: the command's status, 0" test "$rkt_status" = 0
+guards bash -c 'exit 3'
+rkt_check "the list as it was: the command's status, 3" test "$rkt_status" = 3
+rkt_check "the list as it was: nothing said" test ! -s "$rkt_tmp/out"
+guards bash -c 'printf "%s\n" "$HOME/Library/Keychains/login.keychain-db" >"$RKT_LIST"'
+rkt_check "a changed list: exits 1" test "$rkt_status" = 1
+rkt_check "a changed list: says so, naming the command" rkt_says "the keychain search list changed while bash -c"
+rkt_check "a changed list: shows it before and after" eval 'rkt_says "Before:" && rkt_says "After:"'
+rkt_check "a changed list: puts nothing back" test "$(wc -l <"$RKT_LIST" | tr -d ' ')" = 1
+guards bash -c 'printf "%s\n" "$HOME/other.keychain-db" >"$RKT_LIST"; exit 3'
+rkt_check "a list without the login keychain: exits 1, whatever the command's status" test "$rkt_status" = 1
+rkt_check "a list without the login keychain: says so" rkt_says "doesn't name $guard_home/Library/Keychains/login.keychain-db"
+rkt_run "$rkt_tmp" "$rkt_root/bin/keychain-list-guard"
+rkt_check "no command: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: keychain-list-guard COMMAND"'
+
+echo "scripts/sandbox-home.sh"
+
+# A test in small that makes a sandbox and ends as END says, its own status
+# then the guard's: same keeps this machine's list, forgotten makes the
+# sandbox remember a list this machine never had. Run under the real HOME.
+sandboxed="$rkt_tmp/sandboxed-test"
+cat >"$sandboxed" <<'EOF'
+[ "$3" = errexit ] && set -euo pipefail
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sandboxed.XXXXXX")"
+trap 'rm -rf "${tmp:?}"; rk_sandbox_guard' EXIT
+. "$RKT_SANDBOX"
+real_home="$HOME"
+rk_sandbox_home "$tmp/home"
+{
+  echo "home $([ "$HOME" = "$tmp/home" ] && echo sandbox)"
+  echo "real $([ "$RK_SANDBOX_REAL_HOME" = "$real_home" ] && echo kept)"
+  echo "login $([ -f "$HOME/Library/Keychains/login.keychain-db" -a -d "$HOME/Library/Preferences" ] && echo made)"
+  echo "exported $(bash -c 'echo "$HOME"' | grep -c "^$tmp/home\$")"
+} >"$RKT_SEEN"
+rk_sandbox_list_same && echo "same before" >>"$RKT_SEEN"
+[ "$1" != forgotten ] || RK_SANDBOX_REAL_LIST="a list this machine never had"
+rk_sandbox_list_same || echo "differs" >>"$RKT_SEEN"
+case "$2" in
+  fail) false ;;
+  *) exit "$2" ;;
+esac
+EOF
+# Usage: sandboxed same|forgotten fail|STATUS errexit|plain
+sandboxed() {
+  : >"$rkt_tmp/seen"
+  rkt_run "$rkt_tmp" env RKT_SANDBOX="$rkt_root/scripts/sandbox-home.sh" RKT_SEEN="$rkt_tmp/seen" bash "$sandboxed" "$@"
+}
+for mode in errexit plain; do
+  sandboxed same 0 "$mode"
+  rkt_check "$mode: HOME is the sandbox, exported, the real one kept" \
+    test "$(head -4 "$rkt_tmp/seen" | tr '\n' ' ')" = "home sandbox real kept login made exported 1 "
+  rkt_check "$mode: this machine's list as it was" eval 'grep -qx "same before" "$rkt_tmp/seen" && ! grep -qx differs "$rkt_tmp/seen"'
+  rkt_check "$mode: the list as it was, the test's own status stands (0)" test "$rkt_status" = 0
+  sandboxed same 3 "$mode"
+  rkt_check "$mode: the list as it was, the test's own status stands (3)" eval 'test "$rkt_status" = 3 && rkt_not_says FAIL'
+  sandboxed forgotten 0 "$mode"
+  rkt_check "$mode: a list not as it was: rk_sandbox_list_same says so without failing" grep -qx differs "$rkt_tmp/seen"
+  rkt_check "$mode: a list not as it was: the guard fails the test (1)" test "$rkt_status" = 1
+  rkt_check "$mode: a list not as it was: the guard says so" \
+    rkt_says "FAIL  this machine's keychain search list changed while the test ran, or lost its login keychain"
+  sandboxed forgotten 3 "$mode"
+  rkt_check "$mode: a list not as it was, the test ending 3: 1, the guard's failure" test "$rkt_status" = 1
+done
+sandboxed forgotten fail errexit
+rkt_check "errexit: a test dying early, the list not as it was: the guard still fails it (1)" \
+  eval 'test "$rkt_status" = 1 && rkt_says FAIL'
+rkt_run "$rkt_tmp" bash -c '. "$1"; rk_sandbox_list_same && rk_sandbox_guard && echo "no sandbox, nothing checked"' _ "$rkt_root/scripts/sandbox-home.sh"
+rkt_check "before any sandbox: the guard checks nothing" eval 'test "$rkt_status" = 0 && rkt_says "no sandbox, nothing checked"'
+
+rkt_done check-tooling-spec

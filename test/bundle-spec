@@ -16,7 +16,9 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_snapshot "$rkt_tmp/snapshot"
 rkt_sandbox_home
 home="$HOME"
-# Signing refuses a search list with no keychain on it that exists.
+# Signing refuses a search list with no keychain on it that exists: a real one,
+# in place of the sandbox's empty stand-in.
+rm -f "${home:?}/Library/Keychains/login.keychain-db"
 /usr/bin/security create-keychain -p "throwaway-$$" "$home/Library/Keychains/login.keychain-db"
 sandbox_list="$(/usr/bin/security list-keychains -d user)"
 fakebin="$rkt_tmp/fakebin"

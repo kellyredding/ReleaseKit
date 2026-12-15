@@ -12,6 +12,7 @@ final class ScriptsTests: XCTestCase {
             "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
             "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
             "test/op-ask-spec", "test/install-core-spec", "test/side-by-side-spec", "test/key-source-spec",
+            "test/check-tooling-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -49,6 +50,10 @@ final class ScriptsTests: XCTestCase {
 
     func testChecksRunSideBySide() throws {
         try assertPasses(["test/side-by-side-spec"])
+    }
+
+    func testTheChecksAnAppSharesGuardThisMachinesKeychains() throws {
+        try assertPasses(["test/check-tooling-spec"])
     }
 
     func testABundleSignedAndVerifiedWithAThrowawayIdentity() throws {

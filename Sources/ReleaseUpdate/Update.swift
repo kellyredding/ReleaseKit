@@ -22,7 +22,7 @@ public struct UpdateSettings: Sendable, Equatable {
     public var packageScript = "bin/package"
     /// Files whose presence makes a checkout this app's.
     public var checkoutMarkers: [String]
-    /// What an install replaces, one line for help.
+    /// What an install replaces, for help: a line, or several split by "\n".
     public var installs: String
     /// How a release's install script is fetched: the app's `fetch` choice.
     public var fetch: UpdateFetch

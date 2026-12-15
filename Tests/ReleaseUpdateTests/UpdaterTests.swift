@@ -538,6 +538,19 @@ final class UpdaterTests: XCTestCase {
                        "Error: \(plain.path) is not inside a checkout of Example Tool (no bin/package and install.sh).")
     }
 
+    func testHelpShowsWhatAnInstallReplacesOnAsManyLinesAsItHolds() {
+        var twoLines = settings
+        twoLines.installs = "Updates ~/.example-tool and Example Tool.app. A running copy\nkeeps running; restart it when you are ready."
+        let help = Updater(settings: twoLines, runner: FakeRunner()).helpText().split(separator: "\n", omittingEmptySubsequences: false)
+
+        let first = help.firstIndex(of: "Updates ~/.example-tool and Example Tool.app. A running copy")
+        XCTAssertNotNil(first, "\(help)")
+        guard let first else { return }
+        XCTAssertEqual(help[first + 1], "keeps running; restart it when you are ready.")
+        XCTAssertEqual(help[first - 1], "")
+        XCTAssertEqual(help[first + 2], "")
+    }
+
     func testHelpLinesUpItsColumns() {
         let usage = updater(FakeRunner()).helpText().split(separator: "\n").filter { $0.hasPrefix("  example-tool update") }
         let columns = Set(usage.map { line in

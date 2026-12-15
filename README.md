@@ -1034,9 +1034,14 @@ the same in every app:
   `--` spelling alike (`local`, `--force`), and `help` takes `-h` as well.
 - **The exit status** is the installer's, or the package script's when that
   fails; 0 for help; 1 for a refusal of its own (no `gh` or `curl` on `PATH`,
-  a fetch that failed, no checkout of the app), said in one line on stderr;
+  a fetch that failed, no checkout of the app, a package script that wrote no
+  archive by any of its names), said in one line on stderr as `Error: …`;
   and 2 for words it doesn't take, said on stderr as `TOOL: ERROR`, a blank
   line, then the help.
+- **The two shapes are deliberate.** A usage error is named for the command,
+  as any command-line parser's is, and shows the help because the words were
+  wrong; a refusal starts `Error:`, as the installer's lines do, because the
+  words were right and something else wasn't.
 
 `run(_:)` takes options already parsed (`UpdateArguments.parse`) for an app
 that must read them first. `UpdateRunner` and `UpdateConsole` stand in for the
@@ -1048,7 +1053,7 @@ programs it runs and the lines it prints, so an app's specs run nothing.
 | `repository` | required | `OWNER/NAME` on GitHub |
 | `assetName` | required | the archive the package script writes and a release carries |
 | `checkoutMarkers` | required | files whose presence makes a checkout the app's |
-| `installs` | required | what an install replaces, one line of help |
+| `installs` | required | what an install replaces, for the help: a line, or several separated by `\n`, each within 80 columns as the help's own lines are |
 | `installScript` | `install.sh` | relative to the repository's root, on its default branch and in a checkout |
 | `packageScript` | `bin/package` | relative to a checkout's root |
 | `fetch` | `.gh` | how a release's `install.sh` is fetched, as `releasekit.conf`'s `fetch` says: `.gh` through a signed-in `gh` (`gh api …/contents/install.sh`), `.curl` from a public repository's raw file on its default branch (`curl -fsSL --connect-timeout 15 https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`) with no sign-in, giving up after 15 seconds without a connection rather than hanging on a dead network. The installer then fetches the release its own way. The help's last line says which |

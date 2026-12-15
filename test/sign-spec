@@ -27,9 +27,11 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   status N      the hook returns N
 #   via X         the hook sets RK_KEY_VIA to X
 #   midfail       a command in the hook fails before it would answer remote
+#   remotefail    a command in the hook fails once it has answered remote
 #   machine       the hook runs rk_signing_at_machine, as a hook falling back does
 # rk_key_done first logs what it finds of the signing's keychain, on disk and
-# on the list ("at report: on disk no, listed 0"). With RKT_DONE_FAILS set, it
+# on the list ("at report: on disk no, listed 0"), and last the TMPDIR it sees
+# ("tmpdir: PATH, exists", "…, gone" or "tmpdir: unset"). With RKT_DONE_FAILS set, it
 # fails before its last line; with RKT_DONE_GATE set, it leaves GATE.waiting
 # and reports once GATE exists; with
 # RKT_FETCH_HINT set, the app defines rk_fetch_failed, which gives its advice
@@ -54,6 +56,9 @@ rk_key_done() {
     for _ in $(seq 100); do [ ! -e "$RKT_DONE_GATE" ] || break; sleep 0.1; done
   fi
   echo "key done $*" >>"$RKT_HOOKS"
+  if [ -z "${TMPDIR+set}" ]; then echo "tmpdir: unset" >>"$RKT_HOOKS"
+  elif [ -d "$TMPDIR" ]; then echo "tmpdir: $TMPDIR, exists" >>"$RKT_HOOKS"
+  else echo "tmpdir: $TMPDIR, gone" >>"$RKT_HOOKS"; fi
 }
 if [ -n "${RKT_FETCH_HINT:-}" ]; then
   rk_fetch_failed() {
@@ -72,6 +77,7 @@ case "$RKT_HOOK" in
   status) rk_key_source() { return "$RKT_HOOK_ARG"; } ;;
   via) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA="$RKT_HOOK_ARG" RK_KEY_PASSWORD=stand-in; } ;;
   midfail) rk_key_source() { false; printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
+  remotefail) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; false; } ;;
 esac
 . "$RKT_SCRIPTS/sign.sh"
 rk_sign "$@"
@@ -200,6 +206,26 @@ signs "a command failing inside the hook" midfail --
 rkt_check "a command failing inside the hook: set -e holds there, and the signing ends 1" test "$rkt_status" = 1
 rkt_check "a command failing inside the hook: nothing was signed" \
   test "$(grep -c -- '--sign' "$rkt_tmp/logs/codesign" 2>/dev/null || true)" = 0
+
+# The report sees the caller's TMPDIR, never the signing's own folder, which
+# is gone by then, however the key source ended.
+caller_tmp="$rkt_tmp/caller-tmp"
+mkdir -p "$caller_tmp"
+signs "a key source failing once it answered remote" remotefail -- TMPDIR="$caller_tmp"
+rkt_check "a key source failing once it answered remote: the signing ends 1" test "$rkt_status" = 1
+rkt_check "a key source failing once it answered remote: reported as failed" \
+  test "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
+rkt_check "a key source failing once it answered remote: the report sees the caller's TMPDIR" \
+  grep -qxF "tmpdir: $caller_tmp, exists" "$RKT_HOOKS"
+cp /usr/bin/true "$rkt_tmp/stand-in"
+: >"$RKT_HOOKS"
+rkt_keychains_reset
+rkt_run "$rkt_tmp" env -u TMPDIR PATH="$fakebin:$system_path" RKT_HOOK=remotefail RKT_HOOK_ARG="" "${account[@]}" \
+  bash "$driver" op "$rkt_tmp/stand-in"
+rkt_check "a key source failing once it answered remote, no TMPDIR: the report sees none" \
+  grep -qx "tmpdir: unset" "$RKT_HOOKS"
+signs "a remote key, TMPDIR set" remote -- TMPDIR="$caller_tmp"
+rkt_check "a remote key: the report sees the caller's TMPDIR" grep -qxF "tmpdir: $caller_tmp, exists" "$RKT_HOOKS"
 
 : >"$rkt_tmp/logs/codesign"
 signs "rk_key_done failing" remote -- RKT_DONE_FAILS=1

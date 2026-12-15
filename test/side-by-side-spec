@@ -36,6 +36,9 @@ set -euo pipefail
 . "$RKT_LIB"
 rk_job() { . "$RKT_CASE/jobs/$1"; }
 [ -z "${RKT_CALLER_TRAP:-}" ] || trap "$RKT_CALLER_TRAP" INT
+# With RKT_UNGUARDED, called bare under set -euo pipefail with no set +e, as
+# an app's release checks may: a failed run ends the caller with its status.
+[ -z "${RKT_UNGUARDED:-}" ] || rk_side_by_side "$@"
 set +e
 if [ -n "${RKT_IN_IF:-}" ]; then
   if rk_side_by_side "$@"; then rkt_s=0; else rkt_s=$?; fi
@@ -236,6 +239,16 @@ false'
   rkt_check "$v, many matches: the first 60, and how many more" rkt_says "    ... and 240 more"
   rkt_check "$v, many matches: the 60th shown, not the 61st" \
     test "$(grep -cx '[0-9]*:FAIL case 60' "$rkt_tmp/out"):$(grep -cx '[0-9]*:FAIL case 61' "$rkt_tmp/out")" = "1:0"
+
+  # More matching lines than a pipe holds, the caller under set -euo pipefail
+  # with no set +e around the call: the report runs to its summary, and the
+  # caller ends with the run's status, not SIGPIPE's.
+  sbs_case flood
+  job flood 'for i in $(seq 1 4000); do echo "FAIL case $i of a long run, with enough words to fill a pipe"; done; false'
+  RKT_UNGUARDED=1 sbs_run "$RKT_CASE/logs" flood
+  rkt_check "$v, matches beyond a pipe's worth: the first 60 and how many more" rkt_says "    ... and 3940 more"
+  rkt_check "$v, matches beyond a pipe's worth: the report ends with its summary, status 1" \
+    eval 'test "$rkt_status" = 1 && grep -qx "1 of 1 job failed side by side in [0-9]* s: flood. Logs: $RKT_CASE/logs" <(tail -1 "$rkt_tmp/out")'
 
   # --- A job that ignores TERM --------------------------------------------------
   sbs_case stubborn

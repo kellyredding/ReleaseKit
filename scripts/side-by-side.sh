@@ -287,7 +287,9 @@ rk_sbs_show() {
   if [ "$rk_sbs_found" = 0 ]; then
     echo "    (none)"
   else
-    grep -n -E 'FAIL|error:' "$2" | head -n 60
+    # Capped by grep itself: piped to head, grep dies of SIGPIPE once head
+    # exits, which a caller's pipefail and set -e turn into its own end.
+    grep -n -m 60 -E 'FAIL|error:' "$2"
     [ "$rk_sbs_found" -le 60 ] || echo "    ... and $((rk_sbs_found - 60)) more"
   fi
   echo "--- the last 60 lines of $1's log:"

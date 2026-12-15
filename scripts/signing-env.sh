@@ -132,15 +132,19 @@ rk_wait_for_op() {
 # the installed key source's (loaded here when nothing loaded it before), or
 # 1Password at this machine without one. Sets RK_KEY_VIA (local or remote)
 # and, for remote, RK_KEY_PASSWORD. Called bare, under set -e: a hook's
-# non-zero status ends the caller with that status.
+# non-zero status ends the caller with that status. Each call is bare, so
+# set -e holds in the hooks, and its status is taken on the next line, so
+# without set -e (or below a caller's ||) it is still returned as it is.
 # Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
 rk_signing_obtain() {
+  local rkso_status
   # shellcheck disable=SC2034 # read by sign.sh
   RK_KEY_VIA="" RK_KEY_PASSWORD=""
   rk_key_source_load || true
   if declare -F rk_key_source >/dev/null; then
     rk_key_source_say_way "$1" "$2"
-    rk_key_source "$@"
+    rk_key_source "$@"; rkso_status=$?
+    (( rkso_status == 0 )) || return "$rkso_status"
     case "$RK_KEY_VIA" in
       local|remote) return 0 ;;
     esac
@@ -149,7 +153,8 @@ rk_signing_obtain() {
     return 1
   fi
   # Bare, so set -e holds in the app's rk_fetch_failed, which it may call.
-  rk_signing_at_machine "$2" "$4"
+  rk_signing_at_machine "$2" "$4"; rkso_status=$?
+  (( rkso_status == 0 )) || return "$rkso_status"
   RK_KEY_VIA=local
 }
 

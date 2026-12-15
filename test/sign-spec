@@ -896,6 +896,43 @@ Waiting up to 2 minutes for it; Ctrl-C stops.
 The app advises: [ERROR] not yet"
 rkt_check "signing-env.sh on its own, never approved: two asks, ending 1" test "$rkt_status/$(rkt_calls op)" = 1/2
 
+# rk_signing_obtain from a script without set -e, bare or below a ||: each
+# status it gets is returned as it is, never read as a key. RKT_OWN gives the
+# script a key source of its own: status N returns N, remote gives a key.
+# Usage: obtained_without_e [NAME=VALUE]...
+obtained_without_e() {
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_status=0
+  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 "$@" \
+    /bin/bash -c '
+      . "$RKT_SCRIPTS/signing-env.sh"
+      own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
+      case "${RKT_OWN:-}" in
+        status*) rk_key_source() { return "${RKT_OWN#status }"; } ;;
+        remote) rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
+      esac
+      rk_signing_obtain sig "the other build" what own_fetch "$PWD/key"
+      echo "bare: $? via ${RK_KEY_VIA:-none}"
+      rk_signing_obtain sig "the other build" what own_fetch "$PWD/key" || echo "below a ||: $? via ${RK_KEY_VIA:-none}"' \
+    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+obtained_without_e RKT_OP_FAILS=99 RK_SIGNING_TRIES=1
+rkt_check "rk_signing_obtain without set -e, 1Password never approving: 1, never a key" \
+  test "$(cat "$rkt_tmp/stdout")" = "bare: 1 via none
+below a ||: 1 via none"
+obtained_without_e RKT_OWN="status 4"
+rkt_check "rk_signing_obtain without set -e, a key source refusing with 4: 4 as it is" \
+  test "$(cat "$rkt_tmp/stdout")" = "bare: 4 via none
+below a ||: 4 via none"
+rkt_check "rk_signing_obtain without set -e, a key source refusing: no line about its answer" \
+  test ! -s "$rkt_tmp/out"
+obtained_without_e RKT_OWN=remote
+rkt_check "rk_signing_obtain without set -e, a key source giving a key: 0, remote" \
+  test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via remote"
+obtained_without_e RKT_OP_FAILS=0
+rkt_check "rk_signing_obtain without set -e, 1Password approving: 0, local" \
+  test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via local"
+
 # --- signing-identity -----------------------------------------------------------
 
 echo "signing-identity"

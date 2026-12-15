@@ -494,6 +494,90 @@ fi
 Before anything slow, it may ask whether anything could sign at all
 (`rk_key_source_can_take`, "An installed key source").
 
+### A release key for another platform
+
+A build for another platform signed with a key of its own (a PKCS12
+keystore that a build tool such as Gradle reads) needs no script of the
+app's beyond its settings and one hook. Its build script sources
+`keystore-core.sh` last; its key script sources `keystore-new.sh`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/bin/lib/signing.sh"                     # the app's signing settings, below
+export JAVA_HOME="${JAVA_HOME:-/path/to/a/jdk}"  # keytool is JAVA_HOME's, or PATH's
+rk_keystore_build() { "$root/other/gradlew" --console=plain --no-daemon -p "$root/other" assembleRelease; }
+. "$root/vendor/ReleaseKit/scripts/keystore-core.sh" "$@"
+```
+
+```bash
+RK_KEYSTORE_ITEM_VAR=EXAMPLE_TOOL_KEY_OP_ITEM          # its value: op://VAULT/ITEM
+RK_KEYSTORE_CERT_SHA256="…"                            # the key script prints it
+RK_KEYSTORE_ALIAS=example_tool
+RK_KEYSTORE_SIGNING_NAME=example-tool-other-release
+RK_KEYSTORE_LABEL="example-tool for the other platform"
+RK_KEYSTORE_FILE_VAR=EXAMPLE_TOOL_KEYSTORE             # what the build reads
+RK_KEYSTORE_PASSWORD_VAR=EXAMPLE_TOOL_KEYSTORE_PASSWORD
+RK_KEYSTORE_TITLE="Example Tool Release Key"           # for the key script
+RK_KEYSTORE_DNAME="CN=Example Tool"
+```
+
+**`keystore-core.sh [--throwaway]`**, in order:
+
+1. **The settings** (`rk_keystore_check_settings WHO`): exits 2 naming each
+   one unset or malformed, never echoing a value. `WHO` is the script's
+   name.
+2. **What it needs:** `keytool`, then, unless a key source could take the
+   signing now (`rk_key_source_can_take RK_KEYSTORE_SIGNING_NAME`), `op`:
+   "WHO: needs the 1Password CLI, op", then `RK_TIP_MISSING_TOOL`, exit 1,
+   before anything slow.
+3. **A work folder** under `TMPDIR`, removed when the run ends, however it
+   ends.
+4. **The key,** through `rk_signing_obtain`, called bare, with `TMPDIR` the
+   work folder while it runs: from 1Password at this machine (the item's
+   `keystore` file and `password` field) or from the key source. A key
+   source's status other than 0 ends the run with that status.
+5. **The pin:** the keystore's certificate SHA-256 must be
+   `RK_KEYSTORE_CERT_SHA256`, or "Nothing was signed: the release key's
+   password from FROM didn't open it." or "Nothing was signed: the release
+   key from FROM has certificate SHA, not the pinned PIN.", then
+   `RK_TIP_SIGNING_FAILED`, exit 1. `FROM` is `1Password`, or a `remote`
+   key's `RK_KEY_SOURCE_NAME` (`the key source`).
+6. **The build:** the two variables exported, every `OP_` variable unset,
+   then `rk_keystore_build`, in a subshell under `set -e`; its status is the
+   run's.
+7. **The report:** after a `remote` key, once the folder is gone and the
+   password variable unset, `rk_signing_done` with `signed`, or `failed` and
+   "the build failed", "the release key's password didn't open it" or "the
+   release key isn't the pinned one".
+
+`--throwaway` skips 2, 4, 5 and 7: it makes a key for the run with `keytool`
+(`CN=throwaway`, two days, its password from `openssl rand`), never reads
+1Password or a key source, and deletes the key with the folder. What it
+builds is signed by a certificate nothing pins, so `rk_keystore_build`, which
+sees `RK_KEYSTORE_THROWAWAY=true`, writes it where nothing installs it as the
+release, or the app's install step checks the pin.
+
+**`keystore-new.sh`** makes the key straight into 1Password, for the app's
+key script, run by the app's maintainer from a terminal. With the item's
+variable unset it makes the item in the account's built-in vault, titled
+`RK_KEYSTORE_TITLE`; set, it makes that item. It needs `keytool`, `jq`,
+`openssl` and `op`, waits for 1Password's approval (`rk_wait_for_op`),
+refuses an item already there ("A new key couldn't update an app the old one
+signed"), makes a 4096-bit RSA key for `RK_KEYSTORE_DNAME`, creates a
+Password item from 1Password's template (its password the keystore's, given
+to `jq` through its environment, `RK_KEYSTORE_NOTE` its note and
+`RK_KEYSTORE_TAGS` its tags) with the keystore attached, reads both back and
+refuses a key that doesn't match, then prints the next steps and the
+certificate's SHA-256, with colons and as `RK_KEYSTORE_CERT_SHA256` pins it.
+
+`scripts/keystore.sh` holds what both share, for a script of the app's own
+too: `rk_keystore_check_settings WHO [build|throwaway|make]`,
+`rk_keystore_fingerprint FILE PASSWORD` (keytool's form) and
+`rk_keystore_sha256 FILE PASSWORD` (the pin's), the password reaching
+`keytool` through its environment.
+
 ### The 1Password wait, for a script of the app's own
 
 `rk_signing_at_machine LABEL FETCH` is 1Password at this machine alone, as
@@ -893,6 +977,15 @@ reaches ReleaseKit.
 | `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds. These, and `RK_SIGNING_PAUSE` (the seconds between asks, default 3), govern a key source's ask at this machine too, when it waits on 1Password through `rk_op_ask` as `rk_signing_at_machine` does ("The 1Password wait, for a key source") |
 | `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
+| `RK_KEYSTORE_ITEM_VAR` | keystore | yes, for a key for another platform | the name of the variable holding its item, `op://VAULT/ITEM`, in `RK_SIGNING_OP_ACCOUNT_VAR`'s account; `keystore-new.sh` makes one in the built-in vault while it is unset ("A release key for another platform") |
+| `RK_KEYSTORE_CERT_SHA256` | keystore | yes, for its build | the key's certificate SHA-256, lower case without colons, as `keystore-new.sh` prints it |
+| `RK_KEYSTORE_ALIAS` | keystore | yes | the key's alias in the keystore |
+| `RK_KEYSTORE_SIGNING_NAME` | keystore | yes, for its build | the signing's name, given to the key source |
+| `RK_KEYSTORE_LABEL` | keystore | yes, for its build | what is signed, as whoever approves it sees it |
+| `RK_KEYSTORE_FILE_VAR`, `RK_KEYSTORE_PASSWORD_VAR` | keystore | yes, for its build | the names of the two variables the build reads the keystore's path and password from; never `OP_` ones |
+| `RK_KEYSTORE_TITLE` | `keystore-new.sh` | with no item set | the new item's title in the account's built-in vault |
+| `RK_KEYSTORE_DNAME` | `keystore-new.sh` | yes | the new key's subject, `CN=…` |
+| `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused. `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, for an app whose program isn't Swift"); any other is a binary the app's `rk_build` makes |
@@ -958,6 +1051,7 @@ alone.
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
+| `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
@@ -1032,10 +1126,10 @@ Unset, the refusal reads as it does without tips. The installer takes none.
 | `RK_TIP_NO_NOTES` | release: "release-notes/vX.Y.Z.md is missing. …" |
 | `RK_TIP_TAG_EXISTS` | release: "vX.Y.Z already exists at …, not this commit (…). Bump VERSION first." |
 | `RK_TIP_GH_SIGNED_OUT` | release: "gh is not signed in. Run: gh auth login"; package (and `rk_git_credentials_from_gh` anywhere): "gh is not signed in; the build borrows gh's GitHub sign-in …" |
-| `RK_TIP_MISSING_TOOL` | package: "'TOOL' is not installed."; package with `local_sign=op`: its two lines about `op`; release: "the 1Password CLI (op) is not installed." |
+| `RK_TIP_MISSING_TOOL` | package: "'TOOL' is not installed."; package with `local_sign=op`: its two lines about `op`; release: "the 1Password CLI (op) is not installed."; `keystore-core.sh`: "needs keytool …", "needs the 1Password CLI, op" |
 | `RK_TIP_CANT_BUILD` | package: the Apple Silicon and macOS refusals, an Xcode component that isn't installed (`RK_XCODE_COMPONENTS`), and "this machine can't build NAME[: REASON]." (`rk_preflight`) |
 | `RK_TIP_CHECK_FAILED` | release: "a check failed; nothing was packaged. …"; package: "STEP failed; nothing was packaged or signed. …" (a step of `rk_run_logged`) |
-| `RK_TIP_SIGNING_FAILED` | package (and so release): "bin/package: signing failed" |
+| `RK_TIP_SIGNING_FAILED` | package (and so release): "bin/package: signing failed"; `keystore-core.sh`: its two pin refusals |
 | `RK_TIP_NOT_APPROVED` | release: "not approved; nothing was tagged or published.", after whatever `rk_approve` said |
 
 ```bash

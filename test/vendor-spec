@@ -84,6 +84,23 @@ rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
   bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
+ks_java="$rkt_tmp/ks-java"
+mkdir -p "$ks_java/bin" "$app/tools"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do [ "$prev" = -keystore ] && : >"$a"; prev="$a"; done' >"$ks_java/bin/keytool"
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'RK_TOOL=sample-tool RK_KEYSTORE_ALIAS=sample' \
+  'RK_KEYSTORE_FILE_VAR=SAMPLE_KEYSTORE RK_KEYSTORE_PASSWORD_VAR=SAMPLE_KEYSTORE_PASSWORD' \
+  'rk_keystore_build() { echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
+  '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-core.sh" "$@"' >"$app/tools/build-release"
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-new.sh"' \
+  >"$app/tools/new-release-key"
+chmod +x "$ks_java/bin/keytool" "$app/tools/build-release" "$app/tools/new-release-key"
+rkt_run "$app" env -i PATH=/usr/bin:/bin JAVA_HOME="$ks_java" TMPDIR="$rkt_tmp" tools/build-release --throwaway
+rkt_check "vendors: keystore-core.sh and keystore.sh, which build from vendor/ReleaseKit/scripts" \
+  eval 'test "$rkt_status" = 0 && rkt_says "built with $rkt_tmp/sample-tool-keystore." && rkt_says "throwaway=true"'
+rkt_run "$app" env -i PATH=/usr/bin:/bin tools/new-release-key
+rkt_check "vendors: keystore-new.sh, which loads from vendor/ReleaseKit/scripts and asks for its settings" \
+  eval 'test "$rkt_status" = 2 && rkt_says "new-release-key: the app sets no RK_KEYSTORE_ALIAS"'
+rm -rf "${app:?}/tools"
 rkt_check "vendors: ReleaseUpdate's package and source, for the app to build by path" \
   test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
   -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"

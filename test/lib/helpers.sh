@@ -237,8 +237,9 @@ EOF
 # full and unmarked also define rk_key_source_way, which follows RKT_WAY: line
 # (the default, "LABEL's signing key comes from the other device"), two
 # lines, none, or fails (a line, then a failing command).
-# Its rk_key_source answers remote with a stand-in key, or with RKT_KS_MODE
-# set to local runs rk_signing_at_machine. Its rk_key_source_possible follows
+# Its rk_key_source answers remote with a stand-in key (RKT_KS_KEY's text,
+# RKT_KS_PASSWORD its password), or returns RKT_KS_STATUS when set, or with
+# RKT_KS_MODE set to local runs rk_signing_at_machine. Its rk_key_source_possible follows
 # RKT_POSSIBLE: yes (the default), no, prints (says so, then 0) or partway (a
 # failing command, then 0). Usage: rkt_key_source_file FILE KIND
 rkt_key_source_file() {
@@ -269,7 +270,8 @@ rk_key_source() {
   echo "key source $1 $2" >>"$RKT_HOOKS"
   case "${RKT_KS_MODE:-remote}" in
     local) rk_signing_at_machine "$2" "$4"; RK_KEY_VIA=local ;;
-    *) printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in ;;
+    *) [ -z "${RKT_KS_STATUS:-}" ] || return "$RKT_KS_STATUS"
+       printf '%s' "${RKT_KS_KEY:-p12}" >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="${RKT_KS_PASSWORD:-stand-in}" ;;
   esac
 }
 rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }

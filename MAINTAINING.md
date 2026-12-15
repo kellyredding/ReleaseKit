@@ -281,3 +281,8 @@ says how in its README commit.
   there), so even a real `security` reached by mistake changes only the
   sandbox's. The specs that use a real identity make it for the run, and a
   login keychain for the sandbox.
+- `device-push.sh` never stops adb's server (`adb kill-server`) or a build
+  tool's daemon (`gradlew --stop`): a client device attached over the network
+  drops when adb's server stops, and a daemon is the developer's. No device is
+  attached for its spec, which runs it against stand-in `adb`, `apksigner` and
+  `gradle` on `PATH` in a sandboxed `HOME`, and fails if either is asked for.

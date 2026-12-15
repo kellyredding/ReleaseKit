@@ -1024,6 +1024,62 @@ rk_key_source() {
 }
 ```
 
+### A build on a client device
+
+An app whose build for another platform runs on a client device puts its
+latest build on one over USB in one step, from a push script of its own
+(`bin/push`, or a Makefile target that runs it) built over
+`scripts/device-push.sh`. The app gives its names and its build; the core
+decides what to build, install and open:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+sdk="${EXAMPLE_SDK:-/path/to/the/sdk}"
+. "$root/bin/lib/signing.sh"                       # RK_KEYSTORE_CERT_SHA256, the release key's pin
+RK_DISPLAY_NAME="Example Tool"
+RK_DEVICE_PACKAGE=com.example.tool
+RK_DEVICE_ARTIFACT="$root/other/app/build/outputs/apk/release/app-release.apk"
+RK_DEVICE_SOURCES="$root/other/app/src $root/other/app/build.gradle.kts $root/other/gradle"
+RK_DEVICE_ADB="$sdk/platform-tools/adb"            # adb on PATH when unset
+RK_DEVICE_APKSIGNER="$sdk/build-tools/36.0.0/apksigner"
+rk_device_build() { "$root/bin/build-other"; }     # the release build, over keystore-core.sh
+. "$root/vendor/ReleaseKit/scripts/device-push.sh" "$@"
+```
+
+In order, each step's line starting `==`:
+
+1. **The device:** the app's `rk_device_connect`, given the script's
+   arguments, prints the device's serial and, after a tab, its name (it may
+   connect first, and ask on stderr). Without the hook, the one device `adb
+   devices` lists as ready, or the one `RK_DEVICE_SERIAL` names, its name its
+   model; the script then takes no arguments.
+2. **The build,** only when there is none yet, when a file under
+   `RK_DEVICE_SOURCES` is newer than it, or when `apksigner` doesn't show it
+   signed with the release key (`RK_DEVICE_CERT_SHA256`, else
+   `RK_KEYSTORE_CERT_SHA256`), saying which. `rk_device_build` builds it, in
+   a subshell under `set -e`, and a new build that still isn't signed with
+   the release key is refused, nothing installed. `RK_DEVICE_CERT_SHA256=none`
+   is for a build no release key signs (a debug build, under a package name of
+   its own): its signature is never read.
+3. **The install,** `adb install -r`, unless the device already has this very
+   build: the SHA-256 of the package's first file there (`pm path`) is the
+   build's.
+4. **Open it:** `am start -n RK_DEVICE_LAUNCH` (`PACKAGE/.MainActivity` by
+   default), then a line to turn wireless debugging off when the device is
+   attached over the network.
+
+Each refusal is one line in plain words, naming no app and no device but by
+its serial: no device attached, several (set `RK_DEVICE_SERIAL`), one that
+hasn't allowed USB debugging from this computer, a build that failed or isn't
+signed with the release key, an install the device refused, an app the
+device couldn't open. It exits 0 once the app is open, 2 for a setting or an
+argument it can't take, 1 for a refusal, and otherwise with the status of
+`rk_device_connect`, `rk_device_build` or `adb install`, unchanged. It never
+stops adb's server, which a device attached over the network drops with, nor
+a build tool's daemon.
+
 ## Adopting ReleaseKit: a checklist
 
 1. Pick a tag. From a clean ReleaseKit checkout, run
@@ -1133,6 +1189,11 @@ rk_key_source() {
     Launch Services.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
+14. If the app puts a build on a client device over USB, its push script sets
+    the `RK_DEVICE_` names, defines `rk_device_build` (and
+    `rk_device_connect`, when it connects or finds the device its own way)
+    and sources `scripts/device-push.sh "$@"` ("A build on a client device"),
+    keeping no build check, install check or opening of its own.
 
 ## Settings and hooks
 
@@ -1202,6 +1263,13 @@ reaches ReleaseKit.
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
+| `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
+| `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |
+| `RK_DEVICE_SOURCES` | `device-push.sh` | yes, for a push | what the build is made from, files or folders as words: the build is stale when a file under one is newer than it; one that isn't there is refused |
+| `RK_DEVICE_LAUNCH` | `device-push.sh` | no (`RK_DEVICE_PACKAGE/.MainActivity`) | what opens the app on the device, `PACKAGE/ACTIVITY` as `am start -n` takes it |
+| `RK_DEVICE_CERT_SHA256` | `device-push.sh` | no (`RK_KEYSTORE_CERT_SHA256`) | the release key's certificate SHA-256, lower case without colons, that a build must be signed with to be current or installed; `none` for a build no release key signs, whose signature is then never read |
+| `RK_DEVICE_ADB`, `RK_DEVICE_APKSIGNER` | `device-push.sh` | no (`adb`, `apksigner` on `PATH`) | the device bridge, and what reads a build's signature |
+| `RK_DEVICE_SERIAL` | `device-push.sh` | no | which device to install on when several are attached and the app has no `rk_device_connect` |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
 `rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's
@@ -1263,6 +1331,8 @@ alone.
 | `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing "Open …" or "Restart …" lines come after it, so it prints neither | ignored: it never fails an install that is done |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
+| `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
+| `rk_device_connect [ARG]...` | `device-push.sh` | first, given the push script's arguments, in a subshell under `set -e`; optional | prints the device's serial, then a tab and its name, on stdout; non-zero ends the push with its status, unchanged |
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
 from but 1Password at this machine; an app that gets it another way supplies

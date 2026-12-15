@@ -7,11 +7,12 @@ its own names, its build and its checks; ReleaseKit holds the rest:
 - **`scripts/`**, the bash cores an app's `bin/package`, `bin/release`,
   `bin/signing-identity` and `install.sh` are built over. An app vendors them;
   nothing is fetched while it builds.
-- **`ReleaseUpdate`**, a Swift library for an app's `update` command, which
-  installs the latest release (or one by `--version`) through the
-  repository's `install.sh`, or packages and installs a checkout with
-  `--local`, and **`releasekit-update`**, that command as a helper
-  `bin/package` builds and ships for an app whose program isn't Swift.
+- **`releasekit-update`**, every app's `update` command, which installs the
+  latest release (or one by `--version`) through the repository's
+  `install.sh`, or packages and installs a checkout with `--local`: a helper
+  `bin/package` builds from the Swift library **`ReleaseUpdate`** and ships in
+  every app's archive. No app keeps an `update` of its own; its `update` only
+  forwards to the helper.
 - **`RULES.md`**, the rules every app's installer and release keep, and
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
@@ -36,8 +37,7 @@ breaking changes in minor versions while the major version is zero.
   source hook gets the key another way
 - `jq` for an app whose approval holds words to naming it
   (`rk_words_name_app`)
-- Swift tools 6.0 (language mode 5) for `ReleaseUpdate`, and to build
-  `releasekit-update`
+- Swift tools 6.0 (language mode 5), to build `releasekit-update`
 
 ## How an app uses it
 
@@ -56,9 +56,9 @@ into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
 second line, the tag's commit, and `SHA256SUMS` each file's checksum, and
 writes `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a
 vendored file isn't the tag's. The app commits `vendor/ReleaseKit/` as it is
-and never edits it. Swift that uses `ReleaseUpdate` depends on it there by
-path, `.package(path: "vendor/ReleaseKit")` from the app's root, so nothing is
-fetched to build it, offline included, and the vendoring is its one pin.
+and never edits it. `bin/package` builds `releasekit-update` from it there,
+so nothing is fetched to build it, offline included, and the vendoring is its
+one pin.
 
 ### In every app
 
@@ -191,15 +191,16 @@ published, try again in a few minutes".
 A preview (`--preview`) ends "Preview only: nothing was changed. Run without
 --preview to install." Whatever runs `install.sh` may name the command that
 installs what the preview showed in `RK_INSTALL_RERUN`, in its environment, and
-the line then reads "Run COMMAND to install." `ReleaseUpdate` does so; an
+the line then reads "Run COMMAND to install." `releasekit-update` does so; an
 `install.app.sh` never sets it, and a value holding a control character is
 ignored. An installer that doesn't read it ignores it, where an option it
 didn't know would refuse.
 
 An app may keep its own `install.sh` instead, as long as it keeps
 `RULES.md`; it says so with `installer=own`, and bin/vendor then leaves out
-`install-core.sh` and assembles nothing. Likewise an app may keep its own
-`update` command rather than `ReleaseUpdate`.
+`install-core.sh` and assembles nothing. Its `update` is never its own:
+every app ships `releasekit-update`, and its `update` only forwards to it
+("`releasekit-update`, every app's `update`").
 
 ### Packaging
 
@@ -255,8 +256,8 @@ The release verifies each against the app's settings and asks each listed
 binary its `--version`, and the installer refuses a machine the archive's own
 `archs` or `min_macos` rules out ("this archive runs on arm64 only; this
 machine is x86_64. Nothing was installed."). With `releasekit-update` among `RK_HELPERS`, `update` holds its
-settings, one line of JSON ("`releasekit-update`, for an app whose program
-isn't Swift"); then come the app's own fields, then `bundles`.
+settings, one line of JSON ("`releasekit-update`, every app's
+`update`"); then come the app's own fields, then `bundles`.
 
 ### Fetching private packages
 
@@ -1090,13 +1091,12 @@ rk_key_source() {
 11. Run the gates: `make check`, `make install-test`,
     `bin/package --preflight` and `bin/release --dry-run`. Do it before the
     first real release.
-12. Give the app its `update` command. A Swift app uses the library, by path
-    from the vendored source: its settings and `run(arguments:)`, with
-    `fetch` and `displayName` as `releasekit.conf` and `RK_DISPLAY_NAME` say
-    (the section "ReleaseUpdate"). Any other app ships `releasekit-update`
-    (the section after it): it sets
-    `RK_HELPERS` and `RK_UPDATE_INSTALLS`, its installer keeps the helper
-    unlinked, and its own `update` forwards to it.
+12. Give the app its `update` command, the same in every app, Swift
+    included: it ships `releasekit-update` ("`releasekit-update`, every
+    app's `update`"). It sets `RK_HELPERS` and `RK_UPDATE_INSTALLS`, its
+    installer keeps the helper unlinked, and its own `update` only forwards
+    to it, as a child, exiting with its status. No app keeps an `update` of
+    its own, nor calls `ReleaseUpdate` itself.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 
@@ -1157,7 +1157,7 @@ reaches ReleaseKit.
 | `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
-| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused. `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, for an app whose program isn't Swift"); any other is a binary the app's `rk_build` makes |
+| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused. `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
@@ -1194,7 +1194,7 @@ a line they don't know, naming it.
 | `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
-| `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to. `ReleaseUpdate`'s `fetch` setting says the same for the app's `update` |
+| `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to. and how the app's `update`, `releasekit-update`, fetches `install.sh` |
 | `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed or, without it, when the key source could take this signing now (`rk_key_source_can_take`), ad hoc otherwise (`auto`, which never refuses for want of `op`); or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready). `--sign adhoc` still signs ad hoc |
 
 ### Hooks
@@ -1346,19 +1346,13 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 
 ## ReleaseUpdate
 
-```swift
-.package(path: "../vendor/ReleaseKit")   // from a package one folder below the app's root
-// or, a second pin beside the vendoring, fetched from GitHub when the app builds:
-.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.4.0")
-```
-
-By path it builds from the vendored source ("Vendoring the scripts"), fetching
-nothing; by URL, pin the tag the app vendored.
-
-A Swift app's `update` command is its settings and one call, a subcommand of
-its own program. An app whose program isn't Swift writes none of this: it
-ships ReleaseKit's own helper ("`releasekit-update`, for an app whose program
-isn't Swift", below).
+The library every app's `update` runs, inside `releasekit-update`. No app
+depends on it or calls it itself, whatever its program is written in, Swift
+included: each ships the helper, and its own `update` only forwards to it
+("`releasekit-update`, every app's `update`", below). What follows is what
+that command does, the same in every app. The helper reads its settings
+from the install record, where `bin/package` wrote the app's, and makes one
+call, as Swift would:
 
 ```swift
 import Foundation
@@ -1423,11 +1417,12 @@ when it holds anything but letters, digits and `. _ / ~ + -`
 (`rerunCommand(_:)`). Without `preview`, the installer's arguments are as
 before.
 
-### `releasekit-update`, for an app whose program isn't Swift
+### `releasekit-update`, every app's `update`
 
 ReleaseKit ships the `update` command ready-built, as its executable product
-`releasekit-update`, so no app writes, builds or keeps a helper of its own,
-and every app's `update` is the same program. The app names it as a helper and
+`releasekit-update`, so no app writes, builds or keeps an `update` of its own,
+whatever its program is written in, and every app's `update` is the same
+program. Every app ships it: the app names it as a helper and
 says what an install replaces, where `bin/package` sees them (its shared
 settings file, say):
 
@@ -1474,8 +1469,8 @@ the installer test's `--helper` holds it there).
   usage error (exit 2), so an app's own version checks skip every name in
   `RK_HELPERS`.
 
-**The app's `update` forwards to it.** Whatever the app's program is written
-in, its `update` command:
+**The app's `update` forwards to it, and does nothing else.** Whatever the
+app's program is written in, Swift included, its `update` command:
 
 - finds `releasekit-update` beside its own executable, resolved through links,
   so in `RK_ROOT_DIR/bin`, never on `PATH`;

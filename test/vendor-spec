@@ -101,7 +101,7 @@ rkt_run "$app" env -i PATH=/usr/bin:/bin tools/new-release-key
 rkt_check "vendors: keystore-new.sh, which loads from vendor/ReleaseKit/scripts and asks for its settings" \
   eval 'test "$rkt_status" = 2 && rkt_says "new-release-key: the app sets no RK_KEYSTORE_ALIAS"'
 rm -rf "${app:?}/tools"
-rkt_check "vendors: ReleaseUpdate's package and source, for the app to build by path" \
+rkt_check "vendors: ReleaseUpdate's package and source, for bin/package to build releasekit-update from" \
   test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
   -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
 rkt_check "vendors: SHA256SUMS covers the package and its source" \

@@ -2,10 +2,12 @@
 
 Every app released this way ships an `install.sh` and a release that keep
 these rules, so one installer test (`test/installer`) serves them all, and
-one `update` command (`ReleaseUpdate`) can. An app may keep its own `install.sh`
-rather than assemble one from ReleaseKit's, and its own `update` command
-rather than `ReleaseUpdate`, as long as both keep these rules: the installer
-test is what holds them to it. Each rule names the check of `test/installer`
+one `update` command serves them all too: every app ships ReleaseKit's
+`releasekit-update` as a helper, and its own `update` only forwards to it, as
+a child, exiting with its status. No app keeps an `update` of its own. An app
+may keep its own `install.sh` rather than assemble one from ReleaseKit's, as
+long as it keeps these rules: the installer test is what holds it to them.
+Each rule names the check of `test/installer`
 that holds an installer to it, by the number that check prints, or says why it
 is not checked there.
 
@@ -30,8 +32,8 @@ is not checked there.
      says `wrapped=false`; the vendored `test/installer` reads it, and with
      `false` reports check 6 as not checked. `--wrapped` overrides it. An
      assembled `install.sh` is always wrapped.
-   - Where it lives is not checked here: `ReleaseUpdate`'s specs hold the
-     fetch to that path.
+   - Where it lives is not checked here: `ReleaseUpdate`'s specs hold
+     `releasekit-update`'s fetch to that path.
 
 2. **Tags are `vX.Y.Z`. Each release carries one archive and its `.sha256`,
    with fixed names, and "latest" always means the app's newest release.** The
@@ -117,4 +119,6 @@ is not checked there.
       there, and no link under `HOME` may reach it; and the
       `installed-manifest.json` in the folder above `PATH`'s must equal the
       archive's manifest. Check 4 also wants `--force` to change its inode.
-    - An installer whose release ships no helper is not held to it.
+    - Every app's release ships `releasekit-update`, so every app's install
+      test names it with `--helper`; a run without `--helper` is not held to
+      this rule.

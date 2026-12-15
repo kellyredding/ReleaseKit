@@ -9,9 +9,10 @@ public struct UpdateHelperError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// ReleaseKit's update helper, `releasekit-update`: the `update` command of an
-/// app whose program isn't Swift. bin/package builds it from the vendored
-/// source when the app names it in `RK_HELPERS`, and writes its settings into
+/// ReleaseKit's update helper, `releasekit-update`: the `update` command of
+/// every app, whatever its program is written in, which only forwards to it.
+/// bin/package builds it from the vendored source when the app names it in
+/// `RK_HELPERS`, and writes its settings into
 /// the archive's manifest as the `update` field, from the app's own settings.
 /// It is installed in the app's bin folder, never linked onto PATH, and reads
 /// them from the install record beside that folder, the manifest's copy.

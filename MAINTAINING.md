@@ -43,15 +43,16 @@ only one app takes, and never an app's name.
   `vendor/ReleaseKit/bin/install-test` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
   `install.sh` says `installer=own` in its `releasekit.conf`.
-- **`ReleaseUpdate`**, built from the vendored source by path,
-  `.package(path: "vendor/ReleaseKit")` from the app's root, or pinned exactly
-  by URL:
-  `.package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "X.Y.Z")`.
-  `Package.swift` declares the specs' target only where `Tests/` is, since a
-  vendored copy has none and SwiftPM fails a package with a target missing its
-  folder.
+- **`releasekit-update`**, every app's `update` command, which the app's
+  `bin/package` builds from the vendored source (`Package.swift` and
+  `Sources/`, `ReleaseUpdate` inside) and ships as a helper. No app keeps an
+  `update` of its own or depends on `ReleaseUpdate` itself, whatever its
+  program is written in: its `update` only forwards to the helper, as a
+  child, exiting with its status. `Package.swift` declares the specs' target
+  only where `Tests/` is, since a vendored copy has none and SwiftPM fails a
+  package with a target missing its folder.
 
-Each app moves to a new release on its own schedule, scripts and package
+Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
 
 ## Testing a change in an app before releasing
@@ -62,9 +63,9 @@ together, and only when it wants what the release brings.
   and its installer test there, then restore its `vendor/ReleaseKit/` and
   `install.sh` from its own history. Never commit a working copy vendored
   from a throwaway tag: `VERSION` would name a tag no one can fetch.
-- **`ReleaseUpdate`:** point the app's package at this checkout with a
-  `path:` dependency, build and test it there, then restore the `url:` and
-  `exact:` form. Never commit the `path:` pin.
+- **`releasekit-update` and `ReleaseUpdate`:** vendored with the scripts, the
+  same way: the app's `bin/package` builds the helper from the throwaway
+  tag's source, and its installer test runs it.
 
 ## Releasing
 

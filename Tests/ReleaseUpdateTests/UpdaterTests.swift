@@ -11,7 +11,7 @@ final class UpdaterTests: XCTestCase {
     )
     private let fetch = ["gh", "api", "-H", "Accept: application/vnd.github.raw",
                          "repos/example/example-tool/contents/install.sh"]
-    private let rawFetch = ["curl", "-fsSL", "https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh"]
+    private let rawFetch = ["curl", "-fsSL", "--connect-timeout", "15", "https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh"]
     private var scratch: URL!
 
     override func setUpWithError() throws {

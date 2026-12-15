@@ -239,14 +239,15 @@ public struct Updater: Sendable {
         }
     }
 
-    // Without curl's -f, an HTTP error exits 0 with its body on stdout, which bash would run.
+    // Without curl's -f, an HTTP error exits 0 with its body on stdout, which
+    // bash would run; without a connect timeout, a dead network hangs it.
     var fetchCommand: [String] {
         switch settings.fetch {
         case .gh:
             return ["gh", "api", "-H", "Accept: application/vnd.github.raw",
                     "repos/\(settings.repository)/contents/\(settings.installScript)"]
         case .curl:
-            return ["curl", "-fsSL", settings.rawInstallScriptURL]
+            return ["curl", "-fsSL", "--connect-timeout", "15", settings.rawInstallScriptURL]
         }
     }
 

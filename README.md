@@ -1026,7 +1026,7 @@ programs it runs and the lines it prints, so an app's specs run nothing.
 | `installs` | required | what an install replaces, one line of help |
 | `installScript` | `install.sh` | relative to the repository's root, on its default branch and in a checkout |
 | `packageScript` | `bin/package` | relative to a checkout's root |
-| `fetch` | `.gh` | how a release's `install.sh` is fetched, as `releasekit.conf`'s `fetch` says: `.gh` through a signed-in `gh` (`gh api …/contents/install.sh`), `.curl` from a public repository's raw file on its default branch (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`) with no sign-in. The installer then fetches the release its own way. The help's last line says which |
+| `fetch` | `.gh` | how a release's `install.sh` is fetched, as `releasekit.conf`'s `fetch` says: `.gh` through a signed-in `gh` (`gh api …/contents/install.sh`), `.curl` from a public repository's raw file on its default branch (`curl -fsSL --connect-timeout 15 https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`) with no sign-in, giving up after 15 seconds without a connection rather than hanging on a dead network. The installer then fetches the release its own way. The help's last line says which |
 | `displayName` | the command's first word | the app's name in help and refusals, as `RK_DISPLAY_NAME` |
 | `formerAssetNames` | none | names an older checkout's package script wrote its archive under, tried in order after `assetName`, so `--local` still installs that checkout |
 

@@ -18,6 +18,33 @@ rkt_snapshot "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+# A swift that builds releasekit-update as a stand-in, a C program compiled for
+# the triple it is given (RKT_SWIFT_TRIPLE's instead, to build for another),
+# where Swift 6.4's build puts it under the scratch path. RKT_SWIFT_NO_BIN_PATH
+# fails --show-bin-path. It logs each call.
+cat >"$fakebin/swift" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/swift"
+[ "${1:-}" = build ] || { echo "fake swift: no answer for: swift $*" >&2; exit 1; }
+scratch="" triple="" show=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scratch-path) scratch="$2"; shift ;;
+    --triple) triple="$2"; shift ;;
+    --show-bin-path) show=true ;;
+  esac
+  shift
+done
+bin="$scratch/out/Products/Release"
+if $show; then
+  [ -z "${RKT_SWIFT_NO_BIN_PATH:-}" ] || exit 1
+  echo "$bin"
+  exit 0
+fi
+mkdir -p "$bin"
+printf 'int main(void) { return 0; }\n' | xcrun clang -target "${RKT_SWIFT_TRIPLE:-$triple}" -x c -o "$bin/releasekit-update" -
+EOF
+chmod +x "$fakebin/swift"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"
@@ -72,6 +99,7 @@ printf '%s\n' \
   'RK_ENTITLEMENTS="${RKT_ENTITLEMENTS:-}"' \
   'RK_BUILD_MIN_MACOS="${RKT_BUILD_MIN_MACOS:-}"' \
   '[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"' \
+  '[ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"' \
   '[ -z "${RKT_PIN_SET:-}" ] || RK_RELEASE_SHA1="$RKT_PIN_SET"' \
   'RK_HELPERS="${RKT_HELPERS:-}"' \
   'RK_UPDATE_INSTALLS="${RKT_UPDATE_INSTALLS:-}"' \
@@ -203,7 +231,8 @@ rkt_check "a universal binary, one slice of which links Homebrew: refused" rkt_s
 rkt_check "a universal binary, one slice of which links Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
 
 # releasekit-update itself is built, signed, installed and run in vendor-spec;
-# what is refused before any build is held here.
+# what is refused before any build is held here, and its build for the app's
+# platforms through a stand-in swift.
 echo "package-core: helpers"
 
 builds() { grep -c '^build' "$RKT_HOOKS" || true; }
@@ -233,6 +262,39 @@ rkt_check "a control character other than a newline in RK_UPDATE_INSTALLS: exits
 package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_MIN_MACOS=13
 rkt_check "releasekit-update with RK_MIN_MACOS below 14: exits 2 before building" \
   eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is 13"'
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_MIN_MACOS=15.4
+rkt_check "releasekit-update with RK_MIN_MACOS not a major version: exits 2 before building" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_MIN_MACOS is a major version of macOS, such as 15, not '"'"'15.4'"'"'"'
+package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_ARCHS="arm64 ppc"
+rkt_check "releasekit-update with an architecture it doesn't take: exits 2 before building" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_ARCHS takes arm64 and x86_64, not ppc"'
+
+# Built through the stand-in swift: for the app's platforms, never the package's.
+echo "package-core: releasekit-update for the app's architectures and macOS"
+
+# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
+minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+update=(RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it.")
+: >"$rkt_tmp/logs/swift"
+package "${update[@]}"
+rkt_check "an app on arm64 and macOS 14: packages, its helper for arm64 alone" \
+  eval 'test "$rkt_status" = 0 && test "$(lipo -archs "$pkg/bin/releasekit-update")" = arm64'
+rkt_check "...for macOS 14, the app's" test "$(minos_of "$pkg/bin/releasekit-update")" = 14.0
+rkt_check "...swift given the app's triple" grep -q -- "--triple arm64-apple-macosx14.0" "$rkt_tmp/logs/swift"
+: >"$rkt_tmp/logs/swift"
+package "${update[@]}" RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15
+rkt_check "an app on arm64 and x86_64 and macOS 15: packages, its helper one universal binary" \
+  eval 'test "$rkt_status" = 0 && lipo "$pkg/bin/releasekit-update" -verify_arch arm64 && lipo "$pkg/bin/releasekit-update" -verify_arch x86_64'
+rkt_check "...each slice for macOS 15, the app's" test "$(minos_of "$pkg/bin/releasekit-update")" = "15.0 15.0"
+rkt_check "...built once for each architecture, by its triple" \
+  eval 'grep -q -- "--triple arm64-apple-macosx15.0" "$rkt_tmp/logs/swift" && grep -q -- "--triple x86_64-apple-macosx15.0" "$rkt_tmp/logs/swift"'
+rkt_check "...signed under the app's prefix" test "$(identifier_of "$pkg/bin/releasekit-update")" = com.example.sample-tool.releasekit-update
+package "${update[@]}" RKT_MIN_MACOS=15 RKT_SWIFT_TRIPLE=arm64-apple-macosx14.0
+rkt_check "swift building for another macOS than the app's: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift built no releasekit-update for arm64 and macOS 15 at"'
+package "${update[@]}" RKT_SWIFT_NO_BIN_PATH=1
+rkt_check "swift not saying where it built: refused in a line of its own" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift couldn'"'"'t say where it built releasekit-update for arm64"'
 
 echo "package-core: entitlements"
 

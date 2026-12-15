@@ -1120,12 +1120,15 @@ in its bin folder without linking it into `~/.local/bin` (`RULES.md`, rule 12;
 the installer test's `--helper` holds it there).
 
 - **Built by `bin/package`,** after the app's build, from
-  `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`,
-  for each architecture `RK_ARCHS` lists), fetching nothing, in a folder of the
-  build's own, never in `vendor/ReleaseKit`. It is staged in `bin/`, signed in
+  `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`),
+  fetching nothing, in a folder of the build's own, never in
+  `vendor/ReleaseKit`. It is built for the app's own platforms: for each
+  architecture `RK_ARCHS` lists (`arm64` when unset), joined into one
+  universal binary when it lists both, and for `RK_MIN_MACOS`, which its
+  every slice names as its minimum macOS. It is staged in `bin/`, signed in
   the same signing as the rest, as `RK_BINARY_ID_PREFIX.releasekit-update`,
   and verified like them. The app's `rk_build` is unchanged; `swift` joins the
-  tools `bin/package` checks for. It runs on macOS 14 or later, so
+  tools `bin/package` checks for. Its package supports macOS 14 or later, so
   `RK_MIN_MACOS` must be 14 or more.
 - **Its settings are the app's,** typed once: `bin/package` writes them into
   the manifest's `update` field from `RK_UPDATE_COMMAND` (default

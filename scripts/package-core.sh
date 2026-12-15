@@ -43,7 +43,8 @@
 #   RK_HELPERS           binaries in bin/ that only the app's own commands run,
 #                        never RK_TOOL (optional). releasekit-update among them
 #                        is ReleaseKit's update helper, built here from
-#                        vendor/ReleaseKit with swift, its settings written
+#                        vendor/ReleaseKit with swift for RK_ARCHS (default
+#                        arm64) and RK_MIN_MACOS, its settings written
 #                        into the manifest as "update" from RK_REPO, RK_ASSET,
 #                        RK_DISPLAY_NAME, fetch and:
 #     RK_UPDATE_INSTALLS        what an install replaces, for its help; a
@@ -194,8 +195,17 @@ if $rkp_update_helper; then
   rkp_one_line RK_UPDATE_MARKERS "$rkp_update_markers"
   [[ "${RK_UPDATE_INSTALLS//$'\n'/}" != *[[:cntrl:]]* ]] \
     || { echo "bin/package: RK_UPDATE_INSTALLS holds a control character other than a newline" >&2; exit 2; }
-  (( RK_MIN_MACOS >= 14 )) \
+  [[ "$RK_MIN_MACOS" =~ ^[0-9]+$ ]] \
+    || { echo "bin/package: RK_MIN_MACOS is a major version of macOS, such as 15, not '$RK_MIN_MACOS'" >&2; exit 2; }
+  (( 10#$RK_MIN_MACOS >= 14 )) \
     || { echo "bin/package: releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is $RK_MIN_MACOS" >&2; exit 2; }
+  # Built for each architecture the app runs on, once each.
+  rkp_update_archs=()
+  for rkp_word in ${RK_ARCHS:-arm64}; do
+    [[ "$rkp_word" == arm64 || "$rkp_word" == x86_64 ]] \
+      || { echo "bin/package: RK_ARCHS takes arm64 and x86_64, not $rkp_word" >&2; exit 2; }
+    [[ " ${rkp_update_archs[*]-} " == *" $rkp_word "* ]] || rkp_update_archs+=("$rkp_word")
+  done
 fi
 
 # --- Preflight ---------------------------------------------------------------
@@ -324,19 +334,43 @@ done < "$rkp_built"
 (( ${#rkp_binaries[@]} + ${#rkp_bundles[@]} > 0 )) || rk_die "the app's build named no binary or .app bundle."$'\n'"$rkp_build_prints"
 
 # ReleaseKit's update helper, from the vendored source beside these scripts:
-# the same in every app, built here so no app keeps a copy of its own.
+# the same in every app, built here so no app keeps a copy of its own, for the
+# app's architectures and RK_MIN_MACOS. MEASURED (Swift 6.4.4): SwiftPM builds
+# for the package's own floor unless a triple names another, and a triple
+# holds one architecture, so each is built alone and the slices joined.
+# Usage: rkp_update_slice_ok FILE ARCH: FILE is the helper for ARCH alone, and
+# for RK_MIN_MACOS.
+rkp_update_slice_ok() {
+  [[ -f "$1" && -x "$1" && "$(lipo -archs "$1" 2>/dev/null)" == "$2" ]] || return 1
+  [[ "$(otool -l "$1" 2>/dev/null | awk '$1 == "minos" && !seen { print $2; seen = 1 }')" == "$RK_MIN_MACOS.0" ]]
+}
 if $rkp_update_helper; then
   for rkp_binary in ${rkp_binaries[@]+"${rkp_binaries[@]}"}; do
     [[ "$(basename "$rkp_binary")" != releasekit-update ]] \
       || rk_die "the app's build made a releasekit-update, which bin/package builds itself from ReleaseKit's source"
   done
   rk_say "Building ReleaseKit's releasekit-update"
-  rkp_swift=(swift build -c release --product releasekit-update --package-path "$rkp_dir/.."
-    --scratch-path "$RK_LOG_DIR/releasekit-update")
-  for rkp_arch in ${RK_ARCHS:-arm64}; do rkp_swift+=(--arch "$rkp_arch"); done
-  rk_run_logged releasekit-update "${rkp_swift[@]}"
-  rkp_update_bin="$("${rkp_swift[@]}" --show-bin-path 2>/dev/null)/releasekit-update"
-  [[ -x "$rkp_update_bin" ]] || rk_die "swift built no releasekit-update at $rkp_update_bin"
+  rkp_update_slices=()
+  for rkp_arch in "${rkp_update_archs[@]}"; do
+    rkp_swift=(swift build -c release --product releasekit-update --package-path "$rkp_dir/.."
+      --scratch-path "$RK_LOG_DIR/releasekit-update/$rkp_arch" --triple "$rkp_arch-apple-macosx$RK_MIN_MACOS.0")
+    rk_run_logged releasekit-update "${rkp_swift[@]}"
+    rkp_slice="$("${rkp_swift[@]}" --show-bin-path 2>/dev/null)" \
+      || rk_die "swift couldn't say where it built releasekit-update for $rkp_arch"
+    rkp_slice+=/releasekit-update
+    rkp_update_slice_ok "$rkp_slice" "$rkp_arch" \
+      || rk_die "swift built no releasekit-update for $rkp_arch and macOS $RK_MIN_MACOS at $rkp_slice"
+    rkp_update_slices+=("$rkp_slice")
+  done
+  rkp_update_bin="$RK_LOG_DIR/helper/releasekit-update"
+  mkdir -p "$RK_LOG_DIR/helper"
+  # One slice as it is: lipo would wrap it in a universal header.
+  if (( ${#rkp_update_slices[@]} == 1 )); then
+    cp "${rkp_update_slices[0]}" "$rkp_update_bin"
+  else
+    lipo -create -output "$rkp_update_bin" "${rkp_update_slices[@]}" \
+      || rk_die "lipo couldn't join releasekit-update's slices into one binary"
+  fi
   rkp_binaries+=("$rkp_update_bin")
 fi
 

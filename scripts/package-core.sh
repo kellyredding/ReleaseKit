@@ -51,8 +51,6 @@
 #     RK_UPDATE_COMMAND         what the user types (default "RK_TOOL update")
 #     RK_UPDATE_MARKERS         files that make a checkout the app's (default
 #                               "bin/package install.sh")
-#     RK_UPDATE_FORMER_ASSETS   names older checkouts wrote the archive under
-#                               (optional)
 #                        Any other helper is a binary the app's rk_build makes.
 #
 # and defines:
@@ -194,7 +192,6 @@ if $rkp_update_helper; then
   rkp_one_line RK_REPO "$RK_REPO"
   rkp_one_line RK_DISPLAY_NAME "$RK_DISPLAY_NAME"
   rkp_one_line RK_UPDATE_MARKERS "$rkp_update_markers"
-  rkp_one_line RK_UPDATE_FORMER_ASSETS "${RK_UPDATE_FORMER_ASSETS:-}"
   [[ "${RK_UPDATE_INSTALLS//$'\n'/}" != *[[:cntrl:]]* ]] \
     || { echo "bin/package: RK_UPDATE_INSTALLS holds a control character other than a newline" >&2; exit 2; }
   (( RK_MIN_MACOS >= 14 )) \
@@ -518,8 +515,8 @@ if $rkp_update_helper; then
     for w in "$@"; do printf '%s%s' "$sep" "$(rkp_json "$w")"; sep=", "; done
     printf ']'
   }
-  # shellcheck disable=SC2086 # each is a list of words
-  rkp_manifest_lines+=("\"update\": {\"command\": $(rkp_json "$rkp_update_command"), \"repository\": $(rkp_json "$RK_REPO"), \"asset\": $(rkp_json "$RK_ASSET"), \"former_assets\": $(rkp_json_list ${RK_UPDATE_FORMER_ASSETS:-}), \"checkout_markers\": $(rkp_json_list $rkp_update_markers), \"installs\": $(rkp_json "$RK_UPDATE_INSTALLS"), \"fetch\": $(rkp_json "$(rk_setting fetch "$RK_ROOT")"), \"display_name\": $(rkp_json "$RK_DISPLAY_NAME")}")
+  # shellcheck disable=SC2086 # the markers are a list of words
+  rkp_manifest_lines+=("\"update\": {\"command\": $(rkp_json "$rkp_update_command"), \"repository\": $(rkp_json "$RK_REPO"), \"asset\": $(rkp_json "$RK_ASSET"), \"checkout_markers\": $(rkp_json_list $rkp_update_markers), \"installs\": $(rkp_json "$RK_UPDATE_INSTALLS"), \"fetch\": $(rkp_json "$(rk_setting fetch "$RK_ROOT")"), \"display_name\": $(rkp_json "$RK_DISPLAY_NAME")}")
 fi
 rkp_manifest_lines+=(${rkp_fields[@]+"${rkp_fields[@]}"})
 {

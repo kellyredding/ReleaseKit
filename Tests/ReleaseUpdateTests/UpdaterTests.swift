@@ -434,56 +434,22 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(runner.programCalls.last?.argv.last, "--force")
     }
 
-    func testLocalInstallsAnOlderCheckoutsArchiveByAFormerName() async throws {
-        var former = settings
-        former.formerAssetNames = ["example-tool-darwin.tar.gz", "example-tool.tar.gz"]
-        let cases: [([String], String)] = [
-            (["example-tool.tar.gz"], "example-tool.tar.gz"),
-            (["example-tool.tar.gz", "example-tool-darwin.tar.gz"], "example-tool-darwin.tar.gz"),
-            (["example-tool-darwin.tar.gz", "example-tool-darwin-arm64.tar.gz"], "example-tool-darwin-arm64.tar.gz"),
-        ]
-        for (written, installed) in cases {
-            let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
-            let runner = FakeRunner(replies: [
-                ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchives(written))),
-                (["bash"], FakeReply()),
-            ], realGit: true)
-            let status = await Updater(settings: former, runner: runner, console: ConsoleLines().console,
-                                       cwd: scratch.path, temporary: try makeTemporary())
-                .run(UpdateOptions(local: true, localPath: repo.path))
+    func testLocalWithNoArchiveByItsNameRefusesInOneLineAndInstallsNothing() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let temporary = try makeTemporary()
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchives(["something-else.tar.gz"]))),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+        let lines = ConsoleLines()
+        let status = await Updater(settings: settings, runner: runner, console: lines.console,
+                                   cwd: scratch.path, temporary: temporary)
+            .run(UpdateOptions(local: true, localPath: repo.path))
 
-            XCTAssertEqual(status, 0, "\(written)")
-            let calls = runner.programCalls.map(\.argv)
-            XCTAssertEqual(calls.last?.suffix(2), ["--from", "\(calls[0][3])/\(installed)"], "\(written)")
-        }
-    }
-
-    func testLocalWithNoArchiveByAnyNameRefusesInOneLineAndInstallsNothing() async throws {
-        let cases: [([String], String)] = [
-            ([], "example-tool-darwin-arm64.tar.gz"),
-            (["example-tool.tar.gz"], "example-tool-darwin-arm64.tar.gz or example-tool.tar.gz"),
-            (["example-tool-darwin.tar.gz", "example-tool.tar.gz"],
-             "example-tool-darwin-arm64.tar.gz, example-tool-darwin.tar.gz or example-tool.tar.gz"),
-        ]
-        for (former, named) in cases {
-            var settings = settings
-            settings.formerAssetNames = former
-            let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
-            let temporary = try makeTemporary()
-            let runner = FakeRunner(replies: [
-                ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchives(["something-else.tar.gz"]))),
-                (["bash"], FakeReply()),
-            ], realGit: true)
-            let lines = ConsoleLines()
-            let status = await Updater(settings: settings, runner: runner, console: lines.console,
-                                       cwd: scratch.path, temporary: temporary)
-                .run(UpdateOptions(local: true, localPath: repo.path))
-
-            XCTAssertEqual(status, 1, "\(former)")
-            XCTAssertEqual(lines.err, "Error: bin/package wrote no archive named \(named); nothing was installed.")
-            XCTAssertEqual(runner.programCalls.count, 1, "\(runner.programCalls)")
-            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
-        }
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.err, "Error: bin/package wrote no archive named example-tool-darwin-arm64.tar.gz; nothing was installed.")
+        XCTAssertEqual(runner.programCalls.count, 1, "\(runner.programCalls)")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
     }
 
     func testCheckoutResolvesARelativePathAgainstTheWorkingDirectory() async throws {

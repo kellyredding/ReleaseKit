@@ -29,12 +29,9 @@ public struct UpdateSettings: Sendable, Equatable {
     /// The app's name in help and refusals, as `RK_DISPLAY_NAME`; nil for
     /// the command's first word.
     public var displayName: String?
-    /// Names an older checkout's package script wrote its archive under,
-    /// tried in order after `assetName` by `--local`.
-    public var formerAssetNames: [String]
 
     public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String,
-                fetch: UpdateFetch = .gh, displayName: String? = nil, formerAssetNames: [String] = []) {
+                fetch: UpdateFetch = .gh, displayName: String? = nil) {
         self.command = command
         self.repository = repository
         self.assetName = assetName
@@ -42,7 +39,6 @@ public struct UpdateSettings: Sendable, Equatable {
         self.installs = installs
         self.fetch = fetch
         self.displayName = displayName
-        self.formerAssetNames = formerAssetNames
     }
 
     /// Where `curl` fetches the install script: RULES.md's form, the default branch's.
@@ -279,13 +275,11 @@ public struct Updater: Sendable {
             let packaged = try await runner.run([packageScript, "--local", "--out", out.path],
                                                 stdin: nil, captureStdout: false)
             guard packaged.status == 0 else { return packaged.status }
-            let names = [settings.assetName] + settings.formerAssetNames
-            guard let written = names.first(where: { FileManager.default.fileExists(atPath: out.appendingPathComponent($0).path) })
-            else {
-                console.err("Error: \(settings.packageScript) wrote no archive named \(Self.oneOf(names)); nothing was installed.")
+            let archive = out.appendingPathComponent(settings.assetName).path
+            guard FileManager.default.fileExists(atPath: archive) else {
+                console.err("Error: \(settings.packageScript) wrote no archive named \(settings.assetName); nothing was installed.")
                 return 1
             }
-            let archive = out.appendingPathComponent(written).path
             let installed = try await runner.run(
                 installer(["bash", installScript, "--from", archive] + Self.installArguments(options), options),
                 stdin: nil, captureStdout: false)
@@ -294,12 +288,6 @@ public struct Updater: Sendable {
             console.err("Error: could not run \(settings.packageScript) or \(settings.installScript): \(error)")
             return 1
         }
-    }
-
-    /// "a", "a or b", "a, b or c".
-    static func oneOf(_ names: [String]) -> String {
-        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " or " + last
     }
 
     /// The checkout to package: the given path, else the git root of the

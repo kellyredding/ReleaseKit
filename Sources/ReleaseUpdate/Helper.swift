@@ -47,14 +47,8 @@ public enum UpdateHelper {
             guard let value = update[key] as? String, !value.isEmpty else { throw unreadable(key, "text") }
             return value
         }
-        func list(_ key: String, required: Bool) throws -> [String] {
-            guard let value = update[key] else {
-                if required { throw unreadable(key, "a list of text") }
-                return []
-            }
-            guard let words = value as? [String], !(required && words.isEmpty) else {
-                throw unreadable(key, "a list of text")
-            }
+        func list(_ key: String) throws -> [String] {
+            guard let words = update[key] as? [String], !words.isEmpty else { throw unreadable(key, "a list of text") }
             return words
         }
         var fetch = UpdateFetch.gh
@@ -67,9 +61,8 @@ public enum UpdateHelper {
         var displayName: String?
         if update["display_name"] != nil { displayName = try text("display_name") }
         return UpdateSettings(command: try text("command"), repository: try text("repository"),
-                              assetName: try text("asset"), checkoutMarkers: try list("checkout_markers", required: true),
-                              installs: try text("installs"), fetch: fetch, displayName: displayName,
-                              formerAssetNames: try list("former_assets", required: false))
+                              assetName: try text("asset"), checkoutMarkers: try list("checkout_markers"),
+                              installs: try text("installs"), fetch: fetch, displayName: displayName)
     }
 
     /// The whole helper, given where it runs from and the words after it:

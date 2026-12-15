@@ -817,7 +817,6 @@ reaches ReleaseKit.
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
-| `RK_UPDATE_FORMER_ASSETS` | package | no (none) | names an older checkout's `bin/package` wrote its archive under, which `releasekit-update --local` installs too |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
@@ -1035,7 +1034,7 @@ the same in every app:
 - **The exit status** is the installer's, or the package script's when that
   fails; 0 for help; 1 for a refusal of its own (no `gh` or `curl` on `PATH`,
   a fetch that failed, no checkout of the app, a package script that wrote no
-  archive by any of its names), said in one line on stderr as `Error: …`;
+  archive named `assetName`), said in one line on stderr as `Error: …`;
   and 2 for words it doesn't take, said on stderr as `TOOL: ERROR`, a blank
   line, then the help.
 - **The two shapes are deliberate.** A usage error is named for the command,
@@ -1058,7 +1057,6 @@ programs it runs and the lines it prints, so an app's specs run nothing.
 | `packageScript` | `bin/package` | relative to a checkout's root |
 | `fetch` | `.gh` | how a release's `install.sh` is fetched, as `releasekit.conf`'s `fetch` says: `.gh` through a signed-in `gh` (`gh api …/contents/install.sh`), `.curl` from a public repository's raw file on its default branch (`curl -fsSL --connect-timeout 15 https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`) with no sign-in, giving up after 15 seconds without a connection rather than hanging on a dead network. The installer then fetches the release its own way. The help's last line says which |
 | `displayName` | the command's first word | the app's name in help and refusals, as `RK_DISPLAY_NAME` |
-| `formerAssetNames` | none | names an older checkout's package script wrote its archive under, tried in order after `assetName`, so `--local` still installs that checkout |
 
 `install.sh` is fetched whole, then run on bash's stdin, never piped, so a
 failed fetch runs nothing. Under `preview`, it runs the installer through `env`
@@ -1097,11 +1095,10 @@ in its bin folder without linking it into `~/.local/bin`.
   `RK_MIN_MACOS` must be 14 or more.
 - **Its settings are the app's,** typed once: `bin/package` writes them into
   the manifest's `update` field from `RK_UPDATE_COMMAND` (default
-  `RK_TOOL update`), `RK_REPO`, `RK_ASSET`, `RK_UPDATE_FORMER_ASSETS`,
-  `RK_UPDATE_MARKERS` (default `bin/package install.sh`), `RK_UPDATE_INSTALLS`,
-  `releasekit.conf`'s `fetch` and `RK_DISPLAY_NAME`. Each but
-  `RK_UPDATE_INSTALLS`, which may hold newlines, is refused with any control
-  character in it.
+  `RK_TOOL update`), `RK_REPO`, `RK_ASSET`, `RK_UPDATE_MARKERS` (default
+  `bin/package install.sh`), `RK_UPDATE_INSTALLS`, `releasekit.conf`'s
+  `fetch` and `RK_DISPLAY_NAME`. Each but `RK_UPDATE_INSTALLS`, which may
+  hold newlines, is refused with any control character in it.
 - **It reads them from the install record,** `installed-manifest.json` in the
   folder above the one it is in, links resolved: `RK_ROOT_DIR/bin`'s
   neighbour, where every installer writes the record (`RULES.md`, rule 5), an

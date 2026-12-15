@@ -245,7 +245,6 @@ rkt_sample_app "$snapshot" "$helper_app"
 cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
 RK_HELPERS="releasekit-update"
 RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nkeeps running; restart it when you are ready.'
-RK_UPDATE_FORMER_ASSETS="sample-tool.tar.gz"
 EOF
 printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
 "$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
@@ -278,7 +277,7 @@ uv_pkg="$rkt_tmp/uv-unpacked/sample-tool"
 rkt_check "releasekit-update is in the archive's bin/, signed under the app's prefix" \
   test "$(codesign -dv "$uv_pkg/bin/releasekit-update" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
 rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
-  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "former_assets": ["sample-tool.tar.gz"], "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nkeeps running; restart it when you are ready.", "fetch": "gh", "display_name": "sample-tool"},' \
+  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nkeeps running; restart it when you are ready.", "fetch": "gh", "display_name": "sample-tool"},' \
   "$uv_pkg/manifest.json"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
 rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'

@@ -23,7 +23,7 @@ final class UpdateHelperTests: XCTestCase {
         return Data("{\n\(lines.joined(separator: ",\n"))\n}\n".utf8)
     }
 
-    private let full = #"{"command": "example-tool update", "repository": "example/example-tool", "asset": "example-tool-darwin-arm64.tar.gz", "former_assets": ["example-tool.tar.gz"], "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.example-tool.\nA running copy keeps \"running\".", "fetch": "curl", "display_name": "Example Tool"}"#
+    private let full = #"{"command": "example-tool update", "repository": "example/example-tool", "asset": "example-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.example-tool.\nA running copy keeps \"running\".", "fetch": "curl", "display_name": "Example Tool"}"#
 
     func testTheSettingsAreTheRecordsUpdateField() throws {
         let settings = try UpdateHelper.settings(fromRecord: record(full), at: "/r")
@@ -31,16 +31,15 @@ final class UpdateHelperTests: XCTestCase {
             command: "example-tool update", repository: "example/example-tool",
             assetName: "example-tool-darwin-arm64.tar.gz", checkoutMarkers: ["bin/package", "install.sh"],
             installs: "Updates ~/.example-tool.\nA running copy keeps \"running\".", fetch: .curl,
-            displayName: "Example Tool", formerAssetNames: ["example-tool.tar.gz"]))
+            displayName: "Example Tool"))
     }
 
-    func testFetchDisplayNameAndFormerNamesHaveTheLibrarysDefaults() throws {
+    func testFetchAndDisplayNameHaveTheLibrarysDefaults() throws {
         let settings = try UpdateHelper.settings(fromRecord: record(
             #"{"command": "example-tool update", "repository": "example/example-tool", "asset": "a.tar.gz", "checkout_markers": ["bin/package"], "installs": "Updates it."}"#),
             at: "/r")
         XCTAssertEqual(settings.fetch, .gh)
         XCTAssertNil(settings.displayName)
-        XCTAssertEqual(settings.formerAssetNames, [])
     }
 
     func testARecordWithoutSettingsOrWithSettingsItCantReadIsRefusedInOneLine() {
@@ -53,8 +52,6 @@ final class UpdateHelperTests: XCTestCase {
              "Error: the install record at /r holds update settings releasekit-update can't read: its checkout_markers is not a list of text."),
             (record(#"{"command": "c", "repository": "r", "asset": "a", "checkout_markers": ["x"], "installs": "i", "fetch": "ftp"}"#),
              "Error: the install record at /r holds update settings releasekit-update can't read: its fetch is not gh or curl."),
-            (record(#"{"command": "c", "repository": "r", "asset": "a", "checkout_markers": ["x"], "installs": "i", "former_assets": "a"}"#),
-             "Error: the install record at /r holds update settings releasekit-update can't read: its former_assets is not a list of text."),
         ]
         for (data, said) in cases {
             XCTAssertThrowsError(try UpdateHelper.settings(fromRecord: data, at: "/r")) { error in

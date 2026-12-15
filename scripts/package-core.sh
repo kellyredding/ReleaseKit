@@ -87,8 +87,8 @@ rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
 rk_die_tip() { local tip="$1"; shift; printf 'bin/package: %s\n' "$*" >&2; rk_tip "$tip"; exit 1; }
 
 rkp_usage() {
-  local signs="Signs with the release identity when op is installed, ad-hoc
-               otherwise."
+  local signs="Signs with the release identity when op is installed or a
+               key source could take the signing, ad-hoc otherwise."
   [[ "$rkp_local_sign" != op ]] || signs="Signs with the release identity or fails, never falling back
                to ad hoc (local_sign=op)."
   cat <<USAGE
@@ -196,11 +196,15 @@ fi
 # fail rather than fall back: an ad-hoc build makes macOS announce a launch
 # agent that runs it as new, which is easy to miss in the output. With
 # local_sign=op a local build without op is refused instead of signed ad hoc.
+# Without op, auto still signs through a key source that could take this
+# signing now: one only loaded may still need op, and auto never fails for it.
 if [[ -z "$rkp_sign" ]]; then
   if ! $rkp_local || [[ "$rkp_local_sign" == op ]] || command -v op >/dev/null; then
     rkp_sign=op
   else
-    rkp_sign=adhoc
+    # shellcheck source=SCRIPTDIR/signing-env.sh
+    . "$rkp_dir/signing-env.sh"
+    if rk_key_source_can_take "$RK_SIGNING_NAME"; then rkp_sign=op; else rkp_sign=adhoc; fi
   fi
 fi
 # An installed key source is loaded now, before the checks and the build, so

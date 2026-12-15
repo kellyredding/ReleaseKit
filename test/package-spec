@@ -310,7 +310,7 @@ for never in "--sign adhoc" --preflight --help; do
   : >"$RKT_HOOKS"
   # shellcheck disable=SC2086 # the words of each option
   rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" bin/package --local $never --out "$out"
-  rkt_check "$never: the key source is never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS" && rkt_not_says "key source"'
+  rkt_check "$never: the key source is never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS" && rkt_not_says "the key source at"'
 done
 
 # local_sign=op with no op: a key source that can sign lets the build go on.
@@ -335,6 +335,21 @@ for where in nothing.sh old.sh; do
 done
 rkt_check "local_sign=op, no op, a too-old key source: says that first" test "$(head -1 "$rkt_tmp/out")" = "$too_old_line"
 cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+
+# local_sign=auto (the sample's) with no op: a key source that could take
+# this signing signs the build; one that couldn't, or none, leaves it ad hoc.
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/package --local --out "$out"
+rkt_check "local_sign=auto, no op, a key source that could take it: signed with its key, reported" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Signing sample-tool (op)" \
+    && grep -qx "possible sample-tool" "$RKT_HOOKS" && grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS" \
+    && grep -qx "key done sample-tool signed" "$RKT_HOOKS"'
+for case in "RKT_POSSIBLE=no" "RK_KEY_SOURCE_PATH=$installed/nothing.sh"; do
+  : >"$RKT_HOOKS"
+  rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" "$case" bin/package --local --out "$out"
+  rkt_check "local_sign=auto, no op, ${case%%=*} ${case##*/}: ad hoc, the key source never asked for the key" \
+    eval 'test "$rkt_status" = 0 && rkt_says "==> Signing sample-tool (adhoc)" && ! grep -q "^key source" "$RKT_HOOKS"'
+done
 
 echo "package-core: gh's sign-in, lent to the build"
 

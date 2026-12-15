@@ -40,6 +40,10 @@
 #   RK_OPEN_COMMAND  what opens the app, for the closing "Open APP with: …"
 #                  line when the archive holds a bundle (default: open and
 #                  each bundle's path)
+#   RK_PRIVACY_GRANTS  the privacy grants its bundles hold, words:
+#                  full-disk-access. After an install, one line for each that
+#                  macOS no longer matches to the bundle's signature, saying
+#                  to renew it in System Settings (default: none)
 #
 # bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
 # release fetched through gh) or curl (a public repository's release, through
@@ -71,6 +75,8 @@
 #                     preview (an app's update command, say), named by the
 #                     preview's last line in place of "without --preview";
 #                     one holding a control character is ignored
+#   RK_PRIVACY_LOG    what reads the privacy log in place of /usr/bin/log,
+#                     for ReleaseKit's own tests alone
 
 set -euo pipefail
 
@@ -145,6 +151,9 @@ case "${RK_LAUNCH_SERVICES:-false}" in
   true|false) ;;
   *) rk_die "RK_LAUNCH_SERVICES takes true or false, not ${RK_LAUNCH_SERVICES}" ;;
 esac
+for rki_g in ${RK_PRIVACY_GRANTS:-}; do
+  [[ "$rki_g" == full-disk-access ]] || rk_die "RK_PRIVACY_GRANTS takes full-disk-access, not $rki_g"
+done
 
 # --- This machine ------------------------------------------------------------
 
@@ -510,6 +519,30 @@ rki_shown_path() {
   local q="'\\''"
   printf "%s'%s'" "$lead" "${p//\'/$q}"
 }
+# A privacy grant a bundle holds is tied to the signature it was given for:
+# once that changes, macOS stops matching it without a word, and its privacy
+# service, tccd, logs each failed match, in a log read without any prompt. One
+# line for each grant stale in the last half hour, saying where to renew it;
+# the grant itself is never touched. Nothing under --no-register, a sandbox's.
+if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
+  for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+    rki_id="$(plutil -extract CFBundleIdentifier raw -o - "$RK_APPS_DIR/$rki_a/Contents/Info.plist" </dev/null 2>/dev/null)" \
+      || rki_id=""
+    [[ "$rki_id" =~ ^[A-Za-z0-9.-]+$ ]] || continue
+    rki_name="$RK_DISPLAY_NAME"
+    (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
+    for rki_g in $RK_PRIVACY_GRANTS; do
+      case "$rki_g" in
+        full-disk-access) rki_service=kTCCServiceSystemPolicyAllFiles rki_pane="Full Disk Access" ;;
+      esac
+      rki_failed="Failed to match existing code requirement for subject $rki_id and service $rki_service"
+      rki_log="$("${RK_PRIVACY_LOG:-/usr/bin/log}" show --last 30m --style compact \
+        --predicate "process == \"tccd\" AND eventMessage CONTAINS \"$rki_failed\"" </dev/null 2>/dev/null)" || continue
+      [[ "$rki_log" == *"$rki_failed"* ]] || continue
+      rk_say "$rki_pane for $rki_name is stale: macOS no longer matches it to $rki_name's signature. Renew it in System Settings › Privacy & Security › $rki_pane: remove $rki_name, add $(rki_shown_path "$RK_APPS_DIR/$rki_a") back, and switch it on."
+    done
+  done
+fi
 rki_opened=false
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rki_name="$RK_DISPLAY_NAME"

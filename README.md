@@ -216,6 +216,41 @@ An app may keep its own `install.sh` instead, as long as it keeps
 every app ships `releasekit-update`, and its `update` only forwards to it
 ("`releasekit-update`, every app's `update`").
 
+### A privacy grant the app holds
+
+macOS ties a privacy grant a bundle holds (Full Disk Access, say) to the
+signature it was given for. When the signature changes (an ad hoc build
+installed over a signed one, or a new release identity), macOS stops
+matching the grant without a word: its switch in System Settings reads off,
+and the app is asked again. An app whose bundle holds such a grant says so in
+`install.app.sh`:
+
+```bash
+RK_PRIVACY_GRANTS="full-disk-access"
+```
+
+After an install, once `rk_after_install` has run and before the closing
+"Open …" or "Restart …" line, the assembled installer reads the last half
+hour of the privacy log (`log show`, which asks for no permission) for macOS's
+privacy service, `tccd`, failing to match the grant to each bundle it
+installed, by its `CFBundleIdentifier` (`Failed to match existing code
+requirement for subject ID and service kTCCServiceSystemPolicyAllFiles`), and
+for each one it finds says one line:
+
+```text
+Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on.
+```
+
+It never changes the grant itself. It says nothing when the log shows no
+such failure or can't be read, and reads nothing under `--no-register`, the
+sandbox's flag, so the installer test never reads it. A failure is logged
+once the app has run under the new signature, so a grant this very install
+leaves stale is named by the next one. `full-disk-access` is the one grant it
+knows; any other word is refused before anything is installed.
+`RK_PRIVACY_LOG` stands in for `/usr/bin/log` in ReleaseKit's own tests
+alone; no app sets it. An app that keeps its own `install.sh` keeps its own
+check.
+
 ### Packaging
 
 The app's `bin/package` sets its names, defines two hooks and sources the
@@ -1194,6 +1229,11 @@ a build tool's daemon.
     `rk_device_connect`, when it connects or finds the device its own way)
     and sources `scripts/device-push.sh "$@"` ("A build on a client device"),
     keeping no build check, install check or opening of its own.
+15. If the app's bundle holds a privacy grant (Full Disk Access), set
+    `RK_PRIVACY_GRANTS` in `install.app.sh` and assemble again ("A privacy
+    grant the app holds"), so an install names a grant macOS no longer
+    matches to its signature. An app that keeps its own `install.sh` keeps
+    its own check.
 
 ## Settings and hooks
 
@@ -1260,6 +1300,7 @@ reaches ReleaseKit.
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
+| `RK_PRIVACY_GRANTS` | installer | no (none) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |

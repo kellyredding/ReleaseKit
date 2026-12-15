@@ -13,6 +13,7 @@ final class ScriptsTests: XCTestCase {
             "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
             "test/op-ask-spec", "test/install-core-spec", "test/side-by-side-spec", "test/key-source-spec",
             "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
+            "test/privacy-grant-spec",
             "test/update-forward-spec", "test/forwarder", "test/forwarder-spec",
             "test/lib/helpers.sh",
             "test/device-push-spec",
@@ -40,6 +41,10 @@ final class ScriptsTests: XCTestCase {
 
     func testAPreviewNamesTheCommandThatInstallsIt() throws {
         try assertPasses(["test/install-core-spec"])
+    }
+
+    func testAStalePrivacyGrantIsNamedAfterAnInstall() throws {
+        try assertPasses(["test/privacy-grant-spec"])
     }
 
     func testThe1PasswordWaitAlone() throws {

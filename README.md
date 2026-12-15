@@ -501,6 +501,11 @@ returns 0. It defines:
   either because it is where the signing goes or because it stands ready to
   take it when 1Password at this machine fails.
 
+It may also define `rk_key_source_way SIGNING LABEL`, printing one line in its
+own words saying where this signing's key is about to come from; signing
+shows that line as it is, just before the hook runs, and says nothing of its
+own there.
+
 It may set two names: `RK_KEY_SOURCE_COMMAND`, the command its functions run,
 and `RK_KEY_SOURCE_NAME`, its name in the messages about a `remote` key. It
 sets no other `RK_` name. Its first line is one `declare -F` over every
@@ -756,6 +761,7 @@ answer.
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_source_possible SIGNING` | `rk_key_source_can_take` | asked whether the key source could take `SIGNING` now, in a subshell under `set -e` (which bash 5 ignores there when the caller tests it in an `if`, so it answers with its status alone); it prints nothing and must end on its own. An installed key source must define it | 0 when it could take it now; anything else, or anything printed, is "it couldn't" |
+| `rk_key_source_way SIGNING LABEL` | signing | once a signing has a key source hook, just before `rk_key_source`, in a subshell under `set -e`, the caller's `set -e` given back as found; it must end on its own. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words saying where the key is about to come from, for `LABEL`; its first line is shown on stderr as it is, and nothing when it prints nothing, fails or isn't defined. It runs apart from `rk_key_source`, so nothing it learns reaches the hook, and a source that asks something in both may hear two answers |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |

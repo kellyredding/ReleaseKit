@@ -139,12 +139,16 @@ says how in its README commit.
   the rest of the build. `package-core.sh` loads it before the app's checks
   and build whenever it signs with `op`, so its lines keep their place ahead
   of a build of minutes; signing's own load is then a no-op.
-- `rk_key_source_possible` runs in a subshell under `set -e`, its caller's
-  errexit given back exactly as found, never `set +e … set -e`, which would
-  turn it on for a caller that never had it. Its answer is its status, so
-  `rk_key_source_can_take` is called in an `if`: MEASURED (bash 5.3), bash
-  then ignores `set -e` inside that subshell, where `/bin/bash` 3.2 keeps it,
-  so the slot answers with its status alone.
+- A key source's "which way" line is its own `rk_key_source_way`'s, shown as
+  it printed it: ReleaseKit adds no words to it, so it holds none of an app's
+  or a device's.
+- `rk_key_source_possible` and `rk_key_source_way` each run in a subshell
+  under `set -e`, the caller's errexit given back exactly as found, never
+  `set +e … set -e`, which would turn it on for a caller that never had it.
+  `rk_key_source_possible`'s answer is its status, so `rk_key_source_can_take`
+  is called in an `if`: MEASURED (bash 5.3), bash then ignores `set -e`
+  inside that subshell, where `/bin/bash` 3.2 keeps it, so that slot answers
+  with its status alone.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

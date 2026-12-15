@@ -16,7 +16,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
 home="$rkt_tmp/home"
 sources="$home/sources"
-for kind in full plain old fails guarded unset prints; do
+for kind in full plain old fails guarded unset prints unmarked; do
   rkt_key_source_file "$sources/$kind.sh" "$kind"
 done
 rkt_key_source_file "$rkt_tmp/elsewhere/old.sh" old
@@ -37,7 +37,7 @@ fake_tool "$local_bin/example-signer" "example-signer in .local/bin"
 # Each case's script runs after signing-env.sh is sourced, with these helpers:
 #   ks_load     loads, then says "load STATUS STATE"
 #   ks_take S   asks rk_key_source_can_take S bare, set -e off, "take STATUS"
-#   ks_slots    "slots" and each of the three slots defined
+#   ks_slots    "slots" and each of the four slots defined
 #   ks_vars     the two variables a file declares, or <unset>
 #   ks_shell    $- and every trap, to compare before and after
 driver="$rkt_tmp/driver.sh"
@@ -56,7 +56,7 @@ ks_take() {
 }
 ks_slots() {
   local f out="slots"
-  for f in rk_key_source rk_key_done rk_key_source_possible; do
+  for f in rk_key_source rk_key_done rk_key_source_possible rk_key_source_way; do
     if declare -F "$f" >/dev/null; then out+=" $f"; fi
   done
   echo "$out"
@@ -126,7 +126,7 @@ each "a path naming a folder" missing 'ks_load' RK_KEY_SOURCE_PATH="$sources"
 ready_on_path() {
   rkt_check "$1: ready, the file's name and command" printed "load 0 ready
 name the other device, command example-signer
-slots rk_key_source rk_key_done rk_key_source_possible
+slots rk_key_source rk_key_done rk_key_source_possible rk_key_source_way
 path unchanged"
   rkt_check "$1: says nothing" quiet
   rkt_check "$1: sourced once" logged "sourced full"
@@ -331,6 +331,45 @@ each "the caller's set -e given back as found, on and off" errexit_back '
   set -e; rk_key_source_can_take sig && echo "take 0"; [[ $- == *e* ]] && echo on || echo off
   set +e; RKT_POSSIBLE=no; rk_key_source_can_take sig; echo "take $?"; [[ $- == *e* ]] && echo on || echo off' \
   RK_KEY_SOURCE_PATH="$sources/full.sh"
+
+echo "key-source-load.sh: the key source's own line, rk_key_source_way"
+
+unmarked() {
+  rkt_check "$1: old, all four slots left undefined" printed "load 1 old
+slots"
+  rkt_check "$1: the too-old line, naming it" said "${too_old_line//old.sh/unmarked.sh}"
+}
+each "a file with the way slot but not rk_key_source_possible" unmarked 'ks_load; ks_slots' \
+  RK_KEY_SOURCE_PATH="$sources/unmarked.sh"
+way_case='rk_signing_obtain sig "Sample Tool.app" what ks_fetch "$HOME/key"; echo "via $RK_KEY_VIA"'
+way_line() {
+  rkt_check "$1: its line once, on stderr, as it printed it" \
+    eval 'printed "via remote" && said "Sample Tool.app'"'"'s signing key comes from the other device"'
+  rkt_check "$1: asked with the signing and the label, before the hook" logged "sourced full
+way sig Sample Tool.app
+key source sig Sample Tool.app"
+}
+each "a key source's way line" way_line "$way_case" RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/full.sh"
+first_only() { rkt_check "$1" said "the first line"; }
+each "a way slot printing two lines: the first alone" first_only "$way_case" \
+  RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_WAY=two
+no_line() { rkt_check "$1: no line, and the key still comes" eval 'printed "via remote" && quiet'; }
+each "a way slot printing nothing" no_line "$way_case" RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_WAY=none
+each "a way slot failing after a line" no_line "$way_case" RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_WAY=fails
+rkt_check "a way slot failing after a line: set -e ended it there" eval '! grep -q "after the failure" "$RKT_HOOKS"'
+each "a file with no way slot" no_line "$way_case" RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/plain.sh"
+each "the app's own hook, with no way slot: no line, as 0.3" no_line \
+  'rk_key_source() { printf p12 >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=x; }; '"$way_case" RKT_STRICT=1
+own_way() { rkt_check "$1" said "the app's own line"; }
+each "the app's own hook with a way slot: its line" own_way \
+  'rk_key_source() { RK_KEY_VIA=remote; }; rk_key_source_way() { echo "the app'"'"'s own line"; }; '"$way_case"
+way_errexit() { rkt_check "$1" printed "on
+off"; }
+each "the way slot: the caller's set -e given back as found, on and off" way_errexit '
+  rk_key_source_load
+  set -e; rk_key_source_say_way sig label 2>/dev/null; [[ $- == *e* ]] && echo on || echo off
+  set +e; rk_key_source_say_way sig label 2>/dev/null; [[ $- == *e* ]] && echo on || echo off' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_WAY=fails
 
 echo "the 1Password wait, for a key source"
 

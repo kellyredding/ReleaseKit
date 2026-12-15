@@ -139,6 +139,7 @@ rk_signing_obtain() {
   RK_KEY_VIA="" RK_KEY_PASSWORD=""
   rk_key_source_load || true
   if declare -F rk_key_source >/dev/null; then
+    rk_key_source_say_way "$1" "$2"
     rk_key_source "$@"
     case "$RK_KEY_VIA" in
       local|remote) return 0 ;;

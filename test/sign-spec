@@ -204,6 +204,8 @@ rkt_check "an installed key source: its rk_key_done hears it signed, once" \
   test "$(grep -c '^key done' "$RKT_HOOKS")/$(grep -cx 'key done sample-tool signed' "$RKT_HOOKS")" = 1/1
 rkt_check "an installed key source: ~/.local/bin, added for its command, stays inside the signing" \
   grep -qxF "path after: $fakebin:$system_path" "$RKT_HOOKS"
+rkt_check "an installed key source: its own line, passed through as it is, and nothing else" \
+  test "$(cat "$rkt_tmp/out")" = "sample-tool's signing key comes from the other device"
 signs "an installed key source, an identity not pinned" none -- \
   RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
 rkt_check "an installed key source, not pinned: the refusal names it as its file does" \

@@ -11,7 +11,9 @@
 #
 # The file, sourced, must print nothing, set no shell option and no trap, and
 # return 0; it defines rk_key_source, rk_key_done and
-# rk_key_source_possible SIGNING, and may declare RK_KEY_SOURCE_COMMAND (the
+# rk_key_source_possible SIGNING, may define rk_key_source_way SIGNING LABEL
+# (its own line saying where the key is about to come from, which ReleaseKit
+# prints as it is), and may declare RK_KEY_SOURCE_COMMAND (the
 # command its functions run) and RK_KEY_SOURCE_NAME (its name in messages
 # about a remote key). It is sourced inside a function, with set -u off: a
 # declare or local at its top level would make a variable of that function's.
@@ -85,7 +87,7 @@ rk_key_source_load() {
 # The slots a file that can't be used defined, gone, and the two variables it
 # may declare as the loader found them. Reads the loader's locals.
 rk_key_source_unload() {
-  unset -f rk_key_source rk_key_done rk_key_source_possible
+  unset -f rk_key_source rk_key_done rk_key_source_possible rk_key_source_way
   if [[ -n "$rkk_name_set" ]]; then RK_KEY_SOURCE_NAME="$rkk_name"; else unset RK_KEY_SOURCE_NAME; fi
   if [[ -n "$rkk_was_command_set" ]]; then RK_KEY_SOURCE_COMMAND="$rkk_was_command"; else unset RK_KEY_SOURCE_COMMAND; fi
 }
@@ -107,6 +109,25 @@ rk_key_source_say_too_old() {
 # Usage: rk_key_source_say_no_command FILE COMMAND
 rk_key_source_say_no_command() {
   echo "Signing at this machine: the key source at $(rk_key_source_shown "$1") needs $2, which isn't on PATH or in ~/.local/bin" >&2
+}
+
+# The key source's own line for this signing, when it defines
+# rk_key_source_way: the first line it printed, as it is, on stderr; nothing
+# when it printed none or failed. The slot runs in a subshell under set -e,
+# the caller's own set -e given back as it was. ReleaseKit adds no words.
+# Usage: rk_key_source_say_way SIGNING LABEL
+rk_key_source_say_way() {
+  declare -F rk_key_source_way >/dev/null || return 0
+  local rkk_line rkk_status rkk_errexit=false
+  [[ $- != *e* ]] || rkk_errexit=true
+  set +e
+  rkk_line="$(set -e; rk_key_source_way "$1" "$2" 2>/dev/null)"
+  rkk_status=$?
+  if $rkk_errexit; then set -e; fi
+  [[ $rkk_status -eq 0 ]] || return 0
+  rkk_line="${rkk_line%%$'\n'*}"
+  [[ -z "$rkk_line" ]] || printf '%s\n' "$rkk_line" >&2
+  return 0
 }
 
 # Succeeds when a key source could take SIGNING now: loaded (or the app's own)

@@ -247,6 +247,10 @@ EOF
 #   guarded  as plain, guarded on a function no ReleaseKit has
 #   unset    as plain, reading a variable no one set
 #   prints   as plain, printing a line when sourced
+#   unmarked as full, without rk_key_source_possible
+# full and unmarked also define rk_key_source_way, which follows RKT_WAY: line
+# (the default, "LABEL's signing key comes from the other device"), two
+# lines, none, or fails (a line, then a failing command).
 # Its rk_key_source answers remote with a stand-in key, or with RKT_KS_MODE
 # set to local runs rk_signing_at_machine. Its rk_key_source_possible follows
 # RKT_POSSIBLE: yes (the default), no, prints (says so, then 0) or partway (a
@@ -258,8 +262,18 @@ rkt_key_source_file() {
   {
     [ "$kind" = old ] || echo "declare -F $guard >/dev/null || return 0"
     echo "echo \"sourced $kind\" >>\"\$RKT_HOOKS\""
-    if [ "$kind" = full ]; then
+    if [ "$kind" = full ] || [ "$kind" = unmarked ]; then
       printf '%s\n' 'RK_KEY_SOURCE_COMMAND=example-signer' 'RK_KEY_SOURCE_NAME="the other device"'
+      cat <<'EOF'
+rk_key_source_way() {
+  echo "way $1 $2" >>"$RKT_HOOKS"
+  case "${RKT_WAY:-line}" in
+    line) echo "$2's signing key comes from the other device" ;;
+    two) printf '%s\n' "the first line" "the second line" ;;
+    fails) echo "a line before failing"; false; echo "after the failure" ;;
+  esac
+}
+EOF
     fi
     # shellcheck disable=SC2016 # written into the file, expanded when sourced
     [ "$kind" != unset ] || echo ': "$rkt_never_set"'
@@ -274,7 +288,7 @@ rk_key_source() {
 }
 rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
 EOF
-    [ "$kind" = old ] || cat <<'EOF'
+    [ "$kind" = old ] || [ "$kind" = unmarked ] || cat <<'EOF'
 rk_key_source_possible() {
   echo "possible $1" >>"$RKT_HOOKS"
   case "${RKT_POSSIBLE:-yes}" in

@@ -118,6 +118,80 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try UpdateArguments.parse(["--local", "/Users/example/my app", "force"]), again)
     }
 
+    // MARK: - The words, in one call
+
+    func testWordsItDoesntTakeExit2WithTheErrorAndTheHelpOnStderr() async {
+        let refusals = [
+            (["sideways"], "Unknown update option 'sideways'"),
+            (["--version"], "--version needs a version, like 0.1.0"),
+            (["--version", "-1"], "--version needs a version, like 0.1.0"),
+            (["--local", "--version", "1.0.0"], "--local builds your checkout; it cannot be combined with --version"),
+        ]
+        for (words, error) in refusals {
+            let runner = FakeRunner()
+            let lines = ConsoleLines()
+            let status = await updater(runner, lines).run(arguments: words)
+
+            XCTAssertEqual(status, 2, "\(words)")
+            XCTAssertEqual(lines.err, "example-tool: \(error)\n\n\(updater(runner).helpText())", "\(words)")
+            XCTAssertEqual(lines.out, "", "\(words)")
+            XCTAssertEqual(runner.calls, [], "\(words)")
+        }
+    }
+
+    func testHelpInAnySpellingPrintsTheHelpAndExits0() async {
+        for word in ["help", "--help", "-h"] {
+            let runner = FakeRunner()
+            let lines = ConsoleLines()
+            let status = await updater(runner, lines).run(arguments: [word])
+
+            XCTAssertEqual(status, 0, word)
+            XCTAssertEqual(lines.out, updater(runner).helpText(), word)
+            XCTAssertEqual(lines.err, "", word)
+            XCTAssertEqual(runner.calls, [], word)
+        }
+    }
+
+    func testPreviewFetchesTheInstallerAndPassesPreviewWithTheCommandThatInstallsIt() async {
+        let runner = FakeRunner(replies: [
+            (["gh", "api"], FakeReply(stdout: Data("{\n}\n".utf8))),
+            (["env"], FakeReply()),
+        ])
+        let status = await updater(runner).run(arguments: ["preview"])
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.calls.map(\.argv), [
+            fetch,
+            ["env", "RK_INSTALL_RERUN=example-tool update", "bash", "-s", "--", "--preview"],
+        ])
+    }
+
+    func testTheInstallersStatusIsTheCommands() async {
+        let runner = FakeRunner(onPath: ["curl", "bash"], replies: [
+            (["curl"], FakeReply(stdout: Data("{\n}\n".utf8))),
+            (["bash"], FakeReply(status: 7)),
+        ])
+        let status = await updater(runner, curl: true).run(arguments: ["--version", "v1.2.3", "force"])
+
+        XCTAssertEqual(status, 7)
+        XCTAssertEqual(runner.calls.map(\.argv), [rawFetch, ["bash", "-s", "--", "--version", "1.2.3", "--force"]])
+    }
+
+    func testLocalWordsPackageAndInstallTheCheckout() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: scratch.path, temporary: try makeTemporary())
+            .run(arguments: ["local", repo.path, "force"])
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.programCalls.last?.argv.prefix(2), ["bash", repo.appendingPathComponent("install.sh").path])
+        XCTAssertEqual(runner.programCalls.last?.argv.last, "--force")
+    }
+
     // MARK: - A release through curl
 
     func testFetchIsGhUnlessTheAppSaysCurl() {

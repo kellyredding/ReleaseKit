@@ -138,6 +138,19 @@ public struct Updater: Sendable {
         self.temporary = temporary
     }
 
+    /// The whole command, given the words after it: 2 for words it doesn't
+    /// take, said on stderr with the help, else as `run(_:)`.
+    public func run(arguments: [String]) async -> Int32 {
+        let options: UpdateOptions
+        do {
+            options = try UpdateArguments.parse(arguments)
+        } catch {
+            console.err("\(toolName): \(error)\n\n\(helpText())")
+            return 2
+        }
+        return await run(options)
+    }
+
     /// install.sh's exit status, or 1 for a refusal of its own.
     public func run(_ options: UpdateOptions) async -> Int32 {
         if options.help {

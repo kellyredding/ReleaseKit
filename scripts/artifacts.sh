@@ -22,6 +22,32 @@ rk_is_macho() {
 # A key's value in a property list, or nothing. Usage: rk_plist_value PLIST KEY
 rk_plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true; }
 
+# The key of a bundle's Info.plist that holds the commit it was built from.
+RK_BUILD_COMMIT_KEY=RKBuildCommit
+
+# Writes the build's stamp into BUNDLE's Info.plist, before it is signed:
+# CFBundleShortVersionString and CFBundleVersion VERSION, RKBuildCommit COMMIT.
+# Usage: rk_stamp_bundle BUNDLE VERSION COMMIT
+rk_stamp_bundle() {
+  local plist="$1/Contents/Info.plist" key value
+  for key in CFBundleShortVersionString CFBundleVersion "$RK_BUILD_COMMIT_KEY"; do
+    value="$2"
+    [[ "$key" != "$RK_BUILD_COMMIT_KEY" ]] || value="$3"
+    /usr/libexec/PlistBuddy -c "Set :$key $value" "$plist" >/dev/null 2>&1 \
+      || /usr/libexec/PlistBuddy -c "Add :$key string $value" "$plist" >/dev/null \
+      || rk_die "${1##*/}'s Info.plist couldn't be stamped with $key"
+  done
+}
+
+# Refuses BUNDLE unless its Info.plist holds the stamp rk_stamp_bundle writes
+# for VERSION and COMMIT. Usage: rk_check_bundle_stamp BUNDLE VERSION COMMIT
+rk_check_bundle_stamp() {
+  local plist="$1/Contents/Info.plist" have
+  have="$(rk_plist_value "$plist" CFBundleShortVersionString) $(rk_plist_value "$plist" CFBundleVersion) $(rk_plist_value "$plist" "$RK_BUILD_COMMIT_KEY")"
+  [[ "$have" == "$2 $2 $3" ]] \
+    || rk_die "${1##*/} is stamped '$have' (CFBundleShortVersionString, CFBundleVersion, $RK_BUILD_COMMIT_KEY), not '$2 $2 $3'"
+}
+
 # Every Mach-O file inside BUNDLE, its main executable too, one a line.
 rk_bundle_macho() {
   local path

@@ -411,8 +411,8 @@ while IFS= read -r rkr_line; do
   rk_is_bundle "$rkr_bundle" || rk_die "the manifest records $rkr_name, which the archive doesn't hold"
   [[ "$(rk_artifact_sha256 "$rkr_bundle")" == "$rkr_sum" ]] || rk_die "$rkr_name's checksum is not the manifest's"
   rkr_plist="$rkr_bundle/Contents/Info.plist"
-  [[ "$rkr_bundle_version" == "$version" && "$(rk_plist_value "$rkr_plist" CFBundleShortVersionString)" == "$version" ]] \
-    || rk_die "$rkr_name is not version $version"
+  [[ "$rkr_bundle_version" == "$version" ]] || rk_die "$rkr_name is not version $version"
+  rk_check_bundle_stamp "$rkr_bundle" "$version" "${rkr_head:0:12}"
   [[ "$(rk_plist_value "$rkr_plist" CFBundleIdentifier)" == "$rkr_id" ]] \
     || rk_die "$rkr_name's CFBundleIdentifier is not the manifest's $rkr_id"
   [[ "$rkr_id" == "$RK_BINARY_ID_PREFIX" || "$rkr_id" == "$RK_BINARY_ID_PREFIX".* ]] \

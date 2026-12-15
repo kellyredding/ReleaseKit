@@ -61,8 +61,8 @@
 #
 #   rk_checks   the app's gates before the build; a failure stops packaging
 #   rk_build    builds optimized, printing each artifact's path, one a line,
-#               and nothing else on stdout: a binary, or a .app bundle whose
-#               CFBundleShortVersionString is VERSION's
+#               and nothing else on stdout: a binary, or a .app bundle, which
+#               the core stamps with VERSION and the commit (rk_stamp_bundle)
 #
 # and, optionally:
 #
@@ -462,9 +462,6 @@ for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
   rkp_exe="$(rk_plist_value "$rkp_plist" CFBundleExecutable)"
   rk_is_macho "$rkp_bundle/Contents/MacOS/$rkp_exe" \
     || rk_die "$rkp_name's CFBundleExecutable, '$rkp_exe', is no Mach-O file in Contents/MacOS"
-  rkp_bundle_version="$(rk_plist_value "$rkp_plist" CFBundleShortVersionString)"
-  [[ "$rkp_bundle_version" == "$rkp_version" ]] \
-    || rk_die "$rkp_name's CFBundleShortVersionString is '$rkp_bundle_version', but VERSION says $rkp_version. Bump both."
   rkp_bundle_id="$(rk_plist_value "$rkp_plist" CFBundleIdentifier)"
   [[ "$rkp_bundle_id" == "$RK_BINARY_ID_PREFIX" || "$rkp_bundle_id" == "$RK_BINARY_ID_PREFIX".* ]] \
     || rk_die "$rkp_name's CFBundleIdentifier, '$rkp_bundle_id', is not $RK_BINARY_ID_PREFIX or under it"
@@ -495,6 +492,8 @@ for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
   rkp_name="$(basename "$rkp_bundle")"
   [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "the app's build made two bundles named $rkp_name"
   ditto "$rkp_bundle" "$rkp_stage/$rkp_name"
+  # The staged copy is stamped, never the build's own, before it is signed.
+  rk_stamp_bundle "$rkp_stage/$rkp_name" "$rkp_version" "$rkp_commit"
   rkp_staged+=("$rkp_stage/$rkp_name")
 done
 for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
@@ -585,6 +584,7 @@ for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
   rkp_name="$(basename "$rkp_bundle")"
   rkp_bundle_id="$(rk_plist_value "$rkp_stage/$rkp_name/Contents/Info.plist" CFBundleIdentifier)"
   rk_check_bundle_signed "$rkp_how" "$rkp_stage/$rkp_name" "$rkp_bundle_id"
+  rk_check_bundle_stamp "$rkp_stage/$rkp_name" "$rkp_version" "$rkp_commit"
   rkp_bundle_lines+=("$(printf '{"name": "%s", "identifier": "%s", "version": "%s", "sha256": "%s"}' \
     "$rkp_name" "$rkp_bundle_id" "$rkp_version" "$(rk_artifact_sha256 "$rkp_stage/$rkp_name")")")
 done

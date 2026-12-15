@@ -202,15 +202,29 @@ rkt_check "a logged step failing: its log is shown" rkt_says "lint noise on stde
 rkt_check "a logged step failing: its rk_say line shown once, not again from the log" \
   test "$(grep -c 'lint passed in 0 s' "$rkt_tmp/out")" = 1
 
-echo "package-core: a bundle's version and identifier"
+echo "package-core: a bundle's stamp and identifier"
 
 plist="$app/src/viewer/Info.plist"
 cp "$plist" "$rkt_tmp/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$plist"
+# The app's build stamps nothing: another version, no CFBundleVersion.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" -c "Delete :CFBundleVersion" "$plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$plist"
 package
-rkt_check "a bundle at another version: refused" test "$rkt_status" = 1
-rkt_check "a bundle at another version: says so" \
-  rkt_says "Sample Viewer.app's CFBundleShortVersionString is '9.9.9', but VERSION says 0.0.1. Bump both."
+stamp_of() {
+  local key out=""
+  for key in CFBundleShortVersionString CFBundleVersion RKBuildCommit; do
+    out+="$(/usr/libexec/PlistBuddy -c "Print :$key" "$1/Contents/Info.plist" 2>/dev/null || echo "<none>") "
+  done
+  printf '%s' "${out% }"
+}
+commit="$(git -C "$app" rev-parse --short=12 HEAD)"
+rkt_check "a bundle the build left at another version: packages" test "$rkt_status" = 0
+rkt_check "a bundle the build left at another version: stamped with VERSION, twice, and the commit" \
+  test "$(stamp_of "$viewer")" = "0.0.1 0.0.1 $commit"
+rkt_check "the stamp is the manifest's commit" grep -qF "\"commit\": \"$commit\"" "$pkg/manifest.json"
+rkt_check "the stamp is sealed in the bundle's signature" codesign --verify --deep --strict "$viewer"
+rkt_check "the app's own Info.plist is left as it was" \
+  test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 9.9.9
 cp "$rkt_tmp/Info.plist" "$plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.example.other" "$plist"
 package

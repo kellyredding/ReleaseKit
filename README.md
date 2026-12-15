@@ -226,8 +226,12 @@ rk_build() {                                     # prints each artifact's path
 ```
 
 An artifact is a bare binary or a `.app` bundle. `rk_build` prints each one's
-path; a bundle's `CFBundleShortVersionString` must be `VERSION`'s, and its
-`CFBundleIdentifier` `RK_BINARY_ID_PREFIX` or under it. The core writes one
+path; a bundle's `CFBundleIdentifier` must be `RK_BINARY_ID_PREFIX` or under
+it. The core stamps each bundle's `Info.plist` in the archive, before it is
+signed, so the app's `rk_build` only builds: `CFBundleShortVersionString` and
+`CFBundleVersion` are `VERSION`'s, and `RKBuildCommit` the commit it was
+built from, the manifest's `commit`. It checks the stamp after signing, and
+the release checks it again, against `VERSION` and the commit it releases. The core writes one
 archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
 `--local` allows a dirty tree, and signs with the release identity when `op`
@@ -1037,7 +1041,9 @@ rk_key_source() {
    runtime needs entitlements.
 4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
    `rk_preflight` and `rk_manifest_fields` if needed, then source
-   `package-core.sh "$@"`.
+   `package-core.sh "$@"`. `rk_build` only builds: an app that wrote its
+   version or commit into a bundle's `Info.plist` itself stops, since the
+   core stamps each bundle (`RKBuildCommit` for the commit).
 5. Write `bin/release`: define `rk_release_checks`, plus `rk_verify` and
    `rk_description_preamble` if needed, then source `release-core.sh`. A
    check's progress lines go through `rk_say`, so they reach the terminal
@@ -1215,7 +1221,7 @@ alone.
 | Hook | Called by | When | What it returns |
 |---|---|---|---|
 | `rk_checks` | package | before the build | non-zero stops packaging |
-| `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout |
+| `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout; it only builds: the core stamps each bundle's version and commit (`RKBuildCommit`) |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
 | `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |

@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each stand-in, is expanded when it runs
+# approval-source-load.sh, under /bin/bash and this bash, in an environment of
+# nothing else: an installed approval source found on its path, loaded once,
+# and each state it can leave, with its one line; then the frozen list both
+# sides hold to, and the README's section listing it. How bin/release uses
+# what it loads is held in release-core-spec, in the core's own order.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-source-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+scripts="$rkt_root/scripts"
+home="$rkt_tmp/home"
+sources="$home/sources"
+mkdir -p "$sources" "$home/.local/bin" "$rkt_tmp/fakebin"
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+
+# A stand-in approval source at FILE, logging that it was sourced. KIND is
+#   full     guarded on every function the frozen list lets it call; declares
+#            RK_APPROVAL_SOURCE_COMMAND (example-approver); defines all three
+#   plain    as full, declaring nothing
+#   guarded  as plain, guarded on a function no ReleaseKit has
+#   fails    as plain, then returns 1
+#   halfway  defines rk_approve alone
+#   unset    as plain, reading a variable no one set
+#   prints   as plain, printing a line when sourced
+# Usage: approval_source FILE KIND
+approval_source() {
+  local file="$1" kind="$2" guard="rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed"
+  [ "$kind" != guarded ] || guard="$guard rk_from_a_later_release"
+  {
+    echo "declare -F $guard >/dev/null || return 0"
+    echo "echo \"sourced $kind\" >>\"\$RKT_HOOKS\""
+    [ "$kind" != full ] || echo 'RK_APPROVAL_SOURCE_COMMAND=example-approver'
+    [ "$kind" != unset ] || echo ': "$rkt_never_set"'
+    [ "$kind" != prints ] || echo 'echo "an approval source that talks"'
+    echo 'rk_approve() { echo "approve $*" >>"$RKT_HOOKS"; }'
+    [ "$kind" = halfway ] || cat <<'EOF'
+rk_app_option() { case "$1" in --word) RK_OPTION_TAKES=2 ;; *) return 1 ;; esac; }
+rk_approval_help() { echo "Relayed: bin/release --word WORDS"; }
+EOF
+    [ "$kind" != fails ] || echo 'return 1'
+  } >"$file"
+  chmod go-w "$file"
+}
+for kind in full plain guarded fails halfway unset prints; do approval_source "$sources/$kind.sh" "$kind"; done
+printf '#!/bin/sh\nexit 0\n' >"$rkt_tmp/fakebin/example-approver"
+chmod +x "$rkt_tmp/fakebin/example-approver"
+
+# Usage: loads SHELL [NAME=VALUE]... [-- BODY]: approval-source-load.sh after
+# release-core.sh's helpers and approval.sh, as the core has them, the load
+# called twice, then BODY; prints the state, the status and what is defined.
+loads() {
+  local shell="$1" envs=() body=""
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  [ $# -eq 0 ] || body="$2"
+  : >"$RKT_HOOKS"
+  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin RKT_HOOKS="$RKT_HOOKS" RKT_SCRIPTS="$scripts" \
+    RK_TOOL=example-tool ${envs[@]+"${envs[@]}"} "$shell" -c '
+    set -euo pipefail
+    rk_say() { :; }; rk_die() { exit 1; }; rk_usage_die() { exit 2; }
+    . "$RKT_SCRIPTS/approval.sh"
+    . "$RKT_SCRIPTS/approval-source-load.sh"
+    [ -z "${RKT_OWN:-}" ] || rk_approve() { :; }
+    status=0; rk_approval_source_load || status=$?
+    again=0; rk_approval_source_load 2>/dev/null || again=$?
+    echo "state=${RK_APPROVAL_SOURCE_STATE} status=$status again=$again command=${RK_APPROVAL_SOURCE_COMMAND-unset}" \
+      "approve=$(declare -F rk_approve >/dev/null && echo defined) option=$(declare -F rk_app_option >/dev/null && echo defined)"
+    '"$body"
+}
+states() { grep -q "^state=$1 " "$rkt_tmp/out" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+sourced() { grep -c '^sourced' "$RKT_HOOKS" || true; }
+
+for shell in /bin/bash "$BASH"; do
+  sh_name="$($shell -c 'echo "bash ${BASH_VERSINFO[0]}"')"
+  echo "approval-source-load.sh, $sh_name"
+
+  loads "$shell"
+  rkt_check "$sh_name: no path: none, nothing said" eval 'states none && test "$(wc -l <"$rkt_tmp/out" | tr -d " ")" = 1'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh"
+  rkt_check "$sh_name: a file: ready, its two hooks defined, 0" \
+    eval 'states ready && rkt_says "status=0 again=0" && rkt_says "approve=defined option=defined"'
+  rkt_check "$sh_name: a file: sourced once, however often it is loaded" test "$(sourced)" = 1
+  rkt_check "$sh_name: a file: nothing said" test "$(wc -l <"$rkt_tmp/out" | tr -d ' ')" = 1
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/nothing.sh:$sources/plain.sh"
+  rkt_check "$sh_name: a path list: the first that exists" eval 'states ready && test "$(sourced)" = 1'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$home/nothing.sh:$sources/nothing-either.sh"
+  rkt_check "$sh_name: nothing there: missing, its line naming the first path, ~ for HOME" \
+    eval 'states missing && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/nothing.sh" && rkt_says "status=1 again=1"'
+  cp "$sources/plain.sh" "$sources/writable.sh"
+  chmod g+w "$sources/writable.sh"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/writable.sh"
+  rkt_check "$sh_name: a file others may write: writable, never sourced, saying how to load it" \
+    eval 'states writable && test "$(sourced)" = 0 && rkt_says "can be changed by users other than its owner, so it wasn'"'"'t loaded; to load it, run: chmod go-w ~/sources/writable.sh"'
+  for kind in guarded fails halfway; do
+    loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/$kind.sh" RK_DISPLAY_NAME="Example Tool"
+    rkt_check "$sh_name: $kind: old, nothing of it left, its line naming the app" \
+      eval 'states old && rkt_says "approve= option=" && rkt_says "Approving at this machine: the approval source at ~/sources/$kind.sh is older than Example Tool'"'"'s release; install it again"'
+  done
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/unset.sh" -- '[[ $- == *u* ]] && echo "nounset kept"'
+  rkt_check "$sh_name: a file reading an unset variable, under the caller's set -u: ready, set -u as it was" \
+    eval 'states ready && rkt_says "nounset kept"'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/prints.sh" -- 'true'
+  rkt_check "$sh_name: a file that prints: what it says goes to stderr" \
+    eval 'states ready && rkt_says "an approval source that talks"'
+  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin RKT_HOOKS="$RKT_HOOKS" RKT_SCRIPTS="$scripts" \
+    RK_APPROVAL_SOURCE_PATH="$sources/prints.sh" "$shell" -c '
+    rk_say() { :; }; rk_die() { exit 1; }; rk_usage_die() { exit 2; }
+    . "$RKT_SCRIPTS/approval.sh"; . "$RKT_SCRIPTS/approval-source-load.sh"; rk_approval_source_load 2>/dev/null'
+  rkt_check "$sh_name: ...and none to stdout" test ! -s "$rkt_tmp/out"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/full.sh"
+  rkt_check "$sh_name: its command nowhere: its line, then ready all the same" \
+    eval 'states ready && rkt_says "the approval source at ~/sources/full.sh needs example-approver, which isn'"'"'t on PATH or in ~/.local/bin" && rkt_says "command=example-approver"'
+  cp "$rkt_tmp/fakebin/example-approver" "$home/.local/bin/example-approver"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/full.sh" -- 'echo "path=$PATH"'
+  rkt_check "$sh_name: its command in ~/.local/bin: ready, nothing said, the folder last on PATH" \
+    eval 'states ready && rkt_not_says "isn'"'"'t on PATH" && rkt_says "path=/usr/bin:/bin:$home/.local/bin"'
+  rm -f "${home:?}/.local/bin/example-approver"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/full.sh" PATH="$rkt_tmp/fakebin:/usr/bin:/bin" -- 'echo "path=$PATH"'
+  rkt_check "$sh_name: its command on PATH: ready, nothing said, PATH as it was" \
+    eval 'states ready && rkt_not_says "isn'"'"'t on PATH" && rkt_says "path=$rkt_tmp/fakebin:/usr/bin:/bin"'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh" RKT_OWN=1
+  rkt_check "$sh_name: the app's own rk_approve: own, the file never sourced" eval 'states own && test "$(sourced)" = 0'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/full.sh" RK_APPROVAL_SOURCE_COMMAND=from-the-app
+  rkt_check "$sh_name: only the file's own declaration counts" rkt_says "command=example-approver"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/guarded.sh" RK_APPROVAL_SOURCE_COMMAND=from-the-app
+  rkt_check "$sh_name: a file that is too old leaves the declaration as it was" rkt_says "command=from-the-app"
+done
+
+echo "the frozen list"
+
+# Usage: as_api KIND...: the names of approval-source-api.sh's arrays, one a line.
+as_api() {
+  env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
+    '. "$RKT_SCRIPTS/approval-source-api.sh"; for kind in "$@"; do all="RK_APPROVAL_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
+    _ "$@"
+}
+rkt_check "vendored with the scripts (5 calls, 3 slots, 3 inputs, 2 outputs, 1 declaration)" \
+  test "$(as_api CALLS | wc -l | tr -d ' ')/$(as_api SLOTS | wc -l | tr -d ' ')/$(as_api INPUTS | wc -l | tr -d ' ')/$(as_api OUTPUTS | wc -l | tr -d ' ')/$(as_api DECLARATIONS | wc -l | tr -d ' ')" \
+  = 5/3/3/2/1
+gone=""
+for name in $(as_api CALLS); do
+  grep -qE "^$name\(\)" "$scripts/release-core.sh" "$scripts/approval.sh" || gone+="$name "
+done
+for name in $(as_api SLOTS DECLARATIONS); do grep -qw -- "$name" "$scripts/approval-source-load.sh" || gone+="$name "; done
+for name in $(as_api INPUTS OUTPUTS); do grep -qw -- "$name" "$scripts/release-core.sh" "$scripts/approval.sh" || gone+="$name "; done
+rkt_check "every name is still defined, or read, where bin/release has it" test -z "$gone"
+[ -z "$gone" ] || echo "        gone: $gone" >&2
+readme_names="$(sed -n '/^### What an approval source and ReleaseKit hold each other to$/,/^### /p' "$here/../README.md" \
+  | grep -oE '`(rk_[a-z_]+|RK_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u || true)"
+rkt_check "the README's section lists the same functions and names" \
+  test "$readme_names" = "$(as_api CALLS SLOTS INPUTS OUTPUTS DECLARATIONS | sort -u)"
+
+rkt_done approval-source-spec

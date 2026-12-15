@@ -33,6 +33,9 @@
 #                        message (optional; rk_approve may set it)
 #   RK_APPROVAL_NAMES    the names words approving a release must use, comma-
 #                        separated (optional; default RK_TOOL; approval.sh)
+#   RK_APPROVAL_SOURCE_PATH  where an installed approval source lives, whose
+#                        file defines rk_app_option and rk_approve
+#                        (optional; approval-source-load.sh)
 #   RK_BINARY_COPIES, RK_STAGED_PATHS, RK_ALLOWED_LIBRARY_ROOTS, RK_ENTITLEMENTS
 #                        as bin/package takes them (package-core.sh)
 #
@@ -73,6 +76,8 @@ rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$rkr_dir/artifacts.sh"
 # shellcheck source=SCRIPTDIR/approval.sh
 . "$rkr_dir/approval.sh"
+# shellcheck source=SCRIPTDIR/approval-source-load.sh
+. "$rkr_dir/approval-source-load.sh"
 
 # A step's line goes where this script's own output goes, whatever a hook's
 # output is logged or captured into.
@@ -115,6 +120,13 @@ USAGE
     echo
     printf '%s\n' "$RK_HELP"
   fi
+  # An approval source's own help, in a subshell under set -e, never in a ||.
+  if declare -F rk_approval_help >/dev/null; then
+    echo
+    set +e
+    (set -e; rk_approval_help)
+    set -e
+  fi
 }
 
 set -euo pipefail
@@ -128,6 +140,9 @@ RK_DESCRIPTION_NOUN="${RK_DESCRIPTION_NOUN:-$RK_DISPLAY_NAME}"
 rk_settings_check bin/release "$RK_ROOT" || exit 2
 rkr_archs="$(rk_archs_named bin/release)" || exit 2
 rkr_fetch="$(rk_setting fetch "$RK_ROOT")"
+# An installed approval source, once what its guard asks for is defined and
+# before the options, so its rk_app_option takes them.
+rk_approval_source_load || true
 
 dry_run=false
 rkr_fresh=false
@@ -158,6 +173,16 @@ RK_RECORD_LINE="${RK_RECORD_LINE:-}"
 
 # --- The app's approval, before anything else ---------------------------------
 
+# An app that names an approval source has said its releases need one: none
+# loaded refuses a real release, and a dry run, needing none, goes on.
+case "${RK_APPROVAL_SOURCE_STATE:-}" in
+  missing|writable|old)
+    if ! $dry_run; then
+      echo "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." >&2
+      rk_tip NOT_APPROVED
+      exit 1
+    fi ;;
+esac
 # Called bare, not in an if or a ||, so set -e holds inside the hook too; the
 # trap says why the run ended however the hook ends it.
 if declare -F rk_approve >/dev/null; then

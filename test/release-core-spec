@@ -81,6 +81,8 @@ printf '%s\n' \
   'RK_DESCRIPTION_NOUN="${RKT_DESCRIPTION_NOUN:-}"' \
   '[ -z "${RKT_NO_NEW_HOOKS:-}" ] || unset -f rk_verify rk_description_preamble' \
   '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_done' \
+  '[ -z "${RKT_SOURCE_APPROVES:-}" ] || unset -f rk_app_option rk_approve' \
+  'RK_APPROVAL_SOURCE_PATH="${RKT_APPROVAL_SOURCE_PATH:-}"' \
   'RK_ARCHS="${RKT_ARCHS:-}"' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
@@ -389,6 +391,64 @@ rkt_check "RK_SIGNING_PROGRESS_LABEL: names the signing's progress line" \
   rkt_says "==> Signing Sample Viewer.app and the command (op)"
 rkt_check "RK_SIGNING_PROGRESS_LABEL: the key source's label is still RK_SIGNING_LABEL" \
   grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+rm -rf "${app:?}/dist"
+
+# --- An installed approval source, loaded in the core's own order -------------
+
+# A stand-in another app would install: guarded on every function the frozen
+# list lets it call, so loaded before bin/release defines them it would read
+# as too old; its own option, its approval and its help.
+source_file="$HOME/approver/lib/approval-source.sh"
+mkdir -p "$(dirname "$source_file")"
+cat >"$source_file" <<'EOF'
+declare -F rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed >/dev/null || return 0
+rk_app_option() {
+  case "$1" in
+    --word) [ $# -ge 2 ] || rk_usage_die "--word needs the word"; rkt_source_word="$2"; RK_OPTION_TAKES=2 ;;
+    *) return 1 ;;
+  esac
+}
+rk_approve() {
+  echo "source approves $*" >>"$RKT_HOOKS"
+  [ -n "${rkt_source_word:-}" ] || rk_die "the source wants a word"
+  RK_RECORD_LINE="Released on the source's word: $rkt_source_word"
+}
+rk_approval_help() { echo "The source's own help: bin/release --word WORD"; }
+EOF
+chmod go-w "$source_file"
+sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --fresh --dry-run --word yes
+rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
+  eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "older than"'
+rkt_check "...its own option taken, its record line ending the description" rkt_says "Released on the source's word: yes"
+rm -rf "${app:?}/dist"
+rkt_run "$app" env "${sourcing[@]}" RK_HELP="The app's own help." bin/release --help
+rkt_check "--help: the source's help after the app's own" \
+  eval 'test "$rkt_status" = 0 && rkt_says "The source'"'"'s own help: bin/release --word WORD" \
+    && test "$(grep -n "The app'"'"'s own help." "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n "The source'"'"'s own help" "$rkt_tmp/out" | cut -d: -f1)"'
+refuses "the source refusing" 1 "bin/release: the source wants a word" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run
+missing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$HOME/approver/lib/nothing.sh")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" "${missing[@]}" bin/release --fresh --dry-run
+rkt_check "no approval source, a dry run: its line, then on, needing no approval" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/approver/lib/nothing.sh" \
+    && rkt_says "Dry run: stopping before the tag"'
+rm -rf "${app:?}/dist"
+: >"$RKT_HOOKS"
+refuses "no approval source, a real release" 1 \
+  "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." \
+  "${signing[@]}" "${missing[@]}" RK_TIP_NOT_APPROVED="Install the approver." bin/release
+rkt_check "no approval source, a real release: the app's tip after" last_line_is "Install the approver."
+rkt_check "no approval source, a real release: refused before any check" eval '! grep -q "^checks" "$RKT_HOOKS"'
+chmod g+w "$source_file"
+refuses "an approval source others may write, a real release" 1 "nothing can approve this release" \
+  "${signing[@]}" "${sourcing[@]}" bin/release
+chmod go-w "$source_file"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVAL_SOURCE_PATH="$source_file" bin/release --fresh --dry-run
+rkt_check "the app's own rk_approve: the source never loaded" \
+  eval 'test "$rkt_status" = 0 && ! grep -q "^source approves" "$RKT_HOOKS" && grep -q "^approve true" "$RKT_HOOKS"'
 rm -rf "${app:?}/dist"
 
 # --- The main binary's version, fetch and RK_ARCHS -----------------------------

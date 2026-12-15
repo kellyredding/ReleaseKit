@@ -24,6 +24,9 @@
 # old (the file lacks a function this ReleaseKit needs, or failed),
 # no-command (its command is neither on PATH nor in ~/.local/bin) or ready.
 
+# shellcheck source=SCRIPTDIR/source-file.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/source-file.sh"
+
 # Loads the key source RK_KEY_SOURCE_PATH names, once: called again, or in a
 # subshell after, it returns what it returned before, saying nothing. Returns
 # 0 only when the state is ready. Says one line on stderr when the file is
@@ -46,13 +49,10 @@ rk_key_source_load() {
   done
   RK_KEY_SOURCE_STATE=none
   [[ -n "${RK_KEY_SOURCE_PATH:-}" ]] || return 1
-  local rkk_file="" rkk_entry rkk_command rkk_loaded=false rkk_nounset=false
+  local rkk_file="" rkk_command rkk_loaded=false rkk_nounset=false
   local rkk_name="${RK_KEY_SOURCE_NAME-}" rkk_name_set="${RK_KEY_SOURCE_NAME+set}"
   local rkk_was_command="${RK_KEY_SOURCE_COMMAND-}" rkk_was_command_set="${RK_KEY_SOURCE_COMMAND+set}"
-  while IFS= read -r -d : rkk_entry; do
-    if [[ -n "$rkk_entry" && -f "$rkk_entry" ]]; then rkk_file="$rkk_entry"; break; fi
-  done <<<"$RK_KEY_SOURCE_PATH:"
-  if [[ -z "$rkk_file" ]]; then
+  if ! rkk_file="$(rk_source_first "$RK_KEY_SOURCE_PATH")"; then
     RK_KEY_SOURCE_STATE=missing
     return 1
   fi
@@ -82,17 +82,11 @@ rk_key_source_load() {
     return 1
   fi
   rkk_command="${RK_KEY_SOURCE_COMMAND:-}"
-  if [[ -n "$rkk_command" ]] && ! type -P "$rkk_command" >/dev/null; then
-    if [[ -n "${HOME:-}" && -x "$HOME/.local/bin/$rkk_command" ]]; then
-      # Last, never first: the command isn't on PATH, so it is found all the
-      # same, and nothing else in that folder shadows a tool already on PATH.
-      PATH="${PATH:+$PATH:}$HOME/.local/bin"
-    else
-      rk_key_source_unload
-      rk_key_source_say_no_command "$rkk_file" "$rkk_command"
-      RK_KEY_SOURCE_STATE=no-command
-      return 1
-    fi
+  if [[ -n "$rkk_command" ]] && ! rk_source_command "$rkk_command"; then
+    rk_key_source_unload
+    rk_key_source_say_no_command "$rkk_file" "$rkk_command"
+    RK_KEY_SOURCE_STATE=no-command
+    return 1
   fi
   RK_KEY_SOURCE_STATE=ready
   return 0
@@ -107,22 +101,11 @@ rk_key_source_unload() {
 }
 
 # FILE, with a leading HOME as ~. Usage: rk_key_source_shown FILE
-rk_key_source_shown() {
-  if [[ -n "${HOME:-}" && "$1" == "$HOME"/* ]]; then
-    printf '%s' "~${1#"$HOME"}"
-  else
-    printf '%s' "$1"
-  fi
-}
+rk_key_source_shown() { rk_source_shown "$1"; }
 
 # Succeeds when FILE (or what a link names) may be written by its group or by
 # anyone. Usage: rk_key_source_writable FILE
-rk_key_source_writable() {
-  local rkk_mode
-  rkk_mode="$(ls -lLd -- "$1" 2>/dev/null)" || return 1
-  rkk_mode="${rkk_mode%% *}"
-  [[ "${rkk_mode:5:1}" == w || "${rkk_mode:8:1}" == w ]]
-}
+rk_key_source_writable() { rk_source_writable "$1"; }
 
 # Usage: rk_key_source_say_writable FILE
 rk_key_source_say_writable() {

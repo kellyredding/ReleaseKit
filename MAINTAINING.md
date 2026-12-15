@@ -125,6 +125,17 @@ says how in its README commit.
   changed one). The list is `scripts/key-source-api.sh`, vendored so a key
   source's own check can read it, and `test/key-source-spec` fails when a
   listed name is gone or the README's section lists other names.
+- An installed approval source is held the same way, in both directions:
+  what it may call, what `bin/release` asks of its `rk_app_option`,
+  `rk_approve` and `rk_approval_help` (their arguments, what their status and
+  `RK_OPTION_TAKES` mean, what `RK_RECORD_LINE` becomes), and how it is
+  loaded. The list is `scripts/approval-source-api.sh`, and
+  `test/approval-source-spec` fails when a listed name is gone or the README's
+  section lists other names. `release-core.sh` loads it only once `rk_say`,
+  `rk_die`, `rk_usage_die`, `approval.sh` and `RK_DISPLAY_NAME`'s default are
+  in place, since the file's guard reads as too old before them, and before
+  the options, which its `rk_app_option` takes. Both loaders find, refuse and
+  show a file through `scripts/source-file.sh`.
 - 1Password at this machine is waited for by time (`RK_SIGNING_WAIT`), never
   by a count of tries: an unanswered prompt takes `op` about a minute to give
   up (OBSERVED by an adopting app), so twenty tries once kept a signing

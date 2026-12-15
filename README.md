@@ -851,6 +851,79 @@ if ! rk_key_source_can_take example-signing && ! command -v op >/dev/null; then
 fi
 ```
 
+### An installed approval source
+
+Another app may install an approval source for every app to share: a bash
+file that defines the approval hooks, `rk_app_option` and `rk_approve`, with
+the words it takes and the rule it holds them to. An app that uses it sets
+one name, `RK_APPROVAL_SOURCE_PATH`, where the file lives: a path, or several
+separated by `:`, the first that exists the one loaded.
+
+```bash
+RK_APPROVAL_SOURCE_PATH="${RK_APPROVAL_SOURCE_PATH:-$HOME/.example-approver/lib/approval-source.sh}"
+```
+
+`bin/release` loads it through `rk_approval_source_load` once its own
+`rk_say`, `rk_die` and `rk_usage_die`, `approval.sh` and `RK_DISPLAY_NAME`
+are in place, so the file's guard finds them, and before it reads its
+options, so the file's `rk_app_option` takes them. It loads once, and leaves
+what it decided in `RK_APPROVAL_SOURCE_STATE`:
+
+- `own`: the app defines `rk_app_option`, `rk_approve` or
+  `rk_approval_help` itself; the file is never sourced.
+- `none`: no path; no approval check, as without `rk_approve`.
+- `missing`, `writable` or `old`: one line naming the file ("Approving at
+  this machine: there's no approval source at FILE", "… can be changed by
+  users other than its owner, so it wasn't loaded; to load it, run: chmod
+  go-w FILE", "… is older than APP's release; install it again"). A dry run
+  goes on with no approval check; a real release is refused: "bin/release:
+  no approval source could be loaded, so nothing can approve this release; a
+  dry run needs none.", then `RK_TIP_NOT_APPROVED`. An app that names a
+  source has said its releases need one.
+- `ready`: the file's functions are the hooks. A command it declares that is
+  neither on `PATH` nor in `~/.local/bin` gets one line ("… needs COMMAND,
+  which isn't on PATH or in ~/.local/bin"), and the file is ready all the
+  same: it checks its command where it needs it. One found only in
+  `~/.local/bin` has that folder added to `PATH`, last.
+
+`FILE` is shown with `~` for `HOME`; each line goes to stderr, once.
+
+**The file,** sourced inside a function with `set -u` off and its output on
+stderr, prints nothing, sets no shell option and no trap, uses no `declare`
+or `local` at its top level (each would make a variable of the loader's),
+gives every name of its own a prefix of its own (never a bare `message` or
+`words`, and never the core's `version`: it reads the version from
+`rk_approve`'s third argument), and returns 0. Its first line is one
+`declare -F` over every ReleaseKit function it calls, then `|| return 0`, so
+in an app whose ReleaseKit lacks one it reads as too old. It names the app
+only as `RK_APPROVAL_NAMES`' first name or `RK_DISPLAY_NAME`, the way
+`rk_refuse_unnamed` does.
+
+### What an approval source and ReleaseKit hold each other to
+
+An installed approval source runs inside apps on other ReleaseKit releases
+than the one it was built against, so what each side holds the other to is
+a fixed list, kept from 0.5.0 on: a later release may add names, but never
+changes what one means, and a changed function is a function of a new name,
+which the loader then requires. The list is also
+`scripts/approval-source-api.sh`, vendored with the scripts, for the file's
+own check.
+
+- **Functions it may call:** `rk_die MESSAGE`, `rk_say MESSAGE`,
+  `rk_usage_die MESSAGE`, `rk_words_name_app TEXT` and
+  `rk_refuse_unnamed WHAT [WHY]`, as `bin/release` and `approval.sh` give
+  them.
+- **Functions it defines:** `rk_app_option OPTION [VALUE]` (0 having set
+  `RK_OPTION_TAKES` to 1 or 2, non-zero for "not mine"),
+  `rk_approve DRY_RUN TOOL VERSION` (non-zero, or an exit, refuses; it may
+  set `RK_RECORD_LINE`, which ends the description and is the tag's second
+  message), and, optionally, `rk_approval_help` (lines `bin/release --help`
+  prints after the app's own help).
+- **Names it reads:** `RK_APPROVAL_NAMES`, `RK_DISPLAY_NAME` and `RK_TOOL`.
+- **Names it sets:** `RK_OPTION_TAKES` and `RK_RECORD_LINE`, from its
+  functions, and `RK_APPROVAL_SOURCE_COMMAND`, the command its functions
+  run, at its top level.
+
 ### The 1Password wait, for a key source
 
 An installed key source runs inside apps on other ReleaseKit releases than
@@ -1047,6 +1120,7 @@ reaches ReleaseKit.
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
+| `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_TIP_<NAME>` | package, release | no | one line of the app's own advice, printed after the refusal `NAME` names ("Tips", below) |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
@@ -1130,6 +1204,7 @@ alone.
 | `rk_release_checks` | release | before packaging, in a subshell | non-zero stops the release |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |
+| `rk_approval_help` | release | for `--help`, after `RK_HELP`, in a subshell under `set -e`; an installed approval source's, or the app's own | prints its lines; its status is ignored |
 | `rk_verify PKG VERSION` | release | once ReleaseKit's verification passes, before the tag, in a subshell; `PKG` is the unpacked archive folder | 0 goes on; anything else stops the release, its own output saying why |
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |

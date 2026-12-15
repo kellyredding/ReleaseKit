@@ -12,7 +12,7 @@ final class ScriptsTests: XCTestCase {
             "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
             "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
             "test/op-ask-spec", "test/install-core-spec", "test/side-by-side-spec", "test/key-source-spec",
-            "test/check-tooling-spec", "test/keystore-spec",
+            "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -62,6 +62,10 @@ final class ScriptsTests: XCTestCase {
 
     func testABundleSignedAndVerifiedWithAThrowawayIdentity() throws {
         try assertPasses(["test/bundle-spec"])
+    }
+
+    func testAnInstalledApprovalSourceLoads() throws {
+        try assertPasses(["test/approval-source-spec"])
     }
 
     func testApprovalWordsNameTheAppAsAWordOfItsOwn() throws {

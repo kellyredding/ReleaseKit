@@ -4,7 +4,9 @@
 # process group of its own, a line as each ends, a failed job's log shown
 # readably, a stop on the first failure, a kill for a job that outlives its
 # grace, an interrupt that leaves nothing behind (checked by the pids each job
-# records), the refusals, and the script run from an app's vendor/ReleaseKit/.
+# records), bash's own lines from a job's fork kept off stderr while real
+# errors still reach it, the refusals, and the script run from an app's
+# vendor/ReleaseKit/.
 # Every case runs under /bin/bash and this spec's bash.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -52,6 +54,10 @@ rkt_await() {
 # Usage: rkt_has_lines FILE N: FILE holds N lines or more.
 rkt_has_lines() { [ "$(wc -l <"$1" | tr -d ' ')" -ge "$2" ]; }
 [ -z "${RKT_CALLER_TRAP:-}" ] || trap "$RKT_CALLER_TRAP" INT
+# With RKT_FD9, the caller holds fd 9 open on that file; with RKT_XTRACE, it
+# runs traced.
+[ -z "${RKT_FD9:-}" ] || exec 9>>"$RKT_FD9"
+[ -z "${RKT_XTRACE:-}" ] || set -x
 # With RKT_UNGUARDED, called bare under set -euo pipefail with no set +e, as
 # an app's release checks may: a failed run ends the caller with its status.
 [ -z "${RKT_UNGUARDED:-}" ] || rk_side_by_side "$@"
@@ -215,6 +221,38 @@ echo "slow ran to its end"'
   rkt_check "$v, without --stop-on-failure: the rest run to their end" \
     grep -qx '    slow passed in [0-9]* s' "$rkt_tmp/out"
   rkt_check "$v, without --stop-on-failure: RK_STOPPED empty" result_is "status=1 failed=bad stopped="
+
+  # --- The runner's stderr ------------------------------------------------------
+  # Under heavy load bash may write a line of its own from a job's fork, before
+  # the job's redirections, when the child can't set its process group; nothing
+  # raises that on demand. Traced, bash writes its trace of the forked command
+  # at that same point, to the same stderr (MEASURED, /bin/bash 3.2 and bash
+  # 5.3), so that line stands in for it.
+  sbs_case stderr
+  job loud 'echo "the job'\''s own stderr" >&2
+if { true >&9; } 2>/dev/null; then echo "fd 9 open"; else echo "fd 9 closed"; fi'
+  RKT_XTRACE=1 sbs_run "$RKT_CASE/logs" loud
+  rkt_check "$v, traced: passes" test "$rkt_status" = 0
+  rkt_check "$v, traced: bash's line from the fork reaches no one" eval '! grep -q "rk_sbs_run loud " "$rkt_tmp/err"'
+  rkt_check "$v, traced: the forked runner's own lines still reach stderr" err_says "rk_sbs_status=0"
+  rkt_check "$v, the job's own stderr: in its log" grep -qx "the job's own stderr" "$RKT_CASE/logs/loud.log"
+  rkt_check "$v, the job: no descriptor of the runner's left open to it" grep -qx "fd 9 closed" "$RKT_CASE/logs/loud.log"
+  sbs_run "$RKT_CASE/logs" loud
+  rkt_check "$v, untraced: nothing on stderr" test "$rkt_status/$(wc -c <"$rkt_tmp/err" | tr -d ' ')" = 0/0
+  job mine 'echo "to the caller'\''s fd 9" >&9'
+  RKT_FD9="$RKT_CASE/nine" sbs_run "$RKT_CASE/logs" mine
+  rkt_check "$v, the caller holding fd 9: its jobs still write there" \
+    test "$rkt_status/$(cat "$RKT_CASE/nine" 2>/dev/null)" = "0/to the caller's fd 9"
+  rkt_check "$v, the caller holding fd 9: nothing on stderr" test ! -s "$rkt_tmp/err"
+  # A real error in the fork, after its redirections: the job's log can't be
+  # written.
+  sbs_case unwritable
+  job loud 'echo "never logged"'
+  chmod 555 "$RKT_CASE/logs"
+  sbs_run "$RKT_CASE/logs" loud
+  chmod 755 "$RKT_CASE/logs"
+  rkt_check "$v, a log it can't write: the job fails" test "$rkt_status" = 1
+  rkt_check "$v, a log it can't write: bash's error reaches stderr" err_says "loud.log: Permission denied"
 
   # --- --stop-on-failure ------------------------------------------------------
   sbs_case stop

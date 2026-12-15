@@ -23,7 +23,7 @@ rk_side_by_side() {
   local rk_sbs_stop_on_failure=false rk_sbs_logdir rk_sbs_name rk_sbs_i rk_sbs_how=""
   local rk_sbs_pending rk_sbs_stopping=false rk_sbs_traps rk_sbs_monitor=false
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
-  local rk_sbs_interrupted="" rk_sbs_forking=false
+  local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -75,6 +75,11 @@ rk_side_by_side() {
   rk_sbs_started=$SECONDS
   rk_sbs_traps="$(trap -p INT TERM HUP)"
   case "$-" in *m*) rk_sbs_monitor=true ;; esac
+  # Each fork's stderr is /dev/null, the job's own handed back through fd 9,
+  # so bash's line from a forked job that couldn't set its process group goes
+  # nowhere: noise, as the job is still in a group of its own (MEASURED, 3 in
+  # 2000 forks beside 48 CPU burners). Only while the caller holds no fd 9.
+  { true >&9; } 2>/dev/null || rk_sbs_quiet=true
   trap 'rk_sbs_interrupt INT' INT
   trap 'rk_sbs_interrupt TERM' TERM
   trap 'rk_sbs_interrupt HUP' HUP
@@ -85,7 +90,11 @@ rk_side_by_side() {
     # starts in a process group of its own; left on, every poll's sleep would be.
     rk_sbs_forking=true
     set -m
-    rk_sbs_run "$rk_sbs_name" "$rk_sbs_logdir" &
+    if $rk_sbs_quiet; then
+      { rk_sbs_run "$rk_sbs_name" "$rk_sbs_logdir" 2>&9 9>&- & } 9>&2 2>/dev/null
+    else
+      rk_sbs_run "$rk_sbs_name" "$rk_sbs_logdir" &
+    fi
     rk_sbs_pids+=("$!")
     rk_sbs_forking=false
     $rk_sbs_monitor || set +m

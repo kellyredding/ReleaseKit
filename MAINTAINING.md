@@ -219,7 +219,12 @@ says how in its README commit.
   3.2 and bash 5.3, a background subshell and a sleep it started alike), so a
   stop's `TERM` and `KILL` to the group reach them all. Left on, every
   poll's `sleep` would be a group of its own too. A job in its own group never
-  hears the terminal's Ctrl-C; the runner's trap stops it.
+  hears the terminal's Ctrl-C; the runner's trap stops it. Under heavy load
+  the forked child sometimes can't set its process group and bash says so on
+  stderr, though the job still lands in a group of its own (MEASURED, 3 in
+  2000 forks beside 48 CPU burners): so the fork's stderr is `/dev/null`, the
+  job's own handed back through fd 9, and only while the caller holds no fd 9,
+  whose jobs would otherwise lose it.
 - On an interrupt the runner stops every job with no second signal cutting
   the stop short, puts the caller's traps back, and then, with no trap of the
   caller's for that signal, sends it to its own shell, so the caller ends by

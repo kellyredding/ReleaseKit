@@ -8,7 +8,18 @@ name an app has comes in as a name, a choice or a hook (below), which lets
 any app take it and keeps the repository fit to open. `bin/check-boundary`
 refuses the names it knows in every file and file name, and `swift test` runs
 it with its own test. The only exceptions are this repository's URL in
-`README.md` and here, and the `Copyright` line of `LICENSE`.
+`README.md` and here, and the holder's name on the `Copyright` line of
+`LICENSE`.
+
+It refuses private details too: an email address, a 1Password account host
+or a vault named in an `op://` reference, a tailnet or machine under `ts.net`,
+and a home folder under `/Users`. An example uses a placeholder instead, and
+only these pass: the word `example` (or `Example`, `EXAMPLE`) as the whole
+name, as in `example.1password.com`, `example.ts.net`, `op://Example/Item` and
+`/Users/example`; an address at `example.com`, `example.org` or `example.net`,
+or under `.test`, `.example`, `.invalid` or `.localhost`; the vault `Vault`
+(`VAULT`, `vault`); the folders `/Users/name` and `/Users/Shared`; and a form
+that names nothing, such as `<vault>`, `<host>.<tailnet>.ts.net` or `$USER`.
 
 ## One way for every app
 

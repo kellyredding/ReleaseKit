@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The boundary's own test: a clean copy of this checkout passes; each word the
 # boundary refuses, planted alone in a fresh copy, fails it with the planted
-# file and line named; a file named for one fails naming its path; near misses
-# and the two allowances pass, and the allowances allow nothing else.
+# file and line named; a file named for one fails naming its path; near misses,
+# placeholders and the two allowances pass, and allow nothing else. A private
+# value planted here is made up, and split with '' so this file holds none.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-boundary.XXXXXX")"
@@ -47,6 +48,12 @@ refused=(
   'a-plus' 'a_plus' 'A_PLUS_LEAD_PROJECT' 'APlus' 'A Plus' 'A+' 'workspace_id' 'signing-route.sh' 'ap_signing_obtain'
   'com.kellyredding.Example' 'Kelly' 'kelly' 'Galaxy' 'Assist Ant' 'claude-persona' 'Conduit' 'Berth' 'Trellis'
   'Mac' 'this mac' 'phone' 'Phone' 'Android' 'android-keystore' 'mac-p12'
+  'Kaj''abi' 'KAJ''ABI' 'acme-kaj''abi-app'
+  'pat@''acme.dev' 'release-bot+ci@''mail.acme.co.uk' 'pat@example.com''pany.dev' 'example@example.com, pat@''acme.dev'
+  'acme-team.1pass''word.com' 'ACME.1pass''word.eu' 'my.1pass''word.com'
+  'op:''//Acme Signing/Release Key' 'op:''//Private/Item' 'op:''//Vaults/Item' 'op://Vault/Item op:''//Acme/Key'
+  'tail1a2b3.ts''.net' 'build-box.tail1a2b3.ts''.net' 'https://build-box.acme-corp.ts''.net:8443' 'build-box.example.ts''.net'
+  '/Us''ers/pat' '/Us''ers/pat/projects/app' '/Us''ers/examples' '/Users/example /Us''ers/pat'
 )
 for word in "${refused[@]}"; do
   tcb_copy
@@ -60,12 +67,23 @@ tcb_refuses "a file named hub.sh" "test/fixtures/hub.sh"
 tcb_copy
 mkdir "$tmp/copy/Galaxy"
 tcb_refuses "a folder named Galaxy" "Galaxy"
+tcb_copy
+: >"$tmp/copy/test/fixtures/build-box.tail1a2b3.ts"".net"
+tcb_refuses "a file named for a tailnet host" "test/fixtures/build-box"
 
-for word in 'GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+'; do
+# shellcheck disable=SC2016 # a placeholder may be a variable, kept literal
+for word in 'GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+' \
+  'react@18.3.1' '"${list[@]}"' '1password.com' 'notes.ts' '/Users' '/usr/local' \
+  'example@example.com' 'pat@example.org' 'pat@mail.example.net' 'pat@build.test' 'pat@host.invalid' 'Pat <pat@example.com>.' \
+  'example.1password.com' 'Example.1password.ca' '<account>.1password.com' \
+  'op://Vault/Item' 'op://Vault/Item/field' 'op://Vault' 'op://VAULT/ITEM' 'op://vault/item' 'op://Example/Item' \
+  'op://<vault>/<item>' 'op://$VAULT/$ITEM' 'op://${vault}/${item}' \
+  'example.ts.net' 'example.example.ts.net' '<host>.example.ts.net' '<host>.<tailnet>.ts.net' 'https://example.ts.net:8443' \
+  '/Users/example' '/Users/example/my app' '/Users/name' '/Users/Shared/Data' '/Users/<name>' '/Users/$USER' '/Users/${USER}'; do
   tcb_copy
   printf 'import Foundation\n\n// %s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
   tcb_run
-  [ "$tcb_status" = 0 ] || tcb_fail "the near miss '$word' fails: $tcb_output"
+  [ "$tcb_status" = 0 ] || tcb_fail "the near miss or placeholder '$word' fails: $tcb_output"
 done
 
 url='https://github.com/kellyredding/ReleaseKit.git'
@@ -86,6 +104,10 @@ tcb_refuses "another of the owner's repositories in README.md" "README.md:"
 tcb_copy
 printf '\nKelly\n' >>"$tmp/copy/LICENSE"
 tcb_refuses "a name on a LICENSE line other than Copyright" "LICENSE:"
+tcb_copy
+copyright="$(grep '^Copyright ' "$root/LICENSE")"
+printf '%s <pat@''acme.dev>\n' "$copyright" >"$tmp/copy/LICENSE"
+tcb_refuses "an address on LICENSE's Copyright line" "LICENSE:1:"
 
 if [ "$failures" -ne 0 ]; then
   echo "test-check-boundary: $failures failed" >&2

@@ -28,6 +28,9 @@
 #                  and bundle must verify, signed with that certificate, or
 #                  nothing is installed (default: unset, no pin)
 #   RK_IDENTITY    with RK_RELEASE_SHA1, the name each must be signed by too
+#   RK_CERTIFICATE the pinned certificate, a DER file under the app's root, in
+#                  place of RK_RELEASE_SHA1: bin/assemble writes its SHA-1 in
+#                  as RK_RELEASE_SHA1, and the installer never reads the file
 #   RK_INSTALLED_PATHS  paths in the archive folder, as RK_STAGED_PATHS staged
 #                  them, installed at the same path under RK_ROOT_DIR, never
 #                  writable by group or others (default: none)
@@ -131,6 +134,10 @@ for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
      && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != *.app ]] \
     || rk_die "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, the record or a bundle, not $rki_p"
 done
+# bin/assemble writes the certificate's SHA-1 in; the file itself is never
+# read here, where it would be whatever sits in the folder this runs from.
+[[ -z "${RK_CERTIFICATE:-}" || -n "${RK_RELEASE_SHA1:-}" ]] \
+  || rk_die "this installer names a pinned certificate but holds no pin; nothing was installed."
 case "${RK_LAUNCH_SERVICES:-false}" in
   true|false) ;;
   *) rk_die "RK_LAUNCH_SERVICES takes true or false, not ${RK_LAUNCH_SERVICES}" ;;

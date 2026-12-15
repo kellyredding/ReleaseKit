@@ -134,7 +134,18 @@ URLs, and is itself fetched with `curl` from the default branch
 (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh | bash`).
 An `install.app.sh` that sets `RK_RELEASE_SHA1`, and `RK_IDENTITY` with it,
 installs nothing that isn't signed with that certificate, by that name, an
-archive from `--from` included. With more than one binary, the summary says
+archive from `--from` included. In place of `RK_RELEASE_SHA1` it may name the
+certificate itself, `RK_CERTIFICATE=certificates/release.der`, a DER file
+under the app's root: `bin/assemble` writes its SHA-1 into the assembly's
+header as `RK_RELEASE_SHA1`, and the installer never reads the file, which
+wherever `install.sh` is piped in would be whatever sits in that folder.
+`bin/check` fails, naming the pin, when the written-in SHA-1 isn't the file's;
+both set, a path outside the root, a file that isn't there or isn't DER are
+refused by `bin/assemble` and `bin/check` alike; and `bin/release` refuses,
+before anything slow, an `install.sh` pinned to another certificate than the
+one the release is signed and verified against. `install.app.sh` sets names
+and defines hooks, and runs nothing else at its top level: ReleaseKit's tools
+read a name from it by sourcing it alone. With more than one binary, the summary says
 `Binaries:  N in DIR (linked into ~/.local/bin)` and the install `Installed N
 binaries`; one binary keeps its `Binary:` and `Installed NAME` lines, and each
 helper its own. The summary's "Signed by:" line names one
@@ -413,7 +424,13 @@ RK_SIGNING_OP_ACCOUNT_VAR=EXAMPLE_TOOL_SIGNING_OP_ACCOUNT   # its value: the op 
 RK_SIGNING_OP_ITEM_VAR=EXAMPLE_TOOL_SIGNING_OP_ITEM         # its value: op://VAULT/ITEM
 RK_IDENTITY="Example Tool Release Signing"
 RK_RELEASE_SHA1="…"   # bin/signing-identity show prints it
+# or, in its place, the certificate itself, which bin/signing-identity create writes:
+# RK_CERTIFICATE=certificates/release.der
 ```
+
+`bin/signing-identity pin` prints the pinned SHA-1, `RK_RELEASE_SHA1`'s or
+the certificate's, with neither `op` nor the two variables, for a line that
+enrols the identity elsewhere (`--pin "sha1:$(bin/signing-identity pin)"`).
 
 Signing fetches the identity into a throwaway keychain, checks it is the
 pinned one, signs, and deletes the keychain. The login keychain is never used.
@@ -920,7 +937,8 @@ rk_key_source() {
      signature, say).
 3. Set the required names: `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
    `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS`, `RK_IDENTITY`, `RK_RELEASE_SHA1`
-   and the two `RK_SIGNING_OP_*_VAR`. Then set any optional name the app
+   (or `RK_CERTIFICATE`, the certificate itself) and the two
+   `RK_SIGNING_OP_*_VAR`. Then set any optional name the app
    needs, each in the script that reads it ("Settings and hooks"). Where its
    messages should read differently from `RK_TOOL`: `RK_DISPLAY_NAME` for its
    name, `RK_DESCRIPTION_NOUN` for what the release description calls it,
@@ -946,14 +964,15 @@ rk_key_source() {
    the app"), rather than matching names itself.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
-     needed, `RK_ARCHS` as in step 3, and `RK_RELEASE_SHA1` and
-     `RK_IDENTITY` if it must refuse anything not signed with the pinned
-     certificate), then run `vendor/ReleaseKit/bin/assemble`, and again after
-     changing `fetch`.
+     needed, `RK_ARCHS` as in step 3, and `RK_CERTIFICATE` (or
+     `RK_RELEASE_SHA1`) and `RK_IDENTITY` if it must refuse anything not
+     signed with the pinned certificate), then run
+     `vendor/ReleaseKit/bin/assemble`, and again after changing `fetch` or
+     the certificate.
    - **Your own:** set `installer=own`, and keep `RULES.md`, fetching as
      `fetch` says.
 8. Make the signing identity with `bin/signing-identity create`, and pin its
-   SHA-1. To get the key from a key source another app installs, set
+   SHA-1, or commit the certificate it writes at `RK_CERTIFICATE`. To get the key from a key source another app installs, set
    `RK_KEY_SOURCE_PATH` to its file, and nothing else ("An installed key
    source"). To get it some other way of the app's own, define
    `rk_key_source`, plus `rk_key_done` if the key comes back as `remote`,
@@ -1031,7 +1050,8 @@ reaches ReleaseKit.
 | `RK_TIP_<NAME>` | package, release | no | one line of the app's own advice, printed after the refusal `NAME` names ("Tips", below) |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed |
-| `RK_PIN_WHERE` | signing | no | where the app keeps its pin, for messages |
+| `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1 |
+| `RK_PIN_WHERE` | signing | no (`the certificate RK_CERTIFICATE`, or `RK_RELEASE_SHA1 in the app's settings`) | where the app keeps its pin, for messages |
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
 | `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |
 | `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |

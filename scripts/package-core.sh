@@ -290,10 +290,15 @@ if [[ "$rkp_sign" == "op" ]]; then
   . "$rkp_dir/signing-env.sh"
   rk_key_source_load || true
 fi
+# An ad hoc build installs nowhere a pinned install.sh runs, but the installer test.
+rkp_adhoc_note=""
+if [[ "$(rk_setting installer "$RK_ROOT")" == assembled && -n "$(rk_install_app_pin bin/package "$RK_ROOT" 2>/dev/null || true)" ]]; then
+  rkp_adhoc_note=" (a pinned install.sh refuses it; make install-test passes it)"
+fi
 if $rkp_local && [[ "$rkp_local_sign" == op && "$rkp_sign" == op ]] \
    && ! command -v op >/dev/null && ! declare -F rk_key_source >/dev/null; then
   echo "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed." >&2
-  echo "To build without it: bin/package --local --sign adhoc" >&2
+  echo "To build without it: bin/package --local --sign adhoc$rkp_adhoc_note" >&2
   rk_tip MISSING_TOOL
   exit 1
 fi
@@ -307,7 +312,7 @@ if [[ "$rkp_sign" == "op" ]]; then
   (rk_require_signing_env bin/package) || rkp_ready=false
   (rk_require_pin bin/package) || rkp_ready=false
   if ! $rkp_ready; then
-    $rkp_local && echo "To build without them: bin/package --local --sign adhoc" >&2
+    $rkp_local && echo "To build without them: bin/package --local --sign adhoc$rkp_adhoc_note" >&2
     exit 2
   fi
 fi

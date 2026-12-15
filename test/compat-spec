@@ -9,7 +9,9 @@
 # v0.3.2's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once temporary
 # paths, commits, checksums, dates and sizes are masked. Lines meant for every
 # app, added to the fixtures by hand: the manifest's archs, min_macos and
-# binary_versions, which every archive carries. gh, op, security,
+# binary_versions, which every archive carries, and, its install.sh being
+# pinned, the note after "bin/package --local --sign adhoc" that a pinned
+# install.sh refuses such a build. gh, op, security,
 # codesign and curl are fakes, PATH holds nothing else but the system's and jq,
 # and HOME is a sandbox.
 set -euo pipefail

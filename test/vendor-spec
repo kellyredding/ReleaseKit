@@ -170,6 +170,74 @@ rkt_run "$app" shellcheck install.sh
 rkt_check "fetch=curl, assembled again: shellcheck passes it" test "$rkt_status" = 0
 cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "no RK_CERTIFICATE: the assembly's header holds no pin" \
+  test -z "$(sed -n '1,8{/^RK_RELEASE_SHA1=/p;}' "$app/install.sh")"
+
+# --- RK_CERTIFICATE: the pin written in, never read at install --------------------
+
+# A DER certificate made for the run. Usage: make_der FILE
+make_der() {
+  mkdir -p "$(dirname "$1")"
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$rkt_tmp/der-key.pem" -out "$1" -outform DER -days 1 \
+    -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
+}
+sha1_of() { shasum -a 1 "$1" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]'; }
+make_der "$app/certificates/release.der"
+der_sha1="$(sha1_of "$app/certificates/release.der")"
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$app/install.app.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "bin/assemble writes the DER's SHA-1 into the header, naming the file" \
+  test "$(sed -n 8p "$app/install.sh")" = "RK_RELEASE_SHA1=$der_sha1   # the SHA-1 of install.app.sh's RK_CERTIFICATE, certificates/release.der"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and bin/check passes it" test "$rkt_status" = 0
+rkt_run "$app" shellcheck install.sh
+rkt_check "...and shellcheck passes it" test "$rkt_status" = 0
+cp "$app/certificates/release.der" "$rkt_tmp/release.der"
+make_der "$app/certificates/release.der"
+check_fails "the certificate replaced, not assembled again" \
+  "install.sh pins certificate SHA-1 $der_sha1, but install.app.sh's RK_CERTIFICATE, certificates/release.der, is $(sha1_of "$app/certificates/release.der"): run vendor/ReleaseKit/bin/assemble"
+cp "$rkt_tmp/release.der" "$app/certificates/release.der"
+cp "$app/install.sh" "$rkt_tmp/pinned-install.sh"
+sed -i '' "8s/=$der_sha1/=0123456789ABCDEF0123456789ABCDEF01234567/" "$app/install.sh"
+check_fails "the pin edited by hand" "install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but"
+sed -i '' '8d' "$app/install.sh"
+check_fails "an install.sh with the certificate and no pin" "install.sh pins certificate SHA-1 none, but"
+mkdir -p "$rkt_tmp/elsewhere"
+rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" --no-register
+rkt_check "...which refuses before anything is fetched" \
+  eval 'test "$rkt_status" = 1 && rkt_says "install.sh: this installer names a pinned certificate but holds no pin; nothing was installed."'
+cp "$rkt_tmp/pinned-install.sh" "$app/install.sh"
+# A file planted where the downloaded install.sh runs is never the pin.
+make_der "$rkt_tmp/elsewhere/certificates/release.der"
+mkdir -p "$rkt_tmp/pin-stage/sample-tool/bin"
+cp /usr/bin/true "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool"
+codesign --force --sign - "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool" 2>/dev/null
+printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$rkt_tmp/pin-stage/sample-tool/manifest.json"
+(cd "$rkt_tmp/pin-stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/pin-archive.tar.gz" sample-tool)
+rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" \
+  --from "$rkt_tmp/pin-archive.tar.gz" --no-register
+rkt_check "a certificate planted where install.sh runs: never read, the written-in pin holds" \
+  rkt_says "not the pinned $der_sha1"
+# shellcheck disable=SC2034 # says is read by the eval'd checks
+for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der" "certificates/text.der"; do
+  cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+  case "$bad" in
+    both) printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' "RK_RELEASE_SHA1=$der_sha1" >>"$app/install.app.sh"
+          says="install.app.sh sets both RK_CERTIFICATE and RK_RELEASE_SHA1: keep RK_CERTIFICATE alone" ;;
+    /*|../*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE is $bad: it takes a path under the app's root." ;;
+    *nothing*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE names $bad, which isn't there." ;;
+    *) printf 'not a certificate\n' >"$app/certificates/text.der"
+       printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="$bad isn't a DER certificate." ;;
+  esac
+  rkt_run "$app" vendor/ReleaseKit/bin/assemble
+  rkt_check "bin/assemble refuses RK_CERTIFICATE $bad, naming it" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "bin/check refuses RK_CERTIFICATE $bad too" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+done
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+rm -rf "${app:?}/certificates"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
 
 # --- An app that keeps its own installer ----------------------------------------
 

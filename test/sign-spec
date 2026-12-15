@@ -858,6 +858,34 @@ rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c \
   'RK_PIN_WHERE="THE_PIN in bin/lib/settings.sh"; . "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1=""; rk_require_pin test'
 rkt_check "rk_require_pin names where the app keeps its pin" rkt_says "THE_PIN in bin/lib/settings.sh is empty"
 
+# RK_CERTIFICATE: a DER certificate made here for the run, its SHA-1 the pin.
+certs="$rkt_tmp/certs"
+mkdir -p "$certs/root/certificates"
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$certs/key.pem" -out "$certs/root/certificates/release.der" \
+  -outform DER -days 1 -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
+der_sha1="$(shasum -a 1 "$certs/root/certificates/release.der" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+printf 'not a certificate\n' >"$certs/root/certificates/text.der"
+# Usage: certificate_case CERTIFICATE [SHA1]: rk_require_pin under RK_ROOT, then the pin and where it is.
+certificate_case() {
+  rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" RK_CERTIFICATE="$1" RK_RELEASE_SHA1="${2:-}" bash -c \
+    '. "$RKT_SCRIPTS/signing-env.sh"; rk_require_pin test; rk_require_pin again; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
+}
+certificate_case certificates/release.der
+rkt_check "RK_CERTIFICATE: the pin is the DER's SHA-1, upper case, and asking again agrees" \
+  eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 "'
+rkt_check "RK_CERTIFICATE: RK_PIN_WHERE names the certificate" rkt_says "where=the certificate certificates/release.der"
+certificate_case certificates/nothing.der
+rkt_check "RK_CERTIFICATE not there: exits 2, saying so and how to make it" \
+  eval 'test "$rkt_status" = 2 && rkt_says "test: no signing identity is pinned: the certificate certificates/nothing.der isn'"'"'t there." && rkt_says "bin/signing-identity create"'
+certificate_case certificates/text.der
+rkt_check "RK_CERTIFICATE not DER: exits 2, saying so" \
+  eval 'test "$rkt_status" = 2 && rkt_says "test: the certificate certificates/text.der isn'"'"'t a DER certificate."'
+certificate_case certificates/release.der "$der_sha1"
+rkt_check "RK_CERTIFICATE and RK_RELEASE_SHA1 both set by the app: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "the app sets both RK_CERTIFICATE (certificates/release.der) and RK_RELEASE_SHA1"'
+rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c '. "$RKT_SCRIPTS/signing-env.sh"; echo "where=$RK_PIN_WHERE"'
+rkt_check "no RK_CERTIFICATE: RK_PIN_WHERE as before" rkt_says "where=RK_RELEASE_SHA1 in the app's settings"
+
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait, lines and rk_fetch_failed as sign.sh.
@@ -1025,6 +1053,17 @@ rkt_check "signing-identity refuses a malformed item" rkt_says "must be a 1Passw
 identity other
 rkt_check "signing-identity refuses a verb it doesn't know" test "$rkt_status" = 2
 rkt_check "signing-identity: no refusal reached 1Password" test "$(rkt_calls op)" = 0
+identity pin RK_ROOT="$certs/root" RK_CERTIFICATE=certificates/release.der
+rkt_check "signing-identity pin, RK_CERTIFICATE: the DER's SHA-1 alone, with no account set" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "$der_sha1"'
+identity pin RK_RELEASE_SHA1="$der_sha1"
+rkt_check "signing-identity pin, RK_RELEASE_SHA1: that, alone" eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "$der_sha1"'
+identity pin
+rkt_check "signing-identity pin, nothing pinned: rk_require_pin's refusal" \
+  eval 'test "$rkt_status" = 2 && rkt_says "no signing identity is pinned"'
+identity create RK_ROOT="$certs/root" RK_CERTIFICATE=certificates/release.der SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com
+rkt_check "signing-identity create, a certificate already at RK_CERTIFICATE: refused before 1Password" \
+  eval 'test "$rkt_status" = 1 && rkt_says "the certificate certificates/release.der is already there" && test "$(rkt_calls op)" = 0'
 
 rm -f "${rkt_tmp:?}/logs/op-ended"
 began=$SECONDS

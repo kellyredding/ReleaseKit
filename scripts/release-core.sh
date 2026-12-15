@@ -18,7 +18,10 @@
 #                        is self-signed" (optional; default RK_DISPLAY_NAME)
 #   RK_REPO              owner/name on GitHub
 #   RK_ASSET             the archive's name, as bin/package writes it
-#   RK_IDENTITY          the signing identity's common name
+#   RK_IDENTITY          the signing identity's common name, its pin
+#                        RK_RELEASE_SHA1 or the certificate RK_CERTIFICATE
+#                        (signing-env.sh), which an assembled install.sh must
+#                        pin too, if it pins
 #   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its name>
 #   RK_MIN_MACOS         the oldest macOS release it runs on, for the notes
 #   RK_ARCHS             the architectures it runs on, for the notes: arm64,
@@ -223,6 +226,13 @@ command -v op >/dev/null || rk_die_tip MISSING_TOOL "the 1Password CLI (op) is n
 . "$rkr_dir/signing-env.sh"
 rk_require_signing_env bin/release
 rk_require_pin bin/release
+# The installer's pin and the release's, named in two places bin/check can't
+# both read, held to one certificate before anything slow.
+if [[ "$(rk_setting installer "$RK_ROOT")" == assembled ]]; then
+  rkr_installer_pin="$(rk_install_app_pin bin/release "$RK_ROOT")" || exit 2
+  [[ -z "$rkr_installer_pin" || "$rkr_installer_pin" == "$RK_RELEASE_SHA1" ]] \
+    || rk_die "install.sh pins certificate SHA-1 $rkr_installer_pin, but this release is signed and verified against $RK_RELEASE_SHA1 ($RK_PIN_WHERE): point both at one certificate, then run vendor/ReleaseKit/bin/assemble."
+fi
 
 rk_say "Releasing $RK_DISPLAY_NAME $version"
 if [[ -n "$rkr_tag_commit" ]]; then

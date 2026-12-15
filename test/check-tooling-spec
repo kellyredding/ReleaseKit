@@ -130,6 +130,14 @@ rkt_check "the sample app: given the sandbox flag, nothing was registered" \
   rkt_says "ok    7 every kept path is as seeded; launchctl, lsregister and security were never called"
 rkt_check "the sample app: no line from its own guard" rkt_not_says "keychain search list changed"
 rkt_check "its folder under TMPDIR is gone after" test -z "$(find "$rkt_tmp/it-tmp" -maxdepth 1 -name 'releasekit-install-test.*' | head -1)"
+mkdir -p "$app/certificates"
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$rkt_tmp/key.pem" -out "$app/certificates/release.der" \
+  -outform DER -days 1 -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' 'RK_IDENTITY="Sample Tool Release Signing"' >>"$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+install_tests --expect .sample-tool/bin/sample-tool
+rkt_check "a pinned install.app.sh: its ad hoc archive passes, shown as its certificate's, by its name" \
+  eval 'test "$rkt_status" = 0 && rkt_says "ok    2 "'
 install_tests --expect .sample-tool/bin/nothing-installs-this
 rkt_check "the app's own arguments reach the installer test: an --expect nothing meets fails it" \
   eval 'test "$rkt_status" = 1 && rkt_says "FAIL"'

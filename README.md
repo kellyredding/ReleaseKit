@@ -468,6 +468,36 @@ example_fetch() {
 rk_signing_at_machine "example-tool for the other platform" example_fetch
 ```
 
+`rk_wait_for_op WHO` is for a script that runs `op` commands of its own that
+aren't a signing (making an item, say), as `bin/signing-identity` does: it asks
+`op vault list` for the app's account until 1Password approves this shell, so
+the script's own `op` calls that follow find it approved. `WHO` names the
+script in its lines.
+
+- **It needs the account.** `RK_SIGNING_OP_ACCOUNT_VAR` names the variable
+  that holds it; without the setting, or with that variable unset, it refuses
+  at once, before asking, saying which to set.
+- **It waits as signing does:** `RK_SIGNING_WAIT` (default 120 seconds, a bad
+  value warned of and the default kept) and `RK_SIGNING_PAUSE` (default 3
+  seconds between asks), with `RK_OP_WAIT_TRIES`, a whole number above 0,
+  capping the asks; any other value of it is no cap.
+- **Its lines,** on stderr: "Approve the 1Password prompt to continue..."
+  after the first failed ask, "Waiting up to 2 minutes for it; Ctrl-C
+  stops." before the first pause, and "WHO: 1Password never approved this
+  shell." when the wait or the tries run out.
+- **Without `op` it stops at once,** after one ask, with signing's line for a
+  missing `op`: "Nothing was signed: 1Password's CLI (op) isn't installed at
+  this machine, so nothing can provide what WHO needs."
+- **It returns 0 or 1 and calls no hook,** `rk_fetch_failed` included, so
+  `rk_wait_for_op WHO || exit 1` is safe, and the script says anything only it
+  knows itself.
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/signing-env.sh"
+rk_wait_for_op bin/new-key || exit 1
+op item create --account "${!RK_SIGNING_OP_ACCOUNT_VAR}" --category "API Credential" --title "example-tool key"
+```
+
 The wait itself is `scripts/op-ask.sh`, which `signing-env.sh` sources and a
 script may use alone for lines of its own. Every name it has starts with
 `rk_op_` or `RK_OP_`, its locals' too, so `FETCH` sees the script's variables;

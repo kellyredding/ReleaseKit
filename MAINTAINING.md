@@ -101,12 +101,22 @@ says how in its README commit.
   `rk_signing_at_machine` bare, and on a key source's that calls
   `rk_op_hook rk_fetch_failed` bare in `rk_key_source`'s own body, as the
   README shows. Its status is ignored either way.
-- The names in the README's "The 1Password wait, for a key source" never
-  change meaning, nor do `RK_OP_ENDED`'s values or the lines
-  `rk_op_say_ended` prints for them: a key source built against one release
-  runs inside apps on others. A new behaviour gets a new name, which a key
-  source that needs it guards on. `test/key-source-spec` fails when a listed
-  name is gone.
+- What a key source and ReleaseKit hold each other to never changes meaning,
+  in either direction: a key source built against one release runs inside
+  apps on others, older and newer. What it may use is the README's "The
+  1Password wait, for a key source": its functions and their arguments,
+  `RK_OP_ENDED`'s values and the lines `rk_op_say_ended` prints for them.
+  What ReleaseKit asks of it is the other half: each slot's name and
+  arguments and what its status and output mean, `RK_KEY_VIA`'s two words and
+  `RK_KEY_PASSWORD`, what `RK_KEY_SOURCE_COMMAND` and `RK_KEY_SOURCE_NAME`
+  say, and how the file is loaded (inside a function, `set -u` off, its
+  output on stderr). A new behaviour gets a new name, which a key source that
+  needs it guards on; a changed slot is a slot of a new name, which the loader
+  then requires, so an older file reads as too old rather than being called
+  the old way (the loader's `declare -F` catches a missing slot, never a
+  changed one). The list is `scripts/key-source-api.sh`, vendored so a key
+  source's own check can read it, and `test/key-source-spec` fails when a
+  listed name is gone or the README's section lists other names.
 - 1Password at this machine is waited for by time (`RK_SIGNING_WAIT`), never
   by a count of tries: an unanswered prompt takes `op` about a minute to give
   up (OBSERVED by an adopting app), so twenty tries once kept a signing

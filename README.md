@@ -595,11 +595,24 @@ fi
 ### The 1Password wait, for a key source
 
 An installed key source runs inside apps on other ReleaseKit releases than
-the one it was built against, so what it may use of the wait is a fixed list,
-kept from 0.4.0 on: a later release may add names, but never changes what one
-of these means, and a new behaviour gets a new name. A key source guards on
-each function it calls (its first line), so in an app whose ReleaseKit lacks
-one it reads as too old.
+the one it was built against, older and newer, so what it may use of the
+wait is a fixed list, kept from 0.4.0 on: a later release may add names, but
+never changes what one of these means, and a new behaviour gets a new name. A
+key source guards on each function it calls (its first line), so in an app
+whose ReleaseKit lacks one it reads as too old. The list is also
+`scripts/key-source-api.sh`, vendored with the scripts, which a key source's
+own check may source from an app's `vendor/ReleaseKit/scripts/` to hold its
+file to these names.
+
+What ReleaseKit asks of a key source is kept the same way: each function's
+name and arguments (`rk_key_source SIGNING LABEL WHAT FETCH FILE`,
+`rk_key_done SIGNING signed|failed [MESSAGE]`,
+`rk_key_source_possible SIGNING`, `rk_key_source_way SIGNING LABEL`) and
+what its status and output mean, `RK_KEY_VIA`'s two words and
+`RK_KEY_PASSWORD`, what `RK_KEY_SOURCE_COMMAND` and `RK_KEY_SOURCE_NAME`
+say, and how the file is loaded ("An installed key source"). A change to one
+is a function of a new name, which the loader then requires, so an older
+file reads as too old rather than being called the old way.
 
 - **Functions:** `rk_op_ask LABEL FETCH [STOP]`, `rk_op_say_ended LABEL`,
   `rk_op_hook HOOK [ARG]...`, `rk_op_signed_out ERROR`,

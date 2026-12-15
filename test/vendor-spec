@@ -62,6 +62,10 @@ rkt_run "$app" env -i PATH=/usr/bin:/bin RKT_HOOKS="$rkt_tmp/hooks.log" RK_KEY_S
   bash -c '. vendor/ReleaseKit/scripts/signing-env.sh; rk_key_source_load; echo "$RK_KEY_SOURCE_STATE"'
 rkt_check "vendors: the key source loader, which loads from vendor/ReleaseKit/scripts" \
   test -f "$app/vendor/ReleaseKit/scripts/key-source-load.sh" -a "$rkt_status/$(cat "$rkt_tmp/out")" = 0/ready
+# shellcheck disable=SC2016 # expanded by the vendored list's own bash
+rkt_run "$app" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/key-source-api.sh; echo "${RK_KEY_SOURCE_API_CALLS[0]}"'
+rkt_check "vendors: the names a key source may use, for its own check to read" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = 0/rk_op_ask
 rkt_check "vendors: the side-by-side runner, its script and its library" \
   test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"

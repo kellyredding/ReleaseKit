@@ -263,6 +263,12 @@ uv() {
     "${offline_env[@]}" "$@"
 }
 uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
+# update --local runs bin/package without --sign adhoc; with no op on this PATH
+# and no key source it signs ad hoc, and no 1Password prompt can reach anyone.
+if uv /bin/sh -c 'command -v op' >/dev/null; then
+  echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
+  exit 1
+fi
 rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
 rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
@@ -292,6 +298,7 @@ uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"
 rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
 rkt_check "update --local from the installed helper packages and installs the checkout, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update" && rkt_says "is installed."'
+rkt_check "...signing ad hoc, with no op to ask" rkt_says "signing: adhoc"
 rkt_check "...and the install record is the new archive's" \
   test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
 rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool

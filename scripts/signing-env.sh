@@ -190,11 +190,14 @@ rk_require_signing_account() {
 }
 
 # Splits an op://VAULT/ITEM reference into RK_ITEM_VAULT and RK_ITEM_TITLE, or
-# names the variable and returns 1. Usage: rk_split_item <who> <variable name>
+# names the variable and returns 1. MAKER says what makes the item, for the
+# line when it is unset (default: bin/signing-identity create, which makes
+# the release identity's).
+# Usage: rk_split_item <who> <variable name> [MAKER]
 rk_split_item() {
-  local who="$1" name="$2" value="${!2:-}"
+  local who="$1" name="$2" value="${!2:-}" maker="${3:-bin/signing-identity create}"
   if [[ -z "$value" ]]; then
-    echo "$who: $name is not set. Set it in your shell profile to the 1Password item (bin/signing-identity create prints it):" >&2
+    echo "$who: $name is not set. Set it in your shell profile to the 1Password item ($maker prints it):" >&2
     echo "  export $name='op://<vault>/<item>'" >&2
     return 1
   fi

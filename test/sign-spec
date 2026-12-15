@@ -933,6 +933,19 @@ obtained_without_e RKT_OP_FAILS=0
 rkt_check "rk_signing_obtain without set -e, 1Password approving: 0, local" \
   test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via local"
 
+# rk_split_item's line for an unset item names what makes it: the caller's
+# word when given, bin/signing-identity create otherwise.
+split_case() {
+  rkt_run "$rkt_tmp" env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash -c \
+    '. "$RKT_SCRIPTS/signing-env.sh"; EXAMPLE_ITEM=""; rk_split_item new-key EXAMPLE_ITEM "$@"' _ "$@"
+}
+split_case
+rkt_check "rk_split_item, unset, no maker given: names bin/signing-identity create" \
+  eval 'test "$rkt_status" = 1 && rkt_says "new-key: EXAMPLE_ITEM is not set. Set it in your shell profile to the 1Password item (bin/signing-identity create prints it):"'
+split_case "bin/new-key"
+rkt_check "rk_split_item, unset, a maker given: names it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "new-key: EXAMPLE_ITEM is not set. Set it in your shell profile to the 1Password item (bin/new-key prints it):"'
+
 # rk_wait_for_op with no account to ask for: refused at once, op never asked.
 # Usage: waits_for_op [NAME=VALUE]...
 waits_for_op() {

@@ -392,6 +392,31 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(runner.programCalls.last?.argv.last, "--force")
     }
 
+    func testLocalInstallsAnOlderCheckoutsArchiveByAFormerName() async throws {
+        var former = settings
+        former.formerAssetNames = ["example-tool-darwin.tar.gz", "example-tool.tar.gz"]
+        let cases: [([String], String)] = [
+            (["example-tool.tar.gz"], "example-tool.tar.gz"),
+            (["example-tool.tar.gz", "example-tool-darwin.tar.gz"], "example-tool-darwin.tar.gz"),
+            (["example-tool-darwin.tar.gz", "example-tool-darwin-arm64.tar.gz"], "example-tool-darwin-arm64.tar.gz"),
+            (["something-else.tar.gz"], "example-tool-darwin-arm64.tar.gz"),
+        ]
+        for (written, installed) in cases {
+            let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+            let runner = FakeRunner(replies: [
+                ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchives(written))),
+                (["bash"], FakeReply()),
+            ], realGit: true)
+            let status = await Updater(settings: former, runner: runner, console: ConsoleLines().console,
+                                       cwd: scratch.path, temporary: try makeTemporary())
+                .run(UpdateOptions(local: true, localPath: repo.path))
+
+            XCTAssertEqual(status, 0, "\(written)")
+            let calls = runner.programCalls.map(\.argv)
+            XCTAssertEqual(calls.last?.suffix(2), ["--from", "\(calls[0][3])/\(installed)"], "\(written)")
+        }
+    }
+
     func testCheckoutResolvesARelativePathAgainstTheWorkingDirectory() async throws {
         let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
         let runner = FakeRunner(realGit: true)
@@ -487,10 +512,16 @@ final class UpdaterTests: XCTestCase {
     }
 
     /// What a package script leaves in its --out folder.
-    private static let writeArchive: @Sendable ([String]) -> Void = { argv in
-        let out = URL(fileURLWithPath: argv[3])
-        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        try? Data("archive".utf8).write(to: out.appendingPathComponent("example-tool-darwin-arm64.tar.gz"))
+    private static let writeArchive = writeArchives(["example-tool-darwin-arm64.tar.gz"])
+
+    private static func writeArchives(_ names: [String]) -> @Sendable ([String]) -> Void {
+        { argv in
+            let out = URL(fileURLWithPath: argv[3])
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            for name in names {
+                try? Data("archive".utf8).write(to: out.appendingPathComponent(name))
+            }
+        }
     }
 
     private static func realPath(_ path: String) throws -> String {

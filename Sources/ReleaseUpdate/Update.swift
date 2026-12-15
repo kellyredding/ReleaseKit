@@ -29,9 +29,12 @@ public struct UpdateSettings: Sendable, Equatable {
     /// The app's name in help and refusals, as `RK_DISPLAY_NAME`; nil for
     /// the command's first word.
     public var displayName: String?
+    /// Names an older checkout's package script wrote its archive under,
+    /// tried in order after `assetName` by `--local`.
+    public var formerAssetNames: [String]
 
     public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String,
-                fetch: UpdateFetch = .gh, displayName: String? = nil) {
+                fetch: UpdateFetch = .gh, displayName: String? = nil, formerAssetNames: [String] = []) {
         self.command = command
         self.repository = repository
         self.assetName = assetName
@@ -39,6 +42,7 @@ public struct UpdateSettings: Sendable, Equatable {
         self.installs = installs
         self.fetch = fetch
         self.displayName = displayName
+        self.formerAssetNames = formerAssetNames
     }
 
     /// Where `curl` fetches the install script: RULES.md's form, the default branch's.
@@ -270,11 +274,13 @@ public struct Updater: Sendable {
 
         let packageScript = root.appendingPathComponent(settings.packageScript).path
         let installScript = root.appendingPathComponent(settings.installScript).path
-        let archive = out.appendingPathComponent(settings.assetName).path
         do {
             let packaged = try await runner.run([packageScript, "--local", "--out", out.path],
                                                 stdin: nil, captureStdout: false)
             guard packaged.status == 0 else { return packaged.status }
+            let names = [settings.assetName] + settings.formerAssetNames
+            let written = names.first { FileManager.default.fileExists(atPath: out.appendingPathComponent($0).path) }
+            let archive = out.appendingPathComponent(written ?? settings.assetName).path
             let installed = try await runner.run(
                 installer(["bash", installScript, "--from", archive] + Self.installArguments(options), options),
                 stdin: nil, captureStdout: false)

@@ -64,6 +64,59 @@ final class UpdaterTests: XCTestCase {
         ])
     }
 
+    func testAReleasePreviewTellsTheInstallerTheCommandThatInstallsIt() async {
+        let script = Data("{\necho previewing\n}\n".utf8)
+        let runner = FakeRunner(replies: [
+            (["gh", "api"], FakeReply(stdout: script)),
+            (["env"], FakeReply()),
+        ])
+        let status = await updater(runner).run(UpdateOptions(preview: true))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.calls, [
+            FakeCall(argv: fetch, stdin: nil),
+            FakeCall(argv: ["env", "RK_INSTALL_RERUN=example-tool update", "bash", "-s", "--", "--preview"], stdin: script),
+        ])
+    }
+
+    func testAReleasePreviewRepeatsItsOptionsButPreview() async {
+        let runner = FakeRunner(replies: [
+            (["gh", "api"], FakeReply(stdout: Data("{\n}\n".utf8))),
+            (["env"], FakeReply()),
+        ])
+        _ = await updater(runner).run(UpdateOptions(version: "1.2.3", preview: true, force: true))
+
+        XCTAssertEqual(runner.calls.last?.argv, [
+            "env", "RK_INSTALL_RERUN=example-tool update --version 1.2.3 force",
+            "bash", "-s", "--", "--version", "1.2.3", "--preview", "--force",
+        ])
+    }
+
+    func testTheRerunCommandSpellsEachOptionAsTheHelpDoes() {
+        let update = updater(FakeRunner())
+        XCTAssertEqual(update.rerunCommand(UpdateOptions()), "example-tool update")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(preview: true)), "example-tool update")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(version: "1.2.3")), "example-tool update --version 1.2.3")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(force: true)), "example-tool update force")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(local: true)), "example-tool update --local")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(local: true, localPath: "~/src/example-tool")),
+                       "example-tool update --local ~/src/example-tool")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(local: true, localPath: "/Users/example/my app", force: true)),
+                       "example-tool update --local '/Users/example/my app' force")
+        XCTAssertEqual(update.rerunCommand(UpdateOptions(local: true, localPath: "../it's here")),
+                       #"example-tool update --local '../it'\''s here'"#)
+    }
+
+    func testTheRerunCommandIsWhatParsingItGivesBack() throws {
+        let given = ["--local", "/Users/example/my app", "force", "preview"]
+        let options = try UpdateArguments.parse(given)
+        var again = options
+        again.preview = false
+        let rerun = updater(FakeRunner()).rerunCommand(options)
+        XCTAssertEqual(rerun, "example-tool update --local '/Users/example/my app' force")
+        XCTAssertEqual(try UpdateArguments.parse(["--local", "/Users/example/my app", "force"]), again)
+    }
+
     func testHelpPrintsAndRunsNothing() async {
         let runner = FakeRunner()
         let lines = ConsoleLines()
@@ -107,7 +160,7 @@ final class UpdaterTests: XCTestCase {
         let temporary = try makeTemporary()
         let runner = FakeRunner(replies: [
             ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
-            (["bash"], FakeReply(status: 0)),
+            (["env"], FakeReply(status: 0)),
         ], realGit: true)
 
         let status = await updater(runner, cwd: nested.path, temporary: temporary)
@@ -120,7 +173,8 @@ final class UpdaterTests: XCTestCase {
         let out = calls[0][3]
         XCTAssertEqual(calls[0], [repo.appendingPathComponent("bin/package").path, "--local", "--out", out])
         XCTAssertEqual(URL(fileURLWithPath: out).deletingLastPathComponent().path, temporary.path)
-        XCTAssertEqual(calls[1], ["bash", repo.appendingPathComponent("install.sh").path,
+        XCTAssertEqual(calls[1], ["env", "RK_INSTALL_RERUN=example-tool update --local",
+                                  "bash", repo.appendingPathComponent("install.sh").path,
                                   "--from", "\(out)/example-tool-darwin-arm64.tar.gz", "--preview"])
         XCTAssertNil(runner.programCalls[1].stdin)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
@@ -140,6 +194,40 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(status, 3)
         XCTAssertEqual(runner.programCalls.count, 1)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
+    }
+
+    func testALocalPreviewOfAPathWithASpaceQuotesItForTheInstaller() async throws {
+        let parent = scratch.appendingPathComponent("my apps")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let made = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let repo = parent.appendingPathComponent(made.lastPathComponent)
+        try FileManager.default.moveItem(at: made, to: repo)
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["env"], FakeReply()),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: scratch.path, temporary: try makeTemporary())
+            .run(UpdateOptions(local: true, localPath: repo.path, preview: true))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.programCalls.last.map { Array($0.argv.prefix(2)) },
+                       ["env", "RK_INSTALL_RERUN=example-tool update --local '\(repo.path)'"])
+    }
+
+    func testALocalInstallWithoutPreviewRunsTheInstallerAsBefore() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: scratch.path, temporary: try makeTemporary())
+            .run(UpdateOptions(local: true, localPath: repo.path, force: true))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.programCalls.last?.argv.first, "bash")
+        XCTAssertEqual(runner.programCalls.last?.argv.last, "--force")
     }
 
     func testCheckoutResolvesARelativePathAgainstTheWorkingDirectory() async throws {

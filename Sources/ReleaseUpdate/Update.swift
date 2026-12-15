@@ -135,6 +135,36 @@ public struct Updater: Sendable {
         return args
     }
 
+    /// The command that does what a preview showed: this command with the
+    /// options it was given, in the help's spelling, less preview, a path
+    /// single-quoted when the shell would read it otherwise.
+    public func rerunCommand(_ options: UpdateOptions) -> String {
+        var command = settings.command
+        if let version = options.version { command += " --version \(Self.shellWord(version))" }
+        if options.buildsCheckout {
+            command += " --local"
+            if let path = options.localPath { command += " \(Self.shellWord(path))" }
+        }
+        if options.force { command += " force" }
+        return command
+    }
+
+    private static let plainCharacters = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/~+-")
+
+    static func shellWord(_ word: String) -> String {
+        let plain = !word.isEmpty && word.unicodeScalars.allSatisfy { plainCharacters.contains($0) }
+        return plain ? word : "'" + word.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+
+    /// The installer's argv: under preview, run through env with the command
+    /// that installs what it shows, which an installer that doesn't read it
+    /// ignores, where an option it didn't know would refuse.
+    func installer(_ argv: [String], _ options: UpdateOptions) -> [String] {
+        guard options.preview else { return argv }
+        return ["env", "RK_INSTALL_RERUN=\(rerunCommand(options))"] + argv
+    }
+
     // The script is fetched whole before it runs, never piped: a failed
     // `gh api` prints its error body on stdout, which bash would run.
     private func runRelease(_ options: UpdateOptions) async -> Int32 {
@@ -159,7 +189,7 @@ public struct Updater: Sendable {
         }
 
         do {
-            let installed = try await runner.run(["bash", "-s", "--"] + Self.installArguments(options),
+            let installed = try await runner.run(installer(["bash", "-s", "--"] + Self.installArguments(options), options),
                                                  stdin: script, captureStdout: false)
             return installed.status
         } catch {
@@ -190,8 +220,9 @@ public struct Updater: Sendable {
             let packaged = try await runner.run([packageScript, "--local", "--out", out.path],
                                                 stdin: nil, captureStdout: false)
             guard packaged.status == 0 else { return packaged.status }
-            let installed = try await runner.run(["bash", installScript, "--from", archive] + Self.installArguments(options),
-                                                 stdin: nil, captureStdout: false)
+            let installed = try await runner.run(
+                installer(["bash", installScript, "--from", archive] + Self.installArguments(options), options),
+                stdin: nil, captureStdout: false)
             return installed.status
         } catch {
             console.err("Error: could not run \(settings.packageScript) or \(settings.installScript): \(error)")

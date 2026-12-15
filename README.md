@@ -100,6 +100,14 @@ An `install.app.sh` that sets `RK_RELEASE_SHA1`, and `RK_IDENTITY` with it,
 installs nothing that isn't signed with that certificate, by that name, an
 archive from `--from` included.
 
+A preview (`--preview`) ends "Preview only: nothing was changed. Run without
+--preview to install." Whatever runs `install.sh` may name the command that
+installs what the preview showed in `RK_INSTALL_RERUN`, in its environment, and
+the line then reads "Run COMMAND to install." `ReleaseUpdate` does so; an
+`install.app.sh` never sets it, and a value holding a control character is
+ignored. An installer that doesn't read it ignores it, where an option it
+didn't know would refuse.
+
 An app may keep its own `install.sh` instead, as long as it keeps
 `RULES.md`; it says so with `installer=own`, and bin/vendor then leaves out
 `install-core.sh` and assembles nothing. Likewise an app may keep its own
@@ -639,7 +647,14 @@ exit(await Updater(settings: settings).run(options))
 ```
 
 It fetches `install.sh` through `gh`, so an app with `fetch=curl` keeps its
-own `update` command.
+own `update` command. Under `preview`, it runs the installer through `env`
+with `RK_INSTALL_RERUN` set to the command that installs what the preview
+shows: the update command with the options it was given but `preview`, as its
+help spells them (`example-tool update --version 1.2.3 force`,
+`example-tool update --local '/Users/example/my app'`), a path single-quoted
+when it holds anything but letters, digits and `. _ / ~ + -`
+(`rerunCommand(_:)`). Without `preview`, the installer's arguments are as
+before.
 
 ## The gate
 

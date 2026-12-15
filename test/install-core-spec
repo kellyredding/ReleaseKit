@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# install-core.sh's preview: its last line names RK_INSTALL_RERUN, the command
+# whatever ran it gives for installing what the preview showed, and says
+# "without --preview" as before when there is none or it holds a control
+# character. The installer is a stand-in app's, assembled as bin/vendor
+# assembles one, run on a local archive in a sandboxed HOME, so nothing is
+# fetched or installed.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+install_sh="$rkt_tmp/install.sh"
+# shellcheck disable=SC2016 # expanded by the installer
+{
+  printf '%s\n' '#!/usr/bin/env bash' '{' 'rki_fetch=gh'
+  printf '%s\n' 'RK_TOOL="example-tool"' 'RK_REPO="example/example-tool"' \
+    'RK_ASSET="example-tool-darwin-arm64.tar.gz"' 'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14'
+  sed '1{/^#!/d;}' "$rkt_root/scripts/install-core.sh"
+  printf '}\n'
+} >"$install_sh"
+
+stage="$rkt_tmp/stage/example-tool"
+mkdir -p "$stage/bin"
+# Signed, as every archive bin/package writes is: the preview shows who signed.
+cp /usr/bin/true "$stage/bin/example-tool"
+codesign --force --sign - "$stage/bin/example-tool" 2>/dev/null
+printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$stage/manifest.json"
+archive="$rkt_tmp/example-tool-darwin-arm64.tar.gz"
+(cd "$rkt_tmp/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
+home="$rkt_tmp/home"
+mkdir -p "$home" "$rkt_tmp/tmp"
+
+# Usage: previews [NAME=VALUE]...: the installer's preview, in an environment
+# of nothing else; its last line in $rkt_tmp/last.
+previews() {
+  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 "$@" \
+    bash "$install_sh" --from "$archive" --preview --no-register
+  tail -n 1 "$rkt_tmp/out" >"$rkt_tmp/last"
+}
+last_is() { test "$(cat "$rkt_tmp/last")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+
+echo "install-core.sh, a preview"
+
+previews
+rkt_check "with nothing naming the command: exits 0" test "$rkt_status" = 0
+rkt_check "with nothing naming the command: says to run it without --preview" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="example-tool update"
+rkt_check "RK_INSTALL_RERUN: names the command" \
+  last_is "Preview only: nothing was changed. Run example-tool update to install."
+previews RK_INSTALL_RERUN="example-tool update --version 1.2.3 force"
+rkt_check "RK_INSTALL_RERUN with options: names them as given" \
+  last_is "Preview only: nothing was changed. Run example-tool update --version 1.2.3 force to install."
+previews RK_INSTALL_RERUN="example-tool update --local '/Users/example/my app'"
+rkt_check "RK_INSTALL_RERUN with a quoted path: as given, quotes and all" \
+  last_is "Preview only: nothing was changed. Run example-tool update --local '/Users/example/my app' to install."
+previews RK_INSTALL_RERUN=""
+rkt_check "RK_INSTALL_RERUN empty: as with nothing" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="$(printf 'example-tool update\nrm -rf ~')"
+rkt_check "RK_INSTALL_RERUN with a newline: ignored" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="$(printf 'example-tool update\033[2J')"
+rkt_check "RK_INSTALL_RERUN with an escape: ignored" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+rkt_check "no preview changed anything under HOME" test -z "$(find "$home" -mindepth 1 | head -1)"
+
+rkt_done install-core-spec

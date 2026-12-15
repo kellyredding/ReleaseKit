@@ -42,6 +42,13 @@
 #   --force           Reinstall even when already up to date
 #   --no-register     Leave launchd and every other registration alone
 #                     (sandboxed tests); --no-launchd is the same
+#
+# Read from the environment, set by whatever ran it, never by install.app.sh:
+#
+#   RK_INSTALL_RERUN  the command that runs this install again without
+#                     preview (an app's update command, say), named by the
+#                     preview's last line in place of "without --preview";
+#                     one holding a control character is ignored
 
 set -euo pipefail
 
@@ -252,7 +259,11 @@ rk_step "Signed by: $rki_signer"
 
 if $rki_preview; then
   rk_say ""
-  rk_say "Preview only: nothing was changed. Run without --preview to install."
+  if [[ -n "${RK_INSTALL_RERUN:-}" && "$RK_INSTALL_RERUN" != *[[:cntrl:]]* ]]; then
+    rk_say "Preview only: nothing was changed. Run $RK_INSTALL_RERUN to install."
+  else
+    rk_say "Preview only: nothing was changed. Run without --preview to install."
+  fi
   exit 0
 fi
 rk_say ""

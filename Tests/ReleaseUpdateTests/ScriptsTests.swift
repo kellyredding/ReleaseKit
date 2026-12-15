@@ -11,7 +11,7 @@ final class ScriptsTests: XCTestCase {
             "test/installer", "test/installer-selftest",
             "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
             "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
-            "test/op-ask-spec",
+            "test/op-ask-spec", "test/install-core-spec",
             "test/lib/helpers.sh",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
@@ -33,6 +33,10 @@ final class ScriptsTests: XCTestCase {
 
     func testSigningAndTheKeySourceHook() throws {
         try assertPasses(["test/sign-spec"])
+    }
+
+    func testAPreviewNamesTheCommandThatInstallsIt() throws {
+        try assertPasses(["test/install-core-spec"])
     }
 
     func testThe1PasswordWaitAlone() throws {

@@ -343,6 +343,33 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(otherHelp.contains("example"), otherHelp)
     }
 
+    func testHelpNamesTheAppByTheCommandsFirstWordUnlessItHasADisplayName() {
+        XCTAssertEqual(updater(FakeRunner()).helpText().split(separator: "\n").first,
+                       "example-tool update - Install the latest example-tool, or your local changes")
+
+        var named = settings
+        named.displayName = "Example Tool"
+        let help = Updater(settings: named, runner: FakeRunner()).helpText()
+        XCTAssertEqual(help.split(separator: "\n").first,
+                       "example-tool update - Install the latest Example Tool, or your local changes")
+        XCTAssertTrue(help.contains("  example-tool update --local [PATH]"), help)
+    }
+
+    func testALocalRefusalNamesTheAppByItsDisplayName() async {
+        var named = settings
+        named.displayName = "Example Tool"
+        let plain = scratch.appendingPathComponent("plain")
+        try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let lines = ConsoleLines()
+        let status = await Updater(settings: named, runner: FakeRunner(realGit: true), console: lines.console,
+                                   cwd: scratch.path, temporary: scratch)
+            .run(UpdateOptions(local: true, localPath: plain.path))
+
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.err,
+                       "Error: \(plain.path) is not inside a Example Tool checkout (no bin/package and install.sh).")
+    }
+
     func testHelpLinesUpItsColumns() {
         let usage = updater(FakeRunner()).helpText().split(separator: "\n").filter { $0.hasPrefix("  example-tool update") }
         let columns = Set(usage.map { line in

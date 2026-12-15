@@ -26,15 +26,19 @@ public struct UpdateSettings: Sendable, Equatable {
     public var installs: String
     /// How a release's install script is fetched: the app's `fetch` choice.
     public var fetch: UpdateFetch
+    /// The app's name in help and refusals, as `RK_DISPLAY_NAME`; nil for
+    /// the command's first word.
+    public var displayName: String?
 
     public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String,
-                fetch: UpdateFetch = .gh) {
+                fetch: UpdateFetch = .gh, displayName: String? = nil) {
         self.command = command
         self.repository = repository
         self.assetName = assetName
         self.checkoutMarkers = checkoutMarkers
         self.installs = installs
         self.fetch = fetch
+        self.displayName = displayName
     }
 
     /// Where `curl` fetches the install script: RULES.md's form, the default branch's.
@@ -244,7 +248,7 @@ public struct Updater: Sendable {
         guard let root = await checkout(options.localPath) else {
             let looked = options.localPath ?? cwd
             let markers = settings.checkoutMarkers.joined(separator: " and ")
-            console.err("Error: \(looked) is not inside a \(toolName) checkout (no \(markers)).")
+            console.err("Error: \(looked) is not inside a \(appName) checkout (no \(markers)).")
             return 1
         }
 
@@ -301,6 +305,10 @@ public struct Updater: Sendable {
         settings.command.split(separator: " ").first.map(String.init) ?? settings.command
     }
 
+    private var appName: String {
+        settings.displayName ?? toolName
+    }
+
     public func helpText() -> String {
         let command = settings.command
         let rows: [(String, [String])] = [
@@ -314,7 +322,7 @@ public struct Updater: Sendable {
             (" help", ["Show this help"]),
         ]
         let width = rows.map { command.count + $0.0.count }.max() ?? command.count
-        var lines = ["\(command) - Install the latest \(toolName), or your local changes", "", "Usage:"]
+        var lines = ["\(command) - Install the latest \(appName), or your local changes", "", "Usage:"]
         for (suffix, text) in rows {
             let usage = command + suffix
             let pad = String(repeating: " ", count: width - usage.count + 3)

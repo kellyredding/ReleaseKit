@@ -57,6 +57,7 @@ rkt_fetch() {
   line="$(sed -n "${n}p" "$RKT_ANSWERS")"
   [ -n "$line" ] || line="$(tail -n 1 "$RKT_ANSWERS")"
   [ "$line" != ok ] || return 0
+  if [ "$line" = missing ]; then rkt-no-such-op read op://Vault/Item || return; fi
   echo "op's earlier line" >&2
   echo "$line" >&2
   return 1
@@ -172,6 +173,17 @@ for signed_out in \
   each "signed out (${signed_out:28:30})" signedout RKT_STOP=yes
 done
 
+printf '%s\n' missing >"$answers"
+op_missing() {
+  rkt_check "$1: returns 1, missing, the shell's line" \
+    eval '[[ "$(result)" == "status=1 ended=missing error="*"rkt-no-such-op: command not found" ]]'
+  rkt_check "$1: one ask, nothing said, STOP never asked, nothing slept" \
+    test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)/$(sleeps)" = 1/0/not/
+  rkt_check "$1: nothing left in TMPDIR" test "$(left_in_tmp)" = 0
+}
+each "op not installed (FETCH returning 127)" op_missing RKT_STOP=yes
+each "op not installed, under set -euo pipefail" op_missing RKT_STOP=no RKT_STRICT=1
+
 printf '%s\n' "[ERROR] prompt timed out" >"$answers"
 stopped() {
   rkt_check "$1: returns 1, stopped" test "$(result)" = "status=1 ended=stopped error=[ERROR] prompt timed out"
@@ -268,6 +280,11 @@ Check that the 1Password app is running and unlocked, with its command-line inte
 }
 each_shell "say_ended, signedout: the two lines" ended_signedout \
   'printf -v "${V}_OP_ENDED" signedout; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'
+ended_missing() {
+  rkt_check "$1" said "Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what sample-tool needs."
+}
+each_shell "say_ended, missing: the one line" ended_missing \
+  'printf -v "${V}_OP_ENDED" missing; printf -v "${V}_OP_ERROR" "op: command not found"; "${P}_op_say_ended" sample-tool'
 ended_never() { rkt_check "$1" said "1Password never provided what sample-tool needs. Last error from op: [ERROR] out"; }
 each_shell "say_ended, never: the one line" ended_never \
   'printf -v "${V}_OP_ENDED" never; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'

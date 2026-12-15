@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The 1Password wait at this machine: asks op through the caller's FETCH until
 # it provides what it should, the wait or the tries run out, op's CLI turns
-# out not to be signed in, or the caller's STOP says so. Sourced by
+# out not to be signed in or not installed, or the caller's STOP says so. Sourced by
 # signing-env.sh, and by an app's own script that signs without sign.sh, so
 # everything here keeps to these rules:
 #
@@ -118,8 +118,10 @@ rk_op_say_bad_wait() {
 #
 # Returns 0 once FETCH succeeds, RK_OP_ERROR and RK_OP_ENDED empty. Otherwise
 # returns 1, RK_OP_ERROR the last line op printed and RK_OP_ENDED one of:
-# signedout (asked once, nothing said), stopped (STOP said so, nothing said of
-# that failure) or never (the wait or the tries ran out). It prints, each at
+# signedout (asked once, nothing said), missing (FETCH returned 127, a command
+# not found: asked once, nothing said, STOP never called), stopped (STOP said
+# so, nothing said of that failure) or never (the wait or the tries ran out).
+# It prints, each at
 # most once: the bad wait (rk_op_say_bad_wait) before the first ask, "Approve
 # the 1Password prompt to sign LABEL (op said: ERROR)" after the first
 # failure, and the wait (rk_op_say_waiting) before the first pause. It prints
@@ -128,7 +130,7 @@ rk_op_say_bad_wait() {
 # be being approved. Usage: rk_op_ask LABEL FETCH [STOP]
 rk_op_ask() {
   local rk_op_label="$1" rk_op_fetch="$2" rk_op_stop="${3:-}"
-  local rk_op_bounded rk_op_start rk_op_errors rk_op_asks=0 rk_op_cap="" rk_op_remaining
+  local rk_op_bounded rk_op_start rk_op_errors rk_op_asks=0 rk_op_cap="" rk_op_remaining rk_op_status
   RK_OP_ERROR="" RK_OP_ENDED=""
   rk_op_bounded="$(rk_op_bound)" || rk_op_say_bad_wait "${RK_OP_WAIT-}"
   if [[ "${RK_OP_TRIES-}" =~ ^[0-9]+$ ]] && (( 10#$RK_OP_TRIES > 0 )); then
@@ -145,8 +147,15 @@ rk_op_ask() {
       rm -f "${rk_op_errors:?}"
       RK_OP_ERROR=""
       return 0
+    else
+      rk_op_status=$?
     fi
     RK_OP_ERROR="$(tail -n 1 "$rk_op_errors")"
+    # No op on PATH: no approval or wait can bring one.
+    if (( rk_op_status == 127 )); then
+      RK_OP_ENDED=missing
+      break
+    fi
     if rk_op_signed_out "$RK_OP_ERROR"; then
       RK_OP_ENDED=signedout
       break
@@ -170,14 +179,17 @@ rk_op_ask() {
   return 1
 }
 
-# The last lines for how the last rk_op_ask ended, on stderr: signedout and
-# never each say so, stopped and an ask that succeeded say nothing, since
-# whoever stopped it says why. Usage: rk_op_say_ended LABEL
+# The last lines for how the last rk_op_ask ended, on stderr: signedout,
+# missing and never each say so, stopped and an ask that succeeded say
+# nothing, since whoever stopped it says why. Usage: rk_op_say_ended LABEL
 rk_op_say_ended() {
   case "${RK_OP_ENDED:-}" in
     signedout)
       echo "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what $1 needs. op said: ${RK_OP_ERROR:-}" >&2
       echo "$RK_OP_SIGN_IN_ADVICE" >&2
+      ;;
+    missing)
+      echo "Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what $1 needs." >&2
       ;;
     never)
       echo "1Password never provided what $1 needs. Last error from op: ${RK_OP_ERROR:-}" >&2

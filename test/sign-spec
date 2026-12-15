@@ -303,6 +303,18 @@ signs_apart "op signed out, through a key source hook falling back to 1Password 
   RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
 rkt_check "op signed out, through a hook running rk_signing_at_machine: stops at once, rk_fetch_failed once" \
   test "$rkt_status/$(rkt_calls op)/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/1/1
+# No op on PATH at all: FETCH fails with the shell's "command not found", 127.
+noop="$rkt_tmp/noop"
+mkdir -p "$noop"
+ln -s "$fakebin/security" "$noop/security"
+ln -s "$fakebin/codesign" "$noop/codesign"
+signs_apart "op not installed" none -- PATH="$noop:$system_path" RKT_FETCH_HINT=1 RK_SIGNING_WAIT=60
+rkt_check "op not installed: the signing fails 1, rk_fetch_failed once" \
+  test "$rkt_status/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 1/1
+rkt_check "op not installed: says so in one line, then the app's advice, then the signing's last words" \
+  test "$(cat "$rkt_tmp/out")" = "Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what sample-tool needs.
+The app's advice: relaunch the app, then run again.
+To build without it: bin/package --local --sign adhoc"
 signs_apart "op failing another way" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3 RKT_FETCH_HINT=1 \
   RKT_OP_ERROR="[ERROR] 2026/01/02 03:04:05 authorization prompt dismissed, please try again"
 rkt_check "op's other errors: still retried every try" test "$(rkt_calls op)/$(grep -c '^fetch failed' "$RKT_HOOKS")" = 3/1

@@ -362,8 +362,10 @@ for up to 2 minutes from the first ask (`RK_SIGNING_WAIT`), never cutting
 short an ask already running. When `op` says its
 CLI isn't signed in ("not currently signed in", "account is not signed in"),
 which no approval changes, it stops at once: "Nothing was signed: 1Password's
-CLI isn't signed in at this machine…". When 1Password at this machine gives
-up for good, either way, after ReleaseKit's own lines, the app's
+CLI isn't signed in at this machine…". With no `op` on `PATH` at all it stops
+at once too: "Nothing was signed: 1Password's CLI (op) isn't installed at this
+machine…". When 1Password at this machine gives up for good, any of these
+ways, after ReleaseKit's own lines, the app's
 `rk_fetch_failed`, if it has one, can say what only the app knows
 (relaunching something, say).
 
@@ -410,9 +412,11 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 
 - **`rk_op_ask LABEL FETCH [STOP]`** asks until `FETCH` succeeds (0), or
   returns 1 with `RK_OP_ERROR`, the last line `op` printed, and `RK_OP_ENDED`:
-  `signedout` (asked once, nothing said), `stopped` (`STOP ERROR`, called
-  inside an `if` after any failure but a signed-out one, succeeded; nothing
-  said of that failure) or `never` (the wait or the tries ran out). It says
+  `signedout` (asked once, nothing said), `missing` (`FETCH` returned 127, a
+  command not found, so no `op` on `PATH`: asked once, nothing said),
+  `stopped` (`STOP ERROR`, called inside an `if` after any failure but a
+  signed-out or missing one, succeeded; nothing said of that failure) or
+  `never` (the wait or the tries ran out). It says
   each of these at most once: the bad wait before the first ask, "Approve the
   1Password prompt to sign LABEL (op said: ERROR)" after the first failure,
   and "Waiting up to 2 minutes for it; Ctrl-C stops." before the first pause.
@@ -421,7 +425,9 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 - **`rk_op_say_ended LABEL`** prints signing's last lines for how it ended:
   for `signedout`, "Nothing was signed: 1Password's CLI isn't signed in at
   this machine, so no approval can provide what LABEL needs. op said: ERROR"
-  and `RK_OP_SIGN_IN_ADVICE`; for `never`, "1Password never provided what
+  and `RK_OP_SIGN_IN_ADVICE`; for `missing`, "Nothing was signed:
+  1Password's CLI (op) isn't installed at this machine, so nothing can
+  provide what LABEL needs."; for `never`, "1Password never provided what
   LABEL needs. Last error from op: ERROR"; for `stopped`, nothing.
 - **`rk_op_hook HOOK [ARG]...`** runs the function `HOOK`, when defined, in a
   subshell under `set -e`, its output on stderr, its status ignored, the
@@ -614,7 +620,7 @@ answer.
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
-| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
+| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 

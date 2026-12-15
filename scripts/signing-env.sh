@@ -48,7 +48,8 @@
 #       it.
 #   rk_fetch_failed ERROR
 #       Called once when 1Password at this machine gives up for good (once
-#       its wait is up, or at once when op isn't signed in), with op's last error,
+#       its wait is up, or at once when op isn't signed in or isn't installed),
+#       with op's last error,
 #       after ReleaseKit's own lines (rk_signing_at_machine),
 #       everything it prints going to stderr: advice only the app knows. Its
 #       status is ignored. A key source hook that fetches some other way calls
@@ -65,7 +66,8 @@ RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/op-ask.sh"
 
 # 1Password at this machine alone: FETCH until it succeeds or RK_SIGNING_WAIT
-# (default 120 seconds) is up, or at once when op's CLI isn't signed in, then
+# (default 120 seconds) is up, or at once when op's CLI isn't signed in or
+# isn't installed, then
 # ReleaseKit's last lines and the app's rk_fetch_failed. RK_SIGNING_TRIES,
 # a whole number above 0, also caps the asks, and RK_SIGNING_PAUSE sets the
 # seconds between them (default 3). The retries give a prompt still on screen

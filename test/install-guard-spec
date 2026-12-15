@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2088 # each eval'd check is expanded when it runs; a literal ~, as a Makefile passes it
+# scripts/install-guard, both sides, under /bin/bash and this bash: run by an
+# agent (CLAUDECODE=1) it refuses a developer install whose destinations reach
+# the live install, however spelled (~, //, a trailing /, .., a link), under a
+# sandboxed HOME too, and one that writes under this account's own HOME; it
+# allows scratch and sandboxed destinations; run by anyone else it allows
+# everything and says nothing. Then a stand-in app's Makefile, whose install
+# runs it first, so a refusal comes before anything builds. HOME is a sandbox,
+# and RK_REAL_HOME a stand-in for this account's own home: the guard only
+# decides, and nothing here installs anywhere but scratch folders.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-guard-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+rkt_sandbox_home
+guard="$rkt_root/scripts/install-guard"
+
+account="$rkt_tmp/account"    # this account's own home, as the guard finds it
+sandbox="$rkt_tmp/sandbox"    # a sandboxed HOME
+scratch="$rkt_tmp/scratch"
+mkdir -p "$account/.example-tool/bin" "$account/.local/bin" "$account/Applications/Example.app" "$sandbox" "$scratch"
+ln -s "$account/.example-tool" "$rkt_tmp/link-to-live"
+
+# Runs the guard as SIDE says (agent: CLAUDECODE=1; person: CLAUDECODE unset)
+# with HOME the account's own unless NAME=VALUE says otherwise, and WORDS; its
+# output in $rkt_tmp/out. rkt_shell, when set, is the bash it runs under.
+# Usage: guards SIDE [NAME=VALUE]... -- WORD...
+guards() {
+  local side="$1" envs=(HOME="$account") runner=("$guard")
+  shift
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  [ -z "${rkt_shell:-}" ] || runner=("$rkt_shell" "$guard")
+  if [ "$side" = agent ]; then envs=(CLAUDECODE=1 "${envs[@]}"); fi
+  rkt_status=0
+  (cd "$scratch" && env -u CLAUDECODE RK_REAL_HOME="$account" "${envs[@]}" "${runner[@]}" "$@") \
+    >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
+}
+refused() { [ "$rkt_status" = 1 ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+allowed() { [ "$rkt_status" = 0 ] && [ ! -s "$rkt_tmp/out" ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+live=(--live '~/.example-tool' --live '~/Applications/Example.app')
+
+for rkt_shell in /bin/bash "$BASH"; do
+  sh_name="$("$rkt_shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "install-guard, $sh_name: an agent"
+
+  guards agent -- "${live[@]}" example-tool "$account/.example-tool/bin" "$scratch/local"
+  rkt_check "$sh_name: a bin folder inside the live install: refused" refused
+  rkt_check "$sh_name: ...saying what, where and what to do instead" \
+    eval 'rkt_says "install-guard: an agent can'"'"'t install example-tool over its live install:" \
+      && rkt_says "  - $account/.example-tool/bin is inside the live install at $account/.example-tool" \
+      && rkt_says "update command'"'"'s --local" && rkt_says "scratch folders"'
+  guards agent -- "${live[@]}" example-tool "$account/.example-tool"
+  rkt_check "$sh_name: the live folder itself: refused" rkt_says "is the live install at $account/.example-tool"
+  guards agent -- example-tool "$scratch/bin" "$account/.local/bin"
+  rkt_check "$sh_name: ~/.local/bin, live for every app with no --live: refused" \
+    eval 'refused && rkt_says "$account/.local/bin is the live install at $account/.local/bin"'
+  guards agent -- "${live[@]}" example-tool "~/.example-tool//bin/"
+  rkt_check "$sh_name: spelled with ~, // and a trailing /: refused" refused
+  guards agent -- "${live[@]}" example-tool "$account/.example-tool/nope/../bin"
+  rkt_check "$sh_name: through ..: refused" refused
+  guards agent -- "${live[@]}" example-tool "$rkt_tmp/link-to-live/bin"
+  rkt_check "$sh_name: through a link: refused" refused
+  guards agent -- "${live[@]}" example-tool "$account/.local"
+  rkt_check "$sh_name: a folder holding a live one: refused" \
+    eval 'refused && rkt_says "$account/.local holds the live install at $account/.local/bin"'
+  guards agent -- "${live[@]}" example-tool "$account/Applications"
+  rkt_check "$sh_name: the folder holding a live bundle: refused" \
+    rkt_says "holds the live install at $account/Applications/Example.app"
+  guards agent HOME="$sandbox" -- "${live[@]}" example-tool "$account/.example-tool/bin"
+  rkt_check "$sh_name: under a sandboxed HOME, the account's own live install spelled out: refused" refused
+  guards agent HOME="$sandbox" -- --live "$sandbox/.example-tool" example-tool "$account/.example-tool/bin"
+  rkt_check "$sh_name: under a sandboxed HOME, a live folder given in full under it is the account's too" refused
+  guards agent -- --writes-home "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
+  rkt_check "$sh_name: an install that writes under HOME, the account's own: refused" \
+    eval 'refused && rkt_says "  - HOME is $account, this account'"'"'s own home, and the install writes under it"'
+
+  guards agent -- "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
+  rkt_check "$sh_name: scratch destinations: allowed, saying nothing" allowed
+  guards agent HOME="$sandbox" -- "${live[@]}" example-tool "$sandbox/.example-tool/bin"
+  rkt_check "$sh_name: under a sandboxed HOME, its own spelling of the live folders: refused, as for any HOME" refused
+  guards agent HOME="$sandbox" -- --writes-home "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
+  rkt_check "$sh_name: a sandboxed HOME, written under, with scratch destinations: allowed" allowed
+  guards agent -- "${live[@]}" example-tool "$account/.example-tool-dev/bin"
+  rkt_check "$sh_name: a folder beside the live one, its name longer: allowed" allowed
+  guards agent CLAUDECODE= -- "${live[@]}" example-tool "$account/.example-tool/bin"
+  rkt_check "$sh_name: CLAUDECODE empty: not an agent, allowed" allowed
+
+  echo "install-guard, $sh_name: a person"
+  guards person -- --writes-home "${live[@]}" example-tool "$account/.example-tool/bin" "$account/.local/bin"
+  rkt_check "$sh_name: the live install, writing under HOME: allowed, saying nothing" allowed
+done
+unset rkt_shell
+
+echo "install-guard: its words"
+guards person -- example-tool
+rkt_check "no destination: exit 2, for anyone" eval 'test "$rkt_status" = 2 && rkt_says "usage: install-guard"'
+guards agent -- example-tool ""
+rkt_check "an empty destination, as from an unset setting: exit 2" \
+  eval 'test "$rkt_status" = 2 && rkt_says "an empty destination"'
+guards agent -- --nope example-tool "$scratch/bin"
+rkt_check "an option it doesn't know: exit 2" eval 'test "$rkt_status" = 2 && rkt_says "unknown option '"'"'--nope'"'"'"'
+guards agent -- example-tool "$scratch/bin" --live
+rkt_check "words after NAME are destinations, an option among them too" eval 'test "$rkt_status" = 0'
+
+echo "install-guard: first in an app's install"
+mk="$rkt_tmp/app"
+mkdir -p "$mk"
+printf '%s\n' \
+  "install: install-guard" \
+  $'\tmkdir -p "$(BINDIR)" && echo built >"$(BINDIR)/example-tool"' \
+  "install-guard:" \
+  $'\t@"$(GUARD)" --live \'~/.example-tool\' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"' >"$mk/Makefile"
+# Usage: makes SIDE BINDIR: the stand-in's make install as SIDE says.
+makes() {
+  local claude=(-u CLAUDECODE)
+  [ "$1" != agent ] || claude=(CLAUDECODE=1)
+  rkt_status=0
+  env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL "${claude[@]}" HOME="$account" RK_REAL_HOME="$account" \
+    make --no-print-directory -C "$mk" install GUARD="$guard" BINDIR="$2" LOCAL_BINDIR="$scratch/local" \
+    >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
+}
+makes agent "$account/.example-tool/bin"
+rkt_check "an agent's make install into the live install: fails before anything is built" \
+  eval 'test "$rkt_status" != 0 && test ! -e "$account/.example-tool/bin/example-tool" && rkt_says "can'"'"'t install example-tool"'
+makes agent "$scratch/bin"
+rkt_check "an agent's make install into scratch folders: builds and installs there" test -f "$scratch/bin/example-tool"
+makes person "$account/.example-tool/bin"
+rkt_check "a person's make install into the live install: goes on" \
+  eval 'test "$rkt_status" = 0 && test -f "$account/.example-tool/bin/example-tool"'
+
+rkt_done install-guard-spec

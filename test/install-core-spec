@@ -309,6 +309,37 @@ rkt_check "one signer: one name, as before" \
   rkt_says "  Signed by: ad-hoc (macOS will announce its background items as new)"
 
 
+echo "install-core.sh, what the archive says it runs on"
+
+# The plain archive, its manifest saying LINES too. Usage: says_runs DIR LINE...
+says_runs() {
+  local dir="$1"
+  shift
+  archived "$dir" example-tool
+  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n' >"$dir/stage/example-tool/manifest.json"
+  printf '  %s,\n' "$@" >>"$dir/stage/example-tool/manifest.json"
+  printf '  "signing": "adhoc"\n}\n' >>"$dir/stage/example-tool/manifest.json"
+  (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
+}
+this_arch="$(uname -m)"
+other_arch=x86_64
+[ "$this_arch" != x86_64 ] || other_arch=arm64
+# shellcheck disable=SC2034 # read by the eval'd check below
+this_macos="$(sw_vers -productVersion)"
+says_runs "$rkt_tmp/other-arch" "\"archs\": \"$other_arch\"" '"min_macos": "14"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/other-arch/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for another architecture: refused from its own archs, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-runs/.example-tool" \
+    && rkt_says "install.sh: this archive runs on $other_arch only; this machine is $this_arch. Nothing was installed."'
+says_runs "$rkt_tmp/newer-macos" "\"archs\": \"arm64 x86_64\"" '"min_macos": "99"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/newer-macos/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for a newer macOS: refused from its own min_macos, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-runs/.example-tool" \
+    && rkt_says "install.sh: this archive needs macOS 99 or later; this machine runs $this_macos. Nothing was installed."'
+says_runs "$rkt_tmp/runs-here" "\"archs\": \"arm64 x86_64\"" '"min_macos": "14"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/runs-here/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for this machine and an older macOS: installs" test "$rkt_status" = 0
+
 echo "install-core.sh, a release still being published"
 
 # gh finds the latest release without the archive; curl's download URL 404s.

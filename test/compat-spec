@@ -7,7 +7,9 @@
 # through gh, through curl and on an archive it refuses, and test/installer's
 # lines. Each is compared with fixtures/compat, written by this spec run against
 # v0.3.2's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once temporary
-# paths, commits, checksums, dates and sizes are masked. gh, op, security,
+# paths, commits, checksums, dates and sizes are masked. Lines meant for every
+# app, added to the fixtures by hand: the manifest's archs, min_macos and
+# binary_versions, which every archive carries. gh, op, security,
 # codesign and curl are fakes, PATH holds nothing else but the system's and jq,
 # and HOME is a sandbox.
 set -euo pipefail

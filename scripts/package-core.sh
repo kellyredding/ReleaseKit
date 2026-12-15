@@ -72,6 +72,10 @@
 #   rk_manifest_fields VERSION
 #                         prints manifest fields of the app's own, one a line,
 #                         each "key": <one line of JSON>
+#   rk_binary_version NAME
+#                         prints bin/NAME's version, X.Y.Z, for the manifest's
+#                         binary_versions (RK_TOOL's is VERSION's, and a
+#                         helper has none); nothing leaves it out
 #
 # with the signing settings signing-env.sh lists. The checks and the build run
 # in this shell, with gh's GitHub sign-in lent to git (git-credentials.sh);
@@ -128,6 +132,11 @@ set -euo pipefail
 for rkp_setting in RK_TOOL RK_ASSET RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkp_setting:-}" ]] || { echo "bin/package: the app sets no $rkp_setting" >&2; exit 2; }
 done
+[[ "$RK_MIN_MACOS" =~ ^[0-9]+$ ]] \
+  || { echo "bin/package: RK_MIN_MACOS takes a whole major version, such as 15, not '$RK_MIN_MACOS'" >&2; exit 2; }
+rk_archs_named bin/package >/dev/null || exit 2
+read -r -a rkp_arch_words <<<"${RK_ARCHS:-arm64}"
+rkp_archs="${rkp_arch_words[*]}"
 for rkp_hook in rk_checks rk_build; do
   declare -F "$rkp_hook" >/dev/null || { echo "bin/package: the app defines no $rkp_hook" >&2; exit 2; }
 done
@@ -202,8 +211,6 @@ if $rkp_update_helper; then
   rkp_one_line RK_UPDATE_MARKERS "$rkp_update_markers"
   [[ "${RK_UPDATE_INSTALLS//$'\n'/}" != *[[:cntrl:]]* ]] \
     || { echo "bin/package: RK_UPDATE_INSTALLS holds a control character other than a newline" >&2; exit 2; }
-  [[ "$RK_MIN_MACOS" =~ ^[0-9]+$ ]] \
-    || { echo "bin/package: RK_MIN_MACOS is a major version of macOS, such as 15, not '$RK_MIN_MACOS'" >&2; exit 2; }
   (( 10#$RK_MIN_MACOS >= 14 )) \
     || { echo "bin/package: releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is $RK_MIN_MACOS" >&2; exit 2; }
   # Built for each architecture the app runs on, once each.
@@ -224,6 +231,7 @@ rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
 rkp_more_tools=""
 ! $rkp_update_helper || rkp_more_tools=swift
 [[ -z "${RK_XCODE_COMPONENTS:-}" ]] || rkp_more_tools+=" xcodebuild"
+[[ -z "${RK_ARCHS:-}" ]] || rkp_more_tools+=" vtool"
 # shellcheck disable=SC2086 # RK_TOOLS is a list of words
 for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
   command -v "$rkp_cmd" >/dev/null || rk_die_tip MISSING_TOOL "'$rkp_cmd' is not installed."
@@ -505,6 +513,7 @@ done
 for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_libraries "$rkp_artifact"
   rk_check_archs "$rkp_artifact"
+  rk_check_min_macos "$rkp_artifact"
 done
 
 rk_say "Signing $RK_SIGNING_PROGRESS_LABEL ($rkp_sign)"
@@ -534,6 +543,7 @@ done
 rkp_how=identity
 [[ "$rkp_sign" == op ]] || rkp_how=adhoc
 rkp_sums=()
+rkp_versions=()
 for rkp_binary in "$rkp_stage"/bin/*; do
   [[ -f "$rkp_binary" ]] || continue
   rkp_name="$(basename "$rkp_binary")"
@@ -543,6 +553,21 @@ for rkp_binary in "$rkp_stage"/bin/*; do
   done
   rk_check_signed "$rkp_how" "$rkp_binary" binary "$RK_BINARY_ID_PREFIX.$rkp_id_name" "$rkp_name"
   rkp_sums+=("$rkp_name:$(rk_artifact_sha256 "$rkp_binary")")
+  # Each binary's version: RK_TOOL's is VERSION's; another's is what the app's
+  # rk_binary_version prints, in a subshell under set -e; a helper has none.
+  rkp_binary_version=""
+  if [[ "$rkp_name" == "$RK_TOOL" ]]; then
+    rkp_binary_version="$rkp_version"
+  elif [[ " ${rkp_helpers[*]-} " != *" $rkp_name "* ]] && declare -F rk_binary_version >/dev/null; then
+    set +e
+    rkp_binary_version="$(set -e; rk_binary_version "$rkp_name")"
+    rkp_status=$?
+    set -e
+    (( rkp_status == 0 )) || rk_die "the app's version for bin/$rkp_name couldn't be read; nothing was packaged."
+    [[ -z "$rkp_binary_version" || "$rkp_binary_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] \
+      || rk_die "the app's version for bin/$rkp_name is '$rkp_binary_version', not a version like 1.2.3."
+  fi
+  [[ -z "$rkp_binary_version" ]] || rkp_versions+=("\"$rkp_name\": \"$rkp_binary_version\"")
 done
 rkp_bundle_lines=()
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
@@ -566,7 +591,7 @@ if declare -F rk_manifest_fields >/dev/null; then
     [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
       || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
     case "${BASH_REMATCH[1]}" in
-      version|commit|dirty|built_at|signing|binary_sha256|binaries_sha256|bundles|update)
+      version|commit|dirty|built_at|signing|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|bundles|update)
         rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
     esac
     rkp_fields+=("${rkp_line%,}")
@@ -588,6 +613,14 @@ if (( ${#rkp_sums[@]} == 1 )); then
   rkp_manifest_lines+=("\"binary_sha256\": \"${rkp_sums[0]#*:}\"")
 elif (( ${#rkp_sums[@]} > 1 )); then
   rkp_manifest_lines+=("\"binaries_sha256\": \"${rkp_sums[*]}\"")
+fi
+# What the archive runs on, as strings of one line, which the installer reads;
+# and each binary's version, by name, whenever bin/ holds the main binary.
+rkp_manifest_lines+=("\"archs\": \"$rkp_archs\"" "\"min_macos\": \"$RK_MIN_MACOS\"")
+if [[ -f "$rkp_stage/bin/$RK_TOOL" ]]; then
+  rkp_joined=""
+  for rkp_entry in ${rkp_versions[@]+"${rkp_versions[@]}"}; do rkp_joined+="${rkp_joined:+, }$rkp_entry"; done
+  rkp_manifest_lines+=("\"binary_versions\": {$rkp_joined}")
 fi
 # releasekit-update's settings, read back from the install record, which is
 # this manifest's copy; checked as one line above, but for installs' newlines.

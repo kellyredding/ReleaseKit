@@ -326,8 +326,38 @@ for rkr_binary in "${rkr_binaries[@]}"; do
   done
   rk_check_libraries "$rkr_binary"
   rk_check_archs "$rkr_binary"
+  rk_check_min_macos "$rkr_binary"
   rk_check_signed pinned "$rkr_binary" binary "$RK_BINARY_ID_PREFIX.$rkr_id_name" "$rkr_name"
 done
+
+# What the archive runs on, as RK_ARCHS and RK_MIN_MACOS say, and each binary
+# its manifest gives a version, asked for it.
+read -r -a rkr_arch_words <<<"${RK_ARCHS:-arm64}"
+rkr_want_archs="${rkr_arch_words[*]}"
+rkr_field() { sed -n "s/^  \"$1\": \"\([^\"]*\)\",\{0,1\}\$/\1/p" <<<"$rkr_manifest"; }
+[[ "$(rkr_field archs)" == "$rkr_want_archs" ]] \
+  || rk_die "the manifest says the archive runs on '$(rkr_field archs)', but RK_ARCHS says '$rkr_want_archs'"
+[[ "$(rkr_field min_macos)" == "$RK_MIN_MACOS" ]] \
+  || rk_die "the manifest says the archive needs macOS '$(rkr_field min_macos)', but RK_MIN_MACOS says $RK_MIN_MACOS"
+rkr_versions="$(sed -n 's/^  "binary_versions": {\(.*\)},\{0,1\}$/\1/p' <<<"$rkr_manifest")"
+[[ -n "$rkr_versions" || "$rkr_manifest" == *$'\n  "binary_versions": {}'* ]] \
+  || rk_die "the manifest holds no binary_versions"
+while [[ "$rkr_versions" =~ ^\"([^\"]+)\":\ \"([^\"]+)\"(,\ )?(.*)$ ]]; do
+  rkr_name="${BASH_REMATCH[1]}"
+  rkr_listed="${BASH_REMATCH[2]}"
+  rkr_versions="${BASH_REMATCH[4]}"
+  [[ -x "$rkr_pkg/bin/$rkr_name" && "$rkr_name" != */* ]] \
+    || rk_die "the manifest gives bin/$rkr_name a version, but the archive holds no bin/$rkr_name"
+  if [[ "$rkr_name" == "$RK_TOOL" ]]; then
+    [[ "$rkr_listed" == "$version" ]] || rk_die "the manifest says $RK_TOOL is $rkr_listed, but VERSION says $version"
+    continue
+  fi
+  rkr_reported="$("$rkr_pkg/bin/$rkr_name" --version </dev/null 2>/dev/null || true)"
+  rkr_reported="${rkr_reported%%$'\n'*}"
+  rkr_reported="${rkr_reported##* }"
+  [[ "$rkr_reported" == "$rkr_listed" ]] || rk_die "bin/$rkr_name reports ${rkr_reported:-nothing}, but the manifest says $rkr_listed"
+done
+[[ -z "$rkr_versions" ]] || rk_die "the manifest's binary_versions isn't one \"NAME\": \"X.Y.Z\" a binary"
 
 # Each bundle: as the manifest records it (its checksum, version and
 # identifier), at VERSION, its libraries, and its whole signature, nested code
@@ -353,6 +383,7 @@ while IFS= read -r rkr_line; do
     || rk_die "$rkr_name's identifier, $rkr_id, is not $RK_BINARY_ID_PREFIX or under it"
   rk_check_libraries "$rkr_bundle"
   rk_check_archs "$rkr_bundle"
+  rk_check_min_macos "$rkr_bundle"
   rk_check_bundle_signed pinned "$rkr_bundle" "$rkr_id"
 done < <(sed -n '/^  "bundles": \[$/,/^  \]$/p' <<<"$rkr_manifest")
 for rkr_bundle in "$rkr_pkg"/*.app; do

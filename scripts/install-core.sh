@@ -234,6 +234,18 @@ for rki_a in "$rki_pkg"/*.app; do
   if [[ -d "$rki_a" ]]; then rki_bundles+=("$(basename "$rki_a")"); fi
 done
 
+rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
+# What the archive itself says it runs on, where it says: an archive may run on
+# less than this installer's own RK_ARCHS and RK_MIN_MACOS, checked above.
+rki_runs_on="$(rki_manifest_field archs "$rki_pkg/manifest.json")"
+if [[ -n "$rki_runs_on" && " $rki_runs_on " != *" $(uname -m) "* ]]; then
+  rk_die "this archive runs on ${rki_runs_on// / and } only; this machine is $(uname -m). Nothing was installed."
+fi
+rki_needs="$(rki_manifest_field min_macos "$rki_pkg/manifest.json")"
+if [[ "$rki_needs" =~ ^[0-9]+$ ]] && (( ${rki_macos%%.*} < 10#$rki_needs )); then
+  rk_die "this archive needs macOS $rki_needs or later; this machine runs $rki_macos. Nothing was installed."
+fi
+
 # With a pin, each binary and bundle must verify, signed with the pinned
 # certificate: a name alone can be forged, and macOS ties what it grants an app
 # to its signature.
@@ -263,7 +275,6 @@ if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
   done
 fi
 
-rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
 rki_new_version="$(rki_manifest_field version "$rki_pkg/manifest.json")"
 rki_new_commit="$(rki_manifest_field commit "$rki_pkg/manifest.json")"
 rki_new_dirty="$(rki_manifest_field dirty "$rki_pkg/manifest.json")"

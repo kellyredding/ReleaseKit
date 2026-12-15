@@ -220,9 +220,25 @@ The manifest records each artifact. One binary's checksum is
 `binary_sha256`, several are `binaries_sha256` (`name:sha256` pairs), and each
 bundle is a line of `bundles`, with its name, identifier, version and
 checksum: SHA-256 over one line for each file and link in it, sorted by path,
-`<file's SHA-256> ./<path>` or `link ./<path> -> <target>`. With
-`releasekit-update` among `RK_HELPERS`, `update` holds its settings, one line
-of JSON ("`releasekit-update`, for an app whose program isn't Swift").
+`<file's SHA-256> ./<path>` or `link ./<path> -> <target>`. Three more are
+the manifest's own, after the checksums, each one line:
+
+- `"archs": "arm64 x86_64"`, a string of `RK_ARCHS`'s words in its order
+  (`"arm64"` unset);
+- `"min_macos": "15"`, `RK_MIN_MACOS` as the app sets it, a whole major
+  version (anything else is refused);
+- `"binary_versions": {"example-tool": "1.2.0", "example-other": "0.3.1"}`,
+  by name, whenever `bin/` holds `RK_TOOL`: `RK_TOOL`'s is `VERSION`'s,
+  another binary's what the app's `rk_binary_version NAME` prints (`X.Y.Z`),
+  and a binary it prints nothing for, a helper, or every other one without
+  the hook, isn't listed.
+
+The release verifies each against the app's settings and asks each listed
+binary its `--version`, and the installer refuses a machine the archive's own
+`archs` or `min_macos` rules out ("this archive runs on arm64 only; this
+machine is x86_64. Nothing was installed."). With `releasekit-update` among `RK_HELPERS`, `update` holds its
+settings, one line of JSON ("`releasekit-update`, for an app whose program
+isn't Swift"); then come the app's own fields, then `bundles`.
 
 ### Fetching private packages
 
@@ -995,9 +1011,9 @@ reaches ReleaseKit.
 | `RK_REPO` | release, installer; package with `releasekit-update` | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
-| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a major version), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise |
+| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
-| `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed); unset, nothing is checked |
+| `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT.", then `RK_TIP_CANT_BUILD` |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
@@ -1086,7 +1102,8 @@ alone.
 | `rk_checks` | package | before the build | non-zero stops packaging |
 | `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
-| `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns, or what a property list can't hold (`null`), is refused |
+| `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
+| `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |
 | `rk_release_checks` | release | before packaging, in a subshell | non-zero stops the release |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |

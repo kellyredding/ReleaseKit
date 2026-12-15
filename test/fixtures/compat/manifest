@@ -5,6 +5,9 @@
   "built_at": "DATE",
   "signing": "adhoc",
   "binary_sha256": "SHA256",
+  "archs": "arm64 x86_64",
+  "min_macos": "14",
+  "binary_versions": {"sample-tool": "0.0.1"},
   "bundles": [
     {"name": "Sample Viewer.app", "identifier": "com.example.sample-tool.viewer", "version": "0.0.1", "sha256": "SHA256"}
   ]

@@ -112,6 +112,11 @@ printf '%s\n' \
   '[ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"' \
   '[ -z "${RKT_PIN_SET:-}" ] || RK_RELEASE_SHA1="$RKT_PIN_SET"' \
   'RK_HELPERS="${RKT_HELPERS:-}"' \
+  'rk_binary_version() {' \
+  '  echo "binary version $1" >>"$RKT_HOOKS"' \
+  '  [ -z "${RKT_VERSION_FAILS:-}" ] || { false; echo "never reached" >>"$RKT_HOOKS"; }' \
+  '  [ "$1" != sample-copy ] || printf "%s\n" "${RKT_COPY_VERSION-}"' \
+  '}' \
   'RK_UPDATE_INSTALLS="${RKT_UPDATE_INSTALLS:-}"' \
   'RK_UPDATE_COMMAND="${RKT_UPDATE_COMMAND:-}"' \
   '[ -z "${RKT_NO_REPO:-}" ] || RK_REPO=""' \
@@ -274,7 +279,7 @@ rkt_check "releasekit-update with RK_MIN_MACOS below 14: exits 2 before building
   eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is 13"'
 package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_MIN_MACOS=15.4
 rkt_check "releasekit-update with RK_MIN_MACOS not a major version: exits 2 before building" \
-  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_MIN_MACOS is a major version of macOS, such as 15, not '"'"'15.4'"'"'"'
+  eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'15.4'"'"'"'
 package RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it." RKT_ARCHS="arm64 ppc"
 rkt_check "releasekit-update with an architecture it doesn't take: exits 2 before building" \
   eval 'test "$rkt_status/$(builds)" = 2/0 && rkt_says "RK_ARCHS takes arm64 and x86_64, not ppc"'
@@ -485,6 +490,70 @@ rkt_check "the build naming a path that is no artifact: refused in plain words" 
   rkt_says "/nothing-built, which is no built binary or .app bundle."
 rkt_check "the build naming a path that is no artifact: the hook's contract on a second line" \
   rkt_says "  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
+
+echo "package-core: the manifest's own fields"
+
+package
+rkt_check "archs, min_macos and binary_versions follow the checksum, one line each" \
+  test "$(sed -n '/"binary_sha256"/,/"bundles"/p' "$pkg/manifest.json" | sed -n '2,4p' | tr '\n' '|')" \
+  = '  "archs": "arm64",|  "min_macos": "14",|  "binary_versions": {"sample-tool": "0.0.1"},|'
+rkt_check "RK_TOOL's version is VERSION's, never asked of the app" eval '! grep -q "^binary version sample-tool" "$RKT_HOOKS"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION=2.1.0
+rkt_check "rk_binary_version: another binary's version, by name, beside RK_TOOL's" \
+  manifest_has '  "binary_versions": {"sample-copy": "2.1.0", "sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "rk_binary_version printing nothing: that binary isn't listed" \
+  manifest_has '  "binary_versions": {"sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool" RKT_HELPERS="sample-copy" RKT_COPY_VERSION=2.1.0
+rkt_check "a helper: never asked, never listed" \
+  eval 'manifest_has "  \"binary_versions\": {\"sample-tool\": \"0.0.1\"}," && ! grep -q "^binary version sample-copy" "$RKT_HOOKS"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION="two"
+rkt_check "rk_binary_version printing what isn't a version: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s version for bin/sample-copy is '"'"'two'"'"', not a version like 1.2.3."'
+package RKT_COPIES="sample-copy=sample-tool" RKT_VERSION_FAILS=1
+rkt_check "rk_binary_version failing: refused in plain words, stopped at its failing command" \
+  eval 'test "$rkt_status" = 1 && rkt_says "the app'"'"'s version for bin/sample-copy couldn'"'"'t be read; nothing was packaged." \
+    && rkt_not_says "rk_binary_version" && ! grep -q "never reached" "$RKT_HOOKS"'
+for field in archs min_macos binary_versions; do
+  package RKT_FIELDS="\"$field\": \"x\""
+  rkt_check "rk_manifest_fields writing $field: refused, as the manifest's own" \
+    rkt_says "the app's manifest fields hold \"$field\", which is the manifest's own field"
+done
+package RKT_MIN_MACOS=14.0
+rkt_check "RK_MIN_MACOS not a whole major version: exits 2 before building" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'14.0'"'"'"'
+
+echo "package-core: each slice's macOS"
+
+# A fake vtool: every slice is built for RKT_VTOOL_MINOS.
+cat >"$fakebin/vtool" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/vtool"
+printf '%s\n' "${!#} (architecture $2):" "Load command 9" "      cmd LC_BUILD_VERSION" " platform MACOS" "    minos ${RKT_VTOOL_MINOS:-14.0}" "      sdk 26.0"
+EOF
+chmod +x "$fakebin/vtool"
+: >"$rkt_tmp/logs/vtool"
+package
+rkt_check "RK_ARCHS unset: no slice's macOS is asked" test ! -s "$rkt_tmp/logs/vtool"
+package RK_ARCHS="x86_64 arm64" RKT_VTOOL_MINOS=14.0
+rkt_check "archs: RK_ARCHS's words, in its order" \
+  eval 'test "$rkt_status" = 0 && manifest_has "  \"archs\": \"x86_64 arm64\"," || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
+package RK_ARCHS=arm64 RKT_MIN_MACOS=15 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=15.0
+rkt_check "a slice built for 15.0 under RK_MIN_MACOS 15: equal, packages" test "$rkt_status" = 0
+rkt_check "each Mach-O file's slices asked, the bundle's nested code too" \
+  eval 'grep -q -- "-arch arm64 -show-build .*/bin/sample-tool$" "$rkt_tmp/logs/vtool" && grep -q "Helpers/sample-helper$" "$rkt_tmp/logs/vtool"'
+package RK_ARCHS=arm64 RKT_MIN_MACOS=26 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=14.0
+rkt_check "a slice built for 14.0 under RK_MIN_MACOS 26: older runs, packages" test "$rkt_status" = 0
+package RK_ARCHS=arm64 RKT_MIN_MACOS=15 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=15.1
+rkt_check "a slice built for 15.1 under RK_MIN_MACOS 15: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "sample-tool (arm64) is built for macOS 15.1, newer than RK_MIN_MACOS 15"'
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 15.0" "$plist"
+package RK_ARCHS=arm64 RKT_VTOOL_MINOS=14.0
+rkt_check "a bundle's LSMinimumSystemVersion newer than RK_MIN_MACOS: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Sample Viewer.app'"'"'s LSMinimumSystemVersion is 15.0, newer than RK_MIN_MACOS 14"'
+cp "$rkt_tmp/Info.plist" "$plist"
+rkt_check "rk_version_newer: compared a part at a time as numbers" \
+  bash -c '. "$1/scripts/artifacts.sh"; rk_version_newer 15.10 15.9 && ! rk_version_newer 15.0 15 && ! rk_version_newer 15 15.0 && rk_version_newer 26 15.6 && ! rk_version_newer 14.0 26' _ "$rkt_root"
 
 echo "package-core: an installed key source, loaded before the build"
 

@@ -129,6 +129,50 @@ rk_check_archs() {
   done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
 }
 
+# Succeeds when version FIRST is newer than SECOND, compared a part at a time
+# as numbers, a missing part 0: 15.0 and 15 are equal, 15.10 is newer than
+# 15.9. Usage: rk_version_newer FIRST SECOND
+rk_version_newer() {
+  local first="$1" second="$2" a b
+  while [[ -n "$first" || -n "$second" ]]; do
+    a="${first%%.*}" b="${second%%.*}"
+    a="${a:-0}" b="${b:-0}"
+    if (( 10#$a > 10#$b )); then return 0; fi
+    if (( 10#$a < 10#$b )); then return 1; fi
+    if [[ "$first" == *.* ]]; then first="${first#*.}"; else first=""; fi
+    if [[ "$second" == *.* ]]; then second="${second#*.}"; else second=""; fi
+  done
+  return 1
+}
+
+# Refuses, naming it, a slice of a Mach-O file of ARTIFACT built for a newer
+# macOS than RK_MIN_MACOS, and a bundle whose LSMinimumSystemVersion is newer:
+# an older floor runs, so it is never an exact match. Checked with RK_ARCHS,
+# as rk_check_archs is. Usage: rk_check_min_macos ARTIFACT
+rk_check_min_macos() {
+  [[ -n "${RK_ARCHS:-}" ]] || return 0
+  local file arch built minos floor
+  while IFS= read -r file; do
+    for arch in $(lipo -archs "$file" 2>/dev/null); do
+      built="$(vtool -arch "$arch" -show-build "$file" 2>/dev/null || true)"
+      while IFS= read -r minos; do
+        [[ -n "$minos" ]] || continue
+        if rk_version_newer "$minos" "$RK_MIN_MACOS"; then
+          rk_die "${file##*/} ($arch) is built for macOS $minos, newer than RK_MIN_MACOS $RK_MIN_MACOS"
+        fi
+      done < <(awk '$1 == "cmd" { cmd = $2; platform = "" }
+                    $1 == "platform" { platform = $2 }
+                    cmd == "LC_BUILD_VERSION" && platform == "MACOS" && $1 == "minos" { print $2 }
+                    cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }' <<<"$built")
+    done
+  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+  [[ -d "$1" ]] || return 0
+  floor="$(rk_plist_value "$1/Contents/Info.plist" LSMinimumSystemVersion)"
+  if [[ -n "$floor" ]] && rk_version_newer "$floor" "$RK_MIN_MACOS"; then
+    rk_die "${1##*/}'s LSMinimumSystemVersion is $floor, newer than RK_MIN_MACOS $RK_MIN_MACOS"
+  fi
+}
+
 # Whether the app's hardened_runtime setting asks for it on KIND, binary or
 # bundle (a bundle's nested code goes with its bundle).
 rk_runtime_wanted() {

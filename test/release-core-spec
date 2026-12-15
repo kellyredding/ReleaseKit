@@ -87,6 +87,7 @@ printf '%s\n' \
   '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_sample_rk_build; else rkt_sample_rk_build; fi' \
   '  [ -z "${RKT_TOOL_SAYS:-}" ] || rkt_tool_saying "$RKT_TOOL_SAYS" "$RK_LOG_DIR/build/sample-tool"' \
   '}' \
+  'rk_binary_version() { [ -z "${RKT_BINARY_VERSION:-}" ] || echo "$RKT_BINARY_VERSION"; }' \
   'rkt_tool_saying() {' \
   '  printf "#include <stdio.h>\nint main(void) { puts(\"%s\"); return 0; }\n" "$1" | xcrun clang -x c -o "$2" - >&2' \
   '}' \
@@ -296,6 +297,49 @@ refuses "a bundle changed after it was checked" 1 "Sample Viewer.app's checksum 
 rkt_check "a bundle changed after it was checked: the archive was reused" rkt_says "Reusing the archive a dry run checked"
 rkt_check "a bundle changed after it was checked: rk_verify never ran" test "$(grep -c '^verify' "$RKT_HOOKS")" = 0
 rm -rf "${app:?}/dist"
+
+# The manifest's own fields, verified: a dry run with a copy whose version the
+# app gives, then its archive's manifest changed and its checksum made to
+# match again, so the reused archive is verified anew.
+copying=(RK_BINARY_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
+rkt_run "$app" "${signing[@]}" "${copying[@]}" bin/release --dry-run
+rkt_check "binary_versions: a release verifies each listed binary's --version" test "$rkt_status" = 0
+mkdir -p "$rkt_tmp/fields"
+tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/fields"
+rkt_check "the manifest's own fields, in order, after the checksums" \
+  test "$(grep -n -e '"binaries_sha256"' -e '"archs"' -e '"min_macos"' -e '"binary_versions"' "$rkt_tmp/fields/sample-tool/manifest.json" | cut -d: -f2- | tr '\n' '|')" \
+  = '  "binaries_sha256": "'"$(sed -n 's/^  "binaries_sha256": "\(.*\)",$/\1/p' "$rkt_tmp/fields/sample-tool/manifest.json")"'",|  "archs": "arm64",|  "min_macos": "14",|  "binary_versions": {"sample-copy": "0.0.1", "sample-tool": "0.0.1"},|'
+# Usage: tampered SED-EXPRESSION: the dry run's archive, its manifest changed.
+tampered() {
+  rm -rf "${rkt_tmp:?}/fields"
+  mkdir -p "$rkt_tmp/fields"
+  tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/fields"
+  cp "$app/dist/$RKT_ASSET" "$rkt_tmp/fields.tar.gz"
+  sed -i '' "$1" "$rkt_tmp/fields/sample-tool/manifest.json"
+  (cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+  (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+}
+untampered() { cp "$rkt_tmp/fields.tar.gz" "$app/dist/$RKT_ASSET"; (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256"); }
+tampered 's/"sample-copy": "0.0.1"/"sample-copy": "0.0.2"/'
+refuses "a binary whose --version isn't its listed version" 1 "bin/sample-copy reports 0.0.1, but the manifest says 0.0.2" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"sample-tool": "0.0.1"/"sample-tool": "9.9.9"/'
+refuses "the main binary listed at another version than VERSION" 1 "the manifest says sample-tool is 9.9.9, but VERSION says 0.0.1" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"binary_versions": {/"binary_versions": {"sample-nothing": "1.0.0", /'
+refuses "a listed binary the archive lacks" 1 "the manifest gives bin/sample-nothing a version, but the archive holds no bin/sample-nothing" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"archs": "arm64"/"archs": "x86_64"/'
+refuses "archs not RK_ARCHS's" 1 "the manifest says the archive runs on 'x86_64', but RK_ARCHS says 'arm64'" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"min_macos": "14"/"min_macos": "15"/'
+refuses "min_macos not RK_MIN_MACOS" 1 "the manifest says the archive needs macOS '15', but RK_MIN_MACOS says 14" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+rm -rf "${app:?}/dist" "${rkt_tmp:?}/fields" "${rkt_tmp:?}/fields.tar.gz"
 
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" bin/release --dry-run

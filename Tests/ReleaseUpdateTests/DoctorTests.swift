@@ -1,0 +1,223 @@
+import CryptoKit
+import XCTest
+@testable import ReleaseUpdate
+
+/// `releasekit-update --doctor` on an install laid out in a scratch folder,
+/// codesign and lsregister stand-ins answering: nothing of this machine's
+/// own installs, signatures or Launch Services is read.
+final class DoctorTests: XCTestCase {
+    private var scratch: URL!
+    private var bin: URL { scratch.appendingPathComponent("root/bin") }
+    private var apps: URL { scratch.appendingPathComponent("Applications") }
+    private var helper: URL { bin.appendingPathComponent("releasekit-update") }
+    private let certificate = Data("a stand-in certificate".utf8)
+    private var pin: String { Insecure.SHA1.hash(data: certificate).map { String(format: "%02X", $0) }.joined() }
+
+    override func setUpWithError() throws {
+        let made = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-update-doctor-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        scratch = made.resolvingSymlinksInPath()
+        try install()
+    }
+
+    override func tearDownWithError() throws {
+        if let scratch { try? FileManager.default.removeItem(at: scratch) }
+    }
+
+    private func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// An install of example-tool 0.0.2: its program and helper, the record
+    /// as bin/package writes one, and Example.app stamped as it stamps one.
+    private func install(stamp: [String: String]? = nil) throws {
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let tool = Data("the program".utf8), update = Data("the helper".utf8)
+        try tool.write(to: bin.appendingPathComponent("example-tool"))
+        try update.write(to: helper)
+        for name in ["example-tool", "releasekit-update"] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755],
+                                                  ofItemAtPath: bin.appendingPathComponent(name).path)
+        }
+        let record = """
+        {
+          "version": "0.0.2",
+          "commit": "0123456789ab",
+          "dirty": false,
+          "binaries_sha256": "example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
+          "binary_versions": {"example-tool": "0.0.2"},
+          "bundles": [
+            {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}
+          ]
+        }
+        """
+        try Data(record.utf8).write(to: scratch.appendingPathComponent("root/installed-manifest.json"))
+        let contents = apps.appendingPathComponent("Example.app/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let plist = stamp ?? ["CFBundleIdentifier": "com.example.example-tool", "CFBundleShortVersionString": "0.0.2",
+                              "CFBundleVersion": "0.0.2", "RKBuildCommit": "0123456789ab"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    private let dump = """
+    --------------------------------------------------------------------------------
+    bundle id:                  Example (0x1a2)
+    path:                       /Users/example/Applications/Example.app (0x1a3)
+    identifier:                 com.example.other
+    --------------------------------------------------------------------------------
+    claim id:                   Example (0x1a4)
+    bundle:                     Example (0x1a2)
+    """
+
+    /// The stand-ins: example-tool says VERSION, codesign verifies as
+    /// VERIFIES says and shows the certificate unless ad hoc, and
+    /// lsregister's dump lists EXTRA besides an unrelated bundle.
+    private func runner(version: String = "example-tool 0.0.2", verifies: Int32 = 0, adhoc: Bool = false,
+                        extra: String = "") -> FakeRunner {
+        let certificate = self.certificate
+        let installed = apps.appendingPathComponent("Example.app").path
+        return FakeRunner(onPath: ["lsregister"], replies: [
+            ([bin.appendingPathComponent("example-tool").path, "--version"], FakeReply(stdout: Data("\(version)\n".utf8))),
+            (["codesign", "--verify"], FakeReply(status: verifies)),
+            (["codesign", "-d"], FakeReply(effect: { argv in
+                guard !adhoc, let prefix = argv.first(where: { $0.hasPrefix("--extract-certificates=") }) else { return }
+                try? certificate.write(to: URL(fileURLWithPath: String(prefix.dropFirst("--extract-certificates=".count)) + "0"))
+            })),
+            (["/fake/bin/lsregister", "-dump"], FakeReply(stdout: Data((dump + """
+
+            --------------------------------------------------------------------------------
+            bundle id:                  Example (0x2b1)
+            path:                       \(installed) (0x2b2)
+            identifier:                 com.example.example-tool
+            \(extra)
+            """).utf8))),
+        ])
+    }
+
+    private func doctor(_ words: [String] = [], runner: FakeRunner? = nil) async -> (Int32, ConsoleLines) {
+        let lines = ConsoleLines()
+        let status = await UpdateHelper.run(executable: helper, arguments: ["--doctor", "--apps-dir", apps.path] + words,
+                                            runner: runner ?? self.runner(), console: lines.console, home: "/nowhere")
+        return (status, lines)
+    }
+
+    func testAWholeInstallIsOkEveryLineSaysWhat() async {
+        let (status, lines) = await doctor(["--certificate-sha1", pin.lowercased()])
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertEqual(lines.out, """
+        ok   the install record: \(scratch.path)/root/installed-manifest.json, 0.0.2 (0123456789ab)
+        ok   bin/example-tool: the build the record names
+        ok   bin/releasekit-update: the build the record names
+        ok   bin/example-tool --version: 0.0.2, as the record says
+        ok   Example.app: stamped 0.0.2 (0123456789ab), as the record says
+        ok   bin/example-tool: signed by certificate \(pin), the pinned certificate
+        ok   bin/releasekit-update: signed by certificate \(pin), the pinned certificate
+        ok   Example.app: signed by certificate \(pin), the pinned certificate
+        ok   Launch Services: no other copy of com.example.example-tool
+        All 9 checks are ok.
+        """)
+        XCTAssertEqual(lines.err, "")
+    }
+
+    func testWithoutAPinEachSignerIsShownAndNotHeldToOne() async {
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin); no pinned certificate to hold it to"),
+                      lines.out)
+    }
+
+    func testEachThingOffIsOneOffLineAndExits1() async throws {
+        try Data("another build".utf8).write(to: bin.appendingPathComponent("example-tool"))
+        var (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.out.contains(
+            "off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); install the app again"),
+            lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("1 of 9 checks are off."), lines.out)
+        try install()
+
+        (status, lines) = await doctor(runner: runner(version: "example-tool 0.0.1"))
+        XCTAssertTrue(lines.out.contains("off  bin/example-tool --version says 'example-tool 0.0.1', not the record's 0.0.2"),
+                      lines.out)
+
+        try install(stamp: ["CFBundleIdentifier": "com.example.example-tool", "CFBundleShortVersionString": "0.0.1"])
+        (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.out.contains(
+            "off  Example.app is stamped 0.0.1, none (none), not the record's 0.0.2 (0123456789ab); install the app again"),
+            lines.out)
+        try install()
+
+        (status, lines) = await doctor(["--certificate-sha1", String(repeating: "A", count: 40)])
+        XCTAssertTrue(lines.out.contains(
+            "off  Example.app: signed by certificate \(pin), not the pinned certificate \(String(repeating: "A", count: 40))"),
+            lines.out)
+        (status, lines) = await doctor(["--certificate-sha1", pin], runner: runner(adhoc: true))
+        XCTAssertTrue(lines.out.contains("off  bin/example-tool: signed ad hoc, not with the pinned certificate \(pin)"),
+                      lines.out)
+        (status, lines) = await doctor(runner: runner(verifies: 1))
+        XCTAssertTrue(lines.out.contains("off  Example.app: its signature doesn't verify; install the app again"), lines.out)
+
+        (status, lines) = await doctor(runner: runner(extra: """
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3c1)
+        path:                       /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x3c2)
+        identifier:                 com.example.example-tool
+        """))
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.out.contains("off  Launch Services knows other copies of com.example.example-tool, which open in"
+            + " its place: /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app;"
+            + " remove each, or unregister it with lsregister -u"), lines.out)
+    }
+
+    func testABundleNotInstalledIsOffAndItsSignerAndCopiesUnasked() async throws {
+        try FileManager.default.removeItem(at: apps.appendingPathComponent("Example.app"))
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertTrue(lines.out.contains("off  Example.app: not installed at \(apps.path)/Example.app; install the app again"),
+                      lines.out)
+        XCTAssertFalse(lines.out.contains("Launch Services"), lines.out)
+    }
+
+    func testNoRecordIsTheOnlyLine() async throws {
+        try FileManager.default.removeItem(at: scratch.appendingPathComponent("root/installed-manifest.json"))
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.out, """
+        off  the install record: there is none at \(scratch.path)/root/installed-manifest.json; install the app again
+        1 of 1 checks are off.
+        """)
+    }
+
+    func testWordsItDoesntTakeExit2WithItsUsage() async {
+        for words in [["--sideways"], ["--certificate-sha1", "abc"], ["--apps-dir"]] {
+            let lines = ConsoleLines()
+            let status = await UpdateHelper.run(executable: helper, arguments: ["--doctor"] + words,
+                                                runner: runner(), console: lines.console, home: "/nowhere")
+            XCTAssertEqual(status, 2, "\(words)")
+            XCTAssertTrue(lines.err.hasSuffix("usage: releasekit-update --doctor [--apps-dir DIR] [--certificate-sha1 SHA1]"),
+                          lines.err)
+            XCTAssertEqual(lines.out, "")
+        }
+    }
+
+    func testTheAppsFolderIsHomesApplicationsUnlessGiven() async throws {
+        let lines = ConsoleLines()
+        _ = await UpdateHelper.run(executable: helper, arguments: ["--doctor"], runner: runner(),
+                                   console: lines.console, home: scratch.path)
+        XCTAssertTrue(lines.out.contains("ok   Example.app: stamped 0.0.2"), lines.out)
+    }
+
+    func testLaunchServicesDumpIsReadBundleByBundle() {
+        let found = Doctor.registeredBundles(dump + "\n" + """
+        --------------------------------------------------------------------------------
+        bundle id:                  Spaced (0x9)
+        path:                       /Applications/A Spaced (Name).app (0x10)
+        identifier:                 com.example.spaced (0x11)
+        """)
+        XCTAssertEqual(found.map(\.path), ["/Users/example/Applications/Example.app", "/Applications/A Spaced (Name).app"])
+        XCTAssertEqual(found.map(\.identifier), ["com.example.other", "com.example.spaced"])
+    }
+}

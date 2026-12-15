@@ -16,6 +16,7 @@ public struct UpdateHelperError: Error, Equatable, CustomStringConvertible {
 /// the archive's manifest as the `update` field, from the app's own settings.
 /// It is installed in the app's bin folder, never linked onto PATH, and reads
 /// them from the install record beside that folder, the manifest's copy.
+/// `--doctor` checks that install instead, for the app's own doctor (`Doctor`).
 public enum UpdateHelper {
     /// The helper's name, in bin/ and in RK_HELPERS.
     public static let name = "releasekit-update"
@@ -69,8 +70,14 @@ public enum UpdateHelper {
     /// The whole helper, given where it runs from and the words after it:
     /// its settings from the install record, then `Updater.run(arguments:)`.
     /// 1, said in one line on stderr, when the record can't give them.
+    /// `--doctor` first runs ReleaseKit's install check instead (`Doctor`).
     public static func run(executable: URL, arguments: [String], runner: UpdateRunner = ProcessUpdateRunner(),
-                           console: UpdateConsole = .standard) async -> Int32 {
+                           console: UpdateConsole = .standard,
+                           home: String = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) async -> Int32 {
+        if arguments.first == "--doctor" {
+            return await Doctor.run(executable: executable, arguments: Array(arguments.dropFirst()), home: home,
+                                    runner: runner, console: console)
+        }
         let record = record(besideExecutable: executable)
         let settings: UpdateSettings
         do {

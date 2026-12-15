@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each stand-in, and each eval'd check, is expanded when it runs
+# device-push.sh: a stand-in app's push script built over it, against stand-in
+# adb, apksigner and gradle on PATH, so no device is reached, nothing is built
+# and nothing is signed. It builds only when there is no build, when the build
+# is older than its sources, or when it isn't signed with the release key, and
+# refuses a new build that still isn't; installs unless the device has that
+# very build; opens the app; finds the one device attached, or the one
+# RK_DEVICE_SERIAL names, or asks the app's rk_device_connect; refuses in plain
+# words, naming no device or app; and never stops adb's server or gradle's
+# daemon. HOME is a sandbox, since adb keeps its key there.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-device-push-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+rkt_sandbox_home
+
+app="$rkt_tmp/app"
+fakes="$rkt_tmp/fakes"
+artifact="$app/build/example-release.apk"
+mkdir -p "$app/bin" "$app/src" "$fakes"
+: >"$app/src/Main.kt"
+: >"$app/build.gradle"
+export RKT_ROOT="$rkt_root" RKT_ARTIFACT="$artifact" RKT_LOGS="$rkt_tmp/logs" RKT_ALL="$rkt_tmp/all-calls"
+RKT_RELEASE_CERT="$(printf '%064d' 0 | tr 0 a)"
+RKT_OTHER_CERT="$(printf '%064d' 0 | tr 0 b)"
+export RKT_RELEASE_CERT RKT_OTHER_CERT
+: >"$RKT_ALL"
+
+# gradle writes the build, its signer beside it for apksigner to read
+# (RKT_BUILD_SIGNER: release, the default, other or none), or fails with
+# RKT_GRADLE_STATUS.
+cat >"$fakes/gradle" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/gradle"
+printf 'gradle %s\n' "$*" | tee -a "$RKT_LOGS/order" >>"$RKT_ALL"
+[ "${RKT_GRADLE_STATUS:-0}" = 0 ] || { echo "BUILD FAILED" >&2; exit "$RKT_GRADLE_STATUS"; }
+mkdir -p "$(dirname "$RKT_ARTIFACT")"
+printf 'a new build\n' >"$RKT_ARTIFACT"
+printf '%s\n' "${RKT_BUILD_SIGNER:-release}" >"$RKT_ARTIFACT.signer"
+echo "BUILD SUCCESSFUL"
+EOF
+# apksigner shows the certificate the build's signer stands for.
+cat >"$fakes/apksigner" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/apksigner"
+[ "$1 $2" = "verify --print-certs" ] || exit 2
+case "$(cat "$3.signer" 2>/dev/null)" in
+  release) printf '%s\n' "Signer #1 certificate DN: CN=Example" "Signer #1 certificate SHA-256 digest: $RKT_RELEASE_CERT" ;;
+  other) printf '%s\n' "Signer #1 certificate DN: CN=Other" "Signer #1 certificate SHA-256 digest: $RKT_OTHER_CERT" ;;
+  *) echo "DOES NOT VERIFY" >&2; exit 1 ;;
+esac
+EOF
+# adb, its lines ending \r as a device's do: devices lists RKT_DEVICES
+# (printf's %b, one "SERIAL\tSTATE" a line; one device by default); the
+# package is on the device when RKT_ON_DEVICE is its checksum there; install
+# fails with RKT_INSTALL_STATUS; am start fails when RKT_START_ERROR is set.
+cat >"$fakes/adb" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/adb"
+printf 'adb %s\n' "$*" | tee -a "$RKT_LOGS/order" >>"$RKT_ALL"
+if [ "$1" = devices ]; then
+  printf 'List of devices attached\r\n'
+  printf '%b' "${RKT_DEVICES-SERIAL1\tdevice\n}" | sed 's/$/\r/'
+  exit 0
+fi
+[ "$1" = -s ] || exit 1
+shift 2
+case "$1" in
+  install)
+    [ "${RKT_INSTALL_STATUS:-0}" = 0 ] || { echo "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"; exit "$RKT_INSTALL_STATUS"; }
+    printf 'Performing Streamed Install\r\nSuccess\r\n' ;;
+  shell)
+    case "$2" in
+      getprop) printf 'Example Device\r\n' ;;
+      pm) [ -n "${RKT_ON_DEVICE:-}" ] || exit 1
+          printf 'package:/data/app/~~x/base.apk\r\npackage:/data/app/~~x/split.apk\r\n' ;;
+      sha256sum) printf '%s  %s\r\n' "$RKT_ON_DEVICE" "$3" ;;
+      am)
+        printf 'Starting: Intent { cmp=%s }\r\n' "$5"
+        [ -z "${RKT_START_ERROR:-}" ] || printf 'Error type 3\r\nError: Activity class {%s} does not exist.\r\n' "$5" ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$fakes/gradle" "$fakes/apksigner" "$fakes/adb"
+
+# The stand-in app's push script, as an app writes one.
+cat >"$app/bin/push" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+RK_DISPLAY_NAME="Example Tool"
+RK_DEVICE_PACKAGE=com.example.tool
+RK_DEVICE_ARTIFACT="$root/build/example-release.apk"
+RK_DEVICE_SOURCES="$root/src $root/build.gradle"
+RK_KEYSTORE_CERT_SHA256="$RKT_RELEASE_CERT"
+[ -z "${RKT_CERT_SETTING+set}" ] || RK_DEVICE_CERT_SHA256="$RKT_CERT_SETTING"
+[ -z "${RKT_SERIAL:-}" ] || RK_DEVICE_SERIAL="$RKT_SERIAL"
+[ -z "${RKT_NO_PACKAGE:-}" ] || unset RK_DEVICE_PACKAGE
+[ -z "${RKT_MISSING_SOURCE:-}" ] || RK_DEVICE_SOURCES="$RK_DEVICE_SOURCES $root/gone"
+rk_device_build() {
+  echo "build" >>"$RKT_LOGS/hook"
+  gradle --console=plain -p "$root" assembleRelease
+  [ -z "${RKT_BUILD_FAILS_LATE:-}" ] || { false; echo "never reached" >>"$RKT_LOGS/hook"; }
+}
+if [ -n "${RKT_CONNECT:-}" ]; then
+  rk_device_connect() {
+    echo "connect <$*>" >>"$RKT_LOGS/hook"
+    [ "${RKT_CONNECT_STATUS:-0}" = 0 ] || return "$RKT_CONNECT_STATUS"
+    printf '%s\tThe stand-in device\n' "$RKT_CONNECT"
+  }
+fi
+. "$RKT_ROOT/scripts/device-push.sh" "$@"
+EOF
+chmod +x "$app/bin/push"
+
+built_sum="$(printf 'a new build\n' | shasum -a 256 | cut -d' ' -f1)"
+
+# Runs the push with the build as STATE says (none, current, stale: a source
+# newer than it, or unsigned: current but signed by another key), the
+# variables given and, after --, its arguments; its output in $rkt_tmp/out.
+# rkt_shell, when set, is the bash it runs under.
+# Usage: pushes STATE [NAME=VALUE]... [-- ARG...]
+pushes() {
+  local state="$1" envs=() runner=("$app/bin/push")
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  [ $# -eq 0 ] || shift
+  [ -z "${rkt_shell:-}" ] || runner=("$rkt_shell" "$app/bin/push")
+  rm -rf "${RKT_LOGS:?}"
+  mkdir -p "$RKT_LOGS"
+  rm -f "${artifact:?}" "${artifact:?}.signer"
+  touch -t 202601010000 "$app/src/Main.kt" "$app/build.gradle"
+  case "$state" in
+    current | stale | unsigned)
+      mkdir -p "$(dirname "$artifact")"
+      printf 'a new build\n' >"$artifact"
+      if [ "$state" = unsigned ]; then echo other; else echo release; fi >"$artifact.signer"
+      touch -t 202601020000 "$artifact"
+      ;;
+  esac
+  [ "$state" != stale ] || touch -t 202601030000 "$app/src/Main.kt"
+  rkt_status=0
+  (cd "$app" && env ${envs[@]+"${envs[@]}"} PATH="$fakes:$PATH" "${runner[@]}" "$@") \
+    >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
+}
+called() { [ -f "$RKT_LOGS/$1" ] && grep -qxF -- "$2" "$RKT_LOGS/$1"; }
+calls() { if [ -f "$RKT_LOGS/$1" ]; then wc -l <"$RKT_LOGS/$1" | tr -d ' '; else echo 0; fi; }
+status_is() { [ "$rkt_status" = "$1" ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+installs_nothing() { ! grep -q '^-s [^ ]* install ' "$RKT_LOGS/adb" 2>/dev/null; }
+# A refusal, push's own line, names neither the app nor a device.
+plain() {
+  grep -q '^push: ' "$rkt_tmp/out" \
+    && ! grep '^push: ' "$rkt_tmp/out" | grep -q -e "Example Tool" -e "Example Device" -e "stand-in device"
+}
+# The calls, in the order made: devices, build, install, open.
+order_is() {
+  test "$(sed -n -e 's/^adb devices$/devices/p' -e 's/^gradle .*/build/p' -e 's/^adb .* install .*/install/p' \
+    -e 's/^adb .* am start .*/open/p' "$RKT_LOGS/order" | tr '\n' ' ')" = "$1"
+}
+
+installed="-s SERIAL1 install -r $artifact"
+opened="-s SERIAL1 shell am start -n com.example.tool/.MainActivity"
+
+echo "device-push.sh: when it builds"
+
+pushes none
+rkt_check "no build yet: exits 0" status_is 0
+rkt_check "no build yet: builds, saying why" \
+  eval 'test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: there is none yet"'
+rkt_check "no build yet: checks the new build's signature" called apksigner "verify --print-certs $artifact"
+rkt_check "no build yet: installs it on the one device attached" called adb "$installed"
+rkt_check "no build yet: opens it" called adb "$opened"
+rkt_check "no build yet: names the device by its model and serial, and says it opened the app" \
+  eval 'rkt_says "== Example Device (SERIAL1)" && rkt_says "== opened Example Tool on Example Device"'
+rkt_check "no build yet: the order is the device, the build, the install, the open" \
+  order_is "devices build install open "
+
+pushes current
+rkt_check "a current build signed with the release key: builds nothing" \
+  eval 'test "$(calls gradle)" = 0 && rkt_says "== the build is current"'
+rkt_check "a current build: installs and opens it" eval 'called adb "$installed" && called adb "$opened"'
+
+pushes stale
+rkt_check "a build older than its sources: builds again, saying why" \
+  eval 'test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: it is older than its sources"'
+rkt_check "a build older than its sources: installs the new one" called adb "$installed"
+
+pushes unsigned
+rkt_check "a current build signed with another key: builds again, saying why" \
+  eval 'test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: it isn'"'"'t signed with the release key"'
+rkt_check "a current build signed with another key: installs the release-signed one" called adb "$installed"
+
+pushes none RKT_BUILD_SIGNER=other
+rkt_check "a new build still not signed with the release key: refused, exit 1" status_is 1
+rkt_check "...in plain words, naming the pinned certificate" \
+  rkt_says "push: the new build isn't signed with the release key, whose certificate is $RKT_RELEASE_CERT; nothing was installed."
+rkt_check "...installing and opening nothing" eval 'installs_nothing && ! called adb "$opened"'
+rkt_check "...naming neither the app nor a device" plain
+
+pushes none RKT_BUILD_SIGNER=none
+rkt_check "a new build that doesn't verify: refused the same way" \
+  eval 'status_is 1 && rkt_says "the new build isn'"'"'t signed with the release key" && installs_nothing'
+
+pushes none RKT_GRADLE_STATUS=3
+rkt_check "a build that fails: exits with its status, installing nothing" eval 'status_is 3 && installs_nothing'
+rkt_check "...saying so in plain words" eval 'rkt_says "push: the build failed (above); nothing was installed." && plain'
+pushes none RKT_BUILD_FAILS_LATE=1
+rkt_check "the build hook runs under set -e: a failing command ends it there" \
+  eval 'status_is 1 && ! grep -q "never reached" "$RKT_LOGS/hook" && installs_nothing'
+
+pushes stale RKT_CERT_SETTING=none
+rkt_check "RK_DEVICE_CERT_SHA256 none: never reads a signature" eval 'status_is 0 && test "$(calls apksigner)" = 0'
+rkt_check "RK_DEVICE_CERT_SHA256 none: still builds a stale one, and installs it" \
+  eval 'test "$(calls gradle)" = 1 && called adb "$installed"'
+pushes unsigned RKT_CERT_SETTING=none
+rkt_check "RK_DEVICE_CERT_SHA256 none: a current build signed with any key is current" \
+  eval 'status_is 0 && test "$(calls gradle)" = 0'
+pushes unsigned RKT_CERT_SETTING="$RKT_OTHER_CERT"
+rkt_check "RK_DEVICE_CERT_SHA256: pins in place of RK_KEYSTORE_CERT_SHA256" \
+  eval 'status_is 0 && test "$(calls gradle)" = 0'
+
+echo "device-push.sh: when it installs"
+
+pushes current RKT_ON_DEVICE="$built_sum"
+rkt_check "the device has this very build: exits 0" status_is 0
+rkt_check "the device has this very build: installs nothing, and says so" \
+  eval 'installs_nothing && rkt_says "== Example Device already has this build"'
+rkt_check "the device has this very build: checks the package's first file" \
+  called adb "-s SERIAL1 shell sha256sum /data/app/~~x/base.apk"
+rkt_check "the device has this very build: still opens the app" called adb "$opened"
+pushes current RKT_ON_DEVICE="$(printf '%064d' 0)"
+rkt_check "the device has another build: installs this one" called adb "$installed"
+pushes current RKT_INSTALL_STATUS=4
+rkt_check "the device refuses the install: exits with adb's status, opening nothing" \
+  eval 'status_is 4 && ! called adb "$opened"'
+rkt_check "...saying so in plain words" eval 'rkt_says "push: the device didn'"'"'t take the build (adb said why, above)." && plain'
+pushes current RKT_START_ERROR=1
+rkt_check "the device can't open it: refused, exit 1, with the device's own error" \
+  eval 'status_is 1 && rkt_says "push: the device couldn'"'"'t open com.example.tool/.MainActivity: Error type 3"'
+
+echo "device-push.sh: which device"
+
+pushes current RKT_DEVICES=""
+rkt_check "no device attached: refused, exit 1, before anything is built" \
+  eval 'status_is 1 && test "$(calls gradle)" = 0 && installs_nothing'
+rkt_check "...in plain words" \
+  eval 'rkt_says "push: no device is attached; connect one over USB with USB debugging on, and run this again." && plain'
+pushes current RKT_DEVICES='S1\tdevice\nS2\tdevice\n'
+rkt_check "two devices attached: refused, naming both and the setting that picks one" \
+  eval 'status_is 1 && rkt_says "push: 2 devices are attached (S1 S2); set RK_DEVICE_SERIAL to the one to install on." && plain'
+pushes current RKT_DEVICES='S1\tdevice\nS2\tdevice\n' RKT_SERIAL=S2
+rkt_check "RK_DEVICE_SERIAL: installs on the one it names" \
+  eval 'status_is 0 && called adb "-s S2 install -r $artifact" && ! grep -q "^-s S1 " "$RKT_LOGS/adb"'
+pushes current RKT_SERIAL=S9
+rkt_check "RK_DEVICE_SERIAL naming one not attached: refused" \
+  eval 'status_is 1 && rkt_says "push: the device RK_DEVICE_SERIAL names, S9, isn'"'"'t attached." && installs_nothing'
+pushes current RKT_DEVICES='S1\tunauthorized\n'
+rkt_check "a device that hasn't allowed USB debugging: refused, saying to allow it" \
+  eval 'status_is 1 && rkt_says "push: the device S1 hasn'"'"'t allowed USB debugging from this computer; unlock it, allow it, and run this again."'
+pushes current RKT_DEVICES='S1\toffline\nS2\tdevice\n'
+rkt_check "an offline device beside a ready one: the ready one" eval 'status_is 0 && called adb "-s S2 install -r $artifact"'
+
+pushes current RKT_CONNECT=10.0.0.5:40000 -- 41234 "two words"
+rkt_check "rk_device_connect: given the script's arguments as they were" called hook "connect <41234 two words>"
+rkt_check "rk_device_connect: its serial and name are the device's, adb's list never read" \
+  eval 'rkt_says "== The stand-in device (10.0.0.5:40000)" && ! called adb devices && called adb "-s 10.0.0.5:40000 install -r $artifact"'
+rkt_check "a device over the network: a line to turn wireless debugging off" \
+  rkt_says "Turn wireless debugging off on the device when you're done with it."
+pushes current
+rkt_check "a device over USB: no such line" rkt_not_says "wireless debugging"
+pushes none RKT_CONNECT=S1 RKT_CONNECT_STATUS=7
+rkt_check "rk_device_connect failing: its status, unchanged, and nothing built or installed" \
+  eval 'status_is 7 && test "$(calls gradle)" = 0 && installs_nothing'
+
+echo "device-push.sh: its settings"
+
+pushes current -- 41234
+rkt_check "arguments without rk_device_connect: exit 2, saying so" \
+  eval 'status_is 2 && rkt_says "push: takes no arguments without rk_device_connect, not: 41234"'
+pushes current RKT_NO_PACKAGE=1
+rkt_check "no RK_DEVICE_PACKAGE: exit 2, naming it, nothing asked of the device" \
+  eval 'status_is 2 && rkt_says "push: RK_DEVICE_PACKAGE is unset" && test "$(calls adb)" = 0'
+pushes current RKT_MISSING_SOURCE=1
+rkt_check "a source that isn't there: exit 2, naming it" \
+  eval 'status_is 2 && rkt_says "push: RK_DEVICE_SOURCES names $app/gone, which isn'"'"'t there"'
+pushes current RKT_CERT_SETTING=ABC
+rkt_check "a pin that isn't a SHA-256: exit 2" \
+  eval 'status_is 2 && rkt_says "RK_DEVICE_CERT_SHA256 is not a SHA-256 in lower case without colons, nor none"'
+
+rkt_shell=/bin/bash pushes stale
+rkt_check "under /bin/bash: builds a stale one, installs and opens it" \
+  eval 'status_is 0 && test "$(calls gradle)" = 1 && called adb "$installed" && called adb "$opened"'
+
+echo "device-push.sh: what it never does"
+rkt_check "never stops adb's server" eval '! grep -q "kill-server" "$RKT_ALL"'
+rkt_check "never stops gradle's daemon" eval '! grep -q -- "--stop" "$RKT_ALL"'
+
+rkt_done device-push-spec

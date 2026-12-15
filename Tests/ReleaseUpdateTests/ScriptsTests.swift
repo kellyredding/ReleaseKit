@@ -15,6 +15,7 @@ final class ScriptsTests: XCTestCase {
             "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
             "test/update-forward-spec", "test/forwarder", "test/forwarder-spec",
             "test/lib/helpers.sh",
+            "test/device-push-spec",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
         ]
@@ -83,6 +84,10 @@ final class ScriptsTests: XCTestCase {
 
     func testTheForwarderTestHoldsAnAppsUpdateToRule13() throws {
         try assertPasses(["test/forwarder-spec"])
+    }
+
+    func testABuildPutOnAClientDeviceOverUSB() throws {
+        try assertPasses(["test/device-push-spec"])
     }
 
     func testVendoring() throws {

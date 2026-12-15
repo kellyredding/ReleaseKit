@@ -933,6 +933,25 @@ obtained_without_e RKT_OP_FAILS=0
 rkt_check "rk_signing_obtain without set -e, 1Password approving: 0, local" \
   test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via local"
 
+# rk_wait_for_op with no account to ask for: refused at once, op never asked.
+# Usage: waits_for_op [NAME=VALUE]...
+waits_for_op() {
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_status=0
+  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 \
+    RK_OP_WAIT_TRIES=2 "$@" /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key' \
+    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+waits_for_op
+rkt_check "rk_wait_for_op, the app setting no account variable: refused at once, op never asked" \
+  test "$rkt_status/$(rkt_calls op)/$(cat "$rkt_tmp/out")" = "1/0/new-key: the app sets no RK_SIGNING_OP_ACCOUNT_VAR"
+waits_for_op RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
+rkt_check "rk_wait_for_op, the account variable unset: refused at once naming it, op never asked" \
+  eval 'test "$rkt_status/$(rkt_calls op)" = 1/0 && rkt_says "new-key: SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set."'
+waits_for_op RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com
+rkt_check "rk_wait_for_op, an account: asks op for it, as RK_OP_WAIT_TRIES caps" \
+  eval 'test "$(rkt_calls op)" = 2 && grep -qx "vault list --account example.1password.com" "$rkt_tmp/logs/op"'
+
 # rk_signing_done, from an app's script: the report under set -e, stopped at
 # its failing line, its status ignored, and the caller's set -e as it was.
 rkt_status=0

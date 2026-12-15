@@ -104,11 +104,13 @@ rk_signing_account() {
 # without ever prompting. op gives up on the app within a few seconds, often
 # while its prompt is still on screen, hence the retries, for as long as
 # signing waits (RK_SIGNING_WAIT, RK_SIGNING_PAUSE apart), and no more than
-# RK_OP_WAIT_TRIES, a whole number above 0, when set.
+# RK_OP_WAIT_TRIES, a whole number above 0, when set. Refuses at once, with
+# rk_require_signing_account's lines, when there is no account to ask for.
 # Usage: rk_wait_for_op <the caller's name>
 rk_wait_for_op() {
   local who="$1" tries="" bound start attempt=0
   local RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" RK_OP_WAIT="${RK_SIGNING_WAIT-120}"
+  rk_require_signing_account "$who" || return 1
   if [[ "${RK_OP_WAIT_TRIES:-}" =~ ^[0-9]+$ ]] && (( 10#$RK_OP_WAIT_TRIES > 0 )); then
     tries=$(( 10#$RK_OP_WAIT_TRIES ))
   fi

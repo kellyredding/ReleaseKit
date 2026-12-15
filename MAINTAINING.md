@@ -122,9 +122,13 @@ says how in its README commit.
   up (OBSERVED by an adopting app), so twenty tries once kept a signing
   waiting about twenty minutes, while fast failures used them up in one. The
   bound is checked only between asks, so one whose prompt is being approved
-  always runs to its end. There is one wait, `scripts/op-ask.sh`'s
-  `rk_op_ask`, for signing, `bin/signing-identity` and an app's own scripts
-  alike; a new caller builds on it, never on a loop of its own.
+  always runs to its end. Every wait is built on `scripts/op-ask.sh`:
+  signing's, a key source's and an app's own scripts' on its `rk_op_ask`, and
+  `rk_wait_for_op` (`bin/signing-identity`'s) on its pieces (`rk_op_bound`,
+  `rk_op_now`, `rk_op_left`, `rk_op_pause`, `rk_op_say_waiting`), keeping a
+  loop and lines of its own only because `rk_op_ask`'s lines would change
+  what `bin/signing-identity` says. A new caller builds on `rk_op_ask`, never
+  on a loop of its own.
 - The time is read with `date +%s` and the pause is `sleep`, each found on
   `PATH` at every call, never `SECONDS`: a test's fake `sleep` returns at once
   and never moves `SECONDS`, so a test on a made-up clock would sit out the

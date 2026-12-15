@@ -1234,6 +1234,12 @@ a build tool's daemon.
     grant the app holds"), so an install names a grant macOS no longer
     matches to its signature. An app that keeps its own `install.sh` keeps
     its own check.
+16. If the app has a developer install of its own (a Makefile's `install`
+    target that copies a checkout's build into place), run
+    `vendor/ReleaseKit/scripts/install-guard` first in it, with `--live` for
+    each folder of the live install, `--writes-home` if it writes under
+    `HOME`, its name and each destination ("The guard on an agent's
+    developer install"), keeping no guard of its own.
 
 ## Settings and hooks
 
@@ -1457,6 +1463,42 @@ Unset, the refusal reads as it does without tips. The installer takes none.
 RK_TIP_NOT_ON_MAIN="Merge, then release."
 RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 ```
+
+### The guard on an agent's developer install
+
+An app's own install from a checkout (a Makefile's `install` target, which
+copies a dev build into its bin folder and links it) never replaces the live
+installed copy when an agent runs it: every running copy of the app uses
+that one. The one guard for every app is `scripts/install-guard`, run first,
+before anything builds:
+
+```make
+install: install-guard build
+	install -m 755 build/example-tool "$(BINDIR)/example-tool"
+	ln -sf "$(BINDIR)/example-tool" "$(LOCAL_BINDIR)/example-tool"
+
+install-guard:
+	@vendor/ReleaseKit/scripts/install-guard --live '~/.example-tool' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"
+```
+
+`install-guard [--live PATH]... [--writes-home] NAME DEST...`:
+
+| Word | What it is |
+|---|---|
+| `NAME` | what is installed, for the refusal's line |
+| `DEST` | each folder the install writes into (its bin folder, the folder it links into, where a bundle goes); an empty one, as from an unset variable, is refused (exit 2) |
+| `--live PATH` | a folder of the live install, once for each: the app's `RK_ROOT_DIR`, an installed bundle. `~/.local/bin` always is one. A path under `HOME`, written `~/…` or in full, is live under `HOME`, whatever `HOME` is, and under this account's own home too, read from the password database, so a sandboxed `HOME` hides no destination spelled out as the real one |
+| `--writes-home` | the install also writes under `HOME` (a setup step of its own that rewrites its hooks, say): refused while `HOME` is this account's own home |
+| `CLAUDECODE` | read from the environment, never set by the app: Claude Code sets it in every shell it runs. Unset or empty, the guard allows everything and says nothing |
+
+Run by an agent, a destination that is a live folder, is inside one, or
+holds one, links and `..` resolved as far as the path exists, is refused,
+exit 1, with a line for each and what to do instead: install the checkout
+through the app's `update --local`, or point every destination (and `HOME`,
+for an install that writes under it) at scratch folders. Scratch
+destinations, under a sandboxed `HOME` or not, go on, exit 0. It installs
+nothing itself. `RK_REAL_HOME` stands in for this account's own home in
+ReleaseKit's own tests alone; no app sets it.
 
 ## The installer test
 

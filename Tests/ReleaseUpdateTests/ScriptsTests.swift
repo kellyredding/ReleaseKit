@@ -15,6 +15,7 @@ final class ScriptsTests: XCTestCase {
             "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
             "test/privacy-grant-spec",
             "test/update-forward-spec", "test/forwarder", "test/forwarder-spec",
+            "test/install-guard-spec",
             "test/lib/helpers.sh",
             "test/device-push-spec",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
@@ -77,6 +78,10 @@ final class ScriptsTests: XCTestCase {
 
     func testApprovalWordsNameTheAppAsAWordOfItsOwn() throws {
         try assertPasses(["test/approval-spec"])
+    }
+
+    func testAnAgentsDeveloperInstallNeverReplacesTheLiveInstall() throws {
+        try assertPasses(["test/install-guard-spec"])
     }
 
     func testGitBorrowsGhsSignInForTheBuildAlone() throws {

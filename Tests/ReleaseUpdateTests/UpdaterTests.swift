@@ -11,6 +11,7 @@ final class UpdaterTests: XCTestCase {
     )
     private let fetch = ["gh", "api", "-H", "Accept: application/vnd.github.raw",
                          "repos/example/example-tool/contents/install.sh"]
+    private let rawFetch = ["curl", "-fsSL", "https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh"]
     private var scratch: URL!
 
     override func setUpWithError() throws {
@@ -116,6 +117,93 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(rerun, "example-tool update --local '/Users/example/my app' force")
         XCTAssertEqual(try UpdateArguments.parse(["--local", "/Users/example/my app", "force"]), again)
     }
+
+    // MARK: - A release through curl
+
+    func testFetchIsGhUnlessTheAppSaysCurl() {
+        XCTAssertEqual(settings.fetch, .gh)
+        XCTAssertEqual(updater(FakeRunner()).fetchCommand, fetch)
+    }
+
+    func testWithCurlItFetchesTheRawInstallerAndNeverAsksGh() async {
+        let script = Data("{\necho installing\nexit 7\n}\n".utf8)
+        let runner = FakeRunner(onPath: ["curl", "bash", "git"], replies: [
+            (["curl"], FakeReply(stdout: script)),
+            (["bash"], FakeReply(status: 7)),
+        ])
+        let status = await updater(runner, curl: true).run(UpdateOptions(version: "1.2.3", force: true))
+
+        XCTAssertEqual(status, 7)
+        XCTAssertEqual(runner.calls, [
+            FakeCall(argv: rawFetch, stdin: nil),
+            FakeCall(argv: ["bash", "-s", "--", "--version", "1.2.3", "--force"], stdin: script),
+        ])
+    }
+
+    func testWithCurlAPreviewTellsTheInstallerTheCommandThatInstallsIt() async {
+        let script = Data("{\necho previewing\n}\n".utf8)
+        let runner = FakeRunner(onPath: ["curl", "bash"], replies: [
+            (["curl"], FakeReply(stdout: script)),
+            (["env"], FakeReply()),
+        ])
+        let status = await updater(runner, curl: true).run(UpdateOptions(preview: true))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.calls.last,
+                       FakeCall(argv: ["env", "RK_INSTALL_RERUN=example-tool update", "bash", "-s", "--", "--preview"],
+                                stdin: script))
+    }
+
+    func testWithCurlAFailedFetchNeverRunsBash() async {
+        let runner = FakeRunner(onPath: ["curl", "bash"], replies: [
+            (["curl"], FakeReply(status: 22)),
+            (["bash"], FakeReply()),
+        ])
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines, curl: true).run(UpdateOptions())
+
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.err, "Error: could not fetch install.sh from"
+            + " https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh."
+            + " Is example/example-tool public, and this machine online?")
+        XCTAssertEqual(runner.calls.map(\.argv), [rawFetch])
+    }
+
+    func testWithCurlWithoutCurlItRefusesAndRunsNothing() async {
+        let runner = FakeRunner(onPath: ["gh", "bash", "git"])
+        let lines = ConsoleLines()
+        let status = await updater(runner, lines, curl: true).run(UpdateOptions())
+
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.err, "Error: curl is required: example/example-tool's releases install through it.")
+        XCTAssertEqual(runner.calls, [])
+    }
+
+    func testWithCurlALocalInstallIsAsWithGh() async throws {
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
+        let runner = FakeRunner(onPath: ["curl", "bash", "git"], replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+
+        let status = await updater(runner, cwd: scratch.path, temporary: try makeTemporary(), curl: true)
+            .run(UpdateOptions(local: true, localPath: repo.path))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.programCalls.map { $0.argv.first }, [repo.appendingPathComponent("bin/package").path, "bash"])
+    }
+
+    func testHelpSaysHowAReleaseIsFetched() {
+        let gh = updater(FakeRunner()).helpText()
+        XCTAssertTrue(gh.hasSuffix("fetched with gh, which must be signed in with access to the repository."), gh)
+
+        let curl = updater(FakeRunner(), curl: true).helpText()
+        XCTAssertTrue(curl.hasSuffix("fetched with curl, with no sign-in:"
+            + " https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh"), curl)
+        XCTAssertFalse(curl.contains("signed in"), curl)
+    }
+
+    // MARK: - Either way
 
     func testHelpPrintsAndRunsNothing() async {
         let runner = FakeRunner()
@@ -267,9 +355,11 @@ final class UpdaterTests: XCTestCase {
     // MARK: - Helpers
 
     private func updater(_ runner: FakeRunner, _ lines: ConsoleLines = ConsoleLines(),
-                         cwd: String? = nil, temporary: URL? = nil) -> Updater {
-        Updater(settings: settings, runner: runner, console: lines.console,
-                cwd: cwd ?? scratch.path, temporary: temporary ?? scratch)
+                         cwd: String? = nil, temporary: URL? = nil, curl: Bool = false) -> Updater {
+        var settings = settings
+        if curl { settings.fetch = .curl }
+        return Updater(settings: settings, runner: runner, console: lines.console,
+                       cwd: cwd ?? scratch.path, temporary: temporary ?? scratch)
     }
 
     private func makeCheckout(markers: [String]) throws -> URL {

@@ -1,5 +1,13 @@
 import Foundation
 
+/// How a release's install script is fetched, as releasekit.conf's `fetch` says.
+public enum UpdateFetch: String, Sendable, Equatable {
+    /// Through a signed-in `gh`, which a private repository needs.
+    case gh
+    /// Through `curl`, from the raw file on a public repository's default branch.
+    case curl
+}
+
 /// The app an `update` command installs. Every name it uses comes from here.
 public struct UpdateSettings: Sendable, Equatable {
     /// What the user types, for usage and help: "example-tool update".
@@ -16,13 +24,22 @@ public struct UpdateSettings: Sendable, Equatable {
     public var checkoutMarkers: [String]
     /// What an install replaces, one line for help.
     public var installs: String
+    /// How a release's install script is fetched: the app's `fetch` choice.
+    public var fetch: UpdateFetch
 
-    public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String) {
+    public init(command: String, repository: String, assetName: String, checkoutMarkers: [String], installs: String,
+                fetch: UpdateFetch = .gh) {
         self.command = command
         self.repository = repository
         self.assetName = assetName
         self.checkoutMarkers = checkoutMarkers
         self.installs = installs
+        self.fetch = fetch
+    }
+
+    /// Where `curl` fetches the install script: RULES.md's form, the default branch's.
+    var rawInstallScriptURL: String {
+        "https://raw.githubusercontent.com/\(repository)/HEAD/\(installScript)"
     }
 }
 
@@ -168,16 +185,19 @@ public struct Updater: Sendable {
     // The script is fetched whole before it runs, never piped: a failed
     // `gh api` prints its error body on stdout, which bash would run.
     private func runRelease(_ options: UpdateOptions) async -> Int32 {
-        guard runner.which("gh") != nil else {
-            console.err("Error: the GitHub CLI (gh) is required: \(settings.repository)'s releases install through it.")
+        guard runner.which(settings.fetch.rawValue) != nil else {
+            switch settings.fetch {
+            case .gh:
+                console.err("Error: the GitHub CLI (gh) is required: \(settings.repository)'s releases install through it.")
+            case .curl:
+                console.err("Error: curl is required: \(settings.repository)'s releases install through it.")
+            }
             return 1
         }
 
-        let fetch = ["gh", "api", "-H", "Accept: application/vnd.github.raw",
-                     "repos/\(settings.repository)/contents/\(settings.installScript)"]
         let script: Data
         do {
-            let fetched = try await runner.run(fetch, stdin: nil, captureStdout: true)
+            let fetched = try await runner.run(fetchCommand, stdin: nil, captureStdout: true)
             guard fetched.status == 0 else {
                 console.err(fetchFailure)
                 return 1
@@ -198,8 +218,26 @@ public struct Updater: Sendable {
         }
     }
 
+    // Without curl's -f, an HTTP error exits 0 with its body on stdout, which bash would run.
+    var fetchCommand: [String] {
+        switch settings.fetch {
+        case .gh:
+            return ["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                    "repos/\(settings.repository)/contents/\(settings.installScript)"]
+        case .curl:
+            return ["curl", "-fsSL", settings.rawInstallScriptURL]
+        }
+    }
+
     private var fetchFailure: String {
-        "Error: could not fetch \(settings.installScript) from \(settings.repository). Is gh signed in with access to it?"
+        switch settings.fetch {
+        case .gh:
+            return "Error: could not fetch \(settings.installScript) from \(settings.repository)."
+                + " Is gh signed in with access to it?"
+        case .curl:
+            return "Error: could not fetch \(settings.installScript) from \(settings.rawInstallScriptURL)."
+                + " Is \(settings.repository) public, and this machine online?"
+        }
     }
 
     private func runLocal(_ options: UpdateOptions) async -> Int32 {
@@ -290,8 +328,13 @@ public struct Updater: Sendable {
             settings.installs,
             "",
             "Releases install through \(settings.installScript) on \(settings.repository)'s default branch,",
-            "fetched with gh, which must be signed in with access to the repository.",
         ]
+        switch settings.fetch {
+        case .gh:
+            lines.append("fetched with gh, which must be signed in with access to the repository.")
+        case .curl:
+            lines.append("fetched with curl, with no sign-in: \(settings.rawInstallScriptURL)")
+        }
         return lines.joined(separator: "\n")
     }
 }

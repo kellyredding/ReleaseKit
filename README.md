@@ -661,7 +661,10 @@ rk_key_source() {
 11. Run the gates: `make check`, `make install-test`,
     `bin/package --preflight` and `bin/release --dry-run`. Do it before the
     first real release.
-12. Report anything the app needs that has no name, choice or hook. Never
+12. Give the app its `update` command through `ReleaseUpdate` ("ReleaseUpdate"),
+    pinned at the tag it vendored: its settings and `run(arguments:)`, with
+    `fetch` and `displayName` as `releasekit.conf` and `RK_DISPLAY_NAME` say.
+13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 
 ## Settings and hooks
@@ -738,7 +741,7 @@ a line they don't know, naming it.
 | `installer` | `assembled`, `own` | `assembled` | whether bin/vendor assembles `install.sh` or the app keeps its own |
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
-| `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to |
+| `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to. `ReleaseUpdate`'s `fetch` setting says the same for the app's `update` |
 | `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed, ad hoc otherwise (`auto`), or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready). `--sign adhoc` still signs ad hoc |
 
 ### Hooks
@@ -883,20 +886,63 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 .package(url: "https://github.com/kellyredding/ReleaseKit.git", exact: "0.3.2")
 ```
 
+An app's `update` command is its settings and one call, as a subcommand of
+its own Swift program or as a small helper of its own:
+
 ```swift
+import Foundation
+import ReleaseUpdate
+
 let settings = UpdateSettings(
     command: "example-tool update",
     repository: "example/example-tool",
     assetName: "example-tool-darwin-arm64.tar.gz",
     checkoutMarkers: ["bin/package", "install.sh"],
-    installs: "Updates ~/.example-tool and its command in ~/.local/bin."
+    installs: "Updates ~/.example-tool and its command in ~/.local/bin.",
+    fetch: .curl,                 // releasekit.conf's fetch; .gh when unset
+    displayName: "Example Tool"   // RK_DISPLAY_NAME; the command's first word when unset
 )
-let options = try UpdateArguments.parse(arguments)
-exit(await Updater(settings: settings).run(options))
+exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
 ```
 
-It fetches `install.sh` through `gh`, so an app with `fetch=curl` keeps its
-own `update` command. Under `preview`, it runs the installer through `env`
+`run(arguments:)` takes the words after the command and is the whole command,
+the same in every app:
+
+- **No words** install the latest release, **`--version X.Y.Z`** that release
+  (a leading `v` dropped), **`--local [PATH]`** a checkout (PATH, else the git
+  repository it runs in, holding every `checkoutMarkers` file), packaged with
+  its own `bin/package --local --out DIR` and installed with its own
+  `install.sh --from`. **`preview`** changes nothing, **`force`** reinstalls
+  when up to date, and **`help`** prints the help. Each takes the bare or the
+  `--` spelling alike (`local`, `--force`), and `help` takes `-h` as well.
+- **The exit status** is the installer's, or the package script's when that
+  fails; 0 for help; 1 for a refusal of its own (no `gh` or `curl` on `PATH`,
+  a fetch that failed, no checkout of the app), said in one line on stderr;
+  and 2 for words it doesn't take, said on stderr as `TOOL: ERROR`, a blank
+  line, then the help.
+
+An app whose program isn't Swift builds the helper beside its other binaries,
+signed and installed with them, and its own `update` starts the helper with
+the words it was given, waits for it and exits with its status.
+`run(_:)` takes options already parsed (`UpdateArguments.parse`) for an app
+that must read them first. `UpdateRunner` and `UpdateConsole` stand in for the
+programs it runs and the lines it prints, so an app's specs run nothing.
+
+| Setting | Default | What |
+|---|---|---|
+| `command` | required | what the user types: in help, the usage error and the preview's last line |
+| `repository` | required | `OWNER/NAME` on GitHub |
+| `assetName` | required | the archive the package script writes and a release carries |
+| `checkoutMarkers` | required | files whose presence makes a checkout the app's |
+| `installs` | required | what an install replaces, one line of help |
+| `installScript` | `install.sh` | relative to the repository's root, on its default branch and in a checkout |
+| `packageScript` | `bin/package` | relative to a checkout's root |
+| `fetch` | `.gh` | how a release's `install.sh` is fetched, as `releasekit.conf`'s `fetch` says: `.gh` through a signed-in `gh` (`gh api …/contents/install.sh`), `.curl` from a public repository's raw file on its default branch (`curl -fsSL https://raw.githubusercontent.com/OWNER/NAME/HEAD/install.sh`) with no sign-in. The installer then fetches the release its own way. The help's last line says which |
+| `displayName` | the command's first word | the app's name in help and refusals, as `RK_DISPLAY_NAME` |
+| `formerAssetNames` | none | names an older checkout's package script wrote its archive under, tried in order after `assetName`, so `--local` still installs that checkout |
+
+`install.sh` is fetched whole, then run on bash's stdin, never piped, so a
+failed fetch runs nothing. Under `preview`, it runs the installer through `env`
 with `RK_INSTALL_RERUN` set to the command that installs what the preview
 shows: the update command with the options it was given but `preview`, as its
 help spells them (`example-tool update --version 1.2.3 force`,

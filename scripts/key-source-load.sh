@@ -19,9 +19,9 @@
 # declare or local at its top level would make a variable of that function's.
 #
 # What the loader decided is in RK_KEY_SOURCE_STATE: own (the app defines
-# rk_key_source itself), none (no path), missing (nothing at the path), old
-# (the file lacks a function this ReleaseKit needs, or failed), no-command
-# (its command is neither on PATH nor in ~/.local/bin) or ready.
+# one of the four functions itself), none (no path), missing (nothing at the
+# path), old (the file lacks a function this ReleaseKit needs, or failed),
+# no-command (its command is neither on PATH nor in ~/.local/bin) or ready.
 
 # Loads the key source RK_KEY_SOURCE_PATH names, once: called again, or in a
 # subshell after, it returns what it returned before, saying nothing. Returns
@@ -33,10 +33,15 @@ rk_key_source_load() {
     ready) return 0 ;;
     ?*) return 1 ;;
   esac
-  if declare -F rk_key_source >/dev/null; then
-    RK_KEY_SOURCE_STATE=own
-    return 1
-  fi
+  # Any slot the app defines makes the key source its own: loading a file then
+  # would replace that slot, or unset it with the file's when the file is old.
+  local rkk_slot
+  for rkk_slot in rk_key_source rk_key_done rk_key_source_possible rk_key_source_way; do
+    if declare -F "$rkk_slot" >/dev/null; then
+      RK_KEY_SOURCE_STATE=own
+      return 1
+    fi
+  done
   RK_KEY_SOURCE_STATE=none
   [[ -n "${RK_KEY_SOURCE_PATH:-}" ]] || return 1
   local rkk_file="" rkk_entry rkk_command rkk_loaded=false rkk_nounset=false

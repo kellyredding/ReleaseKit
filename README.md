@@ -534,8 +534,9 @@ called again, or in a subshell after, it answers as before and says nothing.
 It returns 0 only when the file is ready, and leaves what it decided in
 `RK_KEY_SOURCE_STATE`:
 
-- `own`: the app defines `rk_key_source` itself, which wins; the file is never
-  sourced.
+- `own`: the app defines `rk_key_source` itself, or any of the other three
+  functions below, which wins; the file is never sourced, so nothing of the
+  app's is replaced or removed.
 - `none` (no path) or `missing` (nothing there): nothing is said, and the key
   comes from 1Password at this machine.
 - `old`: the file returned non-zero when sourced, or lacks one of the

@@ -115,6 +115,14 @@ the app's own"
 }
 each "the app's own rk_key_source" own \
   'rk_key_source() { echo "the app'"'"'s own"; }; ks_load; rk_key_source' RK_KEY_SOURCE_PATH="$sources/full.sh"
+# Any one slot of the app's makes the key source its own, so a loaded file
+# never replaces it, nor unsets it with its own when too old.
+for slot in rk_key_done rk_key_source_possible rk_key_source_way; do
+  for kind in full old; do
+    each "the app's own $slot alone ($kind file)" own \
+      "$slot() { echo \"the app's own\"; }; ks_load; $slot" RK_KEY_SOURCE_PATH="$sources/$kind.sh"
+  done
+done
 
 missing() {
   rkt_check "$1: returns 1, missing" printed "load 1 missing"

@@ -1,6 +1,7 @@
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
 ==> Checking sample-tool's source
 ==> Building sample-tool and Sample Viewer.app, optimized
+==> Building ReleaseKit's releasekit-update
 ==> Signing sample-tool (op)
 Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what sample-tool needs. op said: [ERROR] You are not currently signed in.
 Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again.

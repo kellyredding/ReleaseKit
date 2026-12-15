@@ -3,10 +3,12 @@ Installing sample-tool
   Installed: not installed
   New:       0.0.1 (COMMIT)
   Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  Helper:    TMP/home/.sample-tool/bin/releasekit-update (not linked)
   App:       TMP/home/Applications/Sample Viewer.app
   Signed by: Sample Tool Release Signing, the pinned certificate
 
   Installed sample-tool
+  Installed releasekit-update
   Installed Sample Viewer.app
 
 sample-tool 0.0.1 (COMMIT) is installed.
@@ -19,10 +21,12 @@ Updating sample-tool
   Installed: 0.0.1 (COMMIT)
   New:       0.0.1 (COMMIT)
   Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  Helper:    TMP/home/.sample-tool/bin/releasekit-update (not linked)
   App:       TMP/home/Applications/Sample Viewer.app
   Signed by: Sample Tool Release Signing, the pinned certificate
 
   Installed sample-tool
+  Installed releasekit-update
   Installed Sample Viewer.app
 
 sample-tool 0.0.1 (COMMIT) is installed.
@@ -33,6 +37,7 @@ Updating sample-tool
   Installed: 0.0.1 (COMMIT)
   New:       0.0.1 (COMMIT)
   Binary:    TMP/home/.sample-tool/bin/sample-tool (linked into TMP/home/.local/bin)
+  Helper:    TMP/home/.sample-tool/bin/releasekit-update (not linked)
   App:       TMP/home/Applications/Sample Viewer.app
   Signed by: Sample Tool Release Signing, the pinned certificate
 

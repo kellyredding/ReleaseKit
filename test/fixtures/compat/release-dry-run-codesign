@@ -1,7 +1,10 @@
 --force --keychain TMP/tmp/releasekit-sign.XXXXXX/release-signing.keychain-db --identifier com.example.sample-tool.sample-tool --sign 3064171442FE48CA98C043401B3449F73CA463B8 --timestamp=none TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/sample-tool
+--force --keychain TMP/tmp/releasekit-sign.XXXXXX/release-signing.keychain-db --identifier com.example.sample-tool.releasekit-update --sign 3064171442FE48CA98C043401B3449F73CA463B8 --timestamp=none TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/releasekit-update
 --force --keychain TMP/tmp/releasekit-sign.XXXXXX/release-signing.keychain-db --options runtime --identifier com.example.sample-tool.libsample.dylib --sign 3064171442FE48CA98C043401B3449F73CA463B8 --timestamp=none TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app/Contents/Frameworks/libsample.dylib
 --force --keychain TMP/tmp/releasekit-sign.XXXXXX/release-signing.keychain-db --options runtime --identifier com.example.sample-tool.sample-helper --sign 3064171442FE48CA98C043401B3449F73CA463B8 --timestamp=none TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper
 --force --keychain TMP/tmp/releasekit-sign.XXXXXX/release-signing.keychain-db --options runtime --entitlements TMP/app/src/viewer/viewer.entitlements --sign 3064171442FE48CA98C043401B3449F73CA463B8 --timestamp=none TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app
+--verify --strict TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/releasekit-update
+-dv --verbose=2 TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/releasekit-update
 --verify --strict TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/sample-tool
 -dv --verbose=2 TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/bin/sample-tool
 --verify --deep --strict TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app
@@ -11,6 +14,9 @@
 -dv --verbose=2 TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app/Contents/Frameworks/libsample.dylib
 --verify --strict TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper
 -dv --verbose=2 TMP/tmp/sample-tool-stage.XXXXXX/sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper
+--verify --strict TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/releasekit-update
+-dv --verbose=2 TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/releasekit-update
+-d --extract-certificates=cert TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/releasekit-update
 --verify --strict TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/sample-tool
 -dv --verbose=2 TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/sample-tool
 -d --extract-certificates=cert TMP/tmp/sample-tool-verify.XXXXXX/sample-tool/bin/sample-tool

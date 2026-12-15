@@ -1,0 +1,9 @@
+Signing at this machine: the key source at ~/.stand-in-signer/key-source.sh is older than sample-tool's signing; install it again
+==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
+==> Checking sample-tool's source
+==> Building sample-tool and Sample Viewer.app, optimized
+==> Building ReleaseKit's releasekit-update
+==> Signing sample-tool (op)
+==> Wrote TMP/dist-op/sample-tool-darwin-arm64.tar.gz (SIZE)
+TMP/dist-op/sample-tool-darwin-arm64.tar.gz
+exit 0

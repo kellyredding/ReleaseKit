@@ -1,7 +1,9 @@
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
 ==> Checking sample-tool's source
 ==> Building sample-tool and Sample Viewer.app, optimized
+==> Building ReleaseKit's releasekit-update
 ==> Signing sample-tool (op)
+sample-tool's key comes from the stand-in vault
 Nothing was signed: The stand-in vault's identity isn't the pinned 3064171442FE48CA98C043401B3449F73CA463B8 (RK_RELEASE_SHA1 in bin/lib/app.sh).
 The stand-in vault heard: sample-tool failed the identity isn't the pinned one
 bin/package: signing failed

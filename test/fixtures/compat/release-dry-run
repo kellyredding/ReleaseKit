@@ -4,7 +4,9 @@
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
 ==> Checking sample-tool's source
 ==> Building sample-tool and Sample Viewer.app, optimized
+==> Building ReleaseKit's releasekit-update
 ==> Signing sample-tool (op)
+sample-tool's key comes from the stand-in vault
 The stand-in vault heard: sample-tool signed
 ==> Wrote TMP/app/dist/sample-tool-darwin-arm64.tar.gz (SIZE)
 TMP/app/dist/sample-tool-darwin-arm64.tar.gz

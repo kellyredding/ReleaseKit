@@ -810,6 +810,44 @@ rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c \
   'RK_PIN_WHERE="THE_PIN in bin/lib/settings.sh"; . "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1=""; rk_require_pin test'
 rkt_check "rk_require_pin names where the app keeps its pin" rkt_says "THE_PIN in bin/lib/settings.sh is empty"
 
+# An app's own script that signs without sign.sh sources signing-env.sh alone,
+# in a shell of nothing else, and asks 1Password through rk_signing_at_machine
+# with a FETCH of its own: the same wait, lines and rk_fetch_failed as sign.sh.
+# Usage: on_its_own [NAME=VALUE]...
+on_its_own() {
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_status=0
+  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 "$@" \
+    /bin/bash -c '
+      set -euo pipefail
+      . "$RKT_SCRIPTS/signing-env.sh"
+      rk_fetch_failed() { echo "The app advises: $1"; false; echo "after the failure"; }
+      own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
+      rk_signing_at_machine "the other build" own_fetch
+      echo "got $got"' >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+on_its_own RKT_OP_FAILS=1
+rkt_check "signing-env.sh on its own: FETCH's answer, after a retry" \
+  test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(rkt_calls op)" = "0/got stand-in-password/2"
+rkt_check "signing-env.sh on its own: says to approve, and how long it waits" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign the other build (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops."
+on_its_own RKT_OP_FAILS=99 RKT_OP_ERROR="[ERROR] You are not currently signed in this account"
+rkt_check "signing-env.sh on its own, op signed out: one ask, ending the script under set -e (1)" \
+  test "$rkt_status/$(rkt_calls op)/$(cat "$rkt_tmp/stdout")" = "1/1/"
+rkt_check "signing-env.sh on its own, op signed out: the shared lines, then the app's advice, stopped at its failing line" \
+  test "$(cat "$rkt_tmp/out")" = "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what the other build needs. op said: [ERROR] You are not currently signed in this account
+Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again.
+The app advises: [ERROR] You are not currently signed in this account"
+on_its_own RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=abc
+rkt_check "signing-env.sh on its own, never approved: RK_SIGNING_WAIT and RK_SIGNING_TRIES as sign.sh reads them" \
+  test "$(cat "$rkt_tmp/out")" = "The signing wait \"abc\" isn't a number of seconds; waiting the default 2 minutes.
+Approve the 1Password prompt to sign the other build (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops.
+1Password never provided what the other build needs. Last error from op: [ERROR] not yet
+The app advises: [ERROR] not yet"
+rkt_check "signing-env.sh on its own, never approved: two asks, ending 1" test "$rkt_status/$(rkt_calls op)" = 1/2
+
 # --- signing-identity -----------------------------------------------------------
 
 echo "signing-identity"

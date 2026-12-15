@@ -54,7 +54,8 @@ rkt_check "vendors: VERSION's second line is the tag's commit" \
 rkt_check "vendors: the cores, what they share, sign.sh and the installer test" \
   test -f "$app/vendor/ReleaseKit/scripts/release-core.sh" -a -f "$app/vendor/ReleaseKit/scripts/sign.sh" \
   -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
-  -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -x "$app/vendor/ReleaseKit/test/installer"
+  -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -f "$app/vendor/ReleaseKit/scripts/op-ask.sh" \
+  -a -x "$app/vendor/ReleaseKit/test/installer"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
   test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "

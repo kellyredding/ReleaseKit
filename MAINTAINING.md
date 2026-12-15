@@ -92,7 +92,26 @@ says how in its README commit.
   up (OBSERVED by an adopting app), so twenty tries once kept a signing
   waiting about twenty minutes, while fast failures used them up in one. The
   bound is checked only between asks, so one whose prompt is being approved
-  always runs to its end.
+  always runs to its end. There is one wait, `scripts/op-ask.sh`'s
+  `rk_op_ask`, for signing, `bin/signing-identity` and an app's own scripts
+  alike; a new caller builds on it, never on a loop of its own.
+- The time is read with `date +%s` and the pause is `sleep`, each found on
+  `PATH` at every call, never `SECONDS`: a test's fake `sleep` returns at once
+  and never moves `SECONDS`, so a test on a made-up clock would sit out the
+  whole real wait.
+- `op-ask.sh` holds only `rk_op_` and `RK_OP_` names, its locals' too, none
+  after a letter, digit or `_`; reads none of the app's settings; calls
+  nothing outside itself but `date`, `sleep`, `mktemp`, `tail` and `rm`; sets
+  no shell option and no trap; and prints only to stderr. An app's script
+  sources it, and its `FETCH` runs in the wait's own shell, where a plain
+  local would hide the script's variable of that name. `test/op-ask-spec`
+  holds each rule.
+- A caller maps a setting onto the wait's `RK_OP_` inputs in a local with the
+  default written out, `local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`, never a
+  bare `local RK_OP_WAIT`: MEASURED (`/bin/bash` 3.2), a bare local with no
+  global of its name reads as set and empty, from the function and those it
+  calls, so an unset setting would be warned of as a bad one. Bash 5.3 reads
+  it as unset.
 - A refusal says what went wrong in plain words, for whoever runs the app's
   scripts, with no hook name, internal name or exit status in its line. A
   hook's name goes on a second, indented line only where it tells the app's

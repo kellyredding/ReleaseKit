@@ -264,6 +264,78 @@ up for good, either way, after ReleaseKit's own lines, the app's
 `rk_fetch_failed`, if it has one, can say what only the app knows
 (relaunching something, say).
 
+### The 1Password wait, for a script of the app's own
+
+A script of the app's that reads a key from 1Password without `sign.sh` (a
+build for another platform, say) waits for it the same way: it sources
+`vendor/ReleaseKit/scripts/signing-env.sh`, which needs none of the signing
+settings until a function that reads them is called, and runs
+`rk_signing_at_machine LABEL FETCH`. It asks, says, waits, gives up and calls
+`rk_fetch_failed` exactly as signing does, reading `RK_SIGNING_WAIT` and
+`RK_SIGNING_TRIES`, and returns 0 once `FETCH` succeeds, 1 otherwise. Call it
+bare, so `set -e` holds in `rk_fetch_failed`.
+
+`FETCH` is the name of a function in the script's own shell. It reads what it
+needs with `op`, sets the script's variables and writes its files, and returns
+non-zero at its first failing `op` call, with `op`'s error on stderr. It runs
+inside an `if`, so `set -e` is off in it: end each `op` call with `|| return`.
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/signing-env.sh"
+example_fetch() {
+  example_password="$(op read --account "$account" "$item/password")" || return
+}
+rk_signing_at_machine "example-tool for the other platform" example_fetch
+```
+
+The wait itself is `scripts/op-ask.sh`, which `signing-env.sh` sources and a
+script may use alone for lines of its own. Every name it has starts with
+`rk_op_` or `RK_OP_`, its locals' too, so `FETCH` sees the script's variables;
+it sets no shell option and no trap, prints only to stderr, and reads only its
+own `RK_OP_` inputs, never the app's settings:
+
+| Input | Unset | Set |
+|---|---|---|
+| `RK_OP_WAIT` | 120 | seconds to wait, from the first ask; anything but a whole number above 0, empty included, is warned of before the first ask, and 120 holds |
+| `RK_OP_TRIES` | no cap | a whole number above 0 caps the asks; anything else is no cap |
+| `RK_OP_PAUSE` | 3 | seconds between asks, a fraction allowed; empty or not a number is 3. Never more than what is left of the wait |
+| `TMPDIR` | `/tmp` | where `op`'s errors are kept while it asks, as `releasekit-op.*`, removed on every return |
+
+A script maps its settings onto them in locals, an unset one as the default
+itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
+`local`, which bash 3.2 reads as set and empty.
+
+- **`rk_op_ask LABEL FETCH [STOP]`** asks until `FETCH` succeeds (0), or
+  returns 1 with `RK_OP_ERROR`, the last line `op` printed, and `RK_OP_ENDED`:
+  `signedout` (asked once, nothing said), `stopped` (`STOP ERROR`, called
+  inside an `if` after any failure but a signed-out one, succeeded; nothing
+  said of that failure) or `never` (the wait or the tries ran out). It says
+  each of these at most once: the bad wait before the first ask, "Approve the
+  1Password prompt to sign LABEL (op said: ERROR)" after the first failure,
+  and "Waiting up to 2 minutes for it; Ctrl-C stops." before the first pause.
+  The wait is checked only between asks, never cutting one short. It prints
+  no last line and calls no hook.
+- **`rk_op_say_ended LABEL`** prints signing's last lines for how it ended:
+  for `signedout`, "Nothing was signed: 1Password's CLI isn't signed in at
+  this machine, so no approval can provide what LABEL needs. op said: ERROR"
+  and `RK_OP_SIGN_IN_ADVICE`; for `never`, "1Password never provided what
+  LABEL needs. Last error from op: ERROR"; for `stopped`, nothing.
+- **`rk_op_hook HOOK [ARG]...`** runs the function `HOOK`, when defined, in a
+  subshell under `set -e`, its output on stderr, its status ignored, the
+  caller's `set -e` as it was. Call it bare: in an `if`, `||` or `&&`, bash
+  drops `set -e` for the hook too. `rk_op_hook rk_fetch_failed
+  "$RK_OP_ERROR"` gives the app's advice as signing does.
+- **`RK_OP_SIGN_IN_ADVICE`**: "Check that the 1Password app is running and
+  unlocked, with its command-line integration on, then run it again."
+- **The pieces:** `rk_op_signed_out ERROR` (succeeds on `op`'s words for a
+  CLI that isn't signed in), `rk_op_now` (`date +%s`), `rk_op_sleep SECONDS`,
+  `rk_op_bound` (prints the wait, returning 1 for a bad `RK_OP_WAIT`),
+  `rk_op_left START BOUND` (0 when the clock can't be read),
+  `rk_op_pause START BOUND`, `rk_op_wait_words SECONDS` ("2 minutes",
+  "90 seconds"), `rk_op_say_waiting BOUND` and `rk_op_say_bad_wait VALUE`.
+  `date` and `sleep` are found on `PATH` at each call, so a test's own replace
+  them.
+
 ## Adopting ReleaseKit: a checklist
 
 1. Pick a tag. From a clean ReleaseKit checkout, run
@@ -319,7 +391,10 @@ up for good, either way, after ReleaseKit's own lines, the app's
    `remote`, and name that source in messages with `RK_KEY_SOURCE_NAME`.
    For advice of the app's own when 1Password at this machine gives up,
    define `rk_fetch_failed`; a key source that fetches some other way calls
-   it itself when its own fetch gives up.
+   it itself when its own fetch gives up. A script of the app's own that
+   reads 1Password without `sign.sh` waits through `rk_signing_at_machine`
+   ("The 1Password wait, for a script of the app's own"), never a loop of
+   its own.
 9. Give every build command in the Makefile the `GH_GIT` prefix, so it
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build.
@@ -378,7 +453,7 @@ reaches ReleaseKit.
 | `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
-| `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), when set, also caps the asks. Set to anything but a whole number above 0 (empty included), it is warned of in one line, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds |
+| `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | the key source hook's name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …" |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |

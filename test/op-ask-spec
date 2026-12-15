@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
+# op-ask.sh, the 1Password wait. Every case runs under /bin/bash and this
+# spec's bash, on each of the variants below. The wait runs alone, in env -i,
+# with fakes for date and sleep on a made-up clock and a FETCH whose answers
+# come from a list: nothing reaches 1Password, and no case waits.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+scripts="$(cd "$here/../scripts" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-op-ask-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+# The made-up clock: date prints the seconds in RKT_CLOCK, or fails with
+# RKT_DATE_FAILS set; sleep logs its argument and moves the clock on by its
+# whole seconds.
+fakes="$rkt_tmp/fakes"
+mkdir -p "$fakes"
+cat >"$fakes/date" <<'EOF'
+#!/bin/bash
+[ -z "${RKT_DATE_FAILS:-}" ] || exit 1
+cat "$RKT_CLOCK"
+EOF
+cat >"$fakes/sleep" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$1" >>"$RKT_SLEEPS"
+whole="${1%%.*}"
+echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
+EOF
+chmod +x "$fakes/date" "$fakes/sleep"
+
+# Each variant of the wait the cases run on: FILE|FUNCTION PREFIX|VARIABLE
+# PREFIX|LABEL.
+variants=("$scripts/op-ask.sh|rk|RK|op-ask.sh")
+
+# Sources the wait (RKT_FILE), its names' prefixes RKT_FN and RKT_VAR, under
+# set -euo pipefail when RKT_STRICT is set, sets its inputs from RKT_SET_WAIT,
+# RKT_SET_TRIES and RKT_SET_PAUSE when each is set, then asks with the label
+# sample-tool. FETCH answers each ask with the next line of RKT_ANSWERS ("ok"
+# succeeds; anything else is op's error), the last line again once they run
+# out, logging each ask and what TMPDIR holds then. STOP, when RKT_STOP is
+# set, logs its error and succeeds when RKT_STOP is yes. What it ended with
+# goes to RKT_RESULT.
+driver="$rkt_tmp/driver.sh"
+cat >"$driver" <<'EOF'
+[ -z "${RKT_STRICT:-}" ] || set -euo pipefail
+. "$RKT_FILE"
+for rkt_input in WAIT TRIES PAUSE; do
+  rkt_from="RKT_SET_$rkt_input"
+  [ -z "${!rkt_from+set}" ] || printf -v "${RKT_VAR}_OP_$rkt_input" '%s' "${!rkt_from}"
+done
+rkt_fetch() {
+  local n line
+  n=$(( $(wc -l <"$RKT_ASKS") + 1 ))
+  echo "ask $n, TMPDIR holds: $(cd "$TMPDIR" && echo *)" >>"$RKT_ASKS"
+  line="$(sed -n "${n}p" "$RKT_ANSWERS")"
+  [ -n "$line" ] || line="$(tail -n 1 "$RKT_ANSWERS")"
+  [ "$line" != ok ] || return 0
+  echo "op's earlier line" >&2
+  echo "$line" >&2
+  return 1
+}
+rkt_stop() { echo "stop: $1" >>"$RKT_ASKS.stop"; [ "$RKT_STOP" = yes ]; }
+rkt_stop_arg=""
+[ -z "${RKT_STOP:-}" ] || rkt_stop_arg=rkt_stop
+rkt_status=0
+"${RKT_FN}_op_ask" sample-tool rkt_fetch $rkt_stop_arg || rkt_status=$?
+rkt_ended="${RKT_VAR}_OP_ENDED" rkt_error="${RKT_VAR}_OP_ERROR"
+printf 'status=%s ended=%s error=%s\n' "$rkt_status" "${!rkt_ended}" "${!rkt_error}" >"$RKT_RESULT"
+EOF
+
+bashes=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
+run_tmp="$rkt_tmp/run-tmp"
+answers="$rkt_tmp/answers"
+
+# Usage: ask_once FILE FN VAR BASH [NAME=VALUE]...: one run of the driver,
+# the clock at 0; stdout in $rkt_tmp/stdout, stderr in $rkt_tmp/out.
+ask_once() {
+  local file="$1" fn="$2" var="$3" shell="$4"
+  shift 4
+  rm -rf "${run_tmp:?}"
+  mkdir -p "$run_tmp"
+  echo 0 >"$rkt_tmp/clock"
+  : >"$rkt_tmp/asks"
+  : >"$rkt_tmp/sleeps"
+  rm -f "${rkt_tmp:?}/asks.stop" "${rkt_tmp:?}/result"
+  rkt_status=0
+  env -i PATH="$fakes:/usr/bin:/bin" TMPDIR="$run_tmp" RKT_CLOCK="$rkt_tmp/clock" RKT_SLEEPS="$rkt_tmp/sleeps" \
+    RKT_ASKS="$rkt_tmp/asks" RKT_ANSWERS="$answers" RKT_RESULT="$rkt_tmp/result" \
+    RKT_FILE="$file" RKT_FN="$fn" RKT_VAR="$var" "$@" "$shell" "$driver" \
+    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+
+bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
+
+# Usage: each NAME CHECKS-FUNCTION [NAME=VALUE]...: runs the driver on each
+# variant under each bash, then CHECKS-FUNCTION LABEL for each, LABEL naming
+# the run.
+each() {
+  local name="$1" checks="$2" shell variant file fn var what
+  shift 2
+  for shell in "${bashes[@]}"; do
+    for variant in "${variants[@]}"; do
+      IFS='|' read -r file fn var what <<<"$variant"
+      ask_once "$file" "$fn" "$var" "$shell" "$@"
+      "$checks" "$name ($what, $(bash_of "$shell"))"
+    done
+  done
+}
+
+result() { cat "$rkt_tmp/result" 2>/dev/null; }
+asks() { grep -c '^ask ' "$rkt_tmp/asks" || true; }
+sleeps() { tr '\n' ' ' <"$rkt_tmp/sleeps"; }
+said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+quiet() { test ! -s "$rkt_tmp/stdout"; }
+left_in_tmp() { find "$run_tmp" -mindepth 1 | wc -l | tr -d ' '; }
+
+approve="Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)"
+waiting="Waiting up to 2 minutes for it; Ctrl-C stops."
+
+echo "op-ask.sh: asks"
+
+printf 'ok\n' >"$answers"
+first_ok() {
+  rkt_check "$1: returns 0, ERROR and ENDED empty" test "$(result)" = "status=0 ended= error="
+  rkt_check "$1: one ask, nothing said" test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 1/0
+  rkt_check "$1: nothing on stdout, nothing left in TMPDIR" test "$(quiet && left_in_tmp)" = 0
+}
+each "success at the first ask" first_ok
+each "success at the first ask, under set -euo pipefail" first_ok RKT_STRICT=1
+
+printf '%s\n' "[ERROR] not yet" "[ERROR] not yet" ok >"$answers"
+third_ok() {
+  rkt_check "$1: returns 0" test "$(result)" = "status=0 ended= error="
+  rkt_check "$1: three asks, two pauses of 3" test "$(asks)/$(sleeps)" = "3/3 3 "
+  rkt_check "$1: says to approve, then how long it waits, and nothing else" said "$approve
+$waiting"
+}
+each "success after two failures" third_ok
+each "success after two failures, under set -euo pipefail" third_ok RKT_STRICT=1
+
+printf '%s\n' "[ERROR] not yet" >"$answers"
+never() {
+  rkt_check "$1: returns 1, never, op's last line" test "$(result)" = "status=1 ended=never error=[ERROR] not yet"
+  rkt_check "$1: asks at 0, 3, … 120: 41, never cut short" test "$(asks)" = 41
+  rkt_check "$1: says to approve and how long it waits, once each, and no last line" said "$approve
+$waiting"
+  rkt_check "$1: nothing on stdout, nothing left in TMPDIR" test "$(quiet && left_in_tmp)" = 0
+}
+each "never approved, the default wait" never
+each "never approved, under set -euo pipefail" never RKT_STRICT=1
+
+tmp_seen() {
+  rkt_check "$1: op's errors in a file of TMPDIR's own while it asks" \
+    grep -qE '^ask 1, TMPDIR holds: releasekit-op\.[A-Za-z0-9]+$' "$rkt_tmp/asks"
+  rkt_check "$1: nothing left in TMPDIR after" test "$(left_in_tmp)" = 0
+}
+each "the error file" tmp_seen RKT_SET_TRIES=2
+
+for signed_out in \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions" \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in this account" \
+  "[ERROR] 2026/01/02 03:04:05 the example.1password.com account is not signed in"; do
+  printf '%s\n' "$signed_out" >"$answers"
+  signedout() {
+    rkt_check "$1: returns 1, signedout, op's line" test "$(result)" = "status=1 ended=signedout error=$signed_out"
+    rkt_check "$1: one ask, nothing said, STOP never asked" \
+      test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0/not
+  }
+  each "signed out (${signed_out:28:30})" signedout RKT_STOP=yes
+done
+
+printf '%s\n' "[ERROR] prompt timed out" >"$answers"
+stopped() {
+  rkt_check "$1: returns 1, stopped" test "$(result)" = "status=1 ended=stopped error=[ERROR] prompt timed out"
+  rkt_check "$1: one ask, nothing said" test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 1/0
+  rkt_check "$1: STOP given op's last line" test "$(cat "$rkt_tmp/asks.stop")" = "stop: [ERROR] prompt timed out"
+}
+each "STOP succeeding" stopped RKT_STOP=yes
+printf '%s\n' "[ERROR] not yet" >"$answers"
+stop_fails() {
+  rkt_check "$1: as never" test "$(result)" = "status=1 ended=never error=[ERROR] not yet"
+  rkt_check "$1: STOP asked after each failure" test "$(asks)/$(grep -c . "$rkt_tmp/asks.stop")" = 2/2
+  rkt_check "$1: says what a wait says" said "$approve
+$waiting"
+}
+each "STOP failing" stop_fails RKT_STOP=no RKT_SET_TRIES=2
+
+echo "op-ask.sh: its inputs"
+
+one_try() {
+  rkt_check "$1: one ask, never" test "$(asks)/$(result)" = "1/status=1 ended=never error=[ERROR] not yet"
+  rkt_check "$1: says to approve, never that it waits" said "$approve"
+}
+each "RK_OP_TRIES=1" one_try RKT_SET_TRIES=1
+each "RK_OP_TRIES=01" one_try RKT_SET_TRIES=01
+for tries in 0 abc ""; do
+  no_cap() { rkt_check "$1: no cap, the wait of 6 decides: 3 asks" test "$(asks)" = 3; }
+  each "RK_OP_TRIES='$tries'" no_cap RKT_SET_TRIES="$tries" RKT_SET_WAIT=6
+done
+
+short_pause() {
+  rkt_check "$1: sleeps only what is left of the wait, then asks once more" test "$(sleeps)/$(asks)" = "5 /2"
+}
+each "a pause longer than what is left" short_pause RKT_SET_WAIT=5 RKT_SET_PAUSE=30
+for pause in "" abc; do
+  default_pause() { rkt_check "$1: pauses 3" test "$(sleeps)" = "3 3 "; }
+  each "RK_OP_PAUSE='$pause'" default_pause RKT_SET_WAIT=6 RKT_SET_PAUSE="$pause"
+done
+fraction() { rkt_check "$1: pauses as given" test "$(sleeps)" = "0.5 0.5 "; }
+each "RK_OP_PAUSE=0.5" fraction RKT_SET_TRIES=3 RKT_SET_PAUSE=0.5
+
+ninety() { rkt_check "$1: says 90 seconds" said "$approve
+Waiting up to 90 seconds for it; Ctrl-C stops."; }
+each "RK_OP_WAIT=90" ninety RKT_SET_TRIES=2 RKT_SET_WAIT=90
+one_minute() { rkt_check "$1: says 1 minute" said "$approve
+Waiting up to 1 minute for it; Ctrl-C stops."; }
+each "RK_OP_WAIT=60" one_minute RKT_SET_TRIES=2 RKT_SET_WAIT=60
+for bad_wait in "" 0 -5 abc 1.5; do
+  printf '%s\n' "[ERROR] not yet" >"$answers"
+  bad() {
+    rkt_check "$1: says so once, before the first ask, and waits the default" said "The signing wait \"$bad_wait\" isn't a number of seconds; waiting the default 2 minutes.
+$approve
+$waiting"
+  }
+  each "RK_OP_WAIT='$bad_wait'" bad RKT_SET_TRIES=2 RKT_SET_WAIT="$bad_wait"
+done
+printf 'ok\n' >"$answers"
+bad_then_ok() {
+  rkt_check "$1: says so even when the first ask succeeds" \
+    said "The signing wait \"abc\" isn't a number of seconds; waiting the default 2 minutes."
+}
+each "RK_OP_WAIT=abc, approved at once" bad_then_ok RKT_SET_WAIT=abc
+
+printf '%s\n' "[ERROR] not yet" >"$answers"
+no_clock() {
+  rkt_check "$1: one ask, then never" test "$(asks)/$(result)" = "1/status=1 ended=never error=[ERROR] not yet"
+  rkt_check "$1: never says it waits" said "$approve"
+}
+each "a clock that can't be read" no_clock RKT_DATE_FAILS=1
+
+echo "op-ask.sh: its last lines, its hook runner, and what it leaves alone"
+
+# Usage: in_shell FILE FN VAR BASH SCRIPT: SCRIPT run in env -i after
+# sourcing FILE, with P (the function prefix) and V (the variable prefix).
+in_shell() {
+  rkt_status=0
+  env -i PATH="$fakes:/usr/bin:/bin" RKT_CLOCK="$rkt_tmp/clock" RKT_SLEEPS="$rkt_tmp/sleeps" \
+    RKT_FILE="$1" P="$2" V="$3" "$4" -c '. "$RKT_FILE"; '"$5" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+# Usage: each_shell NAME CHECKS SCRIPT
+each_shell() {
+  local name="$1" checks="$2" script="$3" shell variant file fn var what
+  for shell in "${bashes[@]}"; do
+    for variant in "${variants[@]}"; do
+      IFS='|' read -r file fn var what <<<"$variant"
+      in_shell "$file" "$fn" "$var" "$shell" "$script"
+      "$checks" "$name ($what, $(bash_of "$shell"))"
+    done
+  done
+}
+
+ended_signedout() {
+  rkt_check "$1" said "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what sample-tool needs. op said: [ERROR] out
+Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+}
+each_shell "say_ended, signedout: the two lines" ended_signedout \
+  'printf -v "${V}_OP_ENDED" signedout; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'
+ended_never() { rkt_check "$1" said "1Password never provided what sample-tool needs. Last error from op: [ERROR] out"; }
+each_shell "say_ended, never: the one line" ended_never \
+  'printf -v "${V}_OP_ENDED" never; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'
+ended_quiet() { rkt_check "$1" test "$rkt_status/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 0/0; }
+each_shell "say_ended, stopped: nothing" ended_quiet \
+  'set -u; printf -v "${V}_OP_ENDED" stopped; "${P}_op_say_ended" sample-tool'
+each_shell "say_ended, nothing asked yet: nothing" ended_quiet 'set -u; "${P}_op_say_ended" sample-tool'
+advice() {
+  rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+}
+each_shell "the sign-in advice, a constant" advice 'n="${V}_OP_SIGN_IN_ADVICE"; echo "${!n}"'
+
+hook_undefined() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")$(cat "$rkt_tmp/out")" = "0/after"; }
+each_shell "the hook runner, no such hook: does nothing" hook_undefined \
+  'set -euo pipefail; "${P}_op_hook" an_undefined_hook x; echo after'
+hook_runs() {
+  rkt_check "$1: its output on stderr, nothing on stdout but the caller's" \
+    test "$(cat "$rkt_tmp/out")/$(cat "$rkt_tmp/stdout")" = "hook a b
+advice/status 0, errexit on"
+  rkt_check "$1: a failing line ends it" rkt_not_says "after the failure"
+}
+# Called bare, as a caller must: in a ||, bash drops set -e for the hook too.
+each_shell "the hook runner, a hook failing partway" hook_runs \
+  'set -euo pipefail; app_hook() { echo "hook $*"; echo advice; false; echo "after the failure"; return 3; }
+   "${P}_op_hook" app_hook a b; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
+hook_off() { rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "errexit off"; }
+each_shell "the hook runner, the caller's set -e off: left off" hook_off \
+  'app_hook() { return 3; }; "${P}_op_hook" app_hook; e=off; [[ $- != *e* ]] || e=on; echo "errexit $e"'
+
+# $- and trap -p, the same after every public function, and nothing defined
+# but the file's own names, with and without set -euo pipefail.
+alone='
+  rkt_state() { printf "%s|%s" "$-" "$(trap -p)"; }
+  rkt_fetch() { return 1; }
+  rkt_hook() { false; }
+  for strict in no yes; do
+    [ "$strict" = no ] || set -euo pipefail
+    trap "echo usr1" USR1
+    echo 0 >"$RKT_CLOCK"
+    before="$(rkt_state)"
+    for call in "${P}_op_bound" "${P}_op_now" "${P}_op_left 0 120" "${P}_op_pause 0 1" "${P}_op_wait_words 90" \
+      "${P}_op_say_waiting 120" "${P}_op_say_bad_wait x" "${P}_op_say_ended x" "${P}_op_hook rkt_hook" \
+      "${P}_op_sleep 0" "${P}_op_signed_out x" "${P}_op_ask x rkt_fetch"; do
+      $call >/dev/null 2>&1 || true
+      [ "$(rkt_state)" = "$before" ] || echo "changed by $call ($strict): $(rkt_state)"
+    done
+  done
+  echo checked'
+leaves_alone() { rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = checked; }
+each_shell "every public function leaves the options and traps as they were" leaves_alone "$alone"
+
+# Sourced in a shell of nothing else, every name it adds is its own.
+names_alone() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")" = "0/"; }
+for shell in "${bashes[@]}"; do
+  for variant in "${variants[@]}"; do
+    IFS='|' read -r file fn var what <<<"$variant"
+    rkt_status=0
+    env -i PATH=/usr/bin:/bin RKT_FILE="$file" "$shell" -c '
+      before="$(compgen -A function; compgen -v)"
+      . "$RKT_FILE"
+      after="$(compgen -A function; compgen -v)"
+      comm -13 <(sort <<<"$before") <(sort <<<"$after") | grep -vE "^($0|$1)|^(before|after|_|BASH_.*|PIPESTATUS)$" || true' \
+      "${fn}_op_" "${var}_OP_" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+    names_alone "sourced alone, it adds only ${fn}_op_ and ${var}_OP_ names ($what, $(bash_of "$shell"))"
+  done
+done
+
+# A caller's variables, named as the wait's locals would be without their
+# prefix, are what FETCH sees: no local of the wait's hides them.
+shadow='
+  label=caller fetch=caller stop=caller errors=caller start=caller asks=caller cap=caller
+  remaining=caller bounded=caller reading=caller count=caller unit=caller errexit=caller
+  rkt_fetch() { echo "$label $fetch $stop $errors $start $asks $cap $remaining $bounded $reading $count $unit $errexit"; return 0; }
+  "${P}_op_ask" x rkt_fetch >/dev/null; rkt_fetch'
+unshadowed() {
+  rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "caller caller caller caller caller caller caller caller caller caller caller caller caller"
+}
+each_shell "no local of the wait's hides a caller's variable from FETCH" unshadowed "$shadow"
+
+echo "op-ask.sh: its rules, as written"
+
+# Every rk_/RK_ name it holds is an rk_op_/RK_OP_ one, none follows a
+# letter, digit or _, and every local and assignment is one of its own.
+words="$(grep -oE '(^|[^A-Za-z0-9_])(rk|RK)_[A-Za-z0-9_]*' "$scripts/op-ask.sh" | sed -E 's/^[^A-Za-z]//' | sort -u)"
+rkt_check "op-ask.sh names nothing of ReleaseKit's but rk_op_ and RK_OP_" \
+  test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$words" || true)"
+rkt_check "op-ask.sh: no rk_op_ or RK_OP_ follows a letter, a digit or _" \
+  test -z "$(grep -nE '[A-Za-z0-9_](rk_op_|RK_OP_)' "$scripts/op-ask.sh" || true)"
+locals="$(sed -nE 's/^[[:space:]]*local[[:space:]]+//p' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*' | tr -d ' ' | sort -u)"
+rkt_check "op-ask.sh: every local is an rk_op_ name" test -z "$(grep -v '^rk_op_' <<<"$locals" || true)"
+assigned="$(grep -v '^[[:space:]]*#' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:];(])[A-Za-z_][A-Za-z0-9_]*=' | grep -oE '[A-Za-z_][A-Za-z0-9_]*' | sort -u)"
+rkt_check "op-ask.sh: every name it assigns is its own" test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$assigned" || true)"
+# The scripts use no name with the wait's prefixes that the wait hasn't, but
+# RK_OP_WAIT_TRIES, a setting of bin/signing-identity's older than the file:
+# a later op-ask.sh may add any other such name.
+own="$(grep -owE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts/op-ask.sh" | sort -u)"
+used="$(grep -ohwE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts"/*.sh "$scripts/signing-identity" | sort -u)"
+rkt_check "the scripts use no rk_op_ or RK_OP_ name op-ask.sh hasn't" \
+  test "$(comm -13 <(printf '%s\n' "$own") <(printf '%s\n' "$used") | tr '\n' ' ')" = "RK_OP_WAIT_TRIES "
+
+rkt_done op-ask-spec

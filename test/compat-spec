@@ -207,6 +207,7 @@ same_with_status package-cant-build
 # local_sign=op finds none, and too old, so 1Password at this machine signs.
 key_source="$HOME/.stand-in-signer/key-source.sh"
 mkdir -p "$HOME/.stand-in-signer" "$HOME/.local/bin"
+chmod go-w "$HOME" "$HOME/.stand-in-signer"
 printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-signer"
 chmod +x "$HOME/.local/bin/stand-in-signer"
 # Usage: stand_in_key_source [old], old leaving out rk_key_source_possible.

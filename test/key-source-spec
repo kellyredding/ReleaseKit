@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016,SC2034 # each case's script is expanded by its own bash; ks_ read in eval
+# shellcheck disable=SC2016,SC2034,SC2088 # each case's script is expanded by its own bash; ks_ read in eval; ~ is the lines' text
 # key-source-load.sh: an installed key source found through RK_KEY_SOURCE_PATH,
 # loaded into the signing's shell, and asked whether it could take a signing.
 # Every case sources signing-env.sh in env -i, under /bin/bash and this spec's
@@ -10,7 +10,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-key-source-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# Under /tmp itself, root's and sticky, wherever TMPDIR is: the one folder
+# others may write that a key source may still sit below.
+in_tmp="$(mktemp -d /private/tmp/releasekit-key-source-spec.XXXXXX)"
+trap 'rm -rf "${rkt_tmp:?}" "${in_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
@@ -266,6 +269,60 @@ writable_obtain() {
 each "rk_signing_obtain with a file anyone may write" writable_obtain \
   'ks_fetch() { op read || return; }; RK_SIGNING_TRIES=1 rk_signing_obtain sig label what ks_fetch "$HOME/key" || true' \
   RK_KEY_SOURCE_PATH="$sources/writable-o.sh"
+
+# Another user's file, which a stand-in id makes of this one's, is never
+# sourced either: one line naming whose it is and the fix.
+other_ids="$rkt_tmp/other-ids"
+mkdir -p "$other_ids"
+printf '%s\n' '#!/bin/bash' 'case "$*" in -u) echo 4242 ;; -un) echo example-user ;; *) exec /usr/bin/id "$@" ;; esac' \
+  >"$other_ids/id"
+chmod +x "$other_ids/id"
+owner_name="$(id -un)"
+not_owned() {
+  rkt_check "$1: writable, nothing of the file's defined" printed "load 1 writable
+slots"
+  rkt_check "$1: never sourced" logged ""
+  rkt_check "$1: the one line, naming whose it is and the fix" \
+    said "Signing at this machine: the key source at ~/sources/full.sh belongs to $owner_name, not example-user, so it wasn't loaded; install it again as example-user"
+}
+each "a file another user owns" not_owned 'ks_load; ks_slots' \
+  PATH="$other_ids:$fakes:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/full.sh"
+
+# A file in a folder its group or anyone may write, or below one, is never
+# sourced: one line naming the folder and the fix. Sticky counts only when
+# the folder is root's.
+for who in g o; do
+  mkdir -p "$home/open-$who/deep"
+  cp "$sources/full.sh" "$home/open-$who/deep/full.sh"
+  chmod go-w "$home/open-$who" "$home/open-$who/deep"
+  chmod "$who+w" "$home/open-$who"
+done
+mkdir -p "$home/sticky"
+cp "$sources/full.sh" "$home/sticky/full.sh"
+chmod 1777 "$home/sticky"
+ln -s "$home/open-o/deep/full.sh" "$sources/link-to-open.sh"
+# Usage: open_folder LABEL FILE FOLDER, each as the line shows it.
+open_folder() {
+  rkt_check "$1: writable, nothing of the file's defined" printed "load 1 writable
+slots"
+  rkt_check "$1: never sourced" logged ""
+  rkt_check "$1: the one line, naming the folder and the fix" \
+    said "Signing at this machine: the key source at $2 is in $3, which users other than its owner can change, so it wasn't loaded; to load it, run: chmod go-w $3"
+}
+open_g() { open_folder "$1" "~/open-g/deep/full.sh" "~/open-g"; }
+each "a file below a folder its group may write" open_g 'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$home/open-g/deep/full.sh"
+open_o() { open_folder "$1" "~/open-o/deep/full.sh" "~/open-o"; }
+each "a file below a folder anyone may write" open_o 'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$home/open-o/deep/full.sh"
+open_sticky() { open_folder "$1" "~/sticky/full.sh" "~/sticky"; }
+each "a file in a sticky folder anyone may write, not root's" open_sticky 'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$home/sticky/full.sh"
+open_link() { open_folder "$1" "~/sources/link-to-open.sh" "~/open-o"; }
+each "a link to a file below a folder anyone may write" open_link 'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$sources/link-to-open.sh"
+cp "$sources/plain.sh" "$in_tmp/plain.sh"
+in_root_tmp() {
+  rkt_check "$1: ready" printed "load 0 ready"
+  rkt_check "$1: sourced, nothing said" eval 'logged "sourced plain" && quiet'
+}
+each "a file below root's sticky /tmp" in_root_tmp 'ks_load' RK_KEY_SOURCE_PATH="$in_tmp/plain.sh"
 
 echo "key-source-load.sh: a path list"
 

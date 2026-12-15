@@ -15,6 +15,7 @@ scripts="$rkt_root/scripts"
 home="$rkt_tmp/home"
 sources="$home/sources"
 mkdir -p "$sources" "$home/.local/bin" "$rkt_tmp/fakebin"
+rkt_private_folders "$sources"
 export RKT_HOOKS="$rkt_tmp/hooks.log"
 
 # A stand-in approval source at FILE, logging that it was sourced. KIND is
@@ -46,6 +47,17 @@ EOF
   chmod go-w "$file"
 }
 for kind in full plain guarded fails halfway unset prints; do approval_source "$sources/$kind.sh" "$kind"; done
+# A stand-in id that makes this user another, and a file below a folder anyone
+# may write, each refused as the key source's are.
+other_ids="$rkt_tmp/other-ids"
+mkdir -p "$other_ids" "$home/open"
+printf '%s\n' '#!/bin/bash' 'case "$*" in -u) echo 4242 ;; -un) echo example-user ;; *) exec /usr/bin/id "$@" ;; esac' \
+  >"$other_ids/id"
+chmod +x "$other_ids/id"
+# shellcheck disable=SC2034 # read in the eval'd checks
+owner_name="$(id -un)"
+approval_source "$home/open/plain.sh" plain
+chmod o+w "$home/open"
 printf '#!/bin/sh\nexit 0\n' >"$rkt_tmp/fakebin/example-approver"
 chmod +x "$rkt_tmp/fakebin/example-approver"
 
@@ -95,6 +107,12 @@ for shell in /bin/bash "$BASH"; do
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/writable.sh"
   rkt_check "$sh_name: a file others may write: writable, never sourced, saying how to load it" \
     eval 'states writable && test "$(sourced)" = 0 && rkt_says "can be changed by users other than its owner, so it wasn'"'"'t loaded; to load it, run: chmod go-w ~/sources/writable.sh"'
+  loads "$shell" PATH="$other_ids:/usr/bin:/bin" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh"
+  rkt_check "$sh_name: another user's file: writable, never sourced, saying whose it is and the fix" \
+    eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/sources/plain.sh belongs to $owner_name, not example-user, so it wasn'"'"'t loaded; install it again as example-user"'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$home/open/plain.sh"
+  rkt_check "$sh_name: a file below a folder anyone may write: writable, never sourced, naming the folder and the fix" \
+    eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/open/plain.sh is in ~/open, which users other than its owner can change, so it wasn'"'"'t loaded; to load it, run: chmod go-w ~/open"'
   for kind in guarded fails halfway; do
     loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/$kind.sh" RK_DISPLAY_NAME="Example Tool"
     rkt_check "$sh_name: $kind: old, nothing of it left, its line naming the app" \

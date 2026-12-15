@@ -245,6 +245,7 @@ EOF
 rkt_key_source_file() {
   local file="$1" kind="$2" guard="rk_op_ask rk_op_say_ended rk_op_hook"
   mkdir -p "$(dirname "$file")"
+  rkt_private_folders "$(dirname "$file")"
   [ "$kind" != guarded ] || guard="$guard rk_op_from_a_later_release"
   {
     [ "$kind" = old ] || echo "declare -F $guard >/dev/null || return 0"
@@ -292,6 +293,17 @@ EOF
   # Whatever the umask, as an installer leaves it: the loader refuses a file
   # others may write.
   chmod go-w "$file"
+}
+
+# DIR and each folder above it up to rkt_tmp, cleared of group and other
+# write, as a umask of 002 leaves them otherwise: the loaders refuse a file
+# below a folder others may write. Usage: rkt_private_folders DIR
+rkt_private_folders() {
+  local dir="$1"
+  while [ "$dir" = "$rkt_tmp" ] || [ "${dir#"$rkt_tmp"/}" != "$dir" ]; do
+    chmod go-w "$dir"
+    dir="$(dirname "$dir")"
+  done
 }
 
 # The number of lines in a fake's log. Usage: rkt_calls TOOL

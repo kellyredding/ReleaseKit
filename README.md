@@ -157,10 +157,14 @@ Beyond its binaries, helpers and bundles, in this order:
 - **`RK_INSTALLED_PATHS`**, paths of the archive folder (as `RK_STAGED_PATHS`
   staged them), are installed at the same path under `RK_ROOT_DIR`, each
   renamed into place as a bundle is, a folder replaced whole, with group and
-  other write cleared (`chmod -R go-w`), so a checkout's `664` never installs
-  writable by others: a file another app sources is refused when it is. Each
-  says `Installed PATH`. An archive without one leaves the installed copy as
-  it is, and nothing under `RK_ROOT_DIR` the list doesn't name is touched.
+  other write cleared (`chmod -R go-w`), and from the app's own folders
+  holding it up to `RK_ROOT_DIR` too, so a checkout's `664` or a `umask` of
+  `002` never installs it writable by others: a file another app sources is
+  refused when it, or a folder above it, is. `HOME`, a folder holding
+  `~/.local/bin` and one that isn't the user's are never changed; the loader
+  names such a folder, with its fix. Each says `Installed PATH`. An archive without
+  one leaves the installed copy as it is, and nothing else under
+  `RK_ROOT_DIR` the list doesn't name is touched.
   Never `bin/`, the record or a bundle.
 - **`RK_LAUNCH_SERVICES=true`** registers each bundle it installed with Launch
   Services (`lsregister -f`) and unregisters every copy of it in an Xcode
@@ -792,11 +796,17 @@ It returns 0 only when the file is ready, and leaves what it decided in
   app's is replaced or removed.
 - `none` (no path) or `missing` (nothing there): nothing is said, and the key
   comes from 1Password at this machine.
-- `writable`: the file (or the one a link names) may be written by its group
-  or by anyone, so it is never sourced into the shell that reads the key:
-  "Signing at this machine: the key source at FILE can be changed by users
-  other than its owner, so it wasn't loaded; to load it, run: chmod go-w
-  FILE".
+- `writable`: another user could change the file, so it is never sourced
+  into the shell that reads the key. Its group or anyone may write it (or the
+  file a link names): "Signing at this machine: the key source at FILE can be
+  changed by users other than its owner, so it wasn't loaded; to load it, run:
+  chmod go-w FILE". It belongs to another user than the one running: "… the
+  key source at FILE belongs to OWNER, not USER, so it wasn't loaded; install
+  it again as USER". Or its group or anyone may write a folder above it (or
+  above the file a link names), up to `/`, one that isn't root's with the
+  sticky bit, as `/tmp` is: "… the key source at FILE is in FOLDER, which
+  users other than its owner can change, so it wasn't loaded; to load it,
+  run: chmod go-w FOLDER".
 - `old`: the file returned non-zero when sourced, or lacks one of the
   functions below (one guarded on a function this ReleaseKit hasn't defines
   nothing, so reads as this): "Signing at this machine: the key source at
@@ -875,7 +885,9 @@ what it decided in `RK_APPROVAL_SOURCE_STATE`:
 - `missing`, `writable` or `old`: one line naming the file ("Approving at
   this machine: there's no approval source at FILE", "… can be changed by
   users other than its owner, so it wasn't loaded; to load it, run: chmod
-  go-w FILE", "… is older than APP's release; install it again"). A dry run
+  go-w FILE", or the key source's other two lines for another user's file
+  and a folder others may write, "… is older than APP's release; install it
+  again"). A dry run
   goes on with no approval check; a real release is refused: "bin/release:
   no approval source could be loaded, so nothing can approve this release; a
   dry run needs none.", then `RK_TIP_NOT_APPROVED`. An app that names a

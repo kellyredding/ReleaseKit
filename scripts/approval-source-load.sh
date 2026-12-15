@@ -21,7 +21,8 @@
 #
 # What the loader decided is in RK_APPROVAL_SOURCE_STATE: own (the app
 # defines one of the three functions itself), none (no path), missing (nothing
-# at the path), writable (its group or anyone may write it, so it isn't
+# at the path), writable (another user could change it: its group or anyone
+# may write it or a folder above it, or it isn't this user's; it isn't
 # sourced), old (the file lacks a function this ReleaseKit needs, or failed),
 # or ready. A file whose command is neither on PATH nor in ~/.local/bin is
 # ready all the same, with a line saying so: it checks its command itself
@@ -32,8 +33,8 @@
 
 # Loads the approval source RK_APPROVAL_SOURCE_PATH names, once: called again
 # it returns what it returned before, saying nothing. Returns 0 only when the
-# state is ready. Says one line on stderr when the file is missing, writable
-# by others, too old or its command missing, and nothing otherwise; never
+# state is ready. Says one line on stderr when the file is missing, another
+# user could change it, it is too old or its command missing, and nothing otherwise; never
 # exits. Usage: rk_approval_source_load
 rk_approval_source_load() {
   case "${RK_APPROVAL_SOURCE_STATE:-}" in
@@ -59,8 +60,8 @@ rk_approval_source_load() {
   rkas_shown="$(rk_source_shown "$rkas_file")"
   # Sourced into the shell that tags and publishes, so never a file another
   # user could have changed.
-  if rk_source_writable "$rkas_file"; then
-    echo "Approving at this machine: the approval source at $rkas_shown can be changed by users other than its owner, so it wasn't loaded; to load it, run: chmod go-w $rkas_shown" >&2
+  if rk_source_unsafe "$rkas_file"; then
+    rk_source_say_unsafe "Approving at this machine" "approval source" "$rkas_file"
     RK_APPROVAL_SOURCE_STATE=writable
     return 1
   fi

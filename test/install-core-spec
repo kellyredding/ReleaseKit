@@ -229,6 +229,15 @@ rkt_check "an installed file: in place, said" eval 'test -f "$h/.example-tool/li
 rkt_check "a 664 file installs without group write" test "$(mode_of "$h/.example-tool/lib/source.sh")" = 644
 rkt_check "a group-writable folder installs without group write, inside too" \
   test "$(mode_of "$h/.example-tool/skills")/$(mode_of "$h/.example-tool/skills/one/SKILL.md")" = 755/644
+umask_home="$rkt_tmp/home-umask"
+umask_was="$(umask)"
+umask 002
+full_installs "$umask_home" "$full_sh" "$full"
+umask "$umask_was"
+rkt_check "under umask 002: the app's own folders holding an installed path, without group write" \
+  test "$(mode_of "$umask_home/.example-tool")/$(mode_of "$umask_home/.example-tool/lib")" = 755/755
+rkt_check "under umask 002: HOME and the folder holding ~/.local/bin, as they were" \
+  test "$(mode_of "$umask_home")/$(mode_of "$umask_home/.local")" = 775/775
 rkt_check "Launch Services: the installed bundle registered" grep -qxF -- "-f $h/Applications/Example.app" "$h/lsregister.log"
 rkt_check "Launch Services: each build folder's copy unregistered, and said" \
   eval 'grep -qxF -- "-u /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app" "$h/lsregister.log" \

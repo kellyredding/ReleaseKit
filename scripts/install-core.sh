@@ -411,12 +411,22 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rk_step "Installed $rki_a"
 done
 # Each path renamed into place as a bundle is, never writable by group or
-# others: a file another app sources is refused when they may write it. An
-# archive without one leaves the installed copy as it is.
+# others, nor the app's own folders holding it, up to RK_ROOT_DIR: a file
+# another app sources is refused when they may write it or a folder above it.
+# HOME, a folder holding ~/.local/bin and one not this user's are left as
+# they are: the loader names them. An archive without one leaves the
+# installed copy as it is.
 for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   [[ -e "$rki_pkg/$rki_p" ]] || continue
   rki_dest="$RK_ROOT_DIR/$rki_p"
   mkdir -p "$(dirname "$rki_dest")"
+  rki_up="$(dirname "$rki_dest")"
+  while [[ "$rki_up" == "$RK_ROOT_DIR" || "$rki_up" == "$RK_ROOT_DIR"/* ]]; do
+    if [[ -O "$rki_up" && "$rki_up" != "$HOME" && "$RK_LOCAL_BIN" != "$rki_up"/* ]]; then
+      chmod go-w "$rki_up"
+    fi
+    rki_up="$(dirname "$rki_up")"
+  done
   rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
   ditto "$rki_pkg/$rki_p" "$rki_dest.new"
   chmod -R go-w "$rki_dest.new"

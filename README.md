@@ -369,13 +369,78 @@ ways, after ReleaseKit's own lines, the app's
 `rk_fetch_failed`, if it has one, can say what only the app knows
 (relaunching something, say).
 
-### The 1Password wait, for a script of the app's own
+### A signing key for a script of the app's own
 
-A script of the app's that reads a key from 1Password without `sign.sh` (a
-build for another platform, say) waits for it the same way: it sources
+A script of the app's that needs the signing key without `sign.sh` (a build
+for another platform, say) gets it the way signing does, so a key source
+takes it as it takes signing's: it sources
 `vendor/ReleaseKit/scripts/signing-env.sh`, which needs none of the signing
 settings until a function that reads them is called, and runs
-`rk_signing_at_machine LABEL FETCH`. It asks, says, waits, gives up and calls
+`rk_signing_obtain SIGNING LABEL WHAT FETCH FILE`. That loads the app's key
+source (its own `rk_key_source`, or the file `RK_KEY_SOURCE_PATH` names),
+shows the key source's own line on where the key comes from, and calls
+`rk_key_source SIGNING LABEL WHAT FETCH FILE`; with no key source it runs
+`rk_signing_at_machine LABEL FETCH` (below). `SIGNING` is the name the key
+source knows the signing by, `LABEL` and `WHAT` what whoever approves it
+sees, `FETCH` the script's function that reads the key from 1Password into
+`FILE` and the script's variables, and `FILE` where a key source writes a key
+it got some other way.
+
+- **Call it bare, under `set -e`.** It returns 0 with `RK_KEY_VIA` set:
+  `local` when `FETCH` ran here and read the key, or `remote` when the key
+  source wrote `FILE` and set `RK_KEY_PASSWORD`, the key's password, which the
+  script takes and clears. Any other status is the key source's own, or 1
+  from 1Password at this machine, and is returned as it is, with or without
+  `set -e`; in an `if`, `||` or `&&`, bash would drop `set -e` inside the key
+  source and every hook it runs.
+- **`TMPDIR` is the script's own work folder meanwhile,** as `sign.sh` makes
+  it the signing's: a key source keeps what it makes there, and the script
+  removes it with its folder. Give the script's `TMPDIR` back once it
+  returns.
+- **After a `remote` key, `rk_signing_done SIGNING signed|failed [MESSAGE]`,**
+  once, last of all, from the script's EXIT trap once its key file and
+  folder are gone, with how the signing ended. It runs the key source's
+  `rk_key_done` in a subshell under `set -e`, ignores its status and leaves
+  the script's `set -e` as it found it. After a `local` key there is nothing
+  to report.
+- **The key is the script's to check.** `sign.sh` holds a key to the pin; a
+  script signing something else checks its own, and names a `remote` key's
+  source as `RK_KEY_SOURCE_NAME` says (`the key source` when unset).
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/signing-env.sh"
+example_fetch() {
+  op read --account "$account" --out-file "$work/key.p12" "$item/key.p12" >/dev/null || return
+  example_password="$(op read --account "$account" "$item/password")" || return
+}
+example_finish() {
+  local status=$?
+  rm -rf "${work:?}"
+  [[ "${RK_KEY_VIA:-}" == remote ]] || return 0
+  if (( status == 0 )); then rk_signing_done example-signing signed
+  else rk_signing_done example-signing failed "the build failed"; fi
+}
+RK_KEY_VIA=""
+work="$(mktemp -d "${TMPDIR:-/tmp}/example-build.XXXXXX")"
+trap example_finish EXIT
+example_tmpdir="${TMPDIR:-/tmp}"
+export TMPDIR="$work"
+rk_signing_obtain example-signing "example-tool for the other platform" "commit $commit" example_fetch "$work/key.p12"
+TMPDIR="$example_tmpdir"
+if [[ "$RK_KEY_VIA" == remote ]]; then
+  example_password="$RK_KEY_PASSWORD" RK_KEY_PASSWORD=""
+fi
+```
+
+Before anything slow, it may ask whether anything could sign at all
+(`rk_key_source_can_take`, "An installed key source").
+
+### The 1Password wait, for a script of the app's own
+
+`rk_signing_at_machine LABEL FETCH` is 1Password at this machine alone, as
+`rk_signing_obtain` asks it with no key source. A script of the app's own
+calls it itself only for what no key source gives (an item other than the
+signing key, say): it asks, says, waits, gives up and calls
 `rk_fetch_failed` exactly as signing does, reading `RK_SIGNING_WAIT` and
 `RK_SIGNING_TRIES`, and returns 0 once `FETCH` succeeds, 1 otherwise. Call it
 bare, so `set -e` holds in `rk_fetch_failed`.
@@ -641,9 +706,12 @@ rk_key_source() {
    For advice of the app's own when 1Password at this machine gives up,
    define `rk_fetch_failed`; a key source that fetches some other way calls
    it itself when its own fetch gives up. A script of the app's own that
-   reads 1Password without `sign.sh` waits through `rk_signing_at_machine`
-   ("The 1Password wait, for a script of the app's own"), never a loop of
-   its own.
+   needs the signing key without `sign.sh` gets it through
+   `rk_signing_obtain`, called bare, with `rk_signing_done` after a `remote`
+   key ("A signing key for a script of the app's own"), so a key source takes
+   it as it takes signing's; one that reads something else from 1Password
+   waits through `rk_signing_at_machine` ("The 1Password wait, for a script
+   of the app's own"). Never a loop of its own.
 9. Give every build command in the Makefile the `GH_GIT` prefix, so it
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build.

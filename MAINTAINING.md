@@ -187,7 +187,12 @@ says how in its README commit.
   inside `rk_sign`'s subshell, so its status ends the signing as it is.
 - Every temporary file or folder is made under `TMPDIR` by name,
   `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
-  `TMPDIR`, and a sandboxed run's files would land outside the sandbox.
+  `TMPDIR`, and a sandboxed run's files would land outside the sandbox. The
+  one folder kept from run to run, `releasekit-update`'s build folder, is
+  named by a checksum of all its build depends on, used only when it is the
+  user's alone, and removed and built again cold whenever anything built
+  there fails its checks: a wrong helper costs a release, a cold build only
+  seconds.
 - `releasekit-update` reads its settings from the install record in the
   folder above its own, the manifest's copy, so the manifest's `update` field
   is read by helpers built from other releases than the `bin/package` that

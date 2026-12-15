@@ -307,6 +307,9 @@ rkt_check "...signing ad hoc, with no op to ask" rkt_says "signing: adhoc"
 rkt_check "...and the install record is the new archive's" \
   test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
 rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool
+# Usage: uv_kept: how many build folders releasekit-update's builds kept.
+uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
+rkt_check "...building the helper in the folder the first packaging kept" test "$(uv_kept)" = 1
 
 # An app on both architectures and a newer macOS gets a helper built for them.
 rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15 bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
@@ -316,6 +319,7 @@ uv_universal="$rkt_tmp/uv-unpacked-15/sample-tool/bin/releasekit-update"
 rkt_check "RK_ARCHS arm64 and x86_64: releasekit-update is one universal binary" \
   eval 'test "$rkt_status" = 0 && lipo "$uv_universal" -verify_arch arm64 && lipo "$uv_universal" -verify_arch x86_64'
 rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$uv_universal")" = "15.0 15.0"
+rkt_check "...built in a folder of its own" test "$(uv_kept)" = 2
 
 # A tag from before the side-by-side runner, which has no bin/side-by-side.
 rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh

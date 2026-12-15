@@ -1121,8 +1121,14 @@ the installer test's `--helper` holds it there).
 
 - **Built by `bin/package`,** after the app's build, from
   `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`),
-  fetching nothing, in a folder of the build's own, never in
-  `vendor/ReleaseKit`. It is built for the app's own platforms: for each
+  fetching nothing, never in `vendor/ReleaseKit`. Its build folder is kept
+  under `TMPDIR` from one packaging to the next, named for all the build
+  depends on (the package's path, its source and `VERSION`, the Swift
+  toolchain and SDK, `RK_ARCHS` and `RK_MIN_MACOS`), so only the first build
+  after a change starts cold. A folder there that isn't the user's alone is
+  never used, and one whose build fails or yields anything but the helper
+  for the app's platforms is removed and the build starts again cold. It is
+  built for the app's own platforms: for each
   architecture `RK_ARCHS` lists (`arm64` when unset), joined into one
   universal binary when it lists both, and for `RK_MIN_MACOS`, which its
   every slice names as its minimum macOS. It is staged in `bin/`, signed in

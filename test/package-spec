@@ -20,12 +20,19 @@ fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 # A swift that builds releasekit-update as a stand-in, a C program compiled for
 # the triple it is given (RKT_SWIFT_TRIPLE's instead, to build for another),
-# where Swift 6.4's build puts it under the scratch path. RKT_SWIFT_NO_BIN_PATH
-# fails --show-bin-path. It logs each call.
+# where Swift 6.4's build puts it under the scratch path, logging the scratch
+# path to swift-compiled. As an incremental build, it compiles nothing when
+# the program is there, and fails when the scratch path holds a file named
+# broken. RKT_SWIFT_NO_BIN_PATH fails --show-bin-path, and RKT_SWIFT_VERSION
+# is the version it says. It logs each call.
 cat >"$fakebin/swift" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$RKT_LOGS/swift"
-[ "${1:-}" = build ] || { echo "fake swift: no answer for: swift $*" >&2; exit 1; }
+case "${1:-}" in
+  --version) echo "Swift version ${RKT_SWIFT_VERSION:-6.4.4} (stand-in)"; exit 0 ;;
+  build) ;;
+  *) echo "fake swift: no answer for: swift $*" >&2; exit 1 ;;
+esac
 scratch="" triple="" show=false
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,7 +49,10 @@ if $show; then
   exit 0
 fi
 mkdir -p "$bin"
+[ ! -e "$scratch/broken" ] || { echo "error: a stand-in failure in $scratch" >&2; exit 1; }
+[ ! -x "$bin/releasekit-update" ] || exit 0
 printf 'int main(void) { return 0; }\n' | xcrun clang -target "${RKT_SWIFT_TRIPLE:-$triple}" -x c -o "$bin/releasekit-update" -
+printf '%s\n' "$scratch" >>"$RKT_LOGS/swift-compiled"
 EOF
 chmod +x "$fakebin/swift"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -274,13 +284,59 @@ echo "package-core: releasekit-update for the app's architectures and macOS"
 
 # Usage: minos_of FILE: each slice's minimum macOS, space-separated.
 minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
-update=(RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it.")
+# Its own TMPDIR, where the helper's build folders are kept.
+helper_tmp="$rkt_tmp/helper-tmp"
+mkdir -p "$helper_tmp"
+update=(TMPDIR="$helper_tmp" RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it.")
 : >"$rkt_tmp/logs/swift"
 package "${update[@]}"
 rkt_check "an app on arm64 and macOS 14: packages, its helper for arm64 alone" \
   eval 'test "$rkt_status" = 0 && test "$(lipo -archs "$pkg/bin/releasekit-update")" = arm64'
 rkt_check "...for macOS 14, the app's" test "$(minos_of "$pkg/bin/releasekit-update")" = 14.0
 rkt_check "...swift given the app's triple" grep -q -- "--triple arm64-apple-macosx14.0" "$rkt_tmp/logs/swift"
+
+echo "package-core: releasekit-update's build folder, kept from one packaging to the next"
+
+# Usage: kept: the kept build folders, one a line.
+kept() { find "$helper_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*'; }
+# Usage: compiles: how many times the stand-in swift compiled the helper.
+compiles() { grep -c . "$rkt_tmp/logs/swift-compiled" || true; }
+kept_14="$(kept)"
+rkt_check "one folder, under TMPDIR, this user's alone" \
+  eval 'test "$(kept | grep -c .)" = 1 && test -O "$kept_14" && test "$(stat -f %Lp "$kept_14")" = 700'
+rkt_check "...where the helper was built, once" \
+  eval 'test "$(compiles)" = 1 && grep -qxF "$kept_14/arm64" "$rkt_tmp/logs/swift-compiled"'
+package "${update[@]}"
+rkt_check "packaged again: the same folder, nothing compiled anew" \
+  eval 'test "$rkt_status/$(kept)/$(compiles)" = "0/$kept_14/1" && test "$(lipo -archs "$pkg/bin/releasekit-update")" = arm64'
+package "${update[@]}" RKT_SWIFT_VERSION=9.9
+rkt_check "another swift: a folder of its own" test "$rkt_status/$(kept | grep -c .)/$(compiles)" = 0/2/2
+cp "$app/vendor/ReleaseKit/VERSION" "$rkt_tmp/VERSION"
+printf 'v9.9.9\n' >"$app/vendor/ReleaseKit/VERSION"
+package "${update[@]}"
+cp "$rkt_tmp/VERSION" "$app/vendor/ReleaseKit/VERSION"
+rkt_check "another ReleaseKit version: a folder of its own" test "$rkt_status/$(kept | grep -c .)/$(compiles)" = 0/3/3
+printf '#!/bin/sh\n' >"$kept_14/arm64/out/Products/Release/releasekit-update"
+chmod +x "$kept_14/arm64/out/Products/Release/releasekit-update"
+package "${update[@]}"
+rkt_check "a folder whose helper is no longer one: built again from scratch, the helper as it should be" \
+  eval 'test "$rkt_status/$(compiles)" = 0/4 && test "$(lipo -archs "$pkg/bin/releasekit-update")/$(minos_of "$pkg/bin/releasekit-update")" = arm64/14.0'
+: >"$kept_14/arm64/broken"
+package "${update[@]}"
+rkt_check "a folder where swift's build fails: removed, and built again from scratch" \
+  eval 'test "$rkt_status/$(compiles)" = 0/5 && test ! -e "$kept_14/arm64/broken" && test "$(stat -f %Lp "$kept_14")" = 700'
+chmod 755 "$kept_14"
+package "${update[@]}"
+rkt_check "a folder others may read: never used, the helper built in the run's own" \
+  eval 'test "$rkt_status/$(compiles)" = 0/6 && ! tail -1 "$rkt_tmp/logs/swift-compiled" | grep -qF "$kept_14"'
+chmod 700 "$kept_14"
+mv "$kept_14" "$rkt_tmp/elsewhere"
+ln -s "$rkt_tmp/elsewhere" "$kept_14"
+package "${update[@]}"
+rkt_check "a link in the folder's place: never followed, the helper built in the run's own" \
+  eval 'test "$rkt_status/$(compiles)" = 0/7 && test -L "$kept_14" && ! tail -1 "$rkt_tmp/logs/swift-compiled" | grep -qF "$kept_14"'
+rm -f "${kept_14:?}"
+mv "$rkt_tmp/elsewhere" "$kept_14"
 : >"$rkt_tmp/logs/swift"
 package "${update[@]}" RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15
 rkt_check "an app on arm64 and x86_64 and macOS 15: packages, its helper one universal binary" \

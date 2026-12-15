@@ -45,12 +45,28 @@ final class FakeRunner: UpdateRunner, @unchecked Sendable {
     }
 
     func run(_ argv: [String], stdin: Data?, captureStdout: Bool) async throws -> (status: Int32, stdout: Data) {
-        lock.lock()
-        recorded.append(FakeCall(argv: argv, stdin: stdin))
-        lock.unlock()
+        record(FakeCall(argv: argv, stdin: stdin))
         if realGit && argv.first == "git" {
             return try await ProcessUpdateRunner().run(argv, stdin: stdin, captureStdout: captureStdout)
         }
+        return try reply(argv)
+    }
+
+    func ask(_ argv: [String]) async throws -> (status: Int32, stdout: Data) {
+        record(FakeCall(argv: argv, stdin: nil))
+        if realGit && argv.first == "git" {
+            return try await ProcessUpdateRunner().ask(argv)
+        }
+        return try reply(argv)
+    }
+
+    private func record(_ call: FakeCall) {
+        lock.lock()
+        recorded.append(call)
+        lock.unlock()
+    }
+
+    private func reply(_ argv: [String]) throws -> (status: Int32, stdout: Data) {
         guard let match = replies.first(where: { argv.starts(with: $0.prefix) }) else {
             throw FakeRunnerUnscripted(argv: argv)
         }

@@ -304,6 +304,48 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(runner.programCalls, [])
     }
 
+    func testLocalOutsideAGitRepositorySaysOnlyItsOwnRefusal() async throws {
+        let plain = scratch.appendingPathComponent("plain")
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        // The control: git asked loudly, as run asks, says it here.
+        let loud = try await stderrDuring {
+            _ = try? await ProcessUpdateRunner().run(["git", "-C", plain.path, "rev-parse", "--show-toplevel"],
+                                                     stdin: nil, captureStdout: true)
+        }
+        XCTAssertTrue(loud.contains("not a git repository"), loud)
+
+        let runner = FakeRunner(replies: [([], FakeReply())], realGit: true)
+        let lines = ConsoleLines()
+        var status: Int32 = 0
+        let said = try await stderrDuring {
+            status = await self.updater(runner, lines).run(UpdateOptions(local: true, localPath: plain.path))
+        }
+
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.err,
+                       "Error: \(plain.path) is not inside a checkout of example-tool (no bin/package and install.sh).")
+        XCTAssertFalse(said.contains("git"), said)
+        XCTAssertFalse(said.contains("fatal"), said)
+        XCTAssertEqual(runner.calls.map { [$0.argv.first, $0.argv.last] }, [["git", "--show-toplevel"]])
+    }
+
+    /// What reaches this process's stderr, as a child it starts inherits it,
+    /// while BODY runs.
+    private func stderrDuring(_ body: () async throws -> Void) async throws -> String {
+        let file = scratch.appendingPathComponent("stderr-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: file)
+        let saved = dup(STDERR_FILENO)
+        dup2(handle.fileDescriptor, STDERR_FILENO)
+        defer {
+            dup2(saved, STDERR_FILENO)
+            close(saved)
+            try? handle.close()
+        }
+        try await body()
+        return try String(contentsOf: file, encoding: .utf8)
+    }
+
     func testLocalInACheckoutWithoutTheMarkersNamesWhereItLooked() async throws {
         let repo = try makeCheckout(markers: ["install.sh"])
         let runner = FakeRunner(replies: [([], FakeReply())], realGit: true)

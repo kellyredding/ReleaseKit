@@ -299,8 +299,9 @@ public struct Updater: Sendable {
         guard FileManager.default.fileExists(atPath: start, isDirectory: &isDirectory), isDirectory.boolValue else {
             return nil
         }
-        guard let found = try? await runner.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
-                                                stdin: nil, captureStdout: true),
+        // Asked quietly: outside a repository git's "fatal: not a git
+        // repository" would come before this command's own refusal.
+        guard let found = try? await runner.ask(["git", "-C", start, "rev-parse", "--show-toplevel"]),
               found.status == 0 else {
             return nil
         }

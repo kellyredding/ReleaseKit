@@ -301,6 +301,9 @@ rk_key_source_possible() {
 EOF
     [ "$kind" != fails ] || echo 'return 1'
   } >"$file"
+  # Whatever the umask, as an installer leaves it: the loader refuses a file
+  # others may write.
+  chmod go-w "$file"
 }
 
 # The number of lines in a fake's log. Usage: rkt_calls TOOL

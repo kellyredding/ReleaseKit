@@ -20,13 +20,15 @@
 #
 # What the loader decided is in RK_KEY_SOURCE_STATE: own (the app defines
 # one of the four functions itself), none (no path), missing (nothing at the
-# path), old (the file lacks a function this ReleaseKit needs, or failed),
+# path), writable (its group or anyone may write it, so it isn't sourced),
+# old (the file lacks a function this ReleaseKit needs, or failed),
 # no-command (its command is neither on PATH nor in ~/.local/bin) or ready.
 
 # Loads the key source RK_KEY_SOURCE_PATH names, once: called again, or in a
 # subshell after, it returns what it returned before, saying nothing. Returns
 # 0 only when the state is ready. Says one line on stderr when the file is
-# too old or its command missing, and nothing otherwise; never exits.
+# writable by others, too old or its command missing, and nothing otherwise;
+# never exits.
 # Usage: rk_key_source_load
 rk_key_source_load() {
   case "${RK_KEY_SOURCE_STATE:-}" in
@@ -52,6 +54,13 @@ rk_key_source_load() {
   done <<<"$RK_KEY_SOURCE_PATH:"
   if [[ -z "$rkk_file" ]]; then
     RK_KEY_SOURCE_STATE=missing
+    return 1
+  fi
+  # Sourced into the shell that reads the release key, so never a file
+  # another user could have changed, as ssh refuses such a key.
+  if rk_key_source_writable "$rkk_file"; then
+    rk_key_source_say_writable "$rkk_file"
+    RK_KEY_SOURCE_STATE=writable
     return 1
   fi
   # Only the file's own declaration counts.
@@ -104,6 +113,22 @@ rk_key_source_shown() {
   else
     printf '%s' "$1"
   fi
+}
+
+# Succeeds when FILE (or what a link names) may be written by its group or by
+# anyone. Usage: rk_key_source_writable FILE
+rk_key_source_writable() {
+  local rkk_mode
+  rkk_mode="$(ls -lLd -- "$1" 2>/dev/null)" || return 1
+  rkk_mode="${rkk_mode%% *}"
+  [[ "${rkk_mode:5:1}" == w || "${rkk_mode:8:1}" == w ]]
+}
+
+# Usage: rk_key_source_say_writable FILE
+rk_key_source_say_writable() {
+  local rkk_shown
+  rkk_shown="$(rk_key_source_shown "$1")"
+  echo "Signing at this machine: the key source at $rkk_shown can be changed by users other than its owner, so it wasn't loaded; to load it, run: chmod go-w $rkk_shown" >&2
 }
 
 # Usage: rk_key_source_say_too_old FILE

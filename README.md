@@ -539,6 +539,11 @@ It returns 0 only when the file is ready, and leaves what it decided in
   app's is replaced or removed.
 - `none` (no path) or `missing` (nothing there): nothing is said, and the key
   comes from 1Password at this machine.
+- `writable`: the file (or the one a link names) may be written by its group
+  or by anyone, so it is never sourced into the shell that reads the key:
+  "Signing at this machine: the key source at FILE can be changed by users
+  other than its owner, so it wasn't loaded; to load it, run: chmod go-w
+  FILE".
 - `old`: the file returned non-zero when sourced, or lacks one of the
   functions below (one guarded on a function this ReleaseKit hasn't defines
   nothing, so reads as this): "Signing at this machine: the key source at

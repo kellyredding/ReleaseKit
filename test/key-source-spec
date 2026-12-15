@@ -235,6 +235,38 @@ talks() {
 }
 each "a file printing when sourced" talks 'ks_load' RK_KEY_SOURCE_PATH="$sources/prints.sh"
 
+# A file its group or anyone may write is never sourced: one line naming it
+# and the fix, and the key from 1Password at this machine.
+for who in g o; do
+  cp "$sources/full.sh" "$sources/writable-$who.sh"
+  chmod "$who+w" "$sources/writable-$who.sh"
+done
+writable() {
+  ks_want="Signing at this machine: the key source at ~/sources/writable-$2.sh can be changed by users other than its owner, so it wasn't loaded; to load it, run: chmod go-w ~/sources/writable-$2.sh"
+  rkt_check "$1: writable, nothing of the file's defined or declared" printed "load 1 writable
+slots
+name <unset>, command <unset>"
+  rkt_check "$1: never sourced" logged ""
+  rkt_check "$1: the one line, naming the file and the fix" eval 'said "$ks_want"'
+}
+writable_g() { writable "$1" g; }
+each "a file its group may write" writable_g 'ks_load; ks_slots; ks_vars' RK_KEY_SOURCE_PATH="$sources/writable-g.sh"
+writable_o() { writable "$1" o; }
+each "a file anyone may write" writable_o 'ks_load; ks_slots; ks_vars' RK_KEY_SOURCE_PATH="$sources/writable-o.sh"
+ln -s "$sources/writable-o.sh" "$sources/link-to-writable.sh"
+link_writable() { rkt_check "$1: the file a link names is what counts" printed "load 1 writable"; }
+each "a link to a file anyone may write" link_writable 'ks_load 2>/dev/null' RK_KEY_SOURCE_PATH="$sources/link-to-writable.sh"
+writable_take() { rkt_check "$1: can't take a signing" printed "take 1"; }
+each "a file anyone may write, asked whether it could take a signing" writable_take 'ks_take sig 2>/dev/null' \
+  RK_KEY_SOURCE_PATH="$sources/writable-o.sh"
+writable_obtain() {
+  rkt_check "$1: asks 1Password at this machine, never the file's hook" \
+    eval 'grep -qx "op on PATH read" "$RKT_HOOKS" && ! grep -q "^key source" "$RKT_HOOKS"'
+}
+each "rk_signing_obtain with a file anyone may write" writable_obtain \
+  'ks_fetch() { op read || return; }; RK_SIGNING_TRIES=1 rk_signing_obtain sig label what ks_fetch "$HOME/key" || true' \
+  RK_KEY_SOURCE_PATH="$sources/writable-o.sh"
+
 echo "key-source-load.sh: a path list"
 
 second() {
@@ -443,6 +475,7 @@ rk_key_source() {
 rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
 rk_key_source_possible() { [ "${RKT_POSSIBLE:-no}" = yes ]; }
 EOF
+chmod go-w "$sources/waits.sh"
 # op asks counted, failing with RKT_OP_ERROR until RKT_OP_FAILS asks have;
 # sleep logs its pause and returns at once.
 waitbin="$rkt_tmp/waitbin"

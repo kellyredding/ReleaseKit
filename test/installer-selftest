@@ -5,7 +5,9 @@
 # it with wrapped=false. sample-app: bin/vendor assembles its install.sh from
 # install.app.sh and install-core.sh, its bin/package over package-core.sh
 # writes the archive its expected-layout lists, a binary and a bundle, and the
-# assembled installer installs both and passes. Then fetch: a gh installer held
+# assembled installer installs both and passes. A helper (RK_HELPERS) is
+# installed and held absent from .local/bin, and an installer that links it
+# fails. Then fetch: a gh installer held
 # to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
@@ -129,6 +131,41 @@ st_refused_at_2() {
     st_fail "check 2 did not fail saying: $1"
   fi
 }
+
+echo "installer-selftest: the sample app with a helper, installed but never linked"
+helper_app="$scratch/sample-helper"
+rkt_sample_app "$scratch/snapshot" "$helper_app"
+# shellcheck disable=SC2016 # expanded when the app runs
+printf '%s\n' 'eval "st_sample_$(declare -f rk_build)"' \
+  'rk_build() {' \
+  '  st_sample_rk_build' \
+  '  rk_run_logged build-update xcrun clang -O2 -Wall -Werror -arch arm64 -o "$RK_LOG_DIR/build/sample-update" src/sample-tool.c' \
+  '  echo "$RK_LOG_DIR/build/sample-update"' \
+  '}' >>"$helper_app/bin/lib/app.sh"
+printf 'RK_HELPERS="sample-update"\n' >>"$helper_app/install.app.sh"
+"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$helper_app/bin/package" --local --sign adhoc --out "$scratch/dist-helper" \
+  >"$scratch/package.log" 2>&1 \
+  || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package with a helper fails"; }
+helper_archive="$scratch/dist-helper/sample-tool-darwin-arm64.tar.gz"
+# Usage: st_helper: the helper app's vendored test on its archive.
+st_helper() {
+  st_status=0
+  TMPDIR="$scratch" "$helper_app/vendor/ReleaseKit/test/installer" --install-sh "$helper_app/install.sh" \
+    --archive "$helper_archive" --pass --no-register --version-cmd .local/bin/sample-tool \
+    --expect .sample-tool/bin/sample-tool --expect .sample-tool/bin/sample-update \
+    --absent .local/bin/sample-update >"$scratch/out" 2>&1 || st_status=$?
+}
+st_helper
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer with a helper fails"; }
+grep -q '^ok    2 --from installs: 2 expected path(s), none of 1 absent one(s)' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "check 2 did not hold the helper absent from .local/bin"; }
+echo "installer-selftest: the same archive, its helper linked as a binary"
+printf 'RK_HELPERS=""\nRK_BINARIES="sample-tool sample-update"\n' >>"$helper_app/install.app.sh"
+"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+st_helper
+grep -q '^FAIL  2 installed .local/bin/sample-update, which must not be there' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "an installer that links the helper passes --absent"; }
 
 echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
 output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"

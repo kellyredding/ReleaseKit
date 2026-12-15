@@ -15,6 +15,10 @@
 #   RK_MIN_MACOS   the oldest macOS release it runs on (a major version)
 #   RK_BINARIES    the binaries the archive's bin/ holds, each linked into
 #                  ~/.local/bin (default: RK_TOOL)
+#   RK_HELPERS     binaries the archive's bin/ holds that are installed into
+#                  RK_ROOT_DIR/bin with the rest but never linked into
+#                  ~/.local/bin, since only the app's own commands run them
+#                  (default: none)
 #   RK_DISPLAY_NAME  its name in messages (default: RK_TOOL)
 #   RK_APPS_DIR    where each .app bundle at the archive folder's top is
 #                  installed (default: ~/Applications)
@@ -64,6 +68,7 @@ else
   rki_command="gh api -H 'Accept: application/vnd.github.raw' repos/$RK_REPO/contents/install.sh | bash"
 fi
 read -r -a rki_binaries <<<"$RK_BINARIES"
+read -r -a rki_helpers <<<"${RK_HELPERS:-}"
 rki_main="${rki_binaries[0]}"
 RK_BIN_DIR="$RK_ROOT_DIR/bin"
 RK_LOCAL_BIN="$HOME/.local/bin"
@@ -104,6 +109,10 @@ else rki_bold=""; rki_red=""; rki_green=""; rki_nc=""; fi
 rk_say() { printf '%s\n' "$*"; }
 rk_step() { printf '  %s\n' "$*"; }
 rk_die() { printf '%sinstall.sh: %s%s\n' "$rki_red" "$*" "$rki_nc" >&2; exit 1; }
+for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  [[ " $RK_BINARIES " != *" $rki_h "* ]] \
+    || rk_die "RK_HELPERS and RK_BINARIES both name $rki_h: a helper is never linked into ~/.local/bin, a binary always is"
+done
 
 # --- This machine ------------------------------------------------------------
 
@@ -180,7 +189,7 @@ fi
 tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work" || rk_die "could not unpack $RK_ASSET"
 rki_pkg="$rki_work/$RK_TOOL"
 [[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a $RK_DISPLAY_NAME release archive"
-for rki_b in "${rki_binaries[@]}"; do
+for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   [[ -x "$rki_pkg/bin/$rki_b" ]] || rk_die "$RK_ASSET is not a $RK_DISPLAY_NAME release archive (no bin/$rki_b)"
 done
 rki_bundles=()
@@ -193,7 +202,9 @@ done
 # to its signature.
 if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
   rki_n=0
-  for rki_code in "${rki_binaries[@]/#/bin/}" ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+  rki_signed=("${rki_binaries[@]/#/bin/}")
+  for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do rki_signed+=("bin/$rki_h"); done
+  for rki_code in "${rki_signed[@]}" ${rki_bundles[@]+"${rki_bundles[@]}"}; do
     rki_n=$((rki_n + 1))
     rki_deep=()
     [[ "$rki_code" == bin/* ]] || rki_deep=(--deep)
@@ -247,6 +258,9 @@ rk_step "New:       $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_ne
 for rki_b in "${rki_binaries[@]}"; do
   rk_step "Binary:    $RK_BIN_DIR/$rki_b (linked into $RK_LOCAL_BIN)"
 done
+for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  rk_step "Helper:    $RK_BIN_DIR/$rki_h (not linked)"
+done
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rk_step "App:       $RK_APPS_DIR/$rki_a"
 done
@@ -278,6 +292,16 @@ for rki_b in "${rki_binaries[@]}"; do
   mv -f "$RK_BIN_DIR/.$rki_b.new" "$RK_BIN_DIR/$rki_b"
   ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"
   rk_step "Installed $rki_b"
+done
+# A helper is run by the app's own commands alone, so it stays off PATH: a link
+# an older install made to it goes.
+for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  install -m 755 "$rki_pkg/bin/$rki_h" "$RK_BIN_DIR/.$rki_h.new"
+  mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"
+  if [[ -L "$RK_LOCAL_BIN/$rki_h" && "$(readlink "$RK_LOCAL_BIN/$rki_h")" == "$RK_BIN_DIR/$rki_h" ]]; then
+    rm -f "${RK_LOCAL_BIN:?}/${rki_h:?}"
+  fi
+  rk_step "Installed $rki_h"
 done
 # A bundle is a folder: the new one is renamed into place, and the old one
 # moved aside first, so a running copy keeps running from it.

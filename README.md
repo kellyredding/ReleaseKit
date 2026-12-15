@@ -79,7 +79,8 @@ RK_REPO="example/example-tool"
 RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_ROOT_DIR="$HOME/.example-tool"
 RK_MIN_MACOS=14
-# RK_BINARIES="example-tool example-helper"   # default: RK_TOOL
+# RK_BINARIES="example-tool example-other"    # default: RK_TOOL
+# RK_HELPERS="example-helper"                 # installed, never linked
 
 # Called once the install record is written. RK_REGISTER is false under
 # --no-register, the sandbox flag; rk_say and rk_step print.
@@ -90,7 +91,9 @@ rk_after_install() {
 ```
 
 It installs each binary into `RK_ROOT_DIR/bin`, linked into `~/.local/bin`,
-and each `.app` bundle the archive holds into `RK_APPS_DIR`
+each helper `RK_HELPERS` names into `RK_ROOT_DIR/bin` too, never linked (a
+link of its name there to it, left by an older install, is removed), and each
+`.app` bundle the archive holds into `RK_APPS_DIR`
 (`~/Applications` by default), each renamed into place. It runs on the
 architectures `RK_ARCHS` lists (`arm64` by default). With `fetch=curl` it
 fetches a public repository's release with `curl` from the release's download
@@ -799,6 +802,7 @@ reaches ReleaseKit.
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
+| `RK_HELPERS` | installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be in `RK_BINARIES`; an archive without one is refused |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 
@@ -946,14 +950,16 @@ RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 
 ```bash
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
-    [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
+    [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
     [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] \
     [--certificate FILE] [--authority NAME]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
 package script wrote, named as the release asset. `--pass` carries the
-installer's sandbox flag to every run. Each run gets an environment of
+installer's sandbox flag to every run. An `--expect` path must be there after
+an install, and an `--absent` one must not, not even as a link
+(`.local/bin/NAME` for a helper, which is never linked). Each run gets an environment of
 nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG` and what `--env`
 sets, so no variable of the caller's can point the install elsewhere, and
 fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`

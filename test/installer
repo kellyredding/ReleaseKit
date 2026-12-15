@@ -8,7 +8,7 @@
 # caller's redirects the install.
 #
 #   test/installer --install-sh FILE --archive FILE [--pass ARG]... \
-#       [--expect PATH]... [--keep PATH]... [--version-cmd PATH] \
+#       [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
 #       [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] \
 #       [--certificate FILE] [--authority NAME]
 #
@@ -17,6 +17,8 @@
 #                       manifest.json at its top or one folder down
 #   --pass ARG          passed to every run (the installer's sandbox flag)
 #   --expect PATH       must exist after an install
+#   --absent PATH       must not exist, nor be a link, after an install (a
+#                       helper's name in .local/bin, say)
 #   --keep PATH         seeded before the first install; must survive untouched
 #   --version-cmd PATH  the installed command; must answer --version, and is
 #                       the binary whose inode --force must change
@@ -42,7 +44,7 @@
 set -euo pipefail
 
 it_usage() {
-  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--keep PATH]... [--version-cmd PATH] [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]" >&2
+  echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]" >&2
   exit 2
 }
 
@@ -51,6 +53,7 @@ archive=""
 version_cmd=""
 passes=()
 expects=()
+absents=()
 keeps=()
 envs=()
 wrapped=""
@@ -71,6 +74,7 @@ while [ $# -gt 0 ]; do
     --archive) archive="${2:?--archive needs a file}"; shift ;;
     --pass) passes+=("${2:?--pass needs an argument}"); shift ;;
     --expect) expects+=("${2:?--expect needs a path}"); shift ;;
+    --absent) absents+=("${2:?--absent needs a path}"); shift ;;
     --keep) keeps+=("${2:?--keep needs a path}"); shift ;;
     --version-cmd) version_cmd="${2:?--version-cmd needs a path}"; shift ;;
     -h|--help) it_usage ;;
@@ -291,6 +295,14 @@ it_expected_stamps() {
   done
 }
 
+# Fails CHECK naming the first --absent path an install left. Usage: it_absent CHECK
+it_absent() {
+  local a
+  for a in ${absents[@]+"${absents[@]}"}; do
+    if [ -e "$home/$a" ] || [ -L "$home/$a" ]; then it_fail "$1 installed $a, which must not be there"; fi
+  done
+}
+
 it_home_stamps() {
   (cd "$home" && find . -exec stat -f '%N %i %Fm' {} +) | LC_ALL=C sort
 }
@@ -311,6 +323,7 @@ it_run "$home" "$sandbox/out/from.log" --from "$copy"
 for e in ${expects[@]+"${expects[@]}"}; do
   [ -e "$home/$e" ] || [ -L "$home/$e" ] || it_fail "2 --from installed no $e"
 done
+it_absent 2
 installed_manifest="$(find "$home" -name installed-manifest.json -type f | head -1)"
 [ -n "$installed_manifest" ] || it_fail "2 --from wrote no installed-manifest.json"
 cmp -s "$installed_manifest" "$archive_manifest" \
@@ -319,7 +332,7 @@ if [ -n "$version_cmd" ]; then
   (cd "$sandbox/tmp" && it_env "$home" "$home/$version_cmd" --version) \
     >"$sandbox/out/version.log" 2>&1 || it_fail "2 $version_cmd --version fails: $sandbox/out/version.log"
 fi
-it_ok "2 --from installs: ${#expects[@]} expected path(s), the archive's manifest${version_cmd:+, $version_cmd --version}"
+it_ok "2 --from installs: ${#expects[@]} expected path(s)${absents[0]+, none of ${#absents[@]} absent one(s)}, the archive's manifest${version_cmd:+, $version_cmd --version}"
 
 before="$(it_expected_stamps)"
 it_run "$home" "$sandbox/out/up-to-date.log"
@@ -341,6 +354,7 @@ if [ -n "$version_cmd" ]; then
 fi
 it_run "$home" "$sandbox/out/force.log" --force
 [ "$it_status" = 0 ] || it_fail "4 --force exits $it_status: $sandbox/out/force.log"
+it_absent 4
 if [ -n "$version_cmd" ]; then
   [ "$(stat -L -f %i "$home/$version_cmd")" != "$inode_before" ] \
     || it_fail "4 --force left $version_cmd's inode as it was: it was copied over, not renamed into place"

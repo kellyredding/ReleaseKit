@@ -265,7 +265,7 @@ public struct Updater: Sendable {
         guard let root = await checkout(options.localPath) else {
             let looked = options.localPath ?? cwd
             let markers = settings.checkoutMarkers.joined(separator: " and ")
-            console.err("Error: \(looked) is not inside a \(appName) checkout (no \(markers)).")
+            console.err("Error: \(looked) is not inside a checkout of \(appName) (no \(markers)).")
             return 1
         }
 

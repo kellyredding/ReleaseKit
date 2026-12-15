@@ -299,7 +299,7 @@ final class UpdaterTests: XCTestCase {
         let status = await updater(runner, lines).run(UpdateOptions(local: true, localPath: plain.path))
 
         XCTAssertEqual(status, 1)
-        XCTAssertTrue(lines.err.contains("\(plain.path) is not inside a example-tool checkout"), lines.err)
+        XCTAssertTrue(lines.err.contains("\(plain.path) is not inside a checkout of example-tool"), lines.err)
         XCTAssertTrue(lines.err.contains("bin/package and install.sh"), lines.err)
         XCTAssertEqual(runner.programCalls, [])
     }
@@ -311,7 +311,7 @@ final class UpdaterTests: XCTestCase {
         let status = await updater(runner, lines, cwd: repo.path).run(UpdateOptions(local: true))
 
         XCTAssertEqual(status, 1)
-        XCTAssertTrue(lines.err.contains("\(repo.path) is not inside a example-tool checkout"), lines.err)
+        XCTAssertTrue(lines.err.contains("\(repo.path) is not inside a checkout of example-tool"), lines.err)
         XCTAssertEqual(runner.programCalls, [])
     }
 
@@ -466,7 +466,7 @@ final class UpdaterTests: XCTestCase {
 
         XCTAssertEqual(status, 1)
         XCTAssertEqual(lines.err,
-                       "Error: \(plain.path) is not inside a Example Tool checkout (no bin/package and install.sh).")
+                       "Error: \(plain.path) is not inside a checkout of Example Tool (no bin/package and install.sh).")
     }
 
     func testHelpLinesUpItsColumns() {

@@ -19,14 +19,17 @@
 #                              (default: RK_TOOL)
 #   RK_PIN_WHERE               where the app keeps its pin, for messages
 #                              (default: RK_RELEASE_SHA1 in the app's settings)
+#   RK_KEY_SOURCE_PATH         where an installed key source lives, whose file
+#                              defines the hook below (key-source-load.sh)
 #   RK_KEY_SOURCE_NAME         what the key source hook is called in messages
-#                              about a remote key (default: the key source)
+#                              about a remote key (default: the key source); an
+#                              installed key source's file sets it itself
 #
 # The two variables the *_VAR settings name are set in the maintainer's own
 # shell profile, never in a repository, and neither has a default.
 #
-# The key source hook. With neither function defined, the key comes from
-# 1Password at this machine (rk_signing_at_machine).
+# The key source hook, the app's own or an installed key source's. With
+# neither, the key comes from 1Password at this machine (rk_signing_at_machine).
 #
 #   rk_key_source SIGNING LABEL WHAT FETCH FILE
 #       Gets the identity into FILE. Returns 0 having set RK_KEY_VIA to one of
@@ -64,6 +67,9 @@ RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 # MEASURED, bash 3.2 reads one as set and empty when no global has its name.
 # shellcheck source=SCRIPTDIR/op-ask.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/op-ask.sh"
+# An installed key source (rk_key_source_load), after the wait it builds on.
+# shellcheck source=SCRIPTDIR/key-source-load.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/key-source-load.sh"
 
 # 1Password at this machine alone: FETCH until it succeeds or RK_SIGNING_WAIT
 # (default 120 seconds) is up, or at once when op's CLI isn't signed in or
@@ -122,13 +128,16 @@ rk_wait_for_op() {
   return 1
 }
 
-# Gets the identity into FILE through the app's key source hook, or 1Password
-# at this machine without one. Sets RK_KEY_VIA (local or remote) and, for
-# remote, RK_KEY_PASSWORD. Called bare, under set -e: a hook's non-zero status
-# ends the caller with that status. Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
+# Gets the identity into FILE through the key source hook, the app's own or
+# the installed key source's (loaded here when nothing loaded it before), or
+# 1Password at this machine without one. Sets RK_KEY_VIA (local or remote)
+# and, for remote, RK_KEY_PASSWORD. Called bare, under set -e: a hook's
+# non-zero status ends the caller with that status.
+# Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
 rk_signing_obtain() {
   # shellcheck disable=SC2034 # read by sign.sh
   RK_KEY_VIA="" RK_KEY_PASSWORD=""
+  rk_key_source_load || true
   if declare -F rk_key_source >/dev/null; then
     rk_key_source "$@"
     case "$RK_KEY_VIA" in

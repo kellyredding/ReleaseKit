@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each case's script is expanded by its own bash; ks_ read in eval
+# key-source-load.sh: an installed key source found through RK_KEY_SOURCE_PATH,
+# loaded into the signing's shell, and asked whether it could take a signing.
+# Every case sources signing-env.sh in env -i, under /bin/bash and this spec's
+# bash, with HOME a sandbox, stand-in key source files the spec writes there
+# (test/lib/helpers.sh), and fakes for op and the files' command: nothing
+# reaches 1Password, a keychain or another app's files.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+scripts="$(cd "$here/../scripts" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-key-source-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+home="$rkt_tmp/home"
+sources="$home/sources"
+for kind in full plain old fails guarded unset prints; do
+  rkt_key_source_file "$sources/$kind.sh" "$kind"
+done
+rkt_key_source_file "$rkt_tmp/elsewhere/old.sh" old
+home2="$rkt_tmp/home2"
+rkt_key_source_file "$home2/sources/full.sh" full
+
+# fakes: op and example-signer, the full file's command; bare: op alone. A
+# second op and example-signer wait in the sandbox's ~/.local/bin.
+fakes="$rkt_tmp/fakes" bare="$rkt_tmp/bare" local_bin="$home/.local/bin"
+mkdir -p "$fakes" "$bare" "$local_bin"
+fake_tool() { printf '#!/bin/bash\necho "%s $*" >>"$RKT_HOOKS"\n%s\n' "$2" "${3:-exit 0}" >"$1"; chmod +x "$1"; }
+fake_tool "$fakes/op" "op on PATH" 'echo "[ERROR] not yet" >&2; exit 1'
+fake_tool "$fakes/example-signer" "example-signer on PATH"
+ln -s "$fakes/op" "$bare/op"
+fake_tool "$local_bin/op" "op in .local/bin"
+fake_tool "$local_bin/example-signer" "example-signer in .local/bin"
+
+# Each case's script runs after signing-env.sh is sourced, with these helpers:
+#   ks_load     loads, then says "load STATUS STATE"
+#   ks_take S   asks rk_key_source_can_take S bare, set -e off, "take STATUS"
+#   ks_slots    "slots" and each of the three slots defined
+#   ks_vars     the two variables a file declares, or <unset>
+#   ks_shell    $- and every trap, to compare before and after
+driver="$rkt_tmp/driver.sh"
+cat >"$driver" <<'EOF'
+[ -z "${RKT_STRICT:-}" ] || set -euo pipefail
+. "$RKT_SCRIPTS/signing-env.sh"
+ks_load() { local s=0; rk_key_source_load || s=$?; echo "load $s ${RK_KEY_SOURCE_STATE:-}"; }
+ks_take() {
+  local s e=false
+  [[ $- != *e* ]] || e=true
+  set +e
+  rk_key_source_can_take "$1"
+  s=$?
+  if $e; then set -e; fi
+  echo "take $s"
+}
+ks_slots() {
+  local f out="slots"
+  for f in rk_key_source rk_key_done rk_key_source_possible; do
+    if declare -F "$f" >/dev/null; then out+=" $f"; fi
+  done
+  echo "$out"
+}
+ks_vars() { echo "name ${RK_KEY_SOURCE_NAME-<unset>}, command ${RK_KEY_SOURCE_COMMAND-<unset>}"; }
+ks_shell() { printf '%s|%s' "$-" "$(trap -p)"; }
+eval "$RKT_CASE"
+EOF
+
+bashes=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
+bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
+
+# Usage: ks_once BASH SCRIPT [NAME=VALUE]...: stdout in $rkt_tmp/stdout,
+# stderr in $rkt_tmp/out, the files' log in $RKT_HOOKS.
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+ks_once() {
+  local shell="$1" script="$2"
+  shift 2
+  : >"$RKT_HOOKS"
+  rkt_status=0
+  env -i PATH="$fakes:/usr/bin:/bin" HOME="$home" RKT_SCRIPTS="$scripts" RKT_HOOKS="$RKT_HOOKS" \
+    RK_SIGNING_PAUSE=0 RKT_CASE="$script" "$@" "$shell" "$driver" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+# Usage: each NAME CHECKS SCRIPT [NAME=VALUE]...: the case under each bash,
+# then CHECKS LABEL.
+each() {
+  local name="$1" checks="$2" script="$3" shell
+  shift 3
+  for shell in "${bashes[@]}"; do
+    ks_once "$shell" "$script" "$@"
+    "$checks" "$name ($(bash_of "$shell"))"
+  done
+}
+printed() { test "$(cat "$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" "$rkt_tmp/out" >&2; return 1; }; }
+said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+quiet() { said ""; }
+logged() { test "$(cat "$RKT_HOOKS")" = "$1" || { sed 's/^/        /' "$RKT_HOOKS" >&2; return 1; }; }
+
+too_old_line="Signing at this machine: the key source at ~/sources/old.sh is older than this app's signing; install it again"
+no_command_line="Signing at this machine: the key source at ~/sources/full.sh needs example-signer, which isn't on PATH or in ~/.local/bin"
+
+echo "key-source-load.sh: what it finds"
+
+none() {
+  rkt_check "$1: returns 1, none, silent" printed "load 1 none"
+  rkt_check "$1: says nothing" quiet
+}
+each "no RK_KEY_SOURCE_PATH" none 'ks_load'
+each "RK_KEY_SOURCE_PATH empty" none 'ks_load' RK_KEY_SOURCE_PATH=
+
+own() {
+  rkt_check "$1: own, the file never sourced, silent" printed "load 1 own
+the app's own"
+  rkt_check "$1: says nothing, sources nothing" eval 'quiet && logged ""'
+}
+each "the app's own rk_key_source" own \
+  'rk_key_source() { echo "the app'"'"'s own"; }; ks_load; rk_key_source' RK_KEY_SOURCE_PATH="$sources/full.sh"
+
+missing() {
+  rkt_check "$1: returns 1, missing" printed "load 1 missing"
+  rkt_check "$1: says nothing at all" quiet
+}
+each "a path naming nothing" missing 'ks_load' RK_KEY_SOURCE_PATH="$home/nothing/key-source.sh"
+each "a path naming a folder" missing 'ks_load' RK_KEY_SOURCE_PATH="$sources"
+
+ready_on_path() {
+  rkt_check "$1: ready, the file's name and command" printed "load 0 ready
+name the other device, command example-signer
+slots rk_key_source rk_key_done rk_key_source_possible
+path unchanged"
+  rkt_check "$1: says nothing" quiet
+  rkt_check "$1: sourced once" logged "sourced full"
+}
+each "the file's command on PATH" ready_on_path \
+  'before="$PATH"; ks_load; ks_vars; ks_slots; [ "$PATH" != "$before" ] || echo "path unchanged"' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh"
+each "the file's command on PATH, under set -euo pipefail" ready_on_path \
+  'before="$PATH"; ks_load; ks_vars; ks_slots; [ "$PATH" != "$before" ] || echo "path unchanged"' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_STRICT=1
+
+# The command only in ~/.local/bin: that folder goes last on PATH, so the op
+# a FETCH runs is the one PATH already had.
+local_last() {
+  rkt_check "$1: ready, ~/.local/bin appended, last" printed "load 0 ready
+path $bare:/usr/bin:/bin:$local_bin"
+  rkt_check "$1: the file's own command found there" \
+    eval 'grep -qx "example-signer in .local/bin ready" "$RKT_HOOKS"'
+  rkt_check "$1: a FETCH through the loaded file runs the op PATH already had, never ~/.local/bin's" \
+    eval 'grep -qx "op on PATH read" "$RKT_HOOKS" && ! grep -q "op in .local/bin" "$RKT_HOOKS"'
+}
+each "the file's command only in ~/.local/bin" local_last \
+  'ks_load; echo "path $PATH"; example-signer ready; ks_fetch() { op read || return; }
+   RK_SIGNING_TRIES=1 rk_signing_obtain sig label what ks_fetch "$HOME/key" 2>/dev/null || true' \
+  PATH="$bare:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_KS_MODE=local
+
+# Nowhere: not on PATH, and a HOME with no ~/.local/bin.
+nowhere=(PATH="$bare:/usr/bin:/bin" HOME="$home2" RK_KEY_SOURCE_PATH="$home2/sources/full.sh")
+no_command() {
+  ks_want="load 1 no-command
+slots
+$2"
+  rkt_check "$1: no-command, its one line naming the file and the command; the variables as they were" \
+    eval 'printed "$ks_want" && said "$no_command_line"'
+}
+no_command_unset() { no_command "$1" "name <unset>, command <unset>"; }
+each "the file's command nowhere" no_command_unset 'ks_load; ks_slots; ks_vars' "${nowhere[@]}"
+no_command_apps() { no_command "$1" "name the app's name, command the app's command"; }
+each "the file's command nowhere, the app's own values set" no_command_apps \
+  'RK_KEY_SOURCE_NAME="the app'"'"'s name" RK_KEY_SOURCE_COMMAND="the app'"'"'s command"; ks_load; ks_slots; ks_vars' \
+  "${nowhere[@]}"
+no_command_empty() { no_command "$1" "name , command <unset>"; }
+each "the file's command nowhere, the name set empty" no_command_empty \
+  'RK_KEY_SOURCE_NAME=""; ks_load; ks_slots; ks_vars' "${nowhere[@]}"
+
+declares_none() {
+  rkt_check "$1: ready, no command checked, nothing declared" printed "load 0 ready
+name <unset>, command <unset>"
+  rkt_check "$1: says nothing" quiet
+}
+each "a file that declares nothing" declares_none 'ks_load; ks_vars' \
+  PATH="$bare:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/plain.sh"
+each "a command the app set, the file declaring none: ignored" declares_none \
+  'RK_KEY_SOURCE_COMMAND=rkt-no-such-command; ks_load; ks_vars' RK_KEY_SOURCE_PATH="$sources/plain.sh"
+each "a command in the environment, the file declaring none: ignored" declares_none 'ks_load; ks_vars' \
+  RK_KEY_SOURCE_COMMAND=rkt-no-such-command RK_KEY_SOURCE_PATH="$sources/plain.sh"
+
+too_old() {
+  rkt_check "$1: old, nothing of the file's left defined" printed "load 1 old
+slots
+name <unset>, command <unset>"
+  rkt_check "$1: the one line, naming the file" said "$too_old_line"
+}
+each "a file from before rk_key_source_possible" too_old 'ks_load; ks_slots; ks_vars' \
+  RK_KEY_SOURCE_PATH="$sources/old.sh"
+fails_old() {
+  rkt_check "$1: old, nothing of the file's left defined" printed "load 1 old
+slots"
+  rkt_check "$1: the one line, naming the file" said "${too_old_line//old.sh/$2.sh}"
+}
+fails_old_fails() { fails_old "$1" fails; }
+each "a file returning 1 when sourced" fails_old_fails 'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$sources/fails.sh"
+fails_old_guarded() { fails_old "$1" guarded; }
+each "a file guarded on a function this ReleaseKit hasn't: defines nothing, so old" fails_old_guarded \
+  'ks_load; ks_slots' RK_KEY_SOURCE_PATH="$sources/guarded.sh"
+rkt_check "a file guarded on a function this ReleaseKit hasn't: never got past its guard" logged ""
+
+app_named() { rkt_check "$1" said "${too_old_line//this app/$2}"; }
+app_display() { app_named "$1" "Sample Tool"; }
+each "the too-old line names RK_DISPLAY_NAME" app_display 'ks_load >/dev/null' \
+  RK_DISPLAY_NAME="Sample Tool" RK_TOOL=sample-tool RK_KEY_SOURCE_PATH="$sources/old.sh"
+app_tool() { app_named "$1" "sample-tool"; }
+each "the too-old line names RK_TOOL without RK_DISPLAY_NAME" app_tool 'ks_load >/dev/null' \
+  RK_TOOL=sample-tool RK_KEY_SOURCE_PATH="$sources/old.sh"
+outside() {
+  rkt_check "$1" said "Signing at this machine: the key source at $rkt_tmp/elsewhere/old.sh is older than this app's signing; install it again"
+}
+each "a file outside HOME, named in full" outside 'ks_load >/dev/null' RK_KEY_SOURCE_PATH="$rkt_tmp/elsewhere/old.sh"
+
+unset_ok() { rkt_check "$1: ready, and set -u is on again after" printed "load 0 ready
+nounset on"; }
+each "a file reading an unset variable, under set -u" unset_ok \
+  'ks_load; [[ $- != *u* ]] && echo "nounset off" || echo "nounset on"' \
+  RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/unset.sh"
+talks() {
+  rkt_check "$1: what it prints goes to stderr, never stdout" \
+    eval 'printed "load 0 ready" && said "a key source that talks"'
+}
+each "a file printing when sourced" talks 'ks_load' RK_KEY_SOURCE_PATH="$sources/prints.sh"
+
+echo "key-source-load.sh: a path list"
+
+second() {
+  rkt_check "$1: the first missing, the second is loaded" printed "load 0 ready"
+  rkt_check "$1: only it sourced" logged "sourced plain"
+}
+each "two entries, the first missing" second 'ks_load' \
+  RK_KEY_SOURCE_PATH="$home/nothing.sh:$sources/plain.sh"
+first() {
+  rkt_check "$1: only the first is sourced" logged "sourced plain"
+  rkt_check "$1: the second, too old, says nothing" quiet
+}
+each "two entries, both there" first 'ks_load >/dev/null' RK_KEY_SOURCE_PATH="$sources/plain.sh:$sources/old.sh"
+each "an empty entry is skipped" second 'ks_load' RK_KEY_SOURCE_PATH="::$sources/plain.sh"
+older_second() { rkt_check "$1: an older provider's file, second: too old, named" said "$too_old_line"; }
+each "the newer file missing, an older provider's second" older_second 'ks_load >/dev/null' \
+  RK_KEY_SOURCE_PATH="$home/nothing.sh:$sources/old.sh"
+
+echo "key-source-load.sh: once"
+
+once() {
+  rkt_check "$1: the same answer each time, the line once, sourced once" \
+    eval 'printed "load 1 old
+load 1 old
+load 1 old" && said "$too_old_line"'
+}
+each "loaded again, then in a subshell" once 'ks_load; ks_load; (ks_load)' RK_KEY_SOURCE_PATH="$sources/old.sh"
+once_ready() { rkt_check "$1" eval 'printed "load 0 ready
+load 0 ready" && logged "sourced plain"'; }
+each "ready, loaded again: sourced once" once_ready 'ks_load; (ks_load)' RK_KEY_SOURCE_PATH="$sources/plain.sh"
+
+leaves_alone='
+  for strict in no yes; do
+    [ "$strict" = no ] || set -euo pipefail
+    trap "echo usr1" USR1
+    before="$(ks_shell)"
+    unset RK_KEY_SOURCE_STATE
+    rk_key_source_load >/dev/null 2>&1 || true
+    [ "$(ks_shell)" = "$before" ] || echo "load changed ($strict): $(ks_shell)"
+    rk_key_source_can_take sig >/dev/null 2>&1 || true
+    [ "$(ks_shell)" = "$before" ] || echo "can_take changed ($strict): $(ks_shell)"
+  done
+  echo checked'
+alone() { rkt_check "$1" printed checked; }
+for kind in full old; do
+  each "the options and traps, as they were ($kind file)" alone "$leaves_alone" RK_KEY_SOURCE_PATH="$sources/$kind.sh"
+done
+
+echo "key-source-load.sh: signing through it"
+
+obtain_old() {
+  rkt_check "$1: asks 1Password at this machine, never the file's hook" \
+    eval 'grep -qx "op on PATH read" "$RKT_HOOKS" && ! grep -q "^key source" "$RKT_HOOKS"'
+  rkt_check "$1: the too-old line first" test "$(head -1 "$rkt_tmp/out")" = "$too_old_line"
+}
+each "rk_signing_obtain with a too-old file" obtain_old \
+  'ks_fetch() { op read || return; }; RK_SIGNING_TRIES=1 rk_signing_obtain sig label what ks_fetch "$HOME/key" || true' \
+  RK_KEY_SOURCE_PATH="$sources/old.sh"
+obtain_ready() {
+  rkt_check "$1: the file's hook gives the key" printed "via remote"
+  rkt_check "$1: the hook given the signing and the label, 1Password never asked" logged "sourced plain
+key source sig label"
+}
+each "rk_signing_obtain through a loaded file" obtain_ready \
+  'rk_signing_obtain sig label what ks_fetch "$HOME/key"; echo "via $RK_KEY_VIA"' \
+  RKT_STRICT=1 RK_KEY_SOURCE_PATH="$sources/plain.sh"
+
+echo "key-source-load.sh: rk_key_source_can_take"
+
+take() { ks_want="take $3" ks_said="$4"; rkt_check "$1: $2" eval 'printed "$ks_want" && said "$ks_said"'; }
+take_yes() { take "$1" "0, saying nothing" 0 ""; }
+each "a loaded file that could take it" take_yes 'ks_take sig' RK_KEY_SOURCE_PATH="$sources/full.sh"
+rkt_check "a loaded file that could take it: asked about the signing given" logged "sourced full
+possible sig"
+take_no() { take "$1" "1" 1 ""; }
+each "a loaded file that couldn't" take_no 'ks_take sig' RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_POSSIBLE=no
+each "no RK_KEY_SOURCE_PATH" take_no 'ks_take sig'
+each "a path naming nothing" take_no 'ks_take sig' RK_KEY_SOURCE_PATH="$home/nothing.sh"
+take_old() { take "$1" "1, only the load's line" 1 "$too_old_line"; }
+each "a too-old file" take_old 'ks_take sig' RK_KEY_SOURCE_PATH="$sources/old.sh"
+take_no_command() { take "$1" "1, only the load's line" 1 "$no_command_line"; }
+each "a file whose command is nowhere" take_no_command 'ks_take sig' "${nowhere[@]}"
+each "the app's own hook, no rk_key_source_possible" take_no \
+  'rk_key_source() { :; }; ks_take sig' RK_KEY_SOURCE_PATH="$sources/full.sh"
+own_yes() { take "$1" "the app's own answer, 0" 0 ""; }
+each "the app's own hook and rk_key_source_possible, answering 0" own_yes \
+  'rk_key_source() { :; }; rk_key_source_possible() { [ "$1" = sig ]; }; ks_take sig'
+own_no() { take "$1" "the app's own answer, 1" 1 ""; }
+each "the app's own hook and rk_key_source_possible, answering 1" own_no \
+  'rk_key_source() { :; }; rk_key_source_possible() { [ "$1" = other ]; }; ks_take sig'
+each "a slot that prints, then answers 0: 1, nothing shown" take_no 'ks_take sig' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_POSSIBLE=prints
+each "a slot whose command fails partway, then answers 0: set -e ends it, 1" take_no 'ks_take sig' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_POSSIBLE=partway
+each "a slot whose command fails partway, the caller under set -e: 1" take_no 'ks_take sig' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_POSSIBLE=partway RKT_STRICT=1
+errexit_back() { rkt_check "$1" printed "take 0
+on
+take 1
+off"; }
+each "the caller's set -e given back as found, on and off" errexit_back '
+  set -e; rk_key_source_can_take sig && echo "take 0"; [[ $- == *e* ]] && echo on || echo off
+  set +e; RKT_POSSIBLE=no; rk_key_source_can_take sig; echo "take $?"; [[ $- == *e* ]] && echo on || echo off' \
+  RK_KEY_SOURCE_PATH="$sources/full.sh"
+
+rkt_done key-source-spec

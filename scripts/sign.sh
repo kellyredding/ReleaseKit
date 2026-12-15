@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
 # Signs an app's artifacts. Sourced by package-core.sh, which calls rk_sign; or
-# run directly, with the app's settings in the environment and no key source
-# hook.
+# run directly, with the app's settings in the environment, a key source only
+# through RK_KEY_SOURCE_PATH.
 #
 # Usage: rk_sign op|adhoc <artifact>...     (sign.sh op|adhoc <artifact>...)
 #
@@ -29,7 +29,8 @@
 # What is signed is named, to whoever approves it, by RK_SIGNING_LABEL
 # (default RK_DISPLAY_NAME, default RK_TOOL) and RK_SIGNING_WHAT. A key from
 # the key source hook's remote answer is named in messages by
-# RK_KEY_SOURCE_NAME (default "the key source").
+# RK_KEY_SOURCE_NAME (default "the key source"), which an installed key
+# source's file sets itself.
 
 rks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh

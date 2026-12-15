@@ -235,6 +235,60 @@ EOF
   rkt_keychains_reset
 }
 
+# A stand-in installed key source at FILE, as another app would install one,
+# logging to RKT_HOOKS that it was sourced and each call. KIND is one of:
+#   full     guarded on ReleaseKit's wait; declares RK_KEY_SOURCE_COMMAND
+#            (example-signer) and RK_KEY_SOURCE_NAME (the other device);
+#            defines rk_key_source, rk_key_done and rk_key_source_possible
+#   plain    as full, declaring nothing
+#   old      a file from before rk_key_source_possible: rk_key_source and
+#            rk_key_done alone, unguarded
+#   fails    as plain, then returns 1
+#   guarded  as plain, guarded on a function no ReleaseKit has
+#   unset    as plain, reading a variable no one set
+#   prints   as plain, printing a line when sourced
+# Its rk_key_source answers remote with a stand-in key, or with RKT_KS_MODE
+# set to local runs rk_signing_at_machine. Its rk_key_source_possible follows
+# RKT_POSSIBLE: yes (the default), no, prints (says so, then 0) or partway (a
+# failing command, then 0). Usage: rkt_key_source_file FILE KIND
+rkt_key_source_file() {
+  local file="$1" kind="$2" guard="rk_op_ask rk_op_say_ended rk_op_hook"
+  mkdir -p "$(dirname "$file")"
+  [ "$kind" != guarded ] || guard="$guard rk_op_from_a_later_release"
+  {
+    [ "$kind" = old ] || echo "declare -F $guard >/dev/null || return 0"
+    echo "echo \"sourced $kind\" >>\"\$RKT_HOOKS\""
+    if [ "$kind" = full ]; then
+      printf '%s\n' 'RK_KEY_SOURCE_COMMAND=example-signer' 'RK_KEY_SOURCE_NAME="the other device"'
+    fi
+    # shellcheck disable=SC2016 # written into the file, expanded when sourced
+    [ "$kind" != unset ] || echo ': "$rkt_never_set"'
+    [ "$kind" != prints ] || echo 'echo "a key source that talks"'
+    cat <<'EOF'
+rk_key_source() {
+  echo "key source $1 $2" >>"$RKT_HOOKS"
+  case "${RKT_KS_MODE:-remote}" in
+    local) rk_signing_at_machine "$2" "$4"; RK_KEY_VIA=local ;;
+    *) printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in ;;
+  esac
+}
+rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
+EOF
+    [ "$kind" = old ] || cat <<'EOF'
+rk_key_source_possible() {
+  echo "possible $1" >>"$RKT_HOOKS"
+  case "${RKT_POSSIBLE:-yes}" in
+    yes) return 0 ;;
+    prints) echo "ready"; return 0 ;;
+    partway) false; return 0 ;;
+    *) return 1 ;;
+  esac
+}
+EOF
+    [ "$kind" != fails ] || echo 'return 1'
+  } >"$file"
+}
+
 # The number of lines in a fake's log. Usage: rkt_calls TOOL
 rkt_calls() {
   if [ -f "$rkt_tmp/logs/$1" ]; then wc -l <"$rkt_tmp/logs/$1" | tr -d ' '; else echo 0; fi

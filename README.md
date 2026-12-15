@@ -445,6 +445,77 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
   `date` and `sleep` are found on `PATH` at each call, so a test's own replace
   them.
 
+### An installed key source
+
+Another app may install a key source for every app to share: a bash file
+that defines the key source hook. An app that uses it sets one name and
+nothing else about it, `RK_KEY_SOURCE_PATH`, where the file lives: a path, or
+several separated by `:` as in `PATH`, the first that exists the one loaded. A
+later one is an older release's file, kept so the line about a file that is
+too old can still name it. The file names itself and declares the command it
+runs; the app sets neither.
+
+```bash
+RK_KEY_SOURCE_PATH="${RK_KEY_SOURCE_PATH:-$HOME/.example-signer/lib/key-source.sh}"
+```
+
+Signing loads it when it gets the key (`rk_signing_obtain`), through
+`rk_key_source_load`, which an app's own script may also call. It loads once:
+called again, or in a subshell after, it answers as before and says nothing.
+It returns 0 only when the file is ready, and leaves what it decided in
+`RK_KEY_SOURCE_STATE`:
+
+- `own`: the app defines `rk_key_source` itself, which wins; the file is never
+  sourced.
+- `none` (no path) or `missing` (nothing there): nothing is said, and the key
+  comes from 1Password at this machine.
+- `old`: the file returned non-zero when sourced, or lacks one of the
+  functions below (one guarded on a function this ReleaseKit hasn't defines
+  nothing, so reads as this): "Signing at this machine: the key source at
+  FILE is older than APP's signing; install it again".
+- `no-command`: the command the file declares is neither on `PATH` nor in
+  `~/.local/bin`: "Signing at this machine: the key source at FILE needs
+  COMMAND, which isn't on PATH or in ~/.local/bin".
+- `ready`: the file's functions are the key source hook. A command it found
+  only in `~/.local/bin` has that folder added to `PATH`, last, so nothing
+  else there shadows a tool `PATH` already has.
+
+`FILE` is shown with `~` for `HOME`, and `APP` is `RK_DISPLAY_NAME` (or
+`RK_TOOL`, or `this app`). Each line goes to stderr, once, and then the key
+comes from 1Password at this machine, with whatever a file that can't be used
+defined, and the two names it may set, put back as they were.
+
+**The file,** sourced inside a function with `set -u` off and its output on
+stderr, prints nothing, sets no shell option and no trap, uses no `declare`
+or `local` at its top level (each would make a variable of the loader's), and
+returns 0. It defines:
+
+- `rk_key_source` and `rk_key_done`, as above;
+- `rk_key_source_possible SIGNING`, 0 when it could take that signing now,
+  either because it is where the signing goes or because it stands ready to
+  take it when 1Password at this machine fails.
+
+It may set two names: `RK_KEY_SOURCE_COMMAND`, the command its functions run,
+and `RK_KEY_SOURCE_NAME`, its name in the messages about a `remote` key. It
+sets no other `RK_` name. Its first line is one `declare -F` over every
+ReleaseKit function it calls, then `|| return 0`, so in an app whose
+ReleaseKit lacks one it defines nothing, and reads as too old there rather
+than failing partway.
+
+**`rk_key_source_can_take SIGNING`** loads the key source and returns 0 when
+it is ready (or the app's own) and its `rk_key_source_possible SIGNING`
+returns 0 having printed nothing; 1 otherwise. It prints nothing but the
+load's one line, and leaves `set -e` as it found it. A script of the app's
+own asks it before anything slow, to refuse at once when neither the key
+source nor `op` could sign:
+
+```bash
+if ! rk_key_source_can_take example-signing && ! command -v op >/dev/null; then
+  echo "build: needs the 1Password CLI, op" >&2
+  exit 1
+fi
+```
+
 ## Adopting ReleaseKit: a checklist
 
 1. Pick a tag. From a clean ReleaseKit checkout, run
@@ -495,9 +566,11 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
    - **Your own:** set `installer=own`, and keep `RULES.md`, fetching as
      `fetch` says.
 8. Make the signing identity with `bin/signing-identity create`, and pin its
-   SHA-1. To get the key some way other than 1Password at this machine,
-   define `rk_key_source`, plus `rk_key_done` if the key comes back as
-   `remote`, and name that source in messages with `RK_KEY_SOURCE_NAME`.
+   SHA-1. To get the key from a key source another app installs, set
+   `RK_KEY_SOURCE_PATH` to its file, and nothing else ("An installed key
+   source"). To get it some other way of the app's own, define
+   `rk_key_source`, plus `rk_key_done` if the key comes back as `remote`,
+   and, if it should, name that source in messages with `RK_KEY_SOURCE_NAME`.
    For advice of the app's own when 1Password at this machine gives up,
    define `rk_fetch_failed`; a key source that fetches some other way calls
    it itself when its own fetch gives up. A script of the app's own that
@@ -565,7 +638,8 @@ reaches ReleaseKit.
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
 | `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds |
-| `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | the key source hook's name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …" |
+| `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it |
+| `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs |
@@ -619,6 +693,7 @@ answer.
 | `rk_verify PKG VERSION` | release | once ReleaseKit's verification passes, before the tag, in a subshell; `PKG` is the unpacked archive folder | 0 goes on; anything else stops the release, its own output saying why |
 | `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
+| `rk_key_source_possible SIGNING` | `rk_key_source_can_take` | asked whether the key source could take `SIGNING` now, in a subshell under `set -e` (which bash 5 ignores there when the caller tests it in an `if`, so it answers with its status alone); it prints nothing and must end on its own. An installed key source must define it | 0 when it could take it now; anything else, or anything printed, is "it couldn't" |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_after_install` | installer | once the install record is written, in a subshell | ignored: it never fails an install that is done |
@@ -626,7 +701,8 @@ answer.
 
 **The key source hook.** ReleaseKit decides nothing about where a key comes
 from but 1Password at this machine; an app that gets it another way supplies
-`rk_key_source`. Its whole answer is one of two words in `RK_KEY_VIA`, with
+`rk_key_source`, or loads an installed key source that defines it ("An
+installed key source"). Its whole answer is one of two words in `RK_KEY_VIA`, with
 status 0:
 
 - `local`: it ran `FETCH` in this shell, at this machine, which read

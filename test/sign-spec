@@ -81,6 +81,7 @@ case "$RKT_HOOK" in
 esac
 . "$RKT_SCRIPTS/sign.sh"
 rk_sign "$@"
+[ -z "${RKT_SHOW_PATH:-}" ] || echo "path after: $PATH" >>"$RKT_HOOKS"
 EOF
 export RKT_SCRIPTS="$scripts"
 
@@ -187,6 +188,39 @@ signs "RK_KEY_SOURCE_NAME, a key read from 1Password" local -- \
   RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
 rkt_check "RK_KEY_SOURCE_NAME: a local key is still 1Password's" \
   rkt_says "1Password's identity isn't the pinned $RKT_PIN"
+
+# An installed key source, the app setting nothing but RK_KEY_SOURCE_PATH: the
+# full file's command, example-signer, only in the sandbox's ~/.local/bin.
+installed="$HOME/key-sources"
+for kind in full plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/bash\nexit 0\n' >"$HOME/.local/bin/example-signer"
+chmod +x "$HOME/.local/bin/example-signer"
+signs "an installed key source" none -- RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_SHOW_PATH=1
+rkt_check "an installed key source: signs with its remote key" test "$rkt_status/$(rkt_calls op)" = 0/0
+rkt_check "an installed key source: its hook given the signing and the label" \
+  grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS"
+rkt_check "an installed key source: its rk_key_done hears it signed, once" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")/$(grep -cx 'key done sample-tool signed' "$RKT_HOOKS")" = 1/1
+rkt_check "an installed key source: ~/.local/bin, added for its command, stays inside the signing" \
+  grep -qxF "path after: $fakebin:$system_path" "$RKT_HOOKS"
+signs "an installed key source, an identity not pinned" none -- \
+  RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an installed key source, not pinned: the refusal names it as its file does" \
+  rkt_says "Nothing was signed: The other device's identity isn't the pinned $RKT_PIN"
+rkt_check "an installed key source, not pinned: its rk_key_done hears it failed" \
+  grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
+signs "an installed key source naming nothing, an identity not pinned" none -- \
+  RK_KEY_SOURCE_PATH="$installed/plain.sh" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an installed key source naming nothing: the refusal says the key source, as 0.3 did" \
+  rkt_says "Nothing was signed: The key source's identity isn't the pinned $RKT_PIN"
+signs "a too-old installed key source" none -- RK_KEY_SOURCE_PATH="$installed/old.sh" RKT_OP_FAILS=1
+rkt_check "a too-old installed key source: signs with 1Password at this machine" \
+  test "$rkt_status/$(rkt_calls op)" = 0/3
+rkt_check "a too-old installed key source: its hook never called" eval '! grep -q "^key source" "$RKT_HOOKS"'
+rkt_check "a too-old installed key source: says so, naming the file, then asks 1Password" \
+  test "$(head -2 "$rkt_tmp/out")" = "Signing at this machine: the key source at ~/key-sources/old.sh is older than sample-tool's signing; install it again
+Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)"
 
 for code in 1 3 4 5 6; do
   signs "the hook returning $code" status "$code" --

@@ -118,6 +118,23 @@ says how in its README commit.
   hook's name goes on a second, indented line only where it tells the app's
   developer what to fix. Names an app sets (`RK_…`, `releasekit.conf`
   choices) stay in the lines about them, since they are what to change.
+- An installed key source is loaded by `key-source-load.sh` alone, and its
+  own words reach the output only from its file: ReleaseKit's lines about it
+  (too old, its command missing) name its path, its command and the app,
+  never an app or a device of its own, and no app setting carries its words.
+  The file is sourced inside a function, with `set -u` off: MEASURED
+  (`/bin/bash` 3.2 and bash 5.3), an unset variable in a file sourced under
+  `set -u` ends the whole shell, even inside an `if`, and a `declare` at its
+  top level makes a local of the loader's. `~/.local/bin` is added to `PATH`
+  only for the file's own command, and last, never first: in front, an `op`,
+  `codesign` or build tool there would shadow the one already on `PATH` for
+  the rest of the build.
+- `rk_key_source_possible` runs in a subshell under `set -e`, its caller's
+  errexit given back exactly as found, never `set +e … set -e`, which would
+  turn it on for a caller that never had it. Its answer is its status, so
+  `rk_key_source_can_take` is called in an `if`: MEASURED (bash 5.3), bash
+  then ignores `set -e` inside that subshell, where `/bin/bash` 3.2 keeps it,
+  so the slot answers with its status alone.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

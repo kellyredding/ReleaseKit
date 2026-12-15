@@ -87,7 +87,15 @@ says how in its README commit.
 - `rk_fetch_failed` can be reached from a key source hook that calls
   `rk_signing_at_machine` in a `||`, where bash ignores `set -e` throughout,
   so set -e holds inside it only on ReleaseKit's own path, which calls
-  `rk_signing_at_machine` bare. Its status is ignored either way.
+  `rk_signing_at_machine` bare, and on a key source's that calls
+  `rk_op_hook rk_fetch_failed` bare in `rk_key_source`'s own body, as the
+  README shows. Its status is ignored either way.
+- The names in the README's "The 1Password wait, for a key source" never
+  change meaning, nor do `RK_OP_ENDED`'s values or the lines
+  `rk_op_say_ended` prints for them: a key source built against one release
+  runs inside apps on others. A new behaviour gets a new name, which a key
+  source that needs it guards on. `test/key-source-spec` fails when a listed
+  name is gone.
 - 1Password at this machine is waited for by time (`RK_SIGNING_WAIT`), never
   by a count of tries: an unanswered prompt takes `op` about a minute to give
   up (OBSERVED by an adopting app), so twenty tries once kept a signing

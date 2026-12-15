@@ -332,4 +332,122 @@ each "the caller's set -e given back as found, on and off" errexit_back '
   set +e; RKT_POSSIBLE=no; rk_key_source_can_take sig; echo "take $?"; [[ $- == *e* ]] && echo on || echo off' \
   RK_KEY_SOURCE_PATH="$sources/full.sh"
 
+echo "the 1Password wait, for a key source"
+
+# Every name the README's section lists is still there: each function defined
+# once signing-env.sh is sourced, each RK_OP_ name in op-ask.sh.
+frozen="$(sed -n '/^### The 1Password wait, for a key source$/,/^\*\*Its settings/p' "$here/../README.md" \
+  | grep -oE '`(rk_[a-z_]+|RK_OP_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u)"
+rkt_check "the frozen list: read from the README (12 functions, 6 names)" \
+  test "$(grep -c '^rk_' <<<"$frozen")/$(grep -c '^RK_OP_' <<<"$frozen")" = 12/6
+gone=""
+for name in $frozen; do
+  case "$name" in
+    rk_*) env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
+            '. "$RKT_SCRIPTS/signing-env.sh"; declare -F "$0" >/dev/null' "$name" || gone+="$name " ;;
+    *) grep -qw -- "$name" "$scripts/op-ask.sh" || gone+="$name " ;;
+  esac
+done
+rkt_check "the frozen list: every name is still defined" test -z "$gone"
+[ -z "$gone" ] || echo "        gone: $gone" >&2
+
+# A stand-in key source that waits on ReleaseKit's rk_op_ask as the README
+# says: signing's settings mapped onto it, the one rule when it could take the
+# signing (RKT_POSSIBLE=yes), and the app's advice from rk_key_source's body.
+cat >"$sources/waits.sh" <<'EOF'
+declare -F rk_op_ask rk_op_say_ended rk_op_hook >/dev/null || return 0
+RK_KEY_SOURCE_NAME="the other device"
+ks_waits_stop() { return 0; }
+ks_waits_obtain() {
+  local RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_TRIES="${RK_SIGNING_TRIES-}" RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" stop=""
+  if rk_key_source_possible "$1"; then stop=ks_waits_stop; fi
+  if rk_op_ask "$2" "$4" $stop; then RK_KEY_VIA=local; return 0; fi
+  if [ -n "$stop" ]; then
+    echo "1Password couldn't provide what $2 needs here ($RK_OP_ENDED); the other device signs it instead." >&2
+    printf p12 >"$5"
+    RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in
+    return 0
+  fi
+  rk_op_say_ended "$2"
+  ks_waits_error="$RK_OP_ERROR"
+  return 1
+}
+rk_key_source() {
+  local status=0 ks_waits_error=""
+  ks_waits_obtain "$@" || status=$?
+  if [ -n "$ks_waits_error" ]; then
+    rk_op_hook rk_fetch_failed "$ks_waits_error"
+  fi
+  return "$status"
+}
+rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
+rk_key_source_possible() { [ "${RKT_POSSIBLE:-no}" = yes ]; }
+EOF
+# op asks counted, failing with RKT_OP_ERROR until RKT_OP_FAILS asks have;
+# sleep logs its pause and returns at once.
+waitbin="$rkt_tmp/waitbin"
+mkdir -p "$waitbin"
+cat >"$waitbin/op" <<'EOF'
+#!/bin/bash
+echo "ask" >>"$RKT_HOOKS"
+[ "$(grep -c '^ask$' "$RKT_HOOKS")" -gt "${RKT_OP_FAILS:-99}" ] && exit 0
+echo "${RKT_OP_ERROR:-[ERROR] not yet}" >&2
+exit 1
+EOF
+printf '#!/bin/bash\necho "sleep $1" >>"$RKT_HOOKS"\n' >"$waitbin/sleep"
+chmod +x "$waitbin/op" "$waitbin/sleep"
+nowait=(PATH="$waitbin:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/waits.sh" RK_SIGNING_PAUSE=)
+signs_through='
+  rk_fetch_failed() { echo "The app advises: $1"; false; echo "after the failure"; }
+  ks_fetch() { op read op://Vault/Item || return; }
+  set +e
+  (set -e; rk_signing_obtain sig "the other build" what ks_fetch "$HOME/key"; echo "via $RK_KEY_VIA")
+  echo "status $?"'
+asks() { grep -c '^ask$' "$RKT_HOOKS" || true; }
+
+to_source() {
+  rkt_check "$1: one ask, then the key source's key" eval 'test "$(asks)" = 1 && printed "via remote
+status 0"'
+  ks_said="1Password couldn't provide what the other build needs here ($2); the other device signs it instead."
+  rkt_check "$1: its own line alone, no approval asked and no wait" eval 'said "$ks_said"'
+}
+to_source_prompt() { to_source "$1" stopped; }
+each "the key source could take it, the prompt unapproved: to it at once" to_source_prompt "$signs_through" \
+  "${nowait[@]}" RKT_POSSIBLE=yes RKT_OP_ERROR="[ERROR] authorization prompt dismissed, please try again"
+to_source_out() { to_source "$1" signedout; }
+each "the key source could take it, op signed out: to it at once" to_source_out "$signs_through" \
+  "${nowait[@]}" RKT_POSSIBLE=yes RKT_OP_ERROR="[ERROR] You are not currently signed in."
+missing_to_source() {
+  rkt_check "$1: no op asked, the key source's key" eval 'test "$(asks)" = 0 && printed "via remote
+status 0"'
+  rkt_check "$1: its own line alone" said "1Password couldn't provide what the other build needs here (missing); the other device signs it instead."
+}
+rm -f "${bare:?}/op"
+each "the key source could take it, no op installed: to it at once" missing_to_source "$signs_through" \
+  PATH="$bare:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/waits.sh" RKT_POSSIBLE=yes
+ln -s "$fakes/op" "$bare/op"
+
+knobs() {
+  rkt_check "$1: RK_SIGNING_TRIES caps its asks, RK_SIGNING_PAUSE spaces them" \
+    test "$(asks)/$(grep '^sleep' "$RKT_HOOKS" | tr '\n' ' ')" = "3/sleep 0.5 sleep 0.5 "
+  rkt_check "$1: RK_SIGNING_WAIT words its wait; signing's lines, then the app's advice, stopped at its failing line" \
+    said "Approve the 1Password prompt to sign the other build (op said: [ERROR] not yet)
+Waiting up to 90 seconds for it; Ctrl-C stops.
+1Password never provided what the other build needs. Last error from op: [ERROR] not yet
+The app advises: [ERROR] not yet"
+  rkt_check "$1: its status ends the signing, unchanged" printed "status 1"
+}
+each "the key source couldn't take it: signing's settings govern its wait" knobs "$signs_through" \
+  "${nowait[@]}" RK_SIGNING_TRIES=3 RK_SIGNING_PAUSE=0.5 RK_SIGNING_WAIT=90
+bad_wait() {
+  rkt_check "$1: says so once, before the first ask" \
+    test "$(head -1 "$rkt_tmp/out")/$(grep -c "isn't a number of seconds" "$rkt_tmp/out")" = "The signing wait \"abc\" isn't a number of seconds; waiting the default 2 minutes./1"
+}
+each "the key source couldn't take it, a bad RK_SIGNING_WAIT" bad_wait "$signs_through" \
+  "${nowait[@]}" RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=abc
+approved() { rkt_check "$1: asked again, then the key from 1Password" eval 'test "$(asks)" = 2 && printed "via local
+status 0"'; }
+each "the key source couldn't take it, 1Password approving on the second ask" approved "$signs_through" \
+  "${nowait[@]}" RKT_OP_FAILS=1
+
 rkt_done key-source-spec

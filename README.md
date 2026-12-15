@@ -522,6 +522,62 @@ if ! rk_key_source_can_take example-signing && ! command -v op >/dev/null; then
 fi
 ```
 
+### The 1Password wait, for a key source
+
+An installed key source runs inside apps on other ReleaseKit releases than
+the one it was built against, so what it may use of the wait is a fixed list,
+kept from 0.4.0 on: a later release may add names, but never changes what one
+of these means, and a new behaviour gets a new name. A key source guards on
+each function it calls (its first line), so in an app whose ReleaseKit lacks
+one it reads as too old.
+
+- **Functions:** `rk_op_ask LABEL FETCH [STOP]`, `rk_op_say_ended LABEL`,
+  `rk_op_hook HOOK [ARG]...`, `rk_op_signed_out ERROR`,
+  `rk_signing_at_machine LABEL FETCH`, and the clock's: `rk_op_now`,
+  `rk_op_sleep SECONDS`, `rk_op_left START BOUND`, `rk_op_pause START BOUND`,
+  `rk_op_bound`, `rk_op_wait_words SECONDS` and `rk_op_say_waiting BOUND`,
+  each as "The 1Password wait, for a script of the app's own" says.
+- **Inputs:** `RK_OP_WAIT`, `RK_OP_TRIES` and `RK_OP_PAUSE`, read as its table
+  says (unset, empty or a bad value alike), and `TMPDIR`.
+- **Outputs:** `RK_OP_ERROR`, and `RK_OP_ENDED`: empty, `signedout`,
+  `missing`, `stopped` or `never`.
+- **Contracts:** `FETCH`'s and `STOP`'s, and `rk_op_say_ended`'s lines for each
+  ending, as given there.
+- **Constant:** `RK_OP_SIGN_IN_ADVICE`.
+
+**Its settings are signing's.** It maps them onto the wait as signing does,
+the defaults written out, so `RK_SIGNING_WAIT`, `RK_SIGNING_TRIES` and
+`RK_SIGNING_PAUSE` govern its ask at this machine too, and it has no setting
+of its own that asks differently for one signing than for another:
+
+```bash
+local RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_TRIES="${RK_SIGNING_TRIES-}" RK_OP_PAUSE="${RK_SIGNING_PAUSE-}"
+```
+
+**One rule for every signing.** When its `rk_key_source_possible` says it
+could take the signing, it asks 1Password at this machine with a `STOP` that
+always succeeds, so any failure there, an unapproved prompt included, goes to
+it at once, as does a signed-out or missing `op`, which ends the ask before
+`STOP`; it says so in a line of its own. When it couldn't, it waits as
+signing does and ends with `rk_op_say_ended`.
+
+**Its advice.** When 1Password at this machine gives up for good and nothing
+else takes the signing, it runs `rk_op_hook rk_fetch_failed "$RK_OP_ERROR"`
+bare, in `rk_key_source`'s own body, once its own fetch has returned, never
+below a `||`: a function called as `example_obtain "$@" || status=$?` runs with
+`set -e` dropped, and so does every hook it calls.
+
+```bash
+rk_key_source() {
+  local status=0 example_error=""
+  example_obtain "$@" || status=$?   # sets example_error when 1Password gave up
+  if [[ -n "$example_error" ]]; then
+    rk_op_hook rk_fetch_failed "$example_error"
+  fi
+  return "$status"
+}
+```
+
 ## Adopting ReleaseKit: a checklist
 
 1. Pick a tag. From a clean ReleaseKit checkout, run
@@ -643,7 +699,7 @@ reaches ReleaseKit.
 | `RK_SIGNING_NAME` | signing | no (`RK_TOOL`) | the signing's name, given to the key source hook |
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
-| `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds |
+| `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds. These, and `RK_SIGNING_PAUSE` (the seconds between asks, default 3), govern a key source's ask at this machine too, when it waits on 1Password through `rk_op_ask` as `rk_signing_at_machine` does ("The 1Password wait, for a key source") |
 | `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |

@@ -423,6 +423,12 @@ rkt_check "a list of keychains that don't exist: refused before the key source, 
   test ! -s "$RKT_HOOKS"
 rkt_check "a list of keychains that don't exist: refused before any keychain is made" \
   eval '! grep -q "^create-keychain" "$rkt_tmp/logs/security"'
+# RK_KEY_VIA left set by the caller: still never reported to the key source.
+signs "a search list naming a keychain that doesn't exist, RK_KEY_VIA left set" remote -- \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/bad-list" RK_KEY_VIA=remote
+rkt_check "a list of keychains that don't exist, RK_KEY_VIA=remote left set: nothing is signed" test "$rkt_status" = 1
+rkt_check "a list of keychains that don't exist, RK_KEY_VIA=remote left set: never reported to the key source" \
+  test ! -s "$RKT_HOOKS"
 # The local hook logs its call, then asks op: neither may happen.
 signs "a search list naming a keychain that doesn't exist, the key from 1Password" local -- \
   RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/bad-list"

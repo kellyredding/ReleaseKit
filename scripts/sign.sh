@@ -231,6 +231,9 @@ rk_sign() (
     op read --account "$rks_account" --out-file "$rks_work/signing.p12" --force "$rks_item/signing/p12" || return
     rks_p12pass="$(op read --account "$rks_account" "$rks_item/password")" || return
   }
+  # No key has come from anywhere yet: a RK_KEY_VIA the caller left set must not
+  # make a refusal now report to a key source that was never asked.
+  RK_KEY_VIA=""
   rks_check_list
   # Called bare, so set -e holds inside the key source hook, and a status it
   # returns ends the signing unchanged: an app's own codes reach whoever runs

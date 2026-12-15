@@ -476,6 +476,38 @@ rkt_check "every other keychain gone by the restore: never sets the list empty" 
 rkt_check "every other keychain gone by the restore: says so, in one plain line" \
   rkt_says "The keychain search list wasn't put back: no keychain on it but the signing's own exists."
 
+# The terminal gone by the cleanup: stderr a pipe whose reader has ended, as
+# when Ctrl-C has killed a tee, while the restore has a line to write. The
+# line can't be written, and the list, the keychain and the folder are still
+# dealt with. The reader ends while codesign holds.
+pipe_gate="$rkt_tmp/pipe-gate" pipe="$rkt_tmp/stderr.fifo"
+rm -f "${pipe_gate:?}" "${pipe_gate:?}.waiting" "${pipe:?}"
+mkfifo "$pipe"
+: >"$rkt_tmp/keychains/extra.keychain-db"
+printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/pipe-list"
+: >"$RKT_HOOKS"
+: >"$rkt_tmp/logs/security"
+cat "$pipe" >"$rkt_tmp/pipe.out" &
+pipe_reader=$!
+env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$pipe_gate" \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/pipe-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db" \
+  bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$pipe" &
+pipe_pid=$!
+for _ in $(seq 100); do [ ! -e "$pipe_gate.waiting" ] || break; sleep 0.1; done
+pipe_kc="$(kc_of_run)"
+kill "$pipe_reader"
+wait "$pipe_reader" 2>/dev/null || true
+: >"$pipe_gate"
+pipe_status=0
+wait "$pipe_pid" || pipe_status=$?
+rkt_check "stderr a broken pipe in the cleanup: the signing still ends 0" test "$pipe_status" = 0
+rkt_check "stderr a broken pipe in the cleanup: the list is put back" \
+  test "$(cat "$rkt_tmp/keychains/pipe-list")" = "$login"
+rkt_check "stderr a broken pipe in the cleanup: no keychain file is left" test -n "$pipe_kc" -a ! -e "$pipe_kc"
+rkt_check "stderr a broken pipe in the cleanup: the work folder is gone" test ! -e "$(dirname "$pipe_kc")"
+rkt_check "stderr a broken pipe in the cleanup: the key source still hears it signed" \
+  grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+
 # Two signings at once: the first holds in codesign, its keychain on the list,
 # while the second runs from start to end.
 cp /usr/bin/true "$rkt_tmp/stand-in-first"

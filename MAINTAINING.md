@@ -120,7 +120,12 @@ says how in its README commit.
   Ctrl-C back: MEASURED (bash 5.3), a second SIGINT ends an EXIT trap a first
   began, so a Ctrl-C during a report sent before the restore left the unlocked
   keychain on disk and on the list. Bash 3.2 ignores that second SIGINT, so
-  the spec runs under both.
+  the spec runs under both. The cleanup also runs with `set +e` and SIGPIPE
+  ignored, and writes its lines from a subshell (`rks_tell`): a failing
+  command ends an EXIT trap under `set -e` on both bashes, and MEASURED (bash
+  3.2 and 5.3), a write that failed in the cleanup's own shell left bytes that
+  a later subshell flushed, and SIGPIPE ended that subshell, the report among
+  them.
 - Every spec that runs `sign.sh` sets `HOME` to a sandbox before it signs
   (`rkt_sandbox_home`), and fails if this machine's keychain search list
   changed: `rkt_done` checks at the end, and `rkt_exit_guard`, last in every

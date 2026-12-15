@@ -279,8 +279,12 @@ public struct Updater: Sendable {
                                                 stdin: nil, captureStdout: false)
             guard packaged.status == 0 else { return packaged.status }
             let names = [settings.assetName] + settings.formerAssetNames
-            let written = names.first { FileManager.default.fileExists(atPath: out.appendingPathComponent($0).path) }
-            let archive = out.appendingPathComponent(written ?? settings.assetName).path
+            guard let written = names.first(where: { FileManager.default.fileExists(atPath: out.appendingPathComponent($0).path) })
+            else {
+                console.err("Error: \(settings.packageScript) wrote no archive named \(Self.oneOf(names)); nothing was installed.")
+                return 1
+            }
+            let archive = out.appendingPathComponent(written).path
             let installed = try await runner.run(
                 installer(["bash", installScript, "--from", archive] + Self.installArguments(options), options),
                 stdin: nil, captureStdout: false)
@@ -289,6 +293,12 @@ public struct Updater: Sendable {
             console.err("Error: could not run \(settings.packageScript) or \(settings.installScript): \(error)")
             return 1
         }
+    }
+
+    /// "a", "a or b", "a, b or c".
+    static func oneOf(_ names: [String]) -> String {
+        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " or " + last
     }
 
     /// The checkout to package: the given path, else the git root of the

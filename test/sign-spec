@@ -964,6 +964,16 @@ rkt_check "rk_wait_for_op, the account variable unset: refused at once naming it
 waits_for_op RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com
 rkt_check "rk_wait_for_op, an account: asks op for it, as RK_OP_WAIT_TRIES caps" \
   eval 'test "$(rkt_calls op)" = 2 && grep -qx "vault list --account example.1password.com" "$rkt_tmp/logs/op"'
+# No op on PATH, no cap on the asks and the default 2-minute wait: it stops at
+# once with the line signing gives a missing op, rather than waiting it out.
+rkt_status=0
+rkt_started="$(date +%s)"
+env -i PATH="$system_path" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
+  SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com \
+  /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}]"' \
+  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+rkt_check "rk_wait_for_op, no op on PATH: stops at once, 1, with the missing-op line alone, RK_OP_ENDED left as found" \
+  test "$(( $(date +%s) - rkt_started < 10 ))/$(cat "$rkt_tmp/stdout")/$(cat "$rkt_tmp/out")" = "1/status 1 ended [unset]/Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what new-key needs."
 
 # rk_signing_done, from an app's script: the report under set -e, stopped at
 # its failing line, its status ignored, and the caller's set -e as it was.

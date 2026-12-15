@@ -108,11 +108,12 @@ rk_signing_account() {
 # It asks again for as long as signing waits (RK_SIGNING_WAIT, RK_SIGNING_PAUSE
 # apart), and no more than RK_OP_WAIT_TRIES, a whole number above 0, when set.
 # Refuses at once, with rk_require_signing_account's lines, when there is no
-# account to ask for.
+# account to ask for, and with rk_op_say_ended's line for a missing op when op
+# isn't on PATH (status 127), as rk_op_ask does.
 # Usage: rk_wait_for_op <the caller's name>
 rk_wait_for_op() {
-  local who="$1" tries="" bound start attempt=0
-  local RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" RK_OP_WAIT="${RK_SIGNING_WAIT-120}"
+  local who="$1" tries="" bound start attempt=0 status
+  local RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_ENDED=""
   rk_require_signing_account "$who" || return 1
   if [[ "${RK_OP_WAIT_TRIES:-}" =~ ^[0-9]+$ ]] && (( 10#$RK_OP_WAIT_TRIES > 0 )); then
     tries=$(( 10#$RK_OP_WAIT_TRIES ))
@@ -121,7 +122,14 @@ rk_wait_for_op() {
   start="$(rk_op_now)" || start=""
   while :; do
     attempt=$(( attempt + 1 ))
-    op vault list --account "$(rk_signing_account)" >/dev/null 2>&1 && return 0
+    status=0
+    op vault list --account "$(rk_signing_account)" >/dev/null 2>&1 || status=$?
+    (( status != 0 )) || return 0
+    if (( status == 127 )); then
+      RK_OP_ENDED=missing
+      rk_op_say_ended "$who"
+      return 1
+    fi
     if (( attempt == 1 )); then echo "Approve the 1Password prompt to continue..." >&2; fi
     if [[ -n "$tries" ]] && (( attempt >= tries )) || (( $(rk_op_left "$start" "$bound") <= 0 )); then
       break

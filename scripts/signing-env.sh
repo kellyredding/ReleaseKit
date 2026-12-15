@@ -162,11 +162,15 @@ rk_signing_obtain() {
 # rk_key_done. Usage: rk_signing_done SIGNING signed|failed [MESSAGE]
 rk_signing_done() {
   declare -F rk_key_done >/dev/null || return 0
+  local rkso_errexit=false
+  [[ $- != *e* ]] || rkso_errexit=true
   # In a subshell under set -e, never in a ||, so a failing command in the hook
-  # ends it there; its status is then ignored.
+  # ends it there; its status is then ignored, and the caller's set -e is
+  # given back as it was.
   set +e
   (set -e; rk_key_done "$@")
-  set -e
+  if $rkso_errexit; then set -e; fi
+  return 0
 }
 
 # Returns 1 naming the account variable when it is unset or empty, never

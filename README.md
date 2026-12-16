@@ -284,6 +284,12 @@ together, and for each failure it finds says one line:
 Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on.
 ```
 
+Only a failure newer than the install before this one and than the grant's
+last renewal counts: an older failure was about another signature, or a grant
+renewed since, so a grant renewed inside the half hour never reads as stale.
+A renewal is `tccd`'s update of the grant's record (`Update Access Record:
+kTCCServiceSystemPolicyAllFiles for ID to …`), which the same read asks for;
+the log's local times are compared with the install record's.
 It never changes the grant itself. It says nothing when the log shows no
 such failure or can't be read, and reads nothing under `--no-register`, the
 sandbox's flag, so the installer test never reads it. A failure is logged
@@ -1367,7 +1373,7 @@ reaches ReleaseKit.
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
-| `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
+| `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
@@ -1868,8 +1874,9 @@ or "M of N checks are off.". The findings, in order:
    release that records it (or `--certificate-sha1` gives one).
 6. **Each privacy grant** the record's `privacy_grants` names, for each
    bundle, against the privacy log, read once for them all, as the installer
-   reads it ("A privacy grant the app holds"): stale is off, saying how to
-   renew it, and a log that can't be read is off.
+   reads it ("A privacy grant the app holds"), counting only a failure newer
+   than this install (the record's time) and than the grant's last renewal:
+   stale is off, saying how to renew it, and a log that can't be read is off.
 7. **Launch Services,** for each bundle (`lsregister -dump`): off when no
    registered entry is its installed path, and then nothing more, since
    Launch Services is the user's, not `HOME`'s, and the copies it knows

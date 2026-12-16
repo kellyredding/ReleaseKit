@@ -151,7 +151,9 @@ public enum Doctor {
                                                 pin: pin, runner: runner))
         }
         let grants = ((record["privacy_grants"] as? String) ?? "").split(separator: " ").map(String.init)
-        findings += await privacyFindings(grants: grants, bundles: installedBundles, log: privacyLog, runner: runner)
+        let installedAt = (try? FileManager.default.attributesOfItem(atPath: recordURL.path))?[.modificationDate] as? Date
+        findings += await privacyFindings(grants: grants, bundles: installedBundles, installedAt: installedAt,
+                                          log: privacyLog, runner: runner)
         if !installedBundles.isEmpty {
             let tool = runner.which("lsregister") ?? lsregister
             let dump = try? await runner.ask([tool, "-dump"])
@@ -331,14 +333,18 @@ public enum Doctor {
     /// each failed match of a grant to a bundle's signature, in a log read
     /// without any prompt. Off when the last half hour shows one, saying where
     /// to renew it; the grant itself is never touched. The log is read once
-    /// for them all, whatever their number: each read costs seconds.
+    /// for them all, whatever their number: each read costs seconds. Only a
+    /// failure newer than the install (the record's time, INSTALLEDAT) and
+    /// than the grant's last renewal, tccd's update of its record, counts: an
+    /// older one was about another signature, or a grant since renewed.
     static func privacyFindings(grants: [String], bundles: [(name: String, identifier: String, url: URL)],
-                                log: String, runner: UpdateRunner) async -> [DoctorFinding] {
+                                installedAt: Date?, log: String, runner: UpdateRunner) async -> [DoctorFinding] {
         struct Asked {
             var shown: String
             var pane: String
             var url: URL
             var failed: String
+            var renewed: String
         }
         // In order: a finding known without the log, or one the log answers.
         enum Either {
@@ -362,20 +368,24 @@ public enum Doctor {
                 }
                 order.append(.asked(Asked(shown: shown, pane: known.pane, url: bundle.url,
                     failed: "Failed to match existing code requirement for subject \(identifier)"
-                        + " and service \(known.service)")))
+                        + " and service \(known.service)",
+                    renewed: "Update Access Record: \(known.service) for \(identifier) to ")))
             }
         }
         var wanted: [String] = []
-        for case .asked(let asked) in order where !wanted.contains(asked.failed) { wanted.append(asked.failed) }
-        var shown: String?
+        for case .asked(let asked) in order {
+            for message in [asked.failed, asked.renewed] where !wanted.contains(message) { wanted.append(message) }
+        }
+        var shown: [Substring]?
         if !wanted.isEmpty {
             let predicate = "process == \"tccd\" AND ("
                 + wanted.map { "eventMessage CONTAINS \"\($0)\"" }.joined(separator: " OR ") + ")"
             if let answer = try? await runner.ask([log, "show", "--last", "30m", "--style", "compact",
                                                    "--predicate", predicate]), answer.status == 0 {
-                shown = String(decoding: answer.stdout, as: UTF8.self)
+                shown = String(decoding: answer.stdout, as: UTF8.self).split(separator: "\n")
             }
         }
+        let since = installedAt.map { logTime.string(from: $0) } ?? ""
         return order.map { item in
             switch item {
             case .known(let finding):
@@ -385,14 +395,34 @@ public enum Doctor {
                     return .off("\(asked.pane) for \(asked.shown): the privacy log couldn't be read, so a stale grant"
                         + " can't be looked for")
                 }
-                guard !shown.contains(asked.failed) else {
-                    return .off("\(asked.pane) for \(asked.shown) is stale: macOS no longer matches it to"
-                        + " \(asked.shown)'s signature. Renew it in System Settings › Privacy & Security › \(asked.pane):"
-                        + " remove \(asked.shown), add \(asked.url.path) back, and switch it on")
+                let failed = shown.filter { $0.contains(asked.failed) }.map(timeOf).max()
+                let renewed = shown.filter { $0.contains(asked.renewed) }.map(timeOf).max() ?? ""
+                guard let failed, failed > since, failed > renewed else {
+                    return .ok("\(asked.pane) for \(asked.shown): no failed match since it was installed or renewed,"
+                        + " in the privacy log's last half hour")
                 }
-                return .ok("\(asked.pane) for \(asked.shown): no failed match in the privacy log's last half hour")
+                return .off("\(asked.pane) for \(asked.shown) is stale: macOS no longer matches it to"
+                    + " \(asked.shown)'s signature. Renew it in System Settings › Privacy & Security › \(asked.pane):"
+                    + " remove \(asked.shown), add \(asked.url.path) back, and switch it on")
             }
         }
+    }
+
+    /// A time as the privacy log's compact style shows one, local, to the
+    /// millisecond, as digits alone: 17 of them, so they compare as text.
+    static let logTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyyMMddHHmmssSSS"
+        return formatter
+    }()
+
+    /// A log line's time, from its first 23 characters (2026-12-15
+    /// 10:00:00.000), as `logTime` gives one; a line without one is newest.
+    static func timeOf(_ line: Substring) -> String {
+        let digits = line.prefix(23).filter(\.isNumber)
+        return digits.count == 17 && digits.allSatisfy(\.isASCII) ? String(digits) : String(repeating: "9", count: 17)
     }
 
     /// Each bundle Launch Services knows from `lsregister -dump`: its path

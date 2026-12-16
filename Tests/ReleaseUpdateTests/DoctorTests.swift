@@ -25,6 +25,15 @@ final class DoctorTests: XCTestCase {
         if let scratch { try? FileManager.default.removeItem(at: scratch) }
     }
 
+    /// A local time, as the privacy log shows one.
+    private static func at(_ text: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone.current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.date(from: text)!
+    }
+
     private func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -60,7 +69,11 @@ final class DoctorTests: XCTestCase {
           ]
         }
         """
-        try Data(record.utf8).write(to: scratch.appendingPathComponent("root/installed-manifest.json"))
+        let recordURL = scratch.appendingPathComponent("root/installed-manifest.json")
+        try Data(record.utf8).write(to: recordURL)
+        // Installed at 9:00 that day, local, before every stand-in log line.
+        try FileManager.default.setAttributes([.modificationDate: Self.at("2026-12-15 09:00:00")],
+                                              ofItemAtPath: recordURL.path)
         let plist = stamp ?? ["CFBundleIdentifier": "com.example.example-tool", "CFBundleShortVersionString": "0.0.2",
                               "CFBundleVersion": "0.0.2", "RKBuildCommit": "0123456789ab"]
         var bundles = [("Example.app", plist)]
@@ -234,7 +247,8 @@ final class DoctorTests: XCTestCase {
             + " Example, add \(apps.path)/Example.app back, and switch it on"), lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact",
-            "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\")",
+            "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS"
+                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to \")",
         ]])
         XCTAssertFalse(fake.calls.contains { $0.argv.first == "tccutil" })
     }
@@ -249,7 +263,10 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact", "--predicate",
-            "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS \"\(viewerLine)\")",
+            "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS"
+                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to \""
+                + " OR eventMessage CONTAINS \"\(viewerLine)\" OR eventMessage CONTAINS"
+                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.viewer to \")",
         ]])
         XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match"), lines.out)
         XCTAssertTrue(lines.out.contains("off  Full Disk Access for Viewer is stale"), lines.out)
@@ -262,8 +279,8 @@ final class DoctorTests: XCTestCase {
         try install(grants: "full-disk-access")
         var (status, lines) = await doctor()
         XCTAssertEqual(status, 0, lines.out)
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match in the privacy log's last half hour"),
-                      lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed or"
+            + " renewed, in the privacy log's last half hour"), lines.out)
         (status, lines) = await doctor(runner: runner(logLine: staleLine.replacingOccurrences(
             of: "com.example.example-tool", with: "com.example.other")))
         XCTAssertEqual(status, 0, lines.out)
@@ -271,6 +288,39 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertTrue(lines.out.contains("off  Full Disk Access for Example: the privacy log couldn't be read,"
             + " so a stale grant can't be looked for"), lines.out)
+    }
+
+    /// The half hour is cut at the install and at the grant's last renewal,
+    /// tccd's update of its record: a failure before either is about another
+    /// signature, or a grant renewed since.
+    func testOnlyAFailureSinceTheInstallAndTheLastRenewalIsStale() async throws {
+        try install(grants: "full-disk-access")
+        let renewed = "Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to Allowed"
+            + " (System Set) (v1)"
+        let stale = "off  Full Disk Access for Example is stale"
+        var (status, lines) = await doctor(runner: runner(logLines: [
+            ("2026-12-15 10:00:00.000", staleLine), ("2026-12-15 10:05:00.000", renewed)]))
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed"),
+                      lines.out)
+
+        (status, lines) = await doctor(runner: runner(logLines: [
+            ("2026-12-15 10:05:00.000", renewed), ("2026-12-15 10:10:00.000", staleLine)]))
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains(stale), lines.out)
+
+        (status, lines) = await doctor(runner: runner(logLines: [
+            ("2026-12-15 10:00:00.000", staleLine),
+            ("2026-12-15 10:05:00.000", renewed.replacingOccurrences(of: "com.example.example-tool", with: "com.example.other")),
+        ]))
+        XCTAssertTrue(lines.out.contains(stale), "another app's renewal renews nothing here:\n\(lines.out)")
+
+        try FileManager.default.setAttributes([.modificationDate: Self.at("2026-12-15 10:30:00")],
+                                              ofItemAtPath: scratch.appendingPathComponent("root/installed-manifest.json").path)
+        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 10:00:00.000", staleLine)]))
+        XCTAssertEqual(status, 0, "a failure before the install:\n\(lines.out)")
+        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 10:45:00.000", staleLine)]))
+        XCTAssertTrue(lines.out.contains(stale), "a failure after the install:\n\(lines.out)")
     }
 
     func testNoGrantInTheRecordLeavesTheLogUnasked() async throws {

@@ -63,8 +63,10 @@ bare="$rkt_tmp/bare/example-tool-darwin-arm64.tar.gz"
 archived "$rkt_tmp/two" two
 two="$rkt_tmp/two/example-tool-darwin-arm64.tar.gz"
 
-# The stand-in log: logs its words, exits RKT_LOG_STATUS, and shows a header
-# and RKT_LOG_LINE as tccd's message. tccutil, which resets a grant, logs.
+# The stand-in log: logs its words, exits RKT_LOG_STATUS, and shows a header,
+# RKT_LOG_LINE as tccd's message at 10:00, and each of RKT_LOG_LINES, one a
+# line, as TIME|MESSAGE, at that time that day. tccutil, which resets a grant,
+# logs.
 fakes="$rkt_tmp/fakes"
 mkdir -p "$fakes"
 cat >"$fakes/log" <<'EOF'
@@ -73,21 +75,30 @@ printf '%s\n' "$*" >>"$HOME/log.calls"
 [ "${RKT_LOG_STATUS:-0}" = 0 ] || { echo "log: Cannot run while sandboxed" >&2; exit "$RKT_LOG_STATUS"; }
 echo "Timestamp               Ty Process[PID:TID]"
 [ -z "${RKT_LOG_LINE:-}" ] || printf '2026-12-15 10:00:00.000 E  tccd[123:456] %s\n' "$RKT_LOG_LINE"
+while IFS='|' read -r at message; do
+  [ -z "$at" ] || printf '2026-12-15 %s.000 Df tccd[123:456] %s\n' "$at" "$message"
+done <<<"${RKT_LOG_LINES:-}"
 EOF
 printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$HOME/tccutil.calls"' >"$fakes/tccutil"
 chmod +x "$fakes/log" "$fakes/tccutil"
 
 stale_line="Failed to match existing code requirement for subject com.example.example-tool and service kTCCServiceSystemPolicyAllFiles"
+renewed_line="Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to "
 renew="Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on."
 
 # Usage: installs HOME INSTALL-SH ARCHIVE [NAME=VALUE]... [-- OPTION...]: an
-# install in an environment of nothing else, the stand-in log in place.
+# install in an environment of nothing else, the stand-in log in place, in a
+# HOME of nothing else; installs_over keeps what HOME holds, an install before.
 installs() {
+  rm -rf "${1:?}"
+  installs_over "$@"
+}
+installs_over() {
   local run_home="$1" script="$2" from="$3" envs=()
   shift 3
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   [ $# -eq 0 ] || shift
-  rm -rf "${run_home:?}"
+  rm -f "${run_home:?}/log.calls"
   mkdir -p "$run_home" "$rkt_tmp/tmp"
   rkt_run "$rkt_tmp" env -i HOME="$run_home" PATH="$fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
     LANG=en_US.UTF-8 RK_PRIVACY_LOG="$fakes/log" ${envs[@]+"${envs[@]}"} bash "$script" --from "$from" "$@"
@@ -111,8 +122,8 @@ rkt_check "a stale grant: the line after the record, and the closing line still 
   eval 'test "$(sed -n -e "s/.* is installed\.$/record/p" -e "s/^Full Disk Access .*/grant/p" -e "s/^Open .*/open/p" "$rkt_tmp/out" \
     | tr "\n" " ")" = "record grant open " \
     && test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: open ~/Applications/Example.app"'
-rkt_check "a stale grant: the log asked about the bundle's identifier and the grant, the last half hour" \
-  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\")"
+rkt_check "a stale grant: the log asked about the bundle's identifier and the grant, failed and renewed, the last half hour" \
+  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$renewed_line\")"
 rkt_check "a stale grant: the grant itself never touched" untouched
 
 installs "$h" "$grants_sh" "$bundle"
@@ -132,10 +143,28 @@ rkt_check "an archive without a bundle: the log never asked" eval 'test "$rkt_st
 viewer_line="${stale_line/com.example.example-tool/com.example.viewer}"
 installs "$h" "$grants_sh" "$two" RKT_LOG_LINE="$viewer_line"
 rkt_check "two bundles: the log asked once, about both" \
-  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$viewer_line\")"
+  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$renewed_line\" OR eventMessage CONTAINS \"$viewer_line\" OR eventMessage CONTAINS \"${renewed_line/com.example.example-tool/com.example.viewer}\")"
 rkt_check "two bundles: one line, for the bundle whose grant is stale, by its own name" \
   eval 'test "$rkt_status" = 0 && test "$(grep -c "is stale" "$rkt_tmp/out")" = 1 \
     && rkt_says "Full Disk Access for Viewer is stale: macOS no longer matches it to Viewer'"'"'s signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Viewer, add ~/Applications/Viewer.app back, and switch it on."'
+
+# The half hour, cut at the grant's last renewal and at the install before.
+installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"$'\n'"10:05:00|${renewed_line}Allowed (System Set) (v1)"
+rkt_check "a failure, then the grant renewed: no line" eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'
+installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:05:00|${renewed_line}Allowed (System Set) (v1)"$'\n'"10:10:00|$stale_line"
+rkt_check "the grant renewed, then a failure: the line" test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1
+installs "$h" "$grants_sh" "$bundle" \
+  RKT_LOG_LINES="10:00:00|$stale_line"$'\n'"10:05:00|${renewed_line/com.example.example-tool/com.example.other}Allowed (System Set) (v1)"
+rkt_check "a failure, then another app's grant renewed: the line" test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1
+installs "$h" "$grants_sh" "$bundle"
+touch -t 202612151030.00 "$h/.example-tool/installed-manifest.json"
+installs_over "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"
+rkt_check "a failure before the install before this one: no line, it was about that one's signature" \
+  eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'
+touch -t 202612151030.00 "$h/.example-tool/installed-manifest.json"
+installs_over "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"$'\n'"10:45:00|$stale_line"
+rkt_check "a failure after the install before this one: the line, once" test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1
+
 tool_sh="$rkt_tmp/tool.sh"
 assembled "$tool_sh" 'RK_PRIVACY_GRANTS="full-disk-access"'
 installs "$h" "$tool_sh" "$bundle" RKT_LOG_LINE="$stale_line"

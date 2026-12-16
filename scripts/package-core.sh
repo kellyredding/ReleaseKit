@@ -309,7 +309,8 @@ if $rkp_preflight || ! $rkp_preflighted; then
   ! $rkp_update_helper || rkp_more_tools=swift
   [[ -z "${RK_XCODE_COMPONENTS:-}" ]] || rkp_more_tools+=" xcodebuild"
   [[ -z "${RK_ARCHS:-}" ]] || rkp_more_tools+=" vtool"
-  (( ${#rkp_gates[@]} == 0 )) || rkp_more_tools+=" make"
+  # The tools the kit runs a gate with, which a gate's record holds too.
+  (( ${#rkp_gates[@]} == 0 )) || rkp_more_tools+=" $rk_gate_kit_tools"
   # shellcheck disable=SC2086 # RK_TOOLS is a list of words
   for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
     command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."

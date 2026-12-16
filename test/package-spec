@@ -333,8 +333,19 @@ rkt_check "a tree with changes: nothing trusted" eval 'test "$rkt_status" = 0 &&
 rm -f "${app:?}/untracked"
 package "${gating[@]}" RKT_SWIFT_VERSION=9.9
 rkt_check "another swift since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
-package "${gating[@]}" RK_TOOLS=make
+package "${gating[@]}" RK_TOOLS=tar
 rkt_check "another tool among RK_TOOLS since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+package "${gating[@]}" RK_TOOLS=make
+rkt_check "make named in RK_TOOLS as well as the kit's: the same record, trusted" \
+  rkt_says "Already passed on this commit, so not run again: make syntax"
+# Another make than the one the record was written with, first on PATH, the
+# app's RK_TOOLS without it: a make upgraded since.
+mkdir -p "$rkt_tmp/other-make"
+printf '#!/bin/sh\nexec /usr/bin/make "$@"\n' >"$rkt_tmp/other-make/make"
+chmod +x "$rkt_tmp/other-make/make"
+package "${gating[@]}" PATH="$rkt_tmp/other-make:$PATH"
+rkt_check "another make since the record, RK_TOOLS lacking it: nothing trusted" \
+  eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Already passed"'
 chmod g+w "$records/$head_commit/check"
 package "${gating[@]}"
 rkt_check "a record others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
@@ -372,6 +383,12 @@ rkt_check "--toolchain: each of RK_TOOLS where it resolves, its size and time" \
   grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
 rkt_check "--toolchain: a tool that isn't there, none" grep -qx "tool rkt-no-such-tool none" "$rkt_tmp/out"
 rkt_check "--toolchain: nothing built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+rkt_run "$app" env RK_TOOLS="tar make tar" bin/package --toolchain
+rkt_check "--toolchain: a tool named twice, and make, the kit's own, named too: each once, in RK_TOOLS's order" \
+  test "$(grep '^tool ' "$rkt_tmp/out" | cut -d' ' -f2 | tr '\n' ' ')" = "tar make "
+rkt_run "$app" env RK_TOOLS="" bin/package --toolchain
+rkt_check "--toolchain: make, which the kit runs gates with, though RK_TOOLS lacks it" \
+  grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
 
 echo "package-core: the preflight, once a release"
 

@@ -329,8 +329,13 @@ says how in its README commit.
   A record holds only for the clean commit read at both ends. Its toolchain
   is the app's `bin/package --toolchain`, so the writer, which runs from make
   and can't read the app's bash settings, and the readers, `bin/package` in
-  process and `bin/release` through it, read `RK_TOOLS` the same way. A
-  record, its folder and the store are trusted and written only when they are
+  process and `bin/release` through it, read `RK_TOOLS` the same way. Beside
+  them it holds each tool the kit itself runs a gate with,
+  `rk_gate_kit_tools` in `gates.sh` (`make`), which the preflight requires
+  from the same list, so a tool the kit adds never goes unfingerprinted for
+  an app that leaves it out of `RK_TOOLS`; a tool named twice is held once,
+  in `RK_TOOLS`'s order then the kit's, so an app that lists `make` keeps its
+  records. A record, its folder and the store are trusted and written only when they are
   this user's alone and no link, as `releasekit-update`'s build folder is.
   `test/gate-record-spec` holds each.
 - `bin/package` runs its gates, `rk_build` and `releasekit-update` through

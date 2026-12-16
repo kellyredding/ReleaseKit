@@ -77,6 +77,12 @@ An app moving from 0.7 changes what each of these touches:
   ("The installer"). A next step printed from `rk_after_install` still reads
   before them, where a line like "there's nothing more to do" contradicts a
   restart line that follows; an app moves it, in every app the same.
+- **A gate's record holds `make` as it holds each of `RK_TOOLS`,** whether
+  the app lists it or not, since the kit runs every gate with it, so a
+  `make` changed since a record was written no longer lets it be trusted
+  ("A gate's record"). A record written on 0.7.0 by an app whose `RK_TOOLS`
+  lacks `make` holds another toolchain, so its gate runs again once, and is
+  recorded anew. An app may drop `make` from `RK_TOOLS`.
 
 ### What 0.7.0 breaks
 
@@ -571,7 +577,7 @@ RK_TOOL="example-tool"
 RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name>
 # RK_MIN_MACOS and RK_ARCHS: set once, in install.app.sh, which this reads
-RK_TOOLS="swift make"                            # beyond the core's own tools
+RK_TOOLS="swift"                                 # beyond the core's own tools
 RK_PACKAGE_GATES="sweep specs-optimized"         # make targets, run beside the build
 rk_build() {                                     # prints each artifact's path
   rk_run_logged build swift build -c release --product example-tool
@@ -925,8 +931,11 @@ server-test:
   it passed, and the toolchain as the app's `bin/package --toolchain` prints
   it: macOS's version and build, Xcode's folder (`DEVELOPER_DIR`, else
   `xcode-select -p`), `TOOLCHAINS`, the SDK's path and build, `swift
-  --version`'s first line, and each of `RK_TOOLS` where it resolves, links
-  followed, with that file's size and time (`none` when it isn't there).
+  --version`'s first line, and each of `RK_TOOLS`, then `make`, which the kit
+  runs every gate with, when `RK_TOOLS` leaves it out, where it resolves,
+  links followed, with that file's size and time (`none` when it isn't
+  there); a tool named twice is held once. So no app names `make` in
+  `RK_TOOLS` for its records' sake.
 - **Trusted only for its commit, as it is now.** `bin/release` trusts a gate
   of `RK_RELEASE_GATES`, and `bin/package` a gate of `RK_PACKAGE_GATES`, when
   a record for `HEAD` on a clean tree is of that target or covers it, and its
@@ -1782,7 +1791,7 @@ reaches ReleaseKit.
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
-| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves ("A gate's record") |
+| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |

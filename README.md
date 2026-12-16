@@ -47,6 +47,14 @@ An app moving from 0.6 changes what each of these touches:
   its guard, if it calls it nowhere else). The key source contract loses the
   hook: a removal, allowed while the major version is zero, never a change of
   what a name means ("The 1Password wait, for a key source").
+- **The line for a key source that can't be used changes, in every app:**
+  "Signing at this machine: the key source at FILE is older than APP's
+  signing; install it again" becomes "Signing at this machine: the key
+  source at FILE doesn't define what APP's signing needs; install it again",
+  since the loader can't tell which side is older. The state is still `old`,
+  and the key still comes from 1Password at this machine. An app's own test
+  that pins the old words (of an installed key source that fails or lacks a
+  function) takes the new ones; nothing else changes.
 - **An app's checks are make targets, and the kit runs them** ("A gate's
   record"). `rk_checks` and `rk_release_checks` are refused, exit 2, saying
   what to set instead: the release's checks are `RK_RELEASE_GATES` (required),

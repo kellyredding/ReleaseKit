@@ -26,7 +26,8 @@
 #                  (default: arm64)
 #   RK_RELEASE_SHA1  the pinned certificate's SHA-1: when set, every binary
 #                  and bundle must verify, signed with that certificate, or
-#                  nothing is installed (default: unset, no pin)
+#                  nothing is installed (default: unset, the pin the archive's
+#                  manifest records, certificate_sha1, when it records one)
 #   RK_IDENTITY    with RK_RELEASE_SHA1, the name each must be signed by too
 #   RK_CERTIFICATE the pinned certificate, a DER file under the app's root, in
 #                  place of RK_RELEASE_SHA1: bin/assemble writes its SHA-1 in
@@ -290,8 +291,18 @@ fi
 
 # With a pin, each binary and bundle must verify, signed with the pinned
 # certificate: a name alone can be forged, and macOS ties what it grants an app
-# to its signature.
-if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
+# to its signature. The pin is this installer's, else the one the archive's
+# manifest records (bin/package writes it when it signs with the release
+# identity), which the install record keeps: an install is held to it here,
+# as the doctor holds one later, so no app runs its doctor after an install.
+rki_recorded_pin="$(rki_manifest_field certificate_sha1 "$rki_pkg/manifest.json")"
+if [[ -n "${RK_RELEASE_SHA1:-}" && -n "$rki_recorded_pin" && "$rki_recorded_pin" != "$RK_RELEASE_SHA1" ]]; then
+  rk_die "$RK_ASSET's manifest records the certificate $rki_recorded_pin, not the pinned $RK_RELEASE_SHA1; nothing was installed"
+fi
+rki_pin="${RK_RELEASE_SHA1:-$rki_recorded_pin}"
+rki_pin_said="the pinned $rki_pin"
+[[ -n "${RK_RELEASE_SHA1:-}" ]] || rki_pin_said="the one its manifest records, $rki_pin"
+if [[ -n "$rki_pin" ]]; then
   rki_n=0
   rki_signed=("${rki_binaries[@]/#/bin/}")
   for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do rki_signed+=("bin/$rki_h"); done
@@ -301,7 +312,7 @@ if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
     [[ "$rki_code" == bin/* ]] || rki_deep=(--deep)
     codesign --verify ${rki_deep[@]+"${rki_deep[@]}"} --strict "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 \
       || rk_die "$rki_code in $RK_ASSET does not verify; nothing was installed"
-    if [[ -n "${RK_IDENTITY:-}" ]]; then
+    if [[ -n "${RK_IDENTITY:-}" && -n "${RK_RELEASE_SHA1:-}" ]]; then
       rki_shown="$(codesign -dv --verbose=2 "$rki_pkg/$rki_code" </dev/null 2>&1 || true)"
       [[ "$rki_shown" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] \
         || rk_die "$rki_code in $RK_ASSET is not signed by $RK_IDENTITY; nothing was installed"
@@ -312,8 +323,8 @@ if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then
     if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then
       rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
     fi
-    [[ "$rki_sha1" == "$RK_RELEASE_SHA1" ]] \
-      || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not the pinned $RK_RELEASE_SHA1; nothing was installed"
+    [[ "$rki_sha1" == "$rki_pin" ]] \
+      || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
   done
 fi
 
@@ -396,7 +407,8 @@ if (( ${#rki_signers[@]} > 1 )); then
 elif [[ -z "$rki_signer" ]]; then
   rki_signer="ad-hoc (macOS will announce its background items as new)"
 fi
-[[ -z "${RK_RELEASE_SHA1:-}" ]] || rki_signer+=", the pinned certificate"
+if [[ -n "${RK_RELEASE_SHA1:-}" ]]; then rki_signer+=", the pinned certificate"
+elif [[ -n "$rki_pin" ]]; then rki_signer+=", the certificate its manifest records"; fi
 rk_step "Signed by: $rki_signer"
 
 if $rki_preview; then
@@ -506,6 +518,14 @@ if [[ "${RK_LAUNCH_SERVICES:-false}" == true ]] && $RK_REGISTER && (( ${#rki_bun
     done < <("$rki_lsregister" -dump </dev/null 2>/dev/null \
                | sed -n "s/^path: *\(.*\/Build\/Products\/[^/]*\/$(sed 's/[][\.*^$/]/\\&/g' <<<"$rki_a")\) (0x[0-9a-f]*)\$/\1/p" \
                | sort -u)
+    # Any other copy Launch Services knows by the bundle's name, still on
+    # disk, can open in its place: said, as the doctor would, and left alone.
+    while IFS= read -r rki_other; do
+      [[ "$rki_other" != "$RK_APPS_DIR/$rki_a" && -e "$rki_other" ]] || continue
+      rk_step "Another $rki_a is registered at $rki_other and may open in its place; remove it, or run lsregister -u on it"
+    done < <("$rki_lsregister" -dump </dev/null 2>/dev/null \
+               | sed -n "s/^path: *\(.*\/$(sed 's/[][\.*^$/]/\\&/g' <<<"$rki_a")\) (0x[0-9a-f]*)\$/\1/p" \
+               | grep -v -e '/Build/Products/' -e '/DerivedData/' | sort -u)
   done
 fi
 

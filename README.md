@@ -246,6 +246,18 @@ Beyond its binaries, helpers and bundles, in this order:
 - Then the record, "NAME VERSION is installed.", the `PATH` line, and
   `rk_after_install`, whose status is ignored.
 
+**No app runs its doctor after an install;** the doctor is on demand only,
+and an app's `rk_after_install` never runs it. The installer's own checks
+cover what matters right after an install: the record, written last from the
+archive it verified; each artifact's signer against the pin, the installer's
+own or, without one, the one the archive's manifest records, which the record
+keeps (an archive signed otherwise is refused before anything is installed);
+each privacy grant ("A privacy grant the app holds"); and, with
+`RK_LAUNCH_SERVICES=true`, each bundle registered at its path, the Xcode
+builds' copies unregistered, and any other copy by its name still on disk,
+which can open in its place, named in a line: "Another APP.app is registered
+at PATH and may open in its place; remove it, or run lsregister -u on it".
+
 Both hooks read `RK_FIRST_INSTALL`, `true` when nothing of the app's was
 there before (no record, and none of its binaries, helpers or bundles at
 their places), and `RK_PREVIOUS_VERSION`, the record's version, empty without
@@ -302,7 +314,9 @@ kTCCServiceSystemPolicyAllFiles for ID to …`), which the same read asks for;
 the log's local times are compared with the install record's.
 
 The install is the stale line's one owner on an install or an update, never
-the doctor too: while `rk_before_record` and `rk_after_install` run, the
+the doctor too. No app's hook runs the doctor ("The installer"), and should
+one still, the installer guards it: while `rk_before_record` and
+`rk_after_install` run, the
 installer sets `RK_INSTALL_OWNS_PRIVACY=true` in their environment, so an
 app's doctor that a hook runs (`releasekit-update --doctor` inside it) leaves
 the grants to the install, which says any stale one itself once its hooks
@@ -1316,7 +1330,9 @@ a build tool's daemon.
     `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
     record, so it passes none) and adds only its own checks, never its own
     of the record, versions, stamps, signer, privacy grants or Launch
-    Services.
+    Services. The doctor is on demand only: an app's `rk_after_install`
+    never runs its doctor, since the installer's own checks cover the
+    moment after an install ("The installer").
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 14. If the app puts a build on a client device over USB, its push script sets
@@ -1885,7 +1901,9 @@ check 2), and with `--doctor`, the doctor to running it (checks 6 to 8).
 ReleaseKit's install check, the same in every app. An app's own doctor runs
 it first, as above, and adds only checks of its own, never its own of what
 this one checks; `APP update --doctor` runs it alone, through the update's
-forwarder ("Two ways reach ReleaseKit's doctor", above):
+forwarder ("Two ways reach ReleaseKit's doctor", above). It runs on demand
+only: no app runs it after an install, whose own checks cover that moment
+("The installer"):
 
 ```bash
 ~/.example-tool/bin/releasekit-update --doctor [--apps-dir DIR] [--certificate-sha1 SHA1]

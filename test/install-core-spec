@@ -242,7 +242,10 @@ printf '%s\n' "$*" >>"$HOME/lsregister.log"
 [ "$1" = -dump ] || exit 0
 printf '%s\n' "path:          /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x1a2)" \
   "path:          /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Release/Example.app (0x1a3)" \
-  "path:          /Users/example/Applications/Other.app (0x1a4)"
+  "path:          /Users/example/Applications/Other.app (0x1a4)" \
+  "path:          $HOME/Applications/Example.app (0x1a5)" \
+  "path:          $HOME/Elsewhere/Example.app (0x1a6)" \
+  "path:          /Volumes/Gone/Example.app (0x1a7)"
 EOF
 chmod +x "$fakes/lsregister"
 # Usage: full_installs HOME INSTALL-SH ARCHIVE [OPTION]..., registering unless told not to.
@@ -284,6 +287,15 @@ rkt_check "Launch Services: each build folder's copy unregistered, and said" \
   eval 'grep -qxF -- "-u /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app" "$h/lsregister.log" \
     && rkt_says "  Unregistered /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Release/Example.app"'
 rkt_check "Launch Services: nothing else unregistered" eval '! grep -q "^-u .*Other.app" "$h/lsregister.log"'
+rkt_check "Launch Services: no other copy on disk, none named" rkt_not_says "Another Example.app"
+mkdir -p "$h/Elsewhere/Example.app"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "Launch Services: another copy by its name, on disk, named, as the doctor would, and left alone" \
+  eval 'rkt_says "  Another Example.app is registered at $h/Elsewhere/Example.app and may open in its place; remove it, or run lsregister -u on it" \
+    && ! grep -q "^-u .*Elsewhere" "$h/lsregister.log"'
+rkt_check "...never the installed copy, nor one gone from disk" \
+  eval 'test "$(grep -c "^  Another " "$rkt_tmp/out")" = 1 && rkt_not_says "/Volumes/Gone"'
+rm -rf "${h:?}/Elsewhere"
 rkt_check "the order: paths, Launch Services, the last step, then the record" \
   test "$(grep -n -e '^  Installed lib/source.sh$' -e '^  Unregistered ' -e '^  the app set itself up$' -e ' is installed\.' "$rkt_tmp/out" | cut -d: -f2- | sed 's/ \/.*//' | uniq | tr '\n' '|')" \
   = "  Installed lib/source.sh|  Unregistered|  the app set itself up|example-tool 0.0.2 (0123456789ac) is installed.|"
@@ -326,6 +338,49 @@ rkt_check "...the next run installs, and records it" \
 full_installs "$h" "$full_sh" "$full"
 rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
 rm -f "${h:?}/fail-after"
+
+echo "install-core: the pin the archive's manifest records"
+# A codesign that verifies everything and hands back one stand-in certificate,
+# whose SHA-1 is the pin a release identity's manifest would record.
+pin_bin="$rkt_tmp/pin-bin"
+mkdir -p "$pin_bin"
+cat >"$pin_bin/codesign" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do
+  case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
+done
+case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+exit 0
+EOF
+chmod +x "$pin_bin/codesign"
+stand_in_pin="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+# Usage: pinned_archive PIN: the plain archive, its manifest recording PIN.
+pinned_archive() {
+  archived "$rkt_tmp/pinned" example-tool
+  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n  "signing": "op",\n  "certificate_sha1": "%s"\n}\n' "$1" \
+    >"$rkt_tmp/pinned/stage/example-tool/manifest.json"
+  (cd "$rkt_tmp/pinned/stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/pinned/example-tool-darwin-arm64.tar.gz" example-tool)
+}
+# Usage: pin_installs INSTALL-SH [CODESIGN-DIR]
+pin_installs() {
+  rm -rf "${rkt_tmp:?}/home-pin"
+  mkdir -p "$rkt_tmp/home-pin"
+  rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-pin" PATH="${2:+$2:}/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+    LANG=en_US.UTF-8 bash "$1" --from "$rkt_tmp/pinned/example-tool-darwin-arm64.tar.gz" --no-register
+}
+pinned_archive "$stand_in_pin"
+pin_installs "$install_sh" "$pin_bin"
+rkt_check "an unpinned installer, the archive signed with the certificate its manifest records: installs, saying so" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Signed by: Example Release Signing, the certificate its manifest records"'
+pin_installs "$install_sh"
+rkt_check "...signed otherwise (ad hoc): refused before anything is installed, naming the recorded pin" \
+  eval 'test "$rkt_status" = 1 && test ! -e "$rkt_tmp/home-pin/.example-tool" \
+    && rkt_says "bin/example-tool in example-tool-darwin-arm64.tar.gz is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the one its manifest records, $stand_in_pin; nothing was installed"'
+other_pin_sh="$rkt_tmp/other-pin.sh"
+assembled "$other_pin_sh" "RK_RELEASE_SHA1=\"$(printf '%040d' 0)\""
+pin_installs "$other_pin_sh" "$pin_bin"
+rkt_check "a pinned installer, the manifest recording another pin: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz'"'"'s manifest records the certificate $stand_in_pin, not the pinned $(printf "%040d" 0); nothing was installed"'
 
 echo "install-core: the closing lines"
 h="$rkt_tmp/home-closing"

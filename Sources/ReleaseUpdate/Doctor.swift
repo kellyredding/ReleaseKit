@@ -55,7 +55,8 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 }
 
 /// `releasekit-update --doctor`: ReleaseKit's install check, the same in every
-/// app, which an app's own doctor runs before its own checks. It reads the
+/// app, which an app's own doctor runs before its own checks, on demand only:
+/// no app runs it after an install, whose installer checks that moment. It reads the
 /// install record beside the helper's bin folder and reports, one line each:
 /// the record; each binary against the record's checksum; each binary's
 /// `--version` against the record's version for it; each bundle's stamp

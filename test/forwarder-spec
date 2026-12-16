@@ -25,6 +25,10 @@ stand_in good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forwa
 stand_in execs 'exec "$h" "$@"'
 stand_in leaves '"$h" "$@" & exit 0'
 stand_in splits '"$h" $*'
+# Runs whatever releasekit-update PATH finds, beside it or not.
+stand_in onpath 'releasekit-update "$@"'
+# Falls back to one PATH finds when there is none beside it.
+stand_in fallsback 'if [ -x "$h" ]; then "$h" "$@"; else releasekit-update "$@"; fi'
 stand_in nodoctor 'if [ "${1:-}" = --doctor ]; then shift; fi; "$h" "$@"'
 stand_in zero '"$h" "$@"; exit 0'
 stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
@@ -68,6 +72,10 @@ echo "test/forwarder: forwarders that don't"
 forwarder --app "Example Tool" "$apps/execs"
 fails "exec'ing the helper" 1 "the program exec'd the helper"
 rkt_check "a run that fails keeps its sandbox, and says where" rkt_says "the sandbox is kept for inspection: $rkt_tmp/tmp/release-forwarder."
+forwarder --app "Example Tool" "$apps/onpath"
+fails "running the helper PATH finds" 1 "the program ran the releasekit-update PATH finds, not the one beside it"
+forwarder --app "Example Tool" "$apps/fallsback"
+fails "falling back to a helper on PATH when none is beside it" 5 "with no helper beside it, update ran the releasekit-update PATH finds"
 forwarder --app "Example Tool" "$apps/leaves"
 fails "not waiting for the helper" 1 "the program ended before the helper did"
 forwarder --app "Example Tool" "$apps/splits"

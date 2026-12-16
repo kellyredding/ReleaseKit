@@ -1624,7 +1624,9 @@ sandbox folder with a stand-in `releasekit-update` beside it, is run as
 `TMPDIR`, `PATH` and `LANG`, and must:
 
 1. run the helper beside it as its child, never `exec`, and end only once
-   the helper has;
+   the helper has; never a `releasekit-update` found on `PATH`, where the
+   test puts a decoy first, which must not run in any check, with no helper
+   beside the program (5 and 8) included;
 2. pass the words after `update` through as given, an empty one and one with
    spaces included, `--doctor` first too (so `update --doctor` runs
    ReleaseKit's doctor), and its stdin;

@@ -125,6 +125,13 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_names_it "a + spoken, with a hyphen, in capitals" "release Q-PLUS"
   rkt_names_it "a + spoken, run together" "release QPlus now"
   rkt_names_it "a + spoken, with a possessive" "Q plus's notes look good"
+  # Each as speech-to-text has spelled one dictated name with a +.
+  rkt_names_it "dictated: its letter and a + spoken" "Release Q plus 0.4.0."
+  rkt_names_it "dictated: as it is written" "Release Q+ 0.4.0."
+  rkt_names_it "dictated: in lower case" "release q+ 0.4.0"
+  rkt_names_it "dictated: a + spoken, run together, in capitals" "Release QPlus 0.4.0."
+  rkt_names_it "dictated: a + spoken, in capitals, with a possessive" "Release Q Plus's fix."
+  rkt_names_it "dictated: as it is written, with a possessive" "Release Q+'s fix."
   rkt_doesnt "only its letter, a number after a + beside it" "release Q +1"
   rkt_doesnt "only its letter, a number right after a +" "release Q+1"
   rkt_doesnt "a + spoken, inside a longer word" "release Q plusses"

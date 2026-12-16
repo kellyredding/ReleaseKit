@@ -307,21 +307,8 @@ fi
 tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work" || rk_die "could not unpack $RK_ASSET"
 rki_pkg="$rki_work/$RK_TOOL"
 [[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME"
-# A release from before the app shipped releasekit-update has neither the
-# helper nor its settings, the manifest's update field: it installs without
-# the helper, and any installed copy goes, since it would read settings the
-# new record no longer holds. With the field, the helper must be there.
-rki_dropped=()
-rki_shipped=()
-for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
-  if [[ "$rki_h" == releasekit-update && ! -e "$rki_pkg/bin/$rki_h" ]] \
-     && ! grep -q '^  "update": ' "$rki_pkg/manifest.json"; then
-    rki_dropped+=("$rki_h")
-  else
-    rki_shipped+=("$rki_h")
-  fi
-done
-rki_helpers=(${rki_shipped[@]+"${rki_shipped[@]}"})
+# Every binary and helper the installer names must be in the archive, a
+# release from before the app shipped a helper included.
 for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   [[ -x "$rki_pkg/bin/$rki_b" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no bin/$rki_b)"
 done
@@ -436,9 +423,6 @@ fi
 for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
   rk_step "Helper:    $RK_BIN_DIR/$rki_h (not linked)"
 done
-for rki_h in ${rki_dropped[@]+"${rki_dropped[@]}"}; do
-  rk_step "Helper:    no $rki_h: this release came before it, and any installed copy is removed"
-done
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rk_step "App:       $RK_APPS_DIR/$rki_a"
 done
@@ -501,15 +485,6 @@ for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
     rm -f "${RK_LOCAL_BIN:?}/${rki_h:?}"
   fi
   rk_step "Installed $rki_h"
-done
-for rki_h in ${rki_dropped[@]+"${rki_dropped[@]}"}; do
-  if [[ -L "$RK_LOCAL_BIN/$rki_h" && "$(readlink "$RK_LOCAL_BIN/$rki_h")" == "$RK_BIN_DIR/$rki_h" ]]; then
-    rm -f "${RK_LOCAL_BIN:?}/${rki_h:?}"
-  fi
-  if [[ -e "$RK_BIN_DIR/$rki_h" || -L "$RK_BIN_DIR/$rki_h" ]]; then
-    rm -f "${RK_BIN_DIR:?}/${rki_h:?}"
-    rk_step "Removed $rki_h, which this release came before"
-  fi
 done
 # A bundle a copy of which is running from before the install, for the
 # closing lines: one whose executable a process runs from its Contents/MacOS,

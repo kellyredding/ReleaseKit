@@ -4,10 +4,12 @@
 # beside it, is run as `PROGRAM update WORDS`. Nothing is installed, and
 # nothing of the real helper runs.
 #
-#   test/forwarder --app APP PROGRAM
+#   test/forwarder --app APP [--doctor] PROGRAM
 #
 #   --app APP   the app's name as its line gives it (RK_DISPLAY_NAME, else
 #               RK_TOOL)
+#   --doctor    the app has a doctor command, `PROGRAM doctor`, which runs
+#               releasekit-update --doctor first: checks 6 to 8 hold it
 #   PROGRAM     the app's built program, the file its update runs from
 #
 # Checks, one line each:
@@ -23,6 +25,13 @@
 #      stdout, and on stderr only ReleaseKit's line
 #      (update-forward.sh's rk_update_forward_line), naming APP and the
 #      folder it is in
+# and, with --doctor:
+#   6  doctor runs the helper beside the program as its child, --doctor its
+#      first word
+#   7  doctor exits non-zero when the helper finds something off (exit 1)
+#   8  with no helper beside it, doctor says ReleaseKit's doctor line
+#      (rk_doctor_forward_line), naming APP and the folder, on stderr, a line
+#      of its own, prints nothing of it on stdout, and exits non-zero
 #
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH and LANG. Exits 1 at the first failure, keeping the sandbox for
@@ -30,15 +39,18 @@
 set -euo pipefail
 
 fw_usage() {
-  echo "usage: test/forwarder --app APP PROGRAM" >&2
+  echo "usage: test/forwarder --app APP [--doctor] PROGRAM" >&2
   exit 2
 }
 
 fw_app=""
 fw_program=""
+fw_doctor=false
+fw_sub=update
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) fw_app="${2:?--app needs the name of the app, as the line of its update gives it}"; shift ;;
+    --doctor) fw_doctor=true ;;
     -h|--help) fw_usage ;;
     -*) echo "forwarder: unknown option '$1'" >&2; fw_usage ;;
     *) [ -z "$fw_program" ] || fw_usage; fw_program="$1" ;;
@@ -119,7 +131,7 @@ fw_run() {
   # alone, and also keeps bash from ignoring SIGINT in it.
   if [ "$how" = CTRL-C ]; then set -m; fi
   (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH=/usr/bin:/bin \
-    LANG="${LANG:-en_US.UTF-8}" "$fw_copy" update "$@" <<<"the input" \
+    LANG="${LANG:-en_US.UTF-8}" "$fw_copy" "$fw_sub" "$@" <<<"the input" \
     >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr") &
   fw_pid=$!
   set +m
@@ -185,6 +197,31 @@ fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_line "
 [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
   || fw_fail "5 with no helper beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
 fw_ok "5 with no helper beside it, update exits 1, saying ReleaseKit's line, naming $fw_app"
+
+if $fw_doctor; then
+  fw_sub=doctor
+  fw_run 0
+  fw_line="$(grep '^pid ' "$fw_log" || true)"
+  [ -n "$fw_line" ] || fw_fail "6 doctor never ran the helper beside the program: it exits $fw_status, $fw_sandbox/stderr"
+  [ "${fw_line#* parent }" = "$fw_pid" ] \
+    || fw_fail "6 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
+  [ "$(grep -m1 '^word ' "$fw_log")" = "word <--doctor>" ] \
+    || fw_fail "6 doctor ran the helper without --doctor first: $fw_log"
+  fw_ok "6 doctor runs the helper beside the program as its child, --doctor first"
+
+  fw_run 1
+  [ "$fw_status" != 0 ] || fw_fail "7 the helper found something off (exit 1), and doctor exited 0"
+  fw_ok "7 doctor exits non-zero when the helper finds something off"
+
+  fw_run none
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
+  [ "$fw_status" != 0 ] || fw_fail "8 with no helper beside it, doctor exits 0"
+  ! grep -qF -- "$fw_want" "$fw_sandbox/stdout" || fw_fail "8 with no helper beside it, doctor said its line on stdout: $fw_sandbox/stdout"
+  grep -qxF -- "$fw_want" "$fw_sandbox/stderr" \
+    || fw_fail "8 with no helper beside it, doctor didn't say ReleaseKit's line on stderr ($fw_sandbox/stderr), which is: $fw_want"
+  fw_ok "8 with no helper beside it, doctor exits non-zero, saying ReleaseKit's line, naming $fw_app"
+fi
 
 fw_passed=true
 echo "forwarder: $(basename "$fw_program") passes"

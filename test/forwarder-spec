@@ -30,6 +30,17 @@ stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
 # Ends at Ctrl-C at once, leaving the helper still at work.
 stand_in quits 'trap "exit 130" INT; "$h" "$@" <&0 & wait $!; exit $?'
 stand_in words "[ -x \"\$h\" ] || { echo 'Error: releasekit-update is missing; reinstall Example Tool.' >&2; exit 1; }; \"\$h\" \"\$@\""
+# Usage: doctor_in NAME BODY: a bash program whose update forwards through
+# rk_update_forward and whose doctor runs BODY, $h the helper beside it.
+doctor_in() {
+  printf '%s\n' '#!/bin/bash' 'h="$(cd "$(dirname "$0")" && pwd -P)/releasekit-update"' \
+    "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'" \
+    'case "${1:-}" in update) shift; rk_update_forward "$0" "$@" ;; doctor) shift ;; *) exit 0 ;; esac' "$2" >"$apps/$1"
+  chmod +x "$apps/$1"
+}
+doctor_in doctor-good 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "the app'"'"'s own checks: ok"; exit "$s"'
+doctor_in doctor-zero 'rk_doctor_forward "$0" "$@" || true; exit 0'
+doctor_in doctor-words '[ -x "$h" ] || { echo "Error: releasekit-update is missing; reinstall Example Tool." >&2; exit 1; }; "$h" --doctor "$@"'
 xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
 
 # Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
@@ -48,6 +59,9 @@ forwarder --app "Example Tool" "$apps/forward"
 rkt_check "a compiled program, its line copied from the README: passes" \
   eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forward passes"'
 rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
+forwarder --app "Example Tool" --doctor "$apps/doctor-good"
+rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
 
 echo "test/forwarder: forwarders that don't"
 forwarder --app "Example Tool" "$apps/execs"
@@ -67,10 +81,16 @@ forwarder --app "Example Tool" "$apps/words"
 fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
 forwarder --app "Other Tool" "$apps/forward"
 fails "the line naming another app" 5 "with no helper beside it, update said other than ReleaseKit's line"
+forwarder --app "Example Tool" --doctor "$apps/good"
+fails "--doctor, a program without a doctor" 6 "doctor never ran the helper beside the program"
+forwarder --app "Example Tool" --doctor "$apps/doctor-zero"
+fails "--doctor, exiting 0 whatever the helper found" 7 "the helper found something off (exit 1), and doctor exited 0"
+forwarder --app "Example Tool" --doctor "$apps/doctor-words"
+fails "--doctor, its own words for a missing helper" 8 "with no helper beside it, doctor didn't say ReleaseKit's line"
 
 echo "test/forwarder: words it doesn't take"
 forwarder "$apps/good"
-rkt_check "no --app: exits 2 with its usage" eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP PROGRAM"'
+rkt_check "no --app: exits 2 with its usage" eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] PROGRAM"'
 forwarder --app "Example Tool" "$apps/nothing-here"
 rkt_check "no program there: exits 2, saying so" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: no program at $apps/nothing-here"'
 forwarder --app "Example Tool" --sideways "$apps/good"

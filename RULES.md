@@ -134,7 +134,12 @@ is not checked there.
     `APP` the app's name:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
     A bash program gets all of it from `update-forward.sh`'s
-    `rk_update_forward`; a program in another language copies the line.
+    `rk_update_forward`; a program in another language copies the line. Its
+    `doctor`, when it has one, runs the helper with `--doctor` first the
+    same way, exits non-zero when it finds anything off, and with none there
+    says ReleaseKit's doctor line on stderr, word for word:
+    `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
+    (`rk_doctor_forward` for a bash program).
     - Not checked by `test/installer`: the app's program is, by
       `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
       of it alone in a folder with a stand-in helper beside it. Check 1: the
@@ -143,4 +148,5 @@ is not checked there.
       with the helper's status; 4: 128 + N after a signal N ends the helper,
       and after Ctrl-C to its whole process group, 130 once the helper has
       ended;
-      5: with no helper there, it exits 1 with that line alone, on stderr.
+      5: with no helper there, it exits 1 with that line alone, on stderr;
+      and, given `--doctor`, 6 to 8 hold its doctor the same way.

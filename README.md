@@ -108,9 +108,9 @@ check: lint releasekit-check
   and `--certificate` with `--authority` for an installer that pins). It
   exits with the installer test's status.
 - **`make forwarder-test`** runs `vendor/ReleaseKit/test/forwarder
-  $(RK_FORWARDER_TEST_ARGS)`, `--app APP` and the app's built program: it
-  holds the program's `update` to `RULES.md`'s rule 13 ("The forwarder
-  test", below). The app's `make check` runs it after its build.
+  $(RK_FORWARDER_TEST_ARGS)`, `--app APP`, `--doctor` when the app has a
+  doctor, and the app's built program: it holds the program's `update`, and
+  its `doctor`, to `RULES.md`'s rule 13 ("The forwarder test", below). The app's `make check` runs it after its build.
 
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
@@ -1563,7 +1563,7 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 ## The forwarder test
 
 ```bash
-test/forwarder --app APP PROGRAM
+test/forwarder --app APP [--doctor] PROGRAM
 ```
 
 Holds an app's `update` to `RULES.md`'s rule 13, whatever its program is
@@ -1584,6 +1584,15 @@ sandbox folder with a stand-in `releasekit-update` beside it, is run as
    end only once the helper has, exiting 130;
 5. with no helper beside it, exit 1, printing nothing on stdout and on
    stderr only ReleaseKit's line, naming `APP` and the copy's folder.
+
+With `--doctor`, for an app with a `doctor` command, `PROGRAM doctor` must
+also:
+
+6. run the helper beside it as its child, `--doctor` its first word;
+7. exit non-zero when the helper finds something off (exit 1);
+8. with no helper beside it, exit non-zero, saying ReleaseKit's doctor line
+   on stderr, a line of its own, naming `APP` and the copy's folder (its own
+   checks may say more).
 
 The stand-in logs and exits; nothing is installed and nothing of the real
 helper runs. Vendored, it reads the line from the vendored
@@ -1789,6 +1798,34 @@ esac
 verbatim, filling in `FOLDER` and `APP` and nothing else. Every app, bash
 included, holds its built program to all of the above, the line word for
 word, with `make forwarder-test` ("The forwarder test").
+
+**The app's `doctor`, when it has one, forwards the same way.** It runs
+`releasekit-update --doctor` beside its own executable first, as a child,
+with only the words ReleaseKit's check takes (`--apps-dir DIR` when the app
+sets `RK_APPS_DIR`), then adds its own checks, and exits non-zero when the
+helper found anything off (exit 1) or one of its own is. With no helper
+beside it, it says ReleaseKit's doctor line on stderr, word for word, and
+words none of its own for it:
+
+```text
+Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.
+```
+
+A bash program calls `rk_doctor_forward "$0" [WORD]...` from the same
+`update-forward.sh`, which runs the helper with `--doctor` and the words,
+says the line when there is none, and returns the helper's status, 1 without
+one, so the doctor goes on to its own checks:
+
+```bash
+case "${1:-}" in
+  update) shift; rk_update_forward "$0" "$@" ;;
+  doctor) shift; status=0; rk_doctor_forward "$0" "$@" || status=$?; example_tool_own_checks || status=1; exit "$status" ;;
+esac
+```
+
+A program in another language copies that line verbatim as it does the
+update's. `make forwarder-test` holds the doctor to it too when the app adds
+`--doctor` to `RK_FORWARDER_TEST_ARGS`.
 
 ## The gate
 

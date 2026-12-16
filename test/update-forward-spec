@@ -31,6 +31,12 @@ echo "app $$" >>"$RKT_LOG"
 trap 'echo "app let go" >>"$RKT_LOG"' EXIT
 case "${1:-}" in
   update) shift; rk_update_forward "$0" "$@" ;;
+  doctor)
+    shift
+    s=0
+    rk_doctor_forward "$0" "$@" || s=$?
+    echo "the app's own checks" >>"$RKT_LOG"
+    exit "$s" ;;
 esac
 echo "not reached" >>"$RKT_LOG"
 EOF
@@ -57,8 +63,8 @@ printf '#!/bin/sh\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasek
 chmod +x "$on_path/releasekit-update"
 
 # Usage: runs SHELL PROGRAM [NAME=VALUE]... -- [WORD]...: the program's update
-# with WORDS, stdin "the input", stdout in $rkt_tmp/stdout, stderr in
-# $rkt_tmp/stderr, status in rkt_status.
+# (its rkt_sub, when set) with WORDS, stdin "the input", stdout in
+# $rkt_tmp/stdout, stderr in $rkt_tmp/stderr, status in rkt_status.
 runs() {
   local shell="$1" program="$2" envs=()
   shift 2
@@ -67,7 +73,7 @@ runs() {
   : >"$RKT_LOG"
   rkt_status=0
   env -i PATH="$on_path:$(dirname "$shell"):/usr/bin:/bin" RKT_LOG="$RKT_LOG" RKT_FORWARD="$forward" \
-    ${envs[@]+"${envs[@]}"} "$shell" "$program" update "$@" \
+    ${envs[@]+"${envs[@]}"} "$shell" "$program" "${rkt_sub:-update}" "$@" \
     <<<"the input" >"$rkt_tmp/stdout" 2>"$rkt_tmp/stderr" || rkt_status=$?
 }
 logged() { test "$(cat "$RKT_LOG")" = "$1" || { sed 's/^/        /' "$RKT_LOG" >&2; return 1; }; }
@@ -123,12 +129,36 @@ app let go"
   runs "$shell" "$checkout/example-tool" --
   rkt_check "$sh_name: neither: this app" \
     said "Error: there's no releasekit-update in $checkout, so this copy of this app can't update itself; run the installed copy's update, or install this app again."
+
+  echo "update-forward.sh, $sh_name: the doctor"
+  rkt_sub=doctor runs "$shell" "$local_bin/example-tool" -- --apps-dir "/Applications/My Apps"
+  rkt_check "$sh_name: doctor through the link: the helper beside the program, --doctor first, then its words" \
+    test "$(grep '^word' "$RKT_LOG")" = "word <--doctor>
+word <--apps-dir>
+word </Applications/My Apps>"
+  rkt_check "$sh_name: doctor: run as a child, never exec, and the app's own checks after it" \
+    eval 'grep -qx "helper parent $(app_pid)" "$RKT_LOG" && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks" \
+      && ! grep -q "the helper on PATH" "$RKT_LOG"'
+  rkt_check "$sh_name: doctor: the helper's own lines, as they are" eval 'printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
+  rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=1 --
+  rkt_check "$sh_name: doctor: a check of the helper's off (1): returned, the app's checks still run, exit 1" \
+    eval 'test "$rkt_status" = 1 && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+  rkt_sub=doctor runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" --
+  rkt_check "$sh_name: doctor with no helper beside it: the one line, naming the app and its folder, nothing on stdout" \
+    eval 'said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \
+      && printed "" && test "$rkt_status" = 1 && ! grep -q "^helper" "$RKT_LOG" && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
 done
 
 echo "update-forward.sh: the line every app says"
 rkt_check "rk_update_forward_line APP FOLDER: the line, as the README gives it" \
   test "$line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again."
 rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$line" "$rkt_root/README.md"
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+doctor_line="$(. "$forward" && rk_doctor_forward_line APP FOLDER)"
+rkt_check "rk_doctor_forward_line APP FOLDER: the doctor's line, as the README gives it" \
+  test "$doctor_line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again."
+rkt_check "the README quotes the doctor's line word for word, on a line of its own" \
+  grep -qxF -- "$doctor_line" "$rkt_root/README.md"
 rkt_check "sourcing it runs nothing and says nothing" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
 

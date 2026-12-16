@@ -339,6 +339,45 @@ full_installs "$h" "$full_sh" "$full"
 rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
 rm -f "${h:?}/fail-after"
 
+echo "install-core: a test's install, never into this account's own home"
+# RK_REAL_HOME stands in for this account's own home: never the real one.
+root_sh="$rkt_tmp/root.sh"
+assembled "$root_sh" 'RK_ROOT_VAR=EXAMPLE_TOOL_ROOT'
+stand_in_home="$rkt_tmp/stand-in-real-home"
+# Usage: harness_installs HOME [NAME=VALUE]...: an install from root_sh.
+harness_installs() {
+  local run_home="$1"
+  shift
+  rm -rf "${run_home:?}"
+  mkdir -p "$run_home" "$stand_in_home"
+  rkt_run "$rkt_tmp" env -i HOME="$run_home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+    RK_REAL_HOME="$stand_in_home" "$@" bash "$root_sh" --from "$archive" --no-register
+}
+nothing_in() { test -z "$(find "$1" -mindepth 1 | head -1)"; }
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$rkt_tmp/sandboxed-root"
+rkt_check "the app's root sandboxed, HOME this account's own: refused before anything, naming the variable" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home" && test ! -e "$rkt_tmp/sandboxed-root" \
+    && rkt_says "install.sh: EXAMPLE_TOOL_ROOT is set to $rkt_tmp/sandboxed-root, not $stand_in_home/.example-tool, where this installer installs example-tool, as a test that sandboxes the app'"'"'s root and not HOME sets it; nothing was installed."'
+harness_installs "$stand_in_home" RK_SANDBOX=1
+rkt_check "RK_SANDBOX set, HOME this account's own: refused before anything, naming RK_SANDBOX" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home" \
+    && rkt_says "install.sh: RK_SANDBOX is set, so this is a test'"'"'s install, but HOME ($stand_in_home) is this account'"'"'s own home, or it can'"'"'t tell; nothing was installed."'
+harness_installs "$stand_in_home" RK_SANDBOX=1 RK_REAL_HOME="$rkt_tmp/no-such-home"
+rkt_check "RK_SANDBOX set, this account's home not found: refused, as it can't tell" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home"'
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1
+rkt_check "RK_SANDBOX set, HOME a sandbox: installs, as a test means to" \
+  eval 'test "$rkt_status" = 0 && test -x "$rkt_tmp/home-harness/.example-tool/bin/example-tool"'
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1 EXAMPLE_TOOL_ROOT="$rkt_tmp/home-harness/.example-tool"
+rkt_check "...with the app's root at the installer's own, under the sandbox: installs" test "$rkt_status" = 0
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1 EXAMPLE_TOOL_ROOT="$rkt_tmp/elsewhere"
+rkt_check "...with the app's root elsewhere: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "EXAMPLE_TOOL_ROOT is set to $rkt_tmp/elsewhere"'
+harness_installs "$stand_in_home"
+rkt_check "a person's own install, nothing set: installs into this account's home" \
+  eval 'test "$rkt_status" = 0 && test -x "$stand_in_home/.example-tool/bin/example-tool"'
+rm -rf "${stand_in_home:?}"
+
 echo "install-core: the pin the archive's manifest records"
 # A codesign that verifies everything and hands back one stand-in certificate,
 # whose SHA-1 is the pin a release identity's manifest would record.

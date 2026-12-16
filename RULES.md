@@ -82,6 +82,14 @@ is not checked there.
      have been called, and the fake `codesign` only asked to show or verify a
      signature. `lsregister` is faked by name on `PATH`: an installer that
      calls it by its full path is held to the rule by its sandbox flag alone.
+   - And a test's install never reaches the real home: every spec and test
+     harness sets `RK_SANDBOX`, which `test/installer` sets on every run, and
+     the assembled installer then installs only into a sandboxed `HOME`,
+     refusing before anything otherwise; with the app's root variable
+     (`RK_ROOT_VAR`) set away from `RK_ROOT_DIR` it refuses too. An app's own
+     `install.sh` keeps the same rule. Not checked by `test/installer`, which
+     always runs sandboxed: `test/install-core-spec` holds the assembled
+     installer to it.
 
 9. **Nothing the app keeps across installs (its state, its keychain items) is
    touched.**

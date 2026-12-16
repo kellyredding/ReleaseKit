@@ -262,6 +262,20 @@ Beyond its binaries, helpers and bundles, in this order:
 - Then the record, "NAME VERSION is installed.", the `PATH` line, and
   `rk_after_install`, whose status is ignored.
 
+**A test's install never reaches this account's own home.** Every spec and
+test harness sets `RK_SANDBOX` (`rk_sandbox_home` exports it, and
+`test/installer` and `bin/install-test` set it): the installer then refuses,
+before touching anything, unless `HOME` is a sandbox, never this account's
+own home, which it reads from the password database (bash's `~name` for `id
+-un`), never from `HOME`. And an app whose own commands read their root from
+a variable names it, `RK_ROOT_VAR=EXAMPLE_TOOL_ROOT` in `install.app.sh`: set
+to anything but `RK_ROOT_DIR`, as a test that sandboxed the app's root and
+not `HOME` sets it, the install is refused, naming the variable. So a spec
+that runs a stale update, which fetches and runs `install.sh`, can't replace
+the live app with an old release. An install with neither, a person's own,
+goes on as ever. `RK_ROOT_DIR` is the app's default, under `HOME`, never read
+from that variable.
+
 **No app runs its doctor after an install;** the doctor is on demand only,
 and an app's `rk_after_install` never runs it. The installer's own checks
 cover what matters right after an install: the record, written last from the
@@ -1328,7 +1342,10 @@ a build tool's daemon.
     `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
     refuses anything not signed with its pinned certificate is given
     `--certificate` (the app's public certificate, DER) and `--authority` (its
-    identity's name), so the ad hoc archive passes.
+    identity's name), so the ad hoc archive passes. Set `RK_SANDBOX` in every
+    spec harness (`rk_sandbox_home` does), and name the app's root variable,
+    if its commands read one, with `RK_ROOT_VAR` in `install.app.sh`, so no
+    test can install into this account's own home ("The installer").
     To get the certificate, run
     `codesign -d --extract-certificates=PREFIX ARTIFACT` on any artifact a
     release signed. It writes the certificate as `PREFIX0`; commit that file.
@@ -1437,6 +1454,8 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
+| `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR`, as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
+| `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
@@ -1676,8 +1695,8 @@ path is held to `RULES.md`'s rule 12, what `releasekit-update` relies on: an
 executable file, renamed into place, in the folder holding the binary
 `--version-cmd` runs, with no `.local/bin/NAME` and no link under `HOME`
 reaching it, and the install record in the folder above. Each run gets an environment of
-nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG` and what `--env`
-sets, so no variable of the caller's can point the install elsewhere, and
+nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG`, `RK_SANDBOX`
+(the installer's test marker) and what `--env` sets, so no variable of the caller's can point the install elsewhere, and
 fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
 (which only shows and verifies). `gh` and `curl` serve the archive as the
 latest release, `curl` at the release's download URLs alone, so nothing

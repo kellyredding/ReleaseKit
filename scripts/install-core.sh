@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154,SC2034 # the app's settings, and what its hook reads
+# shellcheck disable=SC2154,SC2034,SC2153 # the app's settings, and what its hook reads
 # The installer's core. bin/vendor assembles an app's install.sh from its
 # install.app.sh and this file, in that order, inside one { … }, so bash reads
 # all of it before running any: piped in, a cut-off download or a command
@@ -45,6 +45,10 @@
 #                  full-disk-access. After an install, one line for each that
 #                  macOS no longer matches to the bundle's signature, saying
 #                  to renew it in System Settings (default: none)
+#   RK_ROOT_VAR    the name of the variable the app's own commands read its
+#                  root from (A_TOOL_ROOT, say): set to anything but
+#                  RK_ROOT_DIR, as a test sandboxing the root sets it, the
+#                  install is refused (default: none)
 #
 # bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
 # release fetched through gh) or curl (a public repository's release, through
@@ -78,6 +82,11 @@
 #                     one holding a control character is ignored
 #   RK_PRIVACY_LOG    what reads the privacy log in place of /usr/bin/log,
 #                     for ReleaseKit's own tests alone
+#   RK_SANDBOX        set by every spec and test harness, test/installer
+#                     among them: the install is refused unless HOME is a
+#                     sandbox, never this account's own home
+#   RK_REAL_HOME      stands in for this account's own home, for
+#                     ReleaseKit's own tests alone
 #
 # and sets for its hooks alone RK_INSTALL_OWNS_PRIVACY=true: a doctor a hook
 # runs leaves the privacy grants to this install, which checks them after.
@@ -158,6 +167,40 @@ esac
 for rki_g in ${RK_PRIVACY_GRANTS:-}; do
   [[ "$rki_g" == full-disk-access ]] || rk_die "RK_PRIVACY_GRANTS takes full-disk-access, not $rki_g"
 done
+
+# --- A test's install, never into this account's own home ---------------------
+
+# A spec or harness runs the installer with RK_SANDBOX set, or with the app's
+# root variable (the one RK_ROOT_VAR names) pointed away from RK_ROOT_DIR: an
+# install then belongs in a sandboxed HOME alone, never this account's own,
+# where it would replace the live app with whatever the test built. This
+# account's home comes from the password database through bash's ~name for
+# the name id -un gives, never from HOME; only a name of these characters is
+# expanded, so eval runs nothing else. RK_REAL_HOME stands in for it in
+# ReleaseKit's own tests alone.
+rki_real_home="${RK_REAL_HOME:-}"
+if [[ -z "$rki_real_home" ]]; then
+  rki_user="$(id -un 2>/dev/null)" || rki_user=""
+  case "$rki_user" in
+    '' | -* | *[!A-Za-z0-9._-]*) ;;
+    *[!0-9]*) eval "rki_real_home=~$rki_user" ;;
+  esac
+fi
+rki_sandboxed=false
+if [[ "$rki_real_home" == /* && -d "$rki_real_home" && -d "$HOME" ]] \
+   && [[ "$(cd -P "$HOME" && pwd -P)" != "$(cd -P "$rki_real_home" && pwd -P)" ]]; then
+  rki_sandboxed=true
+fi
+if [[ -n "${RK_SANDBOX:-}" ]] && ! $rki_sandboxed; then
+  rk_die "RK_SANDBOX is set, so this is a test's install, but HOME ($HOME) is this account's own home, or it can't tell; nothing was installed. A test installs only into a sandboxed HOME."
+fi
+if [[ -n "${RK_ROOT_VAR:-}" ]]; then
+  [[ "$RK_ROOT_VAR" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || rk_die "RK_ROOT_VAR takes the name of the app's root variable, not $RK_ROOT_VAR"
+  rki_root_set="${!RK_ROOT_VAR:-}"
+  if [[ -n "$rki_root_set" && "$rki_root_set" != "$RK_ROOT_DIR" ]]; then
+    rk_die "$RK_ROOT_VAR is set to $rki_root_set, not $RK_ROOT_DIR, where this installer installs $RK_DISPLAY_NAME, as a test that sandboxes the app's root and not HOME sets it; nothing was installed. A test's install sets RK_SANDBOX and a sandboxed HOME, with $RK_ROOT_VAR unset or $RK_ROOT_DIR; anything else, unset $RK_ROOT_VAR."
+  fi
+fi
 
 # --- This machine ------------------------------------------------------------
 

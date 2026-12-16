@@ -32,9 +32,12 @@ final class DoctorTests: XCTestCase {
     /// An install of example-tool 0.0.2: its program and helper, the record
     /// as bin/package writes one, and Example.app stamped as it stamps one.
     /// PIN is the record's certificate_sha1, as a build signed with the
-    /// release identity records it; nil, none, as an ad hoc build's.
+    /// release identity records it; nil, none, as an ad hoc build's. SIGNING
+    /// is the record's signing, op with a pin and adhoc without one unless
+    /// given; "none" leaves it out, as no bin/package record does.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
-                         grants: String? = nil) throws {
+                         signing: String? = nil, grants: String? = nil) throws {
+        let signing = signing ?? (recordedPin == nil ? "adhoc" : "op")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
         try tool.write(to: bin.appendingPathComponent("example-tool"))
@@ -47,7 +50,8 @@ final class DoctorTests: XCTestCase {
         {
           "version": "0.0.2",
           "commit": "0123456789ab",
-          "dirty": false,\(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
+          "dirty": false,\(signing == "none" ? "" : "\n  \"signing\": \"\(signing)\",")\
+        \(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
           "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
           "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")
           "bundles": [
@@ -174,6 +178,31 @@ final class DoctorTests: XCTestCase {
         for name in ["bin/example-tool", "bin/releasekit-update", "Example.app"] {
             XCTAssertTrue(lines.out.contains("ok   \(name): signed ad hoc; no pinned certificate to hold it to"), lines.out)
         }
+    }
+
+    /// A record ReleaseKit 0.4 wrote for a build signed with the release
+    /// identity says so, but holds no pin: whether each signer is the pinned
+    /// certificate is unknown, and never ok.
+    func testARecordFromBeforeThePinSaysThePinIsUnknownNeverOk() async throws {
+        let unknown = "the pin is unknown: the install record, from a release built before ReleaseKit recorded"
+            + " pins, holds none, so this signer can't be held to it; update to a release that records one"
+        for signing in ["op", "none"] {
+            try install(signing: signing)
+            var (status, lines) = await doctor()
+            XCTAssertEqual(status, 1, lines.out)
+            for name in ["bin/example-tool", "bin/releasekit-update", "Example.app"] {
+                XCTAssertTrue(lines.out.contains("off  \(name): signed by certificate \(pin), but \(unknown)"),
+                              "\(signing):\n\(lines.out)")
+            }
+            XCTAssertFalse(lines.out.contains("no pinned certificate to hold it to"), lines.out)
+            XCTAssertTrue(lines.out.hasSuffix("3 of 10 checks are off."), lines.out)
+            (status, lines) = await doctor(runner: runner(adhoc: true))
+            XCTAssertTrue(lines.out.contains("off  Example.app: signed ad hoc, and \(unknown)"), lines.out)
+        }
+        // A pin given in its place holds each signer as ever.
+        let (status, lines) = await doctor(["--certificate-sha1", pin])
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertFalse(lines.out.contains("unknown"), lines.out)
     }
 
     func testARecordedPinThatIsntASHA1IsOff() async throws {

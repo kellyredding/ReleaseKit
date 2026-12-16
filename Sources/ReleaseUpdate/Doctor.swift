@@ -107,14 +107,21 @@ public enum Doctor {
             .ok("the install record: \(recordURL.path), \(version) (\(commit)\(dirty ? ", uncommitted changes" : ""))"),
         ]
         // The pin each signer is held to: the option's, else the record's.
-        var pin = options.certificateSHA1
-        if pin == nil, let recorded = record["certificate_sha1"] {
+        // A record of a build signed with the release identity, written before
+        // bin/package recorded the pin (ReleaseKit 0.4), holds none: its pin
+        // is unknown, which is never ok. Only an ad hoc build has no pin.
+        var pin = Pin.none
+        if let given = options.certificateSHA1 {
+            pin = .pinned(given)
+        } else if let recorded = record["certificate_sha1"] {
             if let text = recorded as? String, isSHA1(text) {
-                pin = text.uppercased()
+                pin = .pinned(text.uppercased())
             } else {
                 findings.append(.off("the install record's certificate_sha1 isn't a certificate's SHA-1,"
                     + " so no signer can be held to it; install the app again"))
             }
+        } else if (record["signing"] as? String) != "adhoc" {
+            pin = .unknown
         }
         let sums = binarySums(record)
         for (name, sum) in sums {
@@ -257,7 +264,21 @@ public enum Doctor {
         return .ok("\(name): stamped \(version) (\(commit)), as the record says")
     }
 
-    static func signerFinding(name: String, at url: URL, bundle: Bool, pin: String?,
+    /// What each signer is held to: a pinned certificate's SHA-1; nothing, for
+    /// an ad hoc build, whose record holds no pin; or a pin that is unknown,
+    /// for a build signed with the release identity whose record, from before
+    /// bin/package recorded one, holds none.
+    enum Pin: Equatable {
+        case pinned(String)
+        case none
+        case unknown
+    }
+
+    /// Why an unknown pin is unknown, after what signed the code.
+    static let unknownPin = "the pin is unknown: the install record, from a release built before ReleaseKit"
+        + " recorded pins, holds none, so this signer can't be held to it; update to a release that records one"
+
+    static func signerFinding(name: String, at url: URL, bundle: Bool, pin: Pin,
                               runner: UpdateRunner) async -> DoctorFinding {
         let verify = ["codesign", "--verify", "--strict"] + (bundle ? ["--deep"] : []) + [url.path]
         guard let verified = try? await runner.ask(verify), verified.status == 0 else {
@@ -269,10 +290,11 @@ public enum Doctor {
         defer { try? FileManager.default.removeItem(at: folder) }
         _ = try? await runner.ask(["codesign", "-d", "--extract-certificates=\(folder.path)/cert", url.path])
         guard let certificate = FileManager.default.contents(atPath: folder.appendingPathComponent("cert0").path) else {
-            if let pin {
-                return .off("\(name): signed ad hoc, not with the pinned certificate \(pin)")
+            switch pin {
+            case .pinned(let pin): return .off("\(name): signed ad hoc, not with the pinned certificate \(pin)")
+            case .unknown: return .off("\(name): signed ad hoc, and \(unknownPin)")
+            case .none: return .ok("\(name): signed ad hoc; no pinned certificate to hold it to")
             }
-            return .ok("\(name): signed ad hoc; no pinned certificate to hold it to")
         }
         let sha1 = Insecure.SHA1.hash(data: certificate).map { String(format: "%02X", $0) }.joined()
         var signer = "certificate \(sha1)"
@@ -280,9 +302,13 @@ public enum Doctor {
            let summary = SecCertificateCopySubjectSummary(parsed) as String? {
             signer = "\(summary) (certificate \(sha1))"
         }
-        guard let pin else { return .ok("\(name): signed by \(signer); no pinned certificate to hold it to") }
-        guard sha1 == pin else { return .off("\(name): signed by \(signer), not the pinned certificate \(pin)") }
-        return .ok("\(name): signed by \(signer), the pinned certificate")
+        switch pin {
+        case .none: return .ok("\(name): signed by \(signer); no pinned certificate to hold it to")
+        case .unknown: return .off("\(name): signed by \(signer), but \(unknownPin)")
+        case .pinned(let pin):
+            guard sha1 == pin else { return .off("\(name): signed by \(signer), not the pinned certificate \(pin)") }
+            return .ok("\(name): signed by \(signer), the pinned certificate")
+        }
     }
 
     /// What reads the privacy log: /usr/bin/log, or RK_PRIVACY_LOG in its

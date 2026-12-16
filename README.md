@@ -1860,7 +1860,11 @@ or "M of N checks are off.". The findings, in order:
 5. **Each signature** (`codesign --verify --strict`, `--deep` for a
    bundle), and its signer against the record's `certificate_sha1`, the pin
    `bin/package` recorded when it signed with the release identity. An ad
-   hoc install records none, so each signer is shown and held to no pin.
+   hoc install records none, so each signer is shown and held to no pin. A
+   record of a build signed with the release identity that holds no pin, as
+   a release built on ReleaseKit 0.4 left one, leaves the pin unknown: each
+   signer is off, saying so plainly, never ok, until the app is updated to a
+   release that records it (or `--certificate-sha1` gives one).
 6. **Each privacy grant** the record's `privacy_grants` names, for each
    bundle, against the privacy log, as the installer reads it ("A privacy
    grant the app holds"): stale is off, saying how to renew it, and a log

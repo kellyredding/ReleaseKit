@@ -294,6 +294,12 @@ back; `--sign op|adhoc` picks the signing, `--preflight` checks only the
 machine and tools. `test/sample-app` is a whole
 app built this way, with a bundle.
 
+The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
+signed with the release identity, that identity's pin, the SHA-1 signing held
+its certificate to (`RK_RELEASE_SHA1`, or `RK_CERTIFICATE`'s), as
+`"certificate_sha1": "SHA1"` on the next line; an ad hoc build records none.
+An install keeps it in its record, and `releasekit-update --doctor` holds
+each signer to it. The release refuses an archive whose pin isn't its own.
 The manifest records each artifact. One binary's checksum is
 `binary_sha256`, several are `binaries_sha256` (`name:sha256` pairs), and each
 bundle is a line of `bundles`, with its name, identifier, version and
@@ -1225,9 +1231,9 @@ a build tool's daemon.
     and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
     `make install-test` and `make forwarder-test` hold both. The app's
     doctor, if it has one, runs `releasekit-update --doctor` (with
-    `--apps-dir` and `--certificate-sha1` as its settings say) and adds only
-    its own checks, never its own of the record, versions, stamps, signer or
-    Launch Services.
+    `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
+    record, so it passes none) and adds only its own checks, never its own
+    of the record, versions, stamps, signer or Launch Services.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 14. If the app puts a build on a client device over USB, its push script sets
@@ -1282,7 +1288,7 @@ reaches ReleaseKit.
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_TIP_<NAME>` | package, release | no | one line of the app's own advice, printed after the refusal `NAME` names ("Tips", below) |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
-| `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. The app's doctor passes it to `releasekit-update --doctor` as `--certificate-sha1` |
+| `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. `bin/package` records it in the manifest as `certificate_sha1` when it signs with the release identity, and `releasekit-update --doctor` holds each signer to the install record's copy, so no app passes it there |
 | `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1 |
 | `RK_PIN_WHERE` | signing | no (`the certificate RK_CERTIFICATE`, or `RK_RELEASE_SHA1 in the app's settings`) | where the app keeps its pin, for messages |
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
@@ -1701,9 +1707,11 @@ the installer test's `--helper` holds it there).
   by its identifier (`lsregister -dump`), which can open in its place. It
   exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
   take. `--apps-dir DIR` is where bundles install, `RK_APPS_DIR`
-  (`~/Applications` when not given), and `--certificate-sha1 SHA1` the pin,
-  `RK_RELEASE_SHA1`; without it each signer is shown and not held to one. It
-  changes nothing.
+  (`~/Applications` when not given). Each signer is held to the install
+  record's `certificate_sha1`, the pin `bin/package` recorded when it signed
+  with the release identity; an ad hoc install records none, so each signer
+  is shown and held to no pin. `--certificate-sha1 SHA1` holds them to that
+  certificate instead. It changes nothing.
 - **It is never on `PATH` and has no `--version`:** `--version` alone is a
   usage error (exit 2), so an app's own version checks skip every name in
   `RK_HELPERS`.

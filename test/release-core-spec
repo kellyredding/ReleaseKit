@@ -348,6 +348,13 @@ tampered 's/"min_macos": "14"/"min_macos": "15"/'
 refuses "min_macos not RK_MIN_MACOS" 1 "the manifest says the archive needs macOS '15', but RK_MIN_MACOS says 14" \
   "${signing[@]}" "${copying[@]}" bin/release --dry-run
 untampered
+rkt_check "certificate_sha1: the pin the release was signed against, after the signing" \
+  grep -qxF "  \"certificate_sha1\": \"$RKT_PIN\"," "$rkt_tmp/fields/sample-tool/manifest.json"
+tampered "s/\"certificate_sha1\": \"$RKT_PIN\"/\"certificate_sha1\": \"$(printf '%040d' 0)\"/"
+refuses "certificate_sha1 not the release's pin" 1 \
+  "the manifest records the certificate '$(printf '%040d' 0)', but this release is pinned to $RKT_PIN" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
 tampered 's/^{$/{/'
 cp "$rkt_tmp/fields/sample-tool/bin/sample-tool" "$rkt_tmp/fields/sample-tool/bin/sample-extra"
 (cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)

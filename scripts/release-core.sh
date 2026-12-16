@@ -375,6 +375,9 @@ rkr_field() { sed -n "s/^  \"$1\": \"\([^\"]*\)\",\{0,1\}\$/\1/p" <<<"$rkr_manif
   || rk_die "the manifest says the archive runs on '$(rkr_field archs)', but RK_ARCHS says '$rkr_want_archs'"
 [[ "$(rkr_field min_macos)" == "$RK_MIN_MACOS" ]] \
   || rk_die "the manifest says the archive needs macOS '$(rkr_field min_macos)', but RK_MIN_MACOS says $RK_MIN_MACOS"
+# The pin an install's doctor holds each signer to.
+[[ "$(rkr_field certificate_sha1)" == "$RK_RELEASE_SHA1" ]] \
+  || rk_die "the manifest records the certificate '$(rkr_field certificate_sha1)', but this release is pinned to $RK_RELEASE_SHA1"
 rkr_versions="$(sed -n 's/^  "binary_versions": {\(.*\)},\{0,1\}$/\1/p' <<<"$rkr_manifest")"
 [[ -n "$rkr_versions" || "$rkr_manifest" == *$'\n  "binary_versions": {}'* ]] \
   || rk_die "the manifest holds no binary_versions"

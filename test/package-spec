@@ -161,6 +161,7 @@ viewer_sum="$(bash -c '. "$1/scripts/settings.sh"; . "$1/scripts/artifacts.sh"; 
 rkt_check "the manifest records the bundle: name, identifier, version and checksum" \
   manifest_has "    {\"name\": \"Sample Viewer.app\", \"identifier\": \"com.example.sample-tool.viewer\", \"version\": \"0.0.1\", \"sha256\": \"$viewer_sum\"}"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
+rkt_check "an ad hoc build: the manifest records no certificate pin" eval '! grep -q certificate_sha1 "$pkg/manifest.json"'
 rkt_check "rk_preflight ran" grep -qx preflight "$RKT_HOOKS"
 
 echo "package-core: hardened_runtime"
@@ -531,7 +532,7 @@ package RKT_COPIES="sample-copy=sample-tool" RKT_VERSION_FAILS=1
 rkt_check "rk_binary_version failing: refused in plain words, stopped at its failing command" \
   eval 'test "$rkt_status" = 1 && rkt_says "the app'"'"'s version for bin/sample-copy couldn'"'"'t be read; nothing was packaged." \
     && rkt_not_says "rk_binary_version" && ! grep -q "never reached" "$RKT_HOOKS"'
-for field in archs min_macos binary_versions; do
+for field in archs min_macos binary_versions certificate_sha1; do
   package RKT_FIELDS="\"$field\": \"x\""
   rkt_check "rk_manifest_fields writing $field: refused, as the manifest's own" \
     rkt_says "the app's manifest fields hold \"$field\", which is the manifest's own field"
@@ -637,6 +638,11 @@ rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/packag
 rkt_check "local_sign=op, no op, a key source that can sign: packages" test "$rkt_status" = 0
 rkt_check "local_sign=op, no op, a key source that can sign: signed with its key, reported" \
   eval 'grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS" && grep -qx "key done sample-tool signed" "$RKT_HOOKS"'
+rm -rf "${unpacked:?}"
+mkdir -p "$unpacked"
+tar -xzf "$out/$RKT_ASSET" -C "$unpacked"
+rkt_check "signed with the release identity: the manifest records its pin, after the signing" \
+  test "$(grep -A1 '^  "signing": "op",$' "$pkg/manifest.json" | tail -1)" = "  \"certificate_sha1\": \"$RKT_PIN\","
 for where in nothing.sh old.sh; do
   : >"$RKT_HOOKS"
   rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/$where" bin/package --local --out "$out"

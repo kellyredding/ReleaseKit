@@ -315,6 +315,9 @@ if [[ "$rkp_sign" == "op" ]]; then
     $rkp_local && echo "To build without them: bin/package --local --sign adhoc$rkp_adhoc_note" >&2
     exit 2
   fi
+  # Again in this shell, now that it passes, for the pin the manifest records:
+  # with RK_CERTIFICATE, the certificate's SHA-1.
+  rk_require_pin bin/package
 fi
 
 rkp_version="$(tr -d '[:space:]' < VERSION)"
@@ -602,7 +605,7 @@ if declare -F rk_manifest_fields >/dev/null; then
     [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
       || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
     case "${BASH_REMATCH[1]}" in
-      version|commit|dirty|built_at|signing|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|bundles|update)
+      version|commit|dirty|built_at|signing|certificate_sha1|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|bundles|update)
         rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
     esac
     rkp_fields+=("${rkp_line%,}")
@@ -620,6 +623,10 @@ rkp_manifest_lines=(
   "\"built_at\": \"$rkp_built_at\""
   "\"signing\": \"$rkp_sign\""
 )
+# The release certificate's pin, which signing held the identity to, so an
+# install's doctor holds each signer to it; an ad hoc build records none.
+# shellcheck disable=SC2031 # set in this shell too, by rk_require_pin above
+[[ "$rkp_sign" != op ]] || rkp_manifest_lines+=("\"certificate_sha1\": \"$RK_RELEASE_SHA1\"")
 if (( ${#rkp_sums[@]} == 1 )); then
   rkp_manifest_lines+=("\"binary_sha256\": \"${rkp_sums[0]#*:}\"")
 elif (( ${#rkp_sums[@]} > 1 )); then

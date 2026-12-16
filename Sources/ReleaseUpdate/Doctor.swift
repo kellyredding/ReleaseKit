@@ -3,13 +3,15 @@ import Foundation
 import Security
 
 /// What `releasekit-update --doctor` is told beyond what the install record
-/// holds: where the app's bundles install and the certificate its releases
-/// are pinned to, both the app's own.
+/// holds: where the app's bundles install, and a certificate to hold each
+/// signer to in place of the record's pin.
 public struct DoctorOptions: Equatable {
     /// RK_APPS_DIR, where each bundle installs; ~/Applications when nil.
     public var appsDirectory: String?
-    /// The pinned certificate's SHA-1, as RK_RELEASE_SHA1 holds it; nil
-    /// reports each signer without holding it to a pin.
+    /// A certificate's SHA-1 to hold each signer to; nil holds each to the
+    /// pin the install record holds (`certificate_sha1`, which bin/package
+    /// writes when it signs with the release identity), and with none there,
+    /// as for an ad hoc build, reports each signer without holding it to one.
     public var certificateSHA1: String?
 
     public init(appsDirectory: String? = nil, certificateSHA1: String? = nil) {
@@ -29,8 +31,7 @@ public struct DoctorOptions: Equatable {
                 }
                 options.appsDirectory = value
             case "--certificate-sha1":
-                guard let value = rest.popFirst(),
-                      value.count == 40, value.allSatisfy({ $0.isHexDigit }) else {
+                guard let value = rest.popFirst(), Doctor.isSHA1(value) else {
                     throw UpdateUsageError("--certificate-sha1 needs a certificate's SHA-1, 40 hex digits")
                 }
                 options.certificateSHA1 = value.uppercased()
@@ -59,7 +60,7 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 /// the record; each binary against the record's checksum; each binary's
 /// `--version` against the record's version for it; each bundle's stamp
 /// against the record's version and commit; each signature, and its signer
-/// against the pinned certificate; and every other copy of each bundle that
+/// against the record's pin (`--certificate-sha1` in its place); and every other copy of each bundle that
 /// Launch Services knows by its identifier. Exit 0 when all are ok, 1 when
 /// one is off, 2 for words it doesn't take.
 public enum Doctor {
@@ -101,6 +102,16 @@ public enum Doctor {
         var findings: [DoctorFinding] = [
             .ok("the install record: \(recordURL.path), \(version) (\(commit)\(dirty ? ", uncommitted changes" : ""))"),
         ]
+        // The pin each signer is held to: the option's, else the record's.
+        var pin = options.certificateSHA1
+        if pin == nil, let recorded = record["certificate_sha1"] {
+            if let text = recorded as? String, isSHA1(text) {
+                pin = text.uppercased()
+            } else {
+                findings.append(.off("the install record's certificate_sha1 isn't a certificate's SHA-1,"
+                    + " so no signer can be held to it; install the app again"))
+            }
+        }
         let sums = binarySums(record)
         for (name, sum) in sums {
             findings.append(binaryFinding(name: name, sum: sum, at: bin.appendingPathComponent(name)))
@@ -122,11 +133,11 @@ public enum Doctor {
         }
         for (name, _) in sums where FileManager.default.fileExists(atPath: bin.appendingPathComponent(name).path) {
             findings.append(await signerFinding(name: "bin/\(name)", at: bin.appendingPathComponent(name),
-                                                bundle: false, pin: options.certificateSHA1, runner: runner))
+                                                bundle: false, pin: pin, runner: runner))
         }
         for bundle in installedBundles {
             findings.append(await signerFinding(name: bundle.name, at: bundle.url, bundle: true,
-                                                pin: options.certificateSHA1, runner: runner))
+                                                pin: pin, runner: runner))
         }
         if !installedBundles.isEmpty {
             let tool = runner.which("lsregister") ?? lsregister
@@ -157,6 +168,11 @@ public enum Doctor {
             return [(name, one)]
         }
         return []
+    }
+
+    /// A certificate's SHA-1: 40 hex digits, either case.
+    static func isSHA1(_ text: String) -> Bool {
+        text.count == 40 && text.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
     static func sha256(of url: URL) -> String? {

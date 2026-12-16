@@ -31,7 +31,9 @@ final class DoctorTests: XCTestCase {
 
     /// An install of example-tool 0.0.2: its program and helper, the record
     /// as bin/package writes one, and Example.app stamped as it stamps one.
-    private func install(stamp: [String: String]? = nil) throws {
+    /// PIN is the record's certificate_sha1, as a build signed with the
+    /// release identity records it; nil, none, as an ad hoc build's.
+    private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil) throws {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
         try tool.write(to: bin.appendingPathComponent("example-tool"))
@@ -44,8 +46,8 @@ final class DoctorTests: XCTestCase {
         {
           "version": "0.0.2",
           "commit": "0123456789ab",
-          "dirty": false,
-          "binaries_sha256": "example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
+          "dirty": false,\(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
+          "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
           "binary_versions": {"example-tool": "0.0.2"},
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}
@@ -124,6 +126,53 @@ final class DoctorTests: XCTestCase {
     func testWithoutAPinEachSignerIsShownAndNotHeldToOne() async {
         let (status, lines) = await doctor()
         XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin); no pinned certificate to hold it to"),
+                      lines.out)
+    }
+
+    func testASignedInstallsRecordedPinHoldsEachSigner() async throws {
+        try install(pin: pin)
+        var (status, lines) = await doctor()
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   bin/example-tool: signed by certificate \(pin), the pinned certificate"),
+                      lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin), the pinned certificate"),
+                      lines.out)
+
+        let other = String(repeating: "B", count: 40)
+        try install(pin: other)
+        (status, lines) = await doctor()
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains(
+            "off  bin/example-tool: signed by certificate \(pin), not the pinned certificate \(other)"), lines.out)
+        (status, lines) = await doctor(runner: runner(adhoc: true))
+        XCTAssertTrue(lines.out.contains("off  Example.app: signed ad hoc, not with the pinned certificate \(other)"),
+                      lines.out)
+    }
+
+    func testAFlagStillOverridesTheRecordsPin() async throws {
+        try install(pin: String(repeating: "B", count: 40))
+        let (status, lines) = await doctor(["--certificate-sha1", pin.lowercased()])
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   bin/releasekit-update: signed by certificate \(pin), the pinned certificate"),
+                      lines.out)
+        XCTAssertFalse(lines.out.contains("BBBB"), lines.out)
+    }
+
+    func testAnAdHocInstallReportsNoPin() async throws {
+        let (status, lines) = await doctor(runner: runner(adhoc: true))
+        XCTAssertEqual(status, 0, lines.out)
+        for name in ["bin/example-tool", "bin/releasekit-update", "Example.app"] {
+            XCTAssertTrue(lines.out.contains("ok   \(name): signed ad hoc; no pinned certificate to hold it to"), lines.out)
+        }
+    }
+
+    func testARecordedPinThatIsntASHA1IsOff() async throws {
+        try install(pin: "not a certificate")
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  the install record's certificate_sha1 isn't a certificate's SHA-1,"
+            + " so no signer can be held to it; install the app again"), lines.out)
         XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin); no pinned certificate to hold it to"),
                       lines.out)
     }

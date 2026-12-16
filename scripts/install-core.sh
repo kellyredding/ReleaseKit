@@ -555,25 +555,38 @@ rki_shown_path() {
 # once that changes, macOS stops matching it without a word, and its privacy
 # service, tccd, logs each failed match, in a log read without any prompt. One
 # line for each grant stale in the last half hour, saying where to renew it;
-# the grant itself is never touched. Nothing under --no-register, a sandbox's.
+# the grant itself is never touched. The log is read once for every bundle and
+# grant, whatever their number: each read costs seconds. Nothing under
+# --no-register, a sandbox's.
 if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
+  # Each bundle and grant to look for: its bundle, its pane and its failure.
+  rki_asked=()
+  rki_wanted=""
   for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
     rki_id="$(plutil -extract CFBundleIdentifier raw -o - "$RK_APPS_DIR/$rki_a/Contents/Info.plist" </dev/null 2>/dev/null)" \
       || rki_id=""
     [[ "$rki_id" =~ ^[A-Za-z0-9.-]+$ ]] || continue
-    rki_name="$RK_DISPLAY_NAME"
-    (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
     for rki_g in $RK_PRIVACY_GRANTS; do
       case "$rki_g" in
         full-disk-access) rki_service=kTCCServiceSystemPolicyAllFiles rki_pane="Full Disk Access" ;;
       esac
       rki_failed="Failed to match existing code requirement for subject $rki_id and service $rki_service"
-      rki_log="$("${RK_PRIVACY_LOG:-/usr/bin/log}" show --last 30m --style compact \
-        --predicate "process == \"tccd\" AND eventMessage CONTAINS \"$rki_failed\"" </dev/null 2>/dev/null)" || continue
-      [[ "$rki_log" == *"$rki_failed"* ]] || continue
-      rk_say "$rki_pane for $rki_name is stale: macOS no longer matches it to $rki_name's signature. Renew it in System Settings › Privacy & Security › $rki_pane: remove $rki_name, add $(rki_shown_path "$RK_APPS_DIR/$rki_a") back, and switch it on."
+      rki_asked+=("$rki_a"$'\t'"$rki_pane"$'\t'"$rki_failed")
+      [[ $'\n'"$rki_wanted" == *$'\n'"eventMessage CONTAINS \"$rki_failed\""* ]] \
+        || rki_wanted+="${rki_wanted:+$'\n'}eventMessage CONTAINS \"$rki_failed\""
     done
   done
+  if (( ${#rki_asked[@]} > 0 )) \
+     && rki_log="$("${RK_PRIVACY_LOG:-/usr/bin/log}" show --last 30m --style compact \
+          --predicate "process == \"tccd\" AND (${rki_wanted//$'\n'/ OR })" </dev/null 2>/dev/null)"; then
+    for rki_ask in "${rki_asked[@]}"; do
+      IFS=$'\t' read -r rki_a rki_pane rki_failed <<<"$rki_ask"
+      [[ "$rki_log" == *"$rki_failed"* ]] || continue
+      rki_name="$RK_DISPLAY_NAME"
+      (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
+      rk_say "$rki_pane for $rki_name is stale: macOS no longer matches it to $rki_name's signature. Renew it in System Settings › Privacy & Security › $rki_pane: remove $rki_name, add $(rki_shown_path "$RK_APPS_DIR/$rki_a") back, and switch it on."
+    done
+  fi
 fi
 rki_opened=false
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do

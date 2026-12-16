@@ -276,8 +276,9 @@ After an install, once `rk_after_install` has run and before the closing
 hour of the privacy log (`log show`, which asks for no permission) for macOS's
 privacy service, `tccd`, failing to match the grant to each bundle it
 installed, by its `CFBundleIdentifier` (`Failed to match existing code
-requirement for subject ID and service kTCCServiceSystemPolicyAllFiles`), and
-for each one it finds says one line:
+requirement for subject ID and service kTCCServiceSystemPolicyAllFiles`). A
+read takes seconds, so it reads the log once, for every bundle and grant
+together, and for each failure it finds says one line:
 
 ```text
 Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on.
@@ -1866,9 +1867,9 @@ or "M of N checks are off.". The findings, in order:
    signer is off, saying so plainly, never ok, until the app is updated to a
    release that records it (or `--certificate-sha1` gives one).
 6. **Each privacy grant** the record's `privacy_grants` names, for each
-   bundle, against the privacy log, as the installer reads it ("A privacy
-   grant the app holds"): stale is off, saying how to renew it, and a log
-   that can't be read is off.
+   bundle, against the privacy log, read once for them all, as the installer
+   reads it ("A privacy grant the app holds"): stale is off, saying how to
+   renew it, and a log that can't be read is off.
 7. **Launch Services,** for each bundle (`lsregister -dump`): off when no
    registered entry is its installed path, and then nothing more, since
    Launch Services is the user's, not `HOME`'s, and the copies it knows

@@ -33,22 +33,26 @@ assembled() {
 }
 
 # An archive of a binary and, unless BUNDLE is no, a bundle identified as
-# com.example.example-tool, each signed ad hoc. Usage: archived DIR [BUNDLE]
+# com.example.example-tool, and with BUNDLE two, Viewer.app as well,
+# com.example.viewer, each signed ad hoc. Usage: archived DIR [BUNDLE]
 archived() {
-  local dir="$1" pkg="$1/stage/example-tool"
+  local dir="$1" pkg="$1/stage/example-tool" app id
   rm -rf "${dir:?}"
   mkdir -p "$pkg/bin"
   cp /usr/bin/true "$pkg/bin/example-tool"
   codesign --force --sign - "$pkg/bin/example-tool" 2>/dev/null
-  if [ "${2:-yes}" != no ]; then
-    mkdir -p "$pkg/Example.app/Contents/MacOS"
-    cp /usr/bin/true "$pkg/Example.app/Contents/MacOS/Example"
+  for app in Example:com.example.example-tool Viewer:com.example.viewer; do
+    id="${app#*:}" app="${app%%:*}"
+    [ "${2:-yes}" != no ] || break
+    [ "$app" = Example ] || [ "${2:-yes}" = two ] || break
+    mkdir -p "$pkg/$app.app/Contents/MacOS"
+    cp /usr/bin/true "$pkg/$app.app/Contents/MacOS/$app"
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
-      '<key>CFBundleExecutable</key><string>Example</string>' \
-      '<key>CFBundleIdentifier</key><string>com.example.example-tool</string></dict></plist>' \
-      >"$pkg/Example.app/Contents/Info.plist"
-    codesign --force --sign - "$pkg/Example.app" 2>/dev/null
-  fi
+      "<key>CFBundleExecutable</key><string>$app</string>" \
+      "<key>CFBundleIdentifier</key><string>$id</string></dict></plist>" \
+      >"$pkg/$app.app/Contents/Info.plist"
+    codesign --force --sign - "$pkg/$app.app" 2>/dev/null
+  done
   printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$pkg/manifest.json"
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
 }
@@ -56,6 +60,8 @@ archived "$rkt_tmp/bundle"
 bundle="$rkt_tmp/bundle/example-tool-darwin-arm64.tar.gz"
 archived "$rkt_tmp/bare" no
 bare="$rkt_tmp/bare/example-tool-darwin-arm64.tar.gz"
+archived "$rkt_tmp/two" two
+two="$rkt_tmp/two/example-tool-darwin-arm64.tar.gz"
 
 # The stand-in log: logs its words, exits RKT_LOG_STATUS, and shows a header
 # and RKT_LOG_LINE as tccd's message. tccutil, which resets a grant, logs.
@@ -106,7 +112,7 @@ rkt_check "a stale grant: the line after the record, and the closing line still 
     | tr "\n" " ")" = "record grant open " \
     && test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: open ~/Applications/Example.app"'
 rkt_check "a stale grant: the log asked about the bundle's identifier and the grant, the last half hour" \
-  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND eventMessage CONTAINS \"$stale_line\""
+  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\")"
 rkt_check "a stale grant: the grant itself never touched" untouched
 
 installs "$h" "$grants_sh" "$bundle"
@@ -123,6 +129,13 @@ installs "$h" "$plain_sh" "$bundle" RKT_LOG_LINE="$stale_line"
 rkt_check "an app that holds no grant: the log never asked, as before" eval 'test "$rkt_status" = 0 && ! asked'
 installs "$h" "$grants_sh" "$bare" RKT_LOG_LINE="$stale_line"
 rkt_check "an archive without a bundle: the log never asked" eval 'test "$rkt_status" = 0 && ! asked'
+viewer_line="${stale_line/com.example.example-tool/com.example.viewer}"
+installs "$h" "$grants_sh" "$two" RKT_LOG_LINE="$viewer_line"
+rkt_check "two bundles: the log asked once, about both" \
+  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$viewer_line\")"
+rkt_check "two bundles: one line, for the bundle whose grant is stale, by its own name" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "is stale" "$rkt_tmp/out")" = 1 \
+    && rkt_says "Full Disk Access for Viewer is stale: macOS no longer matches it to Viewer'"'"'s signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Viewer, add ~/Applications/Viewer.app back, and switch it on."'
 tool_sh="$rkt_tmp/tool.sh"
 assembled "$tool_sh" 'RK_PRIVACY_GRANTS="full-disk-access"'
 installs "$h" "$tool_sh" "$bundle" RKT_LOG_LINE="$stale_line"

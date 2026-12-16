@@ -36,7 +36,7 @@ final class DoctorTests: XCTestCase {
     /// is the record's signing, op with a pin and adhoc without one unless
     /// given; "none" leaves it out, as no bin/package record does.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
-                         signing: String? = nil, grants: String? = nil) throws {
+                         signing: String? = nil, grants: String? = nil, viewer: Bool = false) throws {
         let signing = signing ?? (recordedPin == nil ? "adhoc" : "op")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
@@ -55,17 +55,22 @@ final class DoctorTests: XCTestCase {
           "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
           "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")
           "bundles": [
-            {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}
+            {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}\
+        \(viewer ? ",\n    {\"name\": \"Viewer.app\", \"identifier\": \"com.example.viewer\", \"version\": \"0.0.2\", \"sha256\": \"0\"}" : "")
           ]
         }
         """
         try Data(record.utf8).write(to: scratch.appendingPathComponent("root/installed-manifest.json"))
-        let contents = apps.appendingPathComponent("Example.app/Contents")
-        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
         let plist = stamp ?? ["CFBundleIdentifier": "com.example.example-tool", "CFBundleShortVersionString": "0.0.2",
                               "CFBundleVersion": "0.0.2", "RKBuildCommit": "0123456789ab"]
-        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-            .write(to: contents.appendingPathComponent("Info.plist"))
+        var bundles = [("Example.app", plist)]
+        if viewer { bundles.append(("Viewer.app", plist.merging(["CFBundleIdentifier": "com.example.viewer"]) { $1 })) }
+        for (name, info) in bundles {
+            let contents = apps.appendingPathComponent("\(name)/Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
     }
 
     private let dump = """
@@ -84,12 +89,13 @@ final class DoctorTests: XCTestCase {
     /// The privacy log as the installer's spec stands it in (privacy-grant-spec):
     /// a header, then LOGLINE as tccd's message; LOGSTATUS non-zero, unreadable.
     private func runner(version: String = "example-tool 0.0.2", verifies: Int32 = 0, adhoc: Bool = false,
-                        extra: String = "", logLine: String? = nil, logStatus: Int32 = 0,
-                        registered: Bool = true, unregisters: Int32 = 0) -> FakeRunner {
+                        extra: String = "", logLine: String? = nil, logLines: [(at: String, message: String)] = [],
+                        logStatus: Int32 = 0, registered: Bool = true, unregisters: Int32 = 0) -> FakeRunner {
         let certificate = self.certificate
         let installed = registered ? apps.appendingPathComponent("Example.app").path : "/Volumes/Elsewhere/Example.app"
         var log = "Timestamp               Ty Process[PID:TID]\n"
         if let logLine { log += "2026-12-15 10:00:00.000 E  tccd[123:456] \(logLine)\n" }
+        for line in logLines { log += "\(line.at) E  tccd[123:456] \(line.message)\n" }
         return FakeRunner(onPath: ["lsregister"], replies: [
             (["/usr/bin/log", "show"], FakeReply(status: logStatus, stdout: logStatus == 0 ? Data(log.utf8) : Data())),
             ([bin.appendingPathComponent("example-tool").path, "--version"], FakeReply(stdout: Data("\(version)\n".utf8))),
@@ -228,9 +234,28 @@ final class DoctorTests: XCTestCase {
             + " Example, add \(apps.path)/Example.app back, and switch it on"), lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact",
-            "--predicate", "process == \"tccd\" AND eventMessage CONTAINS \"\(staleLine)\"",
+            "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\")",
         ]])
         XCTAssertFalse(fake.calls.contains { $0.argv.first == "tccutil" })
+    }
+
+    /// A read of the privacy log takes seconds, so it is read once for every
+    /// bundle and grant, each judged from that one answer.
+    func testThePrivacyLogIsReadOnceForEveryBundle() async throws {
+        try install(grants: "full-disk-access", viewer: true)
+        let viewerLine = staleLine.replacingOccurrences(of: "com.example.example-tool", with: "com.example.viewer")
+        let fake = runner(logLine: viewerLine)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
+            "/usr/bin/log", "show", "--last", "30m", "--style", "compact", "--predicate",
+            "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS \"\(viewerLine)\")",
+        ]])
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match"), lines.out)
+        XCTAssertTrue(lines.out.contains("off  Full Disk Access for Viewer is stale"), lines.out)
+        let (_, unread) = await doctor(runner: runner(logStatus: 1))
+        XCTAssertTrue(unread.out.contains("off  Full Disk Access for Example: the privacy log couldn't be read"), unread.out)
+        XCTAssertTrue(unread.out.contains("off  Full Disk Access for Viewer: the privacy log couldn't be read"), unread.out)
     }
 
     func testAGrantTheLogShowsNoFailureForIsOk() async throws {

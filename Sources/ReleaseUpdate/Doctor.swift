@@ -151,12 +151,7 @@ public enum Doctor {
                                                 pin: pin, runner: runner))
         }
         let grants = ((record["privacy_grants"] as? String) ?? "").split(separator: " ").map(String.init)
-        for bundle in installedBundles {
-            for grant in grants {
-                findings.append(await privacyFinding(grant: grant, name: bundle.name, identifier: bundle.identifier,
-                                                     at: bundle.url, log: privacyLog, runner: runner))
-            }
-        }
+        findings += await privacyFindings(grants: grants, bundles: installedBundles, log: privacyLog, runner: runner)
         if !installedBundles.isEmpty {
             let tool = runner.which("lsregister") ?? lsregister
             let dump = try? await runner.ask([tool, "-dump"])
@@ -331,32 +326,73 @@ public enum Doctor {
     /// privacy service macOS logs a failed match for, and its pane's name.
     static let privacyGrants = ["full-disk-access": (service: "kTCCServiceSystemPolicyAllFiles", pane: "Full Disk Access")]
 
-    /// A grant the record says the bundle holds, read as the installer reads
-    /// it: macOS's privacy service, tccd, logs each failed match of a grant to
-    /// a bundle's signature, in a log read without any prompt. Off when the
-    /// last half hour shows one, saying where to renew it; the grant itself is
-    /// never touched.
-    static func privacyFinding(grant: String, name: String, identifier: String, at url: URL, log: String,
-                               runner: UpdateRunner) async -> DoctorFinding {
-        guard let known = privacyGrants[grant] else {
-            return .off("the install record names a privacy grant ReleaseKit doesn't know, \(grant); install the app again")
+    /// Each grant the record says the bundles hold, for each installed bundle,
+    /// read as the installer reads it: macOS's privacy service, tccd, logs
+    /// each failed match of a grant to a bundle's signature, in a log read
+    /// without any prompt. Off when the last half hour shows one, saying where
+    /// to renew it; the grant itself is never touched. The log is read once
+    /// for them all, whatever their number: each read costs seconds.
+    static func privacyFindings(grants: [String], bundles: [(name: String, identifier: String, url: URL)],
+                                log: String, runner: UpdateRunner) async -> [DoctorFinding] {
+        struct Asked {
+            var shown: String
+            var pane: String
+            var url: URL
+            var failed: String
         }
-        let shown = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
-        guard identifier.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
-            return .off("\(known.pane) for \(shown): its identifier, \(identifier), can't be looked for in the privacy log")
+        // In order: a finding known without the log, or one the log answers.
+        enum Either {
+            case known(DoctorFinding)
+            case asked(Asked)
         }
-        let failed = "Failed to match existing code requirement for subject \(identifier) and service \(known.service)"
-        let argv = [log, "show", "--last", "30m", "--style", "compact",
-                    "--predicate", "process == \"tccd\" AND eventMessage CONTAINS \"\(failed)\""]
-        guard let answer = try? await runner.ask(argv), answer.status == 0 else {
-            return .off("\(known.pane) for \(shown): the privacy log couldn't be read, so a stale grant can't be looked for")
+        var order: [Either] = []
+        for bundle in bundles {
+            for grant in grants {
+                guard let known = privacyGrants[grant] else {
+                    order.append(.known(.off("the install record names a privacy grant ReleaseKit doesn't know,"
+                        + " \(grant); install the app again")))
+                    continue
+                }
+                let shown = bundle.name.hasSuffix(".app") ? String(bundle.name.dropLast(4)) : bundle.name
+                let identifier = bundle.identifier
+                guard identifier.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+                    order.append(.known(.off("\(known.pane) for \(shown): its identifier, \(identifier), can't be looked"
+                        + " for in the privacy log")))
+                    continue
+                }
+                order.append(.asked(Asked(shown: shown, pane: known.pane, url: bundle.url,
+                    failed: "Failed to match existing code requirement for subject \(identifier)"
+                        + " and service \(known.service)")))
+            }
         }
-        guard !String(decoding: answer.stdout, as: UTF8.self).contains(failed) else {
-            return .off("\(known.pane) for \(shown) is stale: macOS no longer matches it to \(shown)'s signature."
-                + " Renew it in System Settings › Privacy & Security › \(known.pane): remove \(shown),"
-                + " add \(url.path) back, and switch it on")
+        var wanted: [String] = []
+        for case .asked(let asked) in order where !wanted.contains(asked.failed) { wanted.append(asked.failed) }
+        var shown: String?
+        if !wanted.isEmpty {
+            let predicate = "process == \"tccd\" AND ("
+                + wanted.map { "eventMessage CONTAINS \"\($0)\"" }.joined(separator: " OR ") + ")"
+            if let answer = try? await runner.ask([log, "show", "--last", "30m", "--style", "compact",
+                                                   "--predicate", predicate]), answer.status == 0 {
+                shown = String(decoding: answer.stdout, as: UTF8.self)
+            }
         }
-        return .ok("\(known.pane) for \(shown): no failed match in the privacy log's last half hour")
+        return order.map { item in
+            switch item {
+            case .known(let finding):
+                return finding
+            case .asked(let asked):
+                guard let shown else {
+                    return .off("\(asked.pane) for \(asked.shown): the privacy log couldn't be read, so a stale grant"
+                        + " can't be looked for")
+                }
+                guard !shown.contains(asked.failed) else {
+                    return .off("\(asked.pane) for \(asked.shown) is stale: macOS no longer matches it to"
+                        + " \(asked.shown)'s signature. Renew it in System Settings › Privacy & Security › \(asked.pane):"
+                        + " remove \(asked.shown), add \(asked.url.path) back, and switch it on")
+                }
+                return .ok("\(asked.pane) for \(asked.shown): no failed match in the privacy log's last half hour")
+            }
+        }
     }
 
     /// Each bundle Launch Services knows from `lsregister -dump`: its path

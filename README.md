@@ -1297,7 +1297,9 @@ a build tool's daemon.
     first real release.
 12. Give the app its `update` command, the same in every app, Swift
     included: it ships `releasekit-update` ("`releasekit-update`, every
-    app's `update`"). It sets `RK_HELPERS` and `RK_UPDATE_INSTALLS`, its
+    app's `update`"). It sets `RK_HELPERS` once (in `install.app.sh` with an
+    assembled installer, which `bin/package` reads it from, and nowhere
+    else) and `RK_UPDATE_INSTALLS` where `bin/package` sees it, its
     installer keeps the helper unlinked, and its own `update` only forwards
     to it, as a child, exiting with its status. No app keeps an `update` of
     its own, nor calls `ReleaseUpdate` itself, nor words its own refusal
@@ -1387,7 +1389,7 @@ reaches ReleaseKit.
 | `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
-| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, but for an archive without `releasekit-update` whose manifest has no `update` field, a release from before the app shipped it, which installs without it, removing an installed copy ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes |
+| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, but for an archive without `releasekit-update` whose manifest has no `update` field, a release from before the app shipped it, which installs without it, removing an installed copy ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
@@ -1738,17 +1740,18 @@ before.
 ReleaseKit ships the `update` command ready-built, as its executable product
 `releasekit-update`, so no app writes, builds or keeps an `update` of its own,
 whatever its program is written in, and every app's `update` is the same
-program. Every app ships it: the app names it as a helper and
-says what an install replaces, where `bin/package` sees them (its shared
+program. Every app ships it: the app names it as a helper, once, in an
+assembled installer's `install.app.sh`, which `bin/package` reads it from,
+and says what an install replaces where `bin/package` sees it (its shared
 settings file, say):
 
 ```bash
-RK_HELPERS="releasekit-update"
+RK_HELPERS="releasekit-update"   # install.app.sh; the app's settings with its own install.sh
 RK_UPDATE_INSTALLS=$'Updates ~/.example-tool and Example Tool.app. A running copy\nkeeps running; restart it when you are ready.'
 ```
 
-and installs it unlinked: an assembled installer sets `RK_HELPERS` the same
-in `install.app.sh`, and an app's own `install.sh` puts `bin/releasekit-update`
+and installs it unlinked: an assembled installer from that one
+`RK_HELPERS`, and an app's own `install.sh` puts `bin/releasekit-update`
 in its bin folder without linking it into `~/.local/bin` (`RULES.md`, rule 12;
 the installer test's `--helper` holds it there).
 

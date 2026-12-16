@@ -46,7 +46,9 @@
 #                        carries PLIST's entitlements, with the hardened
 #                        runtime, PLIST under the app's root (optional)
 #   RK_HELPERS           binaries in bin/ that only the app's own commands run,
-#                        never RK_TOOL (optional). releasekit-update among them
+#                        never RK_TOOL (optional; with an assembled installer,
+#                        read from install.app.sh, where it is set once).
+#                        releasekit-update among them
 #                        is ReleaseKit's update helper, built here from
 #                        vendor/ReleaseKit with swift for RK_ARCHS (default
 #                        arm64) and RK_MIN_MACOS, its settings written
@@ -134,7 +136,7 @@ set -euo pipefail
 
 # Set once, in an assembled installer's install.app.sh, where the installer
 # needs them too.
-rk_settings_from_installer bin/package "$RK_ROOT" RK_MIN_MACOS RK_ARCHS || exit 2
+rk_settings_from_installer bin/package "$RK_ROOT" RK_MIN_MACOS RK_ARCHS RK_HELPERS || exit 2
 for rkp_setting in RK_TOOL RK_ASSET RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkp_setting:-}" ]] || { echo "bin/package: the app sets no $rkp_setting" >&2; exit 2; }
 done

@@ -79,8 +79,8 @@ rk_settings_from_installer() {
     if [[ -z "${here//[[:space:]]/}" ]]; then
       printf -v "$name" '%s' "$there"
     elif [[ "${here_words[*]}" != "${there_words[*]}" ]]; then
-      printf "%s: %s is '%s' in the app's settings but '%s' in install.app.sh: set it once, in install.app.sh, where bin/package and bin/release read it too.\n" \
-        "$who" "$name" "$here" "$there" >&2
+      printf "%s: %s is '%s' in the app's settings but '%s' in install.app.sh: set it once, in install.app.sh, which %s reads it from.\n" \
+        "$who" "$name" "$here" "$there" "$who" >&2
       return 2
     fi
   done

@@ -559,7 +559,7 @@ rkt_check "the same words in both places, spaced otherwise: packages" test "$rkt
 package RKT_MIN_MACOS=14
 rkt_check "RK_MIN_MACOS one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
   eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 \
-    && rkt_says "bin/package: RK_MIN_MACOS is '"'"'14'"'"' in the app'"'"'s settings but '"'"'15'"'"' in install.app.sh: set it once, in install.app.sh, where bin/package and bin/release read it too."'
+    && rkt_says "bin/package: RK_MIN_MACOS is '"'"'14'"'"' in the app'"'"'s settings but '"'"'15'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
 package RKT_MIN_MACOS= RKT_ARCHS=arm64
 rkt_check "RK_ARCHS one thing here, another there: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_ARCHS is '"'"'arm64'"'"' in the app'"'"'s settings but '"'"'arm64 x86_64'"'"' in install.app.sh"'
@@ -577,12 +577,25 @@ rkt_check "a binary install.app.sh names and the build didn't make: refused" \
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 printf '%s\n' 'RK_HELPERS="sample-runner"' >>"$app/install.app.sh"
 package
-rkt_check "a helper install.app.sh names and the build didn't make: refused" \
-  rkt_says "bin/package: install.app.sh names sample-runner in RK_HELPERS, but the build made no bin/sample-runner."
-printf '%s\n' 'RK_BINARIES="sample-tool other"' >>"$app/install.app.sh"
+rkt_check "a helper install.app.sh names and the build didn't make: read as bin/package's own, and refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: RK_HELPERS names sample-runner, which the app'"'"'s build made no binary of"'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_BINARIES="sample-tool other another"' >>"$app/install.app.sh"
 package
 rkt_check "each mismatch named, one a line, in one run" \
-  eval 'rkt_says "names other in RK_BINARIES" && rkt_says "names sample-runner in RK_HELPERS"'
+  eval 'rkt_says "names other in RK_BINARIES" && rkt_says "names another in RK_BINARIES"'
+# RK_HELPERS, set once, in install.app.sh.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_HELPERS="releasekit-update"' >>"$app/install.app.sh"
+package TMPDIR="$helper_tmp" RKT_UPDATE_INSTALLS="Updates it."
+rkt_check "RK_HELPERS in install.app.sh alone: bin/package builds and ships the helper it names" \
+  eval 'test "$rkt_status" = 0 && test -x "$pkg/bin/releasekit-update" && grep -q "^  \"update\": " "$pkg/manifest.json"'
+package TMPDIR="$helper_tmp" RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it."
+rkt_check "RK_HELPERS the same in both places: packages" test "$rkt_status" = 0
+package RKT_HELPERS="sample-runner"
+rkt_check "RK_HELPERS one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 \
+    && rkt_says "bin/package: RK_HELPERS is '"'"'sample-runner'"'"' in the app'"'"'s settings but '"'"'releasekit-update'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 cp "$rkt_tmp/conf-own" "$app/releasekit.conf"
 package RKT_COPIES="sample-copy=sample-tool"

@@ -559,14 +559,30 @@ fi
 # was running is restarted when the user is ready; otherwise the app is
 # opened with RK_OPEN_COMMAND, or each bundle with open and its path. A bundle
 # is the app's name when it is the only one, else its own.
-# Usage: rki_shown_path PATH: PATH to type, ~ for HOME, quoted when it must be.
+# Usage: rki_shown_path PATH: PATH to type, one shell word: as it is, ~ for
+# HOME, when it needs no quotes, else quoted whole, "$HOME/…", with what double
+# quotes would read escaped, so it pastes as one piece.
 rki_shown_path() {
   local p="$1" lead=""
-  # shellcheck disable=SC2088 # the ~ the user types, not one to expand
-  if [[ "$p" == "$HOME"/* ]]; then lead="~/"; p="${p#"$HOME"/}"; fi
-  if [[ "$p" =~ ^[A-Za-z0-9._/+-]+$ ]]; then printf '%s%s' "$lead" "$p"; return 0; fi
-  local q="'\\''"
-  printf "%s'%s'" "$lead" "${p//\'/$q}"
+  if [[ "$p" =~ ^[A-Za-z0-9._/+-]+$ ]]; then
+    # shellcheck disable=SC2088 # the ~ the user types, not one to expand
+    if [[ "$p" == "$HOME"/* ]]; then p="~/${p#"$HOME"/}"; fi
+    printf '%s' "$p"
+    return 0
+  fi
+  # shellcheck disable=SC2016 # the $HOME the user's shell expands
+  if [[ "$p" == "$HOME"/* ]]; then lead='$HOME/'; p="${p#"$HOME"/}"; fi
+  p="${p//\\/\\\\}"
+  p="${p//\"/\\\"}"
+  p="${p//\$/\\\$}"
+  p="${p//\`/\\\`}"
+  printf '"%s%s"' "$lead" "$p"
+}
+# Usage: rki_said_path PATH: PATH as a person reads it, ~ for HOME, unquoted,
+# for a line about System Settings rather than a shell.
+rki_said_path() {
+  # shellcheck disable=SC2088 # the ~ the user reads, not one to expand
+  if [[ "$1" == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi
 }
 # A privacy grant a bundle holds is tied to the signature it was given for:
 # once that changes, macOS stops matching it without a word, and its privacy
@@ -619,7 +635,7 @@ if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
       (( 10#$rki_last_failed > 10#$rki_last_renewed )) || continue
       rki_name="$RK_DISPLAY_NAME"
       (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
-      rk_say "$rki_pane for $rki_name is stale: macOS no longer matches it to $rki_name's signature. Renew it in System Settings › Privacy & Security › $rki_pane: remove $rki_name, add $(rki_shown_path "$RK_APPS_DIR/$rki_a") back, and switch it on."
+      rk_say "$rki_pane for $rki_name is stale: macOS no longer matches it to $rki_name's signature. Renew it in System Settings › Privacy & Security › $rki_pane: remove $rki_name, add $(rki_said_path "$RK_APPS_DIR/$rki_a") back, and switch it on."
     done
   fi
 fi

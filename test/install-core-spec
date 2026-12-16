@@ -350,6 +350,27 @@ rkt_check "an older copy running: the last line says to restart it when ready, a
   eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restart Example Tool when you'"'"'re ready to use the new version." && rkt_not_says "Open "'
 full_installs "$h" "$open_sh" "$full" --no-register --force
 rkt_check "...not running: opened again" test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
+# A path that needs quotes: quoted whole, and pasted into a shell it opens
+# the bundle's own path, as one word.
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$#:$1"' >"$fakes/open"
+chmod +x "$fakes/open"
+# Usage: pastes APPS-DIR (under HOME): installs with RK_APPS_DIR there, then
+# runs the closing line's command as typed; closing and pasted hold each.
+pastes() {
+  local apps_sh="$rkt_tmp/apps.sh" quoted
+  quoted="$(printf '%q' "$1")"
+  assembled "$apps_sh" "RK_APPS_DIR=\"\$HOME\"/$quoted"
+  full_installs "$rkt_tmp/home-apps" "$apps_sh" "$full" --no-register
+  closing="$(tail -1 "$rkt_tmp/out")"
+  pasted="$(env -i HOME="$rkt_tmp/home-apps" PATH="$fakes:/usr/bin:/bin" bash -c "${closing#*with: }")"
+}
+pastes "My Apps"
+rkt_check "a path with a space: quoted whole, \$HOME inside the quotes" \
+  test "$closing" = 'Open example-tool with: open "$HOME/My Apps/Example.app"'
+rkt_check "...and pasted, it opens the bundle's path as one word" test "$pasted" = "1:$rkt_tmp/home-apps/My Apps/Example.app"
+pastes 'Odd $"`\ Apps'
+rkt_check "a path with \$, a double quote, a backquote and a backslash: pasted, the path as it is" \
+  test "$pasted" = "1:$rkt_tmp/home-apps/Odd \$\"\`\\ Apps/Example.app"
 
 h="$rkt_tmp/home-no-register"
 full_installs "$h" "$full_sh" "$full" --no-register

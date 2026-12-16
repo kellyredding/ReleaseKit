@@ -182,7 +182,9 @@ link of its name there to it, left by an older install, is removed), and each
 each bundle, "Restart APP when you're ready to use the new version." when an
 older copy of it was running (a process running its executable, from the
 installed bundle's `Contents/MacOS`), and otherwise "Open APP with: open
-~/Applications/APP.app", or with `RK_OPEN_COMMAND` when the app sets it (once,
+~/Applications/APP.app" (a path that needs quotes is quoted whole, `open
+"$HOME/Applications/A Name.app"`, so it pastes into a shell as one word), or
+with `RK_OPEN_COMMAND` when the app sets it (once,
 for the app). `APP` is `RK_DISPLAY_NAME` (else `RK_TOOL`), or each bundle's
 own name when there are several. An archive without a bundle has neither.
 An archive without a binary or helper the installer names, or without a

@@ -225,6 +225,9 @@ RK_MIN_MACOS=14
 
 # RK_INSTALLED_PATHS="skills lib/key-source.sh"   # staged, installed under RK_ROOT_DIR
 # RK_LAUNCH_SERVICES=true                          # register each bundle
+# RK_LAUNCH_AGENT="com.example.example-tool"       # restarts a copy running from before
+# RK_LAUNCH_AGENT_BINARY="example-tool"            # the agent runs this binary, not a bundle
+# RK_RESTART_COMMAND="example-tool service restart"   # named when a restart is left to do
 
 # Called once everything is in place, before the record; a failure fails the
 # install. RK_REGISTER is false under --no-register, the sandbox flag;
@@ -236,8 +239,6 @@ rk_before_record() {
 # Called once the install record is written; its status is ignored.
 rk_after_install() {
   if $RK_FIRST_INSTALL; then rk_say "Start example-tool with: example-tool start"; fi
-  $RK_REGISTER || return 0
-  "$RK_ROOT_DIR/bin/example-tool" service restart </dev/null | while read -r l; do rk_step "$l"; done
 }
 ```
 
@@ -263,7 +264,21 @@ running the build from before this install, while its command is the one
 just installed[, and launchctl couldn't restart it]: restart APP now, or the
 two stay mismatched." That holds whichever build is newer: a release older
 than the running copy is installed the same way. A copy a hook restarted or
-quit is opened as any other. Otherwise the line is "Open APP with: open
+quit is opened as any other.
+
+A launch agent may run one of the archive's binaries rather than a bundle:
+the app names it with `RK_LAUNCH_AGENT_BINARY`, one of `RK_BINARIES` or
+`RK_HELPERS`, beside `RK_LAUNCH_AGENT`. A copy launchd started (its parent
+is pid 1) still running that binary from `RK_ROOT_DIR/bin`, as it was before
+the install, is restarted and waited for the same way, after the bundles,
+and said the same way by the app's name; a copy a person or a command
+started, the update that runs the install among them, is left alone, and
+one whose old processes have all ended says nothing, as there is nothing to
+open. A bundle then has no launch agent of its own. Whenever a line says the
+app must be restarted now, an app that names what restarts it,
+`RK_RESTART_COMMAND="example-tool service restart"`, gets one more line,
+once, last: "Restart APP with: example-tool service restart". Without it,
+there is no such line. Otherwise the line is "Open APP with: open
 ~/Applications/APP.app" (a path that needs quotes is quoted whole, `open
 "$HOME/Applications/A Name.app"`, so it pastes into a shell as one word), or
 with `RK_OPEN_COMMAND` when the app sets it (once,
@@ -362,8 +377,11 @@ runs the build from before the install is restarted through
 ("Restarted APP, so it runs the version just installed."), or, with no
 launch agent, when `launchctl` fails or when an old process outlasts the
 wait, named as needing a restart now ("APP is still running the build from
-before this install …: restart APP now, or the two stay mismatched."); any
-other is "Open APP with: …".
+before this install …: restart APP now, or the two stay mismatched."), then
+"Restart APP with: COMMAND" when the app sets `RK_RESTART_COMMAND`; any
+other is "Open APP with: …". The binary a launch agent runs
+(`RK_LAUNCH_AGENT_BINARY`) is restarted and said the same way, so an app
+whose agent runs a binary drops its own restart and its own words about it.
 A latest release without the archive, as while one is being published, is
 refused with "the latest NAME release has no ASSET; if one is being
 published, try again in a few minutes".
@@ -1485,7 +1503,11 @@ a build tool's daemon.
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
      needed, never printing how to open or restart the app, which the
      installer's closing lines say, with `RK_OPEN_COMMAND` when `open` and
-     the bundle's path isn't how it opens, `RK_MIN_MACOS` and `RK_ARCHS`, set
+     the bundle's path isn't how it opens, `RK_LAUNCH_AGENT` when a launch
+     agent runs the app (and `RK_LAUNCH_AGENT_BINARY` when it runs a binary
+     rather than the bundle) in place of a restart of its own,
+     `RK_RESTART_COMMAND` when the app has a command that restarts it,
+     `RK_MIN_MACOS` and `RK_ARCHS`, set
      here alone as in step 3, and `RK_CERTIFICATE` (or
      `RK_RELEASE_SHA1`) and `RK_IDENTITY` if it must refuse anything not
      signed with the pinned certificate), then run
@@ -1635,7 +1657,9 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
-| `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
+| `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
+| `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |
+| `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, last, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR` (a trailing `/` aside: `/x/` is `/x`), as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |

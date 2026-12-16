@@ -17,6 +17,8 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 rkt_sandbox_home
+# The push finds the SDK's adb under ANDROID_HOME first: never this machine's.
+unset ANDROID_HOME
 
 app="$rkt_tmp/app"
 fakes="$rkt_tmp/fakes"
@@ -103,6 +105,7 @@ RK_KEYSTORE_CERT_SHA256="$RKT_RELEASE_CERT"
 [ -z "${RKT_SERIAL:-}" ] || RK_DEVICE_SERIAL="$RKT_SERIAL"
 [ -z "${RKT_NO_PACKAGE:-}" ] || unset RK_DEVICE_PACKAGE
 [ -z "${RKT_MISSING_SOURCE:-}" ] || RK_DEVICE_SOURCES="$RK_DEVICE_SOURCES $root/gone"
+[ -z "${RKT_SPACED:-}" ] || RK_DEVICE_SOURCES=("$root/my src" "$root/build.gradle")
 rk_device_build() {
   echo "build" >>"$RKT_LOGS/hook"
   gradle --console=plain -p "$root" assembleRelease
@@ -292,6 +295,40 @@ rkt_check "a source that isn't there: exit 2, naming it" \
 pushes current RKT_CERT_SETTING=ABC
 rkt_check "a pin that isn't a SHA-256: exit 2" \
   eval 'status_is 2 && rkt_says "RK_DEVICE_CERT_SHA256 is not a SHA-256 in lower case without colons, nor none"'
+
+echo "device-push.sh: a source path with a space, and the SDK's own tools"
+
+mkdir -p "$app/my src"
+: >"$app/my src/Main.kt"
+touch -t 202601010000 "$app/my src/Main.kt"
+pushes current RKT_SPACED=1
+rkt_check "RK_DEVICE_SOURCES an array, a path with a space in it: found, and the build current" \
+  eval 'status_is 0 && test "$(calls gradle)" = 0 && rkt_says "== the build is current"'
+touch -t 202601030000 "$app/my src/Main.kt"
+pushes current RKT_SPACED=1
+rkt_check "...a file under it newer than the build: stale, built again" \
+  eval 'status_is 0 && rkt_says "== building Example Tool: it is older than its sources"'
+rkt_shell=/bin/bash pushes current RKT_SPACED=1
+rkt_check "...under /bin/bash too" eval 'status_is 0 && rkt_says "it is older than its sources"'
+
+# An SDK whose adb and apksigner log, then answer as the stand-ins on PATH do;
+# its build tools at two versions, the newer the one to run.
+sdk="$rkt_tmp/sdk"
+mkdir -p "$sdk/platform-tools" "$sdk/build-tools/9.0.0" "$sdk/build-tools/34.0.1"
+for tool in platform-tools/adb build-tools/9.0.0/apksigner build-tools/34.0.1/apksigner; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >>"$RKT_LOGS/sdk"\nexec "%s/%s" "$@"\n' "$tool" "$fakes" "${tool##*/}" >"$sdk/$tool"
+  chmod +x "$sdk/$tool"
+done
+pushes unsigned ANDROID_HOME="$sdk"
+rkt_check "ANDROID_HOME: its platform tools' adb, before PATH's" \
+  eval 'status_is 0 && grep -q "^platform-tools/adb devices$" "$RKT_LOGS/sdk"'
+rkt_check "ANDROID_HOME: the newest build tools' apksigner, before PATH's" \
+  eval 'grep -q "^build-tools/34.0.1/apksigner verify" "$RKT_LOGS/sdk" && ! grep -q "^build-tools/9.0.0/" "$RKT_LOGS/sdk"'
+pushes current ANDROID_HOME="$sdk" RK_DEVICE_ADB="$fakes/adb"
+rkt_check "RK_DEVICE_ADB set: it, before ANDROID_HOME's" \
+  eval 'status_is 0 && ! grep -q "^platform-tools/adb" "$RKT_LOGS/sdk" && grep -q "^build-tools/34.0.1/apksigner" "$RKT_LOGS/sdk"'
+pushes current ANDROID_HOME="$rkt_tmp/no-sdk"
+rkt_check "ANDROID_HOME without the tools: PATH's" eval 'status_is 0 && test ! -e "$RKT_LOGS/sdk"'
 
 rkt_shell=/bin/bash pushes stale
 rkt_check "under /bin/bash: builds a stale one, installs and opens it" \

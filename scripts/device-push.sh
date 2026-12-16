@@ -13,9 +13,11 @@
 #   RK_DEVICE_PACKAGE      the app's package name on the device (required)
 #   RK_DEVICE_ARTIFACT     the build's file, which rk_device_build writes
 #                          (required)
-#   RK_DEVICE_SOURCES      what the build is made from, files or folders, as
-#                          words: the build is stale when a file under one is
-#                          newer than RK_DEVICE_ARTIFACT (required)
+#   RK_DEVICE_SOURCES      what the build is made from, files or folders: a
+#                          bash array, one path an element, a space in one
+#                          allowed, or words; the build is stale when a file
+#                          under one is newer than RK_DEVICE_ARTIFACT
+#                          (required)
 #   RK_DEVICE_LAUNCH       what opens it, PACKAGE/ACTIVITY as the device's
 #                          activity manager takes it (default
 #                          RK_DEVICE_PACKAGE/.MainActivity)
@@ -23,8 +25,10 @@
 #                          without colons (default RK_KEYSTORE_CERT_SHA256), or
 #                          none for a build no release key signs, whose
 #                          signature is then never read
-#   RK_DEVICE_ADB          the device bridge (default: adb on PATH)
-#   RK_DEVICE_APKSIGNER    what reads the build's signature (default:
+#   RK_DEVICE_ADB          the device bridge (default: ANDROID_HOME's
+#                          platform-tools/adb, else adb on PATH)
+#   RK_DEVICE_APKSIGNER    what reads the build's signature (default: the
+#                          newest ANDROID_HOME/build-tools/*/apksigner, else
 #                          apksigner on PATH)
 #   RK_DEVICE_SERIAL       which device, when several are attached and the app
 #                          has no rk_device_connect
@@ -63,8 +67,14 @@ rkdp_bad=()
 [[ -z "${RK_DEVICE_PACKAGE:-}" || "$RK_DEVICE_PACKAGE" =~ ^[A-Za-z0-9_.]+$ ]] \
   || rkdp_bad+=("RK_DEVICE_PACKAGE is not a package name: $RK_DEVICE_PACKAGE")
 [[ -n "${RK_DEVICE_ARTIFACT:-}" ]] || rkdp_bad+=("RK_DEVICE_ARTIFACT is unset: the build's file")
-[[ -n "${RK_DEVICE_SOURCES:-}" ]] || rkdp_bad+=("RK_DEVICE_SOURCES is unset: what the build is made from")
-for rkdp_source in ${RK_DEVICE_SOURCES:-}; do
+# A bash array, one path an element, so a path may hold a space; or words.
+if [[ "$(declare -p RK_DEVICE_SOURCES 2>/dev/null)" == "declare -a"* ]]; then
+  rkdp_sources=(${RK_DEVICE_SOURCES[@]+"${RK_DEVICE_SOURCES[@]}"})
+else
+  read -r -a rkdp_sources <<<"${RK_DEVICE_SOURCES:-}"
+fi
+(( ${#rkdp_sources[@]} > 0 )) || rkdp_bad+=("RK_DEVICE_SOURCES is unset: what the build is made from")
+for rkdp_source in ${rkdp_sources[@]+"${rkdp_sources[@]}"}; do
   [[ -e "$rkdp_source" ]] || rkdp_bad+=("RK_DEVICE_SOURCES names $rkdp_source, which isn't there")
 done
 rkdp_cert="${RK_DEVICE_CERT_SHA256:-${RK_KEYSTORE_CERT_SHA256:-}}"
@@ -85,16 +95,38 @@ if (( ${#rkdp_bad[@]} > 0 )); then
   exit 2
 fi
 rkdp_artifact="$RK_DEVICE_ARTIFACT"
-read -r -a rkdp_sources <<<"$RK_DEVICE_SOURCES"
 rkdp_name="${RK_DISPLAY_NAME:-${RK_TOOL:-$RK_DEVICE_PACKAGE}}"
-rkdp_adb="${RK_DEVICE_ADB:-adb}"
-rkdp_apksigner="${RK_DEVICE_APKSIGNER:-apksigner}"
+# The SDK's own NAME under ANDROID_HOME, when it has one: adb in its platform
+# tools, apksigner in its newest build tools. Usage: rkdp_sdk_tool NAME
+rkdp_sdk_tool() {
+  local rkdp_sdk="${ANDROID_HOME:-}" rkdp_found="" rkdp_version
+  [[ -n "$rkdp_sdk" ]] || return 0
+  case "$1" in
+    adb) if [[ -x "$rkdp_sdk/platform-tools/adb" ]]; then rkdp_found="$rkdp_sdk/platform-tools/adb"; fi ;;
+    apksigner)
+      while IFS= read -r rkdp_version; do
+        if [[ -x "$rkdp_sdk/build-tools/$rkdp_version/apksigner" ]]; then
+          rkdp_found="$rkdp_sdk/build-tools/$rkdp_version/apksigner"
+        fi
+      done < <(for rkdp_version in "$rkdp_sdk"/build-tools/*/apksigner; do
+                 rkdp_version="${rkdp_version%/apksigner}"
+                 printf '%s\n' "${rkdp_version##*/}"
+               done | sort -t. -k1,1n -k2,2n -k3,3n)
+      ;;
+  esac
+  printf '%s' "$rkdp_found"
+}
+# Each tool: the app's setting, else the SDK's under ANDROID_HOME, else PATH's.
+rkdp_adb="${RK_DEVICE_ADB:-$(rkdp_sdk_tool adb)}"
+rkdp_adb="${rkdp_adb:-adb}"
+rkdp_apksigner="${RK_DEVICE_APKSIGNER:-$(rkdp_sdk_tool apksigner)}"
+rkdp_apksigner="${rkdp_apksigner:-apksigner}"
 
 command -v "$rkdp_adb" >/dev/null \
-  || rkdp_refuse "can't find adb, the device bridge, at $rkdp_adb; install the platform tools, or set RK_DEVICE_ADB to it."
+  || rkdp_refuse "can't find adb, the device bridge, at $rkdp_adb; install the platform tools, or set ANDROID_HOME to the SDK holding them, or RK_DEVICE_ADB to it."
 if [[ "$rkdp_cert" != none ]]; then
   command -v "$rkdp_apksigner" >/dev/null \
-    || rkdp_refuse "can't find apksigner, which reads the build's signature, at $rkdp_apksigner; install the build tools, or set RK_DEVICE_APKSIGNER to it."
+    || rkdp_refuse "can't find apksigner, which reads the build's signature, at $rkdp_apksigner; install the build tools, or set ANDROID_HOME to the SDK holding them, or RK_DEVICE_APKSIGNER to it."
 fi
 
 # --- The device --------------------------------------------------------------

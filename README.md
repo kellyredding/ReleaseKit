@@ -1119,7 +1119,7 @@ sdk="${EXAMPLE_SDK:-/path/to/the/sdk}"
 RK_DISPLAY_NAME="Example Tool"
 RK_DEVICE_PACKAGE=com.example.tool
 RK_DEVICE_ARTIFACT="$root/other/app/build/outputs/apk/release/app-release.apk"
-RK_DEVICE_SOURCES="$root/other/app/src $root/other/app/build.gradle.kts $root/other/gradle"
+RK_DEVICE_SOURCES=("$root/other/app/src" "$root/other/app/build.gradle.kts" "$root/other/gradle")
 RK_DEVICE_ADB="$sdk/platform-tools/adb"            # adb on PATH when unset
 RK_DEVICE_APKSIGNER="$sdk/build-tools/36.0.0/apksigner"
 rk_device_build() { "$root/bin/build-other"; }     # the release build, over keystore-core.sh
@@ -1355,10 +1355,10 @@ reaches ReleaseKit.
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |
-| `RK_DEVICE_SOURCES` | `device-push.sh` | yes, for a push | what the build is made from, files or folders as words: the build is stale when a file under one is newer than it; one that isn't there is refused |
+| `RK_DEVICE_SOURCES` | `device-push.sh` | yes, for a push | what the build is made from, files or folders: a bash array, one path an element, so a path may hold a space (`RK_DEVICE_SOURCES=("$root/src" "$root/build.gradle")`), or words: the build is stale when a file under one is newer than it; one that isn't there is refused |
 | `RK_DEVICE_LAUNCH` | `device-push.sh` | no (`RK_DEVICE_PACKAGE/.MainActivity`) | what opens the app on the device, `PACKAGE/ACTIVITY` as `am start -n` takes it |
 | `RK_DEVICE_CERT_SHA256` | `device-push.sh` | no (`RK_KEYSTORE_CERT_SHA256`) | the release key's certificate SHA-256, lower case without colons, that a build must be signed with to be current or installed; `none` for a build no release key signs, whose signature is then never read |
-| `RK_DEVICE_ADB`, `RK_DEVICE_APKSIGNER` | `device-push.sh` | no (`adb`, `apksigner` on `PATH`) | the device bridge, and what reads a build's signature |
+| `RK_DEVICE_ADB`, `RK_DEVICE_APKSIGNER` | `device-push.sh` | no (the SDK's under `ANDROID_HOME`, `platform-tools/adb` and the newest `build-tools/*/apksigner`; else `adb` and `apksigner` on `PATH`) | the device bridge, and what reads a build's signature |
 | `RK_DEVICE_SERIAL` | `device-push.sh` | no | which device to install on when several are attached and the app has no `rk_device_connect` |
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,

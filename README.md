@@ -308,7 +308,13 @@ at PATH and may open in its place; remove it, or run lsregister -u on it".
 Both hooks read `RK_FIRST_INSTALL`, `true` when nothing of the app's was
 there before (no record, and none of its binaries, helpers or bundles at
 their places), and `RK_PREVIOUS_VERSION`, the record's version, empty without
-one. An app chooses its "Open NAME with …" or "Restart NAME …" line from it.
+one. Neither hook words the closing lines, which are the kit's, the same in
+every app, after `rk_after_install` (above): a bundle an older copy of which
+still runs is restarted through `RK_LAUNCH_AGENT` ("Restarted APP, so it runs
+the version just installed."), or, with no launch agent or when `launchctl`
+fails, named as needing a restart now ("APP is still running the build
+before this one …: restart APP now, or the two stay mismatched."); any other
+is "Open APP with: …".
 A latest release without the archive, as while one is being published, is
 refused with "the latest NAME release has no ASSET; if one is being
 published, try again in a few minutes".
@@ -341,7 +347,7 @@ RK_PRIVACY_GRANTS="full-disk-access"
 ```
 
 After an install, once `rk_after_install` has run and before the closing
-"Open …" or "Restart …" line, the assembled installer reads the last half
+lines ("The installer"), the assembled installer reads the last half
 hour of the privacy log (`log show`, which asks for no permission) for macOS's
 privacy service, `tccd`, failing to match the grant to each bundle it
 installed, by its `CFBundleIdentifier` (`Failed to match existing code
@@ -1546,7 +1552,7 @@ alone.
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
-| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing "Open …" or "Restart …" lines come after it, so it prints neither | ignored: it never fails an install that is done |
+| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them | ignored: it never fails an install that is done |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
@@ -1856,7 +1862,7 @@ settings file, say):
 
 ```bash
 RK_HELPERS="releasekit-update"   # install.app.sh; the app's settings with its own install.sh
-RK_UPDATE_INSTALLS=$'Updates ~/.example-tool and Example Tool.app. A running copy\nkeeps running; restart it when you are ready.'
+RK_UPDATE_INSTALLS=$'Updates ~/.example-tool and Example Tool.app. A running copy\nis restarted, or the install says to restart it now.'
 ```
 
 and installs it unlinked: an assembled installer from that one

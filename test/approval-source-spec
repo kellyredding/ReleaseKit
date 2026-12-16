@@ -125,8 +125,8 @@ for shell in /bin/bash "$BASH"; do
     eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/open/plain.sh is in ~/open, which users other than its owner can change, so it wasn'"'"'t loaded; to load it, run: chmod go-w ~/open"'
   for kind in guarded fails halfway; do
     loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/$kind.sh" RK_DISPLAY_NAME="Example Tool"
-    rkt_check "$sh_name: $kind: old, nothing of it left, its line naming the app" \
-      eval 'states old && rkt_says "approve= option=" && rkt_says "Approving at this machine: the approval source at ~/sources/$kind.sh is older than Example Tool'"'"'s release; install it again"'
+    rkt_check "$sh_name: $kind: old, nothing of it left, its line naming the app, true older or newer" \
+      eval 'states old && rkt_says "approve= option=" && rkt_says "Approving at this machine: the approval source at ~/sources/$kind.sh is a different version from what Example Tool'"'"'s release takes; update whichever of the two is older"'
   done
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/unset.sh" -- '[[ $- == *u* ]] && echo "nounset kept"'
   rkt_check "$sh_name: a file reading an unset variable, under the caller's set -u: ready, set -u as it was" \

@@ -17,7 +17,8 @@
 # refusal, which ReleaseKit's one check now words, the app's check and its
 # approval source's passing it the whole message and the words quoted from
 # it, the app taking --message beside --words to do so (README.md, "What
-# 0.6.0 breaks"). gh, op,
+# 0.6.0 breaks"); and the line for an approval source that doesn't fit the
+# app's release, which now holds whether the file is older or newer. gh, op,
 # security, codesign, curl, swift and xcodebuild are fakes, PATH holds nothing
 # else but the system's and jq, and HOME is a sandbox.
 set -euo pipefail

@@ -1,3 +1,3 @@
-Approving at this machine: the approval source at ~/.stand-in-approver/approval-source.sh is older than sample-tool's release; install it again
+Approving at this machine: the approval source at ~/.stand-in-approver/approval-source.sh is a different version from what sample-tool's release takes; update whichever of the two is older
 bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none.
 exit 1

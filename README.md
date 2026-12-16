@@ -1111,8 +1111,10 @@ what it decided in `RK_APPROVAL_SOURCE_STATE`:
   this machine: there's no approval source at FILE", "… can be changed by
   users other than its owner, so it wasn't loaded; to load it, run: chmod
   go-w FILE", or the key source's other three lines for another user's file,
-  a folder others may write and a folder another user owns, "… is older than APP's release; install it
-  again"). A dry run
+  a folder others may write and a folder another user owns, and for `old`,
+  "… is a different version from what APP's release takes; update whichever
+  of the two is older", since a file guarded on a function this ReleaseKit
+  lacks, from a later release, reads as `old` too). A dry run
   goes on with no approval check; a real release is refused: "bin/release:
   no approval source could be loaded, so nothing can approve this release; a
   dry run needs none." An app that names a

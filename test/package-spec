@@ -638,7 +638,7 @@ echo "package-core: an installed key source, loaded before the build"
 installed="$HOME/key-sources"
 for kind in plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
 signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item RKT_PIN_SET="$RKT_PIN")
-too_old_line="Signing at this machine: the key source at ~/key-sources/old.sh is older than sample-tool's signing; install it again"
+too_old_line="Signing at this machine: the key source at ~/key-sources/old.sh doesn't define what sample-tool's signing needs; install it again"
 signed_out="[ERROR] You are not currently signed in."
 : >"$RKT_HOOKS"
 rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" \

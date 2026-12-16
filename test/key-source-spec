@@ -99,7 +99,7 @@ said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/
 quiet() { said ""; }
 logged() { test "$(cat "$RKT_HOOKS")" = "$1" || { sed 's/^/        /' "$RKT_HOOKS" >&2; return 1; }; }
 
-too_old_line="Signing at this machine: the key source at ~/sources/old.sh is older than this app's signing; install it again"
+too_old_line="Signing at this machine: the key source at ~/sources/old.sh doesn't define what this app's signing needs; install it again"
 no_command_line="Signing at this machine: the key source at ~/sources/full.sh needs example-signer, which isn't on PATH or in ~/.local/bin"
 
 echo "key-source-load.sh: what it finds"
@@ -223,7 +223,7 @@ app_tool() { app_named "$1" "sample-tool"; }
 each "the too-old line names RK_TOOL without RK_DISPLAY_NAME" app_tool 'ks_load >/dev/null' \
   RK_TOOL=sample-tool RK_KEY_SOURCE_PATH="$sources/old.sh"
 outside() {
-  rkt_check "$1" said "Signing at this machine: the key source at $rkt_tmp/elsewhere/old.sh is older than this app's signing; install it again"
+  rkt_check "$1" said "Signing at this machine: the key source at $rkt_tmp/elsewhere/old.sh doesn't define what this app's signing needs; install it again"
 }
 each "a file outside HOME, named in full" outside 'ks_load >/dev/null' RK_KEY_SOURCE_PATH="$rkt_tmp/elsewhere/old.sh"
 

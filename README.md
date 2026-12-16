@@ -1030,7 +1030,8 @@ It returns 0 only when the file is ready, and leaves what it decided in
 - `old`: the file returned non-zero when sourced, or lacks one of the
   functions below (one guarded on a function this ReleaseKit hasn't defines
   nothing, so reads as this): "Signing at this machine: the key source at
-  FILE is older than APP's signing; install it again".
+  FILE doesn't define what APP's signing needs; install it again", saying
+  what it found rather than guessing which of the two is older.
 - `no-command`: the command the file declares is neither on `PATH` nor in
   `~/.local/bin`: "Signing at this machine: the key source at FILE needs
   COMMAND, which isn't on PATH or in ~/.local/bin".

@@ -1,4 +1,4 @@
-Signing at this machine: the key source at ~/.stand-in-signer/key-source.sh is older than sample-tool's signing; install it again
+Signing at this machine: the key source at ~/.stand-in-signer/key-source.sh doesn't define what sample-tool's signing needs; install it again
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
 ==> Checking sample-tool's source
 ==> Building sample-tool and Sample Viewer.app, optimized

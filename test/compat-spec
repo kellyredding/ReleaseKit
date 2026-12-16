@@ -18,7 +18,9 @@
 # approval source's passing it the whole message and the words quoted from
 # it, the app taking --message beside --words to do so (README.md, "What
 # 0.6.0 breaks"); and the line for an approval source that doesn't fit the
-# app's release, which now holds whether the file is older or newer. gh, op,
+# app's release, which now holds whether the file is older or newer. The next
+# release's, edited in the same way: the line for an installed key source that
+# doesn't define what the app's signing needs, which said it was older. gh, op,
 # security, codesign, curl, swift and xcodebuild are fakes, PATH holds nothing
 # else but the system's and jq, and HOME is a sandbox.
 set -euo pipefail

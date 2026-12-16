@@ -221,7 +221,7 @@ rkt_check "a too-old installed key source: signs with 1Password at this machine"
   test "$rkt_status/$(rkt_calls op)" = 0/3
 rkt_check "a too-old installed key source: its hook never called" eval '! grep -q "^key source" "$RKT_HOOKS"'
 rkt_check "a too-old installed key source: says so, naming the file, then asks 1Password" \
-  test "$(head -2 "$rkt_tmp/out")" = "Signing at this machine: the key source at ~/key-sources/old.sh is older than sample-tool's signing; install it again
+  test "$(head -2 "$rkt_tmp/out")" = "Signing at this machine: the key source at ~/key-sources/old.sh doesn't define what sample-tool's signing needs; install it again
 Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)"
 
 for code in 1 3 4 5 6; do

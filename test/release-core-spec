@@ -443,7 +443,7 @@ sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --fresh --dry-run --word yes
 rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
-  eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "older than"'
+  eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "different version"'
 rkt_check "...its own option taken, its record line ending the description" rkt_says "Released on the source's word: yes"
 rm -rf "${app:?}/dist"
 rkt_run "$app" env "${sourcing[@]}" RK_HELP="The app's own help." bin/release --help

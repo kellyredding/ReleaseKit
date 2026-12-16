@@ -141,7 +141,13 @@ installed bundle's `Contents/MacOS`), and otherwise "Open APP with: open
 ~/Applications/APP.app", or with `RK_OPEN_COMMAND` when the app sets it (once,
 for the app). `APP` is `RK_DISPLAY_NAME` (else `RK_TOOL`), or each bundle's
 own name when there are several. An archive without a bundle has neither.
-It runs on the
+An archive without a binary or helper the installer names is refused, but
+for one case: a release from before the app shipped `releasekit-update`,
+whose manifest has no `update` field, installs without it, its summary
+saying `Helper:    no releasekit-update: this release came before it, and
+any installed copy is removed`, and an installed copy is removed, since it
+would read settings the new record no longer holds. With the field there,
+an archive without the helper is refused like any other. It runs on the
 architectures `RK_ARCHS` lists (`arm64` by default). With `fetch=curl` it
 fetches a public repository's release with `curl` from the release's download
 URLs, and is itself fetched with `curl` from the default branch
@@ -1298,7 +1304,7 @@ reaches ReleaseKit.
 | `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
-| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused. `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes |
+| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, but for an archive without `releasekit-update` whose manifest has no `update` field, a release from before the app shipped it, which installs without it, removing an installed copy ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |

@@ -5,7 +5,9 @@
 # "without --preview" as before when there is none or it holds a control
 # character. Then RK_HELPERS: a helper installed beside the binaries, never
 # linked into ~/.local/bin, a link an older install made to it removed, and
-# the refusals. Then RK_INSTALLED_PATHS, RK_LAUNCH_SERVICES with a fake
+# the refusals; a release from before releasekit-update installing without
+# it, the installed one removed, unless its manifest holds the update field.
+# Then RK_INSTALLED_PATHS, RK_LAUNCH_SERVICES with a fake
 # lsregister, rk_before_record and rk_after_install with what they read, the
 # signers, and a latest release still being published, through fake gh and
 # curl. The installer is a stand-in app's, assembled as bin/vendor assembles
@@ -45,7 +47,12 @@ archived() {
     cp /usr/bin/true "$dir/stage/example-tool/bin/$b"
     codesign --force --sign - "$dir/stage/example-tool/bin/$b" 2>/dev/null
   done
-  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$dir/stage/example-tool/manifest.json"
+  # RKT_UPDATE_FIELD set: the manifest holds releasekit-update's settings.
+  {
+    printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n'
+    [ -z "${RKT_UPDATE_FIELD:-}" ] || printf '  "update": {"command": "example-tool update"},\n'
+    printf '  "dirty": false\n}\n'
+  } >"$dir/stage/example-tool/manifest.json"
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
 }
 archived "$rkt_tmp/plain" example-tool
@@ -136,6 +143,38 @@ rkt_check "a link of that name to anything else is the user's own, and stays" \
 installs "$rkt_tmp/home-missing" "$helper_sh" "$archive"
 rkt_check "an archive without the helper: refused" \
   eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no bin/example-helper)"'
+
+# A release from before the app shipped releasekit-update: no helper, and no
+# update field in its manifest.
+update_sh="$rkt_tmp/update.sh"
+assembled "$update_sh" 'RK_HELPERS="releasekit-update"'
+RKT_UPDATE_FIELD=1 archived "$rkt_tmp/update" example-tool releasekit-update
+update_archive="$rkt_tmp/update/example-tool-darwin-arm64.tar.gz"
+RKT_UPDATE_FIELD=1 archived "$rkt_tmp/update-no-helper" example-tool
+dropped_line="  Helper:    no releasekit-update: this release came before it, and any installed copy is removed"
+h="$rkt_tmp/home-before-helper"
+installs "$h" "$update_sh" "$archive"
+rkt_check "a release from before releasekit-update, none installed: installs, exit 0, recorded" \
+  eval 'test "$rkt_status" = 0 && test -f "$h/.example-tool/installed-manifest.json" && test -x "$h/.example-tool/bin/example-tool"'
+rkt_check "...its Helper line says there is none, and why, in plain words" rkt_says "$dropped_line"
+rkt_check "...no helper installed, and nothing said removed" \
+  eval 'test ! -e "$h/.example-tool/bin/releasekit-update" && rkt_not_says "Removed releasekit-update"'
+h="$rkt_tmp/home-helper-before"
+installs "$h" "$update_sh" "$update_archive"
+rkt_check "a release that ships it: the helper installed" test -x "$h/.example-tool/bin/releasekit-update"
+installs "$h" "$update_sh" "$archive" --preview
+rkt_check "a preview of a release from before it: the same Helper line, the installed helper left" \
+  eval 'rkt_says "$dropped_line" && test -x "$h/.example-tool/bin/releasekit-update"'
+installs "$h" "$update_sh" "$archive"
+rkt_check "installing a release from before it: exit 0, the installed helper removed, and said" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$h/.example-tool/bin/releasekit-update" \
+    && rkt_says "$dropped_line" && rkt_says "  Removed releasekit-update, which this release came before"'
+rkt_check "...the record is the older release's, without the update field" \
+  eval '! grep -q "\"update\"" "$h/.example-tool/installed-manifest.json"'
+installs "$rkt_tmp/home-update-no-helper" "$update_sh" "$rkt_tmp/update-no-helper/example-tool-darwin-arm64.tar.gz"
+rkt_check "a manifest with the update field but no helper: refused, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-update-no-helper/.example-tool" \
+    && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no bin/releasekit-update)"'
 both_sh="$rkt_tmp/both.sh"
 assembled "$both_sh" 'RK_BINARIES="example-tool example-helper"' 'RK_HELPERS="example-helper"'
 installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"

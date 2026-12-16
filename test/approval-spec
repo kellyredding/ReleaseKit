@@ -2,9 +2,10 @@
 # shellcheck disable=SC2016 # each bash -c script is as written
 # approval.sh: whether the whole message approving a release and the words
 # quoted from it both name the app as a word of their own
-# (rk_refuse_unless_named), every combination of the two refused in its own
-# words, and the one-text form refused. Each matching case runs with every jq
-# on PATH. bin/release's own use of it is in release-core-spec.
+# (rk_refuse_unless_named), however speech-to-text spells a name, every
+# combination of the two refused in its own words, and the one-text form
+# refused. Each matching case runs with every jq on PATH, under /bin/bash and
+# this bash. bin/release's own use of it is in release-core-spec.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
@@ -17,15 +18,16 @@ mkdir "$rkt_tmp/empty"
 
 # rk_refuse_unless_named ARGUMENT... under set -euo pipefail, as bin/release
 # runs rk_approve, with the names RK_TOOL and RK_APPROVAL_NAMES give (each
-# unset when empty) and jq from $rkt_jq_dir: its status in rkt_status, its
-# output, then "went on" when it returned, in $rkt_tmp/out.
-# Usage: rkt_named TOOL NAMES ARGUMENT...
+# unset when empty), jq from $rkt_jq_dir and the bash $rkt_shell names: its
+# status in rkt_status, its output, then "went on" when it returned, in
+# $rkt_tmp/out. Usage: rkt_named TOOL NAMES ARGUMENT...
+rkt_shell="$BASH"
 rkt_named() {
   local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$rkt_jq_dir:/bin")
   [ -z "$1" ] || env+=(RK_TOOL="$1")
   [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
   rkt_status=0
-  "${env[@]}" bash -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
+  "${env[@]}" "$rkt_shell" -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
     _ "$rkt_approval" "${@:3}" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
@@ -46,9 +48,16 @@ echo "approval"
 
 rkt_jqs="$(type -ap jq | awk '!seen[$0]++')"
 [ -n "$rkt_jqs" ] || { echo "approval-spec: jq is not installed: brew install jq" >&2; exit 1; }
-while IFS= read -r rkt_jq; do
+# Every jq on PATH, each under /bin/bash (macOS's 3.2, where the scripts run)
+# and this bash: one JQ<tab>BASH a line.
+rkt_shells=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || rkt_shells+=("$BASH")
+rkt_runs="$(while IFS= read -r rkt_jq; do
+  for rkt_shell in "${rkt_shells[@]}"; do printf '%s\t%s\n' "$rkt_jq" "$rkt_shell"; done
+done <<<"$rkt_jqs")"
+while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_jq_dir="${rkt_jq%/*}"
-  rkt_jq_label="($("$rkt_jq" --version)) "
+  rkt_jq_label="($("$rkt_jq" --version), $("$rkt_shell" -c 'echo "bash $BASH_VERSION"')) "
 
   rkt_tool="sample-tool"
   rkt_names=""
@@ -70,9 +79,25 @@ while IFS= read -r rkt_jq; do
     "Do you approve the release notes for mysample-tool 1.2.3, so the release can go ahead?"
   rkt_doesnt "with an underscore after it" "release sample-tool_2"
   rkt_doesnt "with a digit after it" "release sample-tool2"
-  rkt_doesnt "with an underscore for its hyphen" "release sample_tool"
-  rkt_doesnt "with a space for its hyphen" "release sample tool"
   rkt_doesnt "no words" ""
+
+  # However speech-to-text spells it: any case, and any spacing where the name
+  # has a hyphen or a boundary between two characters, all from the name.
+  rkt_names_it "run together, in mixed case" "release sAmPlEtOoL 1.2.3"
+  rkt_names_it "with a space for its hyphen, in mixed case" "release SAMPLE tOOL 1.2.3"
+  rkt_names_it "with a space for its hyphen" "release sample tool"
+  rkt_names_it "with an underscore for its hyphen" "release sample_tool"
+  rkt_names_it "run together" "release sampletool."
+  rkt_names_it "with spaces around its hyphen" "release sample - tool now"
+  rkt_names_it "with spaces around an underscore" "release sample _ tool now"
+  rkt_names_it "with a run of spaces and a line break for its hyphen" $'release sample  \n tool'
+  rkt_names_it "split at another boundary between its characters" "release sam ple tool"
+  rkt_names_it "with a space for its hyphen, with a possessive" "Sample Tool's notes look good"
+  rkt_doesnt "with a space for its hyphen, inside another word" "release mysample tool"
+  rkt_doesnt "run together, inside another word" "release sampletools"
+  rkt_doesnt "with a space for its hyphen, a longer name after it" "release sample tool-extras"
+  rkt_doesnt "with two underscores for its hyphen" "release sample__tool"
+  rkt_doesnt "with a full stop for its hyphen" "release sample.tool"
 
   rkt_names="Q+, Q Plus, q-plus"
   rkt_names_it "the first of several names" "release Q+"
@@ -82,18 +107,51 @@ while IFS= read -r rkt_jq; do
   rkt_names_it "a name of two words" "Release Q Plus"
   rkt_names_it "a name of two words, with a line break and spaces between" $'release q\n  plus now'
   rkt_names_it "a hyphenated name, in capitals, with a possessive" "Q-PLUS's notes look good"
+  rkt_names_it "a name of two words, run together" "release qplus"
   rkt_doesnt "only a name's first letter" "release Q"
   rkt_doesnt "a name with a +, with another + after it" "release Q++"
   rkt_doesnt "a name with a +, with a + before it" "release C+Q+"
   rkt_doesnt "a name with a +, with a letter after it" "release Q+x"
   rkt_doesnt "a name of two words, inside a longer word" "release Q Plusses"
-  rkt_doesnt "a name of two words, run together" "release qplus"
   rkt_doesnt "a hyphenated name inside another word" "release q-plus-extras"
   rkt_doesnt "RK_TOOL, when RK_APPROVAL_NAMES names the app" "release sample-tool"
 
+  # A symbol spoken: every form from the one name, none listed by the app.
+  rkt_names="Q+"
+  rkt_names_it "a + spoken, with a space" "release q plus"
+  rkt_names_it "a + with a space before it" "release Q + 1.2.3."
+  rkt_names_it "a + right after it" "release q+"
+  rkt_names_it "a + spoken, with an underscore" "release q_plus"
+  rkt_names_it "a + spoken, with a hyphen, in capitals" "release Q-PLUS"
+  rkt_names_it "a + spoken, run together" "release QPlus now"
+  rkt_names_it "a + spoken, with a possessive" "Q plus's notes look good"
+  rkt_doesnt "only its letter, a number after a + beside it" "release Q +1"
+  rkt_doesnt "only its letter, a number right after a +" "release Q+1"
+  rkt_doesnt "a + spoken, inside a longer word" "release Q plusses"
+  rkt_doesnt "a + spoken, with a + after it" "release Q plus+"
+  rkt_doesnt "a + spoken, with a letter before it" "release CQ plus"
+  rkt_doesnt "only its letter" "release Q now"
+  rkt_names="C++"
+  rkt_names_it "two of a symbol, each spoken" "release c plus plus"
+  rkt_names_it "two of a symbol, one spoken" "release C plus +"
+  rkt_doesnt "two of a symbol, one missing" "release C plus now"
+
   rkt_names="x.y"
   rkt_names_it "a name with a full stop" "release x.y now"
+  rkt_names_it "a name with a full stop, spoken" "release x dot y now"
+  rkt_names_it "a name with a full stop, with spaces around it" "release x . y now"
   rkt_doesnt "a name with a full stop, any character in its place" "release xay now"
+  rkt_doesnt "a name with a full stop, none in its place" "release x y now"
+
+  rkt_names="R&D, at@home"
+  rkt_names_it "an & spoken" "release r and d"
+  rkt_names_it "an @ spoken" "release at at home"
+  rkt_doesnt "an & spoken, inside a longer word" "release r and dee"
+
+  rkt_names="-, _ "
+  rkt_named "" "$rkt_names" "release - now" "release - now"
+  rkt_check "${rkt_jq_label}names of nothing but a hyphen and an underscore: exits 2, naming nothing" \
+    test "$rkt_status" = 2
 
   # Every combination of the whole message and the quoted words.
   rkt_names=""
@@ -109,7 +167,14 @@ while IFS= read -r rkt_jq; do
   rkt_named sample-tool "" "Go ahead" "Go ahead" "message m-0001"
   rkt_check "${rkt_jq_label}neither names it: exits 1, saying to ask again, never how to quote" \
     eval 'test "$rkt_status" = 1 && rkt_says "message m-0001 doesn'"'"'t name sample-tool" && rkt_not_says "quote"'
-done <<<"$rkt_jqs"
+  rkt_named sample-tool "" "Release Sample Tool 1.2.3." "Sample tool" "message m-0001"
+  rkt_check "${rkt_jq_label}both name it as speech spells it: goes on, saying nothing" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named sample-tool "" "Release Sample Tool 1.2.3." "Release Sample" "message m-0001"
+  rkt_check "${rkt_jq_label}...a quote cut inside it: exits 1, saying how to quote, the message's own words" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"Release Sample Tool 1.2.3.\", with no need to ask again."
+done <<<"$rkt_runs"
+rkt_shell="$BASH"
 
 rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
 rkt_jq_dir_found="${rkt_jq_dir_found%/*}"

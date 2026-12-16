@@ -1463,7 +1463,7 @@ reaches ReleaseKit.
 | `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
-| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them, and its refusals give the first |
+| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
@@ -1616,12 +1616,25 @@ rk_refuse_unless_named "$message" "$quoted_words" "message $message_id"
 ```
 
 `rk_refuse_unless_named MESSAGE QUOTED [WHAT]` returns 0 when both hold one of
-`RK_APPROVAL_NAMES` as a word of its own. A name counts in any case, with any
-run of whitespace for each space in it, followed by a possessive or
+`RK_APPROVAL_NAMES` as a word of its own. A name counts however
+speech-to-text spells it, every form derived from the name itself, so an app
+lists no spoken forms of its own:
+
+- **In any case:** "SAMPLE-tool", "sAmPlE-ToOl".
+- **With any spacing** wherever the name has a space, a `-`, a `_` or a
+  boundary between two of its characters: any run of whitespace, one `-` or
+  `_` (with spaces around it or not), or nothing. "sample tool",
+  "sample_tool", "sampletool" and "sample - tool" each name `sample-tool`.
+- **With a symbol's spoken word in its place,** from ReleaseKit's one table:
+  `+` plus, `&` and, `@` at, `#` sharp or hash, `.` dot, `/` slash. "Q plus",
+  "Q +", "Q+", "q_plus" and "Q-PLUS" each name `Q+`.
+
+It must still name the app as a whole: followed by a possessive or
 punctuation, but not beside a letter, a digit, `_`, `-` or any other character
-one of the names holds: "Release Sample-Tool's notes" names `sample-tool`,
-while "sample", "sample-tool-extras" and "mysample-tool" don't, and "Q++"
-doesn't name `Q+`. Otherwise it refuses the release, in plain words naming no
+one of the names holds. "Release Sample-Tool's notes" names `sample-tool`,
+while "sample", "sample-tool-extras", "sample tool-extras" and
+"mysample-tool" don't, and "Q++", "Q+1" and "Q +1" don't name `Q+`. Otherwise
+it refuses the release, in plain words naming no
 person, `NAME` the first of `RK_APPROVAL_NAMES` and `WHAT` the message as the
 app names it (`the approving message` when it doesn't):
 

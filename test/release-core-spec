@@ -167,6 +167,8 @@ refuses "a message and words naming the app, as RK_TOOL names it, pass the appro
   env RKT_APPROVE=named RKT_MESSAGE="The notes look good. Release Sample-Tool's notes" RKT_WORDS="Release Sample-Tool's notes" bin/release
 refuses "a message and words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
+refuses "a message and words naming the app as speech-to-text spells it pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_MESSAGE="Release SAMPLE tool 1.2.3." RKT_WORDS="Release sampletool" bin/release
 refuses "a message not naming the app" 1 \
   "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
   env RKT_APPROVE=named RKT_MESSAGE="release sample-tool-extras's fix" RKT_WORDS="release sample-tool" bin/release

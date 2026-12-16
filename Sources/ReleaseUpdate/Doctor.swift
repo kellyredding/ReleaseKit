@@ -62,9 +62,11 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 /// against the record's version and commit; each signature, and its signer
 /// against the record's pin (`--certificate-sha1` in its place); each
 /// privacy grant the record says the bundles hold, against the privacy log;
-/// and every other copy of each bundle that
-/// Launch Services knows by its identifier. Exit 0 when all are ok, 1 when
-/// one is off, 2 for words it doesn't take.
+/// and, for each bundle, its registration with Launch Services at its
+/// installed path, and every other copy Launch Services knows by its
+/// identifier, unregistering each an Xcode build left. It changes nothing
+/// else. Exit 0 when all are ok, 1 when one is off, 2 for words it doesn't
+/// take.
 public enum Doctor {
     static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
         + "LaunchServices.framework/Support/lsregister"
@@ -154,8 +156,23 @@ public enum Doctor {
             if let dump, dump.status == 0 {
                 let registered = registeredBundles(String(decoding: dump.stdout, as: UTF8.self))
                 for bundle in installedBundles {
+                    findings.append(registrationFinding(name: bundle.name, installed: bundle.url, registered: registered))
+                    // An Xcode build's copy shares the identifier, and Spotlight
+                    // and open -a can pick it: it is unregistered, and said.
+                    let here = bundle.url.resolvingSymlinksInPath().path
+                    let builds = Set(registered
+                        .filter { $0.identifier == bundle.identifier && isXcodeBuild($0.path)
+                            && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path != here }
+                        .map(\.path)).sorted()
+                    for path in builds {
+                        let done = try? await runner.ask([tool, "-u", path])
+                        findings.append(done?.status == 0
+                            ? .ok("Launch Services: unregistered \(path), an Xcode build's copy of \(bundle.identifier)")
+                            : .off("Launch Services: \(path), an Xcode build's copy of \(bundle.identifier),"
+                                + " couldn't be unregistered; remove it, or run lsregister -u on it"))
+                    }
                     findings.append(launchServicesFinding(identifier: bundle.identifier, installed: bundle.url,
-                                                          registered: registered))
+                                                          registered: registered.filter { !builds.contains($0.path) }))
                 }
             } else {
                 findings.append(.off("Launch Services: lsregister -dump failed, so other copies of the app can't be looked for"))
@@ -332,6 +349,24 @@ public enum Doctor {
         }
         close()
         return found
+    }
+
+    /// A copy an Xcode development build left registered: under DerivedData,
+    /// or in a build folder's products.
+    static func isXcodeBuild(_ path: String) -> Bool {
+        path.contains("/DerivedData/") || path.contains("/Build/Products/")
+    }
+
+    /// Whether Launch Services knows the installed bundle at its own path:
+    /// without that, Spotlight and open -a find no copy, or another.
+    static func registrationFinding(name: String, installed: URL,
+                                    registered: [(path: String, identifier: String)]) -> DoctorFinding {
+        let here = installed.resolvingSymlinksInPath().path
+        guard registered.contains(where: { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == here }) else {
+            return .off("Launch Services: \(name) isn't registered at \(installed.path), so Spotlight and open -a"
+                + " may not find it; open it once, or run lsregister -f on it")
+        }
+        return .ok("Launch Services: \(name) is registered at \(installed.path)")
     }
 
     static func launchServicesFinding(identifier: String, installed: URL,

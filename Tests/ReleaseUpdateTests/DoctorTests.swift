@@ -80,9 +80,10 @@ final class DoctorTests: XCTestCase {
     /// The privacy log as the installer's spec stands it in (privacy-grant-spec):
     /// a header, then LOGLINE as tccd's message; LOGSTATUS non-zero, unreadable.
     private func runner(version: String = "example-tool 0.0.2", verifies: Int32 = 0, adhoc: Bool = false,
-                        extra: String = "", logLine: String? = nil, logStatus: Int32 = 0) -> FakeRunner {
+                        extra: String = "", logLine: String? = nil, logStatus: Int32 = 0,
+                        registered: Bool = true, unregisters: Int32 = 0) -> FakeRunner {
         let certificate = self.certificate
-        let installed = apps.appendingPathComponent("Example.app").path
+        let installed = registered ? apps.appendingPathComponent("Example.app").path : "/Volumes/Elsewhere/Example.app"
         var log = "Timestamp               Ty Process[PID:TID]\n"
         if let logLine { log += "2026-12-15 10:00:00.000 E  tccd[123:456] \(logLine)\n" }
         return FakeRunner(onPath: ["lsregister"], replies: [
@@ -93,6 +94,7 @@ final class DoctorTests: XCTestCase {
                 guard !adhoc, let prefix = argv.first(where: { $0.hasPrefix("--extract-certificates=") }) else { return }
                 try? certificate.write(to: URL(fileURLWithPath: String(prefix.dropFirst("--extract-certificates=".count)) + "0"))
             })),
+            (["/fake/bin/lsregister", "-u"], FakeReply(status: unregisters)),
             (["/fake/bin/lsregister", "-dump"], FakeReply(stdout: Data((dump + """
 
             --------------------------------------------------------------------------------
@@ -123,8 +125,9 @@ final class DoctorTests: XCTestCase {
         ok   bin/example-tool: signed by certificate \(pin), the pinned certificate
         ok   bin/releasekit-update: signed by certificate \(pin), the pinned certificate
         ok   Example.app: signed by certificate \(pin), the pinned certificate
+        ok   Launch Services: Example.app is registered at \(apps.path)/Example.app
         ok   Launch Services: no other copy of com.example.example-tool
-        All 9 checks are ok.
+        All 10 checks are ok.
         """)
         XCTAssertEqual(lines.err, "")
     }
@@ -231,7 +234,7 @@ final class DoctorTests: XCTestCase {
         XCTAssertTrue(lines.out.contains(
             "off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); install the app again"),
             lines.out)
-        XCTAssertTrue(lines.out.hasSuffix("1 of 9 checks are off."), lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("1 of 10 checks are off."), lines.out)
         try install()
 
         (status, lines) = await doctor(runner: runner(version: "example-tool 0.0.1"))
@@ -259,13 +262,55 @@ final class DoctorTests: XCTestCase {
         (status, lines) = await doctor(runner: runner(extra: """
         --------------------------------------------------------------------------------
         bundle id:                  Example (0x3c1)
-        path:                       /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x3c2)
+        path:                       /Applications/Example.app (0x3c2)
         identifier:                 com.example.example-tool
         """))
         XCTAssertEqual(status, 1)
         XCTAssertTrue(lines.out.contains("off  Launch Services knows other copies of com.example.example-tool, which open in"
-            + " its place: /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app;"
-            + " remove each, or unregister it with lsregister -u"), lines.out)
+            + " its place: /Applications/Example.app; remove each, or unregister it with lsregister -u"), lines.out)
+    }
+
+    private let xcodeCopies = """
+    --------------------------------------------------------------------------------
+    bundle id:                  Example (0x3c1)
+    path:                       /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x3c2)
+    identifier:                 com.example.example-tool
+    --------------------------------------------------------------------------------
+    bundle id:                  Example (0x3d1)
+    path:                       /Users/example/src/example/Build/Products/Release/Example.app (0x3d2)
+    identifier:                 com.example.example-tool
+    """
+
+    func testAnXcodeBuildsCopiesAreUnregisteredAndSaid() async throws {
+        let fake = runner(extra: xcodeCopies)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 0, lines.out)
+        let derived = "/Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app"
+        let products = "/Users/example/src/example/Build/Products/Release/Example.app"
+        XCTAssertEqual(fake.calls.filter { $0.argv.count > 1 && $0.argv[1] == "-u" }.map(\.argv),
+                       [["/fake/bin/lsregister", "-u", derived], ["/fake/bin/lsregister", "-u", products]])
+        XCTAssertTrue(lines.out.contains(
+            "ok   Launch Services: unregistered \(derived), an Xcode build's copy of com.example.example-tool"), lines.out)
+        XCTAssertTrue(lines.out.contains(
+            "ok   Launch Services: unregistered \(products), an Xcode build's copy of com.example.example-tool"), lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Launch Services: no other copy of com.example.example-tool"), lines.out)
+    }
+
+    func testAnXcodeCopyThatWontUnregisterIsOff() async throws {
+        let (status, lines) = await doctor(runner: runner(extra: xcodeCopies, unregisters: 1))
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  Launch Services: /Users/example/src/example/Build/Products/Release/Example.app,"
+            + " an Xcode build's copy of com.example.example-tool, couldn't be unregistered; remove it, or run"
+            + " lsregister -u on it"), lines.out)
+    }
+
+    func testABundleLaunchServicesHasntRegisteredAtItsPathIsOff() async throws {
+        let fake = runner(registered: false)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  Launch Services: Example.app isn't registered at \(apps.path)/Example.app,"
+            + " so Spotlight and open -a may not find it; open it once, or run lsregister -f on it"), lines.out)
+        XCTAssertFalse(fake.calls.contains { $0.argv.count > 1 && $0.argv[1] == "-u" }, "only an Xcode build's copy goes")
     }
 
     func testABundleNotInstalledIsOffAndItsSignerAndCopiesUnasked() async throws {

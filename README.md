@@ -1713,15 +1713,21 @@ the installer test's `--helper` holds it there).
   --strict`, `--deep` for a bundle), and its signer against the pinned
   certificate; each privacy grant the record's `privacy_grants` names, for
   each bundle, against the privacy log, as the installer reads it ("A
-  privacy grant the app holds"); and, for each bundle, every other copy Launch Services knows
-  by its identifier (`lsregister -dump`), which can open in its place. It
+  privacy grant the app holds"); and, for each bundle, its registration
+  with Launch Services (`lsregister -dump`), off when no registered entry is
+  its installed path, and every other copy Launch Services knows by its
+  identifier, which can open in its place: a copy an Xcode build left, under
+  `DerivedData` or a `Build/Products` folder, is unregistered
+  (`lsregister -u`), each said in an `ok` line of its own, and any other is
+  off. It
   exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
   take. `--apps-dir DIR` is where bundles install, `RK_APPS_DIR`
   (`~/Applications` when not given). Each signer is held to the install
   record's `certificate_sha1`, the pin `bin/package` recorded when it signed
   with the release identity; an ad hoc install records none, so each signer
   is shown and held to no pin. `--certificate-sha1 SHA1` holds them to that
-  certificate instead. It changes nothing.
+  certificate instead. It changes nothing but those Xcode builds'
+  registrations.
 - **It is never on `PATH` and has no `--version`:** `--version` alone is a
   usage error (exit 2), so an app's own version checks skip every name in
   `RK_HELPERS`.

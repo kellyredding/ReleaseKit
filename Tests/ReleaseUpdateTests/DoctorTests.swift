@@ -326,11 +326,37 @@ final class DoctorTests: XCTestCase {
     }
 
     func testAnXcodeCopyThatWontUnregisterIsOff() async throws {
-        let (status, lines) = await doctor(runner: runner(extra: xcodeCopies, unregisters: 1))
+        let kept = scratch.appendingPathComponent("src/example/Build/Products/Release/Example.app")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        let (status, lines) = await doctor(runner: runner(extra: """
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3d1)
+        path:                       \(kept.path) (0x3d2)
+        identifier:                 com.example.example-tool
+        """, unregisters: 1))
         XCTAssertEqual(status, 1, lines.out)
-        XCTAssertTrue(lines.out.contains("off  Launch Services: /Users/example/src/example/Build/Products/Release/Example.app,"
-            + " an Xcode build's copy of com.example.example-tool, couldn't be unregistered; remove it, or run"
-            + " lsregister -u on it"), lines.out)
+        XCTAssertTrue(lines.out.contains("off  Launch Services: \(kept.path), an Xcode build's copy of"
+            + " com.example.example-tool, couldn't be unregistered; remove it, or run lsregister -u on it"), lines.out)
+    }
+
+    /// lsregister -u may refuse a path that is no longer there, while Launch
+    /// Services keeps listing it: a copy gone from disk can't open in the
+    /// app's place, so it is never off, run after run.
+    func testAnXcodeCopyGoneFromDiskThatWontUnregisterIsNeverOff() async throws {
+        for _ in 1...2 {
+            let fake = runner(extra: xcodeCopies, unregisters: 1)
+            let (status, lines) = await doctor(runner: fake)
+            XCTAssertEqual(status, 0, lines.out)
+            for path in ["/Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app",
+                         "/Users/example/src/example/Build/Products/Release/Example.app"] {
+                XCTAssertTrue(lines.out.contains("ok   Launch Services: \(path), an Xcode build's copy of"
+                    + " com.example.example-tool, is gone from disk, so it can't open in its place"), lines.out)
+            }
+            XCTAssertEqual(fake.calls.filter { $0.argv.count > 1 && $0.argv[1] == "-u" }.count, 2,
+                           "each is still asked to go")
+            XCTAssertTrue(lines.out.contains("ok   Launch Services: no other copy of com.example.example-tool"), lines.out)
+            XCTAssertFalse(lines.out.contains("off  "), lines.out)
+        }
     }
 
     func testABundleLaunchServicesHasntRegisteredAtItsPathIsOff() async throws {

@@ -1875,8 +1875,11 @@ or "M of N checks are off.". The findings, in order:
    aren't this install's to judge (an install in a sandboxed `HOME` is never
    registered at its path). Otherwise each copy an Xcode build left with its
    identifier, under `DerivedData` or a `Build/Products` folder, is
-   unregistered (`lsregister -u`), each said in an `ok` line of its own; and
-   any other copy with its identifier, which can open in its place, is off.
+   unregistered (`lsregister -u`), each said in an `ok` line of its own (one
+   gone from disk that `lsregister -u` won't take off the list is `ok` too,
+   saying so, since it can't open in its place, so it never reads as off run
+   after run); and any other copy with its identifier, which can open in its
+   place, is off.
 
 It exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
 take, with its usage. It changes nothing but those Xcode builds'

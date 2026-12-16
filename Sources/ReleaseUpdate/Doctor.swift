@@ -179,10 +179,19 @@ public enum Doctor {
                         .map(\.path)).sorted()
                     for path in builds {
                         let done = try? await runner.ask([tool, "-u", path])
-                        findings.append(done?.status == 0
-                            ? .ok("Launch Services: unregistered \(path), an Xcode build's copy of \(bundle.identifier)")
-                            : .off("Launch Services: \(path), an Xcode build's copy of \(bundle.identifier),"
-                                + " couldn't be unregistered; remove it, or run lsregister -u on it"))
+                        if done?.status == 0 {
+                            findings.append(.ok("Launch Services: unregistered \(path), an Xcode build's copy of"
+                                + " \(bundle.identifier)"))
+                        } else if !FileManager.default.fileExists(atPath: path) {
+                            // A copy gone from disk can't open in the app's
+                            // place, and lsregister -u may never take it off
+                            // the list: off for it would be off on every run.
+                            findings.append(.ok("Launch Services: \(path), an Xcode build's copy of"
+                                + " \(bundle.identifier), is gone from disk, so it can't open in its place"))
+                        } else {
+                            findings.append(.off("Launch Services: \(path), an Xcode build's copy of"
+                                + " \(bundle.identifier), couldn't be unregistered; remove it, or run lsregister -u on it"))
+                        }
                     }
                     findings.append(launchServicesFinding(identifier: bundle.identifier, installed: bundle.url,
                                                           registered: registered.filter { !builds.contains($0.path) }))

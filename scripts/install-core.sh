@@ -53,8 +53,8 @@
 #                  restart it now)
 #   RK_ROOT_VAR    the name of the variable the app's own commands read its
 #                  root from (A_TOOL_ROOT, say): set to anything but
-#                  RK_ROOT_DIR, as a test sandboxing the root sets it, the
-#                  install is refused (default: none)
+#                  RK_ROOT_DIR (a trailing / aside), as a test sandboxing the
+#                  root sets it, the install is refused (default: none)
 #
 # bin/assemble writes rki_fetch first, from the app's fetch setting: gh (a
 # release fetched through gh) or curl (a public repository's release, through
@@ -202,10 +202,17 @@ fi
 if [[ -n "${RK_SANDBOX:-}" ]] && ! $rki_sandboxed; then
   rk_die "RK_SANDBOX is set, so this is a test's install, but HOME ($HOME) is this account's own home, or it can't tell; nothing was installed. A test installs only into a sandboxed HOME."
 fi
+# PATH without its trailing slashes, / itself kept, so /x/ is /x.
+# Usage: rki_unslashed PATH
+rki_unslashed() {
+  local rki_p="$1"
+  while [[ "$rki_p" == ?*/ ]]; do rki_p="${rki_p%/}"; done
+  printf '%s' "$rki_p"
+}
 if [[ -n "${RK_ROOT_VAR:-}" ]]; then
   [[ "$RK_ROOT_VAR" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || rk_die "RK_ROOT_VAR takes the name of the app's root variable, not $RK_ROOT_VAR"
   rki_root_set="${!RK_ROOT_VAR:-}"
-  if [[ -n "$rki_root_set" && "$rki_root_set" != "$RK_ROOT_DIR" ]]; then
+  if [[ -n "$rki_root_set" && "$(rki_unslashed "$rki_root_set")" != "$(rki_unslashed "$RK_ROOT_DIR")" ]]; then
     rk_die "$RK_ROOT_VAR is set to $rki_root_set, not $RK_ROOT_DIR, where this installer installs $RK_DISPLAY_NAME, as a test that sandboxes the app's root and not HOME sets it; nothing was installed. A test's install sets RK_SANDBOX and a sandboxed HOME, with $RK_ROOT_VAR unset or $RK_ROOT_DIR; anything else, unset $RK_ROOT_VAR."
   fi
 fi

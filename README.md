@@ -291,7 +291,8 @@ before touching anything, unless `HOME` is a sandbox, never this account's
 own home, which it reads from the password database (bash's `~name` for `id
 -un`), never from `HOME`. And an app whose own commands read their root from
 a variable names it, `RK_ROOT_VAR=EXAMPLE_TOOL_ROOT` in `install.app.sh`: set
-to anything but `RK_ROOT_DIR`, as a test that sandboxed the app's root and
+to anything but `RK_ROOT_DIR` (a trailing `/` aside, so `$HOME/.example-tool/`
+is the same), as a test that sandboxed the app's root and
 not `HOME` sets it, the install is refused, naming the variable. So a spec
 that runs a stale update, which fetches and runs `install.sh`, can't replace
 the live app with an old release. An install with neither, a person's own,
@@ -1486,7 +1487,7 @@ reaches ReleaseKit.
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
-| `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR`, as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
+| `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR` (a trailing `/` aside: `/x/` is `/x`), as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |

@@ -376,6 +376,14 @@ rkt_check "...with the app's root elsewhere: refused, naming it" \
 harness_installs "$stand_in_home"
 rkt_check "a person's own install, nothing set: installs into this account's home" \
   eval 'test "$rkt_status" = 0 && test -x "$stand_in_home/.example-tool/bin/example-tool"'
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool/"
+rkt_check "...with the app's root at the installer's own and a trailing /: the same folder, installs" \
+  eval 'test "$rkt_status" = 0 && test -x "$stand_in_home/.example-tool/bin/example-tool"'
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool//"
+rkt_check "...and with two: installs" test "$rkt_status" = 0
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool-other/"
+rkt_check "...another folder with a trailing /: still refused, naming it as set" \
+  eval 'test "$rkt_status" = 1 && rkt_says "EXAMPLE_TOOL_ROOT is set to $stand_in_home/.example-tool-other/, not"'
 rm -rf "${stand_in_home:?}"
 
 echo "install-core: the pin the archive's manifest records"

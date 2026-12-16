@@ -506,13 +506,13 @@ final class UpdaterTests: XCTestCase {
 
     func testHelpShowsWhatAnInstallReplacesOnAsManyLinesAsItHolds() {
         var twoLines = settings
-        twoLines.installs = "Updates ~/.example-tool and Example Tool.app. A running copy\nkeeps running; restart it when you are ready."
+        twoLines.installs = "Updates ~/.example-tool and Example Tool.app. A running copy\nis restarted, or the install says to restart it now."
         let help = Updater(settings: twoLines, runner: FakeRunner()).helpText().split(separator: "\n", omittingEmptySubsequences: false)
 
         let first = help.firstIndex(of: "Updates ~/.example-tool and Example Tool.app. A running copy")
         XCTAssertNotNil(first, "\(help)")
         guard let first else { return }
-        XCTAssertEqual(help[first + 1], "keeps running; restart it when you are ready.")
+        XCTAssertEqual(help[first + 1], "is restarted, or the install says to restart it now.")
         XCTAssertEqual(help[first - 1], "")
         XCTAssertEqual(help[first + 2], "")
     }

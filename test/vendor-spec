@@ -348,7 +348,7 @@ helper_app="$rkt_tmp/helper-app"
 rkt_sample_app "$snapshot" "$helper_app"
 cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
 RK_HELPERS="releasekit-update"
-RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nkeeps running; restart it when you are ready.'
+RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nis restarted, or the install says to restart it now.'
 [ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"
 EOF
 printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
@@ -386,7 +386,7 @@ minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = 
 rkt_check "...built for the app's arm64 alone and its macOS 14" \
   test "$(lipo -archs "$uv_pkg/bin/releasekit-update")/$(minos_of "$uv_pkg/bin/releasekit-update")" = arm64/14.0
 rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
-  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nkeeps running; restart it when you are ready.", "fetch": "gh", "display_name": "sample-tool"},' \
+  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted, or the install says to restart it now.", "fetch": "gh", "display_name": "sample-tool"},' \
   "$uv_pkg/manifest.json"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
 rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'
@@ -399,7 +399,7 @@ rkt_run "$rkt_tmp" uv "$uv_helper" help
 rkt_check "installed, it reads its settings from the install record: its help is the app's update" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes" && rkt_says "Releases install through install.sh on example/sample-tool'"'"'s default branch,"'
 rkt_check "...RK_UPDATE_INSTALLS's two lines as two lines" \
-  eval 'rkt_says "A running \"viewer\"" && grep -qx "keeps running; restart it when you are ready." "$rkt_tmp/out"'
+  eval 'rkt_says "A running \"viewer\"" && grep -qx "is restarted, or the install says to restart it now." "$rkt_tmp/out"'
 rkt_run "$rkt_tmp" uv "$uv_helper" --version
 rkt_check "it has no --version: a usage error, 2" test "$rkt_status" = 2
 uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"

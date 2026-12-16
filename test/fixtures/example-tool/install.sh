@@ -149,7 +149,7 @@ say "example-tool $new_version is installed."
 if [[ "$cur_version" == "not installed" ]]; then
   say "First time here? example-tool --help lists its commands."
 else
-  say "A running example-tool keeps running; restart it when you are ready to switch."
+  say "Restart a running example-tool now, so it runs the version just installed."
 fi
 
 # What the new install looks like from a new shell. A problem found here is

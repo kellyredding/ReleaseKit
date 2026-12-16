@@ -21,7 +21,7 @@
 # declare or local at its top level would make a variable of that function's.
 #
 # What the loader decided is in RK_KEY_SOURCE_STATE: own (the app defines
-# one of the four functions itself), none (no path), missing (nothing at the
+# any of the five functions itself), none (no path), missing (nothing at the
 # path), writable (another user could change it: its group or anyone may
 # write it or a folder above it, or it or a folder above it is another user's
 # than this one's and root's; it isn't sourced),

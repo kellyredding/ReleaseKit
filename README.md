@@ -985,7 +985,7 @@ called again, or in a subshell after, it answers as before and says nothing.
 It returns 0 only when the file is ready, and leaves what it decided in
 `RK_KEY_SOURCE_STATE`:
 
-- `own`: the app defines `rk_key_source` itself, or any of the other three
+- `own`: the app defines `rk_key_source` itself, or any of the other four
   functions below, which wins; the file is never sourced, so nothing of the
   app's is replaced or removed.
 - `none` (no path) or `missing` (nothing there): nothing is said, and the key
@@ -1542,6 +1542,7 @@ alone.
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_source_possible SIGNING` | `rk_key_source_can_take` | asked whether the key source could take `SIGNING` now, in a subshell under `set -e` (which bash 5 ignores there when the caller tests it in an `if`, so it answers with its status alone); it prints nothing and must end on its own. An installed key source must define it | 0 when it could take it now; anything else, or anything printed, is "it couldn't" |
 | `rk_key_source_way SIGNING LABEL` | signing | once a signing has a key source hook, just before `rk_key_source`, in a subshell under `set -e`, the caller's `set -e` given back as found; it must end on its own. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words saying where the key is about to come from, for `LABEL`; its first line is shown on stderr as it is, and nothing when it prints nothing, fails or isn't defined. It runs apart from `rk_key_source`, so nothing it learns reaches the hook, and a source that asks something in both may hear two answers |
+| `rk_key_source_help` | release (`rk_relay_help`, `rk_refuse_unrelayed`) | for `bin/release --help` and its refusal of an agent's unrelayed release, the key source loaded first when signing hasn't yet, in a subshell under `set -e`. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words about how a release's signing reaches its approver; its first line is shown as it is, and nothing when it prints nothing, fails or isn't defined |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |

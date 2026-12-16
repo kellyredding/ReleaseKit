@@ -46,7 +46,9 @@ An app moving from 0.4 changes what each of these touches:
   with `installer=assembled`: a program in one and not the other refuses
   the build ("Settings and hooks", `RK_BINARIES`).
 - **An installed key source or approval source another user could change is
-  never loaded** ("An installed key source").
+  never loaded:** one its group or anyone may write, one another user owns,
+  or one below a folder, up to `/`, that others may write or that another
+  user than root owns ("An installed key source").
 
 ## Requirements
 
@@ -897,7 +899,11 @@ It returns 0 only when the file is ready, and leaves what it decided in
   above the file a link names), up to `/`, one that isn't root's with the
   sticky bit, as `/tmp` is: "… the key source at FILE is in FOLDER, which
   users other than its owner can change, so it wasn't loaded; to load it,
-  run: chmod go-w FOLDER".
+  run: chmod go-w FOLDER". Or a folder above it (or above the file a link
+  names), up to `/`, belongs to another user than the one running and root,
+  who could rename the file away and put another in its place: "… the key
+  source at FILE is in FOLDER, which belongs to OWNER, not USER, so it wasn't
+  loaded; install it again in a folder of USER's own".
 - `old`: the file returned non-zero when sourced, or lacks one of the
   functions below (one guarded on a function this ReleaseKit hasn't defines
   nothing, so reads as this): "Signing at this machine: the key source at
@@ -976,8 +982,8 @@ what it decided in `RK_APPROVAL_SOURCE_STATE`:
 - `missing`, `writable` or `old`: one line naming the file ("Approving at
   this machine: there's no approval source at FILE", "… can be changed by
   users other than its owner, so it wasn't loaded; to load it, run: chmod
-  go-w FILE", or the key source's other two lines for another user's file
-  and a folder others may write, "… is older than APP's release; install it
+  go-w FILE", or the key source's other three lines for another user's file,
+  a folder others may write and a folder another user owns, "… is older than APP's release; install it
   again"). A dry run
   goes on with no approval check; a real release is refused: "bin/release:
   no approval source could be loaded, so nothing can approve this release; a

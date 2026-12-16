@@ -17,9 +17,11 @@ rk_source_first() {
 # Succeeds when another user could change FILE, so it must never be sourced
 # into a shell that reads the release key, and sets rk_source_why: writable
 # (its group or anyone may write the file, or what a link names), owner (the
-# file isn't this user's; rk_source_who is whose) or folder (its group or
+# file isn't this user's; rk_source_who is whose), folder (its group or
 # anyone may write rk_source_where, a folder above the file or above what a
-# link names, which isn't root's with the sticky bit, as /tmp is).
+# link names, which isn't root's with the sticky bit, as /tmp is) or
+# folder-owner (that folder belongs to rk_source_who, neither this user nor
+# root).
 # Usage: rk_source_unsafe FILE
 rk_source_unsafe() {
   local rksf_path="$1" rksf_mode rksf_uid rksf_hops=0 rksf_target
@@ -55,15 +57,24 @@ rk_source_folder_of() {
 
 # Succeeds, setting rk_source_why and rk_source_where, when DIR or a folder
 # above it, followed through links, may be written by its group or anyone and
-# isn't root's with the sticky bit. Usage: rk_source_unsafe_folder DIR
+# isn't root's with the sticky bit (folder), or belongs to another user than
+# this one and root (folder-owner; rk_source_who is whose), who could rename
+# the file away and put another in its place, as ssh refuses such a folder.
+# Usage: rk_source_unsafe_folder DIR
 rk_source_unsafe_folder() {
-  local rksf_dir rksf_mode rksf_uid
+  local rksf_dir rksf_mode rksf_uid rksf_me
   rksf_dir="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)" || return 1
+  rksf_me="$(id -u)"
   while :; do
     read -r rksf_mode _ rksf_uid _ <<<"$(ls -lnd -- "$rksf_dir" 2>/dev/null)"
     if [[ "${rksf_mode:5:1}" == w || "${rksf_mode:8:1}" == w ]] \
        && ! [[ "${rksf_mode:9:1}" == [tT] && "$rksf_uid" == 0 ]]; then
       rk_source_why=folder rk_source_where="$rksf_dir"
+      return 0
+    fi
+    if [[ -n "$rksf_uid" && "$rksf_uid" != 0 && "$rksf_uid" != "$rksf_me" ]]; then
+      rk_source_why=folder-owner rk_source_where="$rksf_dir"
+      read -r _ _ rk_source_who _ <<<"$(ls -ld -- "$rksf_dir" 2>/dev/null)"
       return 0
     fi
     [[ "$rksf_dir" != / ]] || return 1
@@ -86,6 +97,10 @@ rk_source_say_unsafe() {
     folder)
       rksf_folder="$(rk_source_shown "$rk_source_where")"
       echo "$1: the $2 at $rksf_shown is in $rksf_folder, which users other than its owner can change, so it wasn't loaded; to load it, run: chmod go-w $rksf_folder" ;;
+    folder-owner)
+      rksf_folder="$(rk_source_shown "$rk_source_where")"
+      rksf_me="$(id -un)"
+      echo "$1: the $2 at $rksf_shown is in $rksf_folder, which belongs to ${rk_source_who:-another user}, not $rksf_me, so it wasn't loaded; install it again in a folder of $rksf_me's own" ;;
   esac >&2
 }
 

@@ -21,7 +21,8 @@
 # What the loader decided is in RK_KEY_SOURCE_STATE: own (the app defines
 # one of the four functions itself), none (no path), missing (nothing at the
 # path), writable (another user could change it: its group or anyone may
-# write it or a folder above it, or it isn't this user's; it isn't sourced),
+# write it or a folder above it, or it or a folder above it is another user's
+# than this one's and root's; it isn't sourced),
 # old (the file lacks a function this ReleaseKit needs, or failed),
 # no-command (its command is neither on PATH nor in ~/.local/bin) or ready.
 

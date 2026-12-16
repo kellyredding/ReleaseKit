@@ -51,9 +51,16 @@ for kind in full plain guarded fails halfway unset prints; do approval_source "$
 # may write, each refused as the key source's are.
 other_ids="$rkt_tmp/other-ids"
 mkdir -p "$other_ids" "$home/open"
-printf '%s\n' '#!/bin/bash' 'case "$*" in -u) echo 4242 ;; -un) echo example-user ;; *) exec /usr/bin/id "$@" ;; esac' \
+printf '%s\n' '#!/bin/bash' \
+  'case "$*" in -u) echo "${RKT_ID_UID:-4242}" ;; -un) echo "${RKT_ID_NAME:-example-user}" ;; *) exec /usr/bin/id "$@" ;; esac' \
   >"$other_ids/id"
 chmod +x "$other_ids/id"
+# A root-owned file, this user's own once the stand-in id makes this user
+# root, reached through a link in ~/sources, a folder of the real user's.
+for root_file in /var/db/.AppleSetupDone /private/etc/hosts; do
+  [ ! -f "$root_file" ] || [ "$(stat -f %u "$root_file")" != 0 ] || break
+done
+ln -s "$root_file" "$sources/link-to-root.sh"
 # shellcheck disable=SC2034 # read in the eval'd checks
 owner_name="$(id -un)"
 approval_source "$home/open/plain.sh" plain
@@ -110,6 +117,9 @@ for shell in /bin/bash "$BASH"; do
   loads "$shell" PATH="$other_ids:/usr/bin:/bin" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh"
   rkt_check "$sh_name: another user's file: writable, never sourced, saying whose it is and the fix" \
     eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/sources/plain.sh belongs to $owner_name, not example-user, so it wasn'"'"'t loaded; install it again as example-user"'
+  loads "$shell" PATH="$other_ids:/usr/bin:/bin" RKT_ID_UID=0 RKT_ID_NAME=root RK_APPROVAL_SOURCE_PATH="$sources/link-to-root.sh"
+  rkt_check "$sh_name: a file in a folder another user owns: writable, never sourced, naming the folder, whose it is and the fix" \
+    eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/sources/link-to-root.sh is in ~/sources, which belongs to $owner_name, not root, so it wasn'"'"'t loaded; install it again in a folder of root'"'"'s own"'
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$home/open/plain.sh"
   rkt_check "$sh_name: a file below a folder anyone may write: writable, never sourced, naming the folder and the fix" \
     eval 'states writable && test "$(sourced)" = 0 && rkt_says "Approving at this machine: the approval source at ~/open/plain.sh is in ~/open, which users other than its owner can change, so it wasn'"'"'t loaded; to load it, run: chmod go-w ~/open"'

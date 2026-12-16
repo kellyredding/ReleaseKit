@@ -22,8 +22,8 @@
 # What the loader decided is in RK_APPROVAL_SOURCE_STATE: own (the app
 # defines one of the three functions itself), none (no path), missing (nothing
 # at the path), writable (another user could change it: its group or anyone
-# may write it or a folder above it, or it isn't this user's; it isn't
-# sourced), old (the file lacks a function this ReleaseKit needs, or failed),
+# may write it or a folder above it, or it or a folder above it is another
+# user's than this one's and root's; it isn't sourced), old (the file lacks a function this ReleaseKit needs, or failed),
 # or ready. A file whose command is neither on PATH nor in ~/.local/bin is
 # ready all the same, with a line saying so: it checks its command itself
 # where it needs it.

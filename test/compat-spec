@@ -1,24 +1,20 @@
 #!/usr/bin/env bash
-# An app on 0.4's names, choices and hooks sees what it saw on 0.4, byte for
+# An app on 0.5's names, choices and hooks sees what it saw on 0.5, byte for
 # byte: the sample app's help, packaging with releasekit-update as its helper,
+# a path it stages and installs, its Xcode component and its privacy grant,
 # codesign calls, manifest, 1Password at this machine failing, signed out and
 # waited for by a bad setting, a key source's identity refused, an installed
-# key source signing, too old, and standing in for a missing op, the refusals
-# its 0.4 tips followed, a release's dry run and its description, its approval
-# refused, its pinned installer's every run through gh, through curl and on an
-# archive it refuses, and test/installer's lines, the helper held by --helper.
-# Each is compared with fixtures/compat, written by this spec run against
-# v0.4.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once temporary
-# paths, commits, checksums, dates and sizes are masked. Lines meant for every
-# app, added to the fixtures by hand: the manifest's archs, min_macos and
-# binary_versions, which every archive carries, and, its install.sh being
-# pinned, the note after "bin/package --local --sign adhoc" that a pinned
-# install.sh refuses such a build; and the installer's closing line opening
-# the app's bundle, "Open APP with: …". Lines 0.5.0 drops for every app, taken
-# out of the fixtures by hand: each RK_TIP_ the app still sets, which 0.5.0
-# no longer reads or prints (README.md, "What 0.5.0 breaks"). gh, op, security, codesign, curl and swift
-# are fakes, PATH holds nothing else but the system's and jq, and HOME is a
-# sandbox.
+# key source signing, too old, and standing in for a missing op, a release's
+# dry run and its description, its approval refused, an installed approval
+# source's help, refusal and a real release refused when it is too old, its
+# pinned installer's every run through gh, through curl and on an archive it
+# refuses, with its step before the record, its step after, the installed path
+# and its own closing line, and test/installer's lines, the helper held by
+# --helper. Each is compared with fixtures/compat, written by this spec run
+# against v0.5.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once
+# temporary paths, commits, checksums, dates and sizes are masked. gh, op,
+# security, codesign, curl, swift and xcodebuild are fakes, PATH holds nothing
+# else but the system's and jq, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-spec.XXXXXX")"
@@ -64,23 +60,36 @@ mkdir -p "$bin"
 printf 'int main(void) { return 0; }\n' | xcrun clang -target "$triple" -x c -o "$bin/releasekit-update" -
 EOF
 chmod +x "$fakebin/swift"
+# An xcodebuild that has every component the app's build needs.
+cat >"$fakebin/xcodebuild" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = -showComponent ] || { echo "fake xcodebuild: no answer for: xcodebuild $*" >&2; exit 1; }
+printf 'Asset Path: /stand-in/%s\nStatus: installed\n' "$2"
+EOF
+chmod +x "$fakebin/xcodebuild"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
 
-# Each name, choice and hook 0.3 and 0.4 added, set away from its default, with
-# the hooks that reach them, in the app's scripts and its installer, assembled
-# again. The app's own key source wins over an installed one, so the installed
-# one is reached only where the app's hooks are unset.
+# Each name, choice and hook 0.3, 0.4 and 0.5 added, set away from its
+# default, with the hooks that reach them, in the app's scripts and its
+# installer, assembled again. The app's own key source wins over an installed
+# one, and its own approval hooks over an installed approval source, so each
+# installed one is reached only where the app's hooks are unset.
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app" "$(printf 'hardened_runtime=bundles\nlocal_sign=op')"
+mkdir -p "$app/share"
+printf 'Notes sample-tool installs beside its binaries.\n' >"$app/share/sample-notes.txt"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
   "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
   'RK_BUILD_MIN_MACOS=15' \
   'RK_ARCHS="arm64 x86_64"' \
   'RK_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"' \
+  'RK_STAGED_PATHS="share/sample-notes.txt=notes/sample-notes.txt"' \
+  'RK_XCODE_COMPONENTS="StandInToolchain"' \
   'RK_APPROVAL_NAMES="Sample Tool, sample-tool"' \
+  'RK_APPROVAL_SOURCE_PATH="$HOME/.stand-in-approver/approval-source.sh"' \
   'RK_SIGNING_WAIT="${RKT_SIGNING_WAIT-90}"' \
   'RK_KEY_SOURCE_NAME="the stand-in vault"' \
   'RK_KEY_SOURCE_PATH="$HOME/.stand-in-signer/key-source.sh"' \
@@ -88,17 +97,6 @@ printf '%s\n' \
   'RK_UPDATE_INSTALLS=$'"'"'Updates ~/.sample-tool and Sample Viewer.app. A running viewer\nkeeps running; restart it when you are ready.'"'" \
   'RK_UPDATE_COMMAND="sample-tool self-update"' \
   'RK_UPDATE_MARKERS="bin/package src/version.h"' \
-  'RK_TIP_NOT_ON_MAIN="Merge into main, then release."' \
-  'RK_TIP_DIRTY_TREE="Commit the change, then run it again."' \
-  'RK_TIP_NOT_PUSHED="Push main, then release."' \
-  'RK_TIP_NO_NOTES="Write the notes in release-notes/, and commit them."' \
-  'RK_TIP_TAG_EXISTS="Bump VERSION and src/version.h together."' \
-  'RK_TIP_GH_SIGNED_OUT="Sign gh in: gh auth login"' \
-  'RK_TIP_MISSING_TOOL="sample-tool'"'"'s setup notes list what a build needs."' \
-  'RK_TIP_CANT_BUILD="sample-tool builds where the stand-in toolchain is."' \
-  'RK_TIP_CHECK_FAILED="Run that check alone to see it fail."' \
-  'RK_TIP_SIGNING_FAILED="Unlock the stand-in vault, or package with --sign adhoc."' \
-  'RK_TIP_NOT_APPROVED="Quote the words that release sample-tool."' \
   'rk_preflight() {' \
   '  [ -z "${RKT_CANT_BUILD:-}" ] || { echo "looked for the stand-in toolchain"; echo "the stand-in toolchain is not installed"; return 1; }' \
   '}' \
@@ -117,11 +115,24 @@ printf '%s\n' \
   'rk_key_done() { echo "The stand-in vault heard: $*" >&2; }' \
   'rk_fetch_failed() { echo "Unlock the stand-in vault, then package again (op said: $1)."; }' \
   '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_source_way rk_key_done' \
+  '[ -z "${RKT_NO_APPROVAL_HOOKS:-}" ] || unset -f rk_app_option rk_approve' \
   >>"$app/bin/lib/app.sh"
-installer_lines=('RK_ARCHS="arm64 x86_64"' "RK_IDENTITY=\"$RKT_IDENTITY\"" "RK_RELEASE_SHA1=\"$RKT_PIN\"" 'RK_HELPERS="releasekit-update"')
+# shellcheck disable=SC2016 # expanded when the installer runs
+installer_lines=(
+  'RK_ARCHS="arm64 x86_64"' "RK_IDENTITY=\"$RKT_IDENTITY\"" "RK_RELEASE_SHA1=\"$RKT_PIN\"" 'RK_HELPERS="releasekit-update"'
+  'RK_INSTALLED_PATHS="notes"' 'RK_LAUNCH_SERVICES=true' 'RK_PRIVACY_GRANTS="full-disk-access"'
+  'RK_OPEN_COMMAND="sample-tool open"'
+  'rk_before_record() {'
+  '  rk_step "Set up sample-tool (first install: $RK_FIRST_INSTALL, before: ${RK_PREVIOUS_VERSION:-nothing})"'
+  '}'
+  'rk_after_install() {'
+  '  rk_say "sample-tool is ready (registered: $RK_REGISTER, first install: $RK_FIRST_INSTALL)"'
+  '}'
+)
 printf '%s\n' "${installer_lines[@]}" >>"$app/install.app.sh"
 "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-rkt_git -C "$app" commit -qam "sample-tool's names, choices and hooks for the spec"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool's names, choices and hooks for the spec"
 origin="$rkt_tmp/origin.git"
 rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
@@ -157,7 +168,7 @@ same() {
     echo "  wrote $name"
     return 0
   fi
-  rkt_check "$name: as 0.4 had it, byte for byte" \
+  rkt_check "$name: as 0.5 had it, byte for byte" \
     diff -u "$expected/$name" "$rkt_tmp/seen/$name"
 }
 
@@ -168,7 +179,7 @@ same_with_status() {
   same "$1" "$rkt_tmp/out"
 }
 
-echo "compat: an app on 0.4's settings"
+echo "compat: an app on 0.5's settings"
 
 rkt_run "$app" bin/package --help
 same package-help "$rkt_tmp/out"
@@ -198,7 +209,7 @@ same_with_status package-key-source-not-pinned
 
 # local_sign=op with neither op nor a key source, refused before the build.
 mkdir -p "$rkt_tmp/fakebin-no-op"
-for tool in gh security codesign swift; do ln -s "$fakebin/$tool" "$rkt_tmp/fakebin-no-op/$tool"; done
+for tool in gh security codesign swift xcodebuild; do ln -s "$fakebin/$tool" "$rkt_tmp/fakebin-no-op/$tool"; done
 rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
   bin/package --local --out "$rkt_tmp/dist-op"
 same_with_status package-local-op-missing
@@ -245,6 +256,48 @@ same_with_status release-dry-run
 same release-dry-run-codesign "$rkt_tmp/logs/codesign"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run --words "Release the stand-in app."
 same_with_status release-not-approved
+
+# An approval source another app installed, at RK_APPROVAL_SOURCE_PATH, its
+# command only in the sandbox's ~/.local/bin: its help, its refusal, and too
+# old, which refuses a real release.
+approval_source="$HOME/.stand-in-approver/approval-source.sh"
+mkdir -p "$HOME/.stand-in-approver"
+chmod go-w "$HOME/.stand-in-approver"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-approver"
+chmod +x "$HOME/.local/bin/stand-in-approver"
+# Usage: stand_in_approval_source [old], old guarded on a function no
+# ReleaseKit has.
+stand_in_approval_source() {
+  local guard="rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed"
+  [ "${1:-}" != old ] || guard="$guard rk_from_a_later_release"
+  # shellcheck disable=SC2016 # expanded when the file is sourced
+  printf '%s\n' \
+    "declare -F $guard >/dev/null || return 0" \
+    'RK_APPROVAL_SOURCE_COMMAND=stand-in-approver' \
+    'stand_in_words=""' \
+    'rk_app_option() {' \
+    '  case "$1" in' \
+    '    --approving-words) [ $# -ge 2 ] || rk_usage_die "--approving-words needs the words"; stand_in_words="$2"; RK_OPTION_TAKES=2 ;;' \
+    '    *) return 1 ;;' \
+    '  esac' \
+    '}' \
+    'rk_approve() {' \
+    '  rk_words_name_app "$stand_in_words" || rk_refuse_unnamed "the stand-in approver'"'"'s words" "ask again."' \
+    '  RK_RECORD_LINE="Approved by the stand-in approver: $stand_in_words"' \
+    '}' \
+    'rk_approval_help() { echo "  --approving-words TEXT   the words that approve the release"; }' \
+    >"$approval_source"
+  chmod 644 "$approval_source"
+}
+stand_in_approval_source
+rkt_run "$app" env RKT_NO_APPROVAL_HOOKS=1 bin/release --help
+same_with_status release-help-approval-source
+rkt_run "$app" "${signing[@]}" RKT_NO_APPROVAL_HOOKS=1 bin/release --dry-run --approving-words "Release the stand-in app."
+same_with_status release-approval-source-not-approved
+stand_in_approval_source old
+rkt_run "$app" "${signing[@]}" RKT_NO_APPROVAL_HOOKS=1 bin/release
+same_with_status release-approval-source-old
+rm -f "${approval_source:?}"
 
 # The assembled installer, run as a release installs it: from the archive, from
 # the release through a fake gh, forced, previewed, and asked for help; then
@@ -350,7 +403,8 @@ same installer-refuses-unpinned "$rkt_tmp/installs-unpinned.out"
 
 printf '%s' "$RKT_CERT" >"$rkt_tmp/pinned.der"
 rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
-  --pass --no-register --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool \
+  --pass --no-register --expect .sample-tool/bin/sample-tool --expect .sample-tool/notes/sample-notes.txt \
+  --version-cmd .local/bin/sample-tool \
   --helper .sample-tool/bin/releasekit-update --certificate "$rkt_tmp/pinned.der" --authority "$RKT_IDENTITY"
 same installer-test "$rkt_tmp/out"
 rkt_run "$app" vendor/ReleaseKit/bin/check

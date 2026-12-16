@@ -2,7 +2,7 @@ import XCTest
 
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
 /// shellcheck over every script, the script specs under test/ (an app on
-/// 0.3's settings seeing 0.3's output among them), the installer self-test
+/// the last minor's settings seeing its output among them), the installer self-test
 /// against both stand-ins, and the boundary with its own test.
 final class ScriptsTests: XCTestCase {
 

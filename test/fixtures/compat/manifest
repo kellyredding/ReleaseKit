@@ -8,6 +8,7 @@
   "archs": "arm64 x86_64",
   "min_macos": "14",
   "binary_versions": {"sample-tool": "0.0.1"},
+  "privacy_grants": "full-disk-access",
   "update": {"command": "sample-tool self-update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "src/version.h"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running viewer\nkeeps running; restart it when you are ready.", "fetch": "gh", "display_name": "sample-tool"},
   "bundles": [
     {"name": "Sample Viewer.app", "identifier": "com.example.sample-tool.viewer", "version": "0.0.1", "sha256": "SHA256"}

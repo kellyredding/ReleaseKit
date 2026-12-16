@@ -10,10 +10,13 @@ Installing sample-tool
   Installed sample-tool
   Installed releasekit-update
   Installed Sample Viewer.app
+  Installed notes
+  Set up sample-tool (first install: true, before: nothing)
 
 sample-tool 0.0.1 (COMMIT) is installed.
 Add TMP/home-curl/.local/bin to your PATH to use the sample-tool command.
-Open sample-tool with: open ~/'Applications/Sample Viewer.app'
+sample-tool is ready (registered: false, first install: true)
+Open sample-tool with: sample-tool open
 exit 0
 sample-tool is up to date: 0.0.1 (COMMIT)
 exit 0

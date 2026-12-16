@@ -12,7 +12,12 @@
 # and its own closing line, and test/installer's lines, the helper held by
 # --helper. Each is compared with fixtures/compat, written by this spec run
 # against v0.5.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead), once
-# temporary paths, commits, checksums, dates and sizes are masked. gh, op,
+# temporary paths, commits, checksums, dates and sizes are masked. Lines 0.6.0
+# changes for every app, edited in the fixtures by hand: an approval's
+# refusal, which ReleaseKit's one check now words, the app's check and its
+# approval source's passing it the whole message and the words quoted from
+# it, the app taking --message beside --words to do so (README.md, "What
+# 0.6.0 breaks"). gh, op,
 # security, codesign, curl, swift and xcodebuild are fakes, PATH holds nothing
 # else but the system's and jq, and HOME is a sandbox.
 set -euo pipefail
@@ -103,11 +108,12 @@ printf '%s\n' \
   'rk_app_option() {' \
   '  case "$1" in' \
   '    --words) [ $# -ge 2 ] || rk_usage_die "--words needs the words that approve the release"; sample_tool_words="$2"; RK_OPTION_TAKES=2 ;;' \
+  '    --message) [ $# -ge 2 ] || rk_usage_die "--message needs the message that approves the release"; sample_tool_message="$2"; RK_OPTION_TAKES=2 ;;' \
   '    *) return 1 ;;' \
   '  esac' \
   '}' \
   'rk_approve() {' \
-  '  rk_words_name_app "${sample_tool_words:-}" || rk_refuse_unnamed "the approving words" "quote the words that name it."' \
+  '  rk_refuse_unless_named "${sample_tool_message:-}" "${sample_tool_words:-}"' \
   '  RK_RECORD_LINE="Released on the words: $sample_tool_words"' \
   '}' \
   'rk_key_source() { printf "stand-in p12" >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }' \
@@ -251,10 +257,11 @@ same_with_status package-installed-key-source-old
 rm -f "${key_source:?}"
 
 : >"$rkt_tmp/logs/codesign"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run --words "Release sample  tool 0.0.1, please."
+rkt_run "$app" "${signing[@]}" bin/release --dry-run \
+  --message "The notes look good. Release sample  tool 0.0.1, please." --words "Release sample  tool 0.0.1, please."
 same_with_status release-dry-run
 same release-dry-run-codesign "$rkt_tmp/logs/codesign"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run --words "Release the stand-in app."
+rkt_run "$app" "${signing[@]}" bin/release --dry-run --message "Release the stand-in app." --words "Release the stand-in app."
 same_with_status release-not-approved
 
 # An approval source another app installed, at RK_APPROVAL_SOURCE_PATH, its
@@ -268,7 +275,7 @@ chmod +x "$HOME/.local/bin/stand-in-approver"
 # Usage: stand_in_approval_source [old], old guarded on a function no
 # ReleaseKit has.
 stand_in_approval_source() {
-  local guard="rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed"
+  local guard="rk_die rk_say rk_usage_die rk_refuse_unless_named"
   [ "${1:-}" != old ] || guard="$guard rk_from_a_later_release"
   # shellcheck disable=SC2016 # expanded when the file is sourced
   printf '%s\n' \
@@ -282,7 +289,7 @@ stand_in_approval_source() {
     '  esac' \
     '}' \
     'rk_approve() {' \
-    '  rk_words_name_app "$stand_in_words" || rk_refuse_unnamed "the stand-in approver'"'"'s words" "ask again."' \
+    '  rk_refuse_unless_named "$stand_in_words" "$stand_in_words" "the stand-in approver'"'"'s message"' \
     '  RK_RECORD_LINE="Approved by the stand-in approver: $stand_in_words"' \
     '}' \
     'rk_approval_help() { echo "  --approving-words TEXT   the words that approve the release"; }' \

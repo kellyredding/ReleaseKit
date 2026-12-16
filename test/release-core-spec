@@ -44,7 +44,8 @@ printf '%s\n' \
   '    refuse) return 1 ;;' \
   '    die) rk_die "the app says no" ;;' \
   '    record) RK_RECORD_LINE="Released on the app'"'"'s own check, by ${RKT_APPROVER:-no one}." ;;' \
-  '    named) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \
+  '    named) rk_refuse_unless_named "${RKT_MESSAGE-$RKT_WORDS}" "$RKT_WORDS" "message m-0001" ;;' \
+  '    one-text) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \
   '  esac' \
   '}' \
   'rk_release_checks() {' \
@@ -159,23 +160,34 @@ rkt_check "an app option reaches the approval hook" grep -qx "approve true sampl
 printf 'nope\n' >"$app/VERSION"
 refuses "a malformed VERSION" 1 "VERSION holds 'nope', not a version like 1.2.3." bin/release --dry-run
 
-# The approval hook holds words to naming the app with approval.sh's
-# functions, which the core gives it; a malformed VERSION is the next refusal.
-refuses "words naming the app, as RK_TOOL names it, pass the approval hook" 1 "VERSION holds 'nope'" \
-  env RKT_APPROVE=named RKT_WORDS="Release Sample-Tool's notes" bin/release
-refuses "words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
+# The approval hook holds the whole message and the words quoted from it to
+# naming the app with approval.sh's check, which the core gives it; a
+# malformed VERSION is the next refusal.
+refuses "a message and words naming the app, as RK_TOOL names it, pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_MESSAGE="The notes look good. Release Sample-Tool's notes" RKT_WORDS="Release Sample-Tool's notes" bin/release
+refuses "a message and words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
-refuses "words not naming the app" 1 \
-  "bin/release: the question doesn't name sample-tool as a word of its own: it approves another app's release." \
-  env RKT_APPROVE=named RKT_WORDS="release sample-tool-extras" bin/release
-rkt_check "words not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
-refuses "words naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "the question doesn't name Sample as a word of its own" \
+refuses "a message not naming the app" 1 \
+  "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
+  env RKT_APPROVE=named RKT_MESSAGE="release sample-tool-extras's fix" RKT_WORDS="release sample-tool" bin/release
+rkt_check "a message not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "words that don't name the app, from a message that does" 1 \
+  "bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"good, release sample-tool\", with no need to ask again." \
+  env RKT_APPROVE=named RKT_MESSAGE="Notes look good, release sample-tool" RKT_WORDS="Notes look good" bin/release
+rkt_check "words that don't name the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "a message naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "message m-0001 doesn't name Sample as a word of its own" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample-tool" bin/release
 refuses "words that can't be checked" 2 \
-  "bin/release: couldn't tell whether the question names the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name." \
+  "bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name." \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES=" , " RKT_WORDS="release sample-tool" bin/release
 rkt_check "words that can't be checked: never said not to name the app" rkt_not_says "doesn't name"
 rkt_check "words that can't be checked: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "an approval hook holding one text alone, words naming the app" 2 \
+  "bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it." \
+  env RKT_APPROVE=one-text RKT_WORDS="release sample-tool" bin/release
+rkt_check "one text alone: the second line names what the app's check calls instead" \
+  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
+rkt_check "one text alone: not approved" rkt_says "not approved; nothing was tagged or published"
 printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run
@@ -409,7 +421,7 @@ rm -rf "${app:?}/dist"
 source_file="$HOME/approver/lib/approval-source.sh"
 mkdir -p "$(dirname "$source_file")"
 cat >"$source_file" <<'EOF'
-declare -F rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed >/dev/null || return 0
+declare -F rk_die rk_say rk_usage_die rk_refuse_unless_named >/dev/null || return 0
 rk_app_option() {
   case "$1" in
     --word) [ $# -ge 2 ] || rk_usage_die "--word needs the word"; rkt_source_word="$2"; RK_OPTION_TAKES=2 ;;
@@ -419,6 +431,7 @@ rk_app_option() {
 rk_approve() {
   echo "source approves $*" >>"$RKT_HOOKS"
   [ -n "${rkt_source_word:-}" ] || rk_die "the source wants a word"
+  [ -z "${RKT_SOURCE_MESSAGE:-}" ] || rk_refuse_unless_named "$RKT_SOURCE_MESSAGE" "$rkt_source_word" "the source's message"
   RK_RECORD_LINE="Released on the source's word: $rkt_source_word"
 }
 rk_approval_help() { echo "The source's own help: bin/release --word WORD"; }
@@ -436,6 +449,9 @@ rkt_check "--help: the source's help after the app's own" \
   eval 'test "$rkt_status" = 0 && rkt_says "The source'"'"'s own help: bin/release --word WORD" \
     && test "$(grep -n "The app'"'"'s own help." "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n "The source'"'"'s own help" "$rkt_tmp/out" | cut -d: -f1)"'
 refuses "the source refusing" 1 "bin/release: the source wants a word" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run
+refuses "the source holding its message and quote to naming the app, the quote cut short" 1 \
+  "bin/release: the quoted words don't name sample-tool as a word of its own, though the source's message does: quote the words that name sample-tool, e.g. \"go, release sample-tool\", with no need to ask again." \
+  "${signing[@]}" "${sourcing[@]}" RKT_SOURCE_MESSAGE="Ready to go, release sample-tool" bin/release --dry-run --word "Ready to go"
 missing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$HOME/approver/lib/nothing.sh")
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" "${missing[@]}" bin/release --fresh --dry-run

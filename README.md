@@ -28,6 +28,20 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What 0.6.0 breaks
+
+An app moving from 0.5 changes what each of these touches:
+
+- **The whole message and the words quoted from it both name the app,** held
+  together by ReleaseKit's one check, `rk_refuse_unless_named MESSAGE QUOTED
+  [WHAT]` ("Words that name the app"), and every app's release script, its
+  own `rk_approve` or its installed approval source's, passes it both texts.
+  `rk_words_name_app` and `rk_refuse_unnamed`, which held one text at a time
+  and left which texts to the app, refuse whenever they are called, exit 2,
+  saying what to call instead. An approval source moves its guard's names to
+  the new function and installs again; an answered question with nothing
+  quoted from it is passed as both.
+
 ### What 0.5.0 breaks
 
 An app moving from 0.4 changes what each of these touches:
@@ -58,7 +72,7 @@ An app moving from 0.4 changes what each of these touches:
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
 - `jq` for an app whose approval holds words to naming it
-  (`rk_words_name_app`)
+  (`rk_refuse_unless_named`)
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
 
 ## How an app uses it
@@ -1006,7 +1020,8 @@ gives every name of its own a prefix of its own (never a bare `message` or
 `declare -F` over every ReleaseKit function it calls, then `|| return 0`, so
 in an app whose ReleaseKit lacks one it reads as too old. It names the app
 only as `RK_APPROVAL_NAMES`' first name or `RK_DISPLAY_NAME`, the way
-`rk_refuse_unnamed` does.
+`rk_refuse_unless_named` does, and holds the words approving a release to
+naming it through that one call, never matching names itself.
 
 ### What an approval source and ReleaseKit hold each other to
 
@@ -1014,14 +1029,15 @@ An installed approval source runs inside apps on other ReleaseKit releases
 than the one it was built against, so what each side holds the other to is
 a fixed list, kept from 0.5.0 on: a later release may add names, but never
 changes what one means, and a changed function is a function of a new name,
-which the loader then requires. The list is also
+which the loader then requires. A name taken off the list is refused when
+called, never given another meaning: 0.6.0 took off the two that held one
+text at a time ("What 0.6.0 breaks"). The list is also
 `scripts/approval-source-api.sh`, vendored with the scripts, for the file's
 own check.
 
 - **Functions it may call:** `rk_die MESSAGE`, `rk_say MESSAGE`,
-  `rk_usage_die MESSAGE`, `rk_words_name_app TEXT` and
-  `rk_refuse_unnamed WHAT [WHY]`, as `bin/release` and `approval.sh` give
-  them.
+  `rk_usage_die MESSAGE` and `rk_refuse_unless_named MESSAGE QUOTED [WHAT]`,
+  as `bin/release` and `approval.sh` give them.
 - **Functions it defines:** `rk_app_option OPTION [VALUE]` (0 having set
   `RK_OPTION_TAKES` to 1 or 2, non-zero for "not mine"),
   `rk_approve DRY_RUN TOOL VERSION` (non-zero, or an exit, refuses; it may
@@ -1198,12 +1214,13 @@ a build tool's daemon.
    check's progress lines go through `rk_say`, so they reach the terminal
    while the rest of its output stays in the log.
 6. Decide who may release. To release on someone's word, define `rk_approve`,
-   with `rk_app_option` for its options. Without them, anyone who can sign
-   can release. When that word must name the app, set `RK_APPROVAL_NAMES` to
-   every name it goes by (unless `RK_TOOL` is its only one), and have
-   `rk_approve` hold each text it takes as approval to it with
-   `rk_words_name_app`, refusing with `rk_refuse_unnamed` ("Words that name
-   the app"), rather than matching names itself.
+   with `rk_app_option` for its options, or load an installed approval
+   source. Without them, anyone who can sign can release. When that word
+   must name the app, set `RK_APPROVAL_NAMES` to every name it goes by
+   (unless `RK_TOOL` is its only one), and have `rk_approve` pass both the
+   whole message and the words quoted from it to `rk_refuse_unless_named`
+   ("Words that name the app"), every app's release script alike, rather
+   than matching names itself or checking only one of them.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
      needed, never printing how to open or restart the app, which the
@@ -1315,7 +1332,7 @@ reaches ReleaseKit.
 | `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
-| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
+| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them, and its refusals give the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
@@ -1450,35 +1467,47 @@ folder of the signing's own, removed when the signing ends, Ctrl-C included.
 wants a check supplies `rk_approve`, with `rk_app_option` for the options it
 reads. Without it there is no such check.
 
-**Words that name the app.** Whatever words `rk_approve` takes as approval (a
-message, a quote from it, a question answered), it holds them to naming the
-app with two functions `bin/release` gives it, from `scripts/approval.sh`,
-which needs `jq`:
-
-- `rk_words_name_app TEXT` returns 0 when `TEXT` holds one of
-  `RK_APPROVAL_NAMES` as a word of its own, 1 when it doesn't, and 2 when it
-  can't tell (no names, or no `jq`), leaving why in `RK_NAME_CHECK_ERROR`,
-  which is empty after a 0 or a 1. A name counts in any case,
-  with any run of whitespace for each space in it, followed by a possessive or
-  punctuation, but not beside a letter, a digit, `_`, `-` or any other
-  character one of the names holds: "Release Sample-Tool's notes" names
-  `sample-tool`, while "sample", "sample-tool-extras" and "mysample-tool"
-  don't, and "Q++" doesn't name `Q+`.
-- `rk_refuse_unnamed WHAT [WHY]` refuses the release, exiting 1 with
-  `bin/release: WHAT doesn't name NAME as a word of its own[: WHY].`, `NAME`
-  being the first of `RK_APPROVAL_NAMES`; or, when the last
-  `rk_words_name_app` couldn't tell, exiting 2 with
-  `bin/release: couldn't tell whether WHAT names NAME: REASON.`, never saying
-  the words don't name it. The verb agrees with `WHAT`: when its last word
-  ends in "s" but not "ss" or "us" ("the quoted words"), the lines say "don't
-  name" and "name".
-
-So one line holds each text to all three answers: it goes on, is refused as
-not naming the app, or is refused as unchecked, with the reason.
+**Words that name the app.** A release on someone's word goes only on words
+about this app: the whole message approving it, and the words quoted from
+that message, must both name the app, so a quote cut short inside a longer
+name ("release sample-tool" from "release sample-tool-extras's fix") never
+releases it. ReleaseKit holds that rule, the same in every app: every app's
+`rk_approve`, its own or an installed approval source's, passes both texts
+to one function `bin/release` gives it, from `scripts/approval.sh`, which
+needs `jq`, and decides nothing about which texts to check:
 
 ```bash
-rk_words_name_app "$words" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
+rk_refuse_unless_named "$message" "$quoted_words" "message $message_id"
 ```
+
+`rk_refuse_unless_named MESSAGE QUOTED [WHAT]` returns 0 when both hold one of
+`RK_APPROVAL_NAMES` as a word of its own. A name counts in any case, with any
+run of whitespace for each space in it, followed by a possessive or
+punctuation, but not beside a letter, a digit, `_`, `-` or any other character
+one of the names holds: "Release Sample-Tool's notes" names `sample-tool`,
+while "sample", "sample-tool-extras" and "mysample-tool" don't, and "Q++"
+doesn't name `Q+`. Otherwise it refuses the release, in plain words naming no
+person, `NAME` the first of `RK_APPROVAL_NAMES` and `WHAT` the message as the
+app names it (`the approving message` when it doesn't):
+
+- **The message doesn't name the app,** whatever the quote says: exit 1, and
+  the approval must be asked for again.
+  `bin/release: WHAT doesn't name NAME as a word of its own, so it approves no release of NAME: ask again for approval in words that name NAME.`
+- **The message does, the quote doesn't** (an empty quote included): exit 1,
+  saying how to quote better, with the message's own words around the first
+  place it names the app, and that nothing need be asked again.
+  `bin/release: the quoted words don't name NAME as a word of its own, though WHAT does: quote the words that name NAME, e.g. "good, release NAME", with no need to ask again.`
+- **It can't tell** (no names, or no `jq`): exit 2, never saying the words
+  don't name it.
+  `bin/release: couldn't tell whether WHAT and the quoted words name NAME: REASON.`
+- **One text, or none:** exit 2, saying the check takes the whole message and
+  the words quoted from it, with a second line telling the app's developer
+  what to call.
+
+An approval with nothing quoted from it, a question answered, passes its whole
+text as both. The one-text functions earlier releases gave,
+`rk_words_name_app` and `rk_refuse_unnamed`, refuse whenever they are called,
+exit 2, saying what to call instead ("What 0.6.0 breaks").
 
 ### The guard on an agent's developer install
 

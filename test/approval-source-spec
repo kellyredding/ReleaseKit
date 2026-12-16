@@ -29,7 +29,7 @@ export RKT_HOOKS="$rkt_tmp/hooks.log"
 #   prints   as plain, printing a line when sourced
 # Usage: approval_source FILE KIND
 approval_source() {
-  local file="$1" kind="$2" guard="rk_die rk_say rk_usage_die rk_words_name_app rk_refuse_unnamed"
+  local file="$1" kind="$2" guard="rk_die rk_say rk_usage_die rk_refuse_unless_named"
   [ "$kind" != guarded ] || guard="$guard rk_from_a_later_release"
   {
     echo "declare -F $guard >/dev/null || return 0"
@@ -166,9 +166,11 @@ as_api() {
     '. "$RKT_SCRIPTS/approval-source-api.sh"; for kind in "$@"; do all="RK_APPROVAL_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
     _ "$@"
 }
-rkt_check "vendored with the scripts (5 calls, 3 slots, 3 inputs, 2 outputs, 1 declaration)" \
+rkt_check "vendored with the scripts (4 calls, 3 slots, 3 inputs, 2 outputs, 1 declaration)" \
   test "$(as_api CALLS | wc -l | tr -d ' ')/$(as_api SLOTS | wc -l | tr -d ' ')/$(as_api INPUTS | wc -l | tr -d ' ')/$(as_api OUTPUTS | wc -l | tr -d ' ')/$(as_api DECLARATIONS | wc -l | tr -d ' ')" \
-  = 5/3/3/2/1
+  = 4/3/3/2/1
+rkt_check "the one-text form is off the list: an approval source holds the message and its quote together" \
+  eval '! as_api CALLS | grep -qxE "rk_words_name_app|rk_refuse_unnamed"'
 gone=""
 for name in $(as_api CALLS); do
   grep -qE "^$name\(\)" "$scripts/release-core.sh" "$scripts/approval.sh" || gone+="$name "

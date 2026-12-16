@@ -1,3 +1,3 @@
-bin/release: the approving words don't name Sample Tool as a word of its own: quote the words that name it.
+bin/release: the approving message doesn't name Sample Tool as a word of its own, so it approves no release of Sample Tool: ask again for approval in words that name Sample Tool.
 bin/release: not approved; nothing was tagged or published.
 exit 1

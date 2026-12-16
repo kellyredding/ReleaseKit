@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each bash -c script is as written
-# approval.sh: whether words approving a release name the app as a word of its
-# own (rk_words_name_app), and the refusal when they don't (rk_refuse_unnamed).
-# Each case runs with every jq on PATH. bin/release's own use of them is in
-# release-core-spec.
+# approval.sh: whether the whole message approving a release and the words
+# quoted from it both name the app as a word of their own
+# (rk_refuse_unless_named), every combination of the two refused in its own
+# words, and the one-text form refused. Each matching case runs with every jq
+# on PATH. bin/release's own use of it is in release-core-spec.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
@@ -14,29 +15,31 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_approval="$rkt_root/scripts/approval.sh"
 mkdir "$rkt_tmp/empty"
 
-# The status of rk_words_name_app TEXT, with the names RK_TOOL and
-# RK_APPROVAL_NAMES give (each unset when empty) and jq from $rkt_jq_dir.
-# Usage: rkt_name_status TOOL NAMES TEXT
-rkt_name_status() {
+# rk_refuse_unless_named ARGUMENT... under set -euo pipefail, as bin/release
+# runs rk_approve, with the names RK_TOOL and RK_APPROVAL_NAMES give (each
+# unset when empty) and jq from $rkt_jq_dir: its status in rkt_status, its
+# output, then "went on" when it returned, in $rkt_tmp/out.
+# Usage: rkt_named TOOL NAMES ARGUMENT...
+rkt_named() {
   local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$rkt_jq_dir:/bin")
   [ -z "$1" ] || env+=(RK_TOOL="$1")
   [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
-  local status=0
-  "${env[@]}" bash -c '. "$1"; rk_words_name_app "$2"; s=$?; printf "%s" "$RK_NAME_CHECK_ERROR"; exit "$s"' \
-    _ "$rkt_approval" "$3" >"$rkt_tmp/out" 2>&1 || status=$?
-  echo "$status"
+  rkt_status=0
+  "${env[@]}" bash -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
+    _ "$rkt_approval" "${@:3}" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
-# The app's one name, as RK_TOOL gives it by default, or several.
+# The app's one name, as RK_TOOL gives it by default, or several. Each text is
+# both the message and its quote, so these hold the matching alone.
 rkt_tool=""
 rkt_names=""
-rkt_names_it() { rkt_check "${rkt_jq_label}names it: $1" test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2")" = 0; }
-rkt_doesnt() { rkt_check "${rkt_jq_label}doesn't name it: $1" test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2")" = 1; }
-# Each text is judged alone: one naming the app doesn't carry another that doesn't.
-# Usage: rkt_doesnt_beside NAME NAMING NOT-NAMING
-rkt_doesnt_beside() {
-  rkt_check "${rkt_jq_label}doesn't name it: $1" \
-    test "$(rkt_name_status "$rkt_tool" "$rkt_names" "$2") $(rkt_name_status "$rkt_tool" "$rkt_names" "$3")" = "0 1"
+rkt_names_it() {
+  rkt_named "$rkt_tool" "$rkt_names" "$2" "$2"
+  rkt_check "${rkt_jq_label}names it: $1" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+}
+rkt_doesnt() {
+  rkt_named "$rkt_tool" "$rkt_names" "$2" "$2"
+  rkt_check "${rkt_jq_label}doesn't name it: $1" eval 'test "$rkt_status" = 1 && rkt_not_says "went on"'
 }
 
 echo "approval"
@@ -60,15 +63,9 @@ while IFS= read -r rkt_jq; do
   rkt_names_it "with a curly possessive" "sample-tool’s notes look good"
   rkt_names_it "before a full stop" "release sample-tool."
   rkt_names_it "after a line break" $'Looks good.\nsample-tool can go'
+  rkt_names_it "only after a longer name holding it" "sample-tool-extras is fixed; release sample-tool"
   rkt_doesnt "a message naming only its first part" "it's time to release sample"
   rkt_doesnt "a message naming it inside another word" "it's time to release sample-tool-extras"
-  rkt_doesnt_beside "words naming only its first part, from a message that names it at its start" \
-    "sample-tool is ready: it's time to release sample" "it's time to release sample"
-  rkt_doesnt_beside "words that don't name it, from a message that does before a colon" \
-    "Go ahead with sample-tool: it's time to release it" "it's time to release it"
-  rkt_doesnt_beside "a question naming only its first part, though its summary names it" \
-    "The notes for sample-tool 1.2.3 are attached." \
-    "Do you approve the release notes for sample 1.2.3, so the release can go ahead?"
   rkt_doesnt "a question naming it inside another word" \
     "Do you approve the release notes for mysample-tool 1.2.3, so the release can go ahead?"
   rkt_doesnt "with an underscore after it" "release sample-tool_2"
@@ -97,79 +94,113 @@ while IFS= read -r rkt_jq; do
   rkt_names="x.y"
   rkt_names_it "a name with a full stop" "release x.y now"
   rkt_doesnt "a name with a full stop, any character in its place" "release xay now"
+
+  # Every combination of the whole message and the quoted words.
+  rkt_names=""
+  rkt_named sample-tool "" "Notes look good, release sample-tool" "release sample-tool" "message m-0001"
+  rkt_check "${rkt_jq_label}both name it: goes on, saying nothing" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named sample-tool "" "Notes look good, release sample-tool" "Notes look good" "message m-0001"
+  rkt_check "${rkt_jq_label}the message names it, the quote doesn't: exits 1, saying how to quote, with no need to ask again" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"good, release sample-tool\", with no need to ask again."
+  rkt_named sample-tool "" "Release sample-tool-extras's fix" "Release sample-tool" "message m-0001"
+  rkt_check "${rkt_jq_label}a quote cut inside a longer name the message names: exits 1, saying to ask again" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+  rkt_named sample-tool "" "Go ahead" "Go ahead" "message m-0001"
+  rkt_check "${rkt_jq_label}neither names it: exits 1, saying to ask again, never how to quote" \
+    eval 'test "$rkt_status" = 1 && rkt_says "message m-0001 doesn'"'"'t name sample-tool" && rkt_not_says "quote"'
 done <<<"$rkt_jqs"
 
 rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
 rkt_jq_dir_found="${rkt_jq_dir_found%/*}"
 rkt_jq_dir="$rkt_jq_dir_found"
-rkt_check "no names: returns 2" test "$(rkt_name_status "" "" "release it")" = 2
-rkt_check "no names: leaves why in RK_NAME_CHECK_ERROR, printing nothing" \
-  test "$(cat "$rkt_tmp/out")" = "RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
-rkt_check "only commas and spaces: returns 2" test "$(rkt_name_status sample-tool " , " "release sample-tool")" = 2
-rkt_check "naming it: RK_NAME_CHECK_ERROR is empty" \
-  test "$(rkt_name_status sample-tool "" "release sample-tool"):$(cat "$rkt_tmp/out")" = "0:"
+
+# What the quote refusal offers: the message's own words around the first
+# place it names the app as a word of its own, whitespace made one space.
+# Usage: rkt_offers NAME MESSAGE EXAMPLE
+rkt_offers() {
+  rkt_named sample-tool "Sample Tool, sample-tool" "$2" "it's ready" "the message"
+  rkt_check "the quote refusal's example: $1" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name Sample Tool as a word of its own, though the message does: quote the words that name Sample Tool, e.g. \"$3\", with no need to ask again."
+}
+rkt_offers "the name first" "Sample Tool can go now, thanks" "Sample Tool can go"
+rkt_offers "the name last, with a full stop" "The notes look good, so release sample-tool." "so release sample-tool."
+rkt_offers "a name of two words across a line break" $'Notes are fine.\nRelease   sample\n tool now please' "fine. Release sample tool now please"
+rkt_offers "past a longer name holding it" "sample-tool-extras is fixed; release sample-tool today" "fixed; release sample-tool today"
+rkt_offers "with a possessive" "go with (Sample-Tool's) notes" "go with (Sample-Tool's) notes"
+
+rkt_named sample-tool "" "release sample-tool" "release it"
+rkt_check "no WHAT: the refusal names the approving message" \
+  rkt_says "though the approving message does"
+rkt_named sample-tool "" "Go ahead" "release sample-tool"
+rkt_check "no WHAT: the message refusal names the approving message" \
+  test "$(cat "$rkt_tmp/out")" = "bin/release: the approving message doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+rkt_named sample-tool "" "release sample-tool" ""
+rkt_check "an empty quote: refused as not naming it, saying how to quote" \
+  eval 'test "$rkt_status" = 1 && rkt_says "the quoted words don'"'"'t name sample-tool" && rkt_says "e.g. \"release sample-tool\""'
+rkt_named sample-tool "" "" "release sample-tool"
+rkt_check "an empty message: refused, saying to ask again" \
+  eval 'test "$rkt_status" = 1 && rkt_says "ask again for approval"'
+rkt_named sample-tool "" "Do you approve the release notes for sample-tool 1.2.3?" \
+  "Do you approve the release notes for sample-tool 1.2.3?" "decision d-0001's question"
+rkt_check "a question answered, passed as both: goes on" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+rkt_named sample-tool "" "Do you approve the release notes for sample 1.2.3?" \
+  "Do you approve the release notes for sample 1.2.3?" "decision d-0001's question"
+rkt_check "a question answered that doesn't name it: exits 1, saying to ask again" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: decision d-0001's question doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+
+# Couldn't tell, whatever the texts say: never "doesn't name".
+for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
+  rkt_named "" "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
+  rkt_check "no names ($rkt_texts): exits 2, saying it couldn't tell, and why" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
+done
+rkt_named sample-tool " , " "release sample-tool" "release sample-tool"
+rkt_check "only commas and spaces for names: exits 2" test "$rkt_status" = 2
 rkt_jq_dir="$rkt_tmp/empty"
-rkt_check "no jq: returns 2" test "$(rkt_name_status sample-tool "" "release sample-tool")" = 2
-rkt_check "no jq: leaves why in RK_NAME_CHECK_ERROR" \
-  test "$(cat "$rkt_tmp/out")" = "matching words against the app's names needs jq, which is not installed: brew install jq"
+for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
+  rkt_named sample-tool "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
+  rkt_check "no jq ($rkt_texts): exits 2, saying it couldn't tell, and why" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
+done
+rkt_jq_dir="$rkt_jq_dir_found"
 
-# The form an app's rk_approve uses, with each of rk_words_name_app's three
-# answers, under set -e as bin/release runs it.
-# Usage: rkt_holds TOOL NAMES JQ-DIR TEXT
-rkt_holds() {
-  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$3:/bin")
-  [ -z "$1" ] || env+=(RK_TOOL="$1")
-  [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
+# One text, or none: the check takes both.
+rkt_named sample-tool "" "release sample-tool"
+rkt_check "one text: exits 2, saying the check takes both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/release: the approval check gave one text to hold to naming sample-tool, where it takes two: the whole message and the words quoted from it." && rkt_not_says "went on"'
+rkt_check "one text: the second line tells the app's developer what to call" \
+  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both."
+rkt_named sample-tool ""
+rkt_check "no text: exits 2" eval 'test "$rkt_status" = 2 && rkt_not_says "went on"'
+
+# The one-text form an app's check used before, called as it was, under set -e
+# as bin/release runs it: refused whatever the words say.
+# Usage: rkt_old_form TEXT
+rkt_old_form() {
   rkt_status=0
-  "${env[@]}" bash -c 'set -euo pipefail; . "$1"
+  env -u RK_TOOL RK_TOOL=sample-tool PATH="$rkt_jq_dir:/bin" bash -c 'set -euo pipefail; . "$1"
     rk_words_name_app "$2" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
-    echo "went on"' _ "$rkt_approval" "$4" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+    echo "went on"' _ "$rkt_approval" "$1" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
-rkt_holds sample-tool "" "$rkt_jq_dir_found" "release sample-tool"
-rkt_check "the documented form, words naming the app: goes on" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
-rkt_holds sample-tool "" "$rkt_jq_dir_found" "release sample"
-rkt_check "the documented form, words not naming it: exits 1 saying so" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own: quote the words that name it."
-rkt_holds sample-tool "" "$rkt_tmp/empty" "release sample-tool"
-rkt_check "the documented form, no jq: exits 2, saying it couldn't tell, and why" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words name sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
-rkt_holds "" "" "$rkt_jq_dir_found" "release sample-tool"
-rkt_check "the documented form, no names: exits 2, saying it couldn't tell, and why" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
-rkt_check "the documented form, couldn't tell: never says the words don't name it" rkt_not_says "doesn't name"
+rkt_old_form "release sample-tool"
+rkt_check "rk_words_name_app, words naming the app: refused, exit 2" \
+  test "$rkt_status:$(head -1 "$rkt_tmp/out")" = "2:bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it."
+rkt_check "rk_words_name_app: the second line tells the app's developer what to call" \
+  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
+rkt_old_form "release sample"
+rkt_check "rk_words_name_app, words not naming it: refused the same, never going on" \
+  eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
+rkt_status=0
+env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
+  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
+  eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
 
-# Usage: rkt_refuse NAMES ARGUMENT...
-rkt_refuse() {
-  rkt_status=0
-  env -u RK_TOOL RK_TOOL=sample-tool RK_APPROVAL_NAMES="$1" bash -c '. "$1"; shift; rk_refuse_unnamed "$@"; echo "went on"' \
-    _ "$rkt_approval" "${@:2}" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-}
-rkt_refuse "" "message m-0001"
-rkt_check "rk_refuse_unnamed exits 1" test "$rkt_status" = 1
-rkt_check "rk_refuse_unnamed names the app" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name sample-tool as a word of its own."
-rkt_refuse "" "message m-0001" "a release goes only on words about it; ask again."
-rkt_check "rk_refuse_unnamed adds why, ending it once" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name sample-tool as a word of its own: a release goes only on words about it; ask again."
-rkt_refuse "" "the messages"
-rkt_check "rk_refuse_unnamed, a plural: don't name" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: the messages don't name sample-tool as a word of its own."
-rkt_refuse "" "the status"
-rkt_check "rk_refuse_unnamed, a singular ending in us: doesn't name" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: the status doesn't name sample-tool as a word of its own."
-rkt_refuse "" "the class"
-rkt_check "rk_refuse_unnamed, a singular ending in ss: doesn't name" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: the class doesn't name sample-tool as a word of its own."
-rkt_refuse " Q+ , Q Plus" "the question"
-rkt_check "rk_refuse_unnamed names the first of several names" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: the question doesn't name Q+ as a word of its own."
 # Far more names than a pipe holds, under set -e and pipefail, as bin/release runs.
 rkt_long_names="first-name$(printf ', name-%05d' $(seq 1 20000))"
-rkt_status=0
-env -u RK_TOOL RK_APPROVAL_NAMES="$rkt_long_names" bash -c 'set -euo pipefail; . "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
-  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-rkt_check "rk_refuse_unnamed, 20,000 names: still refuses, exiting 1, naming the first" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the question doesn't name first-name as a word of its own."
+rkt_named "" "$rkt_long_names" "Go ahead" "Go ahead"
+rkt_check "20,000 names: still refuses, exiting 1, naming the first" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the approving message doesn't name first-name as a word of its own, so it approves no release of first-name: ask again for approval in words that name first-name."
 
 rkt_done approval-spec

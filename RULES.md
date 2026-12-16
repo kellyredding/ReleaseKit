@@ -150,3 +150,18 @@ is not checked there.
       ended;
       5: with no helper there, it exits 1 with that line alone, on stderr;
       and, given `--doctor`, 6 to 8 hold its doctor the same way.
+
+14. **A release on someone's word goes only on words that name the app: the
+    whole message approving it and the words quoted from it, both.** Every
+    app whose release goes on an approver's word passes both texts to
+    ReleaseKit's one check, `rk_refuse_unless_named MESSAGE QUOTED [WHAT]`,
+    from its own `rk_approve` or its installed approval source's, and never
+    chooses which texts to check itself; an answered question, with nothing
+    quoted from it, is passed as both. So a quote cut short inside a longer
+    name never releases the app, a message about another tool approves no
+    release of it, and a badly cut quote is refused with how to quote
+    better rather than a new ask.
+    - Not checked by `test/installer`: `test/approval-spec` holds the check
+      to every combination of the two texts, and `test/release-core-spec`
+      holds `bin/release` to it. The one-text functions earlier releases
+      gave refuse whenever they are called.

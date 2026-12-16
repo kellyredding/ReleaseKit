@@ -52,9 +52,10 @@
 #   rk_approve DRY_RUN TOOL VERSION
 #       Runs before anything else can refuse the release, DRY_RUN being true
 #       or false. A non-zero return refuses it; a line it leaves in
-#       RK_RECORD_LINE ends the description and the tag's message. Words it
-#       takes as approval are held to naming the app with rk_words_name_app
-#       and rk_refuse_unnamed (approval.sh, over RK_APPROVAL_NAMES).
+#       RK_RECORD_LINE ends the description and the tag's message. The whole
+#       message it takes as approval and the words quoted from it are held to
+#       naming the app together with rk_refuse_unless_named (approval.sh, over
+#       RK_APPROVAL_NAMES).
 #   rk_verify PKG VERSION
 #       Runs once ReleaseKit's own verification of the archive passes, before
 #       anything is tagged, with PKG the unpacked archive folder. Exit 0 to go

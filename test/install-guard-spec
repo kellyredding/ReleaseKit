@@ -110,23 +110,29 @@ rkt_check "words after NAME are destinations, an option among them too" eval 'te
 echo "install-guard: first in an app's install"
 mk="$rkt_tmp/app"
 mkdir -p "$mk"
+# As the README writes one: the guard the recipe's first line, the build after
+# it, so make -j can't start the build beside it. The build takes a moment, as
+# one does, and marks that it ran.
 printf '%s\n' \
-  "install: install-guard" \
-  $'\tmkdir -p "$(BINDIR)" && echo built >"$(BINDIR)/example-tool"' \
-  "install-guard:" \
-  $'\t@"$(GUARD)" --live \'~/.example-tool\' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"' >"$mk/Makefile"
+  "install:" \
+  $'\t@"$(GUARD)" --live \'~/.example-tool\' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"' \
+  $'\t$(MAKE) --no-print-directory build' \
+  $'\tmkdir -p "$(BINDIR)" && cp build/example-tool "$(BINDIR)/example-tool"' \
+  "build:" \
+  $'\tmkdir -p build && sleep 0.2 && echo built >build/example-tool' >"$mk/Makefile"
 # Usage: makes SIDE BINDIR: the stand-in's make install as SIDE says.
 makes() {
   local claude=(-u CLAUDECODE)
   [ "$1" != agent ] || claude=(CLAUDECODE=1)
   rkt_status=0
   env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL "${claude[@]}" HOME="$account" RK_REAL_HOME="$account" \
-    make --no-print-directory -C "$mk" install GUARD="$guard" BINDIR="$2" LOCAL_BINDIR="$scratch/local" \
+    make -j4 --no-print-directory -C "$mk" install GUARD="$guard" BINDIR="$2" LOCAL_BINDIR="$scratch/local" \
     >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
 }
 makes agent "$account/.example-tool/bin"
-rkt_check "an agent's make install into the live install: fails before anything is built" \
-  eval 'test "$rkt_status" != 0 && test ! -e "$account/.example-tool/bin/example-tool" && rkt_says "can'"'"'t install example-tool"'
+rkt_check "an agent's make -j install into the live install: fails before anything is built" \
+  eval 'test "$rkt_status" != 0 && test ! -e "$account/.example-tool/bin/example-tool" && test ! -e "$mk/build" \
+    && rkt_says "can'"'"'t install example-tool"'
 makes agent "$scratch/bin"
 rkt_check "an agent's make install into scratch folders: builds and installs there" test -f "$scratch/bin/example-tool"
 makes person "$account/.example-tool/bin"

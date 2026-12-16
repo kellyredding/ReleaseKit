@@ -1489,13 +1489,25 @@ that one. The one guard for every app is `scripts/install-guard`, run first,
 before anything builds:
 
 ```make
-install: install-guard build
+install:
+	@vendor/ReleaseKit/scripts/install-guard --live '~/.example-tool' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"
+	$(MAKE) build
 	install -m 755 build/example-tool "$(BINDIR)/example-tool"
 	ln -sf "$(BINDIR)/example-tool" "$(LOCAL_BINDIR)/example-tool"
-
-install-guard:
-	@vendor/ReleaseKit/scripts/install-guard --live '~/.example-tool' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"
 ```
+
+The guard is the recipe's first line, and the build comes after it in the
+same recipe, never as a prerequisite beside it: under `make -j`,
+prerequisites run side by side, so a build listed next to the guard starts
+before the guard refuses. A recipe's lines run in order, and a failing one
+stops the rest, whatever `-j` says.
+
+A step that registers something under a fixed name, a launch agent's label
+with `launchctl`, say, stays out of the install target altogether: the name
+is the live install's however the files are spelled, so no destination the
+guard is given can show it, and there is no option for it. That step belongs
+to the installer's `rk_before_record` or `rk_after_install`, reading
+`RK_REGISTER`, which a checkout reaches through `update --local`.
 
 `install-guard [--live PATH]... [--writes-home] NAME DEST...`:
 

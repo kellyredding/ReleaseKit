@@ -885,6 +885,31 @@ rkt_check "RK_CERTIFICATE and RK_RELEASE_SHA1 both set by the app: refused, nami
   eval 'test "$rkt_status" = 2 && rkt_says "the app sets both RK_CERTIFICATE (certificates/release.der) and RK_RELEASE_SHA1"'
 rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c '. "$RKT_SCRIPTS/signing-env.sh"; echo "where=$RK_PIN_WHERE"'
 rkt_check "no RK_CERTIFICATE: RK_PIN_WHERE as before" rkt_says "where=RK_RELEASE_SHA1 in the app's settings"
+# Set once, in an assembled installer's install.app.sh, where bin/assemble
+# reads it: signing reads it there when the app's settings pin nothing.
+printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_CERTIFICATE=certificates/release.der' >"$certs/root/install.app.sh"
+# Usage: installer_certificate_case [NAME=VALUE]...: as certificate_case, the
+# app's settings as given.
+installer_certificate_case() {
+  rkt_run "$rkt_tmp" env -u RK_CERTIFICATE -u RK_RELEASE_SHA1 RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" "$@" bash -c \
+    '. "$RKT_SCRIPTS/signing-env.sh"; rk_require_pin test; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
+}
+installer_certificate_case
+rkt_check "RK_CERTIFICATE in install.app.sh alone: the pin is its DER's SHA-1, and RK_PIN_WHERE names it" \
+  eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 where=the certificate certificates/release.der"'
+installer_certificate_case RK_CERTIFICATE=certificates/release.der
+rkt_check "RK_CERTIFICATE the same in both places: the same pin" eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 "'
+installer_certificate_case RK_CERTIFICATE=certificates/text.der
+rkt_check "RK_CERTIFICATE one file in the app's settings, another in install.app.sh: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "RK_CERTIFICATE is '"'"'certificates/text.der'"'"' in the app'"'"'s settings but '"'"'certificates/release.der'"'"' in install.app.sh: set it once, in install.app.sh"'
+installer_certificate_case RK_RELEASE_SHA1="$der_sha1"
+rkt_check "a SHA-1 pin in the app's settings: install.app.sh's certificate not read in its place" \
+  eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 where=RK_RELEASE_SHA1 in the app'"'"'s settings"'
+printf 'installer=own\n' >"$certs/root/releasekit.conf"
+installer_certificate_case
+rkt_check "installer=own: install.app.sh isn't read, so nothing is pinned" \
+  eval 'test "$rkt_status" = 2 && rkt_says "no signing identity is pinned"'
+rm -f "${certs:?}/root/install.app.sh" "${certs:?}/root/releasekit.conf"
 
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine

@@ -253,6 +253,17 @@ rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
 rkt_check "...a key source with no help line: the kit's words alone" \
   test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
 went on"
+long_forms='--relayed-by LEAD --message m-… --words "the words", or --relayed-by LEAD --decision d-…'
+rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$long_forms"
+rkt_check "...forms too long for one line: wrapped between words within 80 columns, lined up under the first" \
+  test "$rkt_status:$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out")" \
+  = "0:  bin/release --relayed-by LEAD --message m-… --words \"the words\", or
+$(printf '%14s' '')--relayed-by LEAD --decision d-…"
+for rkt_lang in "" C en_US.UTF-8; do
+  rkt_unrelayed "$ks_quiet" LC_ALL="$rkt_lang" -- help "Sample Tool" "$long_forms $long_forms"
+  rkt_check "...twice as long, LC_ALL=$rkt_lang: three lines, each within 80 bytes" \
+    test "$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out" | sed '/^$/d' | LC_ALL=C awk 'length > 80 { n++ } END { print NR "/" n + 0 }')" = 3/0
+done
 printf '%s\n' 'rk_key_source_help() { echo "a line before failing"; false; echo "after the failure"; }' >>"$ks_quiet"
 rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
 rkt_check "...a help line that fails: nothing of it" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help

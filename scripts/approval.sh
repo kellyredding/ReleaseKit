@@ -36,7 +36,8 @@
 #       dry run, or a person's own terminal, returns 0.
 #   rk_relay_help APP FORMS
 #       Prints what bin/release --help says of who releases, in ReleaseKit's
-#       words, then the key source's own help line, when it has one. The
+#       words, FORMS after "bin/release" wrapped between words within 80
+#       columns, then the key source's own help line, when it has one. The
 #       approval check's rk_approval_help calls it, and may add lines of its
 #       own after: what each of FORMS reads.
 #
@@ -168,14 +169,34 @@ rk_refuse_unrelayed() {
   exit 1
 }
 
+# "  bin/release FORMS", wrapped between words within 80 columns, each further
+# line lined up under FORMS's first word. Counted in bytes, the same in every
+# locale, in a subshell of its own so the caller's locale stays as it was; a
+# character of several bytes only wraps a line sooner. Usage: rka_forms_lines FORMS
+rka_forms_lines() (
+  LC_ALL=C
+  local lead="  bin/release" pad="             " line word words=()
+  IFS=$' \t\n' read -r -d '' -a words <<<"${1-}" || true
+  line="$lead"
+  for word in ${words[@]+"${words[@]}"}; do
+    if [[ "$line" != "$lead" && "$line" != "$pad" ]] && (( ${#line} + 1 + ${#word} > 80 )); then
+      printf '%s\n' "$line"
+      line="$pad"
+    fi
+    line+=" $word"
+  done
+  printf '%s\n' "$line"
+)
+
 rk_relay_help() {
   local app="${1:-the app}" forms="${2:-}" line
   printf '%s\n' \
     "A release of $app goes only on its approver's word, which must name $app:" \
     "the whole message and the words quoted from it. An agent runs bin/release" \
     "only relayed, saying how that word reached it:" \
-    "" \
-    "  bin/release $forms" \
+    ""
+  rka_forms_lines "$forms"
+  printf '%s\n' \
     "" \
     "bin/release can't tell who runs it, so that word, as the approval check" \
     "reads it, is the gate. A dry run needs no word."

@@ -1660,7 +1660,9 @@ On that word, an agent runs it relayed: bin/release FORMS (bin/release --help).
 ```
 
 `rk_relay_help APP FORMS` prints what `bin/release --help` says of who
-releases, which the app's `rk_approval_help` follows with lines of its own on
+releases, `bin/release FORMS` wrapped between words within 80 columns, each
+further line lined up under the first form, which the app's
+`rk_approval_help` follows with lines of its own on
 what each form reads. Each ends with the key source's own help line, its
 `rk_key_source_help`'s first line as it is ("An installed key source"), the
 key source loaded for it when signing hasn't yet, and with none, nothing

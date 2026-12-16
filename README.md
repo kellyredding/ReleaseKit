@@ -59,10 +59,10 @@ An app moving from 0.5 changes what each of these touches:
   set (every spec harness sets it), or the app's root variable
   (`RK_ROOT_VAR`, which an app whose commands read one now names) pointed
   away from `RK_ROOT_DIR`, the installer refuses otherwise.
-- **A running older copy is restarted, or the line says it must be now:**
-  "Restart APP when you're ready …" is gone; an app with a launch agent names
-  it in `RK_LAUNCH_AGENT`, and drops any restart of its own it no longer
-  needs.
+- **A copy still running the build from before an install is restarted, or
+  the line says it must be now:** "Restart APP when you're ready …" is gone;
+  an app whose launch agent runs its bundle names it in `RK_LAUNCH_AGENT`,
+  and drops any restart of its own it no longer needs.
 - **`bin/vendor` runs only from a clean checkout at the tag it vendors,** and
   the vendored `bin/check` fails on a copy missing a path its release vendors.
 
@@ -204,17 +204,22 @@ link of its name there to it, left by an older install, is removed), and each
 (`~/Applications` by default), each renamed into place. Its last lines, after
 `rk_after_install`, are the same in every app, so no app prints its own. An
 install never leaves a running app of the build before it mismatched with
-the command it just replaced, silently: for each bundle an older copy of
-which is still running (a process that ran its executable, from the
-installed bundle's `Contents/MacOS`, before the install, and still runs
-after the hooks), the installer restarts it through its launch agent when
-the app names one (`RK_LAUNCH_AGENT`, `launchctl kickstart -k`, never under
-`--no-register`), saying "Restarted APP, so it runs the version just
-installed."; and when it has none, or `launchctl` fails, it says plainly that
-it must be restarted now: "APP is still running the build before this one,
-while its command is this one's[, and launchctl couldn't restart it]: restart
-APP now, or the two stay mismatched." A copy a hook restarted or quit is
-opened as any other. Otherwise the line is "Open APP with: open
+the command it just replaced, silently: for each bundle a copy of which is
+still running the build from before the install (a process that ran its
+executable, from the installed bundle's `Contents/MacOS`, before the
+install, and still runs after the hooks), the installer restarts it through
+its launch agent when the app names one (`RK_LAUNCH_AGENT`, `launchctl
+kickstart -k`, never under `--no-register`). It then waits up to 10 seconds,
+by the clock, for those old processes to end, and only once they have says
+"Restarted APP, so it runs the version just installed." When the app has no
+launch agent, `launchctl` fails, or an old process still runs after the wait
+(the agent runs something other than the bundle, or the person opened the
+app themselves), it says plainly that it must be restarted now: "APP is still
+running the build from before this install, while its command is the one
+just installed[, and launchctl couldn't restart it]: restart APP now, or the
+two stay mismatched." That holds whichever build is newer: a release older
+than the running copy is installed the same way. A copy a hook restarted or
+quit is opened as any other. Otherwise the line is "Open APP with: open
 ~/Applications/APP.app" (a path that needs quotes is quoted whole, `open
 "$HOME/Applications/A Name.app"`, so it pastes into a shell as one word), or
 with `RK_OPEN_COMMAND` when the app sets it (once,
@@ -309,12 +314,14 @@ Both hooks read `RK_FIRST_INSTALL`, `true` when nothing of the app's was
 there before (no record, and none of its binaries, helpers or bundles at
 their places), and `RK_PREVIOUS_VERSION`, the record's version, empty without
 one. Neither hook words the closing lines, which are the kit's, the same in
-every app, after `rk_after_install` (above): a bundle an older copy of which
-still runs is restarted through `RK_LAUNCH_AGENT` ("Restarted APP, so it runs
-the version just installed."), or, with no launch agent or when `launchctl`
-fails, named as needing a restart now ("APP is still running the build
-before this one …: restart APP now, or the two stay mismatched."); any other
-is "Open APP with: …".
+every app, after `rk_after_install` (above): a bundle a copy of which still
+runs the build from before the install is restarted through
+`RK_LAUNCH_AGENT`, and said restarted only once its old processes have ended
+("Restarted APP, so it runs the version just installed."), or, with no
+launch agent, when `launchctl` fails or when an old process outlasts the
+wait, named as needing a restart now ("APP is still running the build from
+before this install …: restart APP now, or the two stay mismatched."); any
+other is "Open APP with: …".
 A latest release without the archive, as while one is being published, is
 refused with "the latest NAME release has no ASSET; if one is being
 published, try again in a few minutes".
@@ -1478,11 +1485,11 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
-| `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle: an older copy still running after an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`; without it, or when that fails, the closing line says the app must be restarted now ("The installer") |
+| `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR`, as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
-| `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
+| `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |

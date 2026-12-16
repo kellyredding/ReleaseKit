@@ -46,10 +46,11 @@
 #                  macOS no longer matches to the bundle's signature, saying
 #                  to renew it in System Settings (default: none)
 #   RK_LAUNCH_AGENT  the label of the launch agent that runs the app's bundle:
-#                  a copy of the build before this one still running after
-#                  the install is restarted through it (launchctl kickstart
-#                  -k), unless --no-register (default: none, and the closing
-#                  line says to restart it now)
+#                  a copy still running the build from before the install is
+#                  restarted through it (launchctl kickstart -k), unless
+#                  --no-register, and said restarted once its old processes
+#                  have ended (default: none, and the closing line says to
+#                  restart it now)
 #   RK_ROOT_VAR    the name of the variable the app's own commands read its
 #                  root from (A_TOOL_ROOT, say): set to anything but
 #                  RK_ROOT_DIR, as a test sandboxing the root sets it, the
@@ -503,9 +504,10 @@ for rki_h in ${rki_dropped[@]+"${rki_dropped[@]}"}; do
     rk_step "Removed $rki_h, which this release came before"
   fi
 done
-# A bundle an older copy of which is running, for the closing lines: one
-# whose executable a process runs from its Contents/MacOS, with those
-# processes' pids, so the closing lines can tell whether they still run.
+# A bundle a copy of which is running from before the install, for the
+# closing lines: one whose executable a process runs from its Contents/MacOS,
+# with those processes' pids, so the closing lines can tell whether they
+# still run.
 rki_running=()
 rki_running_pids=()
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
@@ -630,10 +632,11 @@ if declare -F rk_after_install >/dev/null; then
   set -e
 fi
 
-# The last lines, the same in every app: each bundle an older copy of which
-# was running is restarted when the user is ready; otherwise the app is
-# opened with RK_OPEN_COMMAND, or each bundle with open and its path. A bundle
-# is the app's name when it is the only one, else its own.
+# The last lines, the same in every app: each bundle a copy of which from
+# before the install still runs is restarted, or said to need it now (below);
+# otherwise the app is opened with RK_OPEN_COMMAND, or each bundle with open
+# and its path. A bundle is the app's name when it is the only one, else its
+# own.
 # Usage: rki_shown_path PATH: PATH to type, one shell word: as it is, ~ for
 # HOME, when it needs no quotes, else quoted whole, "$HOME/…", with what double
 # quotes would read escaped, so it pastes as one piece.
@@ -714,33 +717,70 @@ if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
     done
   fi
 fi
-# A copy of the build before this one still running beside the command just
-# installed would call that command as it no longer is: it is restarted
+# A copy still running the build from before the install, beside the command
+# just installed, would call that command as it no longer is: it is restarted
 # through the app's launch agent (RK_LAUNCH_AGENT) when the app has one and
-# registration is allowed, and otherwise, or when that fails, the line says
-# plainly that it must be restarted now. One whose old processes have all
-# ended (a hook restarted it, or it quit) is opened as any other.
+# registration is allowed, and said restarted only once its old processes
+# have ended. Otherwise, when launchctl fails, or when they still run after
+# the wait (the agent runs something else, or the person opened the app
+# themselves), the line says plainly that it must be restarted now. One whose
+# old processes have all ended (a hook restarted it, or it quit) is opened as
+# any other.
+# Usage: rki_any_runs PIDS: whether any of PIDS still runs.
+rki_any_runs() {
+  local rki_p
+  for rki_p in $1; do
+    if kill -0 "$rki_p" 2>/dev/null; then return 0; fi
+  done
+  return 1
+}
+# Usage: rki_now: the clock's seconds, or nothing when it can't be read. Read
+# with date, found on PATH at every call, never SECONDS, so a test's made-up
+# clock moves it.
+rki_now() {
+  local rki_t
+  rki_t="$(date +%s 2>/dev/null)" || rki_t=""
+  if [[ "$rki_t" =~ ^[0-9]+$ ]]; then printf '%s' "$rki_t"; fi
+}
+# Usage: rki_ends_within SECONDS PIDS: 0 once none of PIDS runs, waiting up to
+# SECONDS by the clock, never by a count of looks; 1 when one still does then,
+# or at once when the clock can't be read.
+rki_ends_within() {
+  local rki_by rki_t
+  rki_t="$(rki_now)"
+  if [[ -z "$rki_t" ]]; then
+    if rki_any_runs "$2"; then return 1; fi
+    return 0
+  fi
+  rki_by=$(( rki_t + $1 ))
+  while rki_any_runs "$2"; do
+    rki_t="$(rki_now)"
+    if [[ -z "$rki_t" ]] || (( rki_t >= rki_by )); then return 1; fi
+    sleep 0.2
+  done
+  return 0
+}
 rki_opened=false
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rki_name="$RK_DISPLAY_NAME"
   (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
-  rki_was_running=false
+  rki_old_pids=""
   for rki_i in ${rki_running[@]+"${!rki_running[@]}"}; do
-    [[ "${rki_running[$rki_i]}" == "$rki_a" ]] || continue
-    for rki_pid in ${rki_running_pids[$rki_i]}; do
-      if kill -0 "$rki_pid" 2>/dev/null; then rki_was_running=true; fi
-    done
+    [[ "${rki_running[$rki_i]}" != "$rki_a" ]] || rki_old_pids="${rki_running_pids[$rki_i]}"
   done
-  if $rki_was_running; then
+  if rki_any_runs "$rki_old_pids"; then
     rki_kicked=no
     if [[ -n "${RK_LAUNCH_AGENT:-}" ]] && $RK_REGISTER; then
       rki_kicked=failed
-      if launchctl kickstart -k "gui/$(id -u)/$RK_LAUNCH_AGENT" </dev/null >/dev/null 2>&1; then rki_kicked=yes; fi
+      if launchctl kickstart -k "gui/$(id -u)/$RK_LAUNCH_AGENT" </dev/null >/dev/null 2>&1; then
+        rki_kicked=kept
+        if rki_ends_within 10 "$rki_old_pids"; then rki_kicked=yes; fi
+      fi
     fi
     case "$rki_kicked" in
       yes) rk_say "Restarted $rki_name, so it runs the version just installed." ;;
-      failed) rk_say "$rki_name is still running the build before this one, while its command is this one's, and launchctl couldn't restart it: restart $rki_name now, or the two stay mismatched." ;;
-      *) rk_say "$rki_name is still running the build before this one, while its command is this one's: restart $rki_name now, or the two stay mismatched." ;;
+      failed) rk_say "$rki_name is still running the build from before this install, while its command is the one just installed, and launchctl couldn't restart it: restart $rki_name now, or the two stay mismatched." ;;
+      *) rk_say "$rki_name is still running the build from before this install, while its command is the one just installed: restart $rki_name now, or the two stay mismatched." ;;
     esac
   elif [[ -n "${RK_OPEN_COMMAND:-}" ]]; then
     $rki_opened || rk_say "Open $RK_DISPLAY_NAME with: $RK_OPEN_COMMAND"

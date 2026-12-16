@@ -57,6 +57,13 @@ An app moving from 0.7 changes what each of these touches:
   Before, an app on 0.7.0 ran its gates as the environment said. They ask
   make through `releasekit.mk`'s new `releasekit-gate-why` target, so an
   app's Makefile keeps no target of that name.
+- **A run of `rk_side_by_side` nested inside a job (an `rk_job` of the app's
+  own inside `rk_build`, say) leaves the job's job control off,** as the job
+  had it, whether the outer run is a core's, `bin/side-by-side`'s or the
+  app's own. Before, it left it on, so whatever the job ran after the nested
+  run went in a process group of its own, and the outer run's stop, a
+  failure's or an interrupt's, left it running. Nothing for an app to
+  change; a job that works around it can drop the workaround.
 
 ### What 0.7.0 breaks
 

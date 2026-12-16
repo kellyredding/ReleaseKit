@@ -174,6 +174,12 @@ rk_sbs_errexit_probe() {
 # where bash would drop set -e inside it.
 rk_sbs_run() {
   local rk_sbs_status rk_sbs_began=$SECONDS
+  # The job's fork is made with job control on, and its shell keeps the flag
+  # (MEASURED, bash 3.2 and 5.3): so a run nested in the job read it as the
+  # caller's own, left it on, and every command the job ran after it went in
+  # a process group of its own, out of reach of this run's stop. Off here, the
+  # job stays in the one group the fork made, and a nested run finds it off.
+  set +m
   set +e
   (
     set -e

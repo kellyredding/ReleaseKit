@@ -264,8 +264,14 @@ says how in its README commit.
   makes it a process group holding everything it starts (MEASURED, `/bin/bash`
   3.2 and bash 5.3, a background subshell and a sleep it started alike), so a
   stop's `TERM` and `KILL` to the group reach them all. Left on, every
-  poll's `sleep` would be a group of its own too. A job in its own group never
-  hears the terminal's Ctrl-C; the runner's trap stops it. Under heavy load
+  poll's `sleep` would be a group of its own too. The forked job's shell keeps
+  the flag on (MEASURED, `/bin/bash` 3.2 and bash 5.3), so `rk_sbs_run` turns
+  it off first: otherwise a run nested in the job takes it for the caller's
+  own, leaves job control on, and each command the job runs after it lands in
+  a group of its own that the outer stop never signals.
+  `test/side-by-side-spec` holds a job that runs a nested run, then a long
+  command, to that stop. A job in its own group never hears the terminal's
+  Ctrl-C; the runner's trap stops it. Under heavy load
   the forked child sometimes can't set its process group and bash says so on
   stderr, though the job still lands in a group of its own (MEASURED, 3 in
   2000 forks beside 48 CPU burners): so the fork's stderr is `/dev/null`, the

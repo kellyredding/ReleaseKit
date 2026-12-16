@@ -4,7 +4,8 @@
 # process group of its own, a line as each ends, a failed job's log shown
 # readably, a stop on the first failure, a kill for a job that outlives its
 # grace, an interrupt that leaves nothing behind (checked by the pids each job
-# records), bash's own lines from a job's fork kept off stderr while real
+# records), a stop that reaches what a job runs after a nested run of its own,
+# bash's own lines from a job's fork kept off stderr while real
 # errors still reach it, the refusals, and the script run from an app's
 # vendor/ReleaseKit/.
 # Every case runs under /bin/bash and this spec's bash.
@@ -280,6 +281,31 @@ $rkt_records"
   rkt_check "$v, --stop-on-failure: at once, not at the end of a 60 s grace" test "$rkt_took" -lt 60
   rkt_check "$v, --stop-on-failure: every process of theirs is gone" none_alive
   rkt_check "$v, --stop-on-failure: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
+
+  # --- A nested run inside a job ------------------------------------------------
+  # A job that runs a run of its own, then a long command: the stop of the
+  # outer run reaches that command too, the nested run having left job control
+  # as it found it, so the command stays in the job's process group.
+  sbs_case nested
+  job inner 'true'
+  job nest 'mkdir -p "$RKT_CASE/inner-logs"
+set +e
+rk_side_by_side "$RKT_CASE/inner-logs" inner >"$RKT_CASE/inner-out"
+echo "nested status $?" >>"$RKT_CASE/inner-out"
+set -e
+case "$-" in *m*) echo "job control on after the nested run" ;; *) echo "job control off after the nested run" ;; esac
+sh -c '\''echo "$$" >>"$RKT_CASE/pids"; exec sleep 300'\'''
+  job bad 'rkt_await "the long command after the nested run to start" rkt_has_lines "$RKT_CASE/pids" 1
+exit 4'
+  RK_SIDE_BY_SIDE_GRACE=60 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
+  rkt_check "$v, a nested run inside a job: the nested run passed" \
+    grep -qx "nested status 0" "$RKT_CASE/inner-out"
+  rkt_check "$v, a nested run inside a job: it left job control off, as the job had it" \
+    grep -qx "job control off after the nested run" "$RKT_CASE/logs/nest.log"
+  rkt_check "$v, a nested run inside a job: the outer stop stops the job" \
+    eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
+  rkt_check "$v, a nested run inside a job: the long command it ran after is gone too" none_alive
+  rkt_check "$v, a nested run inside a job: at once, not at the end of a 60 s grace" test "$rkt_took" -lt 60
 
   # --- A long log ---------------------------------------------------------------
   sbs_case long

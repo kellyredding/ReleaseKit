@@ -41,6 +41,22 @@ An app moving from 0.5 changes what each of these touches:
   saying what to call instead. An approval source moves its guard's names to
   the new function and installs again; an answered question with nothing
   quoted from it is passed as both.
+- **The refusal of an agent's unrelayed release and the help about it are
+  the kit's:** an app's own copy goes, its `rk_approve` calling
+  `rk_refuse_unrelayed` and its `rk_approval_help` calling `rk_relay_help`
+  ("Words that name the app"); what signing involves moves to the key
+  source's optional `rk_key_source_help`.
+- **`RK_MIN_MACOS`, `RK_ARCHS`, `RK_HELPERS` and `RK_CERTIFICATE` are set
+  once,** in an assembled installer's `install.app.sh`: set as well in the
+  app's own settings to other words, they are refused ("set it once, in
+  install.app.sh"). The same words in both still work; drop the second.
+- **No app runs its doctor after an install** ("The installer"), and an
+  installer without a pin of its own holds each artifact to the pin the
+  archive's manifest records, refusing one signed otherwise.
+- **`releasekit-update --doctor` says the pin is unknown, off, for a record
+  from a release built on 0.4,** which holds none, until the app is updated.
+- **`bin/vendor` runs only from a clean checkout at the tag it vendors,** and
+  the vendored `bin/check` fails on a copy missing a path its release vendors.
 
 ### What 0.5.0 breaks
 

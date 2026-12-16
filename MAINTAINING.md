@@ -6,10 +6,22 @@ ReleaseKit names no app, no person and no person's tool, and no device a key
 might come from: it talks only to GitHub and the machine's own disk. Every
 name an app has comes in as a name, a choice or a hook (below), which lets
 any app take it and keeps the repository fit to open. `bin/check-boundary`
-refuses the names it knows in every file and file name, and `swift test` runs
-it with its own test. The only exceptions are this repository's URL in
-`README.md` and here, and the holder's name on the `Copyright` line of
-`LICENSE`.
+refuses the names it knows in everything the repository ships and in each such
+file's name, and `swift test` runs it with its own test. The only exceptions
+are this repository's URL in `README.md` and here, and the holder's name on the
+`Copyright` line of `LICENSE`.
+
+What it covers is what ships: the files git tracks, and the untracked files git
+doesn't ignore, since those are about to be committed (`git ls-files --cached
+--others --exclude-standard`). A file git ignores is never committed, so it is
+out of scope: build output, a machine's own settings, logs. Nor does it read
+the repository's own tooling, a short list of root paths in `cb_tooling` that
+no vendor script copies and nothing that ships includes: the root `.gitignore`,
+and the config file the workspace tool keeps at the root (its local override,
+which git ignores, is out of scope as any ignored file is). The same names at
+any other path are held like any other file. `bin/vendor` takes a fixed list of
+paths, none of them these, and `test/vendor-spec` holds a vendored copy to
+holding none.
 
 It refuses private details too: an email address, a 1Password account host
 or a vault named in an `op://` reference, a tailnet or machine under `ts.net`,

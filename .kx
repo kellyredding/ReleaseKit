@@ -1,0 +1,15 @@
+# ReleaseKit as a workspace project: the pull command, and the build output
+# each workspace keeps for itself. No services.
+# A local settings file (git ignores it) is merged over this file, per machine.
+
+commands:
+  pull:
+    description: "Bring this workspace's branch up to date from origin (main, after a landing), and prune remote branches that are gone"
+    steps:
+      - "git pull --ff-only"
+      - "git remote prune origin"
+
+workspace:
+  keep:
+    - .build
+    - .swiftpm

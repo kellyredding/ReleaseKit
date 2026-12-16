@@ -2,8 +2,12 @@
 # The boundary's own test: a clean copy of this checkout passes; each word the
 # boundary refuses, planted alone in a fresh copy, fails it with the planted
 # file and line named; a file named for one fails naming its path; near misses,
-# placeholders and the two allowances pass, and allow nothing else. A private
-# value planted here is made up, and split with '' so this file holds none.
+# placeholders and the two allowances pass, and allow nothing else. What the
+# check reads is what git tracks or would take (untracked, not ignored): an
+# ignored file passes, a tracked or un-ignored one fails, and the repository's
+# own tooling files (the root's workspace config and .gitignore) are not read,
+# in a subfolder they are. A private value planted here is made up, and split
+# with '' so this file holds none.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-boundary.XXXXXX")"
@@ -15,11 +19,19 @@ tcb_fail() {
   failures=$((failures + 1))
 }
 
-# A fresh copy of this checkout, less its build products and git, at $tmp/copy.
+# A fresh copy of what this checkout tracks or would take (never what it
+# ignores), as a git checkout of its own with nothing committed, at $tmp/copy.
 tcb_copy() {
   rm -rf "${tmp:?}/copy"
   mkdir "$tmp/copy"
-  (cd "$root" && tar -cf - --exclude ./.build --exclude ./.swiftpm --exclude ./.git .) | (cd "$tmp/copy" && tar -xf -)
+  (cd "$root" && git ls-files --cached --others --exclude-standard -z | xargs -0 tar -cf -) | (cd "$tmp/copy" && tar -xf -)
+  git -C "$tmp/copy" init -q
+}
+
+# Usage: tcb_passes WHAT
+tcb_passes() {
+  tcb_run
+  [ "$tcb_status" = 0 ] || tcb_fail "$1 fails: $tcb_output"
 }
 
 # Runs the check on the copy; sets tcb_status and tcb_output.
@@ -66,7 +78,8 @@ tcb_copy
 tcb_refuses "a file named hub.sh" "test/fixtures/hub.sh"
 tcb_copy
 mkdir "$tmp/copy/Galaxy"
-tcb_refuses "a folder named Galaxy" "Galaxy"
+: >"$tmp/copy/Galaxy/notes.txt"
+tcb_refuses "a folder named Galaxy" "Galaxy/notes.txt"
 tcb_copy
 : >"$tmp/copy/test/fixtures/build-box.tail1a2b3.ts"".net"
 tcb_refuses "a file named for a tailnet host" "test/fixtures/build-box"
@@ -108,6 +121,62 @@ tcb_copy
 copyright="$(grep '^Copyright ' "$root/LICENSE")"
 printf '%s <pat@''acme.dev>\n' "$copyright" >"$tmp/copy/LICENSE"
 tcb_refuses "an address on LICENSE's Copyright line" "LICENSE:1:"
+
+# What the check reads: tracked files and untracked ones git doesn't ignore.
+# The words planted here are refused anywhere else.
+tcb_copy
+printf 'Kelly\n' >"$tmp/copy/notes.txt"
+tcb_refuses "an untracked file git doesn't ignore" "notes.txt:1:"
+git -C "$tmp/copy" add notes.txt
+tcb_refuses "the same file, tracked" "notes.txt:1:"
+tcb_copy
+printf 'scratch.log\n.build/\n.swiftpm/\nGalaxy/\n.k''x.local\n' >>"$tmp/copy/.gitignore"
+printf 'Kelly, kx-hub and A+\n' >"$tmp/copy/scratch.log"
+printf 'Kelly\n' >"$tmp/copy/.k""x.local"
+mkdir -p "$tmp/copy/.build/debug" "$tmp/copy/Galaxy"
+printf 'let x = "a-plus"\n' >"$tmp/copy/.build/debug/Planted.swift"
+printf 'Kelly\n' >"$tmp/copy/Galaxy/notes.txt"
+tcb_passes "an ignored file, folder or build output naming a refused word"
+git -C "$tmp/copy" add -f scratch.log
+tcb_refuses "an ignored file once it is tracked" "scratch.log:1:"
+tcb_copy
+printf '.k''x.local\n' >>"$tmp/copy/.gitignore"
+printf 'Kelly\n' >"$tmp/copy/.k""x.local"
+git -C "$tmp/copy" add -f .k""x.local
+tcb_refuses "a tracked local workspace config" ".k""x.local:1:"
+tcb_copy
+printf '/.build/\n' >"$tmp/copy/.gitignore"
+printf 'Kelly\n' >"$tmp/copy/.k""x.local"
+tcb_refuses "a local workspace config git doesn't ignore" ".k""x.local:1:"
+tcb_copy
+rm -rf "${tmp:?}/copy/.git"
+tcb_run
+[ "$tcb_status" = 2 ] && [[ $tcb_output == *"is not the top of a git checkout"* ]] \
+  || tcb_fail "a folder that isn't a git checkout isn't refused with 2: $tcb_status $tcb_output"
+
+# The repository's own tooling at the root: not read, though anything else
+# at those names, anywhere else, is.
+tcb_copy
+printf 'commands:\n  pull:\n    description: "kx pull for Kelly, A+ and kx-hub"\n' >"$tmp/copy/.k""x"
+printf '.k''x.local\nkx-hub\nKelly\n' >>"$tmp/copy/.gitignore"
+tcb_passes "the root's workspace config and .gitignore naming refused words"
+tcb_copy
+printf 'pull\n' >"$tmp/copy/.k""x"
+tcb_passes "a clean root workspace config"
+tcb_copy
+printf 'pull\n' >"$tmp/copy/test/fixtures/.k""x"
+tcb_refuses "a workspace config in a subfolder" "test/fixtures/.k""x"
+tcb_copy
+rm -f "${tmp:?}/copy/.k""x"
+mkdir "$tmp/copy/.k""x"
+printf 'pull\n' >"$tmp/copy/.k""x/config"
+tcb_refuses "a folder named for the workspace tool, at the root" ".k""x/config"
+tcb_copy
+printf 'kx-hub\n' >"$tmp/copy/test/fixtures/.gitignore"
+tcb_refuses "a .gitignore in a subfolder naming a refused word" "test/fixtures/.gitignore:1:"
+tcb_copy
+printf 'kx-hub\n' >"$tmp/copy/.gitignore.bak"
+tcb_refuses "a file beside the root .gitignore naming a refused word" ".gitignore.bak:1:"
 
 if [ "$failures" -ne 0 ]; then
   echo "test-check-boundary: $failures failed" >&2

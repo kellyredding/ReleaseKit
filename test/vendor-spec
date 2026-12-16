@@ -16,6 +16,15 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
 snapshot="$rkt_tmp/snapshot"
 rkt_snapshot "$snapshot"
+# The repository's own tooling at the root, the workspace config and its local
+# settings (which git ignores, so a snapshot of what is not ignored lacks it),
+# both in the tag: a vendored copy must hold neither. Spelled apart so this
+# file names no tool.
+printf 'commands:\n' >"$snapshot/.k""x"
+printf 'commands:\n' >"$snapshot/.k""x.local"
+rkt_git -C "$snapshot" add -f ".k""x" ".k""x.local"
+rkt_git -C "$snapshot" commit -qm "the repository's own tooling"
+rkt_git -C "$snapshot" tag -f v0.0.0 >/dev/null
 fixtures="$here/fixtures/example-tool"
 
 # A fresh copy of the sample app, not yet vendored. Usage: fresh_app DIR
@@ -115,6 +124,11 @@ rkt_check "vendors: ReleaseUpdate's package and source, for bin/package to build
 rkt_check "vendors: SHA256SUMS covers the package and its source" \
   eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
+rkt_check "the tag holds the repository's own tooling at its root" \
+  eval 'git -C "$snapshot" cat-file -e "v0.0.0:.k""x" && git -C "$snapshot" cat-file -e "v0.0.0:.k""x.local" && git -C "$snapshot" cat-file -e v0.0.0:.gitignore'
+rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA256SUMS" \
+  eval 'test -z "$(find "$app/vendor/ReleaseKit" \( -name ".k""x*" -o -name .gitignore \) -print)" \
+    && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local" && ! grep -Eq "[.]k""x|[.]gitignore" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
   test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "

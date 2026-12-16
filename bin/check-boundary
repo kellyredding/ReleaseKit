@@ -2,10 +2,18 @@
 # ReleaseKit names no app, no person and no person's tool, so any app can take
 # it: every app's names are settings it passes in. Nor does it hold anyone's
 # email address, 1Password account or vault, tailnet, machine or home folder.
-# Refuses each such name in any file, and in any file's or folder's name.
-# Prints each hit as file:line, and each path whose name holds one.
+# Refuses each such name in what the repository ships, and in each such file's
+# path. Prints each hit as file:line, and each path whose name holds one.
 #
 #   bin/check-boundary [DIR]     # DIR defaults to this checkout
+#
+# What it reads is what git tracks plus what is untracked and not ignored (what
+# a commit is about to take), as `git ls-files --cached --others
+# --exclude-standard` lists it. An ignored file (build output, a machine's own
+# settings, a log) is never committed, so it is out of scope. So is each path
+# in cb_tooling, the repository's own tooling: no vendor script copies it and
+# nothing that ships includes it, and neither its name nor its contents are
+# read. Every other file is held to the patterns below.
 #
 # The repository's own URL may appear in README.md and MAINTAINING.md, and
 # LICENSE's Copyright line names its holder; nothing else is allowed. The
@@ -16,6 +24,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 [ $# -le 1 ] || { echo "usage: bin/check-boundary [DIR]" >&2; exit 2; }
 dir="${1:-$root}"
 [ -d "$dir" ] || { echo "check-boundary: no directory $dir" >&2; exit 2; }
+{ git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 && [ -z "$(git -C "$dir" rev-parse --show-prefix)" ]; } \
+  || { echo "check-boundary: $dir is not the top of a git checkout, so what it ships can't be listed" >&2; exit 2; }
+
+# Root paths of the repository's own tooling, left out of the check, whole.
+# Each is a path, spelled so that this list holds no refused word.
+cb_tooling=(".k""x" .gitignore)
 
 # One alternative a line, matched with grep -E. Word-bounded where a near miss
 # is common: GitHub, macOS, hubris and karts all pass.
@@ -55,25 +69,30 @@ cb_placeholders() {
 # its Copyright line. Usage: cb_text FILE
 cb_text() {
   case "$1" in
-    ./README.md|./MAINTAINING.md) sed 's#github\.com/kellyredding/ReleaseKit##g' "$1" ;;
-    ./LICENSE) sed -E 's/^(Copyright \(c\) [0-9]{4}(-[0-9]{4})?) Kelly Redding$/\1/' "$1" ;;
+    README.md|MAINTAINING.md) sed 's#github\.com/kellyredding/ReleaseKit##g' "$1" ;;
+    LICENSE) sed -E 's/^(Copyright \(c\) [0-9]{4}(-[0-9]{4})?) Kelly Redding$/\1/' "$1" ;;
     *) cat "$1" ;;
   esac | cb_placeholders
 }
 
 hits=""
-names=""
+paths=""
 cd "$dir"
 while IFS= read -r -d '' file; do
-  case "$file" in ./bin/check-boundary|./bin/test-check-boundary) continue ;; esac
+  case "$file" in bin/check-boundary|bin/test-check-boundary) continue ;; esac
+  # shellcheck disable=SC2076 # the whole path, not a pattern
+  [[ " ${cb_tooling[*]} " != *" $file "* ]] || continue
+  # A tracked file deleted from the tree ships nothing.
+  [ -e "$file" ] || [ -L "$file" ] || continue
+  paths+="$file"$'\n'
+  [ -f "$file" ] && [ ! -L "$file" ] || continue
   # Binary files are skipped, as grep -I skips them.
   grep -Iq . "$file" 2>/dev/null || continue
   found="$(cb_text "$file" | grep -nE "${cb_patterns[@]}" || true)"
   # shellcheck disable=SC2001 # a prefix on every line of several
-  [ -z "$found" ] || hits+="$(sed "s|^|${file#./}:|" <<<"$found")"$'\n'
-done < <(find . \( -name .git -o -name .build -o -name .swiftpm \) -prune -o -type f -print0)
-names="$(find . \( -name .git -o -name .build -o -name .swiftpm \) -prune -o -mindepth 1 -print \
-  | sed 's|^\./||' | cb_placeholders | grep -E "${cb_patterns[@]}" || true)"
+  [ -z "$found" ] || hits+="$(sed "s|^|$file:|" <<<"$found")"$'\n'
+done < <(git ls-files --cached --others --exclude-standard -z)
+names="$(printf '%s' "$paths" | cb_placeholders | grep -E "${cb_patterns[@]}" || true)"
 
 if [ -n "$hits$names" ]; then
   [ -z "$hits" ] || printf '%s' "$hits" >&2

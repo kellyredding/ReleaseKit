@@ -282,8 +282,18 @@ says how in its README commit.
 - A gate's record is written by the gate's own last line and nothing else
   (`scripts/gate-record --passed`, which refuses outside make): make stops a
   recipe at its first failing line, so that line is reached only by a pass.
-  No option, setting or variable may skip a check without a record; `--fresh`
-  only ever trusts less. The tree is read twice: once as the first make in
+  That holds only for a make running the Makefile as written, so the line
+  records nothing under a make told otherwise: `-i`, `-e`, `-o`, `-W`, `-f`,
+  `-n`, `-t`, `-q` or a variable on its command line. `MAKEFLAGS` carries all
+  but `-f`, `-o` and `-W` down to every make below; those three are read from
+  the top-level make's own command line (`ps`), found as the `MAKELEVEL`-th
+  make up the chain of parents, and a chain that doesn't reach it records
+  nothing. `-k` is let through: MEASURED (GNU Make 3.81), a failing line still
+  ends its recipe, and a target whose prerequisite failed is never started.
+  It guards against accident, not forgery: `gate-record` run by hand from a
+  make of one's own still writes a record. No option, setting or variable of
+  the kit's may skip a check without a record; `--fresh` only ever trusts
+  less. The tree is read twice: once as the first make in
   the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
   any recipe runs, exported so the makes a gate starts inherit it, and read
   again when `RK_GATE_ROOT` is another folder's), and again by the last line.

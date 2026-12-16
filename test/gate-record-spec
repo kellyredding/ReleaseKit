@@ -2,8 +2,10 @@
 # shellcheck disable=SC2016 # each eval'd check and make's words are as written
 # A gate's record through the sample app's make check: written by its last
 # line only when the gate passed on the clean commit make started on, never by
-# a failed gate, a tree with changes, a tree changed while it ran or a hand
-# outside make; its contents and its store, this user's alone; the start read
+# a failed gate, a tree with changes, a tree changed while it ran, a hand
+# outside make, or a make told anything that changes what it runs (-k let
+# through), on its own command line or the top-level make's; its contents and
+# its store, this user's alone; the start read
 # once a checkout, by the makes a gate starts too; and gates.sh's trust of it,
 # for its gate and the targets it covers, by commit, kit, toolchain and time.
 # PATH holds nothing but the system's, and HOME is a sandbox.
@@ -21,13 +23,20 @@ export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 unset RK_GATE_ROOT RK_GATE_START MAKELEVEL MAKEFLAGS
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
-# Gates of the spec's own: one that fails before its last line, one that
-# writes into the tree as it runs, and one whose jobs run make again here.
+# Gates of the spec's own: one that fails before its last line, one whose
+# prerequisite fails, one that writes into the tree as it runs, one whose jobs
+# run make again here, a make that runs that one, and one whose last line make
+# runs even when told not to run its commands.
 printf '%s\n' '' \
+  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus' \
   'failing:' '	@false' '	@$(RK_GATE_PASSED)' \
+  'prerequisite-failing: broken' '	@$(RK_GATE_PASSED)' \
+  'broken:' '	@false' \
   'writing:' '	@: >written-by-the-gate' '	@$(RK_GATE_PASSED)' \
   'nested:' '	@$(MAKE) --no-print-directory inner' '	@$(RK_GATE_PASSED) inner' \
-  'inner:' '	@echo "inner start: $$RK_GATE_START" >>"$(RKT_STARTS)"' >>"$app/Makefile"
+  'inner:' '	@echo "inner start: $$RK_GATE_START" >>"$(RKT_STARTS)"' \
+  'outer:' '	@$(MAKE) --no-print-directory nested' \
+  'plus:' '	+@$(RK_GATE_PASSED)' >>"$app/Makefile"
 rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "the spec's gates"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
@@ -68,6 +77,82 @@ rkt_check "run by hand, outside make: refused, exit 2, nothing recorded" \
   eval 'test "$rkt_status" = 2 && test ! -e "$record" && rkt_says "records a gate only as its make target'"'"'s last line"'
 rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" vendor/ReleaseKit/scripts/gate-record --passed "a/b"
 rkt_check "a gate's name that can't be a target: refused, exit 2" eval 'test "$rkt_status" = 2 && rkt_says "'"'"'a/b'"'"' can'"'"'t name a make target"'
+rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" vendor/ReleaseKit/scripts/gate-record --passed check syntax
+rkt_check "by hand with make's variables, under no make: records nothing, saying no make was found" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$record" && rkt_says "check ran, but the make that ran it couldn'"'"'t be found, so it wasn'"'"'t recorded"'
+
+echo "gate-record: only for a make that ran the gate as written"
+
+# Usage: unrecorded GATE WHY STATUS COMMAND...: COMMAND, run in the app,
+# exits STATUS and records nothing of GATE, saying WHY in one line.
+unrecorded() {
+  local ur_gate="$1" ur_why="$2" ur_status="$3"
+  shift 3
+  rm -rf "${store:?}"
+  rkt_run "$app" "$@"
+  rkt_check "$*: exits $ur_status, records no $ur_gate, saying $ur_why" \
+    eval 'test "$rkt_status" = "$ur_status" && test ! -e "$store/$head_commit/$ur_gate" \
+      && rkt_says "$ur_gate ran, but $ur_why, so it wasn'"'"'t recorded" && test "$(grep -c "wasn'"'"'t recorded" "$rkt_tmp/out")" = 1'
+}
+# Usage: recorded GATE COMMAND...: COMMAND, run in the app, passes and records GATE.
+recorded() {
+  local rd_gate="$1"
+  shift
+  rm -rf "${store:?}"
+  rkt_run "$app" "$@"
+  rkt_check "$*: passes, and records $rd_gate" \
+    eval 'test "$rkt_status" = 0 && test -f "$store/$head_commit/$rd_gate" && rkt_says "$rd_gate passed on ${head_commit:0:12}: recorded"'
+}
+ignoring="make was told to ignore failing commands"
+environment="make was told to let the environment override the Makefile"
+assuming="make was told to take some targets as up to date or as changed"
+makefile="make was told which makefile to read"
+not_running="make was told not to run its commands"
+variable="make was given a variable on its command line"
+
+unrecorded failing "$ignoring" 0 make -i failing
+unrecorded failing "$ignoring" 0 make --ignore-errors failing
+unrecorded failing "$ignoring" 0 make --ignore failing
+unrecorded check "$ignoring" 0 make -ki check
+unrecorded check "$ignoring" 0 env MAKEFLAGS=i make check
+unrecorded check "$environment" 0 make -e check
+unrecorded check "$environment" 0 make --environment-overrides check
+unrecorded check "$assuming" 0 make -o syntax check
+unrecorded check "$assuming" 0 make -osyntax check
+unrecorded check "$assuming" 0 make --old-file=syntax check
+unrecorded check "$assuming" 0 make --assume-old syntax check
+unrecorded check "$assuming" 0 make -W syntax check
+unrecorded check "$assuming" 0 make --what-if=syntax check
+unrecorded check "$assuming" 0 make --new-file=syntax check
+unrecorded check "$assuming" 0 make --assume-new=syntax check
+unrecorded check "$makefile" 0 make -f Makefile check
+unrecorded check "$makefile" 0 make --file=Makefile check
+unrecorded check "$makefile" 0 make --makefile Makefile check
+unrecorded plus "$not_running" 0 make -n plus
+unrecorded plus "$not_running" 0 make --just-print plus
+unrecorded plus "$not_running" 0 make --dry-run plus
+unrecorded plus "$not_running" 0 make --recon plus
+unrecorded plus "$not_running" 0 make -t plus
+unrecorded plus "$not_running" 0 make --touch plus
+unrecorded plus "$not_running" 1 make -q plus
+unrecorded plus "$not_running" 1 make --question plus
+unrecorded check "$variable" 0 make TOOLS=one check
+unrecorded check "$variable" 0 make check RKT_ANY=
+unrecorded nested "$assuming" 0 make -W inner outer
+unrecorded nested "$variable" 0 make TOOLS=one outer
+recorded plus make plus
+recorded check make -s --no-print-directory check
+recorded check make -k check
+recorded check make -C "$app" check
+recorded check make -j2 check
+recorded nested make outer
+rm -rf "${store:?}"
+rkt_run "$app" make -k failing
+rkt_check "make -k, a failing line: fails, records nothing" \
+  eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/failing" && rkt_not_says "recorded"'
+rkt_run "$app" make -k prerequisite-failing
+rkt_check "make -k, a failing prerequisite: fails, never runs the gate's last line, records nothing" \
+  eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/prerequisite-failing" && rkt_not_says "recorded"'
 
 echo "gate-record: the tree as make found it"
 

@@ -769,6 +769,19 @@ server-test:
   failing line, so the last line runs only once everything before it passed;
   a failed gate can never write one. Run outside make, the command refuses,
   exit 2.
+- **Only for a make that ran the gate as its Makefile says.** A make told to
+  ignore failing commands (`-i`), to let the environment override the
+  Makefile (`-e`), to take targets as up to date or changed (`-o`, `-W`), to
+  read a makefile it was named (`-f`) or not to run its commands (`-n`, `-t`,
+  `-q`), or given a variable on its command line (`make check TOOLS=one`),
+  may have run less than the gate or let a failure through, so nothing is
+  recorded and one line says why: `check ran, but make was given a variable
+  on its command line, so it wasn't recorded`. The make's status stands. The
+  command reads what every make above it was told from `MAKEFLAGS`, and the
+  top-level make's own command line, which alone holds `-f`, `-o` and `-W`,
+  from that process; when it can't find it, nothing is recorded either. `-k`
+  changes nothing here: a failing line still ends its recipe, and a target
+  whose prerequisite failed never starts its own.
 - **Only for the clean commit make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
   commit when the tree is clean (`git status --porcelain` empty, untracked
@@ -799,9 +812,13 @@ server-test:
   that is a link, is never trusted, nor written through. `bin/release
   --fresh` trusts none; the package step it starts then trusts only records
   written since the release began, its own gates' own.
-- **No way around it.** No option, setting or variable skips a check without
-  a record: only the gate's own last line writes one, and only the commit,
-  the tree, the kit and the toolchain decide whether it holds.
+- **A guard against accident, not against forgery.** No option, setting or
+  variable of ReleaseKit's skips a check without a record, and only the
+  commit, the tree, the kit and the toolchain decide whether a record holds.
+  But a record can still be made on purpose without the gate: anyone who runs
+  `gate-record` by hand, inside a make of their own, writes one. The record
+  keeps an ordinary run, or a make run with the wrong options, from vouching
+  for a gate that didn't pass; it can't stop someone who means to forge one.
 
 So a release right after the landing gate passed runs none of the checks that
 gate ran, and a release that runs `make check` itself writes the record its

@@ -79,11 +79,19 @@ An app moving from 0.4 changes what each of these touches:
 
 ### Vendoring the scripts
 
-From a ReleaseKit checkout on a clean tree:
+From a ReleaseKit checkout at that very tag, on a clean tree:
 
 ```bash
+git checkout vX.Y.Z
 bin/vendor ~/path/to/app vX.Y.Z
 ```
+
+`bin/vendor` refuses a checkout whose commit isn't the tag's ("this
+ReleaseKit checkout is at v0.4.0, abc1234, not v0.5.0 (def5678), so it would
+vendor another release's files; check out v0.5.0 here …"), since which paths
+a release vendors is that release's own: a checkout at another tag would take
+another set. The vendored `bin/check` holds a copy to its release's paths
+too, naming each one missing, however the copy was written.
 
 copies that tag's `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `releasekit.mk`,

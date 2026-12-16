@@ -427,9 +427,11 @@ rkt_check "RK_ARCHS arm64 and x86_64: releasekit-update is one universal binary"
 rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$uv_universal")" = "15.0 15.0"
 rkt_check "...built in a folder of its own" test "$(uv_kept)" = 2
 
-# A tag from before the side-by-side runner, which has no bin/side-by-side.
+# A tag from before the side-by-side runner, which has no bin/side-by-side,
+# nor lists it among the paths it vendors.
 rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh
-rkt_git -C "$snapshot" commit -qm "before the runner"
+sed -i '' 's| bin/side-by-side | |' "$snapshot/scripts/vendor-check.sh"
+rkt_git -C "$snapshot" commit -qam "before the runner"
 rkt_git -C "$snapshot" tag v0.0.1
 older="$rkt_tmp/older"
 fresh_app "$older"
@@ -437,5 +439,35 @@ rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$older" v0.0.1
 rkt_check "a tag from before the runner: vendors" test "$rkt_status" = 0
 rkt_check "a tag from before the runner: no runner, and bin/check passes" \
   test ! -e "$older/vendor/ReleaseKit/bin/side-by-side" -a ! -e "$older/vendor/ReleaseKit/scripts/side-by-side.sh"
+
+echo "bin/vendor: only from a checkout at the tag"
+
+# The checkout at v0.0.1, vendoring v0.0.0: refused, nothing written.
+mismatched="$rkt_tmp/mismatched"
+fresh_app "$mismatched"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.0
+rkt_check "a checkout at another tag: refused, naming the tag and what the checkout is at" \
+  eval 'test "$rkt_status" = 1 \
+    && rkt_says "bin/vendor: this ReleaseKit checkout is at v0.0.1, $(git -C "$snapshot" rev-parse --short HEAD), not v0.0.0 ($(git -C "$snapshot" rev-parse --short "v0.0.0^{commit}")), so it would vendor another release'"'"'s files; check out v0.0.0 here (git checkout v0.0.0), then vendor again." \
+    && test ! -e "$mismatched/vendor"'
+rkt_git -C "$snapshot" commit -q --allow-empty -m "past every tag"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.1
+rkt_check "a checkout past the tag, at no tag: refused, naming its commit" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout is at $(git -C "$snapshot" rev-parse --short HEAD), not v0.0.1"'
+rkt_git -C "$snapshot" checkout -q v0.0.0
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.0
+rkt_check "the checkout at the tag: vendors, and bin/check passes" test "$rkt_status" = 0
+# A copy another release's bin/vendor wrote: test/forwarder left out, and
+# SHA256SUMS written for what it took, as an older checkout's would be.
+rm -rf "${mismatched:?}/vendor/ReleaseKit/test/forwarder"
+(cd "$mismatched/vendor/ReleaseKit" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort \
+  | while IFS= read -r f; do shasum -a 256 "$f"; done) >"$rkt_tmp/sums"
+mv "$rkt_tmp/sums" "$mismatched/vendor/ReleaseKit/SHA256SUMS"
+rkt_run "$mismatched" vendor/ReleaseKit/bin/check
+rkt_check "a copy missing a path its release vendors, its sums matching: bin/check fails, naming it and the tag" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: vendor/ReleaseKit/test/forwarder is missing, though ReleaseKit v0.0.0 vendors it: this copy was vendored from a checkout at another tag; vendor again from a checkout at v0.0.0"'
+rkt_run "$rkt_tmp" bash "$snapshot/scripts/vendor-check.sh" paths
+rkt_check "vendor-check.sh paths: what bin/vendor takes, one a line" \
+  eval 'test "$rkt_status" = 0 && rkt_says "test/forwarder" && rkt_says "Sources" && rkt_says "releasekit.mk"'
 
 rkt_done vendor-spec

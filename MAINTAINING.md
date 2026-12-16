@@ -279,6 +279,32 @@ says how in its README commit.
   3.2), the signal sent with the caller's trap back never ran that trap.
   `test/side-by-side-spec` holds each, under both bashes, and checks that no
   process a job started outlives a run by the pids the jobs record.
+- A gate's record is written by the gate's own last line and nothing else
+  (`scripts/gate-record --passed`, which refuses outside make): make stops a
+  recipe at its first failing line, so that line is reached only by a pass.
+  No option, setting or variable may skip a check without a record; `--fresh`
+  only ever trusts less. The tree is read twice: once as the first make in
+  the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
+  any recipe runs, exported so the makes a gate starts inherit it, and read
+  again when `RK_GATE_ROOT` is another folder's), and again by the last line.
+  A record holds only for the clean commit read at both ends. Its toolchain
+  is the app's `bin/package --toolchain`, so the writer, which runs from make
+  and can't read the app's bash settings, and the readers, `bin/package` in
+  process and `bin/release` through it, read `RK_TOOLS` the same way. A
+  record, its folder and the store are trusted and written only when they are
+  this user's alone and no link, as `releasekit-update`'s build folder is.
+  `test/gate-record-spec` holds each.
+- `bin/package` runs its gates, `rk_build` and `releasekit-update` through
+  `rk_side_by_side`, so it defines `rk_job`; an app's own `rk_job`, which an
+  app may define at the top of `bin/package` for a run inside `rk_build`, is
+  saved first and put back inside the `build` job and after the
+  run. `bin/release` does the same around its gates' run.
+- The preflight runs once a release: `bin/release` runs `bin/package
+  --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
+  its own process id, and that run skips the preflight only when the id is its
+  parent's (`PPID`), then unsets it. A value left in a shell, or inherited by
+  a nested `bin/package` (`make install-test` inside a gate), names another
+  process and changes nothing.
 - A script that changes the keychain search list finds `security` once, as an
   absolute path, and makes every call through it: a call by name can reach
   another `security` than the one that read the list, and write a fake's list

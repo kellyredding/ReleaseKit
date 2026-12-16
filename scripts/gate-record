@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Records a gate that passed on a clean tree, for that exact commit, so the
+# app's release, and the package step inside it, trust it rather than run the
+# gate again (README.md, "A gate's record"). Run by make, never by hand,
+# through releasekit.mk:
+#
+#   gate-record --start
+#       Prints the commit when the app's tree is clean, else "-". releasekit.mk
+#       reads it once, as the top-level make reads the Makefile
+#       (RK_GATE_START, beside RK_GATE_ROOT, its folder).
+#   gate-record --passed GATE [COVERED]...
+#       A gate target's last line (RK_GATE_PASSED): make reached it, so every
+#       line before it passed. Records GATE, vouching for each COVERED target
+#       it ran too, when the tree is the clean commit make started on. A tree
+#       that had changes from the start records nothing, saying nothing; one
+#       that changed while the gate ran records nothing, saying so. Either
+#       way it exits 0: the gate itself passed.
+#
+# The record holds the toolchain as the app's own bin/package --toolchain
+# prints it, read from the app's settings. Exit 2 for words it doesn't take,
+# or when run outside make.
+set -euo pipefail
+rkgr_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=SCRIPTDIR/gates.sh
+. "$rkgr_here/gates.sh"
+rkgr_root="$(cd "$rkgr_here/../../.." && pwd -P)"
+
+rkgr_usage() {
+  echo "usage: gate-record --start, or gate-record --passed GATE [COVERED]..., as a make target's last line (RK_GATE_PASSED)" >&2
+  exit 2
+}
+# Usage: rkgr_commit: the app's commit when its tree is clean, else "-".
+rkgr_commit() {
+  local rkgr_head
+  rkgr_head="$(git -C "$rkgr_root" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || { echo -; return 0; }
+  if [[ -n "$(git -C "$rkgr_root" status --porcelain 2>/dev/null || echo unreadable)" ]]; then echo -; else echo "$rkgr_head"; fi
+}
+
+case "${1:-}" in
+  --start)
+    [[ $# -eq 1 ]] || rkgr_usage
+    rkgr_commit
+    exit 0 ;;
+  --passed) shift ;;
+  *) rkgr_usage ;;
+esac
+[[ $# -ge 1 ]] || rkgr_usage
+[[ -n "${MAKELEVEL:-}" ]] || {
+  echo "gate-record: records a gate only as its make target's last line, \$(RK_GATE_PASSED), after everything before it passed" >&2
+  exit 2
+}
+for rkgr_word in "$@"; do
+  rk_gate_name "$rkgr_word" || { echo "gate-record: '$rkgr_word' can't name a make target" >&2; exit 2; }
+done
+rkgr_gate="$1"
+shift
+
+# The tree as make found it, in this app: a clean commit, or nothing to record.
+rkgr_start="${RK_GATE_START:-}"
+[[ "${RK_GATE_ROOT:-}" == "$rkgr_root" && "$rkgr_start" =~ ^[0-9a-f]{40}$ ]] || exit 0
+if [[ "$(rkgr_commit)" != "$rkgr_start" ]]; then
+  echo "$rkgr_gate passed, but the tree changed while it ran, so it wasn't recorded for ${rkgr_start:0:12}" >&2
+  exit 0
+fi
+if ! rkgr_toolchain="$("$rkgr_root/bin/package" --toolchain 2>/dev/null)"; then
+  echo "$rkgr_gate passed, but bin/package couldn't say this machine's toolchain, so it wasn't recorded" >&2
+  exit 0
+fi
+if ! rkgr_why="$(rk_gate_write "$rkgr_gate" "$rkgr_start" "$(rk_gate_kit "$rkgr_here")" "$rkgr_toolchain" "$@" 2>&1)"; then
+  echo "$rkgr_gate passed, but it wasn't recorded: $rkgr_why" >&2
+  exit 0
+fi
+echo "$rkgr_gate passed on ${rkgr_start:0:12}: recorded, so its release won't run it again"

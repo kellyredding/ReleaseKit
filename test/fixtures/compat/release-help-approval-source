@@ -8,10 +8,13 @@ Usage: bin/release [--dry-run] [--fresh]
   --dry-run   Do everything up to the tag, and stop. Nothing is pushed or
               published; the verified archive is left in dist/.
   --fresh     Rerun the checks and rebuild, even when dist/ already holds an
-              archive checked and verified for this commit.
+              archive checked and verified for this commit, or a gate's
+              record says a check passed on it.
 
 A release right after a dry run of the same commit reuses that run's archive
 instead of rerunning every check and rebuilding; it is verified again first.
+A check whose gate passed on this very commit, recorded by its make target,
+isn't run again.
 
 A failing check stops the release. Fix it and release again: a check is never
 rerun until it passes.

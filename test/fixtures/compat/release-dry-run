@@ -1,10 +1,15 @@
 ==> Releasing sample-tool 0.0.1
-==> Running every check
+==> Running every check side by side: make check
+    check passed in N s
+1 job passed side by side in N s
 ==> Packaging
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
-==> Checking sample-tool's source
-==> Building sample-tool and Sample Viewer.app, optimized
+==> Already passed on this commit, so not run again: make syntax
+    build passed in N s
+    releasekit-update passed in N s
 ==> Building ReleaseKit's releasekit-update
+==> Building sample-tool and Sample Viewer.app, optimized
+2 jobs passed side by side in N s
 ==> Signing sample-tool (op)
 sample-tool's key comes from the stand-in vault
 The stand-in vault heard: sample-tool signed

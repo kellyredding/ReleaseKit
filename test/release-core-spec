@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app: each refusal
-# before the slow part, the approval hook, a failing check, and a dry run and
-# a release end to end. The app's origin is a bare repository in the scratch
+# before the slow part, the approval hook, a failing check, the gates and a
+# gate's record of them, the preflight once, and a dry run and a release end
+# to end. The app's origin is a bare repository in the scratch
 # folder; gh, op, security and codesign are fakes, PATH holds nothing else but
 # the system's, and HOME is a sandbox, so no case can reach GitHub, 1Password
 # or a keychain.
@@ -48,15 +49,9 @@ printf '%s\n' \
   '    one-text) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \
   '  esac' \
   '}' \
-  'rk_release_checks() {' \
-  '  echo "checks" >>"$RKT_HOOKS"' \
-  '  rk_say "a check passed in 0 s"' \
-  '  echo "a passing check'"'"'s noise"' \
-  '  case "${RKT_CHECKS:-}" in' \
-  '    fail-first) false; echo "after the failure" >>"$RKT_HOOKS" ;;' \
-  '    write) : >untracked-by-a-check ;;' \
-  '  esac' \
-  '}' \
+  'RK_RELEASE_GATES="${RKT_RELEASE_GATES-check spec-check}"' \
+  '[ -z "${RKT_OLD_CHECKS:-}" ] || rk_release_checks() { echo "old checks" >>"$RKT_HOOKS"; }' \
+  'rk_preflight() { echo "preflight" >>"$RKT_HOOKS"; }' \
   'rk_key_source() {' \
   '  echo "key source $2 | $3" >>"$RKT_HOOKS"' \
   '  [ -z "${RKT_KEY_STATUS:-}" ] || return "$RKT_KEY_STATUS"' \
@@ -95,7 +90,19 @@ printf '%s\n' \
   '  printf "#include <stdio.h>\nint main(void) { puts(\"%s\"); return 0; }\n" "$1" | xcrun clang -x c -o "$2" - >&2' \
   '}' \
   >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool's hooks for the spec"
+# A gate of the spec's own beside the sample's make check, which records: it
+# logs each run, its noise kept in its log, and follows RKT_CHECKS, failing on
+# its first line that fails or writing into the tree. It records nothing, so
+# it runs on every release.
+# shellcheck disable=SC2016 # make's own words
+printf '%s\n' '' 'spec-check:' \
+  '	@echo "checks" >>"$$RKT_HOOKS"' \
+  '	@echo "a passing check'"'"'s noise"' \
+  '	@[ "$$RKT_CHECKS" != fail-first ]' \
+  '	@echo "spec-check went on" >>"$$RKT_HOOKS"' \
+  '	@[ "$$RKT_CHECKS" != write ] || : >untracked-by-a-check' >>"$app/Makefile"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool's hooks for the spec"
 origin="$rkt_tmp/origin.git"
 rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
@@ -259,16 +266,65 @@ refuses "bin/package refuses an unknown signing" 2 "--sign takes op or adhoc, no
 : >"$RKT_HOOKS"
 refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then release again." \
   "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
-rkt_check "a failing check that isn't the last still fails the release" \
-  test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
+rkt_check "a failing check that isn't the last line of its gate still fails the release" \
+  test "$(grep -c '^spec-check went on' "$RKT_HOOKS")" = 0
 rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
 rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
-rkt_check "a failing check: a line it said with rk_say is shown once, not again from the log" \
-  test "$(grep -c 'a check passed in 0 s' "$rkt_tmp/out")" = 1
+rkt_check "a failing check: named once as failed" test "$(grep -c "^    spec-check FAILED" "$rkt_tmp/out")" = 1
+rkt_check "a failing check: the refusal is the last line" \
+  last_line_is "bin/release: a check failed; nothing was packaged. Fix it, then release again."
 tipped CHECK_FAILED "a check failed; nothing was packaged." "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
 refuses "a check writing into the tree" 1 "the checks modified the working tree" \
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
+
+# --- The gates, and a gate's record of them ------------------------------------
+
+refuses "rk_release_checks still defined" 2 \
+  "bin/release: the release's checks are make targets now, which bin/release runs side by side." \
+  "${signing[@]}" RKT_OLD_CHECKS=1 bin/release --dry-run
+rkt_check "rk_release_checks still defined: the second line says what to change" \
+  rkt_says "    name them in RK_RELEASE_GATES and remove rk_release_checks"
+refuses "no RK_RELEASE_GATES" 2 "bin/release: the app sets no RK_RELEASE_GATES, the make targets every release runs" \
+  "${signing[@]}" RKT_RELEASE_GATES="" bin/release --dry-run
+refuses "a gate that can't be a make target" 2 "bin/release: RK_RELEASE_GATES takes make targets, not 'a/b'" \
+  "${signing[@]}" RKT_RELEASE_GATES="check a/b" bin/release --dry-run
+records="$HOME/Library/Caches/ReleaseKit/gate-records"
+rm -rf "${records:?}" "${app:?}/dist"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_check "no record: every gate runs, side by side" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+rkt_check "...make check's last line recorded it" test -f "$records/$(git -C "$app" rev-parse HEAD)/check"
+rkt_check "...the package step trusted the record make check had just written" \
+  rkt_says "==> Already passed on this commit, so not run again: make syntax"
+rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
+rm -rf "${app:?}/dist"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_check "a record for the commit: that gate isn't run again" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make check"'
+rkt_check "...the other still runs" rkt_says "==> Running every other check side by side: make spec-check"
+rkt_check "...and so does the package step's, trusted" rkt_says "so not run again: make syntax"
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
+rkt_check "every gate recorded: no check runs at all" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Running every" && rkt_says "so not run again: make check"'
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" bin/release --fresh --dry-run
+rkt_check "--fresh: every gate runs, the record aside" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
+record="$records/$(git -C "$app" rev-parse HEAD)/check"
+cp "$record" "$rkt_tmp/record"
+sed -i '' 's/^passed .*/passed 1/' "$record"
+chmod 600 "$record"
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=spec-check bin/release --fresh --dry-run
+rkt_check "--fresh, a record from before the run alone: the package step runs its gate" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "so not run again: make syntax" && rkt_says "    syntax passed in"'
+cp "$rkt_tmp/record" "$record"
+rm -rf "${app:?}/dist"
 
 # --- The app's own verification, the preamble, and the names -------------------
 

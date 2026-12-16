@@ -47,6 +47,25 @@ An app moving from 0.6 changes what each of these touches:
   its guard, if it calls it nowhere else). The key source contract loses the
   hook: a removal, allowed while the major version is zero, never a change of
   what a name means ("The 1Password wait, for a key source").
+- **An app's checks are make targets, and the kit runs them** ("A gate's
+  record"). `rk_checks` and `rk_release_checks` are refused, exit 2, saying
+  what to set instead: the release's checks are `RK_RELEASE_GATES` (required),
+  which `bin/release` runs side by side, and the package's are
+  `RK_PACKAGE_GATES`, which `bin/package` runs beside the build and
+  `releasekit-update`. A check that isn't a make target yet becomes one; what
+  `rk_checks` did to prepare the build (generating a project, say) moves into
+  `rk_build`.
+- **Each gate `RK_RELEASE_GATES` names ends with `@$(RK_GATE_PASSED)`,**
+  naming after it the targets it ran (`@$(RK_GATE_PASSED) $(CHECKS)`), so a
+  release of the commit it passed on, clean, trusts its record rather than
+  run it, and the package step trusts it for each target it covers. A gate
+  without the line still works; it just runs every time.
+- **`rk_build` runs as a job beside the gates and `releasekit-update`,** with
+  no input, its output but its list of artifacts in its job's log, and file
+  descriptor 3 the terminal's, as in every hook. An `rk_job` the app defines
+  for a run of its own inside `rk_build` keeps working there.
+- **An app's own tests of its `bin/package` and `bin/release`** that define
+  the two old hooks set the two names instead.
 
 ### What 0.6.0 breaks
 
@@ -159,6 +178,7 @@ RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .lo
 RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool
 
 check: lint releasekit-check
+	@$(RK_GATE_PASSED) lint releasekit-check
 ```
 
 - **`make releasekit-check`** runs `vendor/ReleaseKit/bin/check`, and the
@@ -177,6 +197,10 @@ check: lint releasekit-check
   $(RK_FORWARDER_TEST_ARGS)`, `--app APP`, `--doctor` when the app has a
   doctor, and the app's built program: it holds the program's `update`, and
   its `doctor`, to `RULES.md`'s rule 13 ("The forwarder test", below). The app's `make check` runs it after its build.
+- **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
+  targets it ran: on a clean tree it records the gate as passed on that
+  commit, so the release and its package step don't run it, or what it
+  covers, again ("A gate's record", below).
 
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
@@ -426,8 +450,8 @@ reports a stale grant as off with the same advice, whenever it runs.
 
 ### Packaging
 
-The app's `bin/package` sets its names, defines two hooks and sources the
-core with its own arguments:
+The app's `bin/package` sets its names, names its checks, defines its build
+and sources the core with its own arguments:
 
 ```bash
 #!/usr/bin/env bash
@@ -436,8 +460,8 @@ RK_TOOL="example-tool"
 RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name>
 # RK_MIN_MACOS and RK_ARCHS: set once, in install.app.sh, which this reads
-RK_TOOLS="swift"                                 # beyond the core's own tools
-rk_checks() { rk_run_logged specs swift test -c release; }
+RK_TOOLS="swift make"                            # beyond the core's own tools
+RK_PACKAGE_GATES="sweep specs-optimized"         # make targets, run beside the build
 rk_build() {                                     # prints each artifact's path
   rk_run_logged build swift build -c release --product example-tool
   echo "$(swift build -c release --show-bin-path)/example-tool"
@@ -458,8 +482,38 @@ archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `--local` allows a dirty tree, and signs with the release identity when `op`
 is installed, ad hoc otherwise, unless `local_sign=op` says it never falls
 back; `--sign op|adhoc` picks the signing, `--preflight` checks only the
-machine and tools. `test/sample-app` is a whole
+machine and tools, and `--toolchain` prints what a gate's record holds of
+them. `test/sample-app` is a whole
 app built this way, with a bundle.
+
+**The checks, the build and the helper run side by side** through the kit's
+runner ("Running checks side by side"), once the preflight, the tree, the
+signing settings and gh's sign-in have passed: a job for each of
+`RK_PACKAGE_GATES` (`make --no-print-directory TARGET` at the app's root)
+that no gate's record says passed on this very commit ("A gate's record"),
+`build`, which runs `rk_build`, and `releasekit-update` when the app ships it.
+The first failure stops the rest, each job keeps a log of its own, and
+nothing is staged or signed unless every one passed:
+
+```text
+==> Packaging example-tool 1.2.0 (0123456789ab), signing: op
+==> Already passed on this commit, so not run again: make sweep
+==> Checking beside the build: make specs-optimized
+==> Building ReleaseKit's releasekit-update
+    releasekit-update passed in 6 s
+    build passed in 10 s
+    specs-optimized passed in 12 s
+3 jobs passed side by side in 12 s
+==> Signing example-tool (op)
+```
+
+A tree with changes (`--local`) trusts no record, so every gate runs. The
+`build` job runs `rk_build` in a subshell under `set -e`, its input
+`/dev/null`, its stdout the list of artifacts and its stderr its log; `rk_say`
+reaches the terminal from it as from any hook. An `rk_job` the app defines,
+for a run of its own inside `rk_build`, is put back inside the `build` job,
+since the kit's run defines one of its own. Run by `bin/release`, which has
+run the preflight already, `bin/package` skips it ("Releasing").
 
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held
@@ -536,11 +590,25 @@ The app's `bin/release` sets `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
 `RK_IDENTITY`, `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS` (read from an
 assembled installer's `install.app.sh`, where it is set once) and, optionally,
 `RK_VERSION_CHECK` (a source file whose `"X.Y.Z"` must match `VERSION`),
-defines `rk_release_checks` (every check the release runs) and sources
+`RK_RELEASE_GATES` (every check the release runs, make targets) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
 tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
-exist, `gh` is signed in, the tag is free and the signing settings are set;
-then runs the checks and packages.
+exist, `gh` is signed in, the tag is free, this machine can build it
+(`bin/package --preflight`, the one preflight of the release) and the
+signing settings are set. Then it runs every gate no gate's record says
+passed on this very commit ("A gate's record"), side by side, each `make
+--no-print-directory TARGET` with a log of its own shown only when it fails,
+and packages; `--fresh` trusts no record. A gate that writes into the tree
+stops it, naming the files.
+
+```text
+==> Releasing example-tool 1.2.0
+==> Already passed on this commit, so not run again: make check
+==> Running every other check side by side: make server-test
+    server-test passed in 21 s
+1 job passed side by side in 21 s
+==> Packaging
+```
 
 It then verifies the archive: its checksum and manifest, the main binary's
 `--version`, and each artifact's checksum against the manifest, its libraries
@@ -586,14 +654,16 @@ folder each: the runner can't know either.
 
 ```bash
 . "$root/vendor/ReleaseKit/scripts/side-by-side.sh"
-rk_release_checks() {
-  local logs
-  logs="$(mktemp -d "${TMPDIR:-/tmp}/example-tool-checks.XXXXXX")"
-  rk_job() { make --no-print-directory "$1"; }
-  rk_side_by_side "$logs" check install-test >&3
-  rm -rf "${logs:?}"
+rk_build() {
+  rk_job() { make --no-print-directory "build-$1"; }
+  rk_side_by_side --stop-on-failure "$RK_LOG_DIR" cli app >&3
+  echo "$root/cli/build/example-tool"
+  echo "$root/app/build/Example Tool.app"
 }
 ```
+
+`bin/package` and `bin/release` run their own gates this way, so an app's
+hooks call it only for a run of their own, as `rk_build` above does.
 
 - **`rk_job NAME`** runs one job, a command or several, in a subshell of its
   own under `set -e`, its input `/dev/null`, its stdout and stderr in
@@ -603,7 +673,7 @@ rk_release_checks() {
   ignores `set -e` in everything the call runs, a job's own subshell
   included, so a job whose failing command isn't its last would pass. It
   refuses such a call. A bare call that fails ends a caller under `set -e`
-  (`rk_release_checks` stops, and its logs stay); to read the status, put
+  (`rk_build` stops, and its logs stay); to read the status, put
   `set +e` around it.
 - **Each `NAME` names its log,** so it can't be empty or hold `/`, and none
   may repeat. `LOGDIR` must exist.
@@ -649,6 +719,66 @@ many more), then its last 60 lines: a tail alone would hide a failure early in
 a long log. With every job passing, the last line is
 `4 jobs passed side by side in 38 s`; after a stop it adds
 `; stopped: NAMES` before the logs.
+
+### A gate's record
+
+A check that passed on a commit isn't run again by that commit's release. The
+proof is a record the gate itself writes, for that exact commit, in its
+make target's last line:
+
+```make
+check: check-prepare
+	@vendor/ReleaseKit/bin/side-by-side $(CHECKS)
+	@$(RK_GATE_PASSED) $(CHECKS)
+server-test:
+	server/bin/test-local
+	@$(RK_GATE_PASSED)
+```
+
+- **Written only by a pass.** `RK_GATE_PASSED`, from `releasekit.mk`, runs
+  `vendor/ReleaseKit/scripts/gate-record --passed TARGET COVERED...`, the
+  gate's name being the target's own (`$@`). Make stops a recipe at its first
+  failing line, so the last line runs only once everything before it passed;
+  a failed gate can never write one. Run outside make, the command refuses,
+  exit 2.
+- **Only for the clean commit make started on.** `releasekit.mk` reads the
+  tree once, as the first make in the app's folder reads the Makefile: the
+  commit when the tree is clean (`git status --porcelain` empty, untracked
+  files included), exported (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a
+  gate starts there inherit it. The last line reads the tree again. Clean
+  and the same commit: recorded, saying `check passed on 0123456789ab:
+  recorded, so its release won't run it again`. A tree that had changes from
+  the start records nothing and says nothing; one that changed while the gate
+  ran records nothing and says `check passed, but the tree changed while it
+  ran, so it wasn't recorded for 0123456789ab`. Either way the gate passed,
+  so its status stands.
+- **Per user, outside the tree, never committed:**
+  `~/Library/Caches/ReleaseKit/gate-records/COMMIT/GATE`, the folders `700`
+  and the record `600`, written by rename. A folder of a commit no record has
+  touched for 30 days is removed when one is written.
+- **What it holds:** the gate, the full commit, `clean`, the kit
+  (`vendor/ReleaseKit/VERSION`'s tag and commit), the targets it covers, when
+  it passed, and the toolchain as the app's `bin/package --toolchain` prints
+  it: macOS's version and build, Xcode's folder (`DEVELOPER_DIR`, else
+  `xcode-select -p`), `TOOLCHAINS`, the SDK's path and build, `swift
+  --version`'s first line, and each of `RK_TOOLS` where it resolves, links
+  followed, with that file's size and time (`none` when it isn't there).
+- **Trusted only for its commit, as it is now.** `bin/release` trusts a gate
+  of `RK_RELEASE_GATES`, and `bin/package` a gate of `RK_PACKAGE_GATES`, when
+  a record for `HEAD` on a clean tree is of that target or covers it, and its
+  kit and toolchain are this machine's now; any other runs as before. A
+  record, its commit's folder or the store that another user could change, or
+  that is a link, is never trusted, nor written through. `bin/release
+  --fresh` trusts none; the package step it starts then trusts only records
+  written since the release began, its own gates' own.
+- **No way around it.** No option, setting or variable skips a check without
+  a record: only the gate's own last line writes one, and only the commit,
+  the tree, the kit and the toolchain decide whether it holds.
+
+So a release right after the landing gate passed runs none of the checks that
+gate ran, and a release that runs `make check` itself writes the record its
+own package step then trusts for the targets `make check` covers. A gate
+without the line still runs, every time.
 
 ### Signing
 
@@ -1332,15 +1462,17 @@ a build tool's daemon.
    them. Then `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
    than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
    runtime needs entitlements.
-4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
-   `rk_preflight` and `rk_manifest_fields` if needed, then source
-   `package-core.sh "$@"`. `rk_build` only builds: an app that wrote its
+4. Write `bin/package`: name its checks before signing, make targets, in
+   `RK_PACKAGE_GATES`, define `rk_build`, plus `rk_preflight` and
+   `rk_manifest_fields` if needed, then source `package-core.sh "$@"`.
+   `rk_build` only builds, and runs beside the gates: an app that wrote its
    version or commit into a bundle's `Info.plist` itself stops, since the
-   core stamps each bundle (`RKBuildCommit` for the commit).
-5. Write `bin/release`: define `rk_release_checks`, plus `rk_verify` and
-   `rk_description_preamble` if needed, then source `release-core.sh`. A
-   check's progress lines go through `rk_say`, so they reach the terminal
-   while the rest of its output stays in the log.
+   core stamps each bundle (`RKBuildCommit` for the commit), and what it needs
+   first (a generated project, say) it does itself.
+5. Write `bin/release`: name every check the release runs, make targets, in
+   `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
+   needed, then source `release-core.sh`. End each of those targets with
+   `@$(RK_GATE_PASSED)`, naming the targets it ran ("A gate's record").
 6. Decide who may release. To release on someone's word, define `rk_approve`,
    with `rk_app_option` for its options, or load an installed approval
    source. Without them, anyone who can sign can release. When that word
@@ -1381,7 +1513,9 @@ a build tool's daemon.
     app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
     `releasekit-check` alongside the app's own checks, side by side through
     `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
-    there are several, never a runner of its own. Wrap the app's own signing
+    there are several, never a runner of its own, and end it, and every
+    other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
+    targets it ran ("A gate's record"). Wrap the app's own signing
     tests in `vendor/ReleaseKit/bin/keychain-list-guard`, or give them
     `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
     refuses anything not signed with its pinned certificate is given
@@ -1457,7 +1591,10 @@ reaches ReleaseKit.
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
-| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
+| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves ("A gate's record") |
+| `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
+| `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
+| `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
@@ -1523,12 +1660,13 @@ own scripts and Makefile source `scripts/git-credentials.sh` for
 **A hook's own lines.** `bin/package` and `bin/release` each open file
 descriptor 3 on their own output before running any hook, and `rk_say TEXT`
 writes `==> TEXT` there. So a line a hook says with `rk_say` reaches the
-terminal as it runs, from a hook whose output is logged (`rk_release_checks`,
-a step of `rk_run_logged`) or captured (`rk_build`, `rk_manifest_fields`,
-`rk_description_preamble`) too, while everything else the hook prints stays in
-its log, shown only when it fails. A command a hook runs may write there
-itself, `>&3`. Within `rk_build` the descriptor is stderr, since stdout is its
-list of artifacts.
+terminal as it runs, from a hook whose output is logged (`rk_build`, a job
+of the package's run, a step of `rk_run_logged`) or captured
+(`rk_manifest_fields`, `rk_description_preamble`) too, while everything else
+the hook prints stays in its log, shown only when it fails. A command a hook
+runs may write there itself, `>&3`, as may a gate's make target that
+`bin/package` runs, where the descriptor is open, though not under a bare
+`make`.
 
 ### Choices: `releasekit.conf`
 
@@ -1546,7 +1684,9 @@ a line they don't know, naming it.
 
 ### Hooks
 
-Every hook but `rk_checks`, `rk_build` and `rk_release_checks` is optional.
+Every hook but `rk_build` is optional. `rk_checks` and `rk_release_checks`
+are gone: an app that defines either is refused, exit 2, and names its checks
+in `RK_PACKAGE_GATES` and `RK_RELEASE_GATES` instead.
 A core never calls a hook in an `if`, `||` or `&&`, where bash would drop
 `set -e` inside it, but for two whose non-zero status is an answer:
 `rk_app_option`, and `rk_key_source_possible`, which a caller of
@@ -1555,12 +1695,10 @@ alone.
 
 | Hook | Called by | When | What it returns |
 |---|---|---|---|
-| `rk_checks` | package | before the build | non-zero stops packaging |
-| `rk_build` | package | after `rk_checks` | prints each artifact's path, one a line, and nothing else on stdout; it only builds: the core stamps each bundle's version and commit (`RKBuildCommit`) |
+| `rk_build` | package | as the `build` job, beside the package's gates and `releasekit-update`, in a subshell under `set -e`, its input `/dev/null` and its stderr its job's log | prints each artifact's path, one a line, and nothing else on stdout; it only builds: the core stamps each bundle's version and commit (`RKBuildCommit`); non-zero stops the package, the other jobs too |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
 | `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |
-| `rk_release_checks` | release | before packaging, in a subshell | non-zero stops the release |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |
 | `rk_approval_help` | release | for `--help`, after `RK_HELP`, in a subshell under `set -e`; an installed approval source's, or the app's own | prints its lines; its status is ignored |
@@ -1917,7 +2055,7 @@ and installs it unlinked: an assembled installer from that one
 in its bin folder without linking it into `~/.local/bin` (`RULES.md`, rule 12;
 the installer test's `--helper` holds it there).
 
-- **Built by `bin/package`,** after the app's build, from
+- **Built by `bin/package`,** a job beside the app's build, from
   `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`),
   fetching nothing, never in `vendor/ReleaseKit`. Its build folder is kept
   under `TMPDIR` from one packaging to the next, named for all the build

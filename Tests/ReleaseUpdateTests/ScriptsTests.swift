@@ -16,6 +16,7 @@ final class ScriptsTests: XCTestCase {
             "test/privacy-grant-spec",
             "test/update-forward-spec", "test/forwarder", "test/forwarder-spec",
             "test/install-guard-spec",
+            "test/gate-record-spec",
             "test/lib/helpers.sh",
             "test/device-push-spec",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
@@ -34,6 +35,10 @@ final class ScriptsTests: XCTestCase {
 
     func testPackagingArtifactsAndTheAppsSettings() throws {
         try assertPasses(["test/package-spec"])
+    }
+
+    func testAGatesRecordIsWrittenOnlyByAPassAndTrustedOnlyForItsCommit() throws {
+        try assertPasses(["test/gate-record-spec"])
     }
 
     func testSigningAndTheKeySourceHook() throws {

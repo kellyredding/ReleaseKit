@@ -4,7 +4,10 @@
 # binary and a bundle) and their manifest, the hardened runtime setting, a
 # bundle's version and identifier, copied binaries, staged paths, the allowed
 # library roots, Xcode's components, rk_preflight, rk_manifest_fields, a hook's own lines reaching
-# the terminal while the rest is logged, and gh's sign-in lent to the build.
+# the terminal while the rest is logged, the package's gates beside the build
+# and a gate's record trusted for its exact commit, --toolchain, the
+# preflight skipped for bin/release's own run alone, and gh's sign-in lent to
+# the build.
 # gh, op, security and codesign are fakes (codesign signs ad hoc for real),
 # PATH holds nothing else but the system's, and HOME is a sandbox.
 set -euo pipefail
@@ -72,6 +75,7 @@ printf '%s\n' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
   '  echo "build ${GIT_CONFIG_COUNT:-unset} ${GIT_CONFIG_KEY_1:-} ${GIT_CONFIG_VALUE_1:-} prompt=${GIT_TERMINAL_PROMPT:-}" >>"$RKT_HOOKS"' \
+  '  rk_run_logged lint rkt_lint' \
   '  rkt_sample_rk_build' \
   '  [ -z "${RKT_BUILD_STRAY:-}" ] || echo "$RK_ROOT/nothing-built"' \
   '  if [ -n "${RKT_FOREIGN:-}" ]; then' \
@@ -94,7 +98,6 @@ printf '%s\n' \
   '  [ -z "${RKT_PREFLIGHT_FAILS:-}" ] || { echo "no graphics card here." >&2; return 1; }' \
   '}' \
   'rk_manifest_fields() { rk_say "Adding the app'"'"'s fields"; [ -z "${RKT_FIELDS_FAIL:-}" ] || return 3; [ -z "${RKT_FIELDS:-}" ] || printf "%s\n" "$RKT_FIELDS"; }' \
-  'eval "rkt_sample_$(declare -f rk_checks)"' \
   'rkt_lint() {' \
   '  rk_say "lint passed in 0 s"' \
   '  echo "lint noise"' \
@@ -102,7 +105,9 @@ printf '%s\n' \
   '  echo "lint, straight to the terminal" >&3' \
   '  [ -z "${RKT_LINT_FAILS:-}" ]' \
   '}' \
-  'rk_checks() { rkt_sample_rk_checks; rk_run_logged lint rkt_lint; }' \
+  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-syntax}"' \
+  '[ -z "${RKT_OLD_CHECKS:-}" ] || rk_checks() { rk_say "an old check"; }' \
+  '[ -z "${RKT_APP_JOB:-}" ] || rk_job() { echo "the app'"'"'s own job $1" >>"$RKT_HOOKS"; }' \
   'RK_BINARY_COPIES="${RKT_COPIES:-}"' \
   'RK_STAGED_PATHS="${RKT_STAGED:-}"' \
   'RK_ALLOWED_LIBRARY_ROOTS="${RKT_LIB_ROOTS:-}"' \
@@ -121,6 +126,13 @@ printf '%s\n' \
   'RK_UPDATE_COMMAND="${RKT_UPDATE_COMMAND:-}"' \
   '[ -z "${RKT_NO_REPO:-}" ] || RK_REPO=""' \
   >>"$app/bin/lib/app.sh"
+# A gate of the spec's own beside the sample's: its words, then it fails when
+# RKT_GATE_FAILS is set, logging each run; and the sample's check, recording.
+# shellcheck disable=SC2016 # make's own words
+printf '%s\n' '' 'spec-gate:' \
+  '	@echo "spec-gate ran" >>"$$RKT_HOOKS"' \
+  '	@echo "the gate'"'"'s own words"' \
+  '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
 # Its own installer, so the programs each case builds needn't be named in an
 # install.app.sh; "the program list" below holds an assembled one to them.
 printf 'installer=own\n' >>"$app/releasekit.conf"
@@ -202,6 +214,123 @@ package RKT_LINT_FAILS=1
 rkt_check "a logged step failing: its log is shown" rkt_says "lint noise on stderr"
 rkt_check "a logged step failing: its rk_say line shown once, not again from the log" \
   test "$(grep -c 'lint passed in 0 s' "$rkt_tmp/out")" = 1
+
+echo "package-core: the package's gates, beside the build"
+
+: >"$rkt_tmp/logs/codesign"
+package RKT_PACKAGE_GATES="syntax spec-gate"
+rkt_check "two gates: packages" test "$rkt_status" = 0
+rkt_check "two gates: named before they run" rkt_says "==> Checking beside the build: make syntax, make spec-gate"
+rkt_check "two gates, the build: each a job of the run, ending in one line" \
+  eval 'grep -qx "    syntax passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "    spec-gate passed in [0-9]* s" "$rkt_tmp/out" \
+    && grep -qx "    build passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
+rkt_check "two gates: a passing gate's own output kept in its log" rkt_not_says "the gate's own words"
+rkt_check "the run before the signing" test "$(line_of '3 jobs passed side by side')" -lt "$(line_of '==> Signing')"
+: >"$rkt_tmp/logs/codesign"
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_GATE_FAILS=1
+rkt_check "a gate failing: exits 1, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: spec-gate failed; nothing was packaged or signed."'
+rkt_check "a gate failing: its log is shown" rkt_says "the gate's own words"
+rkt_check "a gate failing: nothing signed, nothing written" \
+  eval '! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_PACKAGE_GATES=""
+rkt_check "no gates: the build alone, no gate named" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Checking beside the build" && grep -qx "1 job passed side by side in [0-9]* s" "$rkt_tmp/out"'
+package RKT_APP_JOB=1
+rkt_check "an rk_job of the app's own: the run's jobs still the kit's, packaging" \
+  eval 'test "$rkt_status" = 0 && ! grep -q "the app'"'"'s own job" "$RKT_HOOKS" && rkt_says "    syntax passed in"'
+package RKT_OLD_CHECKS=1
+rkt_check "rk_checks still defined: refused, exit 2, nothing built" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "bin/package: the app'"'"'s checks before signing are make targets now, which bin/package runs beside the build."'
+rkt_check "rk_checks still defined: the second line says what to change" \
+  rkt_says "    name them in RK_PACKAGE_GATES and remove rk_checks"
+for bad in build releasekit-update "-n" "a/b"; do
+  package RKT_PACKAGE_GATES="syntax $bad"
+  rkt_check "RK_PACKAGE_GATES naming '$bad': refused, exit 2" \
+    eval 'test "$rkt_status" = 2 && rkt_says "RK_PACKAGE_GATES takes make targets other than build and releasekit-update, not '"'"'$bad'"'"'"'
+done
+package RKT_PACKAGE_GATES="syntax syntax"
+rkt_check "a gate named twice: refused" eval 'test "$rkt_status" = 2 && rkt_says "RK_PACKAGE_GATES names syntax twice"'
+
+echo "package-core: a gate's record, trusted for its exact commit"
+
+records="$HOME/Library/Caches/ReleaseKit/gate-records"
+gating=(RKT_PACKAGE_GATES="syntax spec-gate")
+# Usage: gate_runs: how many times spec-gate ran in the last packaging.
+gate_runs() { grep -c '^spec-gate ran' "$RKT_HOOKS" || true; }
+rkt_run "$app" make check
+rkt_check "make check on a clean tree: passes, and says it recorded" \
+  eval 'test "$rkt_status" = 0 && rkt_says "check passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"'
+head_commit="$(git -C "$app" rev-parse HEAD)"
+rkt_check "...one record, under the sandbox's home, this user's alone" \
+  eval 'test -f "$records/$head_commit/check" && test "$(stat -f %Lp "$records/$head_commit/check")" = 600 && test "$(stat -f %Lp "$records/$head_commit")" = 700 && test "$(stat -f %Lp "$records")" = 700'
+package "${gating[@]}"
+rkt_check "the gate make check covers: trusted, said, never run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "    syntax passed"'
+rkt_check "a gate no record covers: still run" eval 'test "$(gate_runs)" = 1 && rkt_says "==> Checking beside the build: make spec-gate"'
+: >"$app/untracked"
+package "${gating[@]}"
+rkt_check "a tree with changes: nothing trusted" eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rm -f "${app:?}/untracked"
+package "${gating[@]}" RKT_SWIFT_VERSION=9.9
+rkt_check "another swift since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+package "${gating[@]}" RK_TOOLS=make
+rkt_check "another tool among RK_TOOLS since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+chmod g+w "$records/$head_commit/check"
+package "${gating[@]}"
+rkt_check "a record others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+chmod g-w "$records/$head_commit/check"
+chmod 775 "$records"
+package "${gating[@]}"
+rkt_check "a store others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+chmod 700 "$records"
+cp "$records/$head_commit/check" "$rkt_tmp/record"
+sed -i '' 's/^kit .*/kit v9.9.9 0000000/' "$records/$head_commit/check"
+chmod 600 "$records/$head_commit/check"
+package "${gating[@]}"
+rkt_check "a record from another kit: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+cp "$rkt_tmp/record" "$records/$head_commit/check"
+package "${gating[@]}"
+rkt_check "the record as written: trusted again" rkt_says "Already passed on this commit, so not run again: make syntax"
+rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
+package "${gating[@]}"
+rkt_check "a later commit: the earlier one's record never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_git -C "$app" reset -q --hard HEAD~1
+
+echo "package-core: --toolchain"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" env RK_TOOLS="make rkt-no-such-tool" bin/package --toolchain
+rkt_check "--toolchain: macOS, Xcode's folder, TOOLCHAINS, the SDK and swift, one a line" \
+  eval 'test "$rkt_status" = 0 && test "$(cut -d" " -f1 "$rkt_tmp/out" | head -5 | tr "\n" " ")" = "macos developer-dir toolchains sdk swift "'
+rkt_check "--toolchain: swift as it says its version" rkt_says "swift Swift version 6.4.4 (stand-in)"
+rkt_check "--toolchain: each of RK_TOOLS where it resolves, its size and time" \
+  grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
+rkt_check "--toolchain: a tool that isn't there, none" grep -qx "tool rkt-no-such-tool none" "$rkt_tmp/out"
+rkt_check "--toolchain: nothing built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+
+echo "package-core: the preflight, once a release"
+
+# Usage: as_child PID-WORD ARGS...: bin/package as a child of a bash whose own
+# pid is PID-WORD's "self", or another's, given RK_RELEASE_RUN.
+as_child() {
+  local who="$1"
+  shift
+  : >"$RKT_HOOKS"
+  rkt_run "$app" bash -c 'if [ "$1" = self ]; then mark="$$ 0"; else mark="1 0"; fi; shift; RK_RELEASE_RUN="$mark" bin/package "$@"; exit $?' _ "$who" "$@"
+}
+as_child self --local --sign adhoc --out "$out"
+rkt_check "run by the bin/release that names itself: packages, the preflight skipped" \
+  eval 'test "$rkt_status" = 0 && ! grep -qx preflight "$RKT_HOOKS"'
+as_child other --local --sign adhoc --out "$out"
+rkt_check "naming another process: the preflight runs" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+as_child self --preflight
+rkt_check "--preflight, even so: runs it" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+: >"$RKT_HOOKS"
+printf '%s\n' '' 'spec-pack:' "	@bin/package --local --sign adhoc --out '$out' >/dev/null" >>"$app/Makefile"
+rkt_run "$app" bash -c 'RK_RELEASE_RUN="$$ 0" make --no-print-directory spec-pack; exit $?'
+rkt_check "a nested run, the release's grandchild: the preflight runs" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+rkt_git -C "$app" checkout -q Makefile
 
 echo "package-core: a bundle's stamp and identifier"
 

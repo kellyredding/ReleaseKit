@@ -3,6 +3,7 @@ one archive for install.sh: <out>/sample-tool-darwin-arm64.tar.gz and its .sha25
 
 Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
        bin/package --preflight
+       bin/package --toolchain
 
   --local      Allow uncommitted changes (for an update from a checkout).
                Signs with the release identity or fails, never falling back
@@ -11,3 +12,5 @@ Usage: bin/package [--local] [--sign op|adhoc] [--out DIR]
   --out        Where to write the archive (default: dist/).
   --preflight  Check only that this machine can build a release (Apple
                Silicon, macOS, the tools), then stop. bin/release runs it first.
+  --toolchain  Print what the checks and build depend on beyond the commit,
+               which a gate's record holds, then stop.

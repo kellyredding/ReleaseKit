@@ -15,11 +15,11 @@ RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
 RK_RELEASE_SHA1=""
 RK_PIN_WHERE="RK_RELEASE_SHA1 in bin/lib/app.sh"
 RK_VERSION_CHECK="src/version.h"
-
-rk_checks() {
-  rk_say "Checking sample-tool's source"
-  rk_run_logged syntax xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c src/viewer/viewer.c src/viewer/helper.c
-}
+# Its gates, the Makefile's targets: bin/package runs the source's check
+# beside the build, and bin/release runs make check first. Either is skipped
+# on a commit whose make check passed, by its record.
+RK_PACKAGE_GATES="syntax"
+RK_RELEASE_GATES="check"
 
 # The command-line tool, and Sample Viewer.app: its executable, a helper and a
 # library inside, which signing reaches before the bundle. Each for arm64, and
@@ -39,10 +39,6 @@ rk_build() {
   cp src/viewer/Info.plist "$app/Info.plist"
   echo "$out/sample-tool"
   echo "$out/Sample Viewer.app"
-}
-
-rk_release_checks() {
-  xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c src/viewer/viewer.c src/viewer/helper.c
 }
 
 # ReleaseKit's own checks have passed: the bundle's helper must be there too.

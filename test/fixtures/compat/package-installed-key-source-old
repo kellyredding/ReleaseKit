@@ -1,8 +1,12 @@
 Signing at this machine: the key source at ~/.stand-in-signer/key-source.sh doesn't define what sample-tool's signing needs; install it again
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
-==> Checking sample-tool's source
-==> Building sample-tool and Sample Viewer.app, optimized
+==> Checking beside the build: make syntax
+    build passed in N s
+    releasekit-update passed in N s
+    syntax passed in N s
 ==> Building ReleaseKit's releasekit-update
+==> Building sample-tool and Sample Viewer.app, optimized
+3 jobs passed side by side in N s
 ==> Signing sample-tool (op)
 ==> Wrote TMP/dist-op/sample-tool-darwin-arm64.tar.gz (SIZE)
 TMP/dist-op/sample-tool-darwin-arm64.tar.gz

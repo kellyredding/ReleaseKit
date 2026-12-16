@@ -66,6 +66,16 @@ An app moving from 0.6 changes what each of these touches:
   for a run of its own inside `rk_build` keeps working there.
 - **An app's own tests of its `bin/package` and `bin/release`** that define
   the two old hooks set the two names instead.
+- **An app's `update` says ReleaseKit's second line for a helper that is
+  there but can't be run** (`RULES.md`, rule 13), exit 1, and `make
+  forwarder-test`'s check 5 now plants one that isn't executable and one
+  that isn't a program. An app on `rk_update_forward` changes nothing. A
+  program in another language says the first line only when nothing is at
+  the helper's path, and the second, word for word, in place of its own
+  words or the system's when starting the helper fails; one whose way of
+  starting a program runs a file that isn't one through a shell (Crystal's
+  `Process` does) checks it first, as "`releasekit-update`, every app's
+  `update`" says.
 
 ### What 0.6.0 breaks
 
@@ -1560,9 +1570,9 @@ a build tool's daemon.
     installer keeps the helper unlinked, and its own `update` only forwards
     to it, as a child, exiting with its status. No app keeps an `update` of
     its own, nor calls `ReleaseUpdate` itself, nor words its own refusal
-    when the helper is missing: a bash program calls the vendored
-    `rk_update_forward`; one in another language says ReleaseKit's line
-    verbatim. Add `--helper` with the helper's installed path
+    when the helper is missing or can't be run: a bash program calls the
+    vendored `rk_update_forward`; one in another language says ReleaseKit's
+    two lines verbatim. Add `--helper` with the helper's installed path
     (`.example-tool/bin/releasekit-update`, say) to `RK_INSTALL_TEST_ARGS`,
     and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
     `make install-test` and `make forwarder-test` hold both. The app's
@@ -1970,7 +1980,11 @@ sandbox folder with a stand-in `releasekit-update` beside it, is run as
    terminal sends it, which the stand-in takes a second to clean up after),
    end only once the helper has, exiting 130;
 5. with no helper beside it, exit 1, printing nothing on stdout and on
-   stderr only ReleaseKit's line, naming `APP` and the copy's folder.
+   stderr only ReleaseKit's line, naming `APP` and the copy's folder; and
+   with one there that can't be run, first a file that isn't executable,
+   then one that is but isn't a program (a line of shell with no `#!`),
+   run neither, by a shell or any other way, and exit 1 the same way,
+   saying only ReleaseKit's line for that.
 
 With `--doctor`, for an app with a `doctor` command, `PROGRAM doctor` must
 also:
@@ -1982,7 +1996,7 @@ also:
    checks may say more).
 
 The stand-in logs and exits; nothing is installed and nothing of the real
-helper runs. Vendored, it reads the line from the vendored
+helper runs. Vendored, it reads the lines from the vendored
 `update-forward.sh`. It prints one line per check and exits 1 at the first
 failure, keeping the sandbox for inspection; 2 for words it doesn't take.
 
@@ -2131,23 +2145,41 @@ app's program is written in, Swift included, its `update` command:
   the app exits 130 (128 + `SIGINT`'s 2);
 - has no help or words of its own: `update help` is the helper's;
 - refuses when there is no helper beside it (a build run from a checkout,
-  say), exiting 1 with nothing on stdout and ReleaseKit's one line on stderr,
-  the same in every app (`RULES.md`, rule 13).
+  say), exiting 1 with nothing on stdout and ReleaseKit's line on stderr,
+  the same in every app (`RULES.md`, rule 13);
+- refuses the same way when there is one beside it that can't be run (not
+  executable, not a program, or one the system won't start), with
+  ReleaseKit's second line, never the system's words for why.
 
-The line, word for word, with `FOLDER` the folder the app's program is in,
+The lines, word for word, with `FOLDER` the folder the app's program is in,
 links resolved, and `APP` the app's name, `RK_DISPLAY_NAME` or else
-`RK_TOOL`:
+`RK_TOOL`. With nothing at `FOLDER/releasekit-update` (a link to nothing
+included):
 
 ```text
 Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.
 ```
 
+With something there that can't be run:
+
+```text
+Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't update itself; install APP again.
+```
+
+Each exits 1, as the helper's own refusals do: no update ran, and the
+second offers only installing again, since the copy whose helper is broken
+may be the installed one.
+
 **A bash program** words none of this: it ships the vendored
 `scripts/update-forward.sh` beside its own files (staged and installed with
 `RK_STAGED_PATHS` and `RK_INSTALLED_PATHS`, say), sources it and calls
-`rk_update_forward`, which does all of the above, the line included, and
-never returns. It names the app from `RK_DISPLAY_NAME`, else `RK_TOOL`, else
-"this app":
+`rk_update_forward`, which does all of the above, both lines included, and
+never returns. Bash runs any file it can't start as a script of its own, so
+`rk_update_forward` runs the helper only when it is an executable file
+starting as a program does (`#!`, or a Mach-O file's magic number); one the
+system still won't start after that (built for another architecture, a
+script whose interpreter is gone) is bash's to say, exit 126. It names the
+app from `RK_DISPLAY_NAME`, else `RK_TOOL`, else "this app":
 
 ```bash
 . "$app_root/lib/update-forward.sh"   # wherever the program installed it
@@ -2157,10 +2189,19 @@ case "${1:-}" in
 esac
 ```
 
-**A program in another language** (Swift, Crystal) copies the line above
-verbatim, filling in `FOLDER` and `APP` and nothing else. Every app, bash
-included, holds its built program to all of the above, the line word for
-word, with `make forwarder-test` ("The forwarder test").
+**A program in another language** (Swift, Crystal) copies both lines above
+verbatim, filling in `FOLDER` and `APP` and nothing else: the first only
+when nothing is at the helper's path (not when what is there isn't
+executable), the second when starting what is there fails for any reason,
+the error caught and the line said in its place. Where its way of starting
+a program runs a file that isn't one through a shell, it first checks, as
+`rk_update_forward` does, that the helper is an executable file starting
+with `#!` or a Mach-O magic number, and says the second line otherwise.
+OBSERVED (Swift 6.4.4 Foundation's `Process.run()`, Crystal 1.18.2's
+`Process.run`): Swift's throws for a file that isn't a program, and
+Crystal's runs it through a shell. Every app, bash included, holds its
+built program to all of the above, each line word for word, with
+`make forwarder-test` ("The forwarder test").
 
 **The app's `doctor`, when it has one, forwards the same way.** It runs
 `releasekit-update --doctor` beside its own executable first, as a child,

@@ -131,8 +131,8 @@ is not checked there.
       test names it with `--helper`; a run without `--helper` is not held to
       this rule.
 
-13. **The app's `update` only forwards to `releasekit-update`, and with no
-    helper beside its program says ReleaseKit's one line.** It runs the
+13. **The app's `update` only forwards to `releasekit-update`, and when it
+    can't, says one of ReleaseKit's two lines.** It runs the
     helper beside its program, links resolved, as a child, with the words
     after `update`, and exits with its status, 128 + N after a signal N.
     Ctrl-C at the terminal reaches it and the helper both: it ignores SIGINT
@@ -141,8 +141,14 @@ is not checked there.
     only this line, word for word, `FOLDER` the folder its program is in and
     `APP` the app's name:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
+    With one there that can't be run (not executable, not a program, or
+    one the system won't start), it runs nothing and exits 1 the same way,
+    saying only this line, word for word, never the system's words for why:
+    `Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't update itself; install APP again.`
     A bash program gets all of it from `update-forward.sh`'s
-    `rk_update_forward`; a program in another language copies the line. Its
+    `rk_update_forward`, but for a file that starts as a program does and
+    that the system still won't start (one for another architecture, say),
+    which bash words itself; a program in another language copies the lines. Its
     `doctor`, when it has one, runs the helper with `--doctor` first the
     same way, exits non-zero when it finds anything off, and with none there
     says ReleaseKit's doctor line on stderr, word for word:
@@ -160,8 +166,10 @@ is not checked there.
       with the helper's status; 4: 128 + N after a signal N ends the helper,
       and after Ctrl-C to its whole process group, 130 once the helper has
       ended;
-      5: with no helper there, it exits 1 with that line alone, on stderr;
-      and, given `--doctor`, 6 to 8 hold its doctor the same way.
+      5: with no helper there, it exits 1 with that line alone, on stderr,
+      and with one there that isn't executable, or is but isn't a program,
+      it runs neither and exits 1 with the second line alone; and, given
+      `--doctor`, 6 to 8 hold its doctor the same way.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

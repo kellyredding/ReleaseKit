@@ -17,7 +17,8 @@ rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 # .local/bin; a checkout's copy of the program alone; a stand-in helper on
 # PATH, which must never be the one run.
 root="$rkt_tmp/root/bin" local_bin="$rkt_tmp/.local/bin" checkout="$rkt_tmp/checkout/bin" on_path="$rkt_tmp/path"
-mkdir -p "$root" "$local_bin" "$checkout" "$on_path"
+broken="$rkt_tmp/broken/bin"
+mkdir -p "$root" "$local_bin" "$checkout" "$on_path" "$broken"
 export RKT_LOG="$rkt_tmp/log"
 # The app's program: its update forwards; an EXIT trap stands for what it
 # holds around the run.
@@ -61,6 +62,20 @@ EOF
 chmod +x "$root/releasekit-update"
 printf '#!/bin/sh\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
 chmod +x "$on_path/releasekit-update"
+# An install whose helper is there but can't be run, planted as each case
+# needs: a copy of the program beside it.
+cp "$root/example-tool" "$broken/example-tool"
+# Usage: plant HOW: broken's releasekit-update made as HOW says.
+plant() {
+  rm -rf "${broken:?}/releasekit-update"
+  case "$1" in
+    unexecutable) cp "$root/releasekit-update" "$broken/releasekit-update"; chmod 644 "$broken/releasekit-update" ;;
+    script) printf 'echo "run as a script" >>"$RKT_LOG"\n' >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
+    empty) : >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
+    folder) mkdir "$broken/releasekit-update" ;;
+    dangling) ln -s nothing-here "$broken/releasekit-update" ;;
+  esac
+}
 
 # Usage: runs SHELL PROGRAM [NAME=VALUE]... -- [WORD]...: the program's update
 # (its rkt_sub, when set) with WORDS, stdin "the input", stdout in
@@ -129,6 +144,23 @@ app let go"
   runs "$shell" "$checkout/example-tool" --
   rkt_check "$sh_name: neither: this app" \
     said "Error: there's no releasekit-update in $checkout, so this copy of this app can't update itself; run the installed copy's update, or install this app again."
+  plant dangling
+  runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" --
+  rkt_check "$sh_name: a link to nothing is no helper: the one line" \
+    eval 'test "$rkt_status" = 1 && said "Error: there'"'"'s no releasekit-update in $broken, so this copy of Example Tool can'"'"'t update itself; run the installed copy'"'"'s update, or install Example Tool again."'
+
+  echo "update-forward.sh, $sh_name: a helper beside it that can't be run"
+  for how in "unexecutable:not executable" "script:an executable line of shell with no #!" "empty:an empty executable file" "folder:a folder"; do
+    plant "${how%%:*}"
+    runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool -- --version 1.2.3
+    rkt_check "$sh_name: ${how#*:}: exits 1, running nothing, saying the line for a helper that can't be run, nothing on stdout" \
+      eval 'test "$rkt_status" = 1 && ! grep -q "helper\|run as a script" "$RKT_LOG" && printed "" \
+        && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
+  done
+  plant unexecutable
+  runs "$shell" "$broken/example-tool" --
+  rkt_check "$sh_name: the line for a helper that can't be run, with neither name: this app" \
+    said "Error: $broken/releasekit-update is there but can't be run, so this copy of this app can't update itself; install this app again."
 
   echo "update-forward.sh, $sh_name: the doctor"
   rkt_sub=doctor runs "$shell" "$local_bin/example-tool" -- --apps-dir "/Applications/My Apps"
@@ -153,6 +185,13 @@ echo "update-forward.sh: the line every app says"
 rkt_check "rk_update_forward_line APP FOLDER: the line, as the README gives it" \
   test "$line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again."
 rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$line" "$rkt_root/README.md"
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+cant_run_line="$(. "$forward" && rk_update_forward_cant_run_line APP FOLDER)"
+rkt_check "rk_update_forward_cant_run_line APP FOLDER: the line for a helper that can't be run, as the README gives it" \
+  test "$cant_run_line" = "Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't update itself; install APP again."
+rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$cant_run_line" "$rkt_root/README.md"
+rkt_check "RULES.md's rule 13 quotes both lines" \
+  eval 'grep -qF -- "\`$line\`" "$rkt_root/RULES.md" && grep -qF -- "\`$cant_run_line\`" "$rkt_root/RULES.md"'
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 doctor_line="$(. "$forward" && rk_doctor_forward_line APP FOLDER)"
 rkt_check "rk_doctor_forward_line APP FOLDER: the doctor's line, as the README gives it" \

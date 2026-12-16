@@ -1,6 +1,6 @@
 // A compiled app's update, forwarding to releasekit-update beside it as
-// RULES.md's rule 13 says, its missing-helper line copied verbatim from the
-// README. test/forwarder-spec builds it and holds it to test/forwarder.
+// RULES.md's rule 13 says, its two lines copied verbatim from the README.
+// test/forwarder-spec builds it and holds it to test/forwarder.
 #include <limits.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -19,10 +20,11 @@ static int forward_update(char **words) {
     uint32_t size = sizeof(self);
     pid_t pid;
     int status;
+    struct stat there;
     if (_NSGetExecutablePath(self, &size) != 0 || realpath(self, real) == NULL) return 1;
     char *folder = dirname(real);
     snprintf(helper, sizeof(helper), "%s/releasekit-update", folder);
-    if (access(helper, X_OK) != 0) {
+    if (stat(helper, &there) != 0) {
         fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't update itself; run the installed copy's update, or install %s again.\n",
                 folder, "Example Tool", "Example Tool");
         return 1;
@@ -50,7 +52,11 @@ static int forward_update(char **words) {
     }
     sigaction(SIGINT, &oldint, NULL);
     sigaction(SIGQUIT, &oldquit, NULL);
-    if (spawned != 0) return 1;
+    if (spawned != 0) {
+        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
+                folder, "Example Tool", "Example Tool");
+        return 1;
+    }
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 

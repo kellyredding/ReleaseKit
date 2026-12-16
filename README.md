@@ -1837,10 +1837,13 @@ or "M of N checks are off.". The findings, in order:
    grant the app holds"): stale is off, saying how to renew it, and a log
    that can't be read is off.
 7. **Launch Services,** for each bundle (`lsregister -dump`): off when no
-   registered entry is its installed path; each copy an Xcode build left
-   with its identifier, under `DerivedData` or a `Build/Products` folder,
+   registered entry is its installed path, and then nothing more, since
+   Launch Services is the user's, not `HOME`'s, and the copies it knows
+   aren't this install's to judge (an install in a sandboxed `HOME` is never
+   registered at its path). Otherwise each copy an Xcode build left with its
+   identifier, under `DerivedData` or a `Build/Products` folder, is
    unregistered (`lsregister -u`), each said in an `ok` line of its own; and
-   any other copy with its identifier, which can open in its place, off.
+   any other copy with its identifier, which can open in its place, is off.
 
 It exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
 take, with its usage. It changes nothing but those Xcode builds'

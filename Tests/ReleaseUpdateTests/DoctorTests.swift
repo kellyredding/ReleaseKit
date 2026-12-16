@@ -309,8 +309,33 @@ final class DoctorTests: XCTestCase {
         let (status, lines) = await doctor(runner: fake)
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertTrue(lines.out.contains("off  Launch Services: Example.app isn't registered at \(apps.path)/Example.app,"
-            + " so Spotlight and open -a may not find it; open it once, or run lsregister -f on it"), lines.out)
+            + " so Spotlight and open -a may not find it, and no other copy is unregistered or named; open it once,"
+            + " or run lsregister -f on it"), lines.out)
         XCTAssertFalse(fake.calls.contains { $0.argv.count > 1 && $0.argv[1] == "-u" }, "only an Xcode build's copy goes")
+    }
+
+    /// Launch Services is the user's, not HOME's: a doctor run on an install
+    /// in a sandboxed HOME, which it never registers at its own path, sees the
+    /// user's real copies, and neither unregisters nor names one.
+    func testASandboxedInstallNotRegisteredAtItsPathLeavesEveryOtherCopyAlone() async throws {
+        let sandboxed = runner(extra: xcodeCopies, registered: false)
+        var (status, lines) = await doctor(runner: sandboxed)
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  Launch Services: Example.app isn't registered at \(apps.path)/Example.app,"
+            + " so Spotlight and open -a may not find it, and no other copy is unregistered or named"), lines.out)
+        XCTAssertFalse(sandboxed.calls.contains { $0.argv.count > 1 && $0.argv[1] == "-u" }, "nothing is unregistered")
+        for named in ["/Volumes/Elsewhere/Example.app", "/DerivedData/", "/Build/Products/", "other copies",
+                      "no other copy of", "unregistered /", "lsregister -u"] {
+            XCTAssertFalse(lines.out.contains(named), "\(named) in:\n\(lines.out)")
+        }
+        XCTAssertTrue(lines.out.hasSuffix("1 of 9 checks are off."), lines.out)
+
+        let installed = runner(extra: xcodeCopies)
+        (status, lines) = await doctor(runner: installed)
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertEqual(installed.calls.filter { $0.argv.count > 1 && $0.argv[1] == "-u" }.count, 2, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Launch Services: Example.app is registered at \(apps.path)/Example.app"),
+                      lines.out)
     }
 
     func testABundleNotInstalledIsOffAndItsSignerAndCopiesUnasked() async throws {

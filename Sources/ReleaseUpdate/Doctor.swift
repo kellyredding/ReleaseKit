@@ -63,9 +63,9 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 /// against the record's pin (`--certificate-sha1` in its place); each
 /// privacy grant the record says the bundles hold, against the privacy log;
 /// and, for each bundle, its registration with Launch Services at its
-/// installed path, and every other copy Launch Services knows by its
-/// identifier, unregistering each an Xcode build left. It changes nothing
-/// else. Exit 0 when all are ok, 1 when one is off, 2 for words it doesn't
+/// installed path, and, only when it is registered there, every other copy
+/// Launch Services knows by its identifier, unregistering each an Xcode
+/// build left. It changes nothing else. Exit 0 when all are ok, 1 when one is off, 2 for words it doesn't
 /// take.
 public enum Doctor {
     static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
@@ -156,7 +156,13 @@ public enum Doctor {
             if let dump, dump.status == 0 {
                 let registered = registeredBundles(String(decoding: dump.stdout, as: UTF8.self))
                 for bundle in installedBundles {
-                    findings.append(registrationFinding(name: bundle.name, installed: bundle.url, registered: registered))
+                    let registration = registrationFinding(name: bundle.name, installed: bundle.url,
+                                                           registered: registered)
+                    findings.append(registration)
+                    // Launch Services is the user's, not HOME's: an install it
+                    // doesn't know at its own path, as in a sandboxed HOME, isn't
+                    // the one it opens, so no copy is unregistered or named.
+                    guard registration.ok else { continue }
                     // An Xcode build's copy shares the identifier, and Spotlight
                     // and open -a can pick it: it is unregistered, and said.
                     let here = bundle.url.resolvingSymlinksInPath().path
@@ -364,7 +370,8 @@ public enum Doctor {
         let here = installed.resolvingSymlinksInPath().path
         guard registered.contains(where: { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == here }) else {
             return .off("Launch Services: \(name) isn't registered at \(installed.path), so Spotlight and open -a"
-                + " may not find it; open it once, or run lsregister -f on it")
+                + " may not find it, and no other copy is unregistered or named; open it once, or run lsregister -f"
+                + " on it")
         }
         return .ok("Launch Services: \(name) is registered at \(installed.path)")
     }

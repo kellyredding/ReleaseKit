@@ -141,8 +141,8 @@ installed bundle's `Contents/MacOS`), and otherwise "Open APP with: open
 ~/Applications/APP.app", or with `RK_OPEN_COMMAND` when the app sets it (once,
 for the app). `APP` is `RK_DISPLAY_NAME` (else `RK_TOOL`), or each bundle's
 own name when there are several. An archive without a bundle has neither.
-An archive without a binary or helper the installer names is refused, but
-for one case: a release from before the app shipped `releasekit-update`,
+An archive without a binary or helper the installer names, or without a
+bundle its manifest's `bundles` lists, is refused, but for one case: a release from before the app shipped `releasekit-update`,
 whose manifest has no `update` field, installs without it, its summary
 saying `Helper:    no releasekit-update: this release came before it, and
 any installed copy is removed`, and an installed copy is removed, since it

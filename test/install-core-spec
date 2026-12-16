@@ -214,7 +214,8 @@ full_archive() {
   for skill in "$@"; do mkdir -p "$pkg/skills/$skill"; echo "$skill" >"$pkg/skills/$skill/SKILL.md"; done
   [ $# -eq 0 ] || chmod -R g+w "$pkg/skills"
   if [ -z "${RKT_NO_LIB:-}" ]; then echo "a source" >"$pkg/lib/source.sh"; chmod 664 "$pkg/lib/source.sh"; fi
-  printf '{\n  "version": "0.0.2",\n  "commit": "0123456789ac",\n  "dirty": false\n}\n' >"$pkg/manifest.json"
+  printf '{\n  "version": "0.0.2",\n  "commit": "0123456789ac",\n  "dirty": false,\n  "bundles": [\n    %s\n  ]\n}\n' \
+    '{"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}' >"$pkg/manifest.json"
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
 }
 full_archive "$rkt_tmp/full" one two
@@ -369,6 +370,21 @@ done
 assembled "$bad_sh" 'RK_LAUNCH_SERVICES=yes'
 full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
 rkt_check "RK_LAUNCH_SERVICES yes: refused, naming what it takes" rkt_says "RK_LAUNCH_SERVICES takes true or false, not yes"
+
+echo "install-core.sh, a bundle the manifest lists"
+
+no_app="$rkt_tmp/no-app"
+archived "$no_app" example-tool
+printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n  "bundles": [\n    %s\n  ]\n}\n' \
+  '{"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.1", "sha256": "0"}' \
+  >"$no_app/stage/example-tool/manifest.json"
+(cd "$no_app/stage" && COPYFILE_DISABLE=1 tar -czf "$no_app/example-tool-darwin-arm64.tar.gz" example-tool)
+installs "$rkt_tmp/home-no-app" "$install_sh" "$no_app/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive missing a bundle its manifest lists: refused, naming it, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" \
+    && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no Example.app, which its manifest lists)"'
+rkt_check "an archive holding the bundle its manifest lists: installs (above, every full install)" \
+  test -d "$rkt_tmp/home-full/Applications/Example.app"
 
 echo "install-core.sh, who signed it"
 

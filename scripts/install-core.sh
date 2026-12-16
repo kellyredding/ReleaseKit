@@ -267,6 +267,11 @@ rki_bundles=()
 for rki_a in "$rki_pkg"/*.app; do
   if [[ -d "$rki_a" ]]; then rki_bundles+=("$(basename "$rki_a")"); fi
 done
+# Each bundle the manifest lists must be in the archive: one without it would
+# install the binaries and leave the app's bundle as it was.
+while IFS= read -r rki_a; do
+  [[ -d "$rki_pkg/$rki_a" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no $rki_a, which its manifest lists)"
+done < <(sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' "$rki_pkg/manifest.json")
 
 rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
 # What the archive itself says it runs on, where it says: an archive may run on

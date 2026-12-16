@@ -372,7 +372,14 @@ last renewal counts: an older failure was about another signature, or a grant
 renewed since, so a grant renewed inside the half hour never reads as stale.
 A renewal is `tccd`'s update of the grant's record (`Update Access Record:
 kTCCServiceSystemPolicyAllFiles for ID to …`), which the same read asks for;
-the log's local times are compared with the install record's.
+the log's local times are compared with the install record's. That line is
+unconfirmed, inferred from how `tccd` is known to log rather than seen: a
+week of one machine's log held no failed match at all, only matches that
+passed, and renewing a grant to see it would mean making one stale first. If
+macOS words it otherwise, no renewal is found, and only the install's cut
+holds. The doctor's `ok` line says the grant was renewed only when the log
+showed that line; otherwise it says "no failed match since it was
+installed".
 
 The install is the stale line's one owner on an install or an update, never
 the doctor too. No app's hook runs the doctor ("The installer"), and should

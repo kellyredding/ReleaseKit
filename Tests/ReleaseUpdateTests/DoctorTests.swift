@@ -279,8 +279,8 @@ final class DoctorTests: XCTestCase {
         try install(grants: "full-disk-access")
         var (status, lines) = await doctor()
         XCTAssertEqual(status, 0, lines.out)
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed or"
-            + " renewed, in the privacy log's last half hour"), lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"
+            + " in the privacy log's last half hour"), lines.out)
         (status, lines) = await doctor(runner: runner(logLine: staleLine.replacingOccurrences(
             of: "com.example.example-tool", with: "com.example.other")))
         XCTAssertEqual(status, 0, lines.out)
@@ -301,8 +301,17 @@ final class DoctorTests: XCTestCase {
         var (status, lines) = await doctor(runner: runner(logLines: [
             ("2026-12-15 10:00:00.000", staleLine), ("2026-12-15 10:05:00.000", renewed)]))
         XCTAssertEqual(status, 0, lines.out)
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed"),
-                      lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was renewed,"
+            + " in the privacy log's last half hour"), lines.out)
+
+        // Renewed is said only on a renewal the log showed, after the install.
+        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 08:00:00.000", renewed)]))
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"),
+                      "a renewal before the install:\n\(lines.out)")
+        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 08:00:00.000", staleLine)]))
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"),
+                      "no renewal shown:\n\(lines.out)")
+        XCTAssertFalse(lines.out.contains("renewed"), lines.out)
 
         (status, lines) = await doctor(runner: runner(logLines: [
             ("2026-12-15 10:05:00.000", renewed), ("2026-12-15 10:10:00.000", staleLine)]))

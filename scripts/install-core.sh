@@ -680,7 +680,8 @@ rki_said_path() {
 # under --no-register, a sandbox's.
 if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
   # Each bundle and grant to look for: its bundle, its pane, its failure and
-  # its renewal, tccd's update of the grant's record.
+  # its renewal, tccd's update of the grant's record (a line unconfirmed, the
+  # README says: worded otherwise, no renewal is found).
   rki_asked=()
   rki_wanted=""
   for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do

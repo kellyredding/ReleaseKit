@@ -348,7 +348,8 @@ public enum Doctor {
     /// for them all, whatever their number: each read costs seconds. Only a
     /// failure newer than the install (the record's time, INSTALLEDAT) and
     /// than the grant's last renewal, tccd's update of its record, counts: an
-    /// older one was about another signature, or a grant since renewed.
+    /// older one was about another signature, or a grant since renewed. The
+    /// ok line says renewed only when the log showed a renewal.
     static func privacyFindings(grants: [String], bundles: [(name: String, identifier: String, url: URL)],
                                 installedAt: Date?, log: String, runner: UpdateRunner) async -> [DoctorFinding] {
         struct Asked {
@@ -408,10 +409,14 @@ public enum Doctor {
                         + " can't be looked for")
                 }
                 let failed = shown.filter { $0.contains(asked.failed) }.map(timeOf).max()
-                let renewed = shown.filter { $0.contains(asked.renewed) }.map(timeOf).max() ?? ""
+                let renewal = shown.filter { $0.contains(asked.renewed) }.map(timeOf).max()
+                let renewed = renewal ?? ""
                 guard let failed, failed > since, failed > renewed else {
-                    return .ok("\(asked.pane) for \(asked.shown): no failed match since it was installed or renewed,"
-                        + " in the privacy log's last half hour")
+                    // Renewed only when the log showed a renewal, after the
+                    // install: the renewal's wording is unconfirmed (README).
+                    let cut = renewal.map { $0 > since } == true ? " since it was renewed,"
+                        : since.isEmpty ? "" : " since it was installed,"
+                    return .ok("\(asked.pane) for \(asked.shown): no failed match\(cut) in the privacy log's last half hour")
                 }
                 return .off("\(asked.pane) for \(asked.shown) is stale: macOS no longer matches it to"
                     + " \(asked.shown)'s signature. Renew it in System Settings › Privacy & Security › \(asked.pane):"

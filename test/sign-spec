@@ -35,7 +35,7 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 # fails before its last line; with RKT_DONE_GATE set, it leaves GATE.waiting
 # and reports once GATE exists; with
 # RKT_FETCH_HINT set, the app still defines rk_fetch_failed, a hook 0.6.0 had
-# and the next release took away, which would log its call and give advice:
+# and 0.7.0 took away, which would log its call and give advice:
 # nothing calls it now.
 driver="$rkt_tmp/driver.sh"
 cat >"$driver" <<'EOF'

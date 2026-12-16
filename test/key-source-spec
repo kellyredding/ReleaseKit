@@ -527,7 +527,7 @@ rkt_check "the frozen list: the README's section lists the same functions and na
 # the signing (RKT_POSSIBLE=yes). Built for 0.6.0, it still calls
 # rk_op_hook rk_fetch_failed from rk_key_source's body once 1Password gave up,
 # as 0.6.0's README showed; waits-new.sh is the same file without that call or
-# rk_op_hook in its guard, as one built for the next release is.
+# rk_op_hook in its guard, as one built for 0.7.0 is.
 cat >"$sources/waits.sh" <<'EOF'
 declare -F rk_op_ask rk_op_say_ended rk_op_hook >/dev/null || return 0
 RK_KEY_SOURCE_NAME="the other device"

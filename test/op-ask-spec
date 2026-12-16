@@ -297,7 +297,7 @@ advice() {
 }
 each_shell "the sign-in advice, a constant" advice 'n="${V}_OP_SIGN_IN_ADVICE"; echo "${!n}"'
 
-# The hook runner runs nothing since the next release took away the one hook
+# The hook runner runs nothing since 0.7.0 took away the one hook
 # it ran: a key source that still calls it goes on as one that doesn't.
 hook_undefined() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")$(cat "$rkt_tmp/out")" = "0/after"; }
 each_shell "the hook runner, no such hook: does nothing" hook_undefined \

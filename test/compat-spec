@@ -88,6 +88,7 @@ printf 'Notes sample-tool installs beside its binaries.\n' >"$app/share/sample-n
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
   "RK_RELEASE_SHA1=\"$RKT_PIN\"" \
+  'RK_MIN_MACOS=14' \
   'RK_BUILD_MIN_MACOS=15' \
   'RK_ARCHS="arm64 x86_64"' \
   'RK_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"' \

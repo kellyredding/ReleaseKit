@@ -326,7 +326,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 RK_TOOL="example-tool"
 RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name>
-RK_MIN_MACOS=14
+# RK_MIN_MACOS and RK_ARCHS: set once, in install.app.sh, which this reads
 RK_TOOLS="swift"                                 # beyond the core's own tools
 rk_checks() { rk_run_logged specs swift test -c release; }
 rk_build() {                                     # prints each artifact's path
@@ -424,7 +424,8 @@ build:
 ### Releasing
 
 The app's `bin/release` sets `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
-`RK_IDENTITY`, `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS` and, optionally,
+`RK_IDENTITY`, `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS` (read from an
+assembled installer's `install.app.sh`, where it is set once) and, optionally,
 `RK_VERSION_CHECK` (a source file whose `"X.Y.Z"` must match `VERSION`),
 defines `rk_release_checks` (every check the release runs) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
@@ -1213,10 +1214,14 @@ a build tool's daemon.
    name, `RK_DESCRIPTION_NOUN` for what the release description calls it,
    `RK_SIGNING_LABEL` for what whoever approves a signing sees, and
    `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line. `RK_ARCHS` when it
-   runs on Intel too, or to have each artifact's slices checked (where
-   `bin/package` and `bin/release` both see it): an app's own check of each
-   binary's slices is replaced by `RK_ARCHS`, so drop it from the app's
-   checks and from what it adopts, `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
+   runs on Intel too, or to have each artifact's slices checked: an app's
+   own check of each binary's slices is replaced by `RK_ARCHS`, so drop it
+   from the app's checks and from what it adopts. With an assembled
+   installer, set `RK_MIN_MACOS` and `RK_ARCHS` once, in `install.app.sh`
+   (step 7), and nowhere else: `bin/package` and `bin/release` read them
+   there, and refuse them set to other words in the app's own settings. With
+   its own installer, set them where `bin/package` and `bin/release` both see
+   them. Then `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
    than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
    runtime needs entitlements.
 4. Write `bin/package`: define `rk_checks` and `rk_build`, plus
@@ -1240,7 +1245,8 @@ a build tool's daemon.
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
      needed, never printing how to open or restart the app, which the
      installer's closing lines say, with `RK_OPEN_COMMAND` when `open` and
-     the bundle's path isn't how it opens, `RK_ARCHS` as in step 3, and `RK_CERTIFICATE` (or
+     the bundle's path isn't how it opens, `RK_MIN_MACOS` and `RK_ARCHS`, set
+     here alone as in step 3, and `RK_CERTIFICATE` (or
      `RK_RELEASE_SHA1`) and `RK_IDENTITY` if it must refuse anything not
      signed with the pinned certificate), then run
      `vendor/ReleaseKit/bin/assemble`, and again after changing `fetch` or
@@ -1335,9 +1341,9 @@ reaches ReleaseKit.
 | `RK_REPO` | release, installer; package with `releasekit-update` | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
-| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos` |
+| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
-| `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it |
+| `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |

@@ -19,7 +19,9 @@
 #   RK_BINARY_ID_PREFIX  each binary is signed as RK_BINARY_ID_PREFIX.<its
 #                        name>; each bundle's CFBundleIdentifier is this prefix
 #                        or starts with it and a dot
-#   RK_MIN_MACOS         the oldest macOS release it runs on (a major version)
+#   RK_MIN_MACOS         the oldest macOS release it runs on (a major version);
+#                        with an assembled installer, read from install.app.sh,
+#                        where it is set once (so is RK_ARCHS)
 #   RK_BUILD_MIN_MACOS   the oldest it builds on (optional; default
 #                        RK_MIN_MACOS)
 #   RK_TOOLS             the commands its checks and build need, beyond the
@@ -130,6 +132,9 @@ USAGE
 
 set -euo pipefail
 
+# Set once, in an assembled installer's install.app.sh, where the installer
+# needs them too.
+rk_settings_from_installer bin/package "$RK_ROOT" RK_MIN_MACOS RK_ARCHS || exit 2
 for rkp_setting in RK_TOOL RK_ASSET RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkp_setting:-}" ]] || { echo "bin/package: the app sets no $rkp_setting" >&2; exit 2; }
 done

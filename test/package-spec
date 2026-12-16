@@ -108,7 +108,7 @@ printf '%s\n' \
   'RK_ALLOWED_LIBRARY_ROOTS="${RKT_LIB_ROOTS:-}"' \
   'RK_ENTITLEMENTS="${RKT_ENTITLEMENTS:-}"' \
   'RK_BUILD_MIN_MACOS="${RKT_BUILD_MIN_MACOS:-}"' \
-  '[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"' \
+  'RK_MIN_MACOS="${RKT_MIN_MACOS-14}"' \
   '[ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"' \
   '[ -z "${RKT_PIN_SET:-}" ] || RK_RELEASE_SHA1="$RKT_PIN_SET"' \
   'RK_HELPERS="${RKT_HELPERS:-}"' \
@@ -547,6 +547,22 @@ printf '%s\n' 'RK_PRIVACY_GRANTS="full-disk-access"' >>"$app/install.app.sh"
 package
 rkt_check "an assembled installer's RK_PRIVACY_GRANTS, unset for bin/package: recorded" \
   manifest_has '  "privacy_grants": "full-disk-access",'
+# RK_MIN_MACOS and RK_ARCHS, set once, in install.app.sh.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_MIN_MACOS=15' 'RK_ARCHS="arm64 x86_64"' >>"$app/install.app.sh"
+package RKT_MIN_MACOS=
+rkt_check "RK_MIN_MACOS and RK_ARCHS set in install.app.sh alone: bin/package reads them there" \
+  eval 'test "$rkt_status" = 0 && manifest_has "  \"min_macos\": \"15\"," && manifest_has "  \"archs\": \"arm64 x86_64\","'
+rkt_check "...RK_ARCHS read there turns the slice check on" eval 'lipo "$pkg/bin/sample-tool" -verify_arch x86_64'
+package RKT_MIN_MACOS=15 RKT_ARCHS="arm64   x86_64"
+rkt_check "the same words in both places, spaced otherwise: packages" test "$rkt_status" = 0
+package RKT_MIN_MACOS=14
+rkt_check "RK_MIN_MACOS one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 \
+    && rkt_says "bin/package: RK_MIN_MACOS is '"'"'14'"'"' in the app'"'"'s settings but '"'"'15'"'"' in install.app.sh: set it once, in install.app.sh, where bin/package and bin/release read it too."'
+package RKT_MIN_MACOS= RKT_ARCHS=arm64
+rkt_check "RK_ARCHS one thing here, another there: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_ARCHS is '"'"'arm64'"'"' in the app'"'"'s settings but '"'"'arm64 x86_64'"'"' in install.app.sh"'
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 package RKT_COPIES="sample-copy=sample-tool"
 rkt_check "a program the build made and install.app.sh doesn't name: refused before signing" \

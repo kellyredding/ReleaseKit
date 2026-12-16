@@ -7,7 +7,8 @@ RK_TOOL="sample-tool"
 RK_REPO="example/sample-tool"
 RK_ASSET="sample-tool-darwin-arm64.tar.gz"
 RK_BINARY_ID_PREFIX="com.example.sample-tool"
-RK_MIN_MACOS=14
+# RK_MIN_MACOS and RK_ARCHS are set once, in install.app.sh, which bin/package
+# and bin/release read them from.
 RK_IDENTITY="Sample Tool Release Signing"
 RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
 RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM

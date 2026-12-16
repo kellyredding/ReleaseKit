@@ -26,6 +26,8 @@
 #   RK_MIN_MACOS         the oldest macOS release it runs on, for the notes
 #   RK_ARCHS             the architectures it runs on, for the notes: arm64,
 #                        x86_64 or both (optional; default arm64)
+#                        Both, with an assembled installer, are read from
+#                        install.app.sh, where they are set once.
 #   RK_VERSION_CHECK     a file holding the version as "X.Y.Z", which must
 #                        match VERSION (optional)
 #   RK_RELEASE_BRANCH    the branch releases are made from (default main)
@@ -129,6 +131,9 @@ USAGE
 
 set -euo pipefail
 
+# Set once, in an assembled installer's install.app.sh, where the installer
+# needs them too.
+rk_settings_from_installer bin/release "$RK_ROOT" RK_MIN_MACOS RK_ARCHS || exit 2
 for rkr_setting in RK_TOOL RK_REPO RK_ASSET RK_IDENTITY RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkr_setting:-}" ]] || rk_usage_die "the app sets no $rkr_setting"
 done

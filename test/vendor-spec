@@ -350,7 +350,6 @@ cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
 RK_HELPERS="releasekit-update"
 RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nkeeps running; restart it when you are ready.'
 [ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"
-[ -z "${RKT_MIN_MACOS:-}" ] || RK_MIN_MACOS="$RKT_MIN_MACOS"
 EOF
 printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
 "$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
@@ -415,8 +414,11 @@ rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.l
 uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
 rkt_check "...building the helper in the folder the first packaging kept" test "$(uv_kept)" = 1
 
-# An app on both architectures and a newer macOS gets a helper built for them.
-rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15 bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
+# An app on both architectures and a newer macOS gets a helper built for them,
+# its macOS set once, in install.app.sh, where bin/package reads it.
+sed -i '' 's/^RK_MIN_MACOS=14$/RK_MIN_MACOS=15/' "$helper_app/install.app.sh"
+rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
+rkt_git -C "$helper_app" checkout -q install.app.sh
 mkdir -p "$rkt_tmp/uv-unpacked-15"
 tar -xzf "$rkt_tmp/uv-dist-15/sample-tool-darwin-arm64.tar.gz" -C "$rkt_tmp/uv-unpacked-15"
 uv_universal="$rkt_tmp/uv-unpacked-15/sample-tool/bin/releasekit-update"

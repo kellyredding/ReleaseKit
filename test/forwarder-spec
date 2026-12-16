@@ -27,6 +27,8 @@ stand_in leaves '"$h" "$@" & exit 0'
 stand_in splits '"$h" $*'
 stand_in zero '"$h" "$@"; exit 0'
 stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
+# Ends at Ctrl-C at once, leaving the helper still at work.
+stand_in quits 'trap "exit 130" INT; "$h" "$@" <&0 & wait $!; exit $?'
 stand_in words "[ -x \"\$h\" ] || { echo 'Error: releasekit-update is missing; reinstall Example Tool.' >&2; exit 1; }; \"\$h\" \"\$@\""
 xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
 
@@ -59,6 +61,8 @@ forwarder --app "Example Tool" "$apps/zero"
 fails "exiting 0 whatever the helper did" 3 "the helper exited 3, the program 0"
 forwarder --app "Example Tool" "$apps/signal"
 fails "a signal's status turned into 1" 4 "SIGTERM ended the helper and the program exited 1, not 143"
+forwarder --app "Example Tool" "$apps/quits"
+fails "ending at Ctrl-C before the helper has" 4 "Ctrl-C ended the program before the helper had ended"
 forwarder --app "Example Tool" "$apps/words"
 fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
 forwarder --app "Other Tool" "$apps/forward"

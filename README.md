@@ -1579,7 +1579,9 @@ sandbox folder with a stand-in `releasekit-update` beside it, is run as
    spaces included, and its stdin;
 3. exit with the helper's status;
 4. exit 128 + N when a signal N ends the helper (143 for `TERM`, 137 for
-   `KILL`);
+   `KILL`), and, after Ctrl-C (`SIGINT` to its whole process group, as a
+   terminal sends it, which the stand-in takes a second to clean up after),
+   end only once the helper has, exiting 130;
 5. with no helper beside it, exit 1, printing nothing on stdout and on
    stderr only ReleaseKit's line, naming `APP` and the copy's folder.
 
@@ -1750,6 +1752,11 @@ app's program is written in, Swift included, its `update` command:
   the run (a lock, a marker that an install is under way) stays its own, held
   until the helper ends;
 - waits for it and exits with its status, 128 + N when a signal N ended it;
+- at Ctrl-C, which the terminal sends the app and the helper both, keeps
+  waiting: it ignores `SIGINT` and `SIGQUIT` while the helper runs (a trap,
+  or `SIG_IGN` around the wait with the helper given their defaults back, as
+  `system(3)` does), so the helper ends first, cleaning up as it must, and
+  the app exits 130 (128 + `SIGINT`'s 2);
 - has no help or words of its own: `update help` is the helper's;
 - refuses when there is no helper beside it (a build run from a checkout,
   say), exiting 1 with nothing on stdout and ReleaseKit's one line on stderr,

@@ -127,7 +127,9 @@ is not checked there.
     helper beside its program says ReleaseKit's one line.** It runs the
     helper beside its program, links resolved, as a child, with the words
     after `update`, and exits with its status, 128 + N after a signal N.
-    With none there, it exits 1, printing nothing on stdout and on stderr
+    Ctrl-C at the terminal reaches it and the helper both: it ignores SIGINT
+    and SIGQUIT while it waits, the helper getting their defaults, so it ends
+    only once the helper has, with 130. With none there, it exits 1, printing nothing on stdout and on stderr
     only this line, word for word, `FOLDER` the folder its program is in and
     `APP` the app's name:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
@@ -138,5 +140,7 @@ is not checked there.
       of it alone in a folder with a stand-in helper beside it. Check 1: the
       helper runs as its child, never exec'd, and it waits for it; 2: the
       words after `update`, and stdin, reach the helper as given; 3: it exits
-      with the helper's status; 4: 128 + N after a signal N ends the helper;
+      with the helper's status; 4: 128 + N after a signal N ends the helper,
+      and after Ctrl-C to its whole process group, 130 once the helper has
+      ended;
       5: with no helper there, it exits 1 with that line alone, on stderr.

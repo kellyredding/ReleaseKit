@@ -16,7 +16,9 @@
 #   2  the words after update reach the helper as they were given, an empty
 #      one and one with spaces included, and so does stdin
 #   3  the program exits with the helper's status
-#   4  after a signal N ends the helper, the program exits 128 + N
+#   4  after a signal N ends the helper, the program exits 128 + N; and
+#      Ctrl-C, SIGINT to the whole process group as a terminal sends it,
+#      ends the program only once the helper has, exiting 130
 #   5  with no helper beside it, the program exits 1, prints nothing on
 #      stdout, and on stderr only ReleaseKit's line
 #      (update-forward.sh's rk_update_forward_line), naming APP and the
@@ -70,8 +72,10 @@ mkdir -p "$fw_bin" "$fw_sandbox/home" "$fw_sandbox/tmp"
 cp "$fw_program" "$fw_copy"
 chmod +x "$fw_copy"
 # The stand-in helper: logs its pid, its parent's, each word and its stdin,
-# then does what the behaviour file beside it says: exit N, or a signal's
-# name, which it kills itself with.
+# then does what the behaviour file beside it says: exit N, a signal's name,
+# which it kills itself with, or CTRL-C: SIGINT to its whole process group,
+# the program's too, as a terminal's Ctrl-C sends it, after which it takes a
+# second to clean up and then ends of the signal.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -81,9 +85,15 @@ log="$here/../../helper.log"
   for w in "$@"; do printf 'word <%s>\n' "$w"; done
   [ -t 0 ] || printf 'stdin <%s>\n' "$(cat)"
 } >>"$log"
+how="$(cat "$here/behaviour")"
+if [ "$how" = CTRL-C ]; then
+  trap 'sleep 1; echo "helper ended" >>"$log"; trap - INT; kill -s INT $$; sleep 5; exit 99' INT
+  kill -s INT 0
+  sleep 5
+  exit 99
+fi
 sleep 1
 echo "helper ended" >>"$log"
-how="$(cat "$here/behaviour")"
 case "$how" in
   [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
   *) exit "$how" ;;
@@ -104,10 +114,15 @@ fw_run() {
     printf '%s\n' "$how" >"$fw_bin/behaviour"
   fi
   fw_status=0
+  # Ctrl-C's run is a process group of its own, as a terminal's foreground
+  # job is, so the signal reaches it alone; job control is on for that fork
+  # alone, and also keeps bash from ignoring SIGINT in it.
+  if [ "$how" = CTRL-C ]; then set -m; fi
   (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH=/usr/bin:/bin \
     LANG="${LANG:-en_US.UTF-8}" "$fw_copy" update "$@" <<<"the input" \
     >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr") &
   fw_pid=$!
+  set +m
   wait "$fw_pid" || fw_status=$?
   # Whether the helper had ended when the program did; then a helper the
   # program left running is given 5 seconds to end, so no run overlaps the next.
@@ -157,7 +172,10 @@ for fw_signal in TERM:15 KILL:9; do
   [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
     || fw_fail "4 SIG${fw_signal%%:*} ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
 done
-fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL)"
+fw_run CTRL-C
+$fw_waited || fw_fail "4 Ctrl-C ended the program before the helper had ended: ignore SIGINT while it runs, and wait for it"
+[ "$fw_status" = 130 ] || fw_fail "4 Ctrl-C ended the helper and the program exited $fw_status, not 130"
+fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and Ctrl-C 130 once the helper has ended"
 
 fw_run none --version 1.2.3
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh

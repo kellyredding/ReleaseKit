@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,8 +28,29 @@ static int forward_update(char **words) {
         return 1;
     }
     words[0] = helper;
-    if (posix_spawn(&pid, helper, NULL, NULL, words, environ) != 0) return 1;
-    while (waitpid(pid, &status, 0) < 0) {}
+    // Ctrl-C reaches the helper and this program both: this one ignores it,
+    // and SIGQUIT, while it waits, as system(3) does, and the helper gets
+    // their defaults back, so it ends first and its status is this one's.
+    struct sigaction ignore = {0}, oldint, oldquit;
+    ignore.sa_handler = SIG_IGN;
+    sigaction(SIGINT, &ignore, &oldint);
+    sigaction(SIGQUIT, &ignore, &oldquit);
+    posix_spawnattr_t attr;
+    sigset_t defaults;
+    posix_spawnattr_init(&attr);
+    sigemptyset(&defaults);
+    sigaddset(&defaults, SIGINT);
+    sigaddset(&defaults, SIGQUIT);
+    posix_spawnattr_setsigdefault(&attr, &defaults);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    int spawned = posix_spawn(&pid, helper, NULL, &attr, words, environ);
+    posix_spawnattr_destroy(&attr);
+    if (spawned == 0) {
+        while (waitpid(pid, &status, 0) < 0) {}
+    }
+    sigaction(SIGINT, &oldint, NULL);
+    sigaction(SIGQUIT, &oldquit, NULL);
+    if (spawned != 0) return 1;
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 

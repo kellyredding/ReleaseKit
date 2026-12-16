@@ -75,9 +75,11 @@ Releases are tags only; there are no GitHub releases.
 1. `swift test` passes from the repository root.
 2. Commit to `main` and push.
 3. Point the README at the new version in a commit of its own,
-   `docs(readme): point the installation example at X.Y.Z`: the status line
-   and the `exact:` example. Its body says why the bump is major, minor or
-   patch. It lands before the tag, because a tag is immutable once anything
+   `docs(readme): point the installation example at X.Y.Z`: the status line,
+   since an app pins a release by vendoring its tag (`bin/vendor APP
+   vX.Y.Z`), not by a package's `exact:` requirement. Its body says why the
+   bump is major, minor or patch, and a minor's says how it breaks an app,
+   as the README's "What X.Y.Z breaks" lists. It lands before the tag, because a tag is immutable once anything
    has vendored or resolved it.
 4. Tag that commit with a lightweight tag `vX.Y.Z`, push the tag, and confirm
    with `git ls-remote --tags origin vX.Y.Z`.

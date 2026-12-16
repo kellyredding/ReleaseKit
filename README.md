@@ -23,12 +23,12 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.6.0. Holds what one or more command-line binaries and `.app` bundles
+v0.7.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
-### What the next release breaks
+### What 0.7.0 breaks
 
 An app moving from 0.6 changes what each of these touches:
 
@@ -1374,8 +1374,7 @@ the one it was built against, older and newer, so what it may use of the
 wait is a fixed list, kept from 0.4.0 on: a later release may add names, but
 never changes what one of these means, and a new behaviour gets a new name.
 One is taken away only as a break its README's "What X breaks" records, as
-the release after 0.6.0 took away the app's hook a key source ran ("What the
-next release breaks"). A
+0.7.0 took away the app's hook a key source ran ("What 0.7.0 breaks"). A
 key source guards on each function it calls (its first line), so in an app
 whose ReleaseKit lacks one it reads as too old. The list is also
 `scripts/key-source-api.sh`, vendored with the scripts, which a key source's

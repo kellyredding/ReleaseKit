@@ -23,7 +23,7 @@
 # doesn't define what the app's signing needs, which said it was older; the
 # app's rk_fetch_failed line after 1Password at this machine gives up, signed
 # out, never approving or waited for by a bad setting, gone, since the hook is
-# (README.md, "What the next release breaks"): the app still defines it, and
+# (README.md, "What 0.7.0 breaks"): the app still defines it, and
 # nothing calls it or refuses it; and the sample app's checks as make targets
 # (RK_PACKAGE_GATES, RK_RELEASE_GATES) in place of rk_checks and
 # rk_release_checks, so its package names the gates it runs beside the build,

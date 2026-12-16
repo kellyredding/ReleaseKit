@@ -55,6 +55,14 @@ An app moving from 0.5 changes what each of these touches:
   archive's manifest records, refusing one signed otherwise.
 - **`releasekit-update --doctor` says the pin is unknown, off, for a record
   from a release built on 0.4,** which holds none, until the app is updated.
+- **A test's install goes only into a sandboxed `HOME`:** with `RK_SANDBOX`
+  set (every spec harness sets it), or the app's root variable
+  (`RK_ROOT_VAR`, which an app whose commands read one now names) pointed
+  away from `RK_ROOT_DIR`, the installer refuses otherwise.
+- **A running older copy is restarted, or the line says it must be now:**
+  "Restart APP when you're ready …" is gone; an app with a launch agent names
+  it in `RK_LAUNCH_AGENT`, and drops any restart of its own it no longer
+  needs.
 - **`bin/vendor` runs only from a clean checkout at the tag it vendors,** and
   the vendored `bin/check` fails on a copy missing a path its release vendors.
 

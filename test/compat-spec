@@ -4,7 +4,7 @@
 # codesign calls, manifest, 1Password at this machine failing, signed out and
 # waited for by a bad setting, a key source's identity refused, an installed
 # key source signing, too old, and standing in for a missing op, the refusals
-# its tips follow, a release's dry run and its description, its approval
+# its 0.4 tips followed, a release's dry run and its description, its approval
 # refused, its pinned installer's every run through gh, through curl and on an
 # archive it refuses, and test/installer's lines, the helper held by --helper.
 # Each is compared with fixtures/compat, written by this spec run against
@@ -14,7 +14,9 @@
 # binary_versions, which every archive carries, and, its install.sh being
 # pinned, the note after "bin/package --local --sign adhoc" that a pinned
 # install.sh refuses such a build; and the installer's closing line opening
-# the app's bundle, "Open APP with: …". gh, op, security, codesign, curl and swift
+# the app's bundle, "Open APP with: …". Lines 0.5.0 drops for every app, taken
+# out of the fixtures by hand: each RK_TIP_ the app still sets, which 0.5.0
+# no longer reads or prints (README.md, "What 0.5.0 breaks"). gh, op, security, codesign, curl and swift
 # are fakes, PATH holds nothing else but the system's and jq, and HOME is a
 # sandbox.
 set -euo pipefail

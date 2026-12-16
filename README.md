@@ -28,6 +28,26 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What 0.5.0 breaks
+
+An app moving from 0.4 changes what each of these touches:
+
+- **No app's tips.** `RK_TIP_<NAME>` is gone: no core reads it or prints it
+  after a refusal. ReleaseKit checks the names of `releasekit.conf`'s lines,
+  never of an `RK_` variable, so a tip an app still sets is ignored rather
+  than refused: remove it. Where a hint is right for every app, the
+  refusal says it itself ("releases are made from main (currently on
+  BRANCH). Merge into main, then release from it.", "the working tree has
+  changes. Commit them, then release again."); advice of the app's own
+  belongs in its own docs, or in `rk_preflight`'s reason and
+  `rk_fetch_failed`.
+- **`RK_MIN_MACOS` is a whole major version** (`15`, never `15.0`).
+- **The build's programs and the installer's lists are held to each other**
+  with `installer=assembled`: a program in one and not the other refuses
+  the build ("Settings and hooks", `RK_BINARIES`).
+- **An installed key source or approval source another user could change is
+  never loaded** ("An installed key source").
+
 ## Requirements
 
 - macOS 14+ on Apple Silicon, with Xcode's command-line tools
@@ -687,8 +707,7 @@ RK_KEYSTORE_DNAME="CN=Example Tool"
    name.
 2. **What it needs:** `keytool`, then, unless a key source could take the
    signing now (`rk_key_source_can_take RK_KEYSTORE_SIGNING_NAME`), `op`:
-   "WHO: needs the 1Password CLI, op", then `RK_TIP_MISSING_TOOL`, exit 1,
-   before anything slow.
+   "WHO: needs the 1Password CLI, op", exit 1, before anything slow.
 3. **A work folder** under `TMPDIR`, removed when the run ends, however it
    ends.
 4. **The key,** through `rk_signing_obtain`, called bare, with `TMPDIR` the
@@ -698,8 +717,7 @@ RK_KEYSTORE_DNAME="CN=Example Tool"
 5. **The pin:** the keystore's certificate SHA-256 must be
    `RK_KEYSTORE_CERT_SHA256`, or "Nothing was signed: the release key's
    password from FROM didn't open it." or "Nothing was signed: the release
-   key from FROM has certificate SHA, not the pinned PIN.", then
-   `RK_TIP_SIGNING_FAILED`, exit 1. `FROM` is `1Password`, or a `remote`
+   key from FROM has certificate SHA, not the pinned PIN.", exit 1. `FROM` is `1Password`, or a `remote`
    key's `RK_KEY_SOURCE_NAME` (`the key source`).
 6. **The build:** the two variables exported, every `OP_` variable unset,
    then `rk_keystore_build`, in a subshell under `set -e`; its status is the
@@ -963,7 +981,7 @@ what it decided in `RK_APPROVAL_SOURCE_STATE`:
   again"). A dry run
   goes on with no approval check; a real release is refused: "bin/release:
   no approval source could be loaded, so nothing can approve this release; a
-  dry run needs none.", then `RK_TIP_NOT_APPROVED`. An app that names a
+  dry run needs none." An app that names a
   source has said its releases need one.
 - `ready`: the file's functions are the hooks. A command it declares that is
   neither on `PATH` nor in `~/.local/bin` gets one line ("… needs COMMAND,
@@ -1283,7 +1301,7 @@ reaches ReleaseKit.
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's |
-| `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT.", then `RK_TIP_CANT_BUILD` |
+| `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
@@ -1294,7 +1312,6 @@ reaches ReleaseKit.
 | `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Q Plus, q-plus`), one of which words approving a release must hold as a word of its own: `rk_words_name_app` matches them, and `rk_refuse_unnamed` gives the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
-| `RK_TIP_<NAME>` | package, release | no | one line of the app's own advice, printed after the refusal `NAME` names ("Tips", below) |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. `bin/package` records it in the manifest as `certificate_sha1` when it signs with the release identity, and `releasekit-update --doctor` holds each signer to the install record's copy, so no app passes it there |
 | `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1 |
@@ -1455,33 +1472,6 @@ not naming the app, or is refused as unchecked, with the reason.
 
 ```bash
 rk_words_name_app "$words" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
-```
-
-### Tips
-
-An app may add one line of its own advice to a refusal by setting
-`RK_TIP_<NAME>` where its `bin/package` and `bin/release` both see it (its
-shared settings file, say). The line is printed as it is, on stderr, right
-after the refusal's own lines; the refusal and its exit status are unchanged.
-Unset, the refusal reads as it does without tips. The installer takes none.
-
-| Tip | Follows |
-|---|---|
-| `RK_TIP_NOT_ON_MAIN` | release: "releases are made from BRANCH (currently on …)." |
-| `RK_TIP_DIRTY_TREE` | release: "the working tree has changes."; package, without `--local`: "the working tree has changes. Commit them, or use --local." |
-| `RK_TIP_NOT_PUSHED` | release: "BRANCH is not origin/BRANCH. …" |
-| `RK_TIP_NO_NOTES` | release: "release-notes/vX.Y.Z.md is missing. …" |
-| `RK_TIP_TAG_EXISTS` | release: "vX.Y.Z already exists at …, not this commit (…). Bump VERSION first." |
-| `RK_TIP_GH_SIGNED_OUT` | release: "gh is not signed in. Run: gh auth login"; package (and `rk_git_credentials_from_gh` anywhere): "gh is not signed in; the build borrows gh's GitHub sign-in …" |
-| `RK_TIP_MISSING_TOOL` | package: "'TOOL' is not installed."; package with `local_sign=op`: its two lines about `op`; release: "the 1Password CLI (op) is not installed."; `keystore-core.sh`: "needs keytool …", "needs the 1Password CLI, op" |
-| `RK_TIP_CANT_BUILD` | package: the Apple Silicon and macOS refusals, an Xcode component that isn't installed (`RK_XCODE_COMPONENTS`), and "this machine can't build NAME[: REASON]." (`rk_preflight`) |
-| `RK_TIP_CHECK_FAILED` | release: "a check failed; nothing was packaged. …"; package: "STEP failed; nothing was packaged or signed. …" (a step of `rk_run_logged`) |
-| `RK_TIP_SIGNING_FAILED` | package (and so release): "bin/package: signing failed"; `keystore-core.sh`: its two pin refusals |
-| `RK_TIP_NOT_APPROVED` | release: "not approved; nothing was tagged or published.", after whatever `rk_approve` said |
-
-```bash
-RK_TIP_NOT_ON_MAIN="Merge, then release."
-RK_TIP_MISSING_TOOL="See SETUP.md for what a build needs."
 ```
 
 ### The guard on an agent's developer install

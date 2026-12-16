@@ -57,7 +57,6 @@ fi
 rkks_needs() {
   command -v "$1" >/dev/null && return 0
   echo "$rkks_who: needs $2" >&2
-  rk_tip MISSING_TOOL
   exit 1
 }
 rkks_needs "$(rk_keystore_keytool)" "keytool, which comes with a JDK (JAVA_HOME's, when it is set)"
@@ -125,13 +124,11 @@ else
   if [[ -z "$rkks_cert" ]]; then
     rkks_failure="the release key's password didn't open it"
     echo "Nothing was signed: the release key's password from $rkks_from didn't open it." >&2
-    rk_tip SIGNING_FAILED
     exit 1
   fi
   if [[ "$rkks_cert" != "$RK_KEYSTORE_CERT_SHA256" ]]; then
     rkks_failure="the release key isn't the pinned one"
     echo "Nothing was signed: the release key from $rkks_from has certificate $rkks_cert, not the pinned $RK_KEYSTORE_CERT_SHA256." >&2
-    rk_tip SIGNING_FAILED
     exit 1
   fi
 fi

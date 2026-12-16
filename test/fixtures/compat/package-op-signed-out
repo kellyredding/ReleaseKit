@@ -8,5 +8,4 @@ Check that the 1Password app is running and unlocked, with its command-line inte
 Unlock the stand-in vault, then package again (op said: [ERROR] You are not currently signed in.).
 To build without it: bin/package --local --sign adhoc
 bin/package: signing failed
-Unlock the stand-in vault, or package with --sign adhoc.
 exit 1

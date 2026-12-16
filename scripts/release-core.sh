@@ -84,9 +84,6 @@ rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec 3>&1
 rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/release: %s\n' "$*" >&2; exit 1; }
-# As rk_die, then the app's tip for the refusal, if it has one (settings.sh).
-# Usage: rk_die_tip NAME MESSAGE
-rk_die_tip() { local tip="$1"; shift; printf 'bin/release: %s\n' "$*" >&2; rk_tip "$tip"; exit 1; }
 rk_usage_die() { echo "bin/release: $*" >&2; exit 2; }
 
 rkr_usage() {
@@ -179,7 +176,6 @@ case "${RK_APPROVAL_SOURCE_STATE:-}" in
   missing|writable|old)
     if ! $dry_run; then
       echo "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." >&2
-      rk_tip NOT_APPROVED
       exit 1
     fi ;;
 esac
@@ -187,7 +183,7 @@ esac
 # trap says why the run ended however the hook ends it.
 if declare -F rk_approve >/dev/null; then
   rkr_approving=true
-  trap '$rkr_approving && { echo "bin/release: not approved; nothing was tagged or published." >&2; rk_tip NOT_APPROVED; }' EXIT
+  trap '$rkr_approving && { echo "bin/release: not approved; nothing was tagged or published." >&2; }' EXIT
   rk_approve "$dry_run" "$RK_TOOL" "$version"
   rkr_approving=false
   trap - EXIT
@@ -203,21 +199,22 @@ if [[ -n "${RK_VERSION_CHECK:-}" ]]; then
 fi
 rkr_main="${RK_RELEASE_BRANCH:-main}"
 rkr_branch="$(git rev-parse --abbrev-ref HEAD)"
-[[ "$rkr_branch" == "$rkr_main" ]] || rk_die_tip NOT_ON_MAIN "releases are made from $rkr_main (currently on $rkr_branch)."
-[[ -z "$(git status --porcelain)" ]] || rk_die_tip DIRTY_TREE "the working tree has changes."
+[[ "$rkr_branch" == "$rkr_main" ]] \
+  || rk_die "releases are made from $rkr_main (currently on $rkr_branch). Merge into $rkr_main, then release from it."
+[[ -z "$(git status --porcelain)" ]] || rk_die "the working tree has changes. Commit them, then release again."
 git fetch -q origin "$rkr_main" --tags
 [[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$rkr_main")" ]] \
-  || rk_die_tip NOT_PUSHED "$rkr_main is not origin/$rkr_main. Pull, or push what is unpushed, and release again."
+  || rk_die "$rkr_main is not origin/$rkr_main. Pull, or push what is unpushed, and release again."
 [[ -s "$release_notes" ]] \
-  || rk_die_tip NO_NOTES "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
-gh auth status >/dev/null 2>&1 || rk_die_tip GH_SIGNED_OUT "gh is not signed in. Run: gh auth login"
+  || rk_die "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
+gh auth status >/dev/null 2>&1 || rk_die "gh is not signed in. Run: gh auth login"
 
 # --- What an earlier run of this version already did ------------------------
 
 rkr_head="$(git rev-parse HEAD)"
 rkr_tag_commit="$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)"
 if [[ -n "$rkr_tag_commit" && "$rkr_tag_commit" != "$rkr_head" ]]; then
-  rk_die_tip TAG_EXISTS "$tag already exists at ${rkr_tag_commit:0:12}, not this commit (${rkr_head:0:12}). Bump VERSION first."
+  rk_die "$tag already exists at ${rkr_tag_commit:0:12}, not this commit (${rkr_head:0:12}). Bump VERSION first."
 fi
 rkr_tag_pushed=false
 if [[ -n "$rkr_tag_commit" ]] && git ls-remote --exit-code -q --tags origin "refs/tags/$tag" >/dev/null; then
@@ -245,7 +242,7 @@ fi
 
 # The platform, the tools and the signing settings, refused here rather than
 # after the checks have run for minutes.
-command -v op >/dev/null || rk_die_tip MISSING_TOOL "the 1Password CLI (op) is not installed."
+command -v op >/dev/null || rk_die "the 1Password CLI (op) is not installed."
 "$RK_ROOT/bin/package" --preflight || exit 1
 # shellcheck source=SCRIPTDIR/signing-env.sh
 . "$rkr_dir/signing-env.sh"
@@ -295,7 +292,7 @@ else
   set -e
   if (( rkr_checked != 0 )); then
     tail -40 "$rkr_check_log" >&2
-    rk_die_tip CHECK_FAILED "a check failed; nothing was packaged. Fix it, then release again. Full log: $rkr_check_log"
+    rk_die "a check failed; nothing was packaged. Fix it, then release again. Full log: $rkr_check_log"
   fi
   rm -f "${rkr_check_log:?}"
   # A check that writes into the tree would make packaging refuse it, so name

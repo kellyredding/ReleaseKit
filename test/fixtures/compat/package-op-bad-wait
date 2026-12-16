@@ -10,5 +10,4 @@ Waiting up to 2 minutes for it; Ctrl-C stops.
 Unlock the stand-in vault, then package again (op said: [ERROR] not yet).
 To build without it: bin/package --local --sign adhoc
 bin/package: signing failed
-Unlock the stand-in vault, or package with --sign adhoc.
 exit 1

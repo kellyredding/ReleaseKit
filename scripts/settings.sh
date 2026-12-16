@@ -37,14 +37,6 @@ rk_archs_named() {
   printf '%s' "$named"
 }
 
-# The app's own advice after a refusal: RK_TIP_<NAME>, when the app sets it,
-# printed as it is on stderr, after the refusal's lines. README.md, "Tips",
-# lists each NAME and the refusals that take it. Usage: rk_tip NAME
-rk_tip() {
-  local tip="RK_TIP_$1"
-  [[ -z "${!tip:-}" ]] || printf '%s\n' "${!tip}" >&2
-}
-
 # The SHA-1 of the DER certificate FILE, upper case without colons: what the
 # installer and verification hash a signature's extracted certificate to.
 # Returns 1, printing nothing, when FILE isn't one.

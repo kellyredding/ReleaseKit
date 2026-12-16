@@ -1,4 +1,3 @@
 bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed.
 To build without it: bin/package --local --sign adhoc (a pinned install.sh refuses it; make install-test passes it)
-sample-tool's setup notes list what a build needs.
 exit 1

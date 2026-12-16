@@ -1,4 +1,3 @@
 looked for the stand-in toolchain
 bin/package: this machine can't build sample-tool: the stand-in toolchain is not installed.
-sample-tool builds where the stand-in toolchain is.
 exit 1

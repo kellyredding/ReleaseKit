@@ -118,21 +118,21 @@ refuses() {
   rkt_check "$name: nothing tagged or published" untouched
 }
 
-# The app's tip comes on the line right after the refusal's own.
-# Usage: tip_after TEXT TIP
-tip_after() {
-  [ "$(grep -A1 -F -- "$1" "$rkt_tmp/out" | sed -n 2p)" = "$2" ] || {
-    sed 's/^/        /' "$rkt_tmp/out" >&2
-    return 1
-  }
+# An app's RK_TIP_ settings, which 0.4 printed after a refusal, are no longer
+# read: the refusal is said, and the tip never is.
+# Usage: tip_unsaid TEXT TIP
+tip_unsaid() {
+  if grep -qF -- "$1" "$rkt_tmp/out" && ! grep -qF -- "$2" "$rkt_tmp/out"; then return 0; fi
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
 }
-# Runs COMMAND... with RK_TIP_NAME set, then checks the tip follows TEXT.
-# Usage: tipped NAME TEXT COMMAND...
+# Runs COMMAND... with RK_TIP_NAME set, then checks the refusal TEXT is said
+# without it. Usage: tipped NAME TEXT COMMAND...
 tipped() {
   local name="$1" text="$2"
   shift 2
   rkt_run "$app" env "RK_TIP_$name=The app's tip for $name." "$@"
-  rkt_check "RK_TIP_$name: the app's tip follows the refusal" tip_after "$text" "The app's tip for $name."
+  rkt_check "RK_TIP_$name set: the refusal, and never the tip" tip_unsaid "$text" "The app's tip for $name."
 }
 last_line_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ]; }
 
@@ -147,7 +147,7 @@ refuses "the approval hook returning 1" 1 "not approved; nothing was tagged or p
 rkt_check "the approval hook runs before every other refusal, given the dry run, tool and version" \
   grep -qx "approve true sample-tool 0.0.1 by no one" "$RKT_HOOKS"
 rkt_check "the approval hook refusing: no check ran" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
-rkt_check "no tip set: the refusal is the last line, as before" \
+rkt_check "the refusal is the last line" \
   last_line_is "bin/release: not approved; nothing was tagged or published."
 tipped NOT_APPROVED "not approved; nothing was tagged or published." env RKT_APPROVE=refuse bin/release --dry-run
 refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
@@ -188,13 +188,14 @@ rkt_check "no pin: refused before any check or build" test "$(grep -c '^checks' 
 
 rkt_git -C "$app" switch -qc elsewhere
 refuses "a branch other than main" 1 "releases are made from main (currently on elsewhere)." bin/release --dry-run
-rkt_check "a branch other than main, no tip set: the refusal is the last line, as before" \
-  last_line_is "bin/release: releases are made from main (currently on elsewhere)."
+rkt_check "a branch other than main: the refusal, saying what to do, is the last line" \
+  last_line_is "bin/release: releases are made from main (currently on elsewhere). Merge into main, then release from it."
 tipped NOT_ON_MAIN "releases are made from main (currently on elsewhere)." bin/release --dry-run
 rkt_git -C "$app" switch -q main
 
 : >"$app/untracked"
-refuses "a working tree with changes" 1 "the working tree has changes." bin/release --dry-run
+refuses "a working tree with changes" 1 "bin/release: the working tree has changes. Commit them, then release again." \
+  bin/release --dry-run
 tipped DIRTY_TREE "bin/release: the working tree has changes." bin/release --dry-run
 rm -f "${app:?}/untracked"
 
@@ -446,7 +447,8 @@ rm -rf "${app:?}/dist"
 refuses "no approval source, a real release" 1 \
   "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." \
   "${signing[@]}" "${missing[@]}" RK_TIP_NOT_APPROVED="Install the approver." bin/release
-rkt_check "no approval source, a real release: the app's tip after" last_line_is "Install the approver."
+rkt_check "no approval source, a real release: the refusal last, an app's tip never said" \
+  last_line_is "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none."
 rkt_check "no approval source, a real release: refused before any check" eval '! grep -q "^checks" "$RKT_HOOKS"'
 chmod g+w "$source_file"
 refuses "an approval source others may write, a real release" 1 "nothing can approve this release" \
@@ -556,8 +558,8 @@ rkt_check "local_sign=op, no op and no key source: says how to build without it"
 rkt_check "local_sign=op, no op and no key source: refused before the checks and build" rkt_not_says "==> Checking"
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" RKT_NO_KEY_SOURCE=1 RK_TIP_MISSING_TOOL="Install op: see SETUP.md." \
   bin/package --local --out "$rkt_tmp/dist-op"
-rkt_check "local_sign=op, no op: the app's tip follows the refusal's lines" \
-  tip_after "To build without it: bin/package --local --sign adhoc" "Install op: see SETUP.md."
+rkt_check "local_sign=op, no op: the refusal's lines, an app's tip never said" \
+  tip_unsaid "To build without it: bin/package --local --sign adhoc" "Install op: see SETUP.md."
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" bin/package --local --out "$rkt_tmp/dist-op"
 rkt_check "local_sign=op, no op, a key source: signs with the identity" \
   eval 'test "$rkt_status" = 0 && rkt_says "signing: op" && grep -q "^key source" "$RKT_HOOKS"'
@@ -614,10 +616,10 @@ rm -f "${RKT_STATE:?}/released"
 rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
 rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
 rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
-rkt_check "signing failed, no tip set: its line is the last, as before" last_line_is "bin/package: signing failed"
+rkt_check "signing failed: its line is the last" last_line_is "bin/package: signing failed"
 rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 RK_TIP_SIGNING_FAILED="See SETUP.md about signing." \
   bin/package --local --sign op --out "$rkt_tmp/dist-tip"
-rkt_check "RK_TIP_SIGNING_FAILED: the app's tip follows, the status still passes through" \
-  eval 'test "$rkt_status" = 4 && tip_after "bin/package: signing failed" "See SETUP.md about signing."'
+rkt_check "RK_TIP_SIGNING_FAILED set: never said, the status still passes through" \
+  eval 'test "$rkt_status" = 4 && tip_unsaid "bin/package: signing failed" "See SETUP.md about signing."'
 
 rkt_done release-core-spec

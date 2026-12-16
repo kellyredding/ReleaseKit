@@ -630,7 +630,8 @@ RK_SIGNING_OP_ACCOUNT_VAR=EXAMPLE_TOOL_SIGNING_OP_ACCOUNT   # its value: the op 
 RK_SIGNING_OP_ITEM_VAR=EXAMPLE_TOOL_SIGNING_OP_ITEM         # its value: op://VAULT/ITEM
 RK_IDENTITY="Example Tool Release Signing"
 RK_RELEASE_SHA1="…"   # bin/signing-identity show prints it
-# or, in its place, the certificate itself, which bin/signing-identity create writes:
+# or, in its place, the certificate itself, which bin/signing-identity create writes,
+# set here only with its own install.sh (an assembled one's install.app.sh holds it):
 # RK_CERTIFICATE=certificates/release.der
 ```
 

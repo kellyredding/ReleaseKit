@@ -25,6 +25,7 @@ stand_in good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forwa
 stand_in execs 'exec "$h" "$@"'
 stand_in leaves '"$h" "$@" & exit 0'
 stand_in splits '"$h" $*'
+stand_in nodoctor 'if [ "${1:-}" = --doctor ]; then shift; fi; "$h" "$@"'
 stand_in zero '"$h" "$@"; exit 0'
 stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
 # Ends at Ctrl-C at once, leaving the helper still at work.
@@ -71,6 +72,8 @@ forwarder --app "Example Tool" "$apps/leaves"
 fails "not waiting for the helper" 1 "the program ended before the helper did"
 forwarder --app "Example Tool" "$apps/splits"
 fails "the words split and joined again" 2 "the words after update reached the helper changed"
+forwarder --app "Example Tool" "$apps/nodoctor"
+fails "update --doctor kept from the helper" 2 "update --doctor reached the helper changed"
 forwarder --app "Example Tool" "$apps/zero"
 fails "exiting 0 whatever the helper did" 3 "the helper exited 3, the program 0"
 forwarder --app "Example Tool" "$apps/signal"

@@ -139,12 +139,16 @@ is not checked there.
     same way, exits non-zero when it finds anything off, and with none there
     says ReleaseKit's doctor line on stderr, word for word:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
-    (`rk_doctor_forward` for a bash program).
+    (`rk_doctor_forward` for a bash program). So two ways reach ReleaseKit's
+    doctor in every app: `APP doctor`, the helper's `--doctor` and then the
+    app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
+    helper's alone, since the update passes `--doctor` through like any word.
     - Not checked by `test/installer`: the app's program is, by
       `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
       of it alone in a folder with a stand-in helper beside it. Check 1: the
       helper runs as its child, never exec'd, and it waits for it; 2: the
-      words after `update`, and stdin, reach the helper as given; 3: it exits
+      words after `update`, `--doctor` first among them, and stdin, reach the
+      helper as given; 3: it exits
       with the helper's status; 4: 128 + N after a signal N ends the helper,
       and after Ctrl-C to its whole process group, 130 once the helper has
       ended;

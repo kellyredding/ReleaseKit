@@ -16,7 +16,8 @@
 #   1  the helper beside the program runs as its child, never exec'd, and
 #      the program ends only once the helper has
 #   2  the words after update reach the helper as they were given, an empty
-#      one and one with spaces included, and so does stdin
+#      one and one with spaces included, and --doctor first, so update
+#      --doctor runs ReleaseKit's doctor; and so does stdin
 #   3  the program exits with the helper's status
 #   4  after a signal N ends the helper, the program exits 128 + N; and
 #      Ctrl-C, SIGINT to the whole process group as a terminal sends it,
@@ -171,7 +172,13 @@ word <\$HOME>
 word <-->
 word <--force>" ] || fw_fail "2 the words after update reached the helper changed: $fw_log"
 grep -qx 'stdin <the input>' "$fw_log" || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
-fw_ok "2 the words after update reach the helper as given, an empty one and one with spaces included, and so does stdin"
+# update --doctor is the kit's doctor through the update: the words reach the
+# helper as they are, --doctor first.
+fw_run 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
+[ "$(grep '^word ' "$fw_log")" = "word <--doctor>
+word <--apps-dir>
+word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 update --doctor reached the helper changed, so it can't run the doctor: $fw_log"
+fw_ok "2 the words after update reach the helper as given, an empty one and one with spaces included, --doctor first too, and so does stdin"
 
 for fw_want in 0 3; do
   fw_run "$fw_want"

@@ -1620,7 +1620,8 @@ sandbox folder with a stand-in `releasekit-update` beside it, is run as
 1. run the helper beside it as its child, never `exec`, and end only once
    the helper has;
 2. pass the words after `update` through as given, an empty one and one with
-   spaces included, and its stdin;
+   spaces included, `--doctor` first too (so `update --doctor` runs
+   ReleaseKit's doctor), and its stdin;
 3. exit with the helper's status;
 4. exit 128 + N when a signal N ends the helper (143 for `TERM`, 137 for
    `KILL`), and, after Ctrl-C (`SIGINT` to its whole process group, as a
@@ -1846,11 +1847,23 @@ A program in another language copies that line verbatim as it does the
 update's. `make forwarder-test` holds the doctor to it too when the app adds
 `--doctor` to `RK_FORWARDER_TEST_ARGS`.
 
+**Two ways reach ReleaseKit's doctor, in every app.** The app's `doctor`
+runs the helper with `--doctor` and then its own checks, as above. Its
+`update` passes the words after it to the helper as they are, so
+`APP update --doctor [--apps-dir DIR]` runs the same check alone, without the
+app's own: `releasekit-update` takes `--doctor` as its first word as the
+doctor, and anything else as the update's own words. An app with no `doctor`
+of its own reaches the check that way; one with a `doctor` documents it, and
+its doctor passes `--apps-dir` itself where `update --doctor` needs it given.
+`make forwarder-test` holds the update to passing `--doctor` through (its
+check 2), and with `--doctor`, the doctor to running it (checks 6 to 8).
+
 ### `releasekit-update --doctor`
 
 ReleaseKit's install check, the same in every app. An app's own doctor runs
 it first, as above, and adds only checks of its own, never its own of what
-this one checks:
+this one checks; `APP update --doctor` runs it alone, through the update's
+forwarder ("Two ways reach ReleaseKit's doctor", above):
 
 ```bash
 ~/.example-tool/bin/releasekit-update --doctor [--apps-dir DIR] [--certificate-sha1 SHA1]

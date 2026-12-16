@@ -503,8 +503,8 @@ ks_api() {
     '. "$RKT_SCRIPTS/key-source-api.sh"; for kind in "$@"; do all="RK_KEY_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
     _ "$@"
 }
-rkt_check "the frozen list: vendored with the scripts (12 calls, 6 of the wait's names, 4 slots)" \
-  test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 12/6/4
+rkt_check "the frozen list: vendored with the scripts (12 calls, 6 of the wait's names, 5 slots)" \
+  test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 12/6/5
 gone=""
 for name in $(ks_api CALLS); do
   env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \

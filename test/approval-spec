@@ -197,6 +197,73 @@ env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the quest
 rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
 
+# An agent's release with no relayed word, and the help on who releases: the
+# kit's words, the app's name and its relayed forms passed in, then the key
+# source's own help line when it has one.
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+ks_helping="$rkt_tmp/sources/helping.sh"
+ks_quiet="$rkt_tmp/sources/quiet.sh"
+rkt_key_source_file "$ks_helping" plain
+printf '%s\n' 'rk_key_source_help() { echo "Signing asks the stand-in vault to approve it."; echo "a second line, never shown"; }' >>"$ks_helping"
+rkt_key_source_file "$ks_quiet" plain
+forms='--relayed-by LEAD --message m-… --words "…"'
+# Usage: rkt_unrelayed KEY-SOURCE [NAME=VALUE]... -- ARGUMENT...: rk_refuse_unrelayed
+# (or, with ARGUMENT help, rk_relay_help) in an agent's shell, as rk_approve calls it.
+rkt_unrelayed() {
+  local source="$1" envs=()
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  rkt_status=0
+  env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" RKT_HOOKS="$RKT_HOOKS" RK_TOOL=sample-tool \
+    RK_KEY_SOURCE_PATH="$source" CLAUDECODE=1 ${envs[@]+"${envs[@]}"} bash -c \
+    'set -euo pipefail; . "$1"; shift; if [ "$1" = help ]; then shift; rk_relay_help "$@"; else rk_refuse_unrelayed "$@"; fi; echo "went on"' \
+    _ "$rkt_approval" "$@" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+refusal="bin/release: a release of Sample Tool goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.
+On that word, an agent runs it relayed: bin/release $forms (bin/release --help)."
+rkt_unrelayed "$ks_helping" -- false "Sample Tool" "$forms"
+rkt_check "an agent's release with no word: refused, exit 1, in the kit's words, then the key source's own line, its first alone" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal
+Signing asks the stand-in vault to approve it."
+rkt_unrelayed "$ks_quiet" -- false "Sample Tool" "$forms"
+rkt_check "...a key source with no help line: the kit's words alone, nothing where its line would be" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
+rkt_unrelayed "$rkt_tmp/sources/nothing.sh" -- false "Sample Tool" "$forms"
+rkt_check "...no key source at all: the kit's words alone" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
+rkt_unrelayed "$ks_helping" -- true "Sample Tool" "$forms"
+rkt_check "an agent's dry run: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+rkt_unrelayed "$ks_helping" CLAUDECODE= -- false "Sample Tool" "$forms"
+rkt_check "a person's own terminal: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+relay_help="A release of Sample Tool goes only on its approver's word, which must name Sample Tool:
+the whole message and the words quoted from it. An agent runs bin/release
+only relayed, saying how that word reached it:
+
+  bin/release $forms
+
+bin/release can't tell who runs it, so that word, as the approval check
+reads it, is the gate. A dry run needs no word."
+rkt_unrelayed "$ks_helping" -- help "Sample Tool" "$forms"
+rkt_check "the help on who releases: the kit's words, then the key source's own line" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+
+Signing asks the stand-in vault to approve it.
+went on"
+rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
+rkt_check "...a key source with no help line: the kit's words alone" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+went on"
+printf '%s\n' 'rk_key_source_help() { echo "a line before failing"; false; echo "after the failure"; }' >>"$ks_quiet"
+rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
+rkt_check "...a help line that fails: nothing of it" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+went on"
+rkt_status=0
+env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 RK_TOOL=sample-tool bash -c \
+  'set -euo pipefail; rk_key_source() { :; }; rk_key_source_help() { echo "The app'"'"'s own signing line."; }; . "$1"; rk_relay_help "Sample Tool" "--word W" | tail -1' \
+  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+rkt_check "the app's own key source hook's help line: shown the same" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:The app's own signing line."
+
 # Far more names than a pipe holds, under set -e and pipefail, as bin/release runs.
 rkt_long_names="first-name$(printf ', name-%05d' $(seq 1 20000))"
 rkt_named "" "$rkt_long_names" "Go ahead" "Go ahead"

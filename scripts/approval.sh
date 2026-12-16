@@ -26,6 +26,20 @@
 #       message"): "message m-1a2b3c", say. An approval with nothing quoted
 #       from it, a question answered, passes its whole text as both.
 #
+#   rk_refuse_unrelayed DRY_RUN APP FORMS
+#       For rk_approve when none of its approval's options were given. In an
+#       agent's shell (CLAUDECODE set, as Claude Code sets it in each shell it
+#       runs), a real release is refused, exit 1, in ReleaseKit's words: APP
+#       the app's name, FORMS how the app's check takes a relayed word (its
+#       options, "--relayed-by LEAD --message m-… --words …", say), then the
+#       key source's own help line, when it has one (rk_key_source_help). A
+#       dry run, or a person's own terminal, returns 0.
+#   rk_relay_help APP FORMS
+#       Prints what bin/release --help says of who releases, in ReleaseKit's
+#       words, then the key source's own help line, when it has one. The
+#       approval check's rk_approval_help calls it, and may add lines of its
+#       own after: what each of FORMS reads.
+#
 # A name counts in any case, with any run of whitespace for each space in it,
 # beside neither a letter, a digit, "_" or "-", nor any other character one of
 # the names holds: "Sample-Tool's" names sample-tool, "sample-tool-x" and
@@ -121,6 +135,52 @@ rk_refuse_unless_named() {
       printf "bin/release: couldn't tell whether %s and the quoted words name %s: %s.\n" "$what" "$app" "${rka_why%.}" >&2
       exit 2 ;;
   esac
+}
+
+# The key source's own help line, as it words it, or nothing: the key source
+# is loaded for it first, saying nothing, when signing hasn't loaded it yet,
+# in a subshell of its own, so nothing of the load reaches the caller's. Never
+# in an if or a ||, where bash would drop set -e inside the key source's slot;
+# the caller's errexit is given back as found.
+rka_key_source_line() {
+  local rka_errexit=false rka_line rka_dir
+  rka_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  [[ $- != *e* ]] || rka_errexit=true
+  set +e
+  rka_line="$(
+    if ! declare -F rk_key_source_help_line >/dev/null; then
+      # shellcheck source=SCRIPTDIR/signing-env.sh
+      . "$rka_dir/signing-env.sh" 2>/dev/null
+    fi
+    rk_key_source_help_line
+  )"
+  if $rka_errexit; then set -e; fi
+  [[ -z "$rka_line" ]] || printf '%s\n' "$rka_line"
+}
+
+rk_refuse_unrelayed() {
+  local dry_run="${1:-}" app="${2:-the app}" forms="${3:-}" line
+  [[ "$dry_run" != true && -n "${CLAUDECODE:-}" ]] || return 0
+  printf "bin/release: a release of %s goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.\n" "$app" >&2
+  printf 'On that word, an agent runs it relayed: bin/release %s (bin/release --help).\n' "$forms" >&2
+  line="$(rka_key_source_line)"
+  [[ -z "$line" ]] || printf '%s\n' "$line" >&2
+  exit 1
+}
+
+rk_relay_help() {
+  local app="${1:-the app}" forms="${2:-}" line
+  printf '%s\n' \
+    "A release of $app goes only on its approver's word, which must name $app:" \
+    "the whole message and the words quoted from it. An agent runs bin/release" \
+    "only relayed, saying how that word reached it:" \
+    "" \
+    "  bin/release $forms" \
+    "" \
+    "bin/release can't tell who runs it, so that word, as the approval check" \
+    "reads it, is the gate. A dry run needs no word."
+  line="$(rka_key_source_line)"
+  [[ -z "$line" ]] || printf '%s\n' "" "$line"
 }
 
 # The one-text form, which left which texts to check to the app: it refuses,

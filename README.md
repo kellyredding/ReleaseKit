@@ -989,7 +989,12 @@ returns 0. It defines:
 It may also define `rk_key_source_way SIGNING LABEL`, printing one line in its
 own words saying where this signing's key is about to come from; signing
 shows that line as it is, just before the hook runs, and says nothing of its
-own there.
+own there. And it may define `rk_key_source_help`, printing one line in its
+own words about how a release's signing reaches its approver: `bin/release`
+shows its first line as it is where its help and its refusal of an agent's
+release speak of signing ("Words that name the app"), in a subshell under
+`set -e`, and prints nothing there without one, or when it fails. A hook's
+wording comes from the hook itself, so ReleaseKit adds none to it.
 
 It may set two names: `RK_KEY_SOURCE_COMMAND`, the command its functions run,
 and `RK_KEY_SOURCE_NAME`, its name in the messages about a `remote` key. It
@@ -1076,8 +1081,9 @@ text at a time ("What 0.6.0 breaks"). The list is also
 own check.
 
 - **Functions it may call:** `rk_die MESSAGE`, `rk_say MESSAGE`,
-  `rk_usage_die MESSAGE` and `rk_refuse_unless_named MESSAGE QUOTED [WHAT]`,
-  as `bin/release` and `approval.sh` give them.
+  `rk_usage_die MESSAGE`, `rk_refuse_unless_named MESSAGE QUOTED [WHAT]`,
+  and, from 0.6.0, `rk_refuse_unrelayed DRY_RUN APP FORMS` and
+  `rk_relay_help APP FORMS`, as `bin/release` and `approval.sh` give them.
 - **Functions it defines:** `rk_app_option OPTION [VALUE]` (0 having set
   `RK_OPTION_TAKES` to 1 or 2, non-zero for "not mine"),
   `rk_approve DRY_RUN TOOL VERSION` (non-zero, or an exit, refuses; it may
@@ -1104,7 +1110,8 @@ file to these names.
 What ReleaseKit asks of a key source is kept the same way: each function's
 name and arguments (`rk_key_source SIGNING LABEL WHAT FETCH FILE`,
 `rk_key_done SIGNING signed|failed [MESSAGE]`,
-`rk_key_source_possible SIGNING`, `rk_key_source_way SIGNING LABEL`) and
+`rk_key_source_possible SIGNING`, `rk_key_source_way SIGNING LABEL`, and,
+from 0.6.0, `rk_key_source_help`, optional, a new name beside the others) and
 what its status and output mean, `RK_KEY_VIA`'s two words and
 `RK_KEY_PASSWORD`, what `RK_KEY_SOURCE_COMMAND` and `RK_KEY_SOURCE_NAME`
 say, and how the file is loaded ("An installed key source"). A change to one
@@ -1553,6 +1560,35 @@ app names it (`the approving message` when it doesn't):
 - **One text, or none:** exit 2, saying the check takes the whole message and
   the words quoted from it, with a second line telling the app's developer
   what to call.
+
+**An agent's release with no word, and the help about it, are the kit's words
+too,** naming no person and no way of signing, so no app keeps a copy:
+
+```bash
+rk_approve() {
+  rk_refuse_unrelayed "$1" "$RK_DISPLAY_NAME" "$forms"   # none of its options given
+  …                                                       # the relayed word, then rk_refuse_unless_named
+}
+rk_approval_help() { rk_relay_help "$RK_DISPLAY_NAME" "$forms"; }   # then lines of its own
+```
+
+`rk_refuse_unrelayed DRY_RUN APP FORMS`, when `rk_approve` was given none of
+its options, refuses a real release in an agent's shell (`CLAUDECODE` set, as
+Claude Code sets it in each shell it runs), exit 1, and goes on for a dry run
+or a person's own terminal. `APP` is the app's name and `FORMS` how its check
+takes a relayed word, its own options:
+
+```text
+bin/release: a release of APP goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.
+On that word, an agent runs it relayed: bin/release FORMS (bin/release --help).
+```
+
+`rk_relay_help APP FORMS` prints what `bin/release --help` says of who
+releases, which the app's `rk_approval_help` follows with lines of its own on
+what each form reads. Each ends with the key source's own help line, its
+`rk_key_source_help`'s first line as it is ("An installed key source"), the
+key source loaded for it when signing hasn't yet, and with none, nothing
+there.
 
 An approval with nothing quoted from it, a question answered, passes its whole
 text as both. The one-text functions earlier releases gave,

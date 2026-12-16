@@ -68,7 +68,7 @@
 # release fetched through gh) or curl (a public repository's release, through
 # curl).
 #
-# and may define two hooks, each run in a subshell under set -e, reading
+# and may define three hooks, each run in a subshell under set -e, reading
 # RK_REGISTER (false under --no-register, the sandbox flag), RK_FIRST_INSTALL
 # (true when nothing of the app's was there before) and RK_PREVIOUS_VERSION
 # (the record's version, or empty), and printing with rk_say and rk_step:
@@ -78,6 +78,11 @@
 #                     is recorded
 #   rk_after_install  once the record is written: its status is ignored, so
 #                     it never fails an install that is done
+#   rk_next_step      last of all, after the kit's closing lines (restarted,
+#                     restart now, open with): the app's own last line, what
+#                     to do next, reading RK_RESTART_NEEDED too (true once a
+#                     closing line said the app must be restarted now); its
+#                     status is ignored
 #
 # Options (after `bash -s --` when piped):
 #
@@ -634,7 +639,7 @@ esac
 # hook there; its status is then ignored.
 if declare -F rk_after_install >/dev/null; then
   set +e
-  # shellcheck disable=SC2031 # the hook's alone, never the installer's own
+  # shellcheck disable=SC2030,SC2031 # the hook's alone, never the installer's own
   (set -e; export RK_INSTALL_OWNS_PRIVACY=true; rk_after_install)
   set -e
 fi
@@ -818,5 +823,15 @@ if rki_any_runs "$rki_agent_pids"; then
 fi
 if $rki_mismatched && [[ -n "${RK_RESTART_COMMAND:-}" ]]; then
   rk_say "Restart $RK_DISPLAY_NAME with: $RK_RESTART_COMMAND"
+fi
+# The app's own next step, last of all, after the kit's closing lines, so it
+# never reads before a line saying the app must be restarted now; it reads
+# RK_RESTART_NEEDED (true once one has) to agree with them. In a subshell
+# under set -e, never in a ||; its status is ignored, as the install is done.
+if declare -F rk_next_step >/dev/null; then
+  set +e
+  # shellcheck disable=SC2031 # the hook's alone, never the installer's own
+  (set -e; export RK_INSTALL_OWNS_PRIVACY=true RK_RESTART_NEEDED="$rki_mismatched"; rk_next_step)
+  set -e
 fi
 exit 0

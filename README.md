@@ -70,6 +70,13 @@ An app moving from 0.7 changes what each of these touches:
   run went in a process group of its own, and the outer run's stop, a
   failure's or an interrupt's, left it running. Nothing for an app to
   change; a job that works around it can drop the workaround.
+- **The app's own last line after an install moves to a new optional hook,
+  `rk_next_step`,** which the assembled installer runs after its closing
+  lines ("Restarted APP …", "… restart APP now …", "Open APP with: …"), with
+  `RK_RESTART_NEEDED` saying whether one said to restart the app now
+  ("The installer"). A next step printed from `rk_after_install` still reads
+  before them, where a line like "there's nothing more to do" contradicts a
+  restart line that follows; an app moves it, in every app the same.
 
 ### What 0.7.0 breaks
 
@@ -307,6 +314,11 @@ rk_before_record() {
 }
 # Called once the install record is written; its status is ignored.
 rk_after_install() {
+  "$RK_ROOT_DIR/bin/example-tool" migrate </dev/null >/dev/null
+}
+# Called last of all, after the kit's closing lines; its status is ignored.
+# RK_RESTART_NEEDED is true once a closing line said to restart the app now.
+rk_next_step() {
   if $RK_FIRST_INSTALL; then rk_say "Start example-tool with: example-tool start"; fi
 }
 ```
@@ -315,8 +327,9 @@ It installs each binary into `RK_ROOT_DIR/bin`, linked into `~/.local/bin`,
 each helper `RK_HELPERS` names into `RK_ROOT_DIR/bin` too, never linked (a
 link of its name there to it, left by an older install, is removed), and each
 `.app` bundle the archive holds into `RK_APPS_DIR`
-(`~/Applications` by default), each renamed into place. Its last lines, after
-`rk_after_install`, are the same in every app, so no app prints its own. An
+(`~/Applications` by default), each renamed into place. Its closing lines,
+after `rk_after_install` and before only `rk_next_step`'s, are the same in
+every app, so no app prints its own. An
 install never leaves a running app of the build before it mismatched with
 the command it just replaced, silently: for each bundle a copy of which is
 still running the build from before the install (a process that ran its
@@ -451,6 +464,17 @@ before this install …: restart APP now, or the two stay mismatched."), then
 other is "Open APP with: …". The binary a launch agent runs
 (`RK_LAUNCH_AGENT_BINARY`) is restarted and said the same way, so an app
 whose agent runs a binary drops its own restart and its own words about it.
+
+**The app's own last line goes in `rk_next_step`,** which runs after the
+closing lines, last of all, in a subshell under `set -e`, its status
+ignored. So a line saying what to do next ("This machine is set up; there's
+nothing more to do.") never reads before one saying the app must be
+restarted now, which it would contradict. It reads what the other two hooks
+do, and `RK_RESTART_NEEDED`, `true` once a closing line said the app (or a
+bundle of it) must be restarted now, else `false`, so its words can agree:
+"Once APP restarts, …". Every app gets the same order, one with no bundle
+too. A line printed from `rk_after_install` still comes before the closing
+lines, so an app's next step moves out of it.
 A latest release without the archive, as while one is being published, is
 refused with "the latest NAME release has no ASSET; if one is being
 published, try again in a few minutes".
@@ -1644,7 +1668,8 @@ a build tool's daemon.
    than matching names itself or checking only one of them.
 7. Choose the installer:
    - **Assembled:** write `install.app.sh` (with `rk_after_install` if
-     needed, never printing how to open or restart the app, which the
+     needed, and `rk_next_step` for the app's own last line, never printing
+     how to open or restart the app, which the
      installer's closing lines say, with `RK_OPEN_COMMAND` when `open` and
      the bundle's path isn't how it opens, `RK_LAUNCH_AGENT` when a launch
      agent runs the app (and `RK_LAUNCH_AGENT_BINARY` when it runs a binary
@@ -1880,7 +1905,8 @@ alone.
 | `rk_key_source_help` | release (`rk_relay_help`, `rk_refuse_unrelayed`) | for `bin/release --help` and its refusal of an agent's unrelayed release, the key source loaded first when signing hasn't yet, in a subshell under `set -e`. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words about how a release's signing reaches its approver; its first line is shown as it is, and nothing when it prints nothing, fails or isn't defined |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
-| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them | ignored: it never fails an install that is done |
+| `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them, nor the app's next step | ignored: it never fails an install that is done |
+| `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |

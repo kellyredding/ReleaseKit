@@ -8,7 +8,8 @@
 # the refusals; a release from before releasekit-update refused like any
 # archive without a helper the installer names.
 # Then RK_INSTALLED_PATHS, RK_LAUNCH_SERVICES with a fake
-# lsregister, rk_before_record and rk_after_install with what they read, the
+# lsregister, rk_before_record and rk_after_install with what they read,
+# rk_next_step after the closing lines, agreeing with them, the
 # signers, and a latest release still being published, through fake gh and
 # curl. The installer is a stand-in app's, assembled as bin/vendor assembles
 # one, run on a local archive in a sandboxed HOME, so nothing is fetched.
@@ -508,6 +509,34 @@ full_installs "$h" "$agent_sh" "$full" --no-register --force
 old_copy_stops
 rkt_check "...under --no-register: launchctl never called, and the line says to restart it now" \
   eval 'test ! -e "$h/launchctl.log" && test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched."'
+# The app's own next step, rk_next_step: after the kit's closing lines, never
+# before them, agreeing with them through RK_RESTART_NEEDED.
+next_sh="$rkt_tmp/next.sh"
+assembled "$next_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'rk_after_install() { rk_say "the line after the install"; }' \
+  'rk_next_step() {' \
+  '  if $RK_RESTART_NEEDED; then rk_say "Once Example Tool restarts, there'"'"'s nothing more to do."; else rk_say "There'"'"'s nothing more to do."; fi' \
+  '  [ ! -e "$HOME/fail-next" ] || { false; rk_say "never said"; }' \
+  '}'
+# Usage: last_two: the output's last two lines, joined by |.
+last_two() { tail -2 "$rkt_tmp/out" | tr '\n' '|'; }
+# Usage: line_of_out TEXT: the number of the output's first line holding TEXT.
+line_of_out() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+old_copy_runs
+full_installs "$h" "$next_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "rk_next_step, an older copy running: the restart line, then the app's own, last" \
+  test "$(last_two)" = "$mismatched: restart Example Tool now, or the two stay mismatched.|Once Example Tool restarts, there's nothing more to do.|"
+rkt_check "...rk_after_install's line before the closing lines, as ever" \
+  test "$(line_of_out "the line after the install")" -lt "$(line_of_out "$mismatched")"
+full_installs "$h" "$next_sh" "$full" --no-register --force
+rkt_check "rk_next_step, nothing running from before: the open line, then the app's own, RK_RESTART_NEEDED false" \
+  test "$(last_two)" = "Open Example Tool with: example-tool open|There's nothing more to do.|"
+: >"$h/fail-next"
+full_installs "$h" "$next_sh" "$full" --no-register --force
+rm -f "$h/fail-next"
+rkt_check "rk_next_step failing: ended there under set -e, its status ignored, the install done" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "never said" && test "$(last_two)" = "Open Example Tool with: example-tool open|There'"'"'s nothing more to do.|"'
 # A hook that restarts it itself, as an app's own step may: the old copy gone.
 quits_sh="$rkt_tmp/quits.sh"
 assembled "$quits_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \

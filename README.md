@@ -1720,33 +1720,8 @@ the installer test's `--helper` holds it there).
   and 12), an
   app's own included as long as it keeps that layout. With no record there, or
   one without the field, it refuses in one line, exit 1.
-- **`--doctor` checks the install,** the same in every app: the app's own
-  doctor runs `RK_ROOT_DIR/bin/releasekit-update --doctor` first and adds
-  only its own checks. It reads the install record beside its bin folder and
-  prints one line a finding, `ok   …` or `off  …` and what to do, then "All N
-  checks are ok." or "M of N checks are off.": the record (its path, version
-  and commit); each binary against the record's SHA-256 for it; each
-  binary's `--version` against the record's `binary_versions`; each bundle's
-  stamp (`CFBundleShortVersionString`, `CFBundleVersion`, `RKBuildCommit`)
-  and identifier against the record; each signature (`codesign --verify
-  --strict`, `--deep` for a bundle), and its signer against the pinned
-  certificate; each privacy grant the record's `privacy_grants` names, for
-  each bundle, against the privacy log, as the installer reads it ("A
-  privacy grant the app holds"); and, for each bundle, its registration
-  with Launch Services (`lsregister -dump`), off when no registered entry is
-  its installed path, and every other copy Launch Services knows by its
-  identifier, which can open in its place: a copy an Xcode build left, under
-  `DerivedData` or a `Build/Products` folder, is unregistered
-  (`lsregister -u`), each said in an `ok` line of its own, and any other is
-  off. It
-  exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
-  take. `--apps-dir DIR` is where bundles install, `RK_APPS_DIR`
-  (`~/Applications` when not given). Each signer is held to the install
-  record's `certificate_sha1`, the pin `bin/package` recorded when it signed
-  with the release identity; an ad hoc install records none, so each signer
-  is shown and held to no pin. `--certificate-sha1 SHA1` holds them to that
-  certificate instead. It changes nothing but those Xcode builds'
-  registrations.
+- **`--doctor` checks the install,** the same in every app
+  ("`releasekit-update --doctor`", below).
 - **It is never on `PATH` and has no `--version`:** `--version` alone is a
   usage error (exit 2), so an app's own version checks skip every name in
   `RK_HELPERS`.
@@ -1826,6 +1801,50 @@ esac
 A program in another language copies that line verbatim as it does the
 update's. `make forwarder-test` holds the doctor to it too when the app adds
 `--doctor` to `RK_FORWARDER_TEST_ARGS`.
+
+### `releasekit-update --doctor`
+
+ReleaseKit's install check, the same in every app. An app's own doctor runs
+it first, as above, and adds only checks of its own, never its own of what
+this one checks:
+
+```bash
+~/.example-tool/bin/releasekit-update --doctor [--apps-dir DIR] [--certificate-sha1 SHA1]
+```
+
+| Word | What it is |
+|---|---|
+| `--apps-dir DIR` | where the app's bundles install, `RK_APPS_DIR`; `~/Applications` when not given |
+| `--certificate-sha1 SHA1` | a certificate to hold each signer to in place of the install record's pin; no app passes it in its doctor |
+
+It reads the install record beside its bin folder and prints one line a
+finding, `ok   …` or `off  …` with what to do, then "All N checks are ok."
+or "M of N checks are off.". The findings, in order:
+
+1. **The record:** its path, version and commit. With none there, or one
+   ReleaseKit didn't write, that is the only line.
+2. **Each binary** against the record's SHA-256 for it.
+3. **Each binary's `--version`** against the record's `binary_versions`.
+4. **Each bundle's stamp** (`CFBundleShortVersionString`, `CFBundleVersion`,
+   `RKBuildCommit`) and identifier against the record; a bundle not
+   installed is off, and nothing more is asked of it.
+5. **Each signature** (`codesign --verify --strict`, `--deep` for a
+   bundle), and its signer against the record's `certificate_sha1`, the pin
+   `bin/package` recorded when it signed with the release identity. An ad
+   hoc install records none, so each signer is shown and held to no pin.
+6. **Each privacy grant** the record's `privacy_grants` names, for each
+   bundle, against the privacy log, as the installer reads it ("A privacy
+   grant the app holds"): stale is off, saying how to renew it, and a log
+   that can't be read is off.
+7. **Launch Services,** for each bundle (`lsregister -dump`): off when no
+   registered entry is its installed path; each copy an Xcode build left
+   with its identifier, under `DerivedData` or a `Build/Products` folder,
+   unregistered (`lsregister -u`), each said in an `ok` line of its own; and
+   any other copy with its identifier, which can open in its place, off.
+
+It exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
+take, with its usage. It changes nothing but those Xcode builds'
+registrations, and never touches a privacy grant.
 
 ## The gate
 

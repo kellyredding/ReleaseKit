@@ -60,7 +60,9 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 /// the record; each binary against the record's checksum; each binary's
 /// `--version` against the record's version for it; each bundle's stamp
 /// against the record's version and commit; each signature, and its signer
-/// against the record's pin (`--certificate-sha1` in its place); and every other copy of each bundle that
+/// against the record's pin (`--certificate-sha1` in its place); each
+/// privacy grant the record says the bundles hold, against the privacy log;
+/// and every other copy of each bundle that
 /// Launch Services knows by its identifier. Exit 0 when all are ok, 1 when
 /// one is off, 2 for words it doesn't take.
 public enum Doctor {
@@ -88,7 +90,7 @@ public enum Doctor {
     /// Every finding, in order. The record's own finding is first; when it is
     /// off, it is the only one.
     public static func check(executable: URL, options: DoctorOptions, home: String,
-                             runner: UpdateRunner) async -> [DoctorFinding] {
+                             runner: UpdateRunner, privacyLog: String = Doctor.privacyLog()) async -> [DoctorFinding] {
         let recordURL = UpdateHelper.record(besideExecutable: executable)
         let bin = executable.resolvingSymlinksInPath().deletingLastPathComponent()
         guard let data = FileManager.default.contents(atPath: recordURL.path) else {
@@ -138,6 +140,13 @@ public enum Doctor {
         for bundle in installedBundles {
             findings.append(await signerFinding(name: bundle.name, at: bundle.url, bundle: true,
                                                 pin: pin, runner: runner))
+        }
+        let grants = ((record["privacy_grants"] as? String) ?? "").split(separator: " ").map(String.init)
+        for bundle in installedBundles {
+            for grant in grants {
+                findings.append(await privacyFinding(grant: grant, name: bundle.name, identifier: bundle.identifier,
+                                                     at: bundle.url, log: privacyLog, runner: runner))
+            }
         }
         if !installedBundles.isEmpty {
             let tool = runner.which("lsregister") ?? lsregister
@@ -251,6 +260,45 @@ public enum Doctor {
         guard let pin else { return .ok("\(name): signed by \(signer); no pinned certificate to hold it to") }
         guard sha1 == pin else { return .off("\(name): signed by \(signer), not the pinned certificate \(pin)") }
         return .ok("\(name): signed by \(signer), the pinned certificate")
+    }
+
+    /// What reads the privacy log: /usr/bin/log, or RK_PRIVACY_LOG in its
+    /// place, for ReleaseKit's own tests alone, as the installer reads it.
+    public static func privacyLog() -> String {
+        let stand = ProcessInfo.processInfo.environment["RK_PRIVACY_LOG"] ?? ""
+        return stand.isEmpty ? "/usr/bin/log" : stand
+    }
+
+    /// The privacy grants the doctor knows, as `RK_PRIVACY_GRANTS` words: the
+    /// privacy service macOS logs a failed match for, and its pane's name.
+    static let privacyGrants = ["full-disk-access": (service: "kTCCServiceSystemPolicyAllFiles", pane: "Full Disk Access")]
+
+    /// A grant the record says the bundle holds, read as the installer reads
+    /// it: macOS's privacy service, tccd, logs each failed match of a grant to
+    /// a bundle's signature, in a log read without any prompt. Off when the
+    /// last half hour shows one, saying where to renew it; the grant itself is
+    /// never touched.
+    static func privacyFinding(grant: String, name: String, identifier: String, at url: URL, log: String,
+                               runner: UpdateRunner) async -> DoctorFinding {
+        guard let known = privacyGrants[grant] else {
+            return .off("the install record names a privacy grant ReleaseKit doesn't know, \(grant); install the app again")
+        }
+        let shown = name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+        guard identifier.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else {
+            return .off("\(known.pane) for \(shown): its identifier, \(identifier), can't be looked for in the privacy log")
+        }
+        let failed = "Failed to match existing code requirement for subject \(identifier) and service \(known.service)"
+        let argv = [log, "show", "--last", "30m", "--style", "compact",
+                    "--predicate", "process == \"tccd\" AND eventMessage CONTAINS \"\(failed)\""]
+        guard let answer = try? await runner.ask(argv), answer.status == 0 else {
+            return .off("\(known.pane) for \(shown): the privacy log couldn't be read, so a stale grant can't be looked for")
+        }
+        guard !String(decoding: answer.stdout, as: UTF8.self).contains(failed) else {
+            return .off("\(known.pane) for \(shown) is stale: macOS no longer matches it to \(shown)'s signature."
+                + " Renew it in System Settings › Privacy & Security › \(known.pane): remove \(shown),"
+                + " add \(url.path) back, and switch it on")
+        }
+        return .ok("\(known.pane) for \(shown): no failed match in the privacy log's last half hour")
     }
 
     /// Each bundle Launch Services knows from `lsregister -dump`: its path

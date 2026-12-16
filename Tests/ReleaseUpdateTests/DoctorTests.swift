@@ -33,7 +33,8 @@ final class DoctorTests: XCTestCase {
     /// as bin/package writes one, and Example.app stamped as it stamps one.
     /// PIN is the record's certificate_sha1, as a build signed with the
     /// release identity records it; nil, none, as an ad hoc build's.
-    private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil) throws {
+    private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
+                         grants: String? = nil) throws {
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
         try tool.write(to: bin.appendingPathComponent("example-tool"))
@@ -48,7 +49,7 @@ final class DoctorTests: XCTestCase {
           "commit": "0123456789ab",
           "dirty": false,\(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
           "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
-          "binary_versions": {"example-tool": "0.0.2"},
+          "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}
           ]
@@ -76,11 +77,16 @@ final class DoctorTests: XCTestCase {
     /// The stand-ins: example-tool says VERSION, codesign verifies as
     /// VERIFIES says and shows the certificate unless ad hoc, and
     /// lsregister's dump lists EXTRA besides an unrelated bundle.
+    /// The privacy log as the installer's spec stands it in (privacy-grant-spec):
+    /// a header, then LOGLINE as tccd's message; LOGSTATUS non-zero, unreadable.
     private func runner(version: String = "example-tool 0.0.2", verifies: Int32 = 0, adhoc: Bool = false,
-                        extra: String = "") -> FakeRunner {
+                        extra: String = "", logLine: String? = nil, logStatus: Int32 = 0) -> FakeRunner {
         let certificate = self.certificate
         let installed = apps.appendingPathComponent("Example.app").path
+        var log = "Timestamp               Ty Process[PID:TID]\n"
+        if let logLine { log += "2026-12-15 10:00:00.000 E  tccd[123:456] \(logLine)\n" }
         return FakeRunner(onPath: ["lsregister"], replies: [
+            (["/usr/bin/log", "show"], FakeReply(status: logStatus, stdout: logStatus == 0 ? Data(log.utf8) : Data())),
             ([bin.appendingPathComponent("example-tool").path, "--version"], FakeReply(stdout: Data("\(version)\n".utf8))),
             (["codesign", "--verify"], FakeReply(status: verifies)),
             (["codesign", "-d"], FakeReply(effect: { argv in
@@ -175,6 +181,47 @@ final class DoctorTests: XCTestCase {
             + " so no signer can be held to it; install the app again"), lines.out)
         XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin); no pinned certificate to hold it to"),
                       lines.out)
+    }
+
+    private let staleLine = "Failed to match existing code requirement for subject com.example.example-tool"
+        + " and service kTCCServiceSystemPolicyAllFiles"
+
+    func testAStaleFullDiskAccessGrantIsOffSayingWhereToRenewIt() async throws {
+        try install(grants: "full-disk-access")
+        let fake = runner(logLine: staleLine)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  Full Disk Access for Example is stale: macOS no longer matches it to"
+            + " Example's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove"
+            + " Example, add \(apps.path)/Example.app back, and switch it on"), lines.out)
+        XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
+            "/usr/bin/log", "show", "--last", "30m", "--style", "compact",
+            "--predicate", "process == \"tccd\" AND eventMessage CONTAINS \"\(staleLine)\"",
+        ]])
+        XCTAssertFalse(fake.calls.contains { $0.argv.first == "tccutil" })
+    }
+
+    func testAGrantTheLogShowsNoFailureForIsOk() async throws {
+        try install(grants: "full-disk-access")
+        var (status, lines) = await doctor()
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match in the privacy log's last half hour"),
+                      lines.out)
+        (status, lines) = await doctor(runner: runner(logLine: staleLine.replacingOccurrences(
+            of: "com.example.example-tool", with: "com.example.other")))
+        XCTAssertEqual(status, 0, lines.out)
+        (status, lines) = await doctor(runner: runner(logLine: staleLine, logStatus: 1))
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  Full Disk Access for Example: the privacy log couldn't be read,"
+            + " so a stale grant can't be looked for"), lines.out)
+    }
+
+    func testNoGrantInTheRecordLeavesTheLogUnasked() async throws {
+        let fake = runner(logLine: staleLine)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertFalse(lines.out.contains("Full Disk Access"), lines.out)
+        XCTAssertFalse(fake.calls.contains { $0.argv.first == "/usr/bin/log" })
     }
 
     func testEachThingOffIsOneOffLineAndExits1() async throws {

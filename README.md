@@ -257,6 +257,13 @@ knows; any other word is refused before anything is installed.
 alone; no app sets it. An app that keeps its own `install.sh` keeps its own
 check.
 
+`bin/package` records the grants in the manifest, `"privacy_grants":
+"full-disk-access"`, from `RK_PRIVACY_GRANTS` where it sees it or, unset
+there, from an assembled installer's `install.app.sh`, and refuses a word it
+doesn't know. So `releasekit-update --doctor` reads the same log the same
+way, for each installed bundle and each grant the install record names, and
+reports a stale grant as off with the same advice, whenever it runs.
+
 ### Packaging
 
 The app's `bin/package` sets its names, defines two hooks and sources the
@@ -1233,7 +1240,8 @@ a build tool's daemon.
     doctor, if it has one, runs `releasekit-update --doctor` (with
     `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
     record, so it passes none) and adds only its own checks, never its own
-    of the record, versions, stamps, signer or Launch Services.
+    of the record, versions, stamps, signer, privacy grants or Launch
+    Services.
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 14. If the app puts a build on a client device over USB, its push script sets
@@ -1318,7 +1326,7 @@ reaches ReleaseKit.
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no older copy of it was running |
-| `RK_PRIVACY_GRANTS` | installer | no (none) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
+| `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--certificate`, `--authority`), after `--pass --no-register` |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
@@ -1703,7 +1711,9 @@ the installer test's `--helper` holds it there).
   stamp (`CFBundleShortVersionString`, `CFBundleVersion`, `RKBuildCommit`)
   and identifier against the record; each signature (`codesign --verify
   --strict`, `--deep` for a bundle), and its signer against the pinned
-  certificate; and, for each bundle, every other copy Launch Services knows
+  certificate; each privacy grant the record's `privacy_grants` names, for
+  each bundle, against the privacy log, as the installer reads it ("A
+  privacy grant the app holds"); and, for each bundle, every other copy Launch Services knows
   by its identifier (`lsregister -dump`), which can open in its place. It
   exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
   take. `--apps-dir DIR` is where bundles install, `RK_APPS_DIR`

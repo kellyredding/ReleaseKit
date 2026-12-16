@@ -56,6 +56,10 @@
 #     RK_UPDATE_MARKERS         files that make a checkout the app's (default
 #                               "bin/package install.sh")
 #                        Any other helper is a binary the app's rk_build makes.
+#   RK_PRIVACY_GRANTS    the privacy grants its bundles hold, words:
+#                        full-disk-access, recorded in the manifest for
+#                        releasekit-update --doctor (optional; unset, an
+#                        assembled installer's install.app.sh's)
 #
 # and defines:
 #
@@ -185,6 +189,21 @@ rk_entitlements_check bin/package || exit 2
 for rkp_word in ${RK_XCODE_COMPONENTS:-}; do
   [[ "$rkp_word" =~ ^[A-Za-z0-9._-]+$ ]] \
     || { echo "bin/package: RK_XCODE_COMPONENTS takes the names of Xcode's components, not '$rkp_word'" >&2; exit 2; }
+done
+# The privacy grants the app's bundles hold, for the install record, where
+# releasekit-update --doctor reads them: as bin/package sees RK_PRIVACY_GRANTS,
+# else, unset there, as an assembled installer's install.app.sh sets it.
+if [[ -n "${RK_PRIVACY_GRANTS+set}" ]]; then
+  rkp_grants="$RK_PRIVACY_GRANTS"
+elif [[ "$(rk_setting installer "$RK_ROOT")" == assembled ]]; then
+  rkp_grants="$(rk_install_app_value "$RK_ROOT" RK_PRIVACY_GRANTS)"
+else
+  rkp_grants=""
+fi
+read -r -a rkp_grant_words <<<"$rkp_grants"
+for rkp_word in ${rkp_grant_words[@]+"${rkp_grant_words[@]}"}; do
+  [[ "$rkp_word" == full-disk-access ]] \
+    || { echo "bin/package: RK_PRIVACY_GRANTS takes full-disk-access, not '$rkp_word'" >&2; exit 2; }
 done
 rkp_helpers=()
 rkp_update_helper=false
@@ -605,7 +624,7 @@ if declare -F rk_manifest_fields >/dev/null; then
     [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
       || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
     case "${BASH_REMATCH[1]}" in
-      version|commit|dirty|built_at|signing|certificate_sha1|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|bundles|update)
+      version|commit|dirty|built_at|signing|certificate_sha1|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|privacy_grants|bundles|update)
         rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
     esac
     rkp_fields+=("${rkp_line%,}")
@@ -640,6 +659,8 @@ if [[ -f "$rkp_stage/bin/$RK_TOOL" ]]; then
   for rkp_entry in ${rkp_versions[@]+"${rkp_versions[@]}"}; do rkp_joined+="${rkp_joined:+, }$rkp_entry"; done
   rkp_manifest_lines+=("\"binary_versions\": {$rkp_joined}")
 fi
+# The privacy grants the bundles hold, words in one string, when there are any.
+(( ${#rkp_grant_words[@]} == 0 )) || rkp_manifest_lines+=("\"privacy_grants\": \"${rkp_grant_words[*]}\"")
 # releasekit-update's settings, read back from the install record, which is
 # this manifest's copy; checked as one line above, but for installs' newlines.
 if $rkp_update_helper; then

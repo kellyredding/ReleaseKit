@@ -537,6 +537,13 @@ for field in archs min_macos binary_versions certificate_sha1; do
   rkt_check "rk_manifest_fields writing $field: refused, as the manifest's own" \
     rkt_says "the app's manifest fields hold \"$field\", which is the manifest's own field"
 done
+package
+rkt_check "no privacy grant: none recorded" eval '! grep -q privacy_grants "$pkg/manifest.json"'
+package RK_PRIVACY_GRANTS=full-disk-access
+rkt_check "RK_PRIVACY_GRANTS: recorded for the doctor, one line" manifest_has '  "privacy_grants": "full-disk-access",'
+package RK_PRIVACY_GRANTS="full-disk-access camera"
+rkt_check "RK_PRIVACY_GRANTS naming a grant it doesn't know: exits 2 before building, naming it" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_PRIVACY_GRANTS takes full-disk-access, not '"'"'camera'"'"'"'
 package RKT_MIN_MACOS=14.0
 rkt_check "RK_MIN_MACOS not a whole major version: exits 2 before building" \
   eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'14.0'"'"'"'
@@ -548,6 +555,11 @@ cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
 grep -v '^installer=own$' "$rkt_tmp/conf-own" >"$app/releasekit.conf"
 package
 rkt_check "an assembled installer naming what the build made: packages" test "$rkt_status" = 0
+printf '%s\n' 'RK_PRIVACY_GRANTS="full-disk-access"' >>"$app/install.app.sh"
+package
+rkt_check "an assembled installer's RK_PRIVACY_GRANTS, unset for bin/package: recorded" \
+  manifest_has '  "privacy_grants": "full-disk-access",'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 package RKT_COPIES="sample-copy=sample-tool"
 rkt_check "a program the build made and install.app.sh doesn't name: refused before signing" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the build made bin/sample-copy, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS, so no install would put it in place." \

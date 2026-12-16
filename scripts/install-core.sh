@@ -206,7 +206,7 @@ elif [[ "$rki_fetch" == curl ]]; then
       rk_die "the latest $RK_DISPLAY_NAME release has no $RK_ASSET; if one is being published, try again in a few minutes"
     fi
     (( rki_status == 0 )) \
-      || rk_die "could not download $rki_base/$rki_f${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
+      || rk_die "could not download $rki_base/$rki_f${rki_version:+ (is v$rki_version a release of $RK_DISPLAY_NAME?)}"
   done
   rki_source="$rki_base"
 else
@@ -230,7 +230,7 @@ else
        && [[ $'\n'"$rki_assets"$'\n' != *$'\n'"$RK_ASSET"$'\n'* ]]; then
       rk_die "the latest $RK_DISPLAY_NAME release has no $RK_ASSET; if one is being published, try again in a few minutes"
     fi
-    rk_die "could not download $RK_ASSET from $rki_tag${rki_version:+ (is v$rki_version a $RK_DISPLAY_NAME release?)}"
+    rk_die "could not download $RK_ASSET from $rki_tag${rki_version:+ (is v$rki_version a release of $RK_DISPLAY_NAME?)}"
   fi
   rki_source="$RK_REPO@$rki_tag"
 fi
@@ -244,9 +244,9 @@ fi
 
 tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work" || rk_die "could not unpack $RK_ASSET"
 rki_pkg="$rki_work/$RK_TOOL"
-[[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a $RK_DISPLAY_NAME release archive"
+[[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME"
 for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
-  [[ -x "$rki_pkg/bin/$rki_b" ]] || rk_die "$RK_ASSET is not a $RK_DISPLAY_NAME release archive (no bin/$rki_b)"
+  [[ -x "$rki_pkg/bin/$rki_b" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no bin/$rki_b)"
 done
 rki_bundles=()
 for rki_a in "$rki_pkg"/*.app; do

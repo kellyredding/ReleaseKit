@@ -243,7 +243,7 @@ chmod +x "$scratch/no-net/curl"
 st_status=0
 (cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="$scratch/no-net:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \
   bash "$curl_app/install.sh" --version 0.0.1 --no-register) >"$scratch/out" 2>&1 || st_status=$?
-grep -qF "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a sample-tool release?)" "$scratch/out" \
+grep -qF "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a release of sample-tool?)" "$scratch/out" \
   || { cat "$scratch/out" >&2; st_fail "a release by tag is not fetched from its download URL"; }
 
 echo "installer-selftest: an installer for Intel alone, on this machine"

@@ -135,7 +135,7 @@ rkt_check "a link of that name to anything else is the user's own, and stays" \
 
 installs "$rkt_tmp/home-missing" "$helper_sh" "$archive"
 rkt_check "an archive without the helper: refused" \
-  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz is not a example-tool release archive (no bin/example-helper)"'
+  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no bin/example-helper)"'
 both_sh="$rkt_tmp/both.sh"
 assembled "$both_sh" 'RK_BINARIES="example-tool example-helper"' 'RK_HELPERS="example-helper"'
 installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"
@@ -415,7 +415,7 @@ fetches "$install_sh"
 rkt_check "through gh: the latest release without the archive says it may be being published" \
   eval 'test "$rkt_status" = 1 && rkt_says "$published"'
 fetches "$install_sh" --version 0.0.1
-rkt_check "through gh, --version: as before" rkt_says "could not download example-tool-darwin-arm64.tar.gz from v0.0.1 (is v0.0.1 a example-tool release?)"
+rkt_check "through gh, --version: as before" rkt_says "could not download example-tool-darwin-arm64.tar.gz from v0.0.1 (is v0.0.1 a release of example-tool?)"
 curl_sh="$rkt_tmp/curl.sh"
 assembled "$curl_sh"
 sed -i '' 's/^rki_fetch=gh$/rki_fetch=curl/' "$curl_sh"
@@ -423,6 +423,6 @@ fetches "$curl_sh"
 rkt_check "through curl: the latest release without the archive says it may be being published" rkt_says "$published"
 fetches "$curl_sh" --version 0.0.1
 rkt_check "through curl, --version: as before" \
-  rkt_says "could not download https://github.com/example/example-tool/releases/download/v0.0.1/example-tool-darwin-arm64.tar.gz (is v0.0.1 a example-tool release?)"
+  rkt_says "could not download https://github.com/example/example-tool/releases/download/v0.0.1/example-tool-darwin-arm64.tar.gz (is v0.0.1 a release of example-tool?)"
 
 rkt_done install-core-spec

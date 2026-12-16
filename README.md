@@ -161,8 +161,9 @@ check: lint releasekit-check
   `vendor/ReleaseKit/test/installer` on the one archive that wrote, with the
   app's `install.sh`, `--pass --no-register`, and then the app's own
   arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
-  and `--certificate` with `--authority` for an installer that pins). It
-  exits with the installer test's status.
+  `--retired` for each file it no longer installs, and `--certificate` with
+  `--authority` for an installer that pins). It exits with the installer
+  test's status.
 - **`make forwarder-test`** runs `vendor/ReleaseKit/test/forwarder
   $(RK_FORWARDER_TEST_ARGS)`, `--app APP`, `--doctor` when the app has a
   doctor, and the app's built program: it holds the program's `update`, and
@@ -1513,7 +1514,7 @@ reaches ReleaseKit.
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
-| `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--certificate`, `--authority`), after `--pass --no-register` |
+| `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |
@@ -1752,8 +1753,8 @@ ReleaseKit's own tests alone; no app sets it.
 ```bash
 test/installer --install-sh FILE --archive FILE [--pass ARG]... \
     [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] \
-    [--helper PATH]... [--env NAME=VALUE]... [--wrapped true|false] \
-    [--fetch gh|curl] [--certificate FILE] [--authority NAME]
+    [--helper PATH]... [--retired PATH]... [--env NAME=VALUE]... \
+    [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]
 ```
 
 `PATH`s are relative to the sandbox `HOME`. The archive is one the app's
@@ -1763,7 +1764,19 @@ an install, and an `--absent` one must not, not even as a link. A `--helper`
 path is held to `RULES.md`'s rule 12, what `releasekit-update` relies on: an
 executable file, renamed into place, in the folder holding the binary
 `--version-cmd` runs, with no `.local/bin/NAME` and no link under `HOME`
-reaching it, and the install record in the folder above. Each run gets an environment of
+reaching it, and the install record in the folder above. A `--retired`
+path is a file the app no longer installs, which an older install left (a
+helper script it used to put under its root, say), and must be gone after
+every install: check 1 puts a file there before the first install, and
+check 4 a link to nothing there before `--force`'s, an update's install over
+one already there; checks 2 and 4 each fail unless it is gone, not even a
+link, the line naming it either way ("2 --from left the retired PATH, seeded
+as a file, in place: an install must remove it"). A file of its name under
+another root is held untouched with `--keep`. Since the test writes it, a
+retired path must lie inside the sandbox `HOME`: one that is absolute or has
+an empty, `.` or `..` part is refused, exit 2, before anything runs. An app
+that retires a file names it here and keeps no spec of its own for the
+removal. Each run gets an environment of
 nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG`, `RK_SANDBOX`
 (the installer's test marker) and what `--env` sets, so no variable of the caller's can point the install elsewhere, and
 fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`

@@ -8,7 +8,10 @@
 # assembled installer installs both and passes. A helper (RK_HELPERS) is
 # installed and held absent from .local/bin, and to RULES.md's rule 12 by
 # --helper; installers that keep the record in the bin folder, put the helper
-# outside it, copy it over the old one or link it fail. Then fetch: a gh installer held
+# outside it, copy it over the old one or link it fail. A file the app
+# retires (--retired), removed by its hook before the record, passes; left, or
+# removed only as a file and not as a link, it fails; and a retired path
+# outside the sandbox HOME is refused. Then fetch: a gh installer held
 # to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
@@ -213,6 +216,55 @@ sed 's|^  ln -sfn "\$RK_BIN_DIR/\$rki_b" "\$RK_LOCAL_BIN/\$rki_b"$|  if [[ "$rki
 ! cmp -s "$helper_app/install.sh" "$scratch/helper-linked-elsewhere.sh" || st_fail "the helper-linked-elsewhere installer is the assembled one"
 st_helper "$scratch/helper-linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
 st_helper_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
+
+echo "installer-selftest: the sample app retiring a file an older release installed, by --retired"
+# Usage: st_retiring TEST: install.app.sh's hook before the record, removing
+# lib/old-helper.sh when TEST holds, as an app retires a file.
+st_retiring() {
+  # shellcheck disable=SC2016 # expanded when the installer runs
+  printf '%s\n' 'rk_before_record() {' \
+    "  if $1; then" \
+    '    rm -f "${RK_ROOT_DIR:?}/lib/old-helper.sh"' \
+    '    rk_step "Removed the older lib/old-helper.sh"' \
+    '  fi' \
+    '}'
+}
+retire_app="$scratch/sample-retire"
+rkt_sample_app "$scratch/snapshot" "$retire_app"
+# shellcheck disable=SC2016 # expanded when the installer runs
+st_retiring '[[ -e "$RK_ROOT_DIR/lib/old-helper.sh" || -L "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.app.sh"
+"$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+# A file of its name under another root is never touched.
+st_retired=(--retired .sample-tool/lib/old-helper.sh --keep .other-tool/lib/old-helper.sh)
+st_vendored "$retire_app" "${st_retired[@]}"
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer retiring a file fails --retired"; }
+if ! grep -qx 'ok    1 seeded 1 kept path(s) with random bytes, and the retired .sample-tool/lib/old-helper.sh, for the install to remove' "$scratch/out" \
+  || ! grep -q '^ok    2 --from installs: .*, and the retired .sample-tool/lib/old-helper.sh removed$' "$scratch/out" \
+  || ! grep -q '^ok    4 --force reinstalls, .*; the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, removed$' "$scratch/out"; then
+  cat "$scratch/out" >&2
+  st_fail "checks 1, 2 and 4 did not name the retired file seeded and removed"
+fi
+echo "installer-selftest: the sample app, which leaves that file, held to --retired"
+st_vendored "$app" "${st_retired[@]}"
+st_helper_fails "2 --from left the retired .sample-tool/lib/old-helper.sh, seeded as a file, in place: an install must remove it"
+echo "installer-selftest: an installer removing that file but not a link of its name"
+# shellcheck disable=SC2016 # expanded when the installer runs
+st_retiring '[[ -f "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.app.sh"
+"$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+st_vendored "$retire_app" "${st_retired[@]}"
+st_helper_fails "4 --force left the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, in place: an install must remove it"
+
+echo "installer-selftest: a retired path outside the sandbox HOME, refused"
+st_sandboxes() { find "$scratch" -maxdepth 1 -name 'release-installer.*' | wc -l | tr -d ' '; }
+for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./; do
+  st_before="$(st_sandboxes)"
+  status=0
+  output="$(st_installer "$fixtures/install.sh" --retired "$st_path" 2>&1)" || status=$?
+  [ "$status" = 2 ] || st_fail "--retired $st_path exits $status, not 2: $output"
+  [ "$output" = "installer: --retired takes a path inside the sandbox HOME, relative to it, with no empty, . or .. part, not '$st_path'" ] \
+    || st_fail "--retired $st_path was not refused in the kit's line: $output"
+  [ "$(st_sandboxes)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
+done
 
 echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
 output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"

@@ -57,6 +57,12 @@ An app moving from 0.7 changes what each of these touches:
   Before, an app on 0.7.0 ran its gates as the environment said. They ask
   make through `releasekit.mk`'s new `releasekit-gate-why` target, so an
   app's Makefile keeps no target of that name.
+- **A new optional hook, `rk_after_build ARTIFACT...`,** runs a step of the
+  app's own once the build, `releasekit-update` and the gates have all
+  ended, before anything is signed ("Packaging"): a smoke run that wants the
+  machine to itself, or needs the built helper (`RK_UPDATE_BUILT`), moves
+  there from the end of `rk_build`, where it ran beside the other jobs and
+  couldn't wait for the helper. An app that defines none changes nothing.
 - **A run of `rk_side_by_side` nested inside a job (an `rk_job` of the app's
   own inside `rk_build`, say) leaves the job's job control off,** as the job
   had it, whether the outer run is a core's, `bin/side-by-side`'s or the
@@ -595,6 +601,29 @@ reaches the terminal from it as from any hook. An `rk_job` the app defines,
 for a run of its own inside `rk_build`, is put back inside the `build` job,
 since the kit's run defines one of its own. Run by `bin/release`, which has
 run the preflight already, `bin/package` skips it ("Releasing").
+
+**A step of the app's own after the build** (a smoke run of what was built,
+say, which wants a machine the builds no longer load) goes in
+`rk_after_build`, never at the end of `rk_build`, which can't wait for the
+helper. The core runs it once every job has ended, the build and
+`releasekit-update` both built and every gate passed, and before anything
+is signed, so the slow jobs stay side by side and the step runs alone after
+them. It is given each path `rk_build` printed, in its order, as its
+arguments, and the built helper's path in `RK_UPDATE_BUILT`, exported (empty
+when the app ships no helper):
+
+```bash
+rk_after_build() {                               # each artifact rk_build printed
+  rk_say "Smoke-testing the release build"
+  "$root/bin/smoke" --release "$1" --helper "$RK_UPDATE_BUILT"
+}
+```
+
+It runs in a subshell under `set -e`, its input `/dev/null`, its output in
+`after-build.log` under `RK_LOG_DIR`, shown only when it fails, and `rk_say`
+reaching the terminal. A non-zero status stops the packaging with that
+status, nothing signed: `bin/package: the app's own step after the build
+failed; nothing was signed or packaged. Its log: PATH`.
 
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held
@@ -1594,8 +1623,9 @@ a build tool's daemon.
    than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
    runtime needs entitlements.
 4. Write `bin/package`: name its checks before signing, make targets, in
-   `RK_PACKAGE_GATES`, define `rk_build`, plus `rk_preflight` and
-   `rk_manifest_fields` if needed, then source `package-core.sh "$@"`.
+   `RK_PACKAGE_GATES`, define `rk_build`, plus `rk_preflight`,
+   `rk_manifest_fields` and `rk_after_build` (a step once everything is
+   built) if needed, then source `package-core.sh "$@"`.
    `rk_build` only builds, and runs beside the gates: an app that wrote its
    version or commit into a bundle's `Info.plist` itself stops, since the
    core stamps each bundle (`RKBuildCommit` for the commit), and what it needs
@@ -1835,6 +1865,7 @@ alone.
 | Hook | Called by | When | What it returns |
 |---|---|---|---|
 | `rk_build` | package | as the `build` job, beside the package's gates and `releasekit-update`, in a subshell under `set -e`, its input `/dev/null` and its stderr its job's log | prints each artifact's path, one a line, and nothing else on stdout; it only builds: the core stamps each bundle's version and commit (`RKBuildCommit`); non-zero stops the package, the other jobs too |
+| `rk_after_build ARTIFACT...` | package | once every job of the run has ended (the build, `releasekit-update`, the gates), before anything is signed, in a subshell under `set -e`, its input `/dev/null`, its output in its own log; given each path `rk_build` printed, and `RK_UPDATE_BUILT`, the built helper's path, exported (empty without one) | non-zero stops the package with that status, its log shown ("Packaging") |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
 | `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |

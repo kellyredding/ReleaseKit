@@ -27,7 +27,10 @@ rkt_fakes "$fakebin"
 # path to swift-compiled. As an incremental build, it compiles nothing when
 # the program is there, and fails when the scratch path holds a file named
 # broken. RKT_SWIFT_NO_BIN_PATH fails --show-bin-path, and RKT_SWIFT_VERSION
-# is the version it says. It logs each call.
+# is the version it says. It logs each call. Building, with RKT_SWIFT_MEETS a
+# folder, it says it started there and waits up to a minute for the app's build
+# to say the same; RKT_SWIFT_SLOW is seconds it takes over it, and with
+# RKT_SWIFT_SAYS set it logs "helper built" to RKT_HOOKS as it ends.
 cat >"$fakebin/swift" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$RKT_LOGS/swift"
@@ -51,6 +54,17 @@ if $show; then
   echo "$bin"
   exit 0
 fi
+[ -z "${RKT_SWIFT_SAYS:-}" ] || trap 'echo "helper built" >>"$RKT_HOOKS"' EXIT
+if [ -n "${RKT_SWIFT_MEETS:-}" ]; then
+  : >"$RKT_SWIFT_MEETS/helper-started"
+  i=0
+  while [ ! -e "$RKT_SWIFT_MEETS/build-started" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 600 ] || { echo "the app's build never started beside the helper's" >&2; exit 1; }
+    sleep 0.1
+  done
+fi
+[ -z "${RKT_SWIFT_SLOW:-}" ] || sleep "$RKT_SWIFT_SLOW"
 mkdir -p "$bin"
 [ ! -e "$scratch/broken" ] || { echo "error: a stand-in failure in $scratch" >&2; exit 1; }
 [ ! -x "$bin/releasekit-update" ] || exit 0
@@ -90,7 +104,28 @@ printf '%s\n' \
   '    lipo -create -output "$RK_LOG_DIR/build/sample-fat" "$RK_LOG_DIR/fat-arm64" "$RK_LOG_DIR/fat-x86_64"' \
   '    echo "$RK_LOG_DIR/build/sample-fat"' \
   '  fi' \
+  '  if [ -n "${RKT_SWIFT_MEETS:-}" ]; then' \
+  '    : >"$RKT_SWIFT_MEETS/build-started"' \
+  '    i=0' \
+  '    while [ ! -e "$RKT_SWIFT_MEETS/helper-started" ]; do' \
+  '      i=$((i + 1))' \
+  '      [ "$i" -lt 600 ] || { echo "the helper'"'"'s build never started beside the app'"'"'s" >&2; return 1; }' \
+  '      sleep 0.1' \
+  '    done' \
+  '  fi' \
+  '  [ -z "${RKT_BUILD_SLOW:-}" ] || sleep "$RKT_BUILD_SLOW"' \
+  '  [ -z "${RKT_AFTER_BUILD:-}" ] || echo "build built" >>"$RKT_HOOKS"' \
   '}' \
+  'rkt_after_build() {' \
+  '  echo "after build $(printf "%s|" "$@")" >>"$RKT_HOOKS"' \
+  '  echo "after build helper ${RK_UPDATE_BUILT:-none}$([ ! -x "${RK_UPDATE_BUILT:-/none}" ] || echo " executable")" >>"$RKT_HOOKS"' \
+  '  sh -c '"'"'echo "after build helper, to a command: ${RK_UPDATE_BUILT:-none}"'"'"' >>"$RKT_HOOKS"' \
+  '  rk_say "the app'"'"'s step says"' \
+  '  echo "the step'"'"'s noise"' \
+  '  [ "$RKT_AFTER_BUILD" != fail ] || { false; echo "never reached" >>"$RKT_HOOKS"; }' \
+  '  [ "$RKT_AFTER_BUILD" != status ] || return 7' \
+  '}' \
+  '[ -z "${RKT_AFTER_BUILD:-}" ] || rk_after_build() { rkt_after_build "$@"; }' \
   'rk_preflight() {' \
   '  echo "preflight" >>"$RKT_HOOKS"' \
   '  [ "${RKT_PREFLIGHT_FAILS:-}" != quiet ] || return 1' \
@@ -532,6 +567,53 @@ rkt_check "swift building for another macOS than the app's: refused" \
 package "${update[@]}" RKT_SWIFT_NO_BIN_PATH=1
 rkt_check "swift not saying where it built: refused in a line of its own" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift couldn'"'"'t say where it built releasekit-update for arm64"'
+
+echo "package-core: the app's own step after the build (rk_after_build)"
+
+# Usage: line_in_hooks TEXT: the number of RKT_HOOKS's first line starting TEXT.
+line_in_hooks() { grep -n -- "^$1" "$RKT_HOOKS" | head -1 | cut -d: -f1; }
+# Usage: after_both: the step's line comes after both builds ended.
+after_both() {
+  local step built helper
+  step="$(line_in_hooks "after build ")" built="$(line_in_hooks "build built")" helper="$(line_in_hooks "helper built")"
+  [ -n "$step" ] && [ -n "$built" ] && [ -n "$helper" ] && [ "$step" -gt "$built" ] && [ "$step" -gt "$helper" ]
+}
+package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_SWIFT_SLOW=3
+rkt_check "a slow helper build: packages, the step run once it ended, after the app's build" \
+  eval 'test "$rkt_status" = 0 && after_both'
+rkt_check "...given each artifact rk_build printed, in its order" \
+  grep -qE '^after build /.*/build/sample-tool\|/.*/build/Sample Viewer\.app\|$' "$RKT_HOOKS"
+rkt_check "...and the built helper's path in RK_UPDATE_BUILT, the helper there" \
+  grep -qE '^after build helper /.*/helper/releasekit-update executable$' "$RKT_HOOKS"
+rkt_check "...exported to the commands it runs" grep -qE '^after build helper, to a command: /.*/helper/releasekit-update$' "$RKT_HOOKS"
+rkt_check "...its rk_say reaching the terminal, after the kit's own line" \
+  eval 'rkt_says "==> Running the app'"'"'s own step after the build" && rkt_says "==> the app'"'"'s step says"'
+rkt_check "...its other output kept in its log" rkt_not_says "the step's noise"
+rkt_check "...before anything is signed" \
+  test "$(line_of "==> Running the app's own step after the build")" -lt "$(line_of '==> Signing')"
+package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_BUILD_SLOW=3
+rkt_check "a slow rk_build: packages, the step run once it ended, after the helper's" \
+  eval 'test "$rkt_status" = 0 && after_both'
+mkdir -p "$rkt_tmp/meets"
+package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_SWIFT_MEETS="$rkt_tmp/meets"
+rkt_check "the two builds side by side, each waiting to see the other start: packages, the step after both" \
+  eval 'test "$rkt_status" = 0 && test -e "$rkt_tmp/meets/helper-started" && test -e "$rkt_tmp/meets/build-started" && after_both'
+package RKT_AFTER_BUILD=1
+rkt_check "no helper to build: packages, RK_UPDATE_BUILT empty" \
+  eval 'test "$rkt_status" = 0 && grep -qx "after build helper none" "$RKT_HOOKS"'
+package RKT_AFTER_BUILD=fail
+rkt_check "a failing command in the step: stops the packaging there, exit 1, saying so" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s own step after the build failed; nothing was signed or packaged. Its log: "'
+rkt_check "...under set -e, the step's next line never run" eval '! grep -q "never reached" "$RKT_HOOKS"'
+rkt_check "...its log shown" rkt_says "the step's noise"
+rkt_check "...naming neither the hook nor a status" eval 'rkt_not_says "rk_after_build" && rkt_not_says "exit 1"'
+rkt_check "...nothing signed, nothing written" \
+  eval '! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_AFTER_BUILD=status
+rkt_check "a step returning 7: the packaging stops with 7" eval 'test "$rkt_status" = 7 && test ! -e "$out/$RKT_ASSET"'
+package
+rkt_check "no step: none run, nothing said of one" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "step after the build" && ! grep -q "^after build" "$RKT_HOOKS"'
 
 echo "package-core: entitlements"
 

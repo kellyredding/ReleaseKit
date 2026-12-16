@@ -338,6 +338,15 @@ says how in its README commit.
   app may define at the top of `bin/package` for a run inside `rk_build`, is
   saved first and put back inside the `build` job and after the
   run. `bin/release` does the same around its gates' run.
+- `rk_after_build` runs once `rk_side_by_side` has returned with every job
+  passed, never as a job of the run waiting on another's status: the build
+  and `releasekit-update` stay side by side, never one behind the other, and
+  the step, a smoke run that measures the machine say, gets it unloaded. It
+  is called in a subshell under `set -e`, its status read with `set +e`
+  around it and handed on as the packaging's own, and it learns of the
+  helper only through `RK_UPDATE_BUILT`, exported, never the core's own
+  names. `test/package-spec` proves the two builds still overlap without a
+  clock: each waits to see the other start.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
   its own process id, and that run skips the preflight only when the id is its

@@ -86,6 +86,13 @@
 #                         prints bin/NAME's version, X.Y.Z, for the manifest's
 #                         binary_versions (RK_TOOL's is VERSION's, and a
 #                         helper has none); nothing leaves it out
+#   rk_after_build ARTIFACT...
+#                         a step of the app's own once every job has ended
+#                         (the build, releasekit-update, the gates), before
+#                         anything is signed: given each path rk_build
+#                         printed, and RK_UPDATE_BUILT, the built helper's
+#                         path (empty without one); its output logged, and a
+#                         non-zero status stops the packaging with it
 #
 # with the signing settings signing-env.sh lists. The package gates, the build
 # and releasekit-update run side by side (side-by-side.sh), each a job with a
@@ -568,8 +575,10 @@ fi
 rkp_build_prints="  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
 rkp_binaries=()
 rkp_bundles=()
+rkp_printed=()
 while IFS= read -r rkp_line; do
   [[ -n "$rkp_line" ]] || continue
+  rkp_printed+=("$rkp_line")
   if rk_is_bundle "$rkp_line"; then
     rkp_bundles+=("$rkp_line")
   elif [[ -x "$rkp_line" && -f "$rkp_line" ]]; then
@@ -585,6 +594,28 @@ if $rkp_update_helper; then
       || rk_die "the app's build made a releasekit-update, which bin/package builds itself from ReleaseKit's source"
   done
   rkp_binaries+=("$rkp_update_bin")
+fi
+
+# The app's own step once every job has ended, the build and releasekit-update
+# both built and every gate passed, so it runs on a machine the run no longer
+# loads: given each artifact rk_build printed, in its order, and the built
+# helper's path in RK_UPDATE_BUILT (empty without one). In a subshell under
+# set -e, its output in a log of its own shown only when it fails, which stops
+# the packaging with the step's own status before anything is signed.
+if declare -F rk_after_build >/dev/null; then
+  rk_say "Running the app's own step after the build"
+  rkp_after_log="$RK_LOG_DIR/after-build.log"
+  rkp_after_helper=""
+  ! $rkp_update_helper || rkp_after_helper="$rkp_update_bin"
+  set +e
+  (set -e; export RK_UPDATE_BUILT="$rkp_after_helper"; rk_after_build "${rkp_printed[@]}") </dev/null >"$rkp_after_log" 2>&1
+  rkp_after_status=$?
+  set -e
+  if (( rkp_after_status != 0 )); then
+    tail -40 "$rkp_after_log" >&2
+    echo "bin/package: the app's own step after the build failed; nothing was signed or packaged. Its log: $rkp_after_log" >&2
+    exit "$rkp_after_status"
+  fi
 fi
 
 # A bundle's name, version and identifier, refused before anything is staged.

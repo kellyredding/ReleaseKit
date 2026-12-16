@@ -432,16 +432,63 @@ assembled "$open_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-
 full_installs "$h" "$open_sh" "$full" --no-register --force
 rkt_check "RK_OPEN_COMMAND: the line gives it, naming RK_DISPLAY_NAME" \
   test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
-# An older copy running from the installed bundle: its executable a sleep.
-cp /bin/sleep "$h/Applications/Example.app/Contents/MacOS/Example"
-codesign --force --sign - "$h/Applications/Example.app" 2>/dev/null
-"$h/Applications/Example.app/Contents/MacOS/Example" 60 &
-running_pid=$!
+# An older copy running from the installed bundle, the process check's stand-in:
+# its executable a sleep, its pid recorded to stop it after.
+# Started from a subshell, so it isn't this shell's child: ended, it is gone,
+# never a zombie that kill -0 still finds. Usage: old_copy_runs; then old_copy_stops
+old_copy_runs() {
+  cp /bin/sleep "$h/Applications/Example.app/Contents/MacOS/Example"
+  codesign --force --sign - "$h/Applications/Example.app" 2>/dev/null
+  ("$h/Applications/Example.app/Contents/MacOS/Example" 60 </dev/null >/dev/null 2>&1 & echo $! >"$rkt_tmp/old.pid")
+  running_pid="$(cat "$rkt_tmp/old.pid")"
+}
+old_copy_stops() {
+  local tries=0
+  kill "$running_pid" 2>/dev/null || true
+  while kill -0 "$running_pid" 2>/dev/null && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+}
+# launchctl's stand-in: logs, and exits as $HOME/launchctl.status says (0).
+printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$HOME/launchctl.log"' 'exit "$(cat "$HOME/launchctl.status" 2>/dev/null || echo 0)"' \
+  >"$fakes/launchctl"
+chmod +x "$fakes/launchctl"
+mismatched="Example Tool is still running the build before this one, while its command is this one's"
+old_copy_runs
 full_installs "$h" "$open_sh" "$full" --no-register --force
-kill "$running_pid" 2>/dev/null || true
-wait "$running_pid" 2>/dev/null || true
-rkt_check "an older copy running: the last line says to restart it when ready, and none to open it" \
-  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restart Example Tool when you'"'"'re ready to use the new version." && rkt_not_says "Open "'
+old_copy_stops
+rkt_check "an older copy running, no launch agent: the last line says plainly to restart it now, and none to open it" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched." && rkt_not_says "Open "'
+agent_sh="$rkt_tmp/agent.sh"
+assembled "$agent_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' 'RK_LAUNCH_AGENT="com.example.example-tool"'
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --force
+old_copy_stops
+rkt_check "an older copy running, its launch agent named: restarted through launchctl, and said" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restarted Example Tool, so it runs the version just installed." \
+    && test "$(cat "$h/launchctl.log")" = "kickstart -k gui/$(id -u)/com.example.example-tool"'
+rm -f "$h/launchctl.log"
+echo 5 >"$h/launchctl.status"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --force
+old_copy_stops
+rkt_check "...launchctl refusing: says plainly it couldn't, and to restart it now" \
+  test "$(tail -1 "$rkt_tmp/out")" = "$mismatched, and launchctl couldn't restart it: restart Example Tool now, or the two stay mismatched."
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "...under --no-register: launchctl never called, and the line says to restart it now" \
+  eval 'test ! -e "$h/launchctl.log" && test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched."'
+# A hook that restarts it itself, as an app's own step may: the old copy gone.
+quits_sh="$rkt_tmp/quits.sh"
+assembled "$quits_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'rk_after_install() { local n=0; kill "$(cat "$HOME/old.pid")"; while kill -0 "$(cat "$HOME/old.pid")" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; }'
+old_copy_runs
+echo "$running_pid" >"$h/old.pid"
+full_installs "$h" "$quits_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "an older copy a hook ended: no mismatch, opened as any other" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open" && rkt_not_says "still running"'
 full_installs "$h" "$open_sh" "$full" --no-register --force
 rkt_check "...not running: opened again" test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
 # A path that needs quotes: quoted whole, and pasted into a shell it opens

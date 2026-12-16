@@ -45,6 +45,11 @@
 #                  full-disk-access. After an install, one line for each that
 #                  macOS no longer matches to the bundle's signature, saying
 #                  to renew it in System Settings (default: none)
+#   RK_LAUNCH_AGENT  the label of the launch agent that runs the app's bundle:
+#                  a copy of the build before this one still running after
+#                  the install is restarted through it (launchctl kickstart
+#                  -k), unless --no-register (default: none, and the closing
+#                  line says to restart it now)
 #   RK_ROOT_VAR    the name of the variable the app's own commands read its
 #                  root from (A_TOOL_ROOT, say): set to anything but
 #                  RK_ROOT_DIR, as a test sandboxing the root sets it, the
@@ -167,6 +172,8 @@ esac
 for rki_g in ${RK_PRIVACY_GRANTS:-}; do
   [[ "$rki_g" == full-disk-access ]] || rk_die "RK_PRIVACY_GRANTS takes full-disk-access, not $rki_g"
 done
+[[ -z "${RK_LAUNCH_AGENT:-}" || "$RK_LAUNCH_AGENT" =~ ^[A-Za-z0-9._-]+$ ]] \
+  || rk_die "RK_LAUNCH_AGENT takes a launch agent's label, not $RK_LAUNCH_AGENT"
 
 # --- A test's install, never into this account's own home ---------------------
 
@@ -497,12 +504,17 @@ for rki_h in ${rki_dropped[@]+"${rki_dropped[@]}"}; do
   fi
 done
 # A bundle an older copy of which is running, for the closing lines: one
-# whose executable a process runs from its Contents/MacOS.
+# whose executable a process runs from its Contents/MacOS, with those
+# processes' pids, so the closing lines can tell whether they still run.
 rki_running=()
+rki_running_pids=()
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
-  if [[ -d "$RK_APPS_DIR/$rki_a" ]] && ps -axo command= 2>/dev/null \
-       | awk -v p="$RK_APPS_DIR/$rki_a/Contents/MacOS/" 'index($0, p) == 1 { found = 1 } END { exit !found }'; then
+  [[ -d "$RK_APPS_DIR/$rki_a" ]] || continue
+  rki_pids="$(ps -axo pid=,command= 2>/dev/null \
+    | awk -v p="$RK_APPS_DIR/$rki_a/Contents/MacOS/" '{ pid = $1; sub(/^ *[0-9]+ /, "") } index($0, p) == 1 { printf "%s ", pid }' || true)"
+  if [[ -n "$rki_pids" ]]; then
     rki_running+=("$rki_a")
+    rki_running_pids+=("$rki_pids")
   fi
 done
 # A bundle is a folder: the new one is renamed into place, and the old one
@@ -702,14 +714,34 @@ if [[ -n "${RK_PRIVACY_GRANTS:-}" ]] && $RK_REGISTER; then
     done
   fi
 fi
+# A copy of the build before this one still running beside the command just
+# installed would call that command as it no longer is: it is restarted
+# through the app's launch agent (RK_LAUNCH_AGENT) when the app has one and
+# registration is allowed, and otherwise, or when that fails, the line says
+# plainly that it must be restarted now. One whose old processes have all
+# ended (a hook restarted it, or it quit) is opened as any other.
 rki_opened=false
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rki_name="$RK_DISPLAY_NAME"
   (( ${#rki_bundles[@]} == 1 )) || rki_name="${rki_a%.app}"
   rki_was_running=false
-  for rki_r in ${rki_running[@]+"${rki_running[@]}"}; do [[ "$rki_r" != "$rki_a" ]] || rki_was_running=true; done
+  for rki_i in ${rki_running[@]+"${!rki_running[@]}"}; do
+    [[ "${rki_running[$rki_i]}" == "$rki_a" ]] || continue
+    for rki_pid in ${rki_running_pids[$rki_i]}; do
+      if kill -0 "$rki_pid" 2>/dev/null; then rki_was_running=true; fi
+    done
+  done
   if $rki_was_running; then
-    rk_say "Restart $rki_name when you're ready to use the new version."
+    rki_kicked=no
+    if [[ -n "${RK_LAUNCH_AGENT:-}" ]] && $RK_REGISTER; then
+      rki_kicked=failed
+      if launchctl kickstart -k "gui/$(id -u)/$RK_LAUNCH_AGENT" </dev/null >/dev/null 2>&1; then rki_kicked=yes; fi
+    fi
+    case "$rki_kicked" in
+      yes) rk_say "Restarted $rki_name, so it runs the version just installed." ;;
+      failed) rk_say "$rki_name is still running the build before this one, while its command is this one's, and launchctl couldn't restart it: restart $rki_name now, or the two stay mismatched." ;;
+      *) rk_say "$rki_name is still running the build before this one, while its command is this one's: restart $rki_name now, or the two stay mismatched." ;;
+    esac
   elif [[ -n "${RK_OPEN_COMMAND:-}" ]]; then
     $rki_opened || rk_say "Open $RK_DISPLAY_NAME with: $RK_OPEN_COMMAND"
     rki_opened=true

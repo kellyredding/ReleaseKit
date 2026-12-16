@@ -194,10 +194,19 @@ each helper `RK_HELPERS` names into `RK_ROOT_DIR/bin` too, never linked (a
 link of its name there to it, left by an older install, is removed), and each
 `.app` bundle the archive holds into `RK_APPS_DIR`
 (`~/Applications` by default), each renamed into place. Its last lines, after
-`rk_after_install`, are the same in every app, so no app prints its own: for
-each bundle, "Restart APP when you're ready to use the new version." when an
-older copy of it was running (a process running its executable, from the
-installed bundle's `Contents/MacOS`), and otherwise "Open APP with: open
+`rk_after_install`, are the same in every app, so no app prints its own. An
+install never leaves a running app of the build before it mismatched with
+the command it just replaced, silently: for each bundle an older copy of
+which is still running (a process that ran its executable, from the
+installed bundle's `Contents/MacOS`, before the install, and still runs
+after the hooks), the installer restarts it through its launch agent when
+the app names one (`RK_LAUNCH_AGENT`, `launchctl kickstart -k`, never under
+`--no-register`), saying "Restarted APP, so it runs the version just
+installed."; and when it has none, or `launchctl` fails, it says plainly that
+it must be restarted now: "APP is still running the build before this one,
+while its command is this one's[, and launchctl couldn't restart it]: restart
+APP now, or the two stay mismatched." A copy a hook restarted or quit is
+opened as any other. Otherwise the line is "Open APP with: open
 ~/Applications/APP.app" (a path that needs quotes is quoted whole, `open
 "$HOME/Applications/A Name.app"`, so it pastes into a shell as one word), or
 with `RK_OPEN_COMMAND` when the app sets it (once,
@@ -1454,6 +1463,7 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
+| `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle: an older copy still running after an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`; without it, or when that fails, the closing line says the app must be restarted now ("The installer") |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR`, as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |

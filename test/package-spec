@@ -128,8 +128,9 @@ printf '%s\n' \
   >>"$app/bin/lib/app.sh"
 # A gate of the spec's own beside the sample's: its words, then it fails when
 # RKT_GATE_FAILS is set, logging each run; and the sample's check, recording.
+# The gates read RKT_NARROW, which the Makefile names.
 # shellcheck disable=SC2016 # make's own words
-printf '%s\n' '' 'spec-gate:' \
+printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-gate:' \
   '	@echo "spec-gate ran" >>"$$RKT_HOOKS"' \
   '	@echo "the gate'"'"'s own words"' \
   '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
@@ -252,6 +253,29 @@ done
 package RKT_PACKAGE_GATES="syntax syntax"
 rkt_check "a gate named twice: refused" eval 'test "$rkt_status" = 2 && rkt_says "RK_PACKAGE_GATES names syntax twice"'
 
+echo "package-core: a gate the environment or make's options would narrow"
+
+# Usage: gate_runs_now: how many times spec-gate ran in the last packaging.
+gate_runs_now() { grep -c '^spec-gate ran' "$RKT_HOOKS" || true; }
+# shellcheck disable=SC2034 # read by the eval'd checks
+narrowed="bin/package: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then package again."
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_NARROW=one
+rkt_check "a variable the gates read, set in the environment: refused, exit 1, saying what to unset" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$narrowed"'
+rkt_check "...before any gate ran or anything was built, signed or written" \
+  eval 'test "$(gate_runs_now)/$(grep -c "^build" "$RKT_HOOKS")" = 0/0 && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_PACKAGE_GATES="syntax spec-gate" MAKEFLAGS=i
+rkt_check "make told to ignore failing commands, in MAKEFLAGS: refused, saying to unset it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the checks wouldn'"'"'t run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then package again."'
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_UNNAMED=one
+rkt_check "a variable the Makefile doesn't name, set: packages, every gate run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make syntax, make spec-gate"'
+package RKT_PACKAGE_GATES="syntax spec-gate"
+rkt_check "the variable unset: packages, every gate run" \
+  eval 'test "$rkt_status" = 0 && test "$(gate_runs_now)" = 1'
+package RKT_PACKAGE_GATES="" RKT_NARROW=one
+rkt_check "set, with no gate to run: packages" eval 'test "$rkt_status" = 0 && rkt_not_says "$narrowed"'
+
 echo "package-core: a gate's record, trusted for its exact commit"
 
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
@@ -292,6 +316,11 @@ rkt_check "a record from another kit: never trusted" eval 'rkt_says "    syntax 
 cp "$rkt_tmp/record" "$records/$head_commit/check"
 package "${gating[@]}"
 rkt_check "the record as written: trusted again" rkt_says "Already passed on this commit, so not run again: make syntax"
+package RKT_PACKAGE_GATES=syntax RKT_NARROW=one
+rkt_check "set, with the gate already recorded on the commit: trusted, packages" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Already passed on this commit, so not run again: make syntax" && rkt_not_says "Unset RKT_NARROW"'
+package "${gating[@]}" RKT_NARROW=one
+rkt_check "set, with one gate recorded and one to run: refused" eval 'test "$rkt_status" = 1 && rkt_says "Unset RKT_NARROW, then package again."'
 rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
 package "${gating[@]}"
 rkt_check "a later commit: the earlier one's record never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'

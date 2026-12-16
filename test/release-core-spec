@@ -93,9 +93,9 @@ printf '%s\n' \
 # A gate of the spec's own beside the sample's make check, which records: it
 # logs each run, its noise kept in its log, and follows RKT_CHECKS, failing on
 # its first line that fails or writing into the tree. It records nothing, so
-# it runs on every release.
+# it runs on every release. The gates read RKT_NARROW, which the Makefile names.
 # shellcheck disable=SC2016 # make's own words
-printf '%s\n' '' 'spec-check:' \
+printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-check:' \
   '	@echo "checks" >>"$$RKT_HOOKS"' \
   '	@echo "a passing check'"'"'s noise"' \
   '	@[ "$$RKT_CHECKS" != fail-first ]' \
@@ -324,6 +324,35 @@ rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=spec-check bin/release --fresh 
 rkt_check "--fresh, a record from before the run alone: the package step runs its gate" \
   eval 'test "$rkt_status" = 0 && rkt_not_says "so not run again: make syntax" && rkt_says "    syntax passed in"'
 cp "$rkt_tmp/record" "$record"
+rm -rf "${app:?}/dist"
+
+# --- A gate the environment or make's options would narrow ---------------------
+
+rm -rf "${records:?}"
+: >"$RKT_HOOKS"
+refuses "a variable the gates read, set in the environment" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
+  "${signing[@]}" RKT_NARROW=one bin/release --dry-run
+rkt_check "...refused before any check ran or anything was packaged" \
+  eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
+rkt_check "...nothing recorded" test ! -e "$records/$(git -C "$app" rev-parse HEAD)/check"
+refuses "a variable the gates read, set empty in the environment" 1 \
+  "RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
+  "${signing[@]}" RKT_NARROW= bin/release --dry-run
+refuses "make told to ignore failing commands, in MAKEFLAGS" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
+  "${signing[@]}" MAKEFLAGS=i bin/release --dry-run
+rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one bin/release --dry-run
+rkt_check "a variable the Makefile doesn't name, set: the release goes on, every gate run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+rm -rf "${records:?}" "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_check "the variable unset: the release goes on, every gate run and make check recorded" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/$(git -C "$app" rev-parse HEAD)/check"'
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_NARROW=one RKT_RELEASE_GATES=check bin/release --dry-run
+rkt_check "set, with every gate already recorded on the commit: the release goes on, running none" \
+  eval 'test "$rkt_status" = 0 && rkt_says "so not run again: make check" && rkt_says "so not run again: make syntax" && rkt_not_says "Running every"'
 rm -rf "${app:?}/dist"
 
 # --- The app's own verification, the preamble, and the names -------------------

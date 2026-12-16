@@ -303,12 +303,21 @@ says how in its README commit.
   make below as `environment`, so a sub-make asking for itself would refuse
   every gate it records. An app that names none records as 0.7.0 did: the
   kit can't know what a Makefile reads, and refusing it would change every
-  such app's release. It guards against accident, not forgery: `gate-record`
-  run by hand from a make of one's own, with `RK_GATE_START` and
-  `RK_GATE_ENVIRONMENT` of one's choosing, still writes a record. No option, setting or
-  variable of the kit's may skip a check without a record; `--fresh` only
-  ever trusts less. The tree is read twice: once as the first make in
-  the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
+  such app's release. A gate `bin/release` or `bin/package` runs itself is
+  trusted as a record is, so before running any, each calls `rk_gate_why`
+  (`gates.sh`), which runs `releasekit-gate-why` under a make of its own, in
+  the same environment the gates get, and refuses on any answer: that
+  target's `gate-record --why` gives the reasons the last line would, from
+  the same functions, so the two never disagree. It asks make rather than
+  require each run gate's record afterwards, since a gate without the record
+  line, or a package of a tree with changes, writes none and must still
+  pass; and it asks only when a gate is left to run, so a gate trusted from
+  its record is never refused. No option, setting or variable of the kit's
+  may skip a check without a record; `--fresh` only ever trusts less. It
+  guards against accident, not forgery: `gate-record` run by hand from a
+  make of one's own, with `RK_GATE_START` and `RK_GATE_ENVIRONMENT` of one's
+  choosing, still writes a record. The tree is read twice: once as the first
+  make in the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
   any recipe runs, exported so the makes a gate starts inherit it, and read
   again when `RK_GATE_ROOT` is another folder's), and again by the last line.
   A record holds only for the clean commit read at both ends. Its toolchain

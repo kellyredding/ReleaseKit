@@ -327,6 +327,11 @@ else
   (( ${#rkr_trusted[@]} == 0 )) \
     || rk_say "Already passed on this commit, so not run again: $(rkr_join "${rkr_trusted[@]}")"
   if (( ${#rkr_run[@]} > 0 )); then
+    # A gate the environment or make's options would narrow is refused before
+    # it runs, as its last line would refuse to record it: a release trusts
+    # what it runs itself as it trusts a record.
+    rkr_gate_why="$(rk_gate_why)"
+    [[ -z "$rkr_gate_why" ]] || rk_die "the checks wouldn't run as their Makefile says: $rkr_gate_why, then release again."
     rkr_named=()
     for rkr_word in "${rkr_run[@]}"; do rkr_named+=("make $rkr_word"); done
     if (( ${#rkr_trusted[@]} == 0 )); then rkr_which="every check"; else rkr_which="every other check"; fi

@@ -1,5 +1,6 @@
 # ReleaseKit's three targets, under the same names in every app (README.md,
-# "In every app"), and the line that ends each of the app's gates. The app's
+# "In every app"), the line that ends each of the app's gates, and the target
+# the cores ask before they run one (releasekit-gate-why). The app's
 # Makefile includes it, wherever it likes, and sets what its installer test
 # expects and what its forwarder test runs:
 #
@@ -15,7 +16,7 @@
 #
 # and the app names, once, every variable its gates read that the environment
 # could set to change what they run, so a run with one of them set there
-# records nothing:
+# records nothing, and bin/release and bin/package refuse to run a gate then:
 #
 #   RK_GATE_VARIABLES = TOOLS SPEC_FILTER
 #
@@ -62,5 +63,12 @@ export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names
 # after it, as passed on that commit.
 RK_GATE_PASSED = $(RK_MK_DIR)/scripts/gate-record --passed $@
+
+# Why a gate run here and now wouldn't run as the Makefile says, and what to
+# change, or nothing: bin/release and bin/package run it before any gate of
+# theirs, into RK_GATE_WHY, and refuse on anything it says.
+.PHONY: releasekit-gate-why
+releasekit-gate-why:
+	@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
 .DEFAULT_GOAL := $(RK_MK_DEFAULT_GOAL)

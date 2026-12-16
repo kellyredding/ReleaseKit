@@ -7,7 +7,9 @@
 # through), on its own command line or the top-level make's, or a make whose
 # environment set a variable the app says its gates read (RK_GATE_VARIABLES),
 # while one the Makefile sets itself, or no such variable set, records, as an
-# exported default handed down to a make the gate starts does; its contents and
+# exported default handed down to a make the gate starts does; the same
+# reasons as releasekit-gate-why says them to a core about to run a gate,
+# with what to change (rk_gate_why); its contents and
 # its store, this user's alone; the start read
 # once a checkout, by the makes a gate starts too; and gates.sh's trust of it,
 # for its gate and the targets it covers, by commit, kit, toolchain and time.
@@ -196,6 +198,38 @@ rkt_check "an exported default, handed down: the make the gate starts ran with i
   test "$(tail -n 1 "$RKT_SEEN")" = "listed saw: [] all all all unset all"
 recorded listed env RKT_UNLISTED=one make listed
 unrecorded check "$listed_one" 0 env RKT_LISTED=one make check
+
+echo "gate-record: why a core's gate wouldn't run as written (releasekit-gate-why)"
+
+# Usage: why_says TEXT COMMAND...: COMMAND, run in the app, passes printing TEXT alone.
+why_says() {
+  local ws_text="$1"
+  shift
+  rkt_run "$app" "$@"
+  rkt_check "$*: says $(printf '%s' "${ws_text:-nothing}" | tr '\n' '|')" \
+    eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "$ws_text"'
+}
+why_says "" make -s releasekit-gate-why
+why_says "" env RKT_UNLISTED=one RKT_ASSIGNED=one make -s releasekit-gate-why
+why_says $'RKT_LISTED is set in the environment\nUnset RKT_LISTED' env RKT_LISTED=one make -s releasekit-gate-why
+why_says $'RKT_LISTED and RKT_DEFAULTED are set in the environment\nUnset RKT_LISTED and RKT_DEFAULTED' \
+  env RKT_DEFAULTED=one RKT_LISTED=one make -s releasekit-gate-why
+why_says $'make was told to ignore failing commands\nUnset MAKEFLAGS' env MAKEFLAGS=i make -s releasekit-gate-why
+why_says $'make was told to take some targets as up to date or as changed\nRun it from a shell rather than from inside a make' \
+  make -s -W Makefile releasekit-gate-why
+: >"$rkt_tmp/why"
+rkt_run "$app" env RKT_LISTED=one RK_GATE_WHY="$rkt_tmp/why" make -s releasekit-gate-why
+rkt_check "into RK_GATE_WHY, as a core asks: the two lines there, nothing printed" \
+  eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out" && test "$(cat "$rkt_tmp/why")" = "RKT_LISTED is set in the environment
+Unset RKT_LISTED"'
+rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --why
+rkt_check "--why by hand, outside make: refused, exit 2" \
+  eval 'test "$rkt_status" = 2 && rkt_says "says why only as releasekit.mk'"'"'s releasekit-gate-why target"'
+rkt_check "rk_gate_why, the core's question: one sentence, saying what to change" \
+  test "$(cd "$app" && env RKT_LISTED=one bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')" \
+  = "RKT_LISTED is set in the environment. Unset RKT_LISTED"
+rkt_check "rk_gate_why, nothing narrowing: nothing" \
+  test -z "$(cd "$app" && bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')"
 
 echo "gate-record: the tree as make found it"
 

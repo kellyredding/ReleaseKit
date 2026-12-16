@@ -58,6 +58,20 @@ rk_gate_toolchain() {
   done
 }
 
+# Usage: rk_gate_why: why a gate make ran here and now, in the app's root,
+# wouldn't run as the Makefile says, and what to change, as "WHY. CHANGE", or
+# nothing when it would. Asks make itself, through releasekit.mk's
+# releasekit-gate-why, which reads make's options and RK_GATE_VARIABLES as a
+# gate's last line does. A Makefile without that target says nothing.
+rk_gate_why() {
+  local rkg_file rkg_why="" rkg_change=""
+  rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-why.XXXXXX")" || return 0
+  RK_GATE_WHY="$rkg_file" make --no-print-directory -s releasekit-gate-why </dev/null >/dev/null 2>&1 || : >"$rkg_file"
+  { IFS= read -r rkg_why || true; IFS= read -r rkg_change || true; } <"$rkg_file"
+  rm -f "${rkg_file:?}"
+  [[ -z "$rkg_why" ]] || printf '%s. %s\n' "$rkg_why" "$rkg_change"
+}
+
 # Usage: rk_gate_name WORD: WORD can name a gate or a target it covers.
 rk_gate_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 

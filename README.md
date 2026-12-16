@@ -1135,9 +1135,10 @@ gives every name of its own a prefix of its own (never a bare `message` or
 `rk_approve`'s third argument), and returns 0. Its first line is one
 `declare -F` over every ReleaseKit function it calls, then `|| return 0`, so
 in an app whose ReleaseKit lacks one it reads as too old. It names the app
-only as `RK_APPROVAL_NAMES`' first name or `RK_DISPLAY_NAME`, the way
-`rk_refuse_unless_named` does, and holds the words approving a release to
-naming it through that one call, never matching names itself.
+only as `rk_app_name` prints it, in its own lines and those it passes
+`rk_refuse_unrelayed` and `rk_relay_help`, keeping no helper of its own for
+it, and holds the words approving a release to naming it through
+`rk_refuse_unless_named` alone, never matching names itself.
 
 ### What an approval source and ReleaseKit hold each other to
 
@@ -1153,8 +1154,10 @@ own check.
 
 - **Functions it may call:** `rk_die MESSAGE`, `rk_say MESSAGE`,
   `rk_usage_die MESSAGE`, `rk_refuse_unless_named MESSAGE QUOTED [WHAT]`,
-  and, from 0.6.0, `rk_refuse_unrelayed DRY_RUN APP FORMS` and
-  `rk_relay_help APP FORMS`, as `bin/release` and `approval.sh` give them.
+  from 0.6.0, `rk_refuse_unrelayed DRY_RUN APP FORMS` and
+  `rk_relay_help APP FORMS`, and, from the release after 0.6.0,
+  `rk_app_name` (the app's name in words: `RK_DISPLAY_NAME`, else `RK_TOOL`,
+  else `this app`), as `bin/release` and `approval.sh` give them.
 - **Functions it defines:** `rk_app_option OPTION [VALUE]` (0 having set
   `RK_OPTION_TAKES` to 1 or 2, non-zero for "not mine"),
   `rk_approve DRY_RUN TOOL VERSION` (non-zero, or an exit, refuses; it may
@@ -1657,17 +1660,17 @@ too,** naming no person and no way of signing, so no app keeps a copy:
 
 ```bash
 rk_approve() {
-  rk_refuse_unrelayed "$1" "$RK_DISPLAY_NAME" "$forms"   # none of its options given
+  rk_refuse_unrelayed "$1" "$(rk_app_name)" "$forms"     # none of its options given
   …                                                       # the relayed word, then rk_refuse_unless_named
 }
-rk_approval_help() { rk_relay_help "$RK_DISPLAY_NAME" "$forms"; }   # then lines of its own
+rk_approval_help() { rk_relay_help "$(rk_app_name)" "$forms"; }   # then lines of its own
 ```
 
 `rk_refuse_unrelayed DRY_RUN APP FORMS`, when `rk_approve` was given none of
 its options, refuses a real release in an agent's shell (`CLAUDECODE` set, as
 Claude Code sets it in each shell it runs), exit 1, and goes on for a dry run
-or a person's own terminal. `APP` is the app's name and `FORMS` how its check
-takes a relayed word, its own options:
+or a person's own terminal. `APP` is the app's name, as `rk_app_name` prints
+it, and `FORMS` how its check takes a relayed word, its own options:
 
 ```text
 bin/release: a release of APP goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.

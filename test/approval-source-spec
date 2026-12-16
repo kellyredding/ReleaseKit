@@ -29,7 +29,7 @@ export RKT_HOOKS="$rkt_tmp/hooks.log"
 #   prints   as plain, printing a line when sourced
 # Usage: approval_source FILE KIND
 approval_source() {
-  local file="$1" kind="$2" guard="rk_die rk_say rk_usage_die rk_refuse_unless_named"
+  local file="$1" kind="$2" guard="rk_die rk_say rk_usage_die rk_refuse_unless_named rk_refuse_unrelayed rk_relay_help rk_app_name"
   [ "$kind" != guarded ] || guard="$guard rk_from_a_later_release"
   {
     echo "declare -F $guard >/dev/null || return 0"
@@ -154,6 +154,12 @@ for shell in /bin/bash "$BASH"; do
   rkt_check "$sh_name: the app's own rk_approve: own, the file never sourced" eval 'states own && test "$(sourced)" = 0'
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/full.sh" RK_APPROVAL_SOURCE_COMMAND=from-the-app
   rkt_check "$sh_name: only the file's own declaration counts" rkt_says "command=example-approver"
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh" RK_DISPLAY_NAME="Example Tool" -- 'echo "named=$(rk_app_name)."'
+  rkt_check "$sh_name: the app's name for a source's own lines: RK_DISPLAY_NAME" eval 'states ready && rkt_says "named=Example Tool."'
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh" -- 'echo "named=$(rk_app_name)."'
+  rkt_check "$sh_name: ...else RK_TOOL" rkt_says "named=example-tool."
+  loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/plain.sh" RK_TOOL= -- 'echo "named=$(rk_app_name)."'
+  rkt_check "$sh_name: ...else this app" rkt_says "named=this app."
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/guarded.sh" RK_APPROVAL_SOURCE_COMMAND=from-the-app
   rkt_check "$sh_name: a file that is too old leaves the declaration as it was" rkt_says "command=from-the-app"
 done
@@ -166,14 +172,14 @@ as_api() {
     '. "$RKT_SCRIPTS/approval-source-api.sh"; for kind in "$@"; do all="RK_APPROVAL_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
     _ "$@"
 }
-rkt_check "vendored with the scripts (6 calls, 3 slots, 3 inputs, 2 outputs, 1 declaration)" \
+rkt_check "vendored with the scripts (7 calls, 3 slots, 3 inputs, 2 outputs, 1 declaration)" \
   test "$(as_api CALLS | wc -l | tr -d ' ')/$(as_api SLOTS | wc -l | tr -d ' ')/$(as_api INPUTS | wc -l | tr -d ' ')/$(as_api OUTPUTS | wc -l | tr -d ' ')/$(as_api DECLARATIONS | wc -l | tr -d ' ')" \
-  = 6/3/3/2/1
+  = 7/3/3/2/1
 rkt_check "the one-text form is off the list: an approval source holds the message and its quote together" \
   eval '! as_api CALLS | grep -qxE "rk_words_name_app|rk_refuse_unnamed"'
 gone=""
 for name in $(as_api CALLS); do
-  grep -qE "^$name\(\)" "$scripts/release-core.sh" "$scripts/approval.sh" || gone+="$name "
+  grep -qE "^$name\(\)" "$scripts/release-core.sh" "$scripts/approval.sh" "$scripts/settings.sh" || gone+="$name "
 done
 for name in $(as_api SLOTS DECLARATIONS); do grep -qw -- "$name" "$scripts/approval-source-load.sh" || gone+="$name "; done
 for name in $(as_api INPUTS OUTPUTS); do grep -qw -- "$name" "$scripts/release-core.sh" "$scripts/approval.sh" || gone+="$name "; done

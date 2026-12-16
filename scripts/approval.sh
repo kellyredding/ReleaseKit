@@ -58,6 +58,20 @@
 #
 # rk_words_name_app and rk_refuse_unnamed, which held one text at a time and
 # left which texts to the app, refuse whenever they are called.
+#
+# It gives an approval source rk_app_name too (settings.sh): the app's name
+# in words, RK_DISPLAY_NAME, else RK_TOOL, for its own lines and those it
+# passes rk_refuse_unrelayed and rk_relay_help, so no source keeps its own.
+
+# Found beside this file by bash alone, with nothing on PATH: an app's spec
+# may source this with no more than jq there.
+if [[ "${BASH_SOURCE[0]}" == */* ]]; then
+  # shellcheck source=SCRIPTDIR/settings.sh
+  . "${BASH_SOURCE[0]%/*}/settings.sh"
+else
+  # shellcheck source=SCRIPTDIR/settings.sh
+  . ./settings.sh
+fi
 
 # The app's names, one a line, trimmed; a name of nothing but spaces, "-" and
 # "_" names nothing, so it is left out.

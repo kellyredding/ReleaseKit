@@ -262,6 +262,17 @@ env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the quest
 rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
 
+# The app's name in words, which an approval source passes the two below:
+# approval.sh alone gives it, with nothing but jq on PATH.
+for rkt_shell in "${rkt_shells[@]}"; do
+  rkt_check "rk_app_name, $rkt_shell: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(
+    env -i PATH="$rkt_jq_dir" RK_TOOL=sample-tool "$rkt_shell" -c '. "$1"; rk_app_name; echo; RK_DISPLAY_NAME="Sample Tool" rk_app_name; echo; RK_TOOL= rk_app_name' \
+      _ "$rkt_approval" 2>&1)" = "sample-tool
+Sample Tool
+this app"
+done
+rkt_shell="$BASH"
+
 # An agent's release with no relayed word, and the help on who releases: the
 # kit's words, the app's name and its relayed forms passed in, then the key
 # source's own help line when it has one.

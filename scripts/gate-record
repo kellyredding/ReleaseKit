@@ -14,8 +14,10 @@
 #       it ran too, when the tree is the clean commit make started on. A tree
 #       that had changes from the start records nothing, saying nothing; one
 #       that changed while the gate ran records nothing, saying so, as does a
-#       make told anything that changes what it runs (rkgr_make_why), or one
-#       that can't be found. Either way it exits 0: what ran, ran.
+#       make told anything that changes what it runs (rkgr_make_why), one
+#       that can't be found, or one whose environment set a variable the app
+#       says its gates read (RK_GATE_VARIABLES, which releasekit.mk hands on
+#       as RK_GATE_ENVIRONMENT). Either way it exits 0: what ran, ran.
 #
 # The record holds the toolchain as the app's own bin/package --toolchain
 # prints it, read from the app's settings. Exit 2 for words it doesn't take,
@@ -127,6 +129,25 @@ rkgr_make_why() {
   rkgr_words_why ARGS ${rkgr_words[@]+"${rkgr_words[@]}"}
 }
 
+# Which variables the app's gates read were set in the first make's
+# environment, in plain words; nothing when none was. releasekit.mk works it
+# out from make's own $(origin) of each of RK_GATE_VARIABLES, so one the
+# Makefile sets itself (with = or override, or ?= with nothing outside) isn't
+# named.
+rkgr_environment_why() {
+  local rkgr_names=() rkgr_said="" rkgr_i
+  read -r -a rkgr_names <<<"${RK_GATE_ENVIRONMENT:-}"
+  (( ${#rkgr_names[@]} > 0 )) || return 0
+  if (( ${#rkgr_names[@]} == 1 )); then
+    echo "${rkgr_names[0]} was set in its environment"
+    return 0
+  fi
+  for (( rkgr_i = 0; rkgr_i < ${#rkgr_names[@]} - 1; rkgr_i++ )); do
+    rkgr_said="$rkgr_said${rkgr_said:+, }${rkgr_names[rkgr_i]}"
+  done
+  echo "$rkgr_said and ${rkgr_names[${#rkgr_names[@]} - 1]} were set in its environment"
+}
+
 case "${1:-}" in
   --start)
     [[ $# -eq 1 ]] || rkgr_usage
@@ -150,6 +171,7 @@ shift
 rkgr_start="${RK_GATE_START:-}"
 [[ "${RK_GATE_ROOT:-}" == "$rkgr_root" && "$rkgr_start" =~ ^[0-9a-f]{40}$ ]] || exit 0
 rkgr_why="$(rkgr_make_why)"
+[[ -n "$rkgr_why" ]] || rkgr_why="$(rkgr_environment_why)"
 if [[ -n "$rkgr_why" ]]; then
   echo "$rkgr_gate ran, but $rkgr_why, so it wasn't recorded" >&2
   exit 0

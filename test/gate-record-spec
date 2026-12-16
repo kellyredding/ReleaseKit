@@ -3,8 +3,11 @@
 # A gate's record through the sample app's make check: written by its last
 # line only when the gate passed on the clean commit make started on, never by
 # a failed gate, a tree with changes, a tree changed while it ran, a hand
-# outside make, or a make told anything that changes what it runs (-k let
-# through), on its own command line or the top-level make's; its contents and
+# outside make, a make told anything that changes what it runs (-k let
+# through), on its own command line or the top-level make's, or a make whose
+# environment set a variable the app says its gates read (RK_GATE_VARIABLES),
+# while one the Makefile sets itself, or no such variable set, records, as an
+# exported default handed down to a make the gate starts does; its contents and
 # its store, this user's alone; the start read
 # once a checkout, by the makes a gate starts too; and gates.sh's trust of it,
 # for its gate and the targets it covers, by commit, kit, toolchain and time.
@@ -20,15 +23,23 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_snapshot "$rkt_tmp/snapshot"
 rkt_sandbox_home
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
-unset RK_GATE_ROOT RK_GATE_START MAKELEVEL MAKEFLAGS
+unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT MAKELEVEL MAKEFLAGS
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 # Gates of the spec's own: one that fails before its last line, one whose
 # prerequisite fails, one that writes into the tree as it runs, one whose jobs
-# run make again here, a make that runs that one, and one whose last line make
-# runs even when told not to run its commands.
+# run make again here, a make that runs that one, one whose last line make
+# runs even when told not to run its commands, and one that reads variables
+# the Makefile names in RK_GATE_VARIABLES, set by the Makefile in each way or
+# not at all, with a make that runs it.
 printf '%s\n' '' \
-  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus' \
+  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus listed listed-outer' \
+  'RK_GATE_VARIABLES = RKT_LISTED RKT_DEFAULTED RKT_OVERRIDDEN RKT_ASSIGNED RKT_EXPORTED' \
+  'RKT_DEFAULTED ?= all' 'override RKT_OVERRIDDEN = all' 'RKT_ASSIGNED = all' 'export RKT_EXPORTED ?= all' \
+  'listed:' \
+  '	@echo "listed saw: [$(RKT_LISTED)] $(RKT_DEFAULTED) $(RKT_OVERRIDDEN) $(RKT_ASSIGNED) $${RKT_ASSIGNED-unset} $$RKT_EXPORTED" >>"$(RKT_SEEN)"' \
+  '	@$(RK_GATE_PASSED)' \
+  'listed-outer:' '	@$(MAKE) --no-print-directory listed' \
   'failing:' '	@false' '	@$(RK_GATE_PASSED)' \
   'prerequisite-failing: broken' '	@$(RK_GATE_PASSED)' \
   'broken:' '	@false' \
@@ -42,7 +53,7 @@ rkt_git -C "$app" commit -qm "the spec's gates"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
 head_commit="$(git -C "$app" rev-parse HEAD)"
 record="$store/$head_commit/check"
-export RKT_STARTS="$rkt_tmp/starts"
+export RKT_STARTS="$rkt_tmp/starts" RKT_SEEN="$rkt_tmp/seen"
 
 echo "gate-record: written by a gate's last line"
 
@@ -153,6 +164,38 @@ rkt_check "make -k, a failing line: fails, records nothing" \
 rkt_run "$app" make -k prerequisite-failing
 rkt_check "make -k, a failing prerequisite: fails, never runs the gate's last line, records nothing" \
   eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/prerequisite-failing" && rkt_not_says "recorded"'
+
+echo "gate-record: only for a make whose environment left the gate as written"
+
+listed_one="RKT_LISTED was set in its environment"
+unrecorded listed "$listed_one" 0 env RKT_LISTED=one make listed
+unrecorded listed "$listed_one" 0 env RKT_LISTED= make listed
+unrecorded listed "RKT_DEFAULTED was set in its environment" 0 env RKT_DEFAULTED=one make listed
+unrecorded listed "RKT_LISTED and RKT_DEFAULTED were set in its environment" 0 env RKT_DEFAULTED=one RKT_LISTED=one make listed
+unrecorded listed "RKT_LISTED, RKT_DEFAULTED and RKT_EXPORTED were set in its environment" 0 \
+  env RKT_EXPORTED=one RKT_DEFAULTED=one RKT_LISTED=one make listed
+unrecorded listed "$listed_one" 2 env RKT_LISTED=one make -k listed failing
+unrecorded listed "$listed_one" 0 env RKT_LISTED=one make listed-outer
+unrecorded listed "RKT_EXPORTED was set in its environment" 0 env RKT_EXPORTED=one make listed-outer
+unrecorded listed "$listed_one" 0 env RKT_LISTED=one RK_GATE_ENVIRONMENT= make listed
+unrecorded listed "$listed_one" 0 \
+  env RKT_LISTED=one RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" RK_GATE_ENVIRONMENT= make listed
+unrecorded listed "$environment" 0 env RKT_LISTED=one make -e listed
+unrecorded listed "$environment" 0 env RKT_LISTED=one MAKEFLAGS=e make listed
+unrecorded listed "$environment" 0 env RKT_OVERRIDDEN=one make -e listed
+unrecorded listed "$variable" 0 make RKT_LISTED=one listed
+: >"$RKT_SEEN"
+recorded listed make listed
+rkt_check "none set outside: the gate ran with the Makefile's own" \
+  test "$(tail -n 1 "$RKT_SEEN")" = "listed saw: [] all all all unset all"
+recorded listed env RKT_OVERRIDDEN=one RKT_ASSIGNED=one make listed
+rkt_check "set outside, but by the Makefile with override and =: the gate ran with the Makefile's own" \
+  test "$(tail -n 1 "$RKT_SEEN")" = "listed saw: [] all all all all all"
+recorded listed make listed-outer
+rkt_check "an exported default, handed down: the make the gate starts ran with it" \
+  test "$(tail -n 1 "$RKT_SEEN")" = "listed saw: [] all all all unset all"
+recorded listed env RKT_UNLISTED=one make listed
+unrecorded check "$listed_one" 0 env RKT_LISTED=one make check
 
 echo "gate-record: the tree as make found it"
 

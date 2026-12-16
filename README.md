@@ -28,6 +28,22 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What 0.7.1 breaks
+
+An app moving from 0.7.0 changes what this touches:
+
+- **An app whose gates read a variable the environment could set names it,
+  once, in `RK_GATE_VARIABLES`,** a Makefile variable beside
+  `RK_INSTALL_TEST_ARGS` (`RK_GATE_VARIABLES = TOOLS SPEC_FILTER`). A gate
+  run with one of them set in its environment, empty included, records
+  nothing, saying so in one line, and its release runs it again ("A gate's
+  record"). Name each variable a gate, or a script it runs, reads from the
+  environment, and each the Makefile sets with `?=`; one the Makefile sets
+  with `=`, `:=` or `override` needs no naming, since the environment can't
+  change it. An app that names none records as 0.7.0 did, guarded against
+  make's own options and command-line variables alone, since the kit can't
+  know what its Makefile reads.
+
 ### What 0.7.0 breaks
 
 An app moving from 0.6 changes what each of these touches:
@@ -219,6 +235,10 @@ check: lint releasekit-check
   targets it ran: on a clean tree it records the gate as passed on that
   commit, so the release and its package step don't run it, or what it
   covers, again ("A gate's record", below).
+- **`RK_GATE_VARIABLES`** names, once, every variable the app's gates read
+  that the environment could set to change what they run
+  (`RK_GATE_VARIABLES = TOOLS`): a gate run with one set there records
+  nothing.
 
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
@@ -790,6 +810,21 @@ server-test:
   from that process; when it can't find it, nothing is recorded either. `-k`
   changes nothing here: a failing line still ends its recipe, and a target
   whose prerequisite failed never starts its own.
+- **Only for a make whose environment left the gate as written.** A variable
+  the gates read, set in the environment (`TOOLS=one make check`), can narrow
+  a gate as one on the command line does, and make can't tell it from
+  `PATH`. So the app names those variables once in its Makefile,
+  `RK_GATE_VARIABLES = TOOLS`, and a gate run with any of them set in the
+  first make's environment, empty included, records nothing, saying `check
+  ran, but TOOLS was set in its environment, so it wasn't recorded`; the
+  make's status stands. `releasekit.mk` asks make itself, `$(origin VAR)` as
+  the recipe runs, the whole Makefile read: one the Makefile sets with `=`,
+  `:=` or `override` wins over the environment and records, as one nobody
+  set does, while one it sets with `?=` loses to the environment and
+  doesn't. The first make's answer is handed down (`RK_GATE_ENVIRONMENT`),
+  so a make a gate starts in the app's folder doesn't take a default the
+  Makefile exported for set from outside. An app that names none records as
+  before: the kit can't know what a Makefile, or a script it runs, reads.
 - **Only for the clean commit make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
   commit when the tree is clean (`git status --porcelain` empty, untracked
@@ -823,10 +858,15 @@ server-test:
 - **A guard against accident, not against forgery.** No option, setting or
   variable of ReleaseKit's skips a check without a record, and only the
   commit, the tree, the kit and the toolchain decide whether a record holds.
-  But a record can still be made on purpose without the gate: anyone who runs
-  `gate-record` by hand, inside a make of their own, writes one. The record
-  keeps an ordinary run, or a make run with the wrong options, from vouching
-  for a gate that didn't pass; it can't stop someone who means to forge one.
+  The guard covers a make run with the wrong options, given a variable on
+  its command line or in `MAKEFLAGS`, or run with a variable the app names in
+  `RK_GATE_VARIABLES` set in its environment. It can't cover a variable the
+  app didn't name, nor a record made on purpose without the gate: anyone who
+  runs `gate-record` by hand, inside a make of their own, or hands it the
+  variables `releasekit.mk` exports, writes one. The record keeps an ordinary
+  run, or a make run another way than its Makefile says, from vouching for a
+  gate that didn't pass as written; it can't stop someone who means to forge
+  one.
 
 So a release right after the landing gate passed runs none of the checks that
 gate ran, and a release that runs `make check` itself writes the record its
@@ -1571,7 +1611,8 @@ a build tool's daemon.
     `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
     there are several, never a runner of its own, and end it, and every
     other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
-    targets it ran ("A gate's record"). Wrap the app's own signing
+    targets it ran, naming in `RK_GATE_VARIABLES` every variable those gates
+    read that the environment could set ("A gate's record"). Wrap the app's own signing
     tests in `vendor/ReleaseKit/bin/keychain-list-guard`, or give them
     `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
     refuses anything not signed with its pinned certificate is given
@@ -1701,6 +1742,7 @@ reaches ReleaseKit.
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
+| `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. Unset, only make's options and command-line variables stop a record ("A gate's record") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |

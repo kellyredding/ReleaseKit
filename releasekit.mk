@@ -13,6 +13,12 @@
 #   check: lint specs
 #   	@$(RK_GATE_PASSED) lint specs
 #
+# and the app names, once, every variable its gates read that the environment
+# could set to change what they run, so a run with one of them set there
+# records nothing:
+#
+#   RK_GATE_VARIABLES = TOOLS SPEC_FILTER
+#
 # Including it leaves the app's default goal its own, at the top of the
 # Makefile too. Written for macOS's make 3.81.
 
@@ -33,11 +39,26 @@ forwarder-test:
 # The tree as the first make here found it, read once, as it reads this file:
 # its commit when clean. Exported, so the makes a gate starts in this folder
 # inherit it rather than read it again; a make in another folder reads its own.
+RK_MK_GATE_FIRST :=
 ifneq ($(RK_GATE_ROOT),$(CURDIR))
 RK_GATE_ROOT := $(CURDIR)
 RK_GATE_START := $(shell $(RK_MK_DIR)/scripts/gate-record --start 2>/dev/null)
 export RK_GATE_ROOT RK_GATE_START
+RK_MK_GATE_FIRST := yes
 endif
+ifeq ($(MAKELEVEL),0)
+RK_MK_GATE_FIRST := yes
+endif
+# Which of RK_GATE_VARIABLES came from the first make's environment, where
+# $(origin) says so ("environment", or "environment override" under -e), and
+# not from the Makefile (?= loses to the environment; = and override win).
+# Recursive, so it is read when a recipe runs, the whole Makefile read, and
+# exported, so a make a gate starts here hands on that first make's view
+# rather than take a default the Makefile exported as set from outside.
+ifeq ($(RK_MK_GATE_FIRST),yes)
+RK_GATE_ENVIRONMENT = $(strip $(foreach rk_mk_var,$(RK_GATE_VARIABLES),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
+endif
+export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names
 # after it, as passed on that commit.
 RK_GATE_PASSED = $(RK_MK_DIR)/scripts/gate-record --passed $@

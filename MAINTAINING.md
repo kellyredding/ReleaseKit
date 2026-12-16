@@ -290,10 +290,24 @@ says how in its README commit.
   make up the chain of parents, and a chain that doesn't reach it records
   nothing. `-k` is let through: MEASURED (GNU Make 3.81), a failing line still
   ends its recipe, and a target whose prerequisite failed is never started.
-  It guards against accident, not forgery: `gate-record` run by hand from a
-  make of one's own still writes a record. No option, setting or variable of
-  the kit's may skip a check without a record; `--fresh` only ever trusts
-  less. The tree is read twice: once as the first make in
+  A variable set in the environment narrows a gate as one on the command
+  line does, but make can't tell it from `PATH`, so the app names what its
+  gates read in `RK_GATE_VARIABLES`, and `releasekit.mk` asks make's own
+  `$(origin)` of each: only `environment` (or `environment override`) counts,
+  since `=`, `:=` and `override` win over the environment and `?=` loses to
+  it. It is read in a recursive variable, at recipe time, because the app
+  may set the list, or the variables, after the `include`; and only in the
+  first make here (the `MAKELEVEL` 0 one, or the first in this folder),
+  exported as `RK_GATE_ENVIRONMENT` for the makes below it, MEASURED (GNU
+  Make 3.81): a default the Makefile exports with `export VAR ?=` reaches a
+  make below as `environment`, so a sub-make asking for itself would refuse
+  every gate it records. An app that names none records as 0.7.0 did: the
+  kit can't know what a Makefile reads, and refusing it would change every
+  such app's release. It guards against accident, not forgery: `gate-record`
+  run by hand from a make of one's own, with `RK_GATE_START` and
+  `RK_GATE_ENVIRONMENT` of one's choosing, still writes a record. No option, setting or
+  variable of the kit's may skip a check without a record; `--fresh` only
+  ever trusts less. The tree is read twice: once as the first make in
   the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
   any recipe runs, exported so the makes a gate starts inherit it, and read
   again when `RK_GATE_ROOT` is another folder's), and again by the last line.

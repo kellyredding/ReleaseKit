@@ -107,12 +107,6 @@ says how in its README commit.
   `release-core.sh`'s `if` ("not mine"), and `rk_key_source_possible`, run by
   `rk_key_source_can_take`, which its callers test in an `if` ("it couldn't";
   below).
-- `rk_fetch_failed` can be reached from a key source hook that calls
-  `rk_signing_at_machine` in a `||`, where bash ignores `set -e` throughout,
-  so set -e holds inside it only on ReleaseKit's own path, which calls
-  `rk_signing_at_machine` bare, and on a key source's that calls
-  `rk_op_hook rk_fetch_failed` bare in `rk_key_source`'s own body, as the
-  README shows. Its status is ignored either way.
 - What a key source and ReleaseKit hold each other to never changes meaning,
   in either direction: a key source built against one release runs inside
   apps on others, older and newer. What it may use is the README's "The
@@ -126,7 +120,14 @@ says how in its README commit.
   needs it guards on; a changed slot is a slot of a new name, which the loader
   then requires, so an older file reads as too old rather than being called
   the old way (the loader's `declare -F` catches a missing slot, never a
-  changed one). The list is `scripts/key-source-api.sh`, vendored so a key
+  changed one). A name is taken away only as a break, allowed in a minor
+  while the major version is zero and recorded in the README's "What X
+  breaks", never given another meaning, and a key source that still uses it
+  must sign and fail as one that doesn't: the release after 0.6.0 took away
+  the one app hook a key source ran, `rk_fetch_failed`, since the kit gives
+  no app's advice, leaving the list of such hooks empty and `rk_op_hook`
+  running nothing, kept so a key source that calls it or guards on it still
+  loads. The list is `scripts/key-source-api.sh`, vendored so a key
   source's own check can read it, and `test/key-source-spec` fails when a
   listed name is gone or the README's section lists other names.
 - An installed approval source is held the same way, in both directions:
@@ -175,7 +176,9 @@ says how in its README commit.
   scripts, with no hook name, internal name or exit status in its line. A
   hook's name goes on a second, indented line only where it tells the app's
   developer what to fix. Names an app sets (`RK_…`, `releasekit.conf`
-  choices) stay in the lines about them, since they are what to change.
+  choices) stay in the lines about them, since they are what to change. No
+  hook or setting adds an app's advice after a refusal: a hint right for
+  every app is ReleaseKit's own line, and an app's own goes in its docs.
 - An installed key source is loaded by `key-source-load.sh` alone, and its
   own words reach the output only from its file: ReleaseKit's lines about it
   (too old, its command missing) name its path, its command and the app,

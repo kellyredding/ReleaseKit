@@ -37,6 +37,16 @@ An app moving from 0.6 changes what each of these touches:
   any other helper the installer names, a release from before the app
   shipped it included, which installed without it before. An app whose
   releases all ship it changes nothing.
+- **`rk_fetch_failed` is gone:** no app's advice follows ReleaseKit's own
+  lines when 1Password at this machine gives up, which say in plain words
+  what went wrong. Signing never calls the hook, nor does
+  `rk_signing_at_machine`, and `rk_op_hook`, through which a key source ran
+  it, now runs nothing, so a key source that still calls it signs and fails
+  as one that doesn't. An app drops its definition, which is never called
+  and never refused, and a key source drops its calls (and `rk_op_hook` from
+  its guard, if it calls it nowhere else). The key source contract loses the
+  hook: a removal, allowed while the major version is zero, never a change of
+  what a name means ("The 1Password wait, for a key source").
 
 ### What 0.6.0 breaks
 
@@ -87,8 +97,7 @@ An app moving from 0.4 changes what each of these touches:
   refusal says it itself ("releases are made from main (currently on
   BRANCH). Merge into main, then release from it.", "the working tree has
   changes. Commit them, then release again."); advice of the app's own
-  belongs in its own docs, or in `rk_preflight`'s reason and
-  `rk_fetch_failed`.
+  belongs in its own docs, or in `rk_preflight`'s reason.
 - **`RK_MIN_MACOS` is a whole major version** (`15`, never `15.0`).
 - **The build's programs and the installer's lists are held to each other**
   with `installer=assembled`: a program in one and not the other refuses
@@ -733,10 +742,9 @@ CLI isn't signed in ("not currently signed in", "account is not signed in"),
 which no approval changes, it stops at once: "Nothing was signed: 1Password's
 CLI isn't signed in at this machine…". With no `op` on `PATH` at all it stops
 at once too: "Nothing was signed: 1Password's CLI (op) isn't installed at this
-machine…". When 1Password at this machine gives up for good, any of these
-ways, after ReleaseKit's own lines, the app's
-`rk_fetch_failed`, if it has one, can say what only the app knows
-(relaunching something, say).
+machine…". Whichever way 1Password at this machine gives up for good,
+ReleaseKit's own lines say in plain words what went wrong, and no app adds
+advice of its own after them.
 
 ### A signing key for a script of the app's own
 
@@ -891,10 +899,9 @@ too: `rk_keystore_check_settings WHO [build|throwaway|make]`,
 `rk_signing_at_machine LABEL FETCH` is 1Password at this machine alone, as
 `rk_signing_obtain` asks it with no key source. A script of the app's own
 calls it itself only for what no key source gives (an item other than the
-signing key, say): it asks, says, waits, gives up and calls
-`rk_fetch_failed` exactly as signing does, reading `RK_SIGNING_WAIT` and
-`RK_SIGNING_TRIES`, and returns 0 once `FETCH` succeeds, 1 otherwise. Call it
-bare, so `set -e` holds in `rk_fetch_failed`.
+signing key, say): it asks, says, waits and gives up exactly as signing does,
+reading `RK_SIGNING_WAIT` and `RK_SIGNING_TRIES`, and returns 0 once `FETCH`
+succeeds, 1 otherwise.
 
 `FETCH` is the name of a function in the script's own shell. It reads what it
 needs with `op`, sets the script's variables and writes its files, and returns
@@ -929,9 +936,8 @@ script in its lines.
 - **Without `op` it stops at once,** after one ask, with signing's line for a
   missing `op`: "Nothing was signed: 1Password's CLI (op) isn't installed at
   this machine, so nothing can provide what WHO needs."
-- **It returns 0 or 1 and calls no hook,** `rk_fetch_failed` included, so
-  `rk_wait_for_op WHO || exit 1` is safe, and the script says anything only it
-  knows itself.
+- **It returns 0 or 1 and calls no hook,** so `rk_wait_for_op WHO || exit 1`
+  is safe, and the script says anything only it knows itself.
 
 ```bash
 . "$root/vendor/ReleaseKit/scripts/signing-env.sh"
@@ -975,11 +981,11 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
   1Password's CLI (op) isn't installed at this machine, so nothing can
   provide what LABEL needs."; for `never`, "1Password never provided what
   LABEL needs. Last error from op: ERROR"; for `stopped`, nothing.
-- **`rk_op_hook HOOK [ARG]...`** runs the function `HOOK`, when defined, in a
-  subshell under `set -e`, its output on stderr, its status ignored, the
-  caller's `set -e` as it was. Call it bare: in an `if`, `||` or `&&`, bash
-  drops `set -e` for the hook too. `rk_op_hook rk_fetch_failed
-  "$RK_OP_ERROR"` gives the app's advice as signing does.
+- **`rk_op_hook HOOK [ARG]...`** runs nothing and returns 0, whatever `HOOK`
+  names, defined or not. It ran the app's advice once 1Password at this
+  machine gave up, a hook the release after 0.6.0 took away ("What the next
+  release breaks"), and stays so a key source that still calls it, or guards
+  on it, loads and signs as one that doesn't.
 - **`RK_OP_SIGN_IN_ADVICE`**: "Check that the 1Password app is running and
   unlocked, with its command-line integration on, then run it again."
 - **The pieces:** `rk_op_signed_out ERROR` (succeeds on `op`'s words for a
@@ -1183,7 +1189,10 @@ own check.
 An installed key source runs inside apps on other ReleaseKit releases than
 the one it was built against, older and newer, so what it may use of the
 wait is a fixed list, kept from 0.4.0 on: a later release may add names, but
-never changes what one of these means, and a new behaviour gets a new name. A
+never changes what one of these means, and a new behaviour gets a new name.
+One is taken away only as a break its README's "What X breaks" records, as
+the release after 0.6.0 took away the app's hook a key source ran ("What the
+next release breaks"). A
 key source guards on each function it calls (its first line), so in an app
 whose ReleaseKit lacks one it reads as too old. The list is also
 `scripts/key-source-api.sh`, vendored with the scripts, which a key source's
@@ -1229,24 +1238,8 @@ could take the signing, it asks 1Password at this machine with a `STOP` that
 always succeeds, so any failure there, an unapproved prompt included, goes to
 it at once, as does a signed-out or missing `op`, which ends the ask before
 `STOP`; it says so in a line of its own. When it couldn't, it waits as
-signing does and ends with `rk_op_say_ended`.
-
-**Its advice.** When 1Password at this machine gives up for good and nothing
-else takes the signing, it runs `rk_op_hook rk_fetch_failed "$RK_OP_ERROR"`
-bare, in `rk_key_source`'s own body, once its own fetch has returned, never
-below a `||`: a function called as `example_obtain "$@" || status=$?` runs with
-`set -e` dropped, and so does every hook it calls.
-
-```bash
-rk_key_source() {
-  local status=0 example_error=""
-  example_obtain "$@" || status=$?   # sets example_error when 1Password gave up
-  if [[ -n "$example_error" ]]; then
-    rk_op_hook rk_fetch_failed "$example_error"
-  fi
-  return "$status"
-}
-```
+signing does and ends with `rk_op_say_ended`, whose lines say in plain words
+what went wrong; no app's advice follows them.
 
 ### A build on a client device
 
@@ -1374,9 +1367,7 @@ a build tool's daemon.
    source"). To get it some other way of the app's own, define
    `rk_key_source`, plus `rk_key_done` if the key comes back as `remote`,
    and, if it should, name that source in messages with `RK_KEY_SOURCE_NAME`.
-   For advice of the app's own when 1Password at this machine gives up,
-   define `rk_fetch_failed`; a key source that fetches some other way calls
-   it itself when its own fetch gives up. A script of the app's own that
+   A script of the app's own that
    needs the signing key without `sign.sh` gets it through
    `rk_signing_obtain`, called bare, with `rk_signing_done` after a `remote`
    key ("A signing key for a script of the app's own"), so a key source takes
@@ -1580,7 +1571,6 @@ alone.
 | `rk_key_source_way SIGNING LABEL` | signing | once a signing has a key source hook, just before `rk_key_source`, in a subshell under `set -e`, the caller's `set -e` given back as found; it must end on its own. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words saying where the key is about to come from, for `LABEL`; its first line is shown on stderr as it is, and nothing when it prints nothing, fails or isn't defined. It runs apart from `rk_key_source`, so nothing it learns reaches the hook, and a source that asks something in both may hear two answers |
 | `rk_key_source_help` | release (`rk_relay_help`, `rk_refuse_unrelayed`) | for `bin/release --help` and its refusal of an agent's unrelayed release, the key source loaded first when signing hasn't yet, in a subshell under `set -e`. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words about how a release's signing reaches its approver; its first line is shown as it is, and nothing when it prints nothing, fails or isn't defined |
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
-| `rk_fetch_failed ERROR` | signing | once, when 1Password at this machine gives up for good (once `RK_SIGNING_WAIT` is up, or at once when `op` isn't signed in or isn't installed), after ReleaseKit's own lines, with op's last error, in a subshell, everything it prints on stderr | ignored: it only advises. A key source hook that runs its own fetch calls it itself |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
 | `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them | ignored: it never fails an install that is done |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |

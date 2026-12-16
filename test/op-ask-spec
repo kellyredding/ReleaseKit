@@ -297,19 +297,21 @@ advice() {
 }
 each_shell "the sign-in advice, a constant" advice 'n="${V}_OP_SIGN_IN_ADVICE"; echo "${!n}"'
 
+# The hook runner runs nothing since the next release took away the one hook
+# it ran: a key source that still calls it goes on as one that doesn't.
 hook_undefined() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")$(cat "$rkt_tmp/out")" = "0/after"; }
 each_shell "the hook runner, no such hook: does nothing" hook_undefined \
   'set -euo pipefail; "${P}_op_hook" an_undefined_hook x; echo after'
-hook_runs() {
-  rkt_check "$1: its output on stderr, nothing on stdout but the caller's" \
-    test "$(cat "$rkt_tmp/out")/$(cat "$rkt_tmp/stdout")" = "hook a b
-advice/status 0, errexit on"
-  rkt_check "$1: a failing line ends it" rkt_not_says "after the failure"
+hook_runs_nothing() {
+  rkt_check "$1: runs nothing, says nothing, returns 0" \
+    test "$rkt_status/$(cat "$rkt_tmp/out")/$(cat "$rkt_tmp/stdout")" = "0//status 0, errexit on"
 }
-# Called bare, as a caller must: in a ||, bash drops set -e for the hook too.
-each_shell "the hook runner, a hook failing partway" hook_runs \
-  'set -euo pipefail; app_hook() { echo "hook $*"; echo advice; false; echo "after the failure"; return 3; }
+each_shell "the hook runner, a hook the caller defines" hook_runs_nothing \
+  'set -euo pipefail; app_hook() { echo "hook $*"; echo advice >&2; return 3; }
    "${P}_op_hook" app_hook a b; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
+each_shell "the hook runner, the app's advice once 1Password gave up" hook_runs_nothing \
+  'set -euo pipefail; rk_fetch_failed() { echo "relaunch the app"; echo advice >&2; return 3; }
+   "${P}_op_hook" rk_fetch_failed "[ERROR] not yet"; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
 hook_off() { rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "errexit off"; }
 each_shell "the hook runner, the caller's set -e off: left off" hook_off \
   'app_hook() { return 3; }; "${P}_op_hook" app_hook; e=off; [[ $- != *e* ]] || e=on; echo "errexit $e"'

@@ -199,6 +199,19 @@ says how in its README commit.
   is called in an `if`: MEASURED (bash 5.3), bash then ignores `set -e`
   inside that subshell, where `/bin/bash` 3.2 keeps it, so that slot answers
   with its status alone.
+- `rk_key_source_help` is optional, and only `bin/release --help`
+  (`rk_relay_help`) and its refusal of an agent's unrelayed release
+  (`rk_refuse_unrelayed`) call it, through `rka_key_source_line` in
+  `approval.sh`; a signing never does. It runs like `rk_key_source_way`, in a
+  subshell under `set -e` with the caller's errexit given back as found, and
+  its stderr is dropped. When signing hasn't loaded the key source, the call
+  loads it first, in a subshell of its own and saying nothing, so no line of
+  the load reaches the caller. Its first line is shown as it is: on stdout at
+  the end of the help, after a blank line, and on stderr in the refusal, after
+  ReleaseKit's own lines. Without the slot, or when it fails or prints
+  nothing, nothing is shown there. A line about the key source in that help
+  or refusal is the key source's own, never ReleaseKit's: the kit adds no
+  words to it, so it holds none of an app's or a device's.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

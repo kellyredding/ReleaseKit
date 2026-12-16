@@ -148,6 +148,22 @@ rkt_check "two bundles: one line, for the bundle whose grant is stale, by its ow
   eval 'test "$rkt_status" = 0 && test "$(grep -c "is stale" "$rkt_tmp/out")" = 1 \
     && rkt_says "Full Disk Access for Viewer is stale: macOS no longer matches it to Viewer'"'"'s signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Viewer, add ~/Applications/Viewer.app back, and switch it on."'
 
+# One owner: a doctor an install's hook runs leaves the grants to the install,
+# which says the line once, after its hooks, reading the log once.
+hooked_sh="$rkt_tmp/hooked.sh"
+assembled "$hooked_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_PRIVACY_GRANTS="full-disk-access"' \
+  'rk_before_record() { sh -c '"'"'echo "before: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }' \
+  'rk_after_install() { sh -c '"'"'echo "after: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }'
+for flag in "" --no-register; do
+  installs "$h" "$hooked_sh" "$bundle" RKT_LOG_LINE="$stale_line" -- ${flag:+"$flag"}
+  rkt_check "${flag:-an install}: what each hook runs is told the install owns the privacy line" \
+    eval 'test "$rkt_status" = 0 && rkt_says "before: true" && rkt_says "after: true"'
+done
+installs "$h" "$hooked_sh" "$bundle" RKT_LOG_LINE="$stale_line"
+rkt_check "...and the install says the line itself, once, after its hooks, reading the log once" \
+  eval 'test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1 && test "$(wc -l <"$h/log.calls" | tr -d " ")" = 1 \
+    && test "$(grep -n "^after: " "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -nF -- "$renew" "$rkt_tmp/out" | cut -d: -f1)"'
+
 # The half hour, cut at the grant's last renewal and at the install before.
 installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"$'\n'"10:05:00|${renewed_line}Allowed (System Set) (v1)"
 rkt_check "a failure, then the grant renewed: no line" eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'

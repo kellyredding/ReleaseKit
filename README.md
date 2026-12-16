@@ -290,6 +290,14 @@ renewed since, so a grant renewed inside the half hour never reads as stale.
 A renewal is `tccd`'s update of the grant's record (`Update Access Record:
 kTCCServiceSystemPolicyAllFiles for ID to …`), which the same read asks for;
 the log's local times are compared with the install record's.
+
+The install is the stale line's one owner on an install or an update, never
+the doctor too: while `rk_before_record` and `rk_after_install` run, the
+installer sets `RK_INSTALL_OWNS_PRIVACY=true` in their environment, so an
+app's doctor that a hook runs (`releasekit-update --doctor` inside it) leaves
+the grants to the install, which says any stale one itself once its hooks
+are done. The line is said once, and the log read once, whatever runs the
+doctor. No app sets it.
 It never changes the grant itself. It says nothing when the log shows no
 such failure or can't be read, and reads nothing under `--no-register`, the
 sandbox's flag, so the installer test never reads it. A failure is logged
@@ -1877,6 +1885,9 @@ or "M of N checks are off.". The findings, in order:
    reads it ("A privacy grant the app holds"), counting only a failure newer
    than this install (the record's time) and than the grant's last renewal:
    stale is off, saying how to renew it, and a log that can't be read is off.
+   Run from an install's own hook (`RK_INSTALL_OWNS_PRIVACY=true`), it
+   leaves the grants to the install, which says a stale one itself, and
+   reads no log.
 7. **Launch Services,** for each bundle (`lsregister -dump`): off when no
    registered entry is its installed path, and then nothing more, since
    Launch Services is the user's, not `HOME`'s, and the copies it knows

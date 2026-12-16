@@ -92,7 +92,8 @@ public enum Doctor {
     /// Every finding, in order. The record's own finding is first; when it is
     /// off, it is the only one.
     public static func check(executable: URL, options: DoctorOptions, home: String,
-                             runner: UpdateRunner, privacyLog: String = Doctor.privacyLog()) async -> [DoctorFinding] {
+                             runner: UpdateRunner, privacyLog: String = Doctor.privacyLog(),
+                             installOwnsPrivacy: Bool = Doctor.installOwnsPrivacy()) async -> [DoctorFinding] {
         let recordURL = UpdateHelper.record(besideExecutable: executable)
         let bin = executable.resolvingSymlinksInPath().deletingLastPathComponent()
         guard let data = FileManager.default.contents(atPath: recordURL.path) else {
@@ -150,7 +151,10 @@ public enum Doctor {
             findings.append(await signerFinding(name: bundle.name, at: bundle.url, bundle: true,
                                                 pin: pin, runner: runner))
         }
-        let grants = ((record["privacy_grants"] as? String) ?? "").split(separator: " ").map(String.init)
+        // Run from an install's own hook, the install says any stale grant
+        // itself, once its hooks are done: one line, one read of the log.
+        let grants = installOwnsPrivacy ? []
+            : ((record["privacy_grants"] as? String) ?? "").split(separator: " ").map(String.init)
         let installedAt = (try? FileManager.default.attributesOfItem(atPath: recordURL.path))?[.modificationDate] as? Date
         findings += await privacyFindings(grants: grants, bundles: installedBundles, installedAt: installedAt,
                                           log: privacyLog, runner: runner)
@@ -322,6 +326,13 @@ public enum Doctor {
     public static func privacyLog() -> String {
         let stand = ProcessInfo.processInfo.environment["RK_PRIVACY_LOG"] ?? ""
         return stand.isEmpty ? "/usr/bin/log" : stand
+    }
+
+    /// Whether an install runs this doctor from one of its hooks, and says any
+    /// stale privacy grant itself once they are done: the installer sets
+    /// RK_INSTALL_OWNS_PRIVACY to true for its hooks alone.
+    public static func installOwnsPrivacy() -> Bool {
+        ProcessInfo.processInfo.environment["RK_INSTALL_OWNS_PRIVACY"] == "true"
     }
 
     /// The privacy grants the doctor knows, as `RK_PRIVACY_GRANTS` words: the

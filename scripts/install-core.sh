@@ -77,6 +77,9 @@
 #                     one holding a control character is ignored
 #   RK_PRIVACY_LOG    what reads the privacy log in place of /usr/bin/log,
 #                     for ReleaseKit's own tests alone
+#
+# and sets for its hooks alone RK_INSTALL_OWNS_PRIVACY=true: a doctor a hook
+# runs leaves the privacy grants to this install, which checks them after.
 
 set -euo pipefail
 
@@ -508,9 +511,14 @@ fi
 
 # The app's last step before the record, in a subshell under set -e, never in
 # a ||, so a failing command ends the hook there and fails the install.
+# While the hooks run, RK_INSTALL_OWNS_PRIVACY tells the app's doctor, if a
+# hook runs it, that this install says any stale privacy grant itself, after
+# them: the doctor leaves the grants to it, so the line is said once and the
+# privacy log read once.
 if declare -F rk_before_record >/dev/null; then
   set +e
-  (set -e; rk_before_record)
+  # shellcheck disable=SC2030 # the hook's alone, never the installer's own
+  (set -e; export RK_INSTALL_OWNS_PRIVACY=true; rk_before_record)
   rki_status=$?
   set -e
   if (( rki_status != 0 )); then
@@ -542,7 +550,8 @@ esac
 # hook there; its status is then ignored.
 if declare -F rk_after_install >/dev/null; then
   set +e
-  (set -e; rk_after_install)
+  # shellcheck disable=SC2031 # the hook's alone, never the installer's own
+  (set -e; export RK_INSTALL_OWNS_PRIVACY=true; rk_after_install)
   set -e
 fi
 

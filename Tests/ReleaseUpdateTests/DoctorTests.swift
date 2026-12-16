@@ -323,6 +323,21 @@ final class DoctorTests: XCTestCase {
         XCTAssertTrue(lines.out.contains(stale), "a failure after the install:\n\(lines.out)")
     }
 
+    /// Run from an install's hook (RK_INSTALL_OWNS_PRIVACY), the doctor leaves
+    /// the grants to the install, which says a stale one itself once its hooks
+    /// are done: one line on an update, and one read of the log.
+    func testADoctorAnInstallRunsLeavesThePrivacyGrantsToIt() async throws {
+        try install(grants: "full-disk-access")
+        let fake = runner(logLine: staleLine)
+        let findings = await Doctor.check(executable: helper, options: DoctorOptions(appsDirectory: apps.path),
+                                          home: "/nowhere", runner: fake, installOwnsPrivacy: true)
+        XCTAssertFalse(findings.contains { $0.text.contains("Full Disk Access") }, "\(findings)")
+        XCTAssertFalse(fake.calls.contains { $0.argv.first == "/usr/bin/log" })
+        let alone = await Doctor.check(executable: helper, options: DoctorOptions(appsDirectory: apps.path),
+                                       home: "/nowhere", runner: runner(logLine: staleLine), installOwnsPrivacy: false)
+        XCTAssertTrue(alone.contains { !$0.ok && $0.text.hasPrefix("Full Disk Access for Example is stale") }, "\(alone)")
+    }
+
     func testNoGrantInTheRecordLeavesTheLogUnasked() async throws {
         let fake = runner(logLine: staleLine)
         let (status, lines) = await doctor(runner: fake)

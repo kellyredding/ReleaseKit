@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover a gate the
+# environment or make's options would narrow: a variable the gates read set in
+# the environment, or make told to ignore failing commands, refuses the release
+# before any check runs; a variable the Makefile doesn't name, or the one unset,
+# goes on. Its own sample app, origin and scratch folder; the setup is
+# lib/release-core-setup.sh. gh, op, security and codesign are fakes, PATH holds
+# nothing else but the system's, and HOME is a sandbox, so no case can reach
+# GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-narrowing-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: a gate the environment or make's options would narrow"
+
+# --- A gate the environment or make's options would narrow ---------------------
+
+records="$HOME/Library/Caches/ReleaseKit/gate-records"
+rm -rf "${records:?}"
+: >"$RKT_HOOKS"
+refuses "a variable the gates read, set in the environment" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
+  "${signing[@]}" RKT_NARROW=one bin/release --dry-run
+rkt_check "...refused before any check ran or anything was packaged" \
+  eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
+rkt_check "...nothing recorded" test ! -e "$records/$(git -C "$app" rev-parse HEAD)/check"
+refuses "a variable the gates read, set empty in the environment" 1 \
+  "RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
+  "${signing[@]}" RKT_NARROW= bin/release --dry-run
+refuses "make told to ignore failing commands, in MAKEFLAGS" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
+  "${signing[@]}" MAKEFLAGS=i bin/release --dry-run
+rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one bin/release --dry-run
+rkt_check "a variable the Makefile doesn't name, set: the release goes on, every gate run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+rm -rf "${records:?}" "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_check "the variable unset: the release goes on, every gate run and make check recorded" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/$(git -C "$app" rev-parse HEAD)/check"'
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_NARROW=one RKT_RELEASE_GATES=check bin/release --dry-run
+rkt_check "set, with every gate already recorded on the commit: the release goes on, running none" \
+  eval 'test "$rkt_status" = 0 && rkt_says "so not run again: make check" && rkt_says "so not run again: make syntax" && rkt_not_says "Running every"'
+
+rkt_done release-core-gate-narrowing-spec

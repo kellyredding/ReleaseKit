@@ -95,7 +95,7 @@ cases would fail every time.
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are thirteen files, the release
-  specs eight and the signing spec three, `test/package-*-spec`,
+  specs ten and the signing spec three, `test/package-*-spec`,
   `test/release-core-*-spec` and `test/sign-{key,keychain,settings}-spec`, so
   they run side by side. Each has a scratch folder and a sandboxed `HOME` of
   its own (a package or release part a sample app too), and shares its setup

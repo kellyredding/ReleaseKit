@@ -82,8 +82,9 @@ final class ScriptsTests: XCTestCase {
         "test/package-programs-spec", "test/package-versions-spec", "test/package-fields-spec",
         "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
         "test/release-core-archs-spec", "test/release-core-installer-spec", "test/release-core-release-spec",
-        "test/release-core-gates-spec", "test/release-core-archive-spec", "test/release-core-fetch-spec",
-        "test/release-core-key-status-spec",
+        "test/release-core-gate-records-spec", "test/release-core-gate-narrowing-spec",
+        "test/release-core-archive-spec", "test/release-core-fetch-spec",
+        "test/release-core-key-status-spec", "test/release-core-local-sign-spec",
         "test/sign-key-spec", "test/sign-settings-spec", "test/sign-keychain-spec",
     ]
 

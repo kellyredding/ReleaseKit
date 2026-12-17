@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and the driver, are expanded when they run
+# sign.sh's safety where an app once kept checks of its own: no password, a
+# key source's or 1Password's, in what a signing prints, whether it signs or
+# its password fails; a codesign failure after a remote key reported to the
+# key source as failed, the throwaway keychain deleted and the search list put
+# back; a key source that refuses leaving no keychain made and nothing
+# signed; and each malformed 1Password item refused before 1Password or a
+# keychain is reached. op, security and codesign are fakes (codesign signs ad
+# hoc), the keychains are files the fake security names, PATH holds nothing
+# else but the system's, and HOME is a sandbox, so no case reaches 1Password,
+# a real identity or this machine's keychains.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+scripts="$(cd "$here/../scripts" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-safety-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_sandbox_home
+
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+system_path="/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0 RKT_SCRIPTS="$scripts"
+# A codesign that fails whatever it is asked to sign, and passes the rest to
+# the fake.
+mkdir -p "$rkt_tmp/failing-codesign"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'case " $* " in *" --sign "*) echo "codesign: a stand-in failure" >&2; exit 1 ;; esac' \
+  "exec '$fakebin/codesign' \"\$@\"" >"$rkt_tmp/failing-codesign/codesign"
+chmod +x "$rkt_tmp/failing-codesign/codesign"
+
+# The app's settings, its key source as RKT_HOOK says (none: 1Password at
+# this machine; remote: a key and its password, RKT_PASSWORD; status: refuses
+# with 3), and an rk_key_done that logs what it finds of the signing's
+# keychain, on disk and on the list, then how the signing ended.
+driver="$rkt_tmp/driver.sh"
+cat >"$driver" <<'EOF'
+set -euo pipefail
+RK_TOOL=sample-tool
+RK_BINARY_ID_PREFIX=com.example.sample-tool
+RK_IDENTITY="Sample Tool Release Signing"
+RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
+RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
+RK_RELEASE_SHA1="$RKT_PIN"
+rk_key_done() {
+  kc="$(sed -n 's/^create-keychain -p [^ ]* //p' "$RKT_LOGS/security" | tail -1)"
+  printf 'at report: on disk %s, listed %s\n' "$([ -n "$kc" ] && [ -e "$kc" ] && echo yes || echo no)" \
+    "$(grep -c 'release-signing' "$RKT_KEYCHAIN_LIST" || true)" >>"$RKT_HOOKS"
+  echo "key done $1 $2" >>"$RKT_HOOKS"
+}
+case "$RKT_HOOK" in
+  none) unset -f rk_key_done ;;
+  remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; } ;;
+  status) rk_key_source() { echo "key source asked" >>"$RKT_HOOKS"; return 3; } ;;
+esac
+. "$RKT_SCRIPTS/sign.sh"
+rk_sign "$@"
+EOF
+
+account=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+# Usage: signs HOOK [ENV]...: signs a fresh stand-in binary with the release
+# identity, all it prints in $rkt_tmp/out.
+signs() {
+  local hook="$1"
+  shift
+  cp /usr/bin/true "$rkt_tmp/stand-in"
+  : >"$RKT_HOOKS"
+  : >"$rkt_tmp/logs/codesign"
+  rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
+  rkt_keychains_reset
+  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" \
+    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+}
+login="$rkt_tmp/keychains/login.keychain-db"
+nothing_signed() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign"; }
+no_keychain_made() { ! grep -q '^create-keychain' "$rkt_tmp/logs/security" 2>/dev/null; }
+
+echo "sign.sh: no password in what a signing prints"
+
+signs remote
+rkt_check "a remote key: signs" test "$rkt_status" = 0
+rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
+signs remote RKT_IMPORT_FAILS=1
+rkt_check "a remote key whose password fails: refused" test "$rkt_status" = 1
+rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
+signs none RKT_OP_FAILS=1
+rkt_check "1Password at this machine: signs" test "$rkt_status" = 0
+rkt_check "...the password 1Password gave nowhere in what it printed" rkt_not_says "stand-in-password"
+signs none RKT_IMPORT_FAILS=1
+rkt_check "1Password's password failing: refused, the password nowhere in what it printed" \
+  eval 'test "$rkt_status" != 0 && rkt_not_says "stand-in-password"'
+
+echo "sign.sh: codesign failing after a remote key"
+
+signs remote PATH="$rkt_tmp/failing-codesign:$fakebin:$system_path"
+rkt_check "codesign failing: the signing fails, past the key's keychain and codesign's try" \
+  eval 'test "$rkt_status" != 0 && ! no_keychain_made && rkt_says "a stand-in failure"'
+rkt_check "...reported to the key source once, as failed" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")/$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1/1
+rkt_check "...once the throwaway keychain is deleted and off the list" grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
+rkt_check "...the search list put back exactly" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
+
+echo "sign.sh: a key source that refuses"
+
+signs status
+rkt_check "a key source refusing with 3: the signing ends 3" test "$rkt_status" = 3
+rkt_check "...the key source asked once" test "$(grep -c '^key source asked' "$RKT_HOOKS")" = 1
+rkt_check "...no keychain made, the search list as it was" eval 'no_keychain_made && test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"'
+rkt_check "...nothing signed, 1Password never asked" eval 'nothing_signed && test "$(rkt_calls op)" = 0'
+
+echo "sign.sh: a malformed 1Password item"
+
+for item in "Vault/Item" "op://Vault" "op://Vault/Item/field" "op:///Item" "op://Vault/" "op:// /Item" "op://Vault/ " "op:Vault/Item"; do
+  signs none SAMPLE_TOOL_SIGNING_OP_ITEM="$item"
+  rkt_check "the item '$item': refused, exit 2, saying how an item reads" \
+    eval 'test "$rkt_status" = 2 && rkt_says "SAMPLE_TOOL_SIGNING_OP_ITEM must be a 1Password item, op://VAULT/ITEM, with no field:"'
+  rkt_check "...before 1Password, a keychain or a signature" \
+    eval 'test "$(rkt_calls op)" = 0 && no_keychain_made && nothing_signed'
+done
+
+rkt_done sign-safety-spec

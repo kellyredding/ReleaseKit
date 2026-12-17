@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and the app's own lines, are expanded when they run
+# How packaging fails, where an app once kept checks of its own: the update
+# helper's build failing outright; several jobs failing at once named
+# together, and a job ended by a signal reported, by the kit's runner;
+# rk_after_build never run after a gate or the build fails; what a key source
+# is told of a tree with changes, and its refusal writing no archive; and an
+# app for Apple Silicon alone refused on another machine by its package and
+# its installer. gh, op, security, codesign, swift and uname are fakes, PATH
+# holds nothing else but the system's, and HOME is a sandbox, so nothing
+# reaches 1Password or a real identity.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-failures-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+# A swift that fails every build, as a broken toolchain would.
+printf '%s\n' '#!/usr/bin/env bash' \
+  'case "${1:-}" in --version) echo "Swift version 6.4.4 (stand-in)" ;; *) echo "error: a stand-in build failure" >&2; exit 1 ;; esac' \
+  >"$fakebin/swift"
+# A uname that says this machine is Intel.
+mkdir -p "$rkt_tmp/intel"
+printf '%s\n' '#!/bin/sh' 'case "$1" in -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac' >"$rkt_tmp/intel/uname"
+chmod +x "$fakebin/swift" "$rkt_tmp/intel/uname"
+export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT MAKEFLAGS MAKELEVEL
+unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT
+export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
+export RK_REAL_HOME="$rkt_tmp/real home"
+mkdir -p "$RK_REAL_HOME"
+
+# The sample app: its rk_build failing with RKT_BUILD_FAILS, a gate of the
+# spec's own failing with RKT_GATE_FAILS, an rk_after_build logging that it
+# ran, releasekit-update among its helpers with RKT_HELPERS, and a key source
+# that logs what it was told is signed and refuses, with RKT_KEY_SOURCE.
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+printf '%s\n' \
+  'RK_MIN_MACOS=14' \
+  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-syntax}"' \
+  'RK_HELPERS="${RKT_HELPERS:-}"' \
+  'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' \
+  'RK_RELEASE_SHA1="$RKT_PIN"' \
+  'eval "rkt_sample_$(declare -f rk_build)"' \
+  'rk_build() {' \
+  '  [ -z "${RKT_BUILD_FAILS:-}" ] || { echo "a stand-in build failure" >&2; return 1; }' \
+  '  rkt_sample_rk_build' \
+  '}' \
+  'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; }' \
+  'if [ -n "${RKT_KEY_SOURCE:-}" ]; then' \
+  '  rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
+  'fi' >>"$app/bin/lib/app.sh"
+printf '%s\n' '' '.PHONY: failing-gate' 'failing-gate:' '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
+printf 'installer=own\n' >>"$app/releasekit.conf"
+rkt_git -C "$app" commit -qam "sample-tool's failures for the spec"
+signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+out="$rkt_tmp/dist"
+# Usage: package [ENV]... [-- OPTION...]: bin/package --local --out, signing
+# ad hoc unless OPTIONs say otherwise.
+package() {
+  local env=() opts=(--sign adhoc)
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do env+=("$1"); shift; done
+  [ $# -eq 0 ] || { shift; opts=("$@"); }
+  : >"$RKT_HOOKS"
+  : >"$rkt_tmp/logs/codesign"
+  rm -rf "${out:?}"
+  rkt_run "$app" env ${env[@]+"${env[@]}"} bin/package --local --out "$out" "${opts[@]}"
+}
+nothing_written() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"; }
+after_build_ran() { grep -qx "after build" "$RKT_HOOKS"; }
+
+echo "package-core: the update helper's build failing"
+
+package RKT_HELPERS=releasekit-update
+rkt_check "swift failing every build: exits 1, saying so, with its log" \
+  eval 'test "$rkt_status" = 1 && rkt_says "error: a stand-in build failure" && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update; its log:"'
+rkt_check "...named as the job that failed" rkt_says "releasekit-update FAILED in"
+rkt_check "...rk_after_build never run, nothing signed or written" eval '! after_build_ran && nothing_written'
+
+echo "package-core: rk_after_build after a failure"
+
+package RKT_PACKAGE_GATES="syntax failing-gate" RKT_GATE_FAILS=1
+rkt_check "a gate failing: exits 1, naming it, rk_after_build never run" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: failing-gate failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
+package RKT_BUILD_FAILS=1
+rkt_check "the build failing: exits 1, naming it, rk_after_build never run" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
+package
+rkt_check "nothing failing: rk_after_build run" eval 'test "$rkt_status" = 0 && after_build_ran'
+
+echo "package-core: what the key source is told, and its refusal"
+
+package RKT_KEY_SOURCE=1 "${signing[@]}" -- --sign op
+# shellcheck disable=SC2034 # read by the eval'd checks
+commit="$(git -C "$app" rev-parse --short=12 HEAD)"
+rkt_check "a clean tree: the key source told the version and the commit" \
+  eval 'grep -qx "key source told: sample-tool 0.0.1 ($commit)" "$RKT_HOOKS"'
+: >"$app/untracked"
+package RKT_KEY_SOURCE=1 "${signing[@]}" -- --sign op
+rkt_check "a tree with changes: the key source told so" \
+  eval 'grep -qx "key source told: sample-tool 0.0.1 ($commit, uncommitted changes)" "$RKT_HOOKS"'
+rkt_check "...its refusal, 3, passed on as it is" test "$rkt_status" = 3
+rkt_check "...no archive written, nothing signed, 1Password never asked" eval 'nothing_written && test "$(rkt_calls op)" = 0'
+rm -f "${app:?}/untracked"
+
+echo "an app for Apple Silicon alone, on an Intel machine"
+
+package PATH="$rkt_tmp/intel:$PATH"
+rkt_check "bin/package: refused before anything is built, saying where it builds" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: sample-tool releases are built on Apple Silicon (arm64) only." && nothing_written'
+mkdir -p "$rkt_tmp/inst-home"
+rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/inst-home" PATH="$rkt_tmp/intel:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp" \
+  bash "$app/install.sh" --no-register
+rkt_check "its installer: refused, saying what it runs on, nothing installed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "sample-tool releases are built for Apple Silicon (arm64) only." && test ! -e "$rkt_tmp/inst-home/.sample-tool"'
+
+echo "side-by-side.sh: several failures, and a signal"
+
+# Usage: runs JOB...: the kit's runner on the jobs, as bin/side-by-side runs
+# them, without stopping on the first failure. Each job is a shell command.
+runs() {
+  mkdir -p "$rkt_tmp/sbs"
+  rm -f "$rkt_tmp/sbs/"*
+  rkt_run "$rkt_tmp" /bin/bash -c '. "$1"; shift; rk_job() { case "$1" in
+      good) true ;; bad1) exit 3 ;; bad2) exit 4 ;; signalled) sh -c "kill -TERM \$\$" ;; esac; }
+    set +e; rk_side_by_side "$0" "$@"' "$rkt_tmp/sbs" "$rkt_root/scripts/side-by-side.sh" "$@"
+}
+runs good bad1 bad2
+rkt_check "two jobs failing: returns 1, a line for each" \
+  eval 'test "$rkt_status" = 1 && grep -qx "    bad1 FAILED in [0-9]* s (exit 3)" "$rkt_tmp/out" && grep -qx "    bad2 FAILED in [0-9]* s (exit 4)" "$rkt_tmp/out"'
+rkt_check "...both named together, in the order given, in the run's last line" \
+  grep -qx "2 of 3 jobs failed side by side in [0-9]* s: bad1, bad2. Logs: $rkt_tmp/sbs" <(tail -1 "$rkt_tmp/out")
+runs good signalled
+rkt_check "a job ended by TERM: reported as failed, with the signal's status" \
+  eval 'test "$rkt_status" = 1 && grep -qx "    signalled FAILED in [0-9]* s (exit 143)" "$rkt_tmp/out"'
+rkt_check "...and named in the run's last line" \
+  grep -qx "1 of 2 jobs failed side by side in [0-9]* s: signalled. Logs: $rkt_tmp/sbs" <(tail -1 "$rkt_tmp/out")
+
+rkt_done package-failures-spec

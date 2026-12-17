@@ -1144,6 +1144,12 @@ the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, and
 the notes. A failing check stops it, and is fixed, never rerun past. Run again
 after a failure, it finishes what was left.
 
+`bin/release --dry-run` does all of it up to the tag and stops, leaving the
+verified archive in `dist/`. A real release of the same commit then reuses
+that archive instead of running the checks and building again (`==> Reusing
+the archive a dry run checked and built for 0123456789ab`), verifying it
+again first, as hard as a new one; `--fresh` builds it anew.
+
 ### Running checks side by side
 
 An app's checks, and the builds a package waits on, can run at once rather

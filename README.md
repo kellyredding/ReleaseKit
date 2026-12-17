@@ -110,6 +110,23 @@ An app moving from 0.7 changes what each of these touches:
   such a file in a hook of its own moves it there and drops the hook's
   removal (its `make install-test` keeps naming it with `--retired`); an app
   that names none changes nothing.
+- **An app's `update` waits out SIGHUP and SIGTERM too, beside SIGINT and
+  SIGQUIT** (`RULES.md`, rule 13): a hang-up or a `TERM` to its process
+  group ends it only once the helper has, with 128 + N, and `make
+  forwarder-test`'s check 4 sends each of the four to the whole group. A
+  bash app on `rk_update_forward` changes nothing; a program with a
+  forwarder of its own adds the two signals to those it ignores around the
+  wait (and gives the helper their defaults), or drops it for ReleaseKit's
+  own, `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, the
+  vendored `update-forward.sh` embedded when it is built ("A program in
+  another language"), which waits out all four for it.
+- **An app whose update and doctor are flags** (`example-tool --update`,
+  `example-tool --doctor`) sets `RK_UPDATE_COMMAND` to its update, and
+  `make forwarder-test` takes both with `--update-command` and
+  `--doctor-command`, so it is held to rule 13 as every app is; it stops
+  reading its own options at the flag, since check 2's first words after it,
+  `--version 1.2.3`, must reach the helper. An app whose update is a word
+  changes nothing.
 
 ### What 0.7.0 breaks
 
@@ -296,7 +313,8 @@ check: lint releasekit-check
   test's status.
 - **`make forwarder-test`** runs `vendor/ReleaseKit/test/forwarder
   $(RK_FORWARDER_TEST_ARGS)`, `--app APP`, `--doctor` when the app has a
-  doctor, and the app's built program: it holds the program's `update`, and
+  doctor, `--update-command` and `--doctor-command` when they are flags
+  (`--update-command "example-tool --update"`), and the app's built program: it holds the program's `update`, and
   its `doctor`, to `RULES.md`'s rule 13 ("The forwarder test", below). The app's `make check` runs it after its build.
 - **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
   targets it ran: on a clean tree it records the gate as passed on that
@@ -1873,7 +1891,7 @@ reaches ReleaseKit.
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
-| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
+| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line): a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
@@ -2190,7 +2208,7 @@ exits 1 at the first failure, keeping the sandbox for inspection.
 ## The forwarder test
 
 ```bash
-test/forwarder --app APP [--doctor] PROGRAM
+test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] PROGRAM
 ```
 
 Holds an app's `update` to `RULES.md`'s rule 13, whatever its program is
@@ -2198,20 +2216,28 @@ written in. `PROGRAM` is the app's built program and `APP` the name its line
 gives (`RK_DISPLAY_NAME`, else `RK_TOOL`). A copy of the program, alone in a
 sandbox folder with a stand-in `releasekit-update` beside it, is run as
 `PROGRAM update WORDS` in an environment of nothing but a sandbox `HOME` and
-`TMPDIR`, `PATH` and `LANG`, and must:
+`TMPDIR`, `PATH` and `LANG`. An app whose update and doctor are flags of its
+own (`example-tool --update`, `example-tool --doctor`) gives them as the
+user types them, `--update-command "example-tool --update"`, the same words
+as its `RK_UPDATE_COMMAND`, and `--doctor-command "example-tool --doctor"`
+(which implies `--doctor`): the copy is run with the words after the
+command's first word, `PROGRAM --update WORDS`. It must:
 
 1. run the helper beside it as its child, never `exec`, and end only once
    the helper has; never a `releasekit-update` found on `PATH`, where the
    test puts a decoy first, which must not run in any check, with no helper
    beside the program (5 and 8) included;
-2. pass the words after `update` through as given, an empty one and one with
-   spaces included, `--doctor` first too (so `update --doctor` runs
-   ReleaseKit's doctor), and its stdin;
+2. pass the words after `update` through as given and unparsed, `--version
+   1.2.3` first (a flag the app may take as its own, which after the update
+   is the update's: an app stops reading its own options at its update),
+   an empty one and one with spaces included, `--doctor` first too (so
+   `update --doctor` runs ReleaseKit's doctor), and its stdin;
 3. exit with the helper's status;
 4. exit 128 + N when a signal N ends the helper (143 for `TERM`, 137 for
-   `KILL`), and, after Ctrl-C (`SIGINT` to its whole process group, as a
-   terminal sends it, which the stand-in takes a second to clean up after),
-   end only once the helper has, exiting 130;
+   `KILL`), and, after each of `SIGINT` (Ctrl-C), `SIGQUIT`, `SIGHUP` and
+   `SIGTERM` to its whole process group, as a terminal, a closed one or a
+   stop sends it (which the stand-in takes a second to clean up after), end
+   only once the helper has, exiting 128 + N (130, 131, 129, 143);
 5. with no helper beside it, exit 1, printing nothing on stdout and on
    stderr only ReleaseKit's line, naming `APP` and the copy's folder; and
    with one there that can't be run, first a file that isn't executable,
@@ -2374,15 +2400,18 @@ app's program is written in, Swift included, its `update` command:
 - finds `releasekit-update` beside its own executable, resolved through links,
   so in `RK_ROOT_DIR/bin`, never on `PATH`;
 - runs it as a child, never `exec`, with the words after `update` as they were
-  given and its own stdin, stdout and stderr: anything the app holds around
+  given, unparsed (an app whose update is a flag, `example-tool --update`,
+  stops reading its own options there, so `--version 1.2.3` after it is the
+  update's), and its own stdin, stdout and stderr: anything the app holds around
   the run (a lock, a marker that an install is under way) stays its own, held
   until the helper ends;
 - waits for it and exits with its status, 128 + N when a signal N ended it;
-- at Ctrl-C, which the terminal sends the app and the helper both, keeps
-  waiting: it ignores `SIGINT` and `SIGQUIT` while the helper runs (a trap,
+- at Ctrl-C, which the terminal sends the app and the helper both, and at
+  a hang-up or a `TERM` to their process group, keeps waiting: it waits out
+  `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` while the helper runs (a trap,
   or `SIG_IGN` around the wait with the helper given their defaults back, as
-  `system(3)` does), so the helper ends first, cleaning up as it must, and
-  the app exits 130 (128 + `SIGINT`'s 2);
+  `system(3)` does the first two), so the helper ends first, cleaning up as
+  it must, and the app exits 128 + N (130 after Ctrl-C, 128 + `SIGINT`'s 2);
 - has no help or words of its own: `update help` is the helper's;
 - refuses when there is no helper beside it (a build run from a checkout,
   say), exiting 1 with nothing on stdout and ReleaseKit's line on stderr,
@@ -2442,6 +2471,48 @@ OBSERVED (Swift 6.4.4 Foundation's `Process.run()`, Crystal 1.18.2's
 Crystal's runs it through a shell. Every app, bash included, holds its
 built program to all of the above, each line word for word, with
 `make forwarder-test` ("The forwarder test").
+
+**Or, in place of a forwarder of its own, it runs ReleaseKit's,** the text
+of the vendored `scripts/update-forward.sh` embedded in the program when it
+is built, so it words, checks and waits out nothing itself:
+
+```text
+/bin/bash -c TEXT releasekit-forward update APP PROGRAM [WORD]...
+/bin/bash -c TEXT releasekit-forward doctor APP PROGRAM [WORD]...
+```
+
+`APP` is the app's name for its lines (`RK_DISPLAY_NAME`, else `RK_TOOL`),
+`PROGRAM` the program's own executable, as the system names it (links are
+resolved there), and the `WORD`s every word after its update or doctor.
+For the update the program execs bash, never runs it as a child: bash keeps
+the program's process and runs the helper as its own child,
+`rk_update_forward` and all, so the helper's status and signals are bash's
+to wait for. A forwarder in C linked into the program instead would lose the
+helper's status wherever the language's runtime reaps children itself, as
+Crystal's does. An exec gives up what the program holds that doesn't
+survive it (a lock on a file opened close-on-exec), so an app that holds
+something around its update copies the lines instead. For the doctor it
+runs bash as a child, as its own checks follow: bash says ReleaseKit's
+doctor line when there is no helper, and otherwise execs the helper with
+`--doctor` and the words, so the helper is the program's child and its
+status the child's. Sourced, the file runs nothing; run any other way, it
+exits 2 with its usage.
+
+- **Crystal** embeds it at compile time, `RK_FORWARD =
+  {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward.sh") }}`
+  (the path from the source file), and calls `Process.exec("/bin/bash",
+  ["-c", RK_FORWARD, "releasekit-forward", "update", "Example Tool",
+  Process.executable_path.not_nil!] + words)`; its doctor runs the same with
+  `doctor` through `Process.run`, its output and error inherited, and reads
+  the status.
+- **Swift** has its build write the file into a source of its own as a raw
+  string literal (`let rkForward = #"""` … `"""#`, from a Makefile step or a
+  build-tool plugin, before `swift build`), and calls `execv("/bin/bash",
+  …)` with the same words, `Bundle.main.executablePath` as `PROGRAM`; its
+  doctor starts the same through `Process` and waits for it.
+
+The program finds nothing on `PATH` for it, and `make forwarder-test` holds
+the built program to rule 13 as it does any other.
 
 **The app's `doctor`, when it has one, forwards the same way.** It runs
 `releasekit-update --doctor` beside its own executable first, as a child,

@@ -133,11 +133,16 @@ is not checked there.
 
 13. **The app's `update` only forwards to `releasekit-update`, and when it
     can't, says one of ReleaseKit's two lines.** It runs the
-    helper beside its program, links resolved, as a child, with the words
-    after `update`, and exits with its status, 128 + N after a signal N.
-    Ctrl-C at the terminal reaches it and the helper both: it ignores SIGINT
-    and SIGQUIT while it waits, the helper getting their defaults, so it ends
-    only once the helper has, with 130. With none there, it exits 1, printing nothing on stdout and on stderr
+    helper beside its program, links resolved, as a child, with every word
+    after `update` (or after the flag an app's update is, `--update`), as
+    given and unparsed, and exits with its status, 128 + N after a signal N.
+    A signal to its whole process group reaches it and the helper both
+    (Ctrl-C at the terminal, a hang-up when the terminal closes, a TERM): it
+    waits out SIGINT, SIGQUIT, SIGHUP and SIGTERM while the helper runs, the
+    helper getting their defaults, so it ends only once the helper has, with
+    128 + N (130 after Ctrl-C). A program may exec `/bin/bash` with
+    ReleaseKit's forwarder in its place, which keeps its process and runs the
+    helper as its child. With none there, it exits 1, printing nothing on stdout and on stderr
     only this line, word for word, `FOLDER` the folder its program is in and
     `APP` the app's name:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`
@@ -148,7 +153,9 @@ is not checked there.
     A bash program gets all of it from `update-forward.sh`'s
     `rk_update_forward`, but for a file that starts as a program does and
     that the system still won't start (one for another architecture, say),
-    which bash words itself; a program in another language copies the lines. Its
+    which bash words itself; a program in another language runs that file's
+    text, embedded when it is built, through `/bin/bash -c TEXT
+    releasekit-forward update APP PROGRAM WORDS`, or copies the lines. Its
     `doctor`, when it has one, runs the helper with `--doctor` first the
     same way, exits non-zero when it finds anything off, and with none there
     says ReleaseKit's doctor line on stderr, word for word:
@@ -159,13 +166,14 @@ is not checked there.
     helper's alone, since the update passes `--doctor` through like any word.
     - Not checked by `test/installer`: the app's program is, by
       `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
-      of it alone in a folder with a stand-in helper beside it. Check 1: the
+      of it alone in a folder with a stand-in helper beside it, run with
+      `update` (or the words `--update-command` gives, an app's flag). Check 1: the
       helper runs as its child, never exec'd, and it waits for it; 2: the
       words after `update`, `--doctor` first among them, and stdin, reach the
       helper as given; 3: it exits
       with the helper's status; 4: 128 + N after a signal N ends the helper,
-      and after Ctrl-C to its whole process group, 130 once the helper has
-      ended;
+      and after each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its
+      whole process group, 128 + N once the helper has ended;
       5: with no helper there, it exits 1 with that line alone, on stderr,
       and with one there that isn't executable, or is but isn't a program,
       it runs neither and exits 1 with the second line alone; and, given

@@ -200,5 +200,34 @@ rkt_check "the README quotes the doctor's line word for word, on a line of its o
   grep -qxF -- "$doctor_line" "$rkt_root/README.md"
 rkt_check "sourcing it runs nothing and says nothing" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
+rkt_check "...sourced by a program called releasekit-forward, nothing either" \
+  test "$(env -i /bin/bash -c '. "$1"; echo sourced' releasekit-forward "$forward" 2>&1)" = sourced
+# Its text as bash's command, as a program in another language runs it
+# (test/forwarder-spec holds a compiled one to rule 13 through it).
+forward_text="$(cat "$forward")"
+usage_line="usage: bash -c TEXT releasekit-forward update|doctor APP PROGRAM [WORD]..."
+for words in "" "update" "update Example" "repair Example /bin/true"; do
+  # shellcheck disable=SC2086 # the words, split
+  said="$(env -i /bin/bash -c "$forward_text" releasekit-forward $words 2>&1)" && status=0 || status=$?
+  rkt_check "run as releasekit-forward with '$words': exits 2 with its usage" test "$status/$said" = "2/$usage_line"
+done
+mkdir -p "$rkt_tmp/forward-mode/bin"
+cp /usr/bin/true "$rkt_tmp/forward-mode/bin/example-tool"
+said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward doctor "Example Tool" \
+  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+rkt_check "run as releasekit-forward doctor with no helper: exits 1, saying the doctor's line" \
+  test "$status/$said" = "1/$want"
+printf '#!/bin/bash\necho "helper pid $$ words $*"\nexit 4\n' >"$rkt_tmp/forward-mode/bin/releasekit-update"
+chmod +x "$rkt_tmp/forward-mode/bin/releasekit-update"
+said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text"'; echo "never after the exec"' releasekit-forward doctor "Example Tool" \
+  "$rkt_tmp/forward-mode/bin/example-tool" --apps-dir "/Apps Folder" 2>&1)" && status=0 || status=$?
+rkt_check "run as releasekit-forward doctor: execs the helper with --doctor and the words, its status bash's" \
+  test "$status/${said#helper pid * }" = "4/words --doctor --apps-dir /Apps Folder"
+said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward update "Example Tool" \
+  "$rkt_tmp/forward-mode/bin/example-tool" --version 1.2.3 2>&1)" && status=0 || status=$?
+rkt_check "run as releasekit-forward update: runs the helper with the words as given, exiting with its status" \
+  test "$status/${said#helper pid * }" = "4/words --version 1.2.3"
 
 rkt_done update-forward-spec

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each stand-in program is expanded when it runs; fails_line is read in eval
 # test/forwarder against stand-in apps: a bash program forwarding through
-# update-forward.sh and a compiled one (fixtures/forwarder/forward.c) pass;
+# update-forward.sh, a compiled one (fixtures/forwarder/forward.c) and a
+# compiled one whose update and doctor are flags, exec'ing bash with the
+# file's text embedded (fixtures/forwarder/exec-forward.c), pass;
 # one breaking rule 13 one way each fails the check that holds it; and words
 # it doesn't take exit 2.
 set -euo pipefail
@@ -28,20 +30,21 @@ stand_in splits '"$h" $*'
 # Runs whatever releasekit-update PATH finds, beside it or not.
 stand_in onpath 'releasekit-update "$@"'
 # Falls back to one PATH finds when there is none beside it.
-stand_in fallsback 'if [ -x "$h" ]; then "$h" "$@"; else releasekit-update "$@"; fi'
+# Each that should fail check 5 alone waits out the four signals, as rule 13 says.
+stand_in fallsback 'trap : INT QUIT HUP TERM; if [ -x "$h" ]; then "$h" "$@"; else releasekit-update "$@"; fi'
 stand_in nodoctor 'if [ "${1:-}" = --doctor ]; then shift; fi; "$h" "$@"'
 stand_in zero '"$h" "$@"; exit 0'
 stand_in signal '"$h" "$@"; s=$?; [ "$s" -lt 128 ] || s=1; exit "$s"'
 # Ends at Ctrl-C at once, leaving the helper still at work.
 stand_in quits 'trap "exit 130" INT; "$h" "$@" <&0 & wait $!; exit $?'
-stand_in words "[ -x \"\$h\" ] || { echo 'Error: releasekit-update is missing; reinstall Example Tool.' >&2; exit 1; }; \"\$h\" \"\$@\""
+stand_in words "trap : INT QUIT HUP TERM; [ -x \"\$h\" ] || { echo 'Error: releasekit-update is missing; reinstall Example Tool.' >&2; exit 1; }; \"\$h\" \"\$@\""
 # Says there is none for a helper that is there but not executable.
 stand_in nonefornoexec "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
 [ -x "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }; rk_update_forward "$0" "$@"'
 # Runs an executable file that isn't a program, which bash runs as a script.
 stand_in runsany "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
 [ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
-[ -x "$h" ] || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }; "$h" "$@"'
+[ -x "$h" ] || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }; trap : INT QUIT HUP TERM; "$h" "$@"'
 # Usage: doctor_in NAME BODY: a bash program whose update forwards through
 # rk_update_forward and whose doctor runs BODY, $h the helper beside it.
 doctor_in() {
@@ -53,7 +56,27 @@ doctor_in() {
 doctor_in doctor-good 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "the app'"'"'s own checks: ok"; exit "$s"'
 doctor_in doctor-zero 'rk_doctor_forward "$0" "$@" || true; exit 0'
 doctor_in doctor-words '[ -x "$h" ] || { echo "Error: releasekit-update is missing; reinstall Example Tool." >&2; exit 1; }; "$h" --doctor "$@"'
+# Waits out SIGINT and SIGQUIT alone, as 0.7.0's rule said.
+stand_in intonly 'trap : INT QUIT; "$h" "$@"; exit $?'
 xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
+# An app whose update and doctor are flags, through update-forward.sh's text,
+# embedded when it is built as a C string, as a program in another language
+# embeds the vendored file.
+mkdir -p "$rkt_tmp/include"
+{
+  printf 'static const char RK_FORWARD_TEXT[] = {\n'
+  xxd -i <"$rkt_root/scripts/update-forward.sh"
+  printf ', 0x00};\n'
+} >"$rkt_tmp/include/forward-text.h"
+xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -I "$rkt_tmp/include" \
+  -o "$apps/exec-forward" "$here/fixtures/forwarder/exec-forward.c"
+# Flags too, but its own options read before the update's: --version after
+# --update answers as the app's own.
+printf '%s\n' '#!/bin/bash' "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'" \
+  'for w in "$@"; do [ "$w" != --version ] || { echo "example-tool 0.0.1"; exit 0; }; done' \
+  '[ "${1:-}" = --update ] || exit 0' 'shift' 'rk_update_forward "$0" "$@"' >"$apps/parses-all"
+chmod +x "$apps/parses-all"
+flags=(--update-command "example-tool --update" --doctor-command "example-tool --doctor")
 
 # Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
 forwarder() { rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" "$@"; }
@@ -74,6 +97,13 @@ rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tm
 forwarder --app "Example Tool" --doctor "$apps/doctor-good"
 rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
   eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+forwarder --app "Example Tool" "${flags[@]}" "$apps/exec-forward"
+rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 too" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+rkt_check "...--version after --update reaching the helper, the words after the flag named" \
+  rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
+rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
+  rkt_says "SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has"
 
 echo "test/forwarder: forwarders that don't"
 forwarder --app "Example Tool" "$apps/execs"
@@ -95,6 +125,12 @@ forwarder --app "Example Tool" "$apps/signal"
 fails "a signal's status turned into 1" 4 "SIGTERM ended the helper and the program exited 1, not 143"
 forwarder --app "Example Tool" "$apps/quits"
 fails "ending at Ctrl-C before the helper has" 4 "Ctrl-C ended the program before the helper had ended"
+forwarder --app "Example Tool" "$apps/intonly"
+fails "waiting out SIGINT and SIGQUIT alone" 4 "SIGHUP to its process group ended the program before the helper had ended"
+forwarder --app "Example Tool" "${flags[@]}" "$apps/parses-all"
+fails "flags, the app's own options read past the update's" 2 "the words after --update reached the helper changed"
+forwarder --app "Example Tool" "$apps/exec-forward"
+fails "flags, run as update without --update-command" 1 "the helper beside the program never ran"
 forwarder --app "Example Tool" "$apps/words"
 fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
 forwarder --app "Other Tool" "$apps/forward"
@@ -113,7 +149,11 @@ fails "--doctor, its own words for a missing helper" 8 "with no helper beside it
 
 echo "test/forwarder: words it doesn't take"
 forwarder "$apps/good"
-rkt_check "no --app: exits 2 with its usage" eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] PROGRAM"'
+rkt_check "no --app: exits 2 with its usage" \
+  eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] PROGRAM"'
+forwarder --app "Example Tool" --update-command "--update" "$apps/exec-forward"
+rkt_check "--update-command of one word: exits 2, saying it takes the command as typed" \
+  eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --update-command takes the command as the user types it, the app'"'"'s name first, not '"'"'--update'"'"'"'
 forwarder --app "Example Tool" "$apps/nothing-here"
 rkt_check "no program there: exits 2, saying so" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: no program at $apps/nothing-here"'
 forwarder --app "Example Tool" --sideways "$apps/good"

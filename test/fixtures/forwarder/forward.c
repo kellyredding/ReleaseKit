@@ -30,19 +30,22 @@ static int forward_update(char **words) {
         return 1;
     }
     words[0] = helper;
-    // Ctrl-C reaches the helper and this program both: this one ignores it,
-    // and SIGQUIT, while it waits, as system(3) does, and the helper gets
-    // their defaults back, so it ends first and its status is this one's.
-    struct sigaction ignore = {0}, oldint, oldquit;
+    // Ctrl-C, or a hang-up or TERM to the process group, reaches the helper
+    // and this program both: this one ignores SIGINT, SIGQUIT, SIGHUP and
+    // SIGTERM while it waits, as system(3) does the first two, and the helper
+    // gets their defaults back, so it ends first and its status is this one's.
+    static const int waited_out[] = {SIGINT, SIGQUIT, SIGHUP, SIGTERM};
+    enum { waited_count = sizeof(waited_out) / sizeof(waited_out[0]) };
+    struct sigaction ignore = {0}, old[waited_count];
     ignore.sa_handler = SIG_IGN;
-    sigaction(SIGINT, &ignore, &oldint);
-    sigaction(SIGQUIT, &ignore, &oldquit);
     posix_spawnattr_t attr;
     sigset_t defaults;
     posix_spawnattr_init(&attr);
     sigemptyset(&defaults);
-    sigaddset(&defaults, SIGINT);
-    sigaddset(&defaults, SIGQUIT);
+    for (int i = 0; i < waited_count; i++) {
+        sigaction(waited_out[i], &ignore, &old[i]);
+        sigaddset(&defaults, waited_out[i]);
+    }
     posix_spawnattr_setsigdefault(&attr, &defaults);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
     int spawned = posix_spawn(&pid, helper, NULL, &attr, words, environ);
@@ -50,8 +53,7 @@ static int forward_update(char **words) {
     if (spawned == 0) {
         while (waitpid(pid, &status, 0) < 0) {}
     }
-    sigaction(SIGINT, &oldint, NULL);
-    sigaction(SIGQUIT, &oldquit, NULL);
+    for (int i = 0; i < waited_count; i++) sigaction(waited_out[i], &old[i], NULL);
     if (spawned != 0) {
         fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
                 folder, "Example Tool", "Example Tool");

@@ -535,24 +535,58 @@ rkp_update_key() {
 rkp_update_private() {
   [[ -d "$1" && ! -L "$1" && -O "$1" && "$(stat -f %Lp "$1")" == 700 ]]
 }
-# Builds and checks each slice under FOLDER, into rkp_update_slices; 1 at the
-# first that fails, saying why in rkp_update_why (empty when swift's build
-# failed, its output in rkp_update_log). Usage: rkp_update_build FOLDER
+# Builds and checks ARCH's slice under FOLDER/ARCH, swift's output on stdout
+# and stderr, leaving the slice's path in rkp_update_out/ARCH.path; 1 when it
+# fails, saying why in rkp_update_out/ARCH.why unless swift's build failed.
+# Usage: rkp_update_slice ARCH FOLDER
+rkp_update_slice() {
+  local slice swift
+  swift=(swift build -c release --product releasekit-update --package-path "$rkp_update_pkg"
+    --scratch-path "$2/$1" --triple "$1-apple-macosx$RK_MIN_MACOS.0")
+  "${swift[@]}" || return 1
+  slice="$("${swift[@]}" --show-bin-path 2>/dev/null)" \
+    || { echo "swift couldn't say where it built releasekit-update for $1" >"$rkp_update_out/$1.why"; return 1; }
+  slice+=/releasekit-update
+  rkp_update_slice_ok "$slice" "$1" \
+    || { echo "swift built no releasekit-update for $1 and macOS $RK_MIN_MACOS at $slice" >"$rkp_update_out/$1.why"; return 1; }
+  printf '%s\n' "$slice" >"$rkp_update_out/$1.path"
+}
+# Builds and checks each slice under FOLDER, two side by side, each in a job
+# of its own with its own log, into rkp_update_slices, setting rkp_update_built.
+# When one fails, rkp_update_why says why, or, empty when swift's build failed,
+# rkp_update_failed names the slices and rkp_update_log holds their logs.
+# Called bare: the runner refuses an if, || or &&. Usage: rkp_update_build FOLDER
 rkp_update_build() {
-  local arch slice swift
+  local rkp_arch rkp_slice rkp_status=0 rkp_scratch="$1"
   rkp_update_slices=()
   rkp_update_why=""
-  for arch in "${rkp_update_archs[@]}"; do
-    swift=(swift build -c release --product releasekit-update --package-path "$rkp_update_pkg"
-      --scratch-path "$1/$arch" --triple "$arch-apple-macosx$RK_MIN_MACOS.0")
-    "${swift[@]}" >"$rkp_update_log" 2>&1 || return 1
-    slice="$("${swift[@]}" --show-bin-path 2>/dev/null)" \
-      || { rkp_update_why="swift couldn't say where it built releasekit-update for $arch"; return 1; }
-    slice+=/releasekit-update
-    rkp_update_slice_ok "$slice" "$arch" \
-      || { rkp_update_why="swift built no releasekit-update for $arch and macOS $RK_MIN_MACOS at $slice"; return 1; }
-    rkp_update_slices+=("$slice")
+  rkp_update_failed=""
+  rkp_update_built=true
+  rm -rf "${rkp_update_out:?}"
+  mkdir -p "$rkp_update_out"
+  if (( ${#rkp_update_archs[@]} == 1 )); then
+    rkp_update_slice "${rkp_update_archs[0]}" "$rkp_scratch" >"$rkp_update_log" 2>&1 || rkp_status=1
+  else
+    # In this job's own shell, so the package's rk_job is untouched.
+    # shellcheck disable=SC2329 # called by rk_side_by_side
+    rk_job() { rkp_update_slice "$1" "$rkp_scratch"; }
+    RK_FAILED=()
+    set +e
+    rk_side_by_side --stop-on-failure "$rkp_update_out" "${rkp_update_archs[@]}" >"$rkp_update_log" 2>&1
+    rkp_status=$?
+    set -e
+    (( ${#RK_FAILED[@]} == 0 )) || rkp_update_failed=" for $(rkp_join "${RK_FAILED[@]}")"
+  fi
+  for rkp_arch in "${rkp_update_archs[@]}"; do
+    if [[ -z "$rkp_update_why" && -f "$rkp_update_out/$rkp_arch.why" ]]; then
+      read -r rkp_update_why <"$rkp_update_out/$rkp_arch.why" || true
+    fi
+    if [[ -f "$rkp_update_out/$rkp_arch.path" ]]; then
+      read -r rkp_slice <"$rkp_update_out/$rkp_arch.path"
+      rkp_update_slices+=("$rkp_slice")
+    fi
   done
+  (( rkp_status == 0 && ${#rkp_update_slices[@]} == ${#rkp_update_archs[@]} )) || rkp_update_built=false
 }
 # Usage: rkp_update_folder FOLDER: FOLDER, made if need be, when it is private;
 # otherwise the run's own, where the build starts cold.
@@ -567,23 +601,22 @@ rkp_update_job() {
   rk_say "Building ReleaseKit's releasekit-update"
   rkp_update_pkg="$(cd "$rkp_dir/.." && pwd)"
   rkp_update_log="$RK_LOG_DIR/releasekit-update.log"
+  rkp_update_out="$RK_LOG_DIR/releasekit-update-slices"
   rkp_update_sum="$(rkp_update_key "$rkp_update_pkg")" \
     || rk_die "couldn't read what releasekit-update's build depends on in $rkp_update_pkg"
   rkp_update_dir="$(rkp_update_folder "${TMPDIR:-/tmp}/releasekit-update-build.$rkp_update_sum")"
-  rkp_update_built=true
-  rkp_update_build "$rkp_update_dir" || rkp_update_built=false
+  rkp_update_build "$rkp_update_dir"
   # Anything in a kept folder may be what failed, so it goes, and the build
   # starts again cold.
   if ! $rkp_update_built && [[ "$rkp_update_dir" != "$RK_LOG_DIR/releasekit-update" ]]; then
     rm -rf "${rkp_update_dir:?}"
     rkp_update_dir="$(rkp_update_folder "$rkp_update_dir")"
-    rkp_update_built=true
-    rkp_update_build "$rkp_update_dir" || rkp_update_built=false
+    rkp_update_build "$rkp_update_dir"
   fi
   if ! $rkp_update_built; then
     [[ -z "$rkp_update_why" ]] || rk_die "$rkp_update_why"
     cat "$rkp_update_log" >&2
-    rk_die "swift couldn't build releasekit-update; its log: $rkp_update_log"
+    rk_die "swift couldn't build releasekit-update$rkp_update_failed; its log: $rkp_update_log"
   fi
   mkdir -p "$RK_LOG_DIR/helper"
   # One slice as it is: lipo would wrap it in a universal header.

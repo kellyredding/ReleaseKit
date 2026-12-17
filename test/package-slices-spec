@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and the app's own lines, are expanded when they run
+# package-core.sh's releasekit-update for an app on arm64 and x86_64, through
+# the sample app, signing ad hoc: both slices built at once, each in a build
+# folder of its own, joined into one binary holding both for the app's macOS;
+# either slice failing failing the package, naming it, with its log; and an
+# app on one architecture building its one slice as before. gh, op, security,
+# codesign and swift are fakes (codesign signs ad hoc for real), PATH holds
+# nothing else but the system's, and HOME is a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-slices-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+# A swift that builds releasekit-update as a stand-in, a C program compiled for
+# the triple it is given where Swift 6.4's build puts it under the scratch
+# path, logging each call and each scratch path it compiled in. Each build
+# logs "start ARCH SECONDS" as it begins and "end ARCH SECONDS" once it has
+# taken RKT_SWIFT_SLOW seconds (2). It fails for each architecture
+# RKT_SWIFT_FAILS lists, and builds for macOS 14 for each RKT_SWIFT_OLD lists.
+cat >"$fakebin/swift" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/swift"
+case "${1:-}" in
+  --version) echo "Swift version 6.4.4 (stand-in)"; exit 0 ;;
+  build) ;;
+  *) echo "fake swift: no answer for: swift $*" >&2; exit 1 ;;
+esac
+scratch="" triple="" show=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scratch-path) scratch="$2"; shift ;;
+    --triple) triple="$2"; shift ;;
+    --show-bin-path) show=true ;;
+  esac
+  shift
+done
+bin="$scratch/out/Products/Release"
+if $show; then
+  echo "$bin"
+  exit 0
+fi
+arch="${triple%%-*}"
+echo "start $arch $(date +%s)" >>"$RKT_LOGS/slices"
+sleep "${RKT_SWIFT_SLOW:-2}"
+echo "end $arch $(date +%s)" >>"$RKT_LOGS/slices"
+case " ${RKT_SWIFT_FAILS:-} " in
+  *" $arch "*) echo "error: a stand-in failure building for $arch" >&2; exit 1 ;;
+esac
+target="$triple"
+case " ${RKT_SWIFT_OLD:-} " in *" $arch "*) target="$arch-apple-macosx14.0" ;; esac
+mkdir -p "$bin"
+printf 'int main(void) { return 0; }\n' | xcrun clang -target "$target" -x c -o "$bin/releasekit-update" -
+printf '%s\n' "$scratch" >>"$RKT_LOGS/swift-compiled"
+EOF
+chmod +x "$fakebin/swift"
+export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT MAKEFLAGS MAKELEVEL
+unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+export RK_REAL_HOME="$rkt_tmp/real home"
+mkdir -p "$RK_REAL_HOME"
+
+# The sample app shipping releasekit-update, on RKT_ARCHS (arm64 and x86_64)
+# and macOS 15.
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+printf '%s\n' \
+  'RK_MIN_MACOS=15' \
+  'RK_ARCHS="${RKT_ARCHS:-arm64 x86_64}"' \
+  'RK_HELPERS="releasekit-update"' \
+  'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' >>"$app/bin/lib/app.sh"
+printf 'installer=own\n' >>"$app/releasekit.conf"
+rkt_git -C "$app" commit -qam "sample-tool's helper on both architectures for the spec"
+
+out="$rkt_tmp/dist"
+helper="$rkt_tmp/unpacked/sample-tool/bin/releasekit-update"
+# Usage: package [ENV]...: bin/package --local --sign adhoc, with a TMPDIR of
+# the run's own, so the helper's build folder starts cold, and its archive
+# unpacked when it wrote one.
+package() {
+  : >"$rkt_tmp/logs/codesign"
+  : >"$rkt_tmp/logs/swift"
+  : >"$rkt_tmp/logs/slices"
+  : >"$rkt_tmp/logs/swift-compiled"
+  rm -rf "${out:?}" "${rkt_tmp:?}/unpacked" "${rkt_tmp:?}/helper-tmp"
+  mkdir -p "$rkt_tmp/unpacked" "$rkt_tmp/helper-tmp"
+  rkt_run "$app" env TMPDIR="$rkt_tmp/helper-tmp" "$@" bin/package --local --sign adhoc --out "$out"
+  [ ! -f "$out/$RKT_ASSET" ] || tar -xzf "$out/$RKT_ASSET" -C "$rkt_tmp/unpacked"
+}
+# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
+minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+# Usage: at_once: both slices started before either ended.
+at_once() { test "$(cut -d' ' -f1 "$rkt_tmp/logs/slices" | tr '\n' ' ')" = "start start end end "; }
+nothing_written() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"; }
+
+echo "package-core: releasekit-update's two slices, side by side"
+
+package
+rkt_check "an app on arm64 and x86_64: packages, its helper one binary holding both" \
+  eval 'test "$rkt_status" = 0 && lipo "$helper" -verify_arch arm64 && lipo "$helper" -verify_arch x86_64'
+rkt_check "...both slices built at once, each started before either ended" \
+  eval 'at_once || { sed "s/^/        /" "$rkt_tmp/logs/slices" >&2; false; }'
+rkt_check "...each for macOS 15, the app's, as when built one after the other" \
+  test "$(lipo -archs "$helper")/$(minos_of "$helper")" = "x86_64 arm64/15.0 15.0"
+rkt_check "...each by its triple" \
+  eval 'grep -q -- "--triple arm64-apple-macosx15.0" "$rkt_tmp/logs/swift" && grep -q -- "--triple x86_64-apple-macosx15.0" "$rkt_tmp/logs/swift"'
+rkt_check "...each in a build folder of its own" \
+  eval 'test "$(sort -u "$rkt_tmp/logs/swift-compiled" | grep -c .)" = 2 \
+    && grep -q "/arm64$" "$rkt_tmp/logs/swift-compiled" && grep -q "/x86_64$" "$rkt_tmp/logs/swift-compiled"'
+rkt_check "...signed under the app's prefix" \
+  test "$(codesign -dv "$helper" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
+
+echo "package-core: a slice that fails"
+
+for arch in x86_64 arm64; do
+  package RKT_SWIFT_FAILS="$arch"
+  rkt_check "$arch's slice failing: exits 1, naming it" \
+    eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update for $arch; its log:"'
+  rkt_check "...with that slice's log" rkt_says "error: a stand-in failure building for $arch"
+  rkt_check "...as the package's releasekit-update job" rkt_says "releasekit-update FAILED in"
+  rkt_check "...nothing signed or written" nothing_written
+done
+package RKT_SWIFT_OLD=x86_64
+rkt_check "x86_64's slice built for another macOS than the app's: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift built no releasekit-update for x86_64 and macOS 15 at" && nothing_written'
+
+echo "package-core: an app on one architecture"
+
+package RKT_ARCHS=arm64
+rkt_check "an app on arm64 alone: packages, its helper the one slice for macOS 15" \
+  eval 'test "$rkt_status" = 0 && test "$(lipo -archs "$helper")/$(minos_of "$helper")" = arm64/15.0'
+rkt_check "...built once, by its triple" \
+  eval 'test "$(grep -c "^start arm64 " "$rkt_tmp/logs/slices")/$(grep -c . "$rkt_tmp/logs/slices")" = 1/2 \
+    && grep -q -- "--triple arm64-apple-macosx15.0" "$rkt_tmp/logs/swift"'
+package RKT_ARCHS=arm64 RKT_SWIFT_FAILS=arm64
+rkt_check "...its slice failing: exits 1, with its log, as before" \
+  eval 'test "$rkt_status" = 1 && rkt_says "error: a stand-in failure building for arm64" && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update; its log:"'
+
+rkt_done package-slices-spec

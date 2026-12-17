@@ -12,8 +12,9 @@
 # with what to change (rk_gate_why); its contents and
 # its store, this user's alone; the start read
 # once a checkout, by the makes a gate starts too; and gates.sh's trust of it,
-# for its gate and the targets it covers, by commit, kit, toolchain and time.
-# PATH holds nothing but the system's, and HOME is a sandbox.
+# for its gate and the targets it covers, by commit, kit, toolchain and time;
+# and bin/install-test trusting the real home's record for this commit, and
+# only that. PATH holds nothing but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-gate-record-spec.XXXXXX")"
@@ -289,5 +290,56 @@ rkt_check "a record its group may write: no" eval '! trusted check'
 chmod 600 "$record"
 printf 'not a record\n' >"$store/$head_commit/check"
 rkt_check "a file that isn't a record: no" eval '! trusted check'
+
+echo "bin/install-test: the real home's record for this commit"
+
+# The spec's HOME stands for the real home bin/install-test packages beside
+# (RK_REAL_HOME): make check records there. Each run packages in a sandbox of
+# its own, side by side, with gh a fake that is signed in: the app as
+# recorded, a copy with changes, a copy at a later commit, the app with a
+# real home that has no record, and one whose record its group may write.
+rm -rf "${store:?}"
+rkt_run "$app" make check
+it="$rkt_tmp/it"
+mkdir -p "$it/bin" "$it/no-record-home"
+printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$it/bin/gh"
+chmod +x "$it/bin/gh"
+cp -R "$app" "$it/dirty-app"
+: >"$it/dirty-app/untracked"
+cp -R "$app" "$it/later-app"
+rkt_git -C "$it/later-app" commit -q --allow-empty -m "a later commit"
+mkdir -p "$it/loose-home/Library/Caches"
+cp -Rp "$HOME/Library/Caches/ReleaseKit" "$it/loose-home/Library/Caches/"
+chmod g+w "$it/loose-home/Library/Caches/ReleaseKit/gate-records/$head_commit/check"
+real_store_before="$(find "$store" -print0 | xargs -0 stat -f '%N %p %m %z')"
+cat >"$it/run" <<'EOF'
+#!/usr/bin/env bash
+# Usage: run NAME APP REAL-HOME: bin/install-test in APP, its output in NAME.out
+# and its status in NAME.status.
+mkdir -p "$RKT_IT/$1-tmp"
+status=0
+(cd "$2" && env PATH="$RKT_IT/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$RKT_IT/$1-tmp" RK_REAL_HOME="$3" \
+  vendor/ReleaseKit/bin/install-test --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool) \
+  >"$RKT_IT/$1.out" 2>&1 || status=$?
+echo "$status" >"$RKT_IT/$1.status"
+EOF
+chmod +x "$it/run"
+printf '%s\n' "recorded $app $HOME" "dirty $it/dirty-app $HOME" "later $it/later-app $HOME" \
+  "no-record $app $it/no-record-home" "loose $app $it/loose-home" | RKT_IT="$it" xargs -P 5 -n 3 "$it/run"
+# Usage: it_ran NAME: the run passed the installer test, running the gate
+# rather than trusting a record.
+it_ran() {
+  cp "$it/$1.out" "$rkt_tmp/out"
+  test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "Already passed"
+}
+cp "$it/recorded.out" "$rkt_tmp/out"
+rkt_check "a record for this commit at the real home: the gate it covers not run again, the installer test passing" \
+  eval 'test "$(cat "$it/recorded.status")" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "Checking beside the build"'
+rkt_check "a tree with changes: the gate run" it_ran dirty
+rkt_check "another commit than the record's: the gate run" it_ran later
+rkt_check "no record at the real home: the gate run" it_ran no-record
+rkt_check "a record at the real home its group may write: never trusted through the copy, the gate run" it_ran loose
+rkt_check "the real home's store as it was: nothing written there" \
+  test "$(find "$store" -print0 | xargs -0 stat -f '%N %p %m %z')" = "$real_store_before"
 
 rkt_done gate-record-spec

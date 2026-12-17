@@ -513,7 +513,9 @@ check: lint releasekit-check
 - **`make install-test`** runs `vendor/ReleaseKit/bin/install-test
   $(RK_INSTALL_TEST_ARGS)`: in a sandbox `HOME`, under the keychain guard
   (`rk_sandbox_guard`, below), it packages with `bin/package --local --sign
-  adhoc`, gh's sign-in still lent through the real home, then runs
+  adhoc`, gh's sign-in still lent through the real home, and a gate of
+  `RK_PACKAGE_GATES` that the real home's record says passed on this very
+  commit isn't run again ("A gate's record"), then runs
   `vendor/ReleaseKit/test/installer` on the one archive that wrote, with the
   app's `install.sh`, `--pass --no-register`, and then the app's own
   arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
@@ -1275,6 +1277,16 @@ server-test:
   that is a link, is never trusted, nor written through. `bin/release
   --fresh` trusts none; the package step it starts then trusts only records
   written since the release began, its own gates' own.
+- **Trusted by `make install-test` too, from the real home.** Its package
+  runs with `HOME` a sandbox, whose store is empty, so `bin/install-test`
+  copies the real home's records for `HEAD` into it first, only where the
+  store would be trusted there: every folder of it and each record this
+  user's alone, no link. The real home is found from the password database,
+  never from `HOME`, as gh's sign-in is ("Fetching private packages"). The
+  package then holds each copy to the same commit, clean tree, kit and
+  toolchain, so `make check` then `make install-test` on a clean commit runs
+  the package gates `make check` covers once. Nothing is written to the real
+  home's store.
 - **Nor run narrowed by a release or a package.** A gate `bin/release` or
   `bin/package` runs itself is trusted as a record is, so before running any,
   each asks make the same question a gate's last line asks, through

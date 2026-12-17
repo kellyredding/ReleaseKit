@@ -382,7 +382,13 @@ says how in its README commit.
   in `RK_TOOLS`'s order then the kit's, so an app that lists `make` keeps its
   records. A record, its folder and the store are trusted and written only when they are
   this user's alone and no link, as `releasekit-update`'s build folder is.
-  `test/gate-record-spec` holds each.
+  `bin/install-test` packages under a sandboxed `HOME`, so it copies the
+  real home's records for `HEAD` into the sandbox's store, checking the real
+  store as `rk_gate_trusted` would before it copies, since a copy is this
+  user's whatever its source was; the package's own trust check then decides,
+  unchanged, and no variable points the core at another store. The real home
+  comes from the password database, as `git-credentials.sh` finds it, with
+  `RK_REAL_HOME` for the specs alone. `test/gate-record-spec` holds each.
 - `bin/package` runs its gates, `rk_build` and `releasekit-update` through
   `rk_side_by_side`, so it defines `rk_job`; an app's own `rk_job`, which an
   app may define at the top of `bin/package` for a run inside `rk_build`, is

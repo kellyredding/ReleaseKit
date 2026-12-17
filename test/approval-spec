@@ -273,87 +273,89 @@ rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
 rkt_jq_dir_found="${rkt_jq_dir_found%/*}"
 rkt_jq_dir="$rkt_jq_dir_found"
 
-# What the quote refusal offers: the message's own words around the first
-# place it names the app as a word of its own, whitespace made one space.
-# Usage: rkt_offers NAME MESSAGE EXAMPLE
-rkt_offers() {
-  rkt_named sample-tool "Sample Tool, sample-tool" "$2" "it's ready" "the message"
-  rkt_check "the quote refusal's example: $1" \
-    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name Sample Tool as a word of its own, though the message does: quote the words that name Sample Tool, e.g. \"$3\", with no need to ask again."
-}
-rkt_offers "the name first" "Sample Tool can go now, thanks" "Sample Tool can go"
-rkt_offers "the name last, with a full stop" "The notes look good, so release sample-tool." "so release sample-tool."
-rkt_offers "a name of two words across a line break" $'Notes are fine.\nRelease   sample\n tool now please' "fine. Release sample tool now please"
-rkt_offers "past a longer name holding it" "sample-tool-extras is fixed; release sample-tool today" "fixed; release sample-tool today"
-rkt_offers "with a possessive" "go with (Sample-Tool's) notes" "go with (Sample-Tool's) notes"
+if rkt_runs_unlooped; then
+  # What the quote refusal offers: the message's own words around the first
+  # place it names the app as a word of its own, whitespace made one space.
+  # Usage: rkt_offers NAME MESSAGE EXAMPLE
+  rkt_offers() {
+    rkt_named sample-tool "Sample Tool, sample-tool" "$2" "it's ready" "the message"
+    rkt_check "the quote refusal's example: $1" \
+      test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name Sample Tool as a word of its own, though the message does: quote the words that name Sample Tool, e.g. \"$3\", with no need to ask again."
+  }
+  rkt_offers "the name first" "Sample Tool can go now, thanks" "Sample Tool can go"
+  rkt_offers "the name last, with a full stop" "The notes look good, so release sample-tool." "so release sample-tool."
+  rkt_offers "a name of two words across a line break" $'Notes are fine.\nRelease   sample\n tool now please' "fine. Release sample tool now please"
+  rkt_offers "past a longer name holding it" "sample-tool-extras is fixed; release sample-tool today" "fixed; release sample-tool today"
+  rkt_offers "with a possessive" "go with (Sample-Tool's) notes" "go with (Sample-Tool's) notes"
 
-rkt_named sample-tool "" "release sample-tool" "release it"
-rkt_check "no WHAT: the refusal names the approving message" \
-  rkt_says "though the approving message does"
-rkt_named sample-tool "" "Go ahead" "release sample-tool"
-rkt_check "no WHAT: the message refusal names the approving message" \
-  test "$(cat "$rkt_tmp/out")" = "bin/release: the approving message doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
-rkt_named sample-tool "" "release sample-tool" ""
-rkt_check "an empty quote: refused as not naming it, saying how to quote" \
-  eval 'test "$rkt_status" = 1 && rkt_says "the quoted words don'"'"'t name sample-tool" && rkt_says "e.g. \"release sample-tool\""'
-rkt_named sample-tool "" "" "release sample-tool"
-rkt_check "an empty message: refused, saying to ask again" \
-  eval 'test "$rkt_status" = 1 && rkt_says "ask again for approval"'
-rkt_named sample-tool "" "Do you approve the release notes for sample-tool 1.2.3?" \
-  "Do you approve the release notes for sample-tool 1.2.3?" "decision d-0001's question"
-rkt_check "a question answered, passed as both: goes on" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
-rkt_named sample-tool "" "Do you approve the release notes for sample 1.2.3?" \
-  "Do you approve the release notes for sample 1.2.3?" "decision d-0001's question"
-rkt_check "a question answered that doesn't name it: exits 1, saying to ask again" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: decision d-0001's question doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+  rkt_named sample-tool "" "release sample-tool" "release it"
+  rkt_check "no WHAT: the refusal names the approving message" \
+    rkt_says "though the approving message does"
+  rkt_named sample-tool "" "Go ahead" "release sample-tool"
+  rkt_check "no WHAT: the message refusal names the approving message" \
+    test "$(cat "$rkt_tmp/out")" = "bin/release: the approving message doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+  rkt_named sample-tool "" "release sample-tool" ""
+  rkt_check "an empty quote: refused as not naming it, saying how to quote" \
+    eval 'test "$rkt_status" = 1 && rkt_says "the quoted words don'"'"'t name sample-tool" && rkt_says "e.g. \"release sample-tool\""'
+  rkt_named sample-tool "" "" "release sample-tool"
+  rkt_check "an empty message: refused, saying to ask again" \
+    eval 'test "$rkt_status" = 1 && rkt_says "ask again for approval"'
+  rkt_named sample-tool "" "Do you approve the release notes for sample-tool 1.2.3?" \
+    "Do you approve the release notes for sample-tool 1.2.3?" "decision d-0001's question"
+  rkt_check "a question answered, passed as both: goes on" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named sample-tool "" "Do you approve the release notes for sample 1.2.3?" \
+    "Do you approve the release notes for sample 1.2.3?" "decision d-0001's question"
+  rkt_check "a question answered that doesn't name it: exits 1, saying to ask again" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: decision d-0001's question doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
 
-# Couldn't tell, whatever the texts say: never "doesn't name".
-for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
-  rkt_named "" "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
-  rkt_check "no names ($rkt_texts): exits 2, saying it couldn't tell, and why" \
-    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name."
-done
-rkt_named sample-tool " , " "release sample-tool" "release sample-tool"
-rkt_check "only commas and spaces for names: exits 2" test "$rkt_status" = 2
-rkt_jq_dir="$rkt_tmp/empty"
-for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
-  rkt_named sample-tool "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
-  rkt_check "no jq ($rkt_texts): exits 2, saying it couldn't tell, and why" \
-    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
-done
-rkt_jq_dir="$rkt_jq_dir_found"
+  # Couldn't tell, whatever the texts say: never "doesn't name".
+  for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
+    rkt_named "" "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
+    rkt_check "no names ($rkt_texts): exits 2, saying it couldn't tell, and why" \
+      test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name."
+  done
+  rkt_named sample-tool " , " "release sample-tool" "release sample-tool"
+  rkt_check "only commas and spaces for names: exits 2" test "$rkt_status" = 2
+  rkt_jq_dir="$rkt_tmp/empty"
+  for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
+    rkt_named sample-tool "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
+    rkt_check "no jq ($rkt_texts): exits 2, saying it couldn't tell, and why" \
+      test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name sample-tool: matching words against the app's names needs jq, which is not installed: brew install jq."
+  done
+  rkt_jq_dir="$rkt_jq_dir_found"
 
-# One text, or none: the check takes both.
-rkt_named sample-tool "" "release sample-tool"
-rkt_check "one text: exits 2, saying the check takes both" \
-  eval 'test "$rkt_status" = 2 && rkt_says "bin/release: the approval check gave one text to hold to naming sample-tool, where it takes two: the whole message and the words quoted from it." && rkt_not_says "went on"'
-rkt_check "one text: the second line tells the app's developer what to call" \
-  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both."
-rkt_named sample-tool ""
-rkt_check "no text: exits 2" eval 'test "$rkt_status" = 2 && rkt_not_says "went on"'
+  # One text, or none: the check takes both.
+  rkt_named sample-tool "" "release sample-tool"
+  rkt_check "one text: exits 2, saying the check takes both" \
+    eval 'test "$rkt_status" = 2 && rkt_says "bin/release: the approval check gave one text to hold to naming sample-tool, where it takes two: the whole message and the words quoted from it." && rkt_not_says "went on"'
+  rkt_check "one text: the second line tells the app's developer what to call" \
+    rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both."
+  rkt_named sample-tool ""
+  rkt_check "no text: exits 2" eval 'test "$rkt_status" = 2 && rkt_not_says "went on"'
 
-# The one-text form an app's check used before, called as it was, under set -e
-# as bin/release runs it: refused whatever the words say.
-# Usage: rkt_old_form TEXT
-rkt_old_form() {
-  rkt_status=0
-  env -u RK_TOOL RK_TOOL=sample-tool PATH="$rkt_jq_dir:/bin" bash -c 'set -euo pipefail; . "$1"
+  # The one-text form an app's check used before, called as it was, under set -e
+  # as bin/release runs it: refused whatever the words say.
+  # Usage: rkt_old_form TEXT
+  rkt_old_form() {
+    rkt_status=0
+    env -u RK_TOOL RK_TOOL=sample-tool PATH="$rkt_jq_dir:/bin" bash -c 'set -euo pipefail; . "$1"
     rk_words_name_app "$2" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
     echo "went on"' _ "$rkt_approval" "$1" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-}
-rkt_old_form "release sample-tool"
-rkt_check "rk_words_name_app, words naming the app: refused, exit 2" \
-  test "$rkt_status:$(head -1 "$rkt_tmp/out")" = "2:bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it."
-rkt_check "rk_words_name_app: the second line tells the app's developer what to call" \
-  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
-rkt_old_form "release sample"
-rkt_check "rk_words_name_app, words not naming it: refused the same, never going on" \
-  eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
-rkt_status=0
-env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
-  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
-  eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
+  }
+  rkt_old_form "release sample-tool"
+  rkt_check "rk_words_name_app, words naming the app: refused, exit 2" \
+    test "$rkt_status:$(head -1 "$rkt_tmp/out")" = "2:bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it."
+  rkt_check "rk_words_name_app: the second line tells the app's developer what to call" \
+    rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
+  rkt_old_form "release sample"
+  rkt_check "rk_words_name_app, words not naming it: refused the same, never going on" \
+    eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
+  rkt_status=0
+  env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
+    _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
+    eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
+fi
 
 # The app's name in words, which an approval source passes the two below:
 # approval.sh alone gives it, with nothing but jq on PATH.
@@ -368,45 +370,46 @@ done
 rkt_in_shells=
 rkt_shell="$BASH"
 
-# An agent's release with no relayed word, and the help on who releases: the
-# kit's words, the app's name and its relayed forms passed in, then the key
-# source's own help line when it has one.
-export RKT_HOOKS="$rkt_tmp/hooks.log"
-ks_helping="$rkt_tmp/sources/helping.sh"
-ks_quiet="$rkt_tmp/sources/quiet.sh"
-rkt_key_source_file "$ks_helping" plain
-printf '%s\n' 'rk_key_source_help() { echo "Signing asks the stand-in vault to approve it."; echo "a second line, never shown"; }' >>"$ks_helping"
-rkt_key_source_file "$ks_quiet" plain
-forms='--relayed-by LEAD --message m-… --words "…"'
-# Usage: rkt_unrelayed KEY-SOURCE [NAME=VALUE]... -- ARGUMENT...: rk_refuse_unrelayed
-# (or, with ARGUMENT help, rk_relay_help) in an agent's shell, as rk_approve calls it.
-rkt_unrelayed() {
-  local source="$1" envs=()
-  shift
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
-  shift
-  rkt_status=0
-  env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" RKT_HOOKS="$RKT_HOOKS" RK_TOOL=sample-tool \
-    RK_KEY_SOURCE_PATH="$source" CLAUDECODE=1 ${envs[@]+"${envs[@]}"} bash -c \
-    'set -euo pipefail; . "$1"; shift; if [ "$1" = help ]; then shift; rk_relay_help "$@"; else rk_refuse_unrelayed "$@"; fi; echo "went on"' \
-    _ "$rkt_approval" "$@" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-}
-refusal="bin/release: a release of Sample Tool goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.
+if rkt_runs_unlooped; then
+  # An agent's release with no relayed word, and the help on who releases: the
+  # kit's words, the app's name and its relayed forms passed in, then the key
+  # source's own help line when it has one.
+  export RKT_HOOKS="$rkt_tmp/hooks.log"
+  ks_helping="$rkt_tmp/sources/helping.sh"
+  ks_quiet="$rkt_tmp/sources/quiet.sh"
+  rkt_key_source_file "$ks_helping" plain
+  printf '%s\n' 'rk_key_source_help() { echo "Signing asks the stand-in vault to approve it."; echo "a second line, never shown"; }' >>"$ks_helping"
+  rkt_key_source_file "$ks_quiet" plain
+  forms='--relayed-by LEAD --message m-… --words "…"'
+  # Usage: rkt_unrelayed KEY-SOURCE [NAME=VALUE]... -- ARGUMENT...: rk_refuse_unrelayed
+  # (or, with ARGUMENT help, rk_relay_help) in an agent's shell, as rk_approve calls it.
+  rkt_unrelayed() {
+    local source="$1" envs=()
+    shift
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+    shift
+    rkt_status=0
+    env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" RKT_HOOKS="$RKT_HOOKS" RK_TOOL=sample-tool \
+      RK_KEY_SOURCE_PATH="$source" CLAUDECODE=1 ${envs[@]+"${envs[@]}"} bash -c \
+      'set -euo pipefail; . "$1"; shift; if [ "$1" = help ]; then shift; rk_relay_help "$@"; else rk_refuse_unrelayed "$@"; fi; echo "went on"' \
+      _ "$rkt_approval" "$@" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  }
+  refusal="bin/release: a release of Sample Tool goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.
 On that word, an agent runs it relayed: bin/release $forms (bin/release --help)."
-rkt_unrelayed "$ks_helping" -- false "Sample Tool" "$forms"
-rkt_check "an agent's release with no word: refused, exit 1, in the kit's words, then the key source's own line, its first alone" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal
+  rkt_unrelayed "$ks_helping" -- false "Sample Tool" "$forms"
+  rkt_check "an agent's release with no word: refused, exit 1, in the kit's words, then the key source's own line, its first alone" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal
 Signing asks the stand-in vault to approve it."
-rkt_unrelayed "$ks_quiet" -- false "Sample Tool" "$forms"
-rkt_check "...a key source with no help line: the kit's words alone, nothing where its line would be" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
-rkt_unrelayed "$rkt_tmp/sources/nothing.sh" -- false "Sample Tool" "$forms"
-rkt_check "...no key source at all: the kit's words alone" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
-rkt_unrelayed "$ks_helping" -- true "Sample Tool" "$forms"
-rkt_check "an agent's dry run: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
-rkt_unrelayed "$ks_helping" CLAUDECODE= -- false "Sample Tool" "$forms"
-rkt_check "a person's own terminal: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
-relay_help="A release of Sample Tool goes only on its approver's word, which must name Sample Tool:
+  rkt_unrelayed "$ks_quiet" -- false "Sample Tool" "$forms"
+  rkt_check "...a key source with no help line: the kit's words alone, nothing where its line would be" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
+  rkt_unrelayed "$rkt_tmp/sources/nothing.sh" -- false "Sample Tool" "$forms"
+  rkt_check "...no key source at all: the kit's words alone" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$refusal"
+  rkt_unrelayed "$ks_helping" -- true "Sample Tool" "$forms"
+  rkt_check "an agent's dry run: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_unrelayed "$ks_helping" CLAUDECODE= -- false "Sample Tool" "$forms"
+  rkt_check "a person's own terminal: goes on, saying nothing" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  relay_help="A release of Sample Tool goes only on its approver's word, which must name Sample Tool:
 the whole message and the words quoted from it. An agent runs bin/release
 only relayed, saying how that word reached it:
 
@@ -414,70 +417,71 @@ only relayed, saying how that word reached it:
 
 bin/release can't tell who runs it, so that word, as the approval check
 reads it, is the gate. A dry run needs no word."
-rkt_unrelayed "$ks_helping" -- help "Sample Tool" "$forms"
-rkt_check "the help on who releases: the kit's words, then the key source's own line" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+  rkt_unrelayed "$ks_helping" -- help "Sample Tool" "$forms"
+  rkt_check "the help on who releases: the kit's words, then the key source's own line" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
 
 Signing asks the stand-in vault to approve it.
 went on"
-rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
-rkt_check "...a key source with no help line: the kit's words alone" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+  rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
+  rkt_check "...a key source with no help line: the kit's words alone" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
 went on"
-long_forms='--relayed-by LEAD --message m-… --words "the words", or --relayed-by LEAD --decision d-…'
-rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$long_forms"
-rkt_check "...forms too long for one line: wrapped between words within 80 columns, lined up under the first" \
-  test "$rkt_status:$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out")" \
-  = "0:  bin/release --relayed-by LEAD --message m-… --words \"the words\", or
+  long_forms='--relayed-by LEAD --message m-… --words "the words", or --relayed-by LEAD --decision d-…'
+  rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$long_forms"
+  rkt_check "...forms too long for one line: wrapped between words within 80 columns, lined up under the first" \
+    test "$rkt_status:$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out")" \
+    = "0:  bin/release --relayed-by LEAD --message m-… --words \"the words\", or
 $(printf '%14s' '')--relayed-by LEAD --decision d-…"
-for rkt_lang in "" C en_US.UTF-8; do
-  rkt_unrelayed "$ks_quiet" LC_ALL="$rkt_lang" -- help "Sample Tool" "$long_forms $long_forms"
-  rkt_check "...twice as long, LC_ALL=$rkt_lang: three lines, each within 80 bytes" \
-    test "$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out" | sed '/^$/d' | LC_ALL=C awk 'length > 80 { n++ } END { print NR "/" n + 0 }')" = 3/0
-done
-printf '%s\n' 'rk_key_source_help() { echo "a line before failing"; false; echo "after the failure"; }' >>"$ks_quiet"
-rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
-rkt_check "...a help line that fails: nothing of it" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
+  for rkt_lang in "" C en_US.UTF-8; do
+    rkt_unrelayed "$ks_quiet" LC_ALL="$rkt_lang" -- help "Sample Tool" "$long_forms $long_forms"
+    rkt_check "...twice as long, LC_ALL=$rkt_lang: three lines, each within 80 bytes" \
+      test "$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out" | sed '/^$/d' | LC_ALL=C awk 'length > 80 { n++ } END { print NR "/" n + 0 }')" = 3/0
+  done
+  printf '%s\n' 'rk_key_source_help() { echo "a line before failing"; false; echo "after the failure"; }' >>"$ks_quiet"
+  rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
+  rkt_check "...a help line that fails: nothing of it" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$relay_help
 went on"
-rkt_status=0
-env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 RK_TOOL=sample-tool bash -c \
-  'set -euo pipefail; rk_key_source() { :; }; rk_key_source_help() { echo "The app'"'"'s own signing line."; }; . "$1"; rk_relay_help "Sample Tool" "--word W" | tail -1' \
-  _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-rkt_check "the app's own key source hook's help line: shown the same" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:The app's own signing line."
+  rkt_status=0
+  env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 RK_TOOL=sample-tool bash -c \
+    'set -euo pipefail; rk_key_source() { :; }; rk_key_source_help() { echo "The app'"'"'s own signing line."; }; . "$1"; rk_relay_help "Sample Tool" "--word W" | tail -1' \
+    _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  rkt_check "the app's own key source hook's help line: shown the same" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:The app's own signing line."
 
-# A release nothing else approves, no approval check and no approval source:
-# a person's yes typed at the terminal, never an agent's shell, and never
-# without a terminal to type at.
-confirm_sh=(bash -c 'set -euo pipefail; . "$1"; shift; rk_confirm_at_terminal "$@"; echo "went on"' _ "$rkt_approval")
-confirming=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" "${confirm_sh[@]}")
-confirming_agent=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 "${confirm_sh[@]}")
-agent_refusal="bin/release: a release of Sample Tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints."
-no_terminal="bin/release: with no approval source, a release of Sample Tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none."
-# shellcheck disable=SC2034 # read in eval
-asked="Release Sample Tool 1.2.3? With no approval source, it goes on your word alone. Type yes to release it:"
-printf 'yes\n' >"$rkt_tmp/yes"
-rkt_run "$rkt_tmp" "${confirming[@]}" false "Sample Tool" 1.2.3 <"$rkt_tmp/yes"
-rkt_check "nothing approving, no terminal, yes on its input: refused, exit 1, never asking" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$no_terminal"
-rkt_run "$rkt_tmp" "${confirming_agent[@]}" false "Sample Tool" 1.2.3 </dev/null
-rkt_check "...an agent's shell: refused, exit 1, never asking" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$agent_refusal"
-rkt_at_terminal "$rkt_tmp" yes "${confirming_agent[@]}" false "Sample Tool" 1.2.3
-rkt_check "...an agent's shell at a terminal, yes typed: refused all the same, never asking" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$agent_refusal" && rkt_not_says "Type yes" && rkt_not_says "went on"'
-rkt_at_terminal "$rkt_tmp" yes "${confirming[@]}" false "Sample Tool" 1.2.3
-rkt_check "...a person's terminal, yes typed: asked, then goes on" \
-  eval 'test "$rkt_status" = 0 && rkt_says "$asked" && rkt_says "went on"'
-rkt_at_terminal "$rkt_tmp" "  YES " "${confirming[@]}" false "Sample Tool" 1.2.3
-rkt_check "...yes in any case, spaces around it: goes on" eval 'test "$rkt_status" = 0 && rkt_says "went on"'
-for rkt_answer in no y ""; do
-  rkt_at_terminal "$rkt_tmp" "$rkt_answer" "${confirming[@]}" false "Sample Tool" 1.2.3
-  rkt_check "...'$rkt_answer' typed: refused, exit 1" \
-    eval 'test "$rkt_status" = 1 && rkt_says "bin/release: not approved, as only yes releases Sample Tool; nothing was tagged or published." && rkt_not_says "went on"'
-done
-rkt_run "$rkt_tmp" "${confirming_agent[@]}" true "Sample Tool" 1.2.3 </dev/null
-rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  # A release nothing else approves, no approval check and no approval source:
+  # a person's yes typed at the terminal, never an agent's shell, and never
+  # without a terminal to type at.
+  confirm_sh=(bash -c 'set -euo pipefail; . "$1"; shift; rk_confirm_at_terminal "$@"; echo "went on"' _ "$rkt_approval")
+  confirming=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" "${confirm_sh[@]}")
+  confirming_agent=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 "${confirm_sh[@]}")
+  agent_refusal="bin/release: a release of Sample Tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints."
+  no_terminal="bin/release: with no approval source, a release of Sample Tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none."
+  # shellcheck disable=SC2034 # read in eval
+  asked="Release Sample Tool 1.2.3? With no approval source, it goes on your word alone. Type yes to release it:"
+  printf 'yes\n' >"$rkt_tmp/yes"
+  rkt_run "$rkt_tmp" "${confirming[@]}" false "Sample Tool" 1.2.3 <"$rkt_tmp/yes"
+  rkt_check "nothing approving, no terminal, yes on its input: refused, exit 1, never asking" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$no_terminal"
+  rkt_run "$rkt_tmp" "${confirming_agent[@]}" false "Sample Tool" 1.2.3 </dev/null
+  rkt_check "...an agent's shell: refused, exit 1, never asking" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$agent_refusal"
+  rkt_at_terminal "$rkt_tmp" yes "${confirming_agent[@]}" false "Sample Tool" 1.2.3
+  rkt_check "...an agent's shell at a terminal, yes typed: refused all the same, never asking" \
+    eval 'test "$rkt_status" = 1 && rkt_says "$agent_refusal" && rkt_not_says "Type yes" && rkt_not_says "went on"'
+  rkt_at_terminal "$rkt_tmp" yes "${confirming[@]}" false "Sample Tool" 1.2.3
+  rkt_check "...a person's terminal, yes typed: asked, then goes on" \
+    eval 'test "$rkt_status" = 0 && rkt_says "$asked" && rkt_says "went on"'
+  rkt_at_terminal "$rkt_tmp" "  YES " "${confirming[@]}" false "Sample Tool" 1.2.3
+  rkt_check "...yes in any case, spaces around it: goes on" eval 'test "$rkt_status" = 0 && rkt_says "went on"'
+  for rkt_answer in no y ""; do
+    rkt_at_terminal "$rkt_tmp" "$rkt_answer" "${confirming[@]}" false "Sample Tool" 1.2.3
+    rkt_check "...'$rkt_answer' typed: refused, exit 1" \
+      eval 'test "$rkt_status" = 1 && rkt_says "bin/release: not approved, as only yes releases Sample Tool; nothing was tagged or published." && rkt_not_says "went on"'
+  done
+  rkt_run "$rkt_tmp" "${confirming_agent[@]}" true "Sample Tool" 1.2.3 </dev/null
+  rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+fi
 
 [ -n "${RKT_HALF:-}" ] || rkt_long_names
 

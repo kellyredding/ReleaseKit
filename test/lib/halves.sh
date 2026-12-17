@@ -94,6 +94,38 @@ rkt_half_setup() {
   fi
 }
 
+# Whether the commands outside every loop over rkt_shells are to run: not in
+# the system half of a "loops" spec, where rkt_check skips their cases and
+# their commands would only be thrown away. Guard such a block with it:
+# if rkt_runs_unlooped; then ...; fi. Usage: rkt_runs_unlooped
+rkt_runs_unlooped() {
+  [ "${RKT_HALF:-}" != system ]
+}
+
+# The label "bash MAJOR.MINOR" of each bash in rkt_shells, asked of each once,
+# for rkt_bash_of: call it after rkt_half_setup. A case's label is read in a
+# command substitution, where nothing it found could be kept.
+rkt_bash_of_init() {
+  local i
+  rkt_bash_labels=()
+  for i in "${!rkt_shells[@]}"; do
+    # shellcheck disable=SC2016 # expanded by the bash asked
+    rkt_bash_labels[i]="$("${rkt_shells[i]}" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  done
+}
+
+# Usage: rkt_bash_of BASH: its label, BASH one of rkt_shells.
+rkt_bash_of() {
+  local i
+  for i in "${!rkt_shells[@]}"; do
+    if [ "${rkt_shells[i]}" = "$1" ]; then
+      echo "${rkt_bash_labels[i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # Ends the system half where the cases that run under no shell of their own
 # begin: the other half runs them. Usage: rkt_system_half_ends SPEC-NAME
 rkt_system_half_ends() {

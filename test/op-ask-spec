@@ -96,7 +96,7 @@ ask_once() {
     >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
 }
 
-bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
+rkt_bash_of_init
 
 # Usage: each NAME CHECKS-FUNCTION [NAME=VALUE]...: runs the driver on each
 # variant under each bash, then CHECKS-FUNCTION LABEL for each, LABEL naming
@@ -109,7 +109,7 @@ each() {
     for variant in "${variants[@]}"; do
       IFS='|' read -r file fn var what <<<"$variant"
       ask_once "$file" "$fn" "$var" "$shell" "$@"
-      "$checks" "$name ($what, $(bash_of "$shell"))"
+      "$checks" "$name ($what, $(rkt_bash_of "$shell"))"
     done
   done
   rkt_in_shells=
@@ -290,7 +290,7 @@ each_shell() {
     for variant in "${variants[@]}"; do
       IFS='|' read -r file fn var what <<<"$variant"
       in_shell "$file" "$fn" "$var" "$shell" "$script"
-      "$checks" "$name ($what, $(bash_of "$shell"))"
+      "$checks" "$name ($what, $(rkt_bash_of "$shell"))"
     done
   done
   rkt_in_shells=
@@ -373,7 +373,7 @@ for shell in "${rkt_shells[@]}"; do
       after="$(compgen -A function; compgen -v)"
       comm -13 <(sort <<<"$before") <(sort <<<"$after") | grep -vE "^($0|$1)|^(before|after|_|BASH_.*|PIPESTATUS)$" || true' \
       "${fn}_op_" "${var}_OP_" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
-    names_alone "sourced alone, it adds only ${fn}_op_ and ${var}_OP_ names ($what, $(bash_of "$shell"))"
+    names_alone "sourced alone, it adds only ${fn}_op_ and ${var}_OP_ names ($what, $(rkt_bash_of "$shell"))"
   done
 done
 rkt_in_shells=
@@ -394,21 +394,23 @@ echo "op-ask.sh: its rules, as written"
 
 # Every rk_/RK_ name it holds is an rk_op_/RK_OP_ one, none follows a
 # letter, digit or _, and every local and assignment is one of its own.
-words="$(grep -oE '(^|[^A-Za-z0-9_])(rk|RK)_[A-Za-z0-9_]*' "$scripts/op-ask.sh" | sed -E 's/^[^A-Za-z]//' | sort -u)"
-rkt_check "op-ask.sh names nothing of ReleaseKit's but rk_op_ and RK_OP_" \
-  test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$words" || true)"
-rkt_check "op-ask.sh: no rk_op_ or RK_OP_ follows a letter, a digit or _" \
-  test -z "$(grep -nE '[A-Za-z0-9_](rk_op_|RK_OP_)' "$scripts/op-ask.sh" || true)"
-locals="$(sed -nE 's/^[[:space:]]*local[[:space:]]+//p' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*' | tr -d ' ' | sort -u)"
-rkt_check "op-ask.sh: every local is an rk_op_ name" test -z "$(grep -v '^rk_op_' <<<"$locals" || true)"
-assigned="$(grep -v '^[[:space:]]*#' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:];(])[A-Za-z_][A-Za-z0-9_]*=' | grep -oE '[A-Za-z_][A-Za-z0-9_]*' | sort -u)"
-rkt_check "op-ask.sh: every name it assigns is its own" test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$assigned" || true)"
-# The scripts use no name with the wait's prefixes that the wait hasn't, but
-# RK_OP_WAIT_TRIES, a setting of bin/signing-identity's older than the file:
-# a later op-ask.sh may add any other such name.
-own="$(grep -owE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts/op-ask.sh" | sort -u)"
-used="$(grep -ohwE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts"/*.sh "$scripts/signing-identity" | sort -u)"
-rkt_check "the scripts use no rk_op_ or RK_OP_ name op-ask.sh hasn't" \
-  test "$(comm -13 <(printf '%s\n' "$own") <(printf '%s\n' "$used") | tr '\n' ' ')" = "RK_OP_WAIT_TRIES "
+if rkt_runs_unlooped; then
+  words="$(grep -oE '(^|[^A-Za-z0-9_])(rk|RK)_[A-Za-z0-9_]*' "$scripts/op-ask.sh" | sed -E 's/^[^A-Za-z]//' | sort -u)"
+  rkt_check "op-ask.sh names nothing of ReleaseKit's but rk_op_ and RK_OP_" \
+    test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$words" || true)"
+  rkt_check "op-ask.sh: no rk_op_ or RK_OP_ follows a letter, a digit or _" \
+    test -z "$(grep -nE '[A-Za-z0-9_](rk_op_|RK_OP_)' "$scripts/op-ask.sh" || true)"
+  locals="$(sed -nE 's/^[[:space:]]*local[[:space:]]+//p' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:]])[A-Za-z_][A-Za-z0-9_]*' | tr -d ' ' | sort -u)"
+  rkt_check "op-ask.sh: every local is an rk_op_ name" test -z "$(grep -v '^rk_op_' <<<"$locals" || true)"
+  assigned="$(grep -v '^[[:space:]]*#' "$scripts/op-ask.sh" | grep -oE '(^|[[:space:];(])[A-Za-z_][A-Za-z0-9_]*=' | grep -oE '[A-Za-z_][A-Za-z0-9_]*' | sort -u)"
+  rkt_check "op-ask.sh: every name it assigns is its own" test -z "$(grep -vE '^(rk_op_|RK_OP_)' <<<"$assigned" || true)"
+  # The scripts use no name with the wait's prefixes that the wait hasn't, but
+  # RK_OP_WAIT_TRIES, a setting of bin/signing-identity's older than the file:
+  # a later op-ask.sh may add any other such name.
+  own="$(grep -owE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts/op-ask.sh" | sort -u)"
+  used="$(grep -ohwE '(rk_op_|RK_OP_)[A-Za-z0-9_]+' "$scripts"/*.sh "$scripts/signing-identity" | sort -u)"
+  rkt_check "the scripts use no rk_op_ or RK_OP_ name op-ask.sh hasn't" \
+    test "$(comm -13 <(printf '%s\n' "$own") <(printf '%s\n' "$used") | tr '\n' ' ')" = "RK_OP_WAIT_TRIES "
+fi
 
 rkt_done op-ask-spec

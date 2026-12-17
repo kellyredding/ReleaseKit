@@ -73,7 +73,7 @@ ks_shell() { printf '%s|%s' "$-" "$(trap -p)"; }
 eval "$RKT_CASE"
 EOF
 
-bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
+rkt_bash_of_init
 
 # Usage: ks_once BASH SCRIPT [NAME=VALUE]...: stdout in $rkt_tmp/stdout,
 # stderr in $rkt_tmp/out, the files' log in $RKT_HOOKS.
@@ -94,7 +94,7 @@ each() {
   rkt_in_shells=1
   for shell in "${rkt_shells[@]}"; do
     ks_once "$shell" "$script" "$@"
-    "$checks" "$name ($(bash_of "$shell"))"
+    "$checks" "$name ($(rkt_bash_of "$shell"))"
   done
   rkt_in_shells=
 }
@@ -515,24 +515,26 @@ ks_api() {
     '. "$RKT_SCRIPTS/key-source-api.sh"; for kind in "$@"; do all="RK_KEY_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
     _ "$@"
 }
-rkt_check "the frozen list: vendored with the scripts (12 calls, 6 of the wait's names, 5 slots)" \
-  test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 12/6/5
-gone=""
-for name in $(ks_api CALLS); do
-  env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; declare -F "$0" >/dev/null' "$name" || gone+="$name "
-done
-for name in $(ks_api WAIT); do grep -qw -- "$name" "$scripts/op-ask.sh" || gone+="$name "; done
-for name in $(ks_api SLOTS); do grep -qw -- "$name" "$scripts/key-source-load.sh" || gone+="$name "; done
-for name in $(ks_api SETTINGS ANSWERS HOOKS); do
-  grep -qw -- "$name" "$scripts/signing-env.sh" "$scripts/key-source-load.sh" "$scripts/sign.sh" || gone+="$name "
-done
-rkt_check "the frozen list: every name is still defined" test -z "$gone"
-[ -z "$gone" ] || echo "        gone: $gone" >&2
-readme_names="$(sed -n '/^### The 1Password wait, for a key source$/,/^\*\*Its settings/p' "$here/../README.md" \
-  | grep -oE '`(rk_[a-z_]+|RK_OP_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u)"
-rkt_check "the frozen list: the README's section lists the same functions and names" \
-  test "$readme_names" = "$(ks_api CALLS WAIT SLOTS | sort -u)"
+if rkt_runs_unlooped; then
+  rkt_check "the frozen list: vendored with the scripts (12 calls, 6 of the wait's names, 5 slots)" \
+    test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 12/6/5
+  gone=""
+  for name in $(ks_api CALLS); do
+    env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
+      '. "$RKT_SCRIPTS/signing-env.sh"; declare -F "$0" >/dev/null' "$name" || gone+="$name "
+  done
+  for name in $(ks_api WAIT); do grep -qw -- "$name" "$scripts/op-ask.sh" || gone+="$name "; done
+  for name in $(ks_api SLOTS); do grep -qw -- "$name" "$scripts/key-source-load.sh" || gone+="$name "; done
+  for name in $(ks_api SETTINGS ANSWERS HOOKS); do
+    grep -qw -- "$name" "$scripts/signing-env.sh" "$scripts/key-source-load.sh" "$scripts/sign.sh" || gone+="$name "
+  done
+  rkt_check "the frozen list: every name is still defined" test -z "$gone"
+  [ -z "$gone" ] || echo "        gone: $gone" >&2
+  readme_names="$(sed -n '/^### The 1Password wait, for a key source$/,/^\*\*Its settings/p' "$here/../README.md" \
+    | grep -oE '`(rk_[a-z_]+|RK_OP_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u)"
+  rkt_check "the frozen list: the README's section lists the same functions and names" \
+    test "$readme_names" = "$(ks_api CALLS WAIT SLOTS | sort -u)"
+fi
 
 # A stand-in key source that waits on ReleaseKit's rk_op_ask as the README
 # says: signing's settings mapped onto it, and the one rule when it could take
@@ -657,9 +659,9 @@ ks_alike() {
     ks_seen >"$rkt_tmp/seen-calls"
     ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-new.sh"
     ks_seen >"$rkt_tmp/seen-new"
-    rkt_check "$name, a key source still calling rk_op_hook rk_fetch_failed: as one that doesn't ($(bash_of "$shell"))" \
+    rkt_check "$name, a key source still calling rk_op_hook rk_fetch_failed: as one that doesn't ($(rkt_bash_of "$shell"))" \
       diff -u "$rkt_tmp/seen-new" "$rkt_tmp/seen-calls"
-    rkt_check "$name: the app's rk_fetch_failed never called, no advice ($(bash_of "$shell"))" \
+    rkt_check "$name: the app's rk_fetch_failed never called, no advice ($(rkt_bash_of "$shell"))" \
       eval '! grep -qE "fetch failed|advises" "$rkt_tmp/seen-calls"'
   done
   rkt_in_shells=

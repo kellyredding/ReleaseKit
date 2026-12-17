@@ -516,11 +516,13 @@ rkt_sample_app "$snapshot" "$app"
 } >"$app/Makefile"
 
 echo "bin/side-by-side, vendored"
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "vendored: bin/check passes, the runner among its files" test "$rkt_status" = 0
-rkt_check "vendored: SHA256SUMS covers the script and the library" \
-  test "$(grep -cE ' (bin/side-by-side|scripts/side-by-side\.sh)$' "$app/vendor/ReleaseKit/SHA256SUMS")" = 2
-rkt_check "vendored: the script is executable" test -x "$app/vendor/ReleaseKit/bin/side-by-side"
+if rkt_runs_unlooped; then
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "vendored: bin/check passes, the runner among its files" test "$rkt_status" = 0
+  rkt_check "vendored: SHA256SUMS covers the script and the library" \
+    test "$(grep -cE ' (bin/side-by-side|scripts/side-by-side\.sh)$' "$app/vendor/ReleaseKit/SHA256SUMS")" = 2
+  rkt_check "vendored: the script is executable" test -x "$app/vendor/ReleaseKit/bin/side-by-side"
+fi
 
 n=0
 rkt_in_shells=1

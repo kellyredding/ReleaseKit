@@ -60,9 +60,14 @@
 # The names an assembled installer's install.app.sh shares (RK_TOOL and
 # RK_IDENTITY among them), read there as every core reads them, so sign.sh and
 # an app's own signing script get them too; a core that read them first isn't
-# read again.
-if [[ -n "${RK_ROOT:-}" ]]; then
-  rk_settings_shared "bin/${0##*/}" "$RK_ROOT" || exit 2
+# read again. The app's root is rk_settings_app_root's: RK_ROOT when set, else
+# the app this copy is vendored into, so a script of the app's own that sets
+# no RK_ROOT gets them wherever it runs from. From ReleaseKit's own checkout,
+# which is no app's, it reads nothing without RK_ROOT: the caller's settings
+# stand as they are.
+rkse_root="$(rk_settings_app_root)"
+if [[ -n "$rkse_root" ]]; then
+  rk_settings_shared "bin/${0##*/}" "$rkse_root" || exit 2
 fi
 RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 # The pinned certificate is set once, in an assembled installer's

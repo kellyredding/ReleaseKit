@@ -915,6 +915,52 @@ rkt_check "installer=own: install.app.sh isn't read, so nothing is pinned" \
   eval 'test "$rkt_status" = 2 && rkt_says "no signing identity is pinned"'
 rm -f "${certs:?}/root/install.app.sh" "${certs:?}/root/releasekit.conf"
 
+# A script of the app's own that signs, sourcing the vendored copy with no
+# RK_ROOT: the shared names come from the install.app.sh of the app the copy
+# is vendored into, found from where the copy is, never from the working
+# directory, here another app's, whose install.app.sh names another tool.
+# RK_ROOT, when set, still wins; ReleaseKit's own checkout reads nothing.
+vendored="$rkt_tmp/vendored-app" other_app="$rkt_tmp/other-app"
+mkdir -p "$vendored/vendor/ReleaseKit" "$vendored/bin" "$other_app"
+cp -R "$scripts" "$vendored/vendor/ReleaseKit/scripts"
+printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_DISPLAY_NAME="Sample Tool"' >"$vendored/install.app.sh"
+printf '%s\n' 'RK_TOOL="other-tool"' >"$other_app/install.app.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '[ -z "${RKT_OWN_TOOL:-}" ] || RK_TOOL="$RKT_OWN_TOOL"' \
+  '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/signing-env.sh"' \
+  'echo "tool=${RK_TOOL:-} name=${RK_DISPLAY_NAME:-} signing=$RK_SIGNING_NAME"' >"$vendored/bin/build-release"
+chmod +x "$vendored/bin/build-release"
+# Usage: own_script DIR [NAME=VALUE]...: the app's script, run from DIR in an
+# environment of nothing else.
+own_script() {
+  local dir="$1"
+  shift
+  rkt_run "$dir" env -i PATH="$system_path" "$@" "$vendored/bin/build-release"
+}
+own_script "$other_app"
+rkt_check "vendored, no RK_ROOT, run from another app: the names its own app's install.app.sh shares, the signing named after it" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
+own_script "$vendored"
+rkt_check "vendored, no RK_ROOT, run from the app's root: the same names" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
+own_script "$rkt_tmp" RK_ROOT="$other_app"
+rkt_check "vendored, RK_ROOT set: its install.app.sh's names, as before" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=other-tool name= signing=other-tool"
+own_script "$rkt_tmp" RKT_OWN_TOOL=sample-tool
+rkt_check "vendored, no RK_ROOT, RK_TOOL the same in the script's settings: passes" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
+own_script "$rkt_tmp" RKT_OWN_TOOL=other-tool
+rkt_check "vendored, no RK_ROOT, RK_TOOL another name in the script's settings: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/build-release: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
+printf 'installer=own\n' >"$vendored/releasekit.conf"
+own_script "$rkt_tmp"
+rkt_check "vendored, no RK_ROOT, installer=own: install.app.sh isn't read" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool= name= signing="
+rm -f "${vendored:?}/releasekit.conf"
+rkt_run "$vendored" env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash -c \
+  '. "$RKT_SCRIPTS/signing-env.sh"; echo "tool=${RK_TOOL:-} signing=$RK_SIGNING_NAME"'
+rkt_check "ReleaseKit's own checkout, no RK_ROOT: nothing read, even run from an app's root" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool= signing="
+
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait and lines as sign.sh, and an

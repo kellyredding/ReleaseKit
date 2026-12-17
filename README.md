@@ -1153,7 +1153,10 @@ A script of the app's that needs the signing key without `sign.sh` (a build
 for another platform, say) gets it the way signing does, so a key source
 takes it as it takes signing's: it sources
 `vendor/ReleaseKit/scripts/signing-env.sh`, which needs none of the signing
-settings until a function that reads them is called, and runs
+settings until a function that reads them is called, and reads the names an
+assembled installer's `install.app.sh` shares (`RK_TOOL` among them) from the
+app it is vendored into, with no `RK_ROOT` to set ("Set once, in
+`install.app.sh`"), and runs
 `rk_signing_obtain SIGNING LABEL WHAT FETCH FILE`. That loads the app's key
 source (its own `rk_key_source`, or the file `RK_KEY_SOURCE_PATH` names),
 shows the key source's own line on where the key comes from, and calls
@@ -1955,7 +1958,13 @@ are the installer's as well as the scripts': `RK_TOOL`, `RK_DISPLAY_NAME`,
 in `install.app.sh`, and `bin/package`, `bin/release`,
 `bin/signing-identity` and `signing-env.sh` (so `sign.sh` and a script of the
 app's own that signs) read all ten from it first, in one shell, before
-anything else (`rk_settings_shared`, in `scripts/settings.sh`). A name the
+anything else (`rk_settings_shared`, in `scripts/settings.sh`). Signing finds
+the app's `install.app.sh` itself: under `RK_ROOT` when it is set, else in
+the app the vendored copy sits in (`APP/vendor/ReleaseKit/scripts/`), never
+the working directory, so a script of the app's own sets no `RK_ROOT` for
+them, wherever it runs from. Sourced from ReleaseKit's own checkout, which is
+no app's, without `RK_ROOT`, it reads none, and the caller's settings stand
+as they are. A name the
 app's own settings leave unset or empty takes `install.app.sh`'s value; one
 set there too must be the same words, spacing aside, or the run is refused,
 exit 2, before anything: "bin/package: RK_ASSET is 'A' in the app's settings

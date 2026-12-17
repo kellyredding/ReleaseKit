@@ -4,8 +4,9 @@
 # update-forward.sh, a compiled one (fixtures/forwarder/forward.c) and a
 # compiled one whose update and doctor are flags, exec'ing bash with the
 # file's text embedded (fixtures/forwarder/exec-forward.c), pass;
-# one breaking rule 13 one way each fails the check that holds it; and words
-# it doesn't take exit 2.
+# one breaking rule 13 one way each fails the check that holds it, the test
+# itself started with SIGPIPE ignored failing as it can't tell; and words it
+# doesn't take exit 2.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-spec.XXXXXX")"
@@ -89,6 +90,10 @@ stand_in after-early "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/updat
 rm -f "$m"; rk_update_forward "$0" "$@"'
 # Waits out SIGINT and SIGQUIT alone, as 0.7.0's rule said.
 stand_in intonly 'trap : INT QUIT; "$h" "$@"; exit $?'
+# Ignores SIGPIPE before it forwards, as a runtime may as it starts, and never
+# sets it back, so the helper starts with it ignored.
+stand_in pipe-ignored "trap '' PIPE; RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; rk_update_forward \"\$0\" \"\$@\""
+doctor_in doctor-pipe-ignored 'trap "" PIPE; s=0; rk_doctor_forward "$0" "$@" || s=$?; exit "$s"'
 xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
 # An app whose update and doctor are flags, through update-forward.sh's text,
 # embedded when it is built as a C string, as a program in another language
@@ -166,6 +171,14 @@ forwarder --app "Example Tool" "$apps/quits"
 fails "ending at Ctrl-C before the helper has" 4 "Ctrl-C ended the program before the helper had ended"
 forwarder --app "Example Tool" "$apps/intonly"
 fails "waiting out SIGINT and SIGQUIT alone" 4 "SIGHUP to its process group ended the program before the helper had ended"
+forwarder --app "Example Tool" "$apps/pipe-ignored"
+fails "the helper started with SIGPIPE ignored" 2 "the helper started with SIGPIPE ignored: set SIGPIPE back to its default"
+forwarder --app "Example Tool" --doctor "$apps/doctor-pipe-ignored"
+fails "--doctor, the helper started with SIGPIPE ignored" 6 "doctor started the helper with SIGPIPE ignored"
+rkt_status=0
+(trap '' PIPE; exec env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" --app "Example Tool" "$apps/good") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+fails "the test itself started with SIGPIPE ignored, a forwarder that keeps rule 13" 2 \
+  "test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper"
 forwarder --app "Example Tool" "${flags[@]}" "$apps/parses-all"
 fails "flags, the app's own options read past the update's" 2 "the words after --update reached the helper changed"
 forwarder --app "Example Tool" "$apps/exec-forward"

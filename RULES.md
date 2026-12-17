@@ -144,6 +144,8 @@ is not checked there.
     it waits out the same way and never passes on: the helper runs on to its
     end, and it exits with the helper's status. An update is stopped by
     signalling its process group, which reaches the helper's installer too.
+    The helper starts with SIGPIPE at its default, set back first where the
+    program's runtime ignores it.
     A program may exec `/bin/bash` with ReleaseKit's forwarder in its place,
     which keeps its process and runs the helper as its child.
     With none there, it exits 1, printing nothing on stdout and on stderr
@@ -187,7 +189,7 @@ is not checked there.
       `update` (or the words `--update-command` gives, an app's flag). Check 1: the
       helper runs as its child, never exec'd, and it waits for it; 2: the
       words after `update`, `--doctor` first among them, and stdin, reach the
-      helper as given; 3: it exits
+      helper as given, SIGPIPE at its default; 3: it exits
       with the helper's status; 4: 128 + N after a signal N ends the helper,
       and after each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its
       whole process group, 128 + N once the helper has ended;

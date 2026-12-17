@@ -190,6 +190,16 @@ An app moving from 0.8 changes what each of these touches:
   terminal, or the app an approval check; a test of the app's own that ran
   one with a stand-in `gh` defines a stand-in `rk_approve`. An app with an
   approval check, its own or a source's, changes nothing.
+- **An app's `update` and `doctor` start the helper with `SIGPIPE` at its
+  default** ("The app's `update` forwards to it"), and `make
+  forwarder-test`'s checks 2 and 6 hold them to it. A program whose runtime
+  ignores `SIGPIPE` as it starts, Crystal's, handed that on to bash, the
+  helper and its installer, so they erred writing to a closed pipe where
+  they would end; it now fails those checks until it sets `SIGPIPE` back
+  just before it execs bash or starts the helper (`Signal::PIPE.reset`,
+  "A program in another language"), and after a doctor's run ignores it
+  again. bash can't do it for the program. A bash app, and a program that
+  leaves `SIGPIPE` alone, changes nothing.
 
 ### What 0.8.0 breaks
 
@@ -2561,7 +2571,9 @@ command's first word, `PROGRAM --update WORDS`. It must:
    1.2.3` first (a flag the app may take as its own, which after the update
    is the update's: an app stops reading its own options at its update),
    an empty one and one with spaces included, `--doctor` first too (so
-   `update --doctor` runs ReleaseKit's doctor), and its stdin;
+   `update --doctor` runs ReleaseKit's doctor), and its stdin, starting the
+   helper with `SIGPIPE` at its default (the test itself started so: run
+   with it ignored, it fails this check, saying so);
 3. exit with the helper's status;
 4. exit 128 + N when a signal N ends the helper (143 for `TERM`, 137 for
    `KILL`), and, after each of `SIGINT` (Ctrl-C), `SIGQUIT`, `SIGHUP` and
@@ -2587,7 +2599,8 @@ command's first word, `PROGRAM --update WORDS`. It must:
 With `--doctor`, for an app with a `doctor` command, `PROGRAM doctor` must
 also:
 
-6. run the helper beside it as its child, `--doctor` its first word;
+6. run the helper beside it as its child, `--doctor` its first word,
+   `SIGPIPE` at its default;
 7. exit non-zero when the helper finds something off (exit 1);
 8. with no helper beside it, exit non-zero, saying ReleaseKit's doctor line
    on stderr, a line of its own, naming `APP` and the copy's folder (its own
@@ -2782,6 +2795,10 @@ app's program is written in, Swift included, its `update` command:
   or `SIG_IGN` around the wait with the helper given their defaults back, as
   `system(3)` does the first two), so the helper ends first, cleaning up as
   it must, and the app exits 128 + N (130 after Ctrl-C, 128 + `SIGINT`'s 2);
+- starts it with `SIGPIPE` at its default, setting it back first where the
+  app's runtime ignores it (Crystal's does, as it starts), so the helper and
+  the installer it runs end when they write to a closed pipe, as a command
+  does, rather than err;
 - waits out a signal sent to it alone the same way, a lone `TERM` included,
   and never passes it on: the helper runs on to its end, and the app exits
   with the helper's status. To stop an update, signal its process group,
@@ -2923,11 +2940,19 @@ always starts where the test runs.
 
 - **Crystal** embeds it at compile time, `RK_FORWARD =
   {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward.sh") }}`
-  (the path from the source file), and calls `Process.exec("/bin/bash",
-  ["-c", RK_FORWARD, "releasekit-forward", "update", "Example Tool",
-  Process.executable_path.not_nil!] + words)`; its doctor runs the same with
-  `doctor` through `Process.run`, its output and error inherited, and reads
-  the status. With a step after the update, `AFTER = %q(rk_after_update() {
+  (the path from the source file), and calls `Signal::PIPE.reset`, then
+  `Process.exec("/bin/bash", ["-c", RK_FORWARD, "releasekit-forward",
+  "update", "Example Tool", Process.executable_path.not_nil!] + words)`; its
+  doctor runs the same with `doctor` through `Process.run`, its output and
+  error inherited, between `Signal::PIPE.reset` and `Signal::PIPE.ignore`,
+  and reads the status. Crystal ignores `SIGPIPE` as it starts, and neither
+  `Process.exec` nor `Process.run` sets it back (OBSERVED, Crystal 1.18.2),
+  so without the reset bash, the helper and its installer all start with it
+  ignored: the forwarder test's checks 2 and 6 fail. bash can't set it back
+  for them, since a signal ignored as a non-interactive shell starts stays
+  ignored, `trap - PIPE` in `TEXT` changing nothing (OBSERVED, macOS's bash
+  3.2), so the program does it before it hands over. With a step after the
+  update, `AFTER = %q(rk_after_update() {
   rm -f -- "$EXAMPLE_TOOL_MARK"; })` goes first, `"-c", AFTER + "\n" +
   RK_FORWARD`, and the path in the exec's environment, `env: {"EXAMPLE_TOOL_MARK"
   => mark.to_s}`.

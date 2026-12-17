@@ -33,7 +33,8 @@
 #   2  the words after update reach the helper as they were given, unparsed,
 #      --version (which the app takes as its own too) first, an empty one and
 #      one with spaces included, and --doctor first, so update --doctor runs
-#      ReleaseKit's doctor; and so does stdin
+#      ReleaseKit's doctor; and so does stdin; and the helper starts with
+#      SIGPIPE at its default
 #   3  the program exits with the helper's status
 #   4  after a signal N ends the helper, the program exits 128 + N; and
 #      each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to the whole
@@ -56,7 +57,7 @@
 #      holds a doctor command to
 # and, with --doctor:
 #   6  doctor runs the helper beside the program as its child, --doctor its
-#      first word
+#      first word, SIGPIPE at its default
 #   7  doctor exits non-zero when the helper finds something off (exit 1)
 #   8  with no helper beside it, doctor says ReleaseKit's doctor line
 #      (rk_doctor_forward_line), naming APP and the folder, on stderr, a line
@@ -178,11 +179,13 @@ cp "$fw_program" "$fw_copy"
 chmod +x "$fw_copy"
 # The stand-in helper: answers --start-check alone as releasekit-update does,
 # logging it apart; otherwise logs its pid, its parent's, each word, its
-# stdin and whether check 9's path is in place, then does what the behaviour
-# file beside it says: exit N, a signal's name, which it kills itself with,
-# or GROUP-SIGNAL: that signal to its whole process group, the program's too,
-# as a terminal's Ctrl-C sends SIGINT (or a closed one SIGHUP), after which it
-# takes a second to clean up and then ends of the signal.
+# stdin, whether SIGPIPE ends a command of its own that writes to a closed
+# pipe (141) or is ignored, and whether check 9's path is in place, then does
+# what the behaviour file beside it says: exit N, a signal's name, which it
+# kills itself with, or GROUP-SIGNAL: that signal to its whole process group,
+# the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
+# SIGHUP), after which it takes a second to clean up and then ends of the
+# signal.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -196,6 +199,7 @@ fi
   echo "pid $$ parent $PPID"
   for w in "$@"; do printf 'word <%s>\n' "$w"; done
   [ -t 0 ] || printf 'stdin <%s>\n' "$(cat)"
+  printf 'sigpipe %s\n' "$(yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")"
   if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
 } >>"$log"
 how="$(cat "$here/behaviour")"
@@ -317,13 +321,19 @@ word <\$HOME>
 word <-->
 word <--force>" ] || fw_fail "2 the words after ${fw_update_words[*]} reached the helper changed: $fw_log"
 grep -qx 'stdin <the input>' "$fw_log" || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
+# Whether a command this test runs ends of SIGPIPE: it can't hold the program
+# to what it wasn't given itself.
+[ "$(set +e +o pipefail; yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")" = 141 ] \
+  || fw_fail "2 test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper: run it from a shell that leaves SIGPIPE at its default"
+grep -qx 'sigpipe 141' "$fw_log" \
+  || fw_fail "2 the helper started with SIGPIPE ignored: set SIGPIPE back to its default before starting the helper, or bash for ReleaseKit's forwarder (a runtime may ignore it as it starts)"
 # update --doctor is the kit's doctor through the update: the words reach the
 # helper as they are, --doctor first.
 fw_run 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
 [ "$(grep '^word ' "$fw_log")" = "word <--doctor>
 word <--apps-dir>
 word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 ${fw_update_words[*]} --doctor reached the helper changed, so it can't run the doctor: $fw_log"
-fw_ok "2 the words after ${fw_update_words[*]} reach the helper as given, --version, which the app takes too, among them, an empty one and one with spaces included, --doctor first too, and so does stdin"
+fw_ok "2 the words after ${fw_update_words[*]} reach the helper as given, --version, which the app takes too, among them, an empty one and one with spaces included, --doctor first too, and so does stdin, SIGPIPE at its default"
 
 for fw_want in 0 3; do
   fw_run "$fw_want"
@@ -416,7 +426,9 @@ if $fw_doctor; then
     || fw_fail "6 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
   [ "$(grep -m1 '^word ' "$fw_log")" = "word <--doctor>" ] \
     || fw_fail "6 doctor ran the helper without --doctor first: $fw_log"
-  fw_ok "6 doctor runs the helper beside the program as its child, --doctor first"
+  grep -qx 'sigpipe 141' "$fw_log" \
+    || fw_fail "6 doctor started the helper with SIGPIPE ignored: set SIGPIPE back to its default before starting it, or bash for ReleaseKit's forwarder"
+  fw_ok "6 doctor runs the helper beside the program as its child, --doctor first, SIGPIPE at its default"
 
   fw_run 1
   [ "$fw_status" != 0 ] || fw_fail "7 the helper found something off (exit 1), and doctor exited 0"

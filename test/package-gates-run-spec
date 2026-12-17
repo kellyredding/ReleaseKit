@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers the package's
+# gates beside the build, a gate the environment would narrow, and --toolchain.
+# Its own sample app and scratch folder; the setup is lib/package-setup.sh and
+# lib/package-gates-setup.sh. gh, op, security and codesign are fakes (codesign
+# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is
+# a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-gates-run-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/package-gates-setup.sh
+. "$here/lib/package-gates-setup.sh"
+
+echo "package-core: the package's gates, beside the build"
+
+: >"$rkt_tmp/logs/codesign"
+package RKT_PACKAGE_GATES="syntax spec-gate"
+rkt_check "two gates: packages" test "$rkt_status" = 0
+rkt_check "two gates: named before they run" rkt_says "==> Checking beside the build: make syntax, make spec-gate"
+rkt_check "two gates, the build: each a job of the run, ending in one line" \
+  eval 'grep -qx "    syntax passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "    spec-gate passed in [0-9]* s" "$rkt_tmp/out" \
+    && grep -qx "    build passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
+rkt_check "two gates: a passing gate's own output kept in its log" rkt_not_says "the gate's own words"
+rkt_check "the run before the signing" test "$(line_of '3 jobs passed side by side')" -lt "$(line_of '==> Signing')"
+: >"$rkt_tmp/logs/codesign"
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_GATE_FAILS=1
+rkt_check "a gate failing: exits 1, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: spec-gate failed; nothing was packaged or signed."'
+rkt_check "a gate failing: its log is shown" rkt_says "the gate's own words"
+rkt_check "a gate failing: nothing signed, nothing written" \
+  eval '! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_PACKAGE_GATES=""
+rkt_check "no gates: the build alone, no gate named" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Checking beside the build" && grep -qx "1 job passed side by side in [0-9]* s" "$rkt_tmp/out"'
+package RKT_APP_JOB=1
+rkt_check "an rk_job of the app's own: the run's jobs still the kit's, packaging" \
+  eval 'test "$rkt_status" = 0 && ! grep -q "the app'"'"'s own job" "$RKT_HOOKS" && rkt_says "    syntax passed in"'
+package RKT_OLD_CHECKS=1
+rkt_check "rk_checks still defined: refused, exit 2, nothing built" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "bin/package: the app'"'"'s checks before signing are make targets now, which bin/package runs beside the build."'
+rkt_check "rk_checks still defined: the second line says what to change" \
+  rkt_says "    name them in RK_PACKAGE_GATES and remove rk_checks"
+for bad in build releasekit-update "-n" "a/b"; do
+  package RKT_PACKAGE_GATES="syntax $bad"
+  rkt_check "RK_PACKAGE_GATES naming '$bad': refused, exit 2" \
+    eval 'test "$rkt_status" = 2 && rkt_says "RK_PACKAGE_GATES takes make targets other than build and releasekit-update, not '"'"'$bad'"'"'"'
+done
+package RKT_PACKAGE_GATES="syntax syntax"
+rkt_check "a gate named twice: refused" eval 'test "$rkt_status" = 2 && rkt_says "RK_PACKAGE_GATES names syntax twice"'
+
+echo "package-core: a gate the environment or make's options would narrow"
+
+# shellcheck disable=SC2034 # read by the eval'd checks
+narrowed="bin/package: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then package again."
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_NARROW=one
+rkt_check "a variable the gates read, set in the environment: refused, exit 1, saying what to unset" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$narrowed"'
+rkt_check "...before any gate ran or anything was built, signed or written" \
+  eval 'test "$(gate_runs)/$(grep -c "^build" "$RKT_HOOKS")" = 0/0 && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_PACKAGE_GATES="syntax spec-gate" MAKEFLAGS=i
+rkt_check "make told to ignore failing commands, in MAKEFLAGS: refused, saying to unset it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the checks wouldn'"'"'t run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then package again."'
+package RKT_PACKAGE_GATES="syntax spec-gate" RKT_UNNAMED=one
+rkt_check "a variable the Makefile doesn't name, set: packages, every gate run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make syntax, make spec-gate"'
+package RKT_PACKAGE_GATES="syntax spec-gate"
+rkt_check "the variable unset: packages, every gate run" \
+  eval 'test "$rkt_status" = 0 && test "$(gate_runs)" = 1'
+package RKT_PACKAGE_GATES="" RKT_NARROW=one
+rkt_check "set, with no gate to run: packages" eval 'test "$rkt_status" = 0 && rkt_not_says "$narrowed"'
+
+echo "package-core: --toolchain"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" env RK_TOOLS="make rkt-no-such-tool" bin/package --toolchain
+rkt_check "--toolchain: macOS, Xcode's folder, TOOLCHAINS, the SDK and swift, one a line" \
+  eval 'test "$rkt_status" = 0 && test "$(cut -d" " -f1 "$rkt_tmp/out" | head -5 | tr "\n" " ")" = "macos developer-dir toolchains sdk swift "'
+rkt_check "--toolchain: swift as it says its version" rkt_says "swift Swift version 6.4.4 (stand-in)"
+rkt_check "--toolchain: each of RK_TOOLS where it resolves, its size and time" \
+  grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
+rkt_check "--toolchain: a tool that isn't there, none" grep -qx "tool rkt-no-such-tool none" "$rkt_tmp/out"
+rkt_check "--toolchain: nothing built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+rkt_run "$app" env RK_TOOLS="tar make tar" bin/package --toolchain
+rkt_check "--toolchain: a tool named twice, and make, the kit's own, named too: each once, in RK_TOOLS's order" \
+  test "$(grep '^tool ' "$rkt_tmp/out" | cut -d' ' -f2 | tr '\n' ' ')" = "tar make "
+rkt_run "$app" env RK_TOOLS="" bin/package --toolchain
+rkt_check "--toolchain: make, which the kit runs gates with, though RK_TOOLS lacks it" \
+  grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
+
+rkt_done package-gates-run-spec

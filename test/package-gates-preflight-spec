@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers the preflight
+# once a release, and an installed key source loaded before the build. Its own
+# sample app and scratch folder; the setup is lib/package-setup.sh. gh, op,
+# security and codesign are fakes (codesign signs ad hoc for real), PATH holds
+# nothing else but the system's, and HOME is a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-gates-preflight-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+
+echo "package-core: the preflight, once a release"
+
+# Usage: as_child PID-WORD ARGS...: bin/package as a child of a bash whose own
+# pid is PID-WORD's "self", or another's, given RK_RELEASE_RUN.
+as_child() {
+  local who="$1"
+  shift
+  : >"$RKT_HOOKS"
+  rkt_run "$app" bash -c 'if [ "$1" = self ]; then mark="$$ 0"; else mark="1 0"; fi; shift; RK_RELEASE_RUN="$mark" bin/package "$@"; exit $?' _ "$who" "$@"
+}
+as_child self --local --sign adhoc --out "$out"
+rkt_check "run by the bin/release that names itself: packages, the preflight skipped" \
+  eval 'test "$rkt_status" = 0 && ! grep -qx preflight "$RKT_HOOKS"'
+as_child other --local --sign adhoc --out "$out"
+rkt_check "naming another process: the preflight runs" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+as_child self --preflight
+rkt_check "--preflight, even so: runs it" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+: >"$RKT_HOOKS"
+printf '%s\n' '' 'spec-pack:' "	@bin/package --local --sign adhoc --out '$out' >/dev/null" >>"$app/Makefile"
+rkt_run "$app" bash -c 'RK_RELEASE_RUN="$$ 0" make --no-print-directory spec-pack; exit $?'
+rkt_check "a nested run, the release's grandchild: the preflight runs" eval 'test "$rkt_status" = 0 && grep -qx preflight "$RKT_HOOKS"'
+rkt_git -C "$app" checkout -q Makefile
+
+echo "package-core: an installed key source, loaded before the build"
+
+installed="$HOME/key-sources"
+for kind in plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
+signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item RKT_PIN_SET="$RKT_PIN")
+too_old_line="Signing at this machine: the key source at ~/key-sources/old.sh doesn't define what sample-tool's signing needs; install it again"
+signed_out="[ERROR] You are not currently signed in."
+: >"$RKT_HOOKS"
+rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" \
+  bin/package --local --sign op --out "$out"
+rkt_check "--sign op, a too-old key source: its line before packaging begins" \
+  test "$(line_of "$too_old_line")" -lt "$(line_of '==> Packaging')"
+rkt_check "--sign op, a too-old key source: said once, the file sourced once" \
+  test "$(grep -cxF "$too_old_line" "$rkt_tmp/out")/$(grep -c '^sourced' "$RKT_HOOKS")" = 1/1
+rkt_check "--sign op, a too-old key source: then 1Password at this machine" rkt_says "1Password's CLI isn't signed in at this machine"
+for never in "--sign adhoc" --preflight --help; do
+  : >"$RKT_HOOKS"
+  # shellcheck disable=SC2086 # the words of each option
+  rkt_run "$app" env "${signing[@]}" RK_KEY_SOURCE_PATH="$installed/old.sh" bin/package --local $never --out "$out"
+  rkt_check "$never: the key source is never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS" && rkt_not_says "the key source at"'
+done
+
+# local_sign=op with no op: a key source that can sign lets the build go on.
+nop="$rkt_tmp/fakebin-no-op"
+mkdir -p "$nop"
+for tool in gh security codesign; do ln -s "$fakebin/$tool" "$nop/$tool"; done
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+printf 'local_sign=op\n' >>"$app/releasekit.conf"
+no_op=(env PATH="$nop:/usr/bin:/bin:/usr/sbin:/sbin" "${signing[@]}")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/package --local --out "$out"
+rkt_check "local_sign=op, no op, a key source that can sign: packages" test "$rkt_status" = 0
+rkt_check "local_sign=op, no op, a key source that can sign: signed with its key, reported" \
+  eval 'grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS" && grep -qx "key done sample-tool signed" "$RKT_HOOKS"'
+rm -rf "${unpacked:?}"
+mkdir -p "$unpacked"
+tar -xzf "$out/$RKT_ASSET" -C "$unpacked"
+rkt_check "signed with the release identity: the manifest records its pin, after the signing" \
+  test "$(grep -A1 '^  "signing": "op",$' "$pkg/manifest.json" | tail -1)" = "  \"certificate_sha1\": \"$RKT_PIN\","
+for where in nothing.sh old.sh; do
+  : >"$RKT_HOOKS"
+  rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/$where" bin/package --local --out "$out"
+  rkt_check "local_sign=op, no op, the key source at $where: refused before the build" \
+    test "$rkt_status/$(grep -c '^build' "$RKT_HOOKS")" = 1/0
+  rkt_check "local_sign=op, no op, the key source at $where: says op isn't installed" \
+    rkt_says "local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."
+done
+rkt_check "local_sign=op, no op, a too-old key source: says that first" test "$(head -1 "$rkt_tmp/out")" = "$too_old_line"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+
+# No local_sign line (the sample's): op, the default, for every app.
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/nothing.sh" bin/package --local --out "$out"
+rkt_check "no local_sign line, no op, no key source: refused before the build, as local_sign=op is" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 1/0 \
+    && rkt_says "local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."'
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" RKT_POSSIBLE=no bin/package --local --out "$out"
+rkt_check "no local_sign line, no op, a ready key source that says it couldn't take it now: asked for the key all the same, never ad hoc" \
+  eval 'rkt_says "==> Signing sample-tool (op)" && grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS"'
+
+# local_sign=auto with no op: a key source that could take this signing
+# signs the build; one that couldn't, or none, leaves it ad hoc.
+printf 'local_sign=auto\n' >>"$app/releasekit.conf"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/package --local --out "$out"
+rkt_check "local_sign=auto, no op, a key source that could take it: signed with its key, reported" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Signing sample-tool (op)" \
+    && grep -qx "possible sample-tool" "$RKT_HOOKS" && grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS" \
+    && grep -qx "key done sample-tool signed" "$RKT_HOOKS"'
+for case in "RKT_POSSIBLE=no" "RK_KEY_SOURCE_PATH=$installed/nothing.sh"; do
+  : >"$RKT_HOOKS"
+  rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" "$case" bin/package --local --out "$out"
+  rkt_check "local_sign=auto, no op, ${case%%=*} ${case##*/}: ad hoc, the key source never asked for the key" \
+    eval 'test "$rkt_status" = 0 && rkt_says "==> Signing sample-tool (adhoc)" && ! grep -q "^key source" "$RKT_HOOKS"'
+done
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+
+rkt_done package-gates-preflight-spec

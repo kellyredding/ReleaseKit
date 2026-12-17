@@ -77,7 +77,8 @@ final class ScriptsTests: XCTestCase {
     /// The slowest specs, in the order they start; the rest follow by name.
     /// A job started last is one the whole waits on alone.
     private static let slowOrder = [
-        "test/package-gates-spec", "test/package-artifacts-spec", "test/package-hooks-spec",
+        "test/package-gates-run-spec", "test/package-gates-records-spec", "test/package-gates-preflight-spec",
+        "test/package-gates-store-spec", "test/package-artifacts-spec", "test/package-hooks-spec",
         "test/package-programs-spec", "test/package-versions-spec", "test/package-fields-spec",
         "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
         "test/release-core-archs-spec", "test/release-core-installer-spec", "test/release-core-release-spec",

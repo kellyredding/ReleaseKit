@@ -36,6 +36,13 @@
 #       options, "--relayed-by LEAD --message m-… --words …", say), then the
 #       key source's own help line, when it has one (rk_key_source_help). A
 #       dry run, or a person's own terminal, returns 0.
+#   rk_confirm_at_terminal DRY_RUN APP VERSION
+#       For bin/release when nothing else approves a release: no approval
+#       check of the app's own and no approval source. A dry run returns 0. A
+#       real release returns 0 only on yes typed at the terminal it runs in,
+#       asked on stderr, and any other answer refuses it, exit 1. In an
+#       agent's shell, or with no terminal to type at (its input isn't one),
+#       it is refused without asking, exit 1.
 #   rk_relay_help APP FORMS
 #       Prints what bin/release --help says of who releases, in ReleaseKit's
 #       words, FORMS after "bin/release" wrapped between words within 80
@@ -215,6 +222,28 @@ rk_refuse_unrelayed() {
   printf 'On that word, an agent runs it relayed: bin/release %s (bin/release --help).\n' "$forms" >&2
   line="$(rka_key_source_line)"
   [[ -z "$line" ]] || printf '%s\n' "$line" >&2
+  exit 1
+}
+
+rk_confirm_at_terminal() {
+  local dry_run="${1:-}" app="${2:-the app}" version="${3:-}" answer=""
+  [[ "$dry_run" != true ]] || return 0
+  if [[ -n "${CLAUDECODE:-}" ]]; then
+    printf "bin/release: a release of %s goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints.\n" "$app" >&2
+    exit 1
+  fi
+  if [[ ! -t 0 ]]; then
+    printf "bin/release: with no approval source, a release of %s goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none.\n" "$app" >&2
+    exit 1
+  fi
+  printf 'Release %s %s? With no approval source, it goes on your word alone. Type yes to release it: ' "$app" "$version" >&2
+  IFS= read -r answer || answer=""
+  answer="${answer#"${answer%%[![:space:]]*}"}"
+  answer="${answer%"${answer##*[![:space:]]}"}"
+  case "$answer" in
+    [Yy][Ee][Ss]) return 0 ;;
+  esac
+  printf 'bin/release: not approved, as only yes releases %s; nothing was tagged or published.\n' "$app" >&2
   exit 1
 }
 

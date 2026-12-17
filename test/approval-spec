@@ -3,8 +3,9 @@
 # approval.sh: whether the whole message approving a release and the words
 # quoted from it both name the app as a word of their own
 # (rk_refuse_unless_named), however speech-to-text spells a name, every
-# combination of the two refused in its own words, and the one-text form
-# refused. Each matching case runs with every jq on PATH, under /bin/bash and
+# combination of the two refused in its own words, the one-text form
+# refused, and a release nothing else approves held to a yes typed at a
+# terminal, never in an agent's shell. Each matching case runs with every jq on PATH, under /bin/bash and
 # this bash. bin/release's own use of it is in release-core-spec.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -377,6 +378,39 @@ env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 RK_TOOL=sam
   _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 rkt_check "the app's own key source hook's help line: shown the same" \
   test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:The app's own signing line."
+
+# A release nothing else approves, no approval check and no approval source:
+# a person's yes typed at the terminal, never an agent's shell, and never
+# without a terminal to type at.
+confirm_sh=(bash -c 'set -euo pipefail; . "$1"; shift; rk_confirm_at_terminal "$@"; echo "went on"' _ "$rkt_approval")
+confirming=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" "${confirm_sh[@]}")
+confirming_agent=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 "${confirm_sh[@]}")
+agent_refusal="bin/release: a release of Sample Tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints."
+no_terminal="bin/release: with no approval source, a release of Sample Tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none."
+# shellcheck disable=SC2034 # read in eval
+asked="Release Sample Tool 1.2.3? With no approval source, it goes on your word alone. Type yes to release it:"
+printf 'yes\n' >"$rkt_tmp/yes"
+rkt_run "$rkt_tmp" "${confirming[@]}" false "Sample Tool" 1.2.3 <"$rkt_tmp/yes"
+rkt_check "nothing approving, no terminal, yes on its input: refused, exit 1, never asking" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$no_terminal"
+rkt_run "$rkt_tmp" "${confirming_agent[@]}" false "Sample Tool" 1.2.3 </dev/null
+rkt_check "...an agent's shell: refused, exit 1, never asking" test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$agent_refusal"
+rkt_at_terminal "$rkt_tmp" yes "${confirming_agent[@]}" false "Sample Tool" 1.2.3
+rkt_check "...an agent's shell at a terminal, yes typed: refused all the same, never asking" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$agent_refusal" && rkt_not_says "Type yes" && rkt_not_says "went on"'
+rkt_at_terminal "$rkt_tmp" yes "${confirming[@]}" false "Sample Tool" 1.2.3
+rkt_check "...a person's terminal, yes typed: asked, then goes on" \
+  eval 'test "$rkt_status" = 0 && rkt_says "$asked" && rkt_says "went on"'
+rkt_at_terminal "$rkt_tmp" "  YES " "${confirming[@]}" false "Sample Tool" 1.2.3
+rkt_check "...yes in any case, spaces around it: goes on" eval 'test "$rkt_status" = 0 && rkt_says "went on"'
+for rkt_answer in no y ""; do
+  rkt_at_terminal "$rkt_tmp" "$rkt_answer" "${confirming[@]}" false "Sample Tool" 1.2.3
+  rkt_check "...'$rkt_answer' typed: refused, exit 1" \
+    eval 'test "$rkt_status" = 1 && rkt_says "bin/release: not approved, as only yes releases Sample Tool; nothing was tagged or published." && rkt_not_says "went on"'
+done
+rkt_run "$rkt_tmp" "${confirming_agent[@]}" true "Sample Tool" 1.2.3 </dev/null
+rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
 
 # Far more names than a pipe holds, under set -e and pipefail, as bin/release runs.
 rkt_long_names="first-name$(printf ', name-%05d' $(seq 1 20000))"

@@ -61,7 +61,9 @@
 #       RK_RECORD_LINE ends the description and the tag's message. The whole
 #       message it takes as approval and the words quoted from it are held to
 #       naming the app together with rk_refuse_unless_named (approval.sh, over
-#       RK_APPROVAL_NAMES).
+#       RK_APPROVAL_NAMES). Without it, or an approval source's, a real
+#       release goes on only on yes typed at the terminal, never in an
+#       agent's shell (rk_confirm_at_terminal).
 #   rk_verify PKG VERSION
 #       Runs once ReleaseKit's own verification of the archive passes, before
 #       anything is tagged, with PKG the unpacked archive folder. Exit 0 to go
@@ -220,6 +222,9 @@ if declare -F rk_approve >/dev/null; then
   rk_approve "$dry_run" "$RK_TOOL" "$version"
   rkr_approving=false
   trap - EXIT
+else
+  # Nothing else approves it: a person's yes at the terminal, never an agent.
+  rk_confirm_at_terminal "$dry_run" "$(rk_app_name)" "$version"
 fi
 
 # --- Everything that can refuse a release, before the slow parts -----------

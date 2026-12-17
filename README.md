@@ -179,6 +179,17 @@ An app moving from 0.8 changes what each of these touches:
   that relies on its display name not counting, one shared with another app,
   say, sets `RK_APPROVAL_NAMES` to the names that count, `RK_TOOL` alone
   among them.
+- **A release nothing approves asks for `yes` at the terminal** ("Who may
+  release"): with no `rk_approve` of the app's own and no approval source
+  (`RK_APPROVAL_SOURCE_PATH` unset), a real release goes on only once the
+  person running it types `yes` at the terminal it runs in, and is refused,
+  exit 1, with no terminal to type at and in an agent's shell, `yes` typed
+  or not, where 0.8.0 released with no check at all. A dry run goes on as
+  before. A person releasing at their own terminal types `yes`; a script of
+  the app's own that ran a real release with no approval check gives it a
+  terminal, or the app an approval check; a test of the app's own that ran
+  one with a stand-in `gh` defines a stand-in `rk_approve`. An app with an
+  approval check, its own or a source's, changes nothing.
 
 ### What 0.8.0 breaks
 
@@ -1740,7 +1751,9 @@ what it decided in `RK_APPROVAL_SOURCE_STATE`:
 
 - `own`: the app defines `rk_app_option`, `rk_approve` or
   `rk_approval_help` itself; the file is never sourced.
-- `none`: no path; no approval check, as without `rk_approve`.
+- `none`: no path; no approval check, as without `rk_approve`, so a real
+  release goes on only on `yes` typed at the terminal, never in an agent's
+  shell ("Who may release").
 - `missing`, `writable` or `old`: one line naming the file ("Approving at
   this machine: there's no approval source at FILE", "… can be changed by
   users other than its owner, so it wasn't loaded; to load it, run: chmod
@@ -1996,7 +2009,8 @@ a build tool's daemon.
    with `rk_app_option` for its options, or load an installed approval
    source, whose path each signer's shell profile exports
    (`RK_APPROVAL_SOURCE_PATH`, "An installed approval source"). Without
-   them, anyone who can sign can release. When that word
+   them, anyone who can sign can release from their own terminal, typing
+   `yes` when asked, and no agent can ("Who may release"). When that word
    must name the app, set `RK_APPROVAL_NAMES` to every name it goes by
    (unless `RK_DISPLAY_NAME` and `RK_TOOL` are its only ones), and have
    `rk_approve` pass both the whole message and the words quoted from it to
@@ -2137,7 +2151,7 @@ reaches ReleaseKit.
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
-| `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Read from the signer's shell profile, as `RK_KEY_SOURCE_PATH` is, with no variable of the app's own and no default path. Named and not loaded, a real release is refused; a dry run goes on |
+| `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Read from the signer's shell profile, as `RK_KEY_SOURCE_PATH` is, with no variable of the app's own and no default path. Named and not loaded, a real release is refused; a dry run goes on. Unset, with no `rk_approve` of the app's own, a real release goes on only on `yes` typed at the terminal, never in an agent's shell |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. `bin/package` records it in the manifest as `certificate_sha1` when it signs with the release identity, and `releasekit-update --doctor` holds each signer to the install record's copy, so no app passes it there |
 | `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1. With an assembled installer it is set once, in `install.app.sh`: signing (`bin/package`, `bin/release`, `bin/signing-identity`, `sign.sh` and a script of the app's own that sources `signing-env.sh`) reads it there when the app's own settings pin nothing by SHA-1, from the app's root as the shared names are found, never the working directory, and refuses it set there to another file |
@@ -2309,7 +2323,34 @@ folder of the signing's own, removed when the signing ends, Ctrl-C included.
 
 **Who may release.** ReleaseKit decides nothing about it either; an app that
 wants a check supplies `rk_approve`, with `rk_app_option` for the options it
-reads. Without it there is no such check.
+reads, or loads an installed approval source. Without either, nothing can
+take an approver's word, so a real release goes on only on the word of the
+person running it, typed at the terminal it runs in: `bin/release` asks on
+stderr, and only `yes` (in any case) goes on.
+
+```text
+Release NAME VERSION? With no approval source, it goes on your word alone. Type yes to release it:
+```
+
+Any other answer refuses it, exit 1, nothing tagged or published:
+
+```text
+bin/release: not approved, as only yes releases NAME; nothing was tagged or published.
+```
+
+In an agent's shell (`CLAUDECODE` set, as Claude Code sets it in each shell
+it runs) it is refused without asking, a terminal and a typed `yes`
+notwithstanding, and so it is with no terminal to type at (its input isn't
+one), each exit 1:
+
+```text
+bin/release: a release of NAME goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints.
+bin/release: with no approval source, a release of NAME goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none.
+```
+
+`NAME` is the app's name, `RK_DISPLAY_NAME`, else `RK_TOOL`. A dry run asks
+nothing and goes on. So a person releases at their own terminal as before,
+and an agent releases only relayed, through an approval check.
 
 **Words that name the app.** A release on someone's word goes only on words
 about this app: the whole message approving it, and the words quoted from

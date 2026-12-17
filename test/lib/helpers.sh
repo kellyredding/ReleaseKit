@@ -41,6 +41,26 @@ rkt_run() {
   (cd "$dir" && "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
+# Runs COMMAND... in DIR at a terminal of its own, script(1)'s, typing ANSWER
+# and a return once it asks ("Type yes") or refuses ("bin/release: "), or
+# after 10 seconds: typed sooner, the terminal's setup could drop it. What the
+# terminal showed is in $rkt_tmp/out; sets rkt_status.
+# Usage: rkt_at_terminal DIR ANSWER COMMAND...
+rkt_at_terminal() {
+  local dir="$1" answer="$2" tries=0
+  shift 2
+  : >"$rkt_tmp/out"
+  rkt_status=0
+  # shellcheck disable=SC2094 # the typing waits on what the terminal has shown
+  {
+    while ! grep -qE 'Type yes|bin/release: ' "$rkt_tmp/out" && [ "$tries" -lt 100 ]; do
+      sleep 0.1
+      tries=$((tries + 1))
+    done
+    printf '%s\n' "$answer"
+  } | (cd "$dir" && exec /usr/bin/script -q /dev/null "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+
 # The last output holds TEXT, or is shown.
 rkt_says() {
   grep -qF -- "$1" "$rkt_tmp/out" || {

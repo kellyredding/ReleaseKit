@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app: each refusal
-# before the slow part, the approval hook, a failing check, the gates and a
+# before the slow part, the approval hook (and without one a yes typed at the
+# terminal, never an agent's), a failing check, the gates and a
 # gate's record of them, the preflight once, and a dry run and a release end
 # to end. The app's origin is a bare repository in the scratch
 # folder; gh, op, security and codesign are fakes, PATH holds nothing else but
@@ -199,6 +200,36 @@ refuses "an approval hook holding one text alone, words naming the app" 2 \
 rkt_check "one text alone: the second line names what the app's check calls instead" \
   rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
 rkt_check "one text alone: not approved" rkt_says "not approved; nothing was tagged or published"
+
+# No approval check of the app's own and no approval source: a real release
+# goes on only on a person's yes typed at the terminal, never in an agent's
+# shell; a dry run goes on, asking nothing. Past the approval, the malformed
+# VERSION is the next refusal.
+unapproved=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH=)
+printf 'yes\n' >"$rkt_tmp/yes"
+: >"$RKT_HOOKS"
+refuses "nothing approving, an agent's shell" 1 \
+  "bin/release: a release of sample-tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints." \
+  env "${unapproved[@]}" CLAUDECODE=1 bin/release </dev/null
+rkt_check "nothing approving, an agent's shell: refused before any check, never asking" \
+  eval '! grep -q "^checks" "$RKT_HOOKS" && rkt_not_says "Type yes" && rkt_not_says "VERSION holds"'
+rkt_at_terminal "$app" yes env "${unapproved[@]}" CLAUDECODE=1 bin/release
+rkt_check "nothing approving, an agent's shell at a terminal, yes typed: refused all the same" \
+  eval 'test "$rkt_status" = 1 && rkt_says "nothing can take that word from an agent" && rkt_not_says "Type yes" && untouched'
+refuses "nothing approving, no terminal, yes on its input" 1 \
+  "bin/release: with no approval source, a release of sample-tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none." \
+  env -u CLAUDECODE "${unapproved[@]}" bin/release <"$rkt_tmp/yes"
+rkt_check "nothing approving, no terminal: never asking, nor going on" eval 'rkt_not_says "Type yes" && rkt_not_says "VERSION holds"'
+rkt_at_terminal "$app" no env -u CLAUDECODE "${unapproved[@]}" bin/release
+rkt_check "nothing approving, a person's terminal, no typed: asked, then refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Release sample-tool nope? With no approval source, it goes on your word alone. Type yes to release it:" \
+    && rkt_says "bin/release: not approved, as only yes releases sample-tool; nothing was tagged or published." && rkt_not_says "VERSION holds" && untouched'
+rkt_at_terminal "$app" yes env -u CLAUDECODE "${unapproved[@]}" RKT_DISPLAY_NAME="Sample Tool" bin/release
+rkt_check "nothing approving, a person's terminal, yes typed: goes on, asked in the app's name" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Release Sample Tool nope? With no approval source" && rkt_says "VERSION holds '"'"'nope'"'"'" && untouched'
+rkt_run "$app" env "${unapproved[@]}" CLAUDECODE=1 bin/release --dry-run </dev/null
+rkt_check "nothing approving, a dry run in an agent's shell with no terminal: goes on, asking nothing" \
+  eval 'test "$rkt_status" = 1 && rkt_says "VERSION holds '"'"'nope'"'"'" && rkt_not_says "Type yes" && rkt_not_says "from an agent"'
 printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run

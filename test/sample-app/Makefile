@@ -11,3 +11,6 @@ syntax:
 	xcrun clang -fsyntax-only -Wall -Werror src/sample-tool.c src/viewer/viewer.c src/viewer/helper.c
 
 include vendor/ReleaseKit/releasekit.mk
+# What its installer test holds an install to, make install-test's and every
+# release's, which runs it on the signed archive before the tag.
+RK_INSTALL_TEST_ARGS = --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool

@@ -1,9 +1,10 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
 # Releases the version in the app's VERSION: runs its checks, packages a signed
-# archive, verifies it, then tags vX.Y.Z and publishes a GitHub release marked
-# latest with the archive and the notes in release-notes/vX.Y.Z.md, which must
-# already be committed. Sourced, with the script's own arguments, by the app's
+# archive, verifies it, installs it in a throwaway home with the app's make
+# install-test, then tags vX.Y.Z and publishes a GitHub release marked latest
+# with the archive and the notes in release-notes/vX.Y.Z.md, which must already
+# be committed. Sourced, with the script's own arguments, by the app's
 # bin/release:
 #
 #   . "$root/vendor/ReleaseKit/scripts/release-core.sh" "$@"
@@ -304,6 +305,11 @@ fi
 # after the checks have run for minutes.
 command -v op >/dev/null || rk_die "the 1Password CLI (op) is not installed."
 command -v make >/dev/null || rk_die "'make' is not installed."
+# The installer test the release runs on its own archive, once it's signed and
+# verified: the Makefile's, from releasekit.mk, asked for here, before anything
+# is signed.
+make --no-print-directory -n install-test </dev/null >/dev/null 2>&1 \
+  || rk_die "the Makefile has no install-test target, which every release runs on its signed archive before the tag. Include vendor/ReleaseKit/releasekit.mk in it (README.md, \"In every app\"), then release again."
 "$RK_ROOT/bin/package" --preflight || exit 1
 # shellcheck source=SCRIPTDIR/signing-env.sh
 . "$rkr_dir/signing-env.sh"
@@ -534,6 +540,35 @@ if declare -F rk_verify >/dev/null; then
   rkr_verified=$?
   set -e
   (( rkr_verified == 0 )) || rk_die "the app's own checks of the archive stopped the release; nothing was tagged or published."
+fi
+
+# The app's installer test on the very archive that ships, every release, a dry
+# run's and a reused archive's too: make install-test, handed the archive, so
+# it builds nothing of its own and races nothing, in a throwaway HOME under the
+# keychain guard (bin/install-test). Its output is kept in a log shown only when
+# it fails, which stops the release before the stamp and the tag. ReleaseKit's
+# own specs skip it with RKT_SKIP_INSTALL_TEST, honoured only under their
+# harness's marker, RK_SANDBOX, so a real release always runs it
+# (MAINTAINING.md).
+if [[ -z "${RKT_SKIP_INSTALL_TEST:-}" || "${RK_SANDBOX:-}" != 1 ]]; then
+  rk_say "Installing the archive in a throwaway home: make install-test"
+  rkr_install_logs="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-release-install-test.XXXXXX")"
+  rkr_install_log="$rkr_install_logs/install-test.log"
+  rkr_install_began="$(date +%s)"
+  set +e
+  RK_INSTALL_TEST_ARCHIVE="$rkr_dist/$RK_ASSET" make --no-print-directory install-test </dev/null >"$rkr_install_log" 2>&1
+  rkr_installed=$?
+  set -e
+  if (( rkr_installed != 0 )); then
+    {
+      echo ""
+      echo "--- make install-test failed on the signed archive; its log, $rkr_install_log:"
+      cat "$rkr_install_log"
+    } >&2
+    rk_die "the app's installer test failed on the signed archive; nothing was tagged or published. Fix it, then release again."
+  fi
+  echo "    install-test passed in $(( $(date +%s) - rkr_install_began )) s"
+  rm -rf "${rkr_install_logs:?}"
 fi
 printf '%s\n' "$rkr_head" > "$rkr_stamp"
 

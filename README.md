@@ -48,6 +48,22 @@ An app moving from 0.8 changes what each of these touches:
   helper in an app's own tests answers `--start-check` alone with
   `releasekit-update starts`, exit 0, or the update takes it for one that
   can't be run.
+- **Every release installs its own signed archive in a throwaway home before
+  the tag** ("Releasing"): once the archive is verified and `rk_verify` has
+  run, a dry run's and a reused archive's too, `bin/release` runs the app's
+  `make install-test` handed that archive (`RK_INSTALL_TEST_ARCHIVE`), which
+  packages nothing, and a failure stops the release before anything is
+  tagged or published, its log shown. It adds the installs alone, about 7 s
+  for ReleaseKit's sample app. A release whose Makefile has no
+  `install-test` target is refused before anything is signed, so every app
+  includes `releasekit.mk` ("In every app") and sets `RK_INSTALL_TEST_ARGS`.
+  An app that ran `install-test` as a release gate of its own drops it from
+  `RK_RELEASE_GATES`, where it built the app a second time beside the other
+  gates. An installer that pins its certificate needs nothing new: the
+  archive carries the real signature, which `--certificate` and
+  `--authority` show as it is. A spec of the app's own that runs a real
+  `bin/release` with a stand-in `codesign` gives `RK_INSTALL_TEST_ARGS` a
+  `--certificate` the stand-in's pin matches, or its install fails.
 - **A new optional setting, `RK_PACKAGE_JOBS`,** names make targets
   `bin/package` runs beside the build every time, which no gate's record
   spares ("Packaging"): a build that `rk_after_build` then runs, a smoke
@@ -542,7 +558,11 @@ check: lint releasekit-check
   arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
   `--retired` for each file it no longer installs, and `--certificate` with
   `--authority` for an installer that pins). It exits with the installer
-  test's status. `--version-cmd` names the link on `PATH`
+  test's status. Given a ready archive in `RK_INSTALL_TEST_ARCHIVE`, it
+  packages nothing and tests that archive instead, in the same sandbox, under
+  the same guard, with the same arguments: every release runs it so, on the
+  archive it has just signed and verified ("Releasing"), so the target is
+  one no app goes without. `--version-cmd` names the link on `PATH`
   (`.local/bin/APP`), the command a person types, and `--expect` the root's
   own file (`.APP/bin/APP`), as above, never the other way round: through
   the link, `--version` proves the link runs the installed binary, each
@@ -1176,7 +1196,21 @@ It then verifies the archive: its checksum and manifest, the main binary's
 `RK_IDENTITY`, its certificate the pinned one, as its identifier, with the
 hardened runtime as `hardened_runtime` says), a bundle's version and every
 piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
-it has one. Only then is it tagged and published, marked latest, its
+it has one. Then the app's installer is tested on that very archive, signed
+with the real key: `RK_INSTALL_TEST_ARCHIVE=dist/ASSET make
+--no-print-directory install-test`, which installs it five ways in a
+throwaway home and builds nothing ("In every app", "The installer test"),
+its log shown only when it fails, which stops the release, nothing tagged
+or published. A Makefile without the target is refused before anything is
+signed.
+
+```text
+==> Running the app's own verification
+==> Installing the archive in a throwaway home: make install-test
+    install-test passed in 7 s
+```
+
+Only then is it tagged and published, marked latest, its
 description the install steps (through `gh` or `curl`, as `fetch` says, for
 the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, and
 the notes. A failing check stops it, and is fixed, never rerun past. Run again
@@ -1186,7 +1220,17 @@ after a failure, it finishes what was left.
 verified archive in `dist/`. A real release of the same commit then reuses
 that archive instead of running the checks and building again (`==> Reusing
 the archive a dry run checked and built for 0123456789ab`), verifying it
-again first, as hard as a new one; `--fresh` builds it anew.
+again first, as hard as a new one, and installing it again; `--fresh` builds
+it anew. In order, a release:
+
+1. refuses whatever it can before anything slow, the Makefile's
+   `install-test` target and `bin/package --preflight` among it;
+2. runs its gates side by side, those a record doesn't spare, and packages
+   and signs the archive, unless it reuses a dry run's;
+3. verifies the archive, then runs the app's `rk_verify`;
+4. installs the archive in a throwaway home, `make install-test`;
+5. writes `dist/.checked-commit`, the stamp a later release's reuse reads;
+6. stops there for a dry run; otherwise tags, pushes the tag and publishes.
 
 ### Running checks side by side
 
@@ -2257,8 +2301,10 @@ a build tool's daemon.
     `codesign -d --extract-certificates=PREFIX ARTIFACT` on any artifact a
     release signed. It writes the certificate as `PREFIX0`; commit that file.
 11. Run the gates: `make check`, `make install-test`,
-    `bin/package --preflight` and `bin/release --dry-run`. Do it before the
-    first real release.
+    `bin/package --preflight` and `bin/release --dry-run`, which runs `make
+    install-test` again on its signed archive. Do it before the first real
+    release. Keep `install-test` out of `RK_RELEASE_GATES`: the release
+    already installs the archive it ships, and a gate would build it again.
 12. Give the app its `update` command, the same in every app, Swift
     included: it ships `releasekit-update` ("`releasekit-update`, every
     app's `update`"). It sets `RK_HELPERS` once (in `install.app.sh` with an
@@ -2327,6 +2373,7 @@ reaches ReleaseKit.
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | builds of its own beside the build that `rk_after_build` then runs (a smoke test's, say), make targets in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the build, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |
+| `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |
@@ -2380,7 +2427,7 @@ reaches ReleaseKit.
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
-| `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
+| `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`), and every release's run of it | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run a gate with one set there, before any runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
@@ -2740,6 +2787,13 @@ refuses anything not signed with its pinned certificate passes on an ad hoc
 archive, given the app's certificate, without its identity. Vendored, it reads
 the app's `wrapped` and `fetch` settings. It prints one line per check and
 exits 1 at the first failure, keeping the sandbox for inspection.
+
+The app runs it through `make install-test` on an ad hoc archive of its own
+checkout, and every release runs it the same way on the archive it is about
+to publish, signed with the real key, once that archive is verified and
+before the tag ("Releasing"). There `--certificate` and `--authority` show
+the real signature as it is, the app's own certificate and signer. A failure
+stops the release with nothing tagged or published.
 
 ## The forwarder test
 

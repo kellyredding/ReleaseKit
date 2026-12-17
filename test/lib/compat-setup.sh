@@ -81,6 +81,10 @@ chmod +x "$fakebin/xcodebuild"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
+# The release's installer test of its own archive, which 0.8 never ran, is
+# release-core-install-test-spec's subject: skipped here, under the marker
+# rkt_sandbox_home set (MAINTAINING.md).
+export RKT_SKIP_INSTALL_TEST=1
 
 # Each name, choice and hook 0.3, 0.4 and 0.5 added, set away from its
 # default, with the hooks that reach them, in the app's scripts and its

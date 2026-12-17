@@ -17,6 +17,10 @@ ln -s "$rkt_jq" "$fakebin/jq"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
 export RKT_HOOKS="$rkt_tmp/hooks.log"
+# The release's installer test of its own archive is release-core-install-
+# test-spec's subject alone: every other part skips it, under the marker
+# rkt_sandbox_home set (MAINTAINING.md).
+export RKT_SKIP_INSTALL_TEST=1
 
 # The sample app, with the hooks every case drives through RKT_APPROVE and
 # RKT_CHECKS, its pin the fake certificate's, and a key source in place of

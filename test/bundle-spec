@@ -58,7 +58,7 @@ echo "a bundle, with a throwaway identity"
 : >"$RKT_HOOKS"
 rkt_run "$app" env -i PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" TMPDIR="$rkt_tmp" \
   RKT_LOGS="$RKT_LOGS" RKT_STATE="$RKT_STATE" RKT_ASSET="$RKT_ASSET" RKT_HOOKS="$RKT_HOOKS" \
-  RKT_P12="$RKT_P12" RKT_P12_PASSWORD="$RKT_P12_PASSWORD" \
+  RKT_P12="$RKT_P12" RKT_P12_PASSWORD="$RKT_P12_PASSWORD" RK_SANDBOX=1 RKT_SKIP_INSTALL_TEST=1 \
   SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item \
   bin/release --dry-run
 rkt_check "a dry run: exits 0" test "$rkt_status" = 0

@@ -95,7 +95,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are fourteen files, the release
-  specs twelve, the signing spec three, the compat spec five and the forwarder
+  specs thirteen, the signing spec three, the compat spec five and the forwarder
   spec three, `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec` and
   `test/forwarder-{compiled,bash,fails}-spec`, so
@@ -446,6 +446,25 @@ says how in its README commit.
   parent's (`PPID`), then unsets it. A value left in a shell, or inherited by
   a nested `bin/package` (`make install-test` inside a gate), names another
   process and changes nothing.
+- Every release installs its own signed archive, once it is verified and
+  before the stamp and the tag, through the app's `make install-test` handed
+  it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and
+  nothing races the gates. `test/release-core-install-test-spec` alone holds
+  that step: every other spec that releases skips it with
+  `RKT_SKIP_INSTALL_TEST=1`, a setting for ReleaseKit's own specs and nothing
+  else, never an app's, which `release-core.sh` honours only under the spec
+  harness's marker, `RK_SANDBOX=1` (`rk_sandbox_home` sets it), and ignores
+  otherwise, so a real release always runs the step; the spec holds a real
+  release with the setting and without the marker to running it. It is set
+  by `test/lib/release-core-setup.sh` and `test/lib/compat-setup.sh`, and by
+  `test/bundle-spec` in its own environment, so the suite pays for the
+  installs (about 7 s on the sample app) in that spec alone. It never goes
+  in the README's settings: no app sets it. Its specs show the fake
+  `codesign`'s ad hoc signatures as the stand-in certificate's with
+  `--certificate` and `--authority` in the app's `RK_INSTALL_TEST_ARGS`, as
+  a real release's signatures are the app's own, and resolve their scratch
+  folder (`pwd -P`): the install test's keychain guard reads `HOME`'s list,
+  which `security` names by the resolved path.
 - A script that changes the keychain search list finds `security` once, as an
   absolute path, and makes every call through it: a call by name can reach
   another `security` than the one that read the list, and write a fake's list

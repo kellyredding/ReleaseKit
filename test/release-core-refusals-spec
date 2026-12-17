@@ -2,9 +2,10 @@
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover each refusal
 # before the slow part: the approval hook and the words that name the app, a
-# release nothing approves, VERSION, the pin, the branch, the tree, the origin,
-# the notes, gh, a tag, op, the signing variables, a failing check, and an
-# installed approval source loaded in the core's own order. Its own sample app,
+# release nothing approves, VERSION and the file that must match it, however it
+# writes the version, the pin, the branch, the tree, the origin, the notes, gh,
+# a tag, op, the signing variables, a failing check, and an installed approval
+# source loaded in the core's own order. Its own sample app,
 # origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
@@ -106,6 +107,31 @@ printf '9.9.9\n' >"$app/VERSION"
 refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
   bin/release --dry-run
 rkt_git -C "$app" checkout -q VERSION
+
+# RK_VERSION_CHECK's file as a shard.yml writes it: its top-level version:
+# key read quoted or not, a dependency's never. Read as VERSION's, the
+# changed file is the next refusal.
+# Usage: version_key_matches NAME LINE...
+version_key_matches() {
+  local name="$1"
+  shift
+  printf '%s\n' "$@" >"$app/src/version.h"
+  refuses "$name" 1 "the working tree has changes" bin/release --dry-run
+  rkt_check "$name: read as VERSION's" rkt_not_says "but VERSION says"
+}
+version_key_matches 'a version: key, double-quoted' 'name: sample-tool' 'version: "0.0.1"'
+version_key_matches 'a version: key, single-quoted' 'name: sample-tool' "version: '0.0.1'"
+version_key_matches 'a version: key, unquoted' 'name: sample-tool' 'version: 0.0.1'
+version_key_matches 'a version: key, unquoted, trailing spaces and a comment' \
+  'name: sample-tool' 'version: 0.0.1   # bumped with VERSION  '
+version_key_matches 'a version: key after dependencies with versions of their own' \
+  'name: sample-tool' 'dependencies:' '  helper:' '    github: example/helper' '    version: "9.9.9"' \
+  '  other:' '    version: 9.9.9' 'version: 0.0.1'
+printf '%s\n' 'name: sample-tool' 'dependencies:' '  helper:' '    version: "0.0.1"' 'version: 0.0.2' \
+  >"$app/src/version.h"
+refuses "a version: key apart from VERSION, a dependency's matching it" 1 \
+  "bin/release: src/version.h says 0.0.2 but VERSION says 0.0.1. Bump both." bin/release --dry-run
+rkt_git -C "$app" checkout -q src/version.h
 
 : >"$RKT_HOOKS"
 refuses "no pin" 2 "bin/release: no signing identity is pinned: RK_RELEASE_SHA1 in bin/lib/app.sh is empty." \

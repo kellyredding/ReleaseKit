@@ -1113,7 +1113,7 @@ build:
 The app's `bin/release` sets `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
 `RK_IDENTITY`, `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS` (read from an
 assembled installer's `install.app.sh`, where it is set once) and, optionally,
-`RK_VERSION_CHECK` (a source file whose `"X.Y.Z"` must match `VERSION`),
+`RK_VERSION_CHECK` (a file whose version must match `VERSION`),
 `RK_RELEASE_GATES` (every check the release runs, make targets) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
 tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
@@ -2289,7 +2289,7 @@ reaches ReleaseKit.
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
 | `RK_ENTITLEMENTS` | package, release, signing | no (none) | `IDENTIFIER=PLIST` words: the code signed as `IDENTIFIER` (a bundle's `CFBundleIdentifier`, a binary's `PREFIX.<its name>`) carries `PLIST`'s entitlements, a path under the app's root. Given only with the hardened runtime, so one for code `hardened_runtime` leaves off is refused; verification holds the code to them |
-| `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
+| `RK_VERSION_CHECK` | release | no | a file whose version must match `VERSION`: its top-level `version:` key's, read as `version: X.Y.Z` and `version: "X.Y.Z"` alike (single quotes too, a trailing `# comment` aside), an indented one, such as a dependency's, never; a file without that key (a source file) gives its first `"X.Y.Z"` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |

@@ -32,8 +32,9 @@
 #                        x86_64 or both (optional; default arm64)
 #                        Both, with an assembled installer, are read from
 #                        install.app.sh, where they are set once.
-#   RK_VERSION_CHECK     a file holding the version as "X.Y.Z", which must
-#                        match VERSION (optional)
+#   RK_VERSION_CHECK     a file whose version must match VERSION: its top-level
+#                        version: key's, quoted or not, or without one its
+#                        first "X.Y.Z" (optional)
 #   RK_RELEASE_BRANCH    the branch releases are made from (default main)
 #   RK_RECORD_LINE       a line that ends the description and the tag's
 #                        message (optional; rk_approve may set it)
@@ -146,6 +147,24 @@ USAGE
   fi
 }
 
+# Prints the version FILE holds. A top-level version: key, as a shard.yml or
+# another YAML file writes it, quoted or not, is the version alone, an indented
+# one (a dependency's) never; a file without one, a source file, gives its first
+# "X.Y.Z". Prints nothing when it finds none.
+rkr_version_in() {
+  local line v='[0-9]+\.[0-9]+\.[0-9]+' q="'" key
+  key="^version:[[:space:]]*(\"($v)\"|$q($v)$q|($v))([[:space:]]+#.*)?[[:space:]]*\$"
+  [[ -r "$1" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == version:* ]] || continue
+    if [[ "$line" =~ $key ]]; then
+      printf '%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
+    fi
+    return 0
+  done <"$1"
+  grep -Eo "\"$v\"" "$1" 2>/dev/null | head -1 | tr -d '"' || true
+}
+
 set -euo pipefail
 
 # The names an assembled installer's install.app.sh shares, set once, there
@@ -234,7 +253,7 @@ fi
 
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || rk_die "VERSION holds '$version', not a version like 1.2.3."
 if [[ -n "${RK_VERSION_CHECK:-}" ]]; then
-  rkr_source_version="$(grep -Eo '"[0-9]+\.[0-9]+\.[0-9]+"' "$RK_VERSION_CHECK" 2>/dev/null | head -1 | tr -d '"' || true)"
+  rkr_source_version="$(rkr_version_in "$RK_VERSION_CHECK")"
   [[ "$rkr_source_version" == "$version" ]] \
     || rk_die "$RK_VERSION_CHECK says ${rkr_source_version:-nothing} but VERSION says $version. Bump both."
 fi

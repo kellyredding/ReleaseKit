@@ -3,7 +3,8 @@
 # What an app's own checks share: bin/keychain-list-guard around a command,
 # with a fake security standing in for the real one; scripts/sandbox-home.sh,
 # a test's sandbox HOME and its guard, under set -e and without, reading this
-# machine's list and nothing more; bin/install-test on the sample app; and
+# machine's list and nothing more; bin/install-test on the sample app, packaged
+# by it or handed a ready archive (RK_INSTALL_TEST_ARCHIVE); and
 # releasekit.mk's three targets under macOS's make.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -135,12 +136,38 @@ mkdir -p "$app/certificates"
   -outform DER -days 1 -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
 printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' 'RK_IDENTITY="Sample Tool Release Signing"' >>"$app/install.app.sh"
 "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-install_tests --expect .sample-tool/bin/sample-tool
-rkt_check "a pinned install.app.sh: its ad hoc archive passes, shown as its certificate's, by its name" \
-  eval 'test "$rkt_status" = 0 && rkt_says "ok    2 "'
-install_tests --expect .sample-tool/bin/nothing-installs-this
+
+# The rest on a ready archive, as bin/release hands it the one it signed: the
+# pinned app packaged once, ad hoc, in the spec's sandbox HOME, then tested
+# with RK_INSTALL_TEST_ARCHIVE naming it, which packages nothing.
+rkt_run "$app" env -i HOME="$HOME" PATH="$it_bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/it-tmp" LANG=en_US.UTF-8 \
+  RK_SANDBOX=1 bin/package --local --sign adhoc --out "$rkt_tmp/ready"
+rkt_check "a ready archive: packaged for the cases below" test "$rkt_status" = 0
+ready="$rkt_tmp/ready/sample-tool-darwin-arm64.tar.gz"
+# Usage: ready_install_tests ARCHIVE [ARG]...
+ready_install_tests() {
+  local archive="$1"
+  shift
+  rkt_run "$app" env -i HOME="$rkt_real_home" PATH="$it_bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/it-tmp" LANG=en_US.UTF-8 \
+    RK_REAL_HOME="$rkt_tmp/real home" RK_INSTALL_TEST_ARCHIVE="$archive" vendor/ReleaseKit/bin/install-test "$@"
+}
+# No package script to run: bin/package can't be started for this one.
+chmod -x "$app/bin/package"
+ready_install_tests "$ready" --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+chmod +x "$app/bin/package"
+rkt_check "a ready archive, the app pinned: it passes, shown as its certificate's, by its name, nothing packaged" \
+  eval 'test "$rkt_status" = 0 && rkt_says "ok    2 " && rkt_not_says "==> Packaging"'
+rkt_check "a ready archive: given the sandbox flag, nothing was registered, no line from the guard" \
+  eval 'rkt_says "ok    7 every kept path is as seeded; launchctl, lsregister and security were never called" && rkt_not_says "keychain search list changed"'
+rkt_check "a ready archive: its folder under TMPDIR is gone after" \
+  test -z "$(find "$rkt_tmp/it-tmp" -maxdepth 1 -name 'releasekit-install-test.*' | head -1)"
+rkt_check "a ready archive: left where it was, as it was" test -f "$ready"
+ready_install_tests "$ready" --expect .sample-tool/bin/nothing-installs-this
 rkt_check "the app's own arguments reach the installer test: an --expect nothing meets fails it" \
   eval 'test "$rkt_status" = 1 && rkt_says "FAIL"'
+ready_install_tests "$rkt_tmp/ready/nothing.tar.gz" --expect .sample-tool/bin/sample-tool
+rkt_check "a ready archive that isn't there: refused, exit 2, naming it" \
+  eval 'test "$rkt_status" = 2 && rkt_says "install-test: there is no archive at $rkt_tmp/ready/nothing.tar.gz (RK_INSTALL_TEST_ARCHIVE)"'
 
 echo "releasekit.mk"
 

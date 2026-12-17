@@ -95,7 +95,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are fourteen files, the release
-  specs ten, the signing spec three, the compat spec five and the forwarder
+  specs twelve, the signing spec three, the compat spec five and the forwarder
   spec three, `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec` and
   `test/forwarder-{compiled,bash,fails}-spec`, so

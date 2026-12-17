@@ -71,10 +71,22 @@ together, and only when it wants what the release brings.
 ## Running the checks
 
 `swift test` runs every script spec side by side, one job per script through
-`xargs -P`, as many at once as the machine has cores, and shows a failing
-script's whole log. It finds the specs by the name `test/*-spec`, so a new one
-needs no line in `Tests/`. A job is started by `xargs`, never a bare `&`, which
-leaves it ignoring SIGINT, so a spec's signal cases would fail every time.
+`xargs -P`, and shows a failing script's whole log. It finds the specs by the
+name `test/*-spec`, so a new one needs no line in `Tests/`. A job is started by
+`xargs`, never a bare `&`, which leaves it ignoring SIGINT, so a spec's signal
+cases would fail every time.
+
+- **How many at once:** the whole stays near the core count (`sysctl -n
+  hw.ncpu`), not a multiple of it. A spec's own parts, halves and cases run at
+  most `RKT_PART_JOBS` at once (a spec run alone uses the cores), by default an
+  eighth of the cores, two at least; the specs run `RKT_SPEC_JOBS` at once, by
+  default the cores over that. Both are read from the environment of `swift
+  test`, and `swift test` hands the first to every spec it starts.
+- **Slowest first:** the specs start in the order of `slowOrder` in
+  `Tests/ReleaseUpdateTests/ScriptsTests.swift` (the `package-*` specs,
+  `install-core`, `release-core-*`, `sign`), the rest after them by name, so
+  a long job never starts last. A spec that is slow in a part of its own starts
+  that part first (`rkt_halves`' slow job).
 
 - **One spec alone:** `bash test/sign-spec`, or through the gate with
   `RKT_ONLY_SPEC=sign-spec swift test --filter

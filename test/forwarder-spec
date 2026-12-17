@@ -344,13 +344,13 @@ printf '%s\n' '#!/bin/bash' "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/script
   '[ "${1:-}" = --update ] || exit 0' 'shift' 'rk_update_forward "$0" "$@"' >"$apps/parses-all"
 chmod +x "$apps/parses-all"
 
-# Every case, side by side: as many at once as the machine has cores, through
+# Every case, side by side: as many at once as rkt_part_jobs says, through
 # xargs, never a bare &, which would leave a job ignoring SIGINT. A case that
 # ended without its counts, or with a status, is a failure of its own.
 rkt_cases=()
 while IFS= read -r rkt_name; do rkt_cases+=("$rkt_name"); done < <(compgen -A function case_)
 printf '%s\n' "${rkt_cases[@]}" \
-  | xargs -P "$(sysctl -n hw.ncpu)" -I{} env RKT_FWD_CASE={} RKT_FWD_TMP="$rkt_tmp" bash "$here/forwarder-spec" || true
+  | xargs -P "$(rkt_part_jobs)" -I{} env RKT_FWD_CASE={} RKT_FWD_TMP="$rkt_tmp" bash "$here/forwarder-spec" || true
 rkt_group=""
 for rkt_name in "${rkt_cases[@]}"; do
   rkt_next="${rkt_name#case_}"

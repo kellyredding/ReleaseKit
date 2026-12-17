@@ -91,9 +91,14 @@ rkt_done() {
   [ "$rkt_failed" = 0 ]
 }
 
+# How many parts, halves or cases a spec runs at once: the cores of this
+# machine, run alone; RKT_PART_JOBS where set, as `swift test` sets it so the
+# specs it runs side by side don't each start a core's worth.
+rkt_part_jobs() { echo "${RKT_PART_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"; }
+
 # Runs SPEC once for each PART, side by side through xargs -P, never a bare &
 # (under which a spec ignores SIGINT, and its signal cases fail), as many at
-# once as this machine has cores, each with RKT_PART naming the part and its
+# once as rkt_part_jobs says, each with RKT_PART naming the part and its
 # output in a log of its own. Once every part has ended, shows each one's log
 # in the order given and adds its counts to this spec's; a part that ended
 # otherwise than its rkt_done says counts as a failure too. Usage: rkt_parts
@@ -103,7 +108,7 @@ rkt_parts() {
   shift
   mkdir -p "$rkt_tmp/parts"
   # shellcheck disable=SC2016 # expanded by the shell each part starts in
-  printf '%s\n' "$@" | RKT_PARTS_DIR="$rkt_tmp/parts" xargs -P "$(sysctl -n hw.ncpu)" -I @ /bin/bash -c \
+  printf '%s\n' "$@" | RKT_PARTS_DIR="$rkt_tmp/parts" xargs -P "$(rkt_part_jobs)" -I @ /bin/bash -c \
     'RKT_PART="$1" "$2" </dev/null >"$RKT_PARTS_DIR/$1.log" 2>&1; echo "$?" >"$RKT_PARTS_DIR/$1.status"' _ @ "$rkt_spec"
   for rkt_part in "$@"; do
     cat "$rkt_tmp/parts/$rkt_part.log" 2>/dev/null || true

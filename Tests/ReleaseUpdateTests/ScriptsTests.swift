@@ -5,8 +5,9 @@ import XCTest
 /// the last minor's settings seeing its output among them), the installer
 /// self-test against both stand-ins, and the boundary with its own test.
 ///
-/// Everything runs side by side, one job per script, as many at once as the
-/// machine has cores. A script is found by its name, so a new spec under
+/// Everything runs side by side, one job per script, the slowest first, as
+/// many at once as `RKT_SPEC_JOBS` (the cores over `RKT_PART_JOBS` by default),
+/// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-spec` runs that one
 /// alone, and `RKT_ONLY_SPEC=sign-spec,vendor-spec` those two side by side
 /// (`swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
@@ -42,8 +43,7 @@ final class ScriptsTests: XCTestCase {
         }
         let results = try Self.runEachSideBySide(jobs)
         for result in results.sorted(by: { $0.seconds > $1.seconds }) {
-            print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")
-        }
+            print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")        }
         for result in results where result.status != 0 {
             XCTFail("\(result.job) exited \(result.status):\n\(result.output)")
         }
@@ -57,6 +57,36 @@ final class ScriptsTests: XCTestCase {
         .deletingLastPathComponent()
 
     private static var jobCount: String { String(ProcessInfo.processInfo.activeProcessorCount) }
+
+    /// How many parts, halves or cases one spec runs at once (`RKT_PART_JOBS`,
+    /// which the specs read), and how many specs run at once (`RKT_SPEC_JOBS`).
+    /// By default a spec runs an eighth of the cores, two at least, and the
+    /// specs the cores over that, so the whole stays near the core count and
+    /// not a multiple of it.
+    private static var partJobs: Int {
+        positive("RKT_PART_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / 8)
+    }
+    private static var specJobs: Int {
+        positive("RKT_SPEC_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / partJobs)
+    }
+
+    private static func positive(_ name: String) -> Int? {
+        ProcessInfo.processInfo.environment[name].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// The slowest specs, in the order they start; the rest follow by name.
+    /// A job started last is one the whole waits on alone.
+    private static let slowOrder = [
+        "test/package-gates-spec", "test/package-artifacts-spec", "test/package-manifest-spec",
+        "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
+        "test/release-core-source-spec", "test/release-core-gates-spec", "test/release-core-archive-spec",
+        "test/sign-spec",
+    ]
+
+    private static func slowestFirst(_ jobs: [String]) -> [String] {
+        let first = slowOrder.filter { jobs.contains($0) }
+        return first + jobs.filter { !first.contains($0) }
+    }
 
     /// The files directly in a folder of the package, relative to its root,
     /// those whose name ends as given when it is.
@@ -102,8 +132,9 @@ final class ScriptsTests: XCTestCase {
         status=$?
         echo "$status $SECONDS" >"$log.status"
         """#
-        _ = try xargs(["-P", jobCount, "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}"],
-                      input: scripts, output: FileHandle.nullDevice)
+        _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}"],
+                      input: slowestFirst(scripts), output: FileHandle.nullDevice,
+                      environment: ["RKT_PART_JOBS": String(partJobs)])
         return scripts.map { job in
             let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path
             let ended = ((try? String(contentsOfFile: base + ".status", encoding: .utf8)) ?? "")
@@ -115,10 +146,12 @@ final class ScriptsTests: XCTestCase {
     }
 
     /// xargs from the package root, one argument a line on its input.
-    private static func xargs(_ arguments: [String], input: [String], output: FileHandle) throws -> Int32 {
+    private static func xargs(_ arguments: [String], input: [String], output: FileHandle,
+                              environment: [String: String] = [:]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xargs")
         process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
         process.currentDirectoryURL = packageRoot
         let pipe = Pipe()
         process.standardInput = pipe

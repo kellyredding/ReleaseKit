@@ -5,8 +5,9 @@
 # ignore SIGINT, which fails every signal case). A job that fails has its whole
 # log shown, once every job has ended.
 
-# Runs each JOB as a job of its own, up to one a core. A JOB is
-# LABEL|NAME=VALUE|SCRIPT, the NAME=VALUE (or nothing) set for SCRIPT alone. A
+# Runs each JOB as a job of its own, up to rkt_part_jobs at once, started in
+# the order given. A JOB is LABEL|NAME=VALUE|SCRIPT, the NAME=VALUE (or
+# nothing) set for SCRIPT alone. A
 # script's last line is "NAME: N passed, M failed" (rkt_done's), and what is
 # printed is each job's log in order, then one line adding them up. Returns 1
 # when any job failed. Usage: rkt_jobs NAME JOB...
@@ -14,7 +15,7 @@ rkt_jobs() {
   local name="$1" logs cores jobs job label status log passed=0 failed=0 broken=0 line n m start="$SECONDS"
   shift
   logs="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-jobs.XXXXXX")"
-  cores="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  cores="$(rkt_part_jobs)"
   jobs=$#
   [ "$jobs" -le "$cores" ] || jobs="$cores"
   # shellcheck disable=SC2016 # expanded by the job's own bash
@@ -58,15 +59,16 @@ rkt_jobs() {
 # runs it: called first, it runs the spec twice side by side, RKT_HALF set to
 # system (/bin/bash alone) and to own (this bash alone), and ends the spec with
 # the two's result. A spec with a slow case of its own runs it as a job of its
-# own, RKT_HALF set to the name given after the spec's. RKT_HALF set already, a
-# half runs on. Where the two bashes are one, nothing is split.
+# own, started first, RKT_HALF set to the name given after the spec's.
+# RKT_HALF set already, a half runs on. Where the two bashes are one, nothing
+# is split.
 # Usage: rkt_halves SPEC-NAME [SLOW-JOB-NAME]
 rkt_halves() {
   [ -z "${RKT_HALF:-}" ] || return 0
   [ ! "$BASH" -ef /bin/bash ] || return 0
   local status=0 spec="$rkt_root/test/$1" slow=()
   [ -z "${2:-}" ] || slow=("$2|RKT_HALF=$2|$spec")
-  rkt_jobs "$1" "system|RKT_HALF=system|$spec" "own|RKT_HALF=own|$spec" ${slow[@]+"${slow[@]}"} || status=$?
+  rkt_jobs "$1" ${slow[@]+"${slow[@]}"} "system|RKT_HALF=system|$spec" "own|RKT_HALF=own|$spec" || status=$?
   exit "$status"
 }
 

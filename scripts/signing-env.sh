@@ -71,9 +71,12 @@ RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 # The pinned certificate is set once, in an assembled installer's
 # install.app.sh, whose SHA-1 bin/assemble writes into install.sh: read from
 # there when the app's own settings pin nothing by SHA-1, and refused there
-# set to another file than the app's.
-if [[ -z "${RK_RELEASE_SHA1:-}" && -n "${RK_ROOT:-}" ]]; then
-  rk_settings_from_installer "bin/${0##*/}" "$RK_ROOT" RK_CERTIFICATE || exit 2
+# set to another file than the app's. It is the install.app.sh of the app
+# rk_settings_app_root finds, as for the shared names above, so a script of
+# the app's own that sets no RK_ROOT gets the pin too, wherever it runs from;
+# rk_require_pin finds the file under the same root.
+if [[ -z "${RK_RELEASE_SHA1:-}" ]]; then
+  rk_settings_from_installer "bin/${0##*/}" "$(rk_settings_app_root)" RK_CERTIFICATE || exit 2
 fi
 if [[ -z "${RK_PIN_WHERE:-}" && -n "${RK_CERTIFICATE:-}" ]]; then
   RK_PIN_WHERE="the certificate $RK_CERTIFICATE"
@@ -252,14 +255,15 @@ rk_require_signing_env() {
 }
 
 # Exits 2 unless RK_RELEASE_SHA1 holds a SHA-1, saying how to set it. With
-# RK_CERTIFICATE, a DER file under RK_ROOT (or here, for sign.sh alone), it
-# sets RK_RELEASE_SHA1 to its SHA-1, and refuses an RK_RELEASE_SHA1 the app
-# set beside it. Usage: rk_require_pin <the caller's name, for its messages>
+# RK_CERTIFICATE, a DER file under the app's root (rk_settings_app_path:
+# RK_ROOT, else the app this copy is vendored into, never the working
+# directory but in ReleaseKit's own checkout), it sets RK_RELEASE_SHA1 to its
+# SHA-1, and refuses an RK_RELEASE_SHA1 the app set beside it.
+# Usage: rk_require_pin <the caller's name, for its messages>
 rk_require_pin() {
   local who="$1" certificate sha1
   if [[ -n "${RK_CERTIFICATE:-}" ]]; then
-    certificate="$RK_CERTIFICATE"
-    [[ "$certificate" == /* ]] || certificate="${RK_ROOT:-$PWD}/$certificate"
+    certificate="$(rk_settings_app_path "$RK_CERTIFICATE")"
     if [[ ! -f "$certificate" ]]; then
       echo "$who: no signing identity is pinned: the certificate $RK_CERTIFICATE isn't there." >&2
     elif ! sha1="$(rk_certificate_sha1 "$certificate")"; then

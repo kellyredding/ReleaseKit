@@ -266,7 +266,8 @@ rk_code_identifier() {
 }
 
 # Returns 2, saying why, unless every RK_ENTITLEMENTS word is IDENTIFIER=PLIST,
-# the plist a property list. A relative PLIST is under RK_ROOT (else here).
+# the plist a property list. A relative PLIST is under the app's root
+# (rk_settings_app_path: RK_ROOT, else the app this copy is vendored into).
 # Usage: rk_entitlements_check WHO
 rk_entitlements_check() {
   local who="$1" word file
@@ -280,7 +281,7 @@ rk_entitlements_check() {
       || { echo "$who: RK_ENTITLEMENTS gives ${word%%=*} $file, which is no property list" >&2; return 2; }
   done
 }
-rk_entitlements_path() { if [[ "$1" == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "${RK_ROOT:-$PWD}" "$1"; fi; }
+rk_entitlements_path() { rk_settings_app_path "$1"; }
 
 # The entitlements file RK_ENTITLEMENTS gives IDENTIFIER, or nothing.
 # Usage: rk_entitlements_for IDENTIFIER

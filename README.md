@@ -1068,6 +1068,16 @@ RK_RELEASE_SHA1="…"   # bin/signing-identity show prints it
 # RK_CERTIFICATE=certificates/release.der
 ```
 
+`RK_CERTIFICATE` is a path under the app's root. With an assembled installer,
+signing reads it from `install.app.sh` when the app's settings pin nothing by
+SHA-1, and both are found as the names `install.app.sh` shares are ("Set
+once, in `install.app.sh`"): under `RK_ROOT` when it is set, else in the app
+the vendored copy sits in, never the working directory. So `sign.sh`, or a
+script of the app's own that signs, sourced from the vendored copy with no
+`RK_ROOT`, finds and checks the pin wherever it runs from. Set in the app's
+settings to another file than `install.app.sh`'s, it is refused, exit 2,
+before 1Password is asked.
+
 `bin/signing-identity pin` prints the pinned SHA-1, `RK_RELEASE_SHA1`'s or
 the certificate's, with neither `op` nor the two variables, for a line that
 enrols the identity elsewhere (`--pin "sha1:$(bin/signing-identity pin)"`).
@@ -1154,8 +1164,9 @@ for another platform, say) gets it the way signing does, so a key source
 takes it as it takes signing's: it sources
 `vendor/ReleaseKit/scripts/signing-env.sh`, which needs none of the signing
 settings until a function that reads them is called, and reads the names an
-assembled installer's `install.app.sh` shares (`RK_TOOL` among them) from the
-app it is vendored into, with no `RK_ROOT` to set ("Set once, in
+assembled installer's `install.app.sh` shares (`RK_TOOL` among them), and the
+pin `RK_CERTIFICATE` names, from the app it is vendored into, with no
+`RK_ROOT` to set ("Set once, in
 `install.app.sh`"), and runs
 `rk_signing_obtain SIGNING LABEL WHAT FETCH FILE`. That loads the app's key
 source (its own `rk_key_source`, or the file `RK_KEY_SOURCE_PATH` names),
@@ -1907,7 +1918,7 @@ reaches ReleaseKit.
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. `bin/package` records it in the manifest as `certificate_sha1` when it signs with the release identity, and `releasekit-update --doctor` holds each signer to the install record's copy, so no app passes it there |
-| `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1. With an assembled installer it is set once, in `install.app.sh`: signing (`bin/package`, `bin/release`, `bin/signing-identity`) reads it there when the app's own settings pin nothing by SHA-1, and refuses it set there to another file |
+| `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1. With an assembled installer it is set once, in `install.app.sh`: signing (`bin/package`, `bin/release`, `bin/signing-identity`, `sign.sh` and a script of the app's own that sources `signing-env.sh`) reads it there when the app's own settings pin nothing by SHA-1, from the app's root as the shared names are found, never the working directory, and refuses it set there to another file |
 | `RK_PIN_WHERE` | signing | no (`the certificate RK_CERTIFICATE`, or `RK_RELEASE_SHA1 in the app's settings`) | where the app keeps its pin, for messages |
 | `RK_SIGNING_OP_ACCOUNT_VAR` | signing | yes | the name of the variable holding the 1Password account |
 | `RK_SIGNING_OP_ITEM_VAR` | signing | yes | the name of the variable holding the identity's item, `op://VAULT/ITEM` |
@@ -1975,8 +1986,11 @@ app's own settings leave unset or empty takes `install.app.sh`'s value; one
 set there too must be the same words, spacing aside, or the run is refused,
 exit 2, before anything: "bin/package: RK_ASSET is 'A' in the app's settings
 but 'B' in install.app.sh: set it once, in install.app.sh, which bin/package
-reads it from." `RK_CERTIFICATE` is read from it where signing needs it, as
-before, and `RK_RELEASE_SHA1`, which `bin/assemble` writes into `install.sh`,
+reads it from." `RK_CERTIFICATE` is read from it where signing needs it
+(`signing-env.sh`), from the same `install.app.sh`, found the same way, and
+its file under the same root, never the working directory, so a script of
+the app's own that signs sets no `RK_ROOT` for the pin either.
+`RK_RELEASE_SHA1`, which `bin/assemble` writes into `install.sh`, is read
 never: the pin keeps its own rules (`RK_CERTIFICATE`, above). With
 `installer=own`, the app sets each where its scripts see it.
 

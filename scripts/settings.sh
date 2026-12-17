@@ -81,14 +81,14 @@ rk_install_app_values() {
 # where the installer needs it, for the script that sources this too: unset
 # or empty where the script sees it, it takes install.app.sh's value. Set in
 # both, the two must be the same words, or it returns 2, saying so as WHO, so
-# the build and the installer never disagree. Nothing with installer=own or
-# no install.app.sh: the app sets each where its scripts see it. The file is
-# read once, in one shell, for every NAME.
+# the build and the installer never disagree. Nothing with installer=own, no
+# install.app.sh or no ROOT: the app sets each where its scripts see it. The
+# file is read once, in one shell, for every NAME.
 # Usage: rk_settings_from_installer WHO ROOT NAME...
 rk_settings_from_installer() {
   local who="$1" root="$2" name here there here_words there_words rksf_values=() rksf_i=0
   shift 2
-  [[ "$(rk_setting installer "$root")" == assembled && -f "$root/install.app.sh" ]] || return 0
+  [[ -n "$root" && "$(rk_setting installer "$root")" == assembled && -f "$root/install.app.sh" ]] || return 0
   while IFS= read -r -d '' there; do rksf_values+=("$there"); done < <(rk_install_app_values "$root" "$@")
   for name in "$@"; do
     there="${rksf_values[rksf_i]-}"
@@ -111,7 +111,8 @@ rk_settings_from_installer() {
 # scripts, which the app sets once, there: the app's names, where it runs,
 # what it installs and the identity its installer may pin by name. The pin
 # itself is not among them: RK_CERTIFICATE is read where signing reads it
-# (signing-env.sh), and RK_RELEASE_SHA1, which bin/assemble writes, never.
+# (signing-env.sh), from the same app's install.app.sh, and RK_RELEASE_SHA1,
+# which bin/assemble writes, never.
 rk_settings_shared_names() {
   printf '%s\n' RK_TOOL RK_DISPLAY_NAME RK_REPO RK_ASSET RK_IDENTITY RK_MIN_MACOS RK_ARCHS \
     RK_BINARIES RK_HELPERS RK_PRIVACY_GRANTS
@@ -132,8 +133,9 @@ rk_settings_shared() {
 }
 
 # The root of the app whose install.app.sh a script of the app's own reads
-# the shared names from, through a core it sources (signing-env.sh,
-# device-push.sh): RK_ROOT
+# the shared names and signing's pin from, through a core it sources
+# (signing-env.sh, device-push.sh), and that a path of the app's is under
+# (rk_settings_app_path): RK_ROOT
 # when set; else the app these scripts are vendored into, found from where
 # this file is (APP/vendor/ReleaseKit/scripts), never from the working
 # directory. Nothing in ReleaseKit's own checkout, which is no app's.
@@ -144,6 +146,18 @@ rk_settings_app_root() {
   rksa_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   [[ "$rksa_dir" == */vendor/ReleaseKit/scripts ]] || return 0
   printf '%s' "${rksa_dir%/vendor/ReleaseKit/scripts}"
+}
+
+# PATH, a file of the app's that its settings name (RK_CERTIFICATE,
+# RK_ENTITLEMENTS' plists): as it is when absolute; else under the root
+# rk_settings_app_root finds, never the working directory, wherever the
+# script runs from. Under the working directory only in ReleaseKit's own
+# checkout without RK_ROOT, as before. Usage: rk_settings_app_path PATH
+rk_settings_app_path() {
+  local rksp_root
+  if [[ "$1" == /* ]]; then printf '%s' "$1"; return 0; fi
+  rksp_root="$(rk_settings_app_root)"
+  printf '%s/%s' "${rksp_root:-$PWD}" "$1"
 }
 
 # The shared names (rk_settings_shared) from the install.app.sh of the app

@@ -13,7 +13,8 @@
 # what the app's hardened_runtime setting says (default: nothing), read from
 # RK_ROOT's releasekit.conf when RK_ROOT is set. Code signed with it carries
 # the entitlements RK_ENTITLEMENTS gives its identifier: IDENTIFIER=PLIST words,
-# a relative PLIST under RK_ROOT.
+# a relative PLIST under the app's root, as RK_CERTIFICATE is: RK_ROOT, else
+# the app this copy is vendored into, never the working directory.
 #
 # op:    signs with the release identity, fetched into a throwaway keychain
 #        that is deleted on exit: from 1Password at this machine, or from

@@ -961,6 +961,75 @@ rkt_run "$vendored" env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash 
 rkt_check "ReleaseKit's own checkout, no RK_ROOT: nothing read, even run from an app's root" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool= signing="
 
+# The pin, the same way: sign.sh from the vendored copy, with no RK_ROOT and
+# the app's settings pinning nothing by SHA-1, reads RK_CERTIFICATE from the
+# install.app.sh of the app the copy is vendored into and finds the file under
+# that app's root, never the working directory: here another folder, whose
+# install.app.sh and certificates/release.der name another certificate.
+mkdir -p "$vendored/certificates" "$rkt_tmp/elsewhere/certificates"
+cp "$certs/root/certificates/release.der" "$vendored/certificates/release.der"
+/usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$certs/other-key.pem" \
+  -out "$rkt_tmp/elsewhere/certificates/release.der" -outform DER -days 1 -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
+other_sha1="$(shasum -a 1 "$rkt_tmp/elsewhere/certificates/release.der" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$vendored/install.app.sh"
+printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_CERTIFICATE=certificates/release.der' >"$rkt_tmp/elsewhere/install.app.sh"
+# Usage: vendored_signs DIR SCRIPTS [NAME=VALUE]...: the driver's signing, over
+# SCRIPTS' sign.sh, run from DIR, with no RK_ROOT, RK_CERTIFICATE or SHA-1 pin
+# but what is given, security finding the vendored app's identity unless
+# RKT_FOUND_SHA1 says otherwise.
+vendored_signs() {
+  local dir="$1" from="$2"
+  shift 2
+  cp /usr/bin/true "$rkt_tmp/stand-in"
+  : >"$RKT_HOOKS"
+  : >"$rkt_tmp/logs/codesign"
+  rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
+  rkt_keychains_reset
+  rkt_run "$dir" env -u RK_ROOT -u RK_CERTIFICATE -u RK_RELEASE_SHA1 PATH="$fakebin:$system_path" \
+    RKT_SCRIPTS="$from" RKT_HOOK=remote RKT_HOOK_ARG="" RKT_PIN_SET="" RKT_FOUND_SHA1="$der_sha1" \
+    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+}
+signed_with() { grep -q -- "--sign $1 --timestamp=none $rkt_tmp/stand-in\$" "$rkt_tmp/logs/codesign"; }
+vendored_scripts="$vendored/vendor/ReleaseKit/scripts"
+vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
+rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: pins install.app.sh's certificate, under its own app's root, and signs with it" \
+  eval 'test "$rkt_status" = 0 && signed_with "$der_sha1"'
+rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: checks the identity against that pin" \
+  grep -q '^find-identity -p codesigning ' "$rkt_tmp/logs/security"
+vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts" RKT_FOUND_SHA1="$other_sha1"
+rkt_check "vendored sign.sh, no RK_ROOT, another identity: refused, naming the pin and its certificate" \
+  eval 'test "$rkt_status" = 1 && rkt_says "identity isn'"'"'t the pinned $der_sha1 (the certificate certificates/release.der)." && test "$(rkt_calls codesign)" = 0'
+vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts" RK_CERTIFICATE=certificates/release.der
+rkt_check "vendored sign.sh, no RK_ROOT, RK_CERTIFICATE the same in the app's settings: the file under its app's root" \
+  eval 'test "$rkt_status" = 0 && signed_with "$der_sha1"'
+vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts" RK_CERTIFICATE=certificates/text.der
+rkt_check "vendored sign.sh, no RK_ROOT, RK_CERTIFICATE another file in the app's settings: refused, exit 2, before 1Password" \
+  eval 'test "$rkt_status/$(rkt_calls op)" = 2/0 && rkt_says "RK_CERTIFICATE is '"'"'certificates/text.der'"'"' in the app'"'"'s settings but '"'"'certificates/release.der'"'"' in install.app.sh: set it once, in install.app.sh"'
+vendored_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere" RKT_FOUND_SHA1="$other_sha1"
+rkt_check "vendored sign.sh, RK_ROOT set, run from the vendored app: RK_ROOT's install.app.sh and certificate win" \
+  eval 'test "$rkt_status" = 0 && signed_with "$other_sha1"'
+vendored_signs "$vendored" "$scripts"
+rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: reads no pin there" \
+  eval 'test "$rkt_status" = 2 && rkt_says "no signing identity is pinned: RK_RELEASE_SHA1 in the app'"'"'s settings is empty."'
+vendored_signs "$vendored" "$scripts" RK_CERTIFICATE=certificates/release.der
+rkt_check "ReleaseKit's own sign.sh, no RK_ROOT: RK_CERTIFICATE under the working directory, as before" \
+  eval 'test "$rkt_status" = 0 && signed_with "$der_sha1"'
+# An entitlements plist, another path of the app's, under the same root.
+# Usage: entitlements_at DIR SCRIPTS [NAME=VALUE]...
+entitlements_at() {
+  local dir="$1" from="$2"
+  shift 2
+  rkt_run "$dir" env -i PATH="$system_path" RKT_FROM="$from" "$@" /bin/bash -c \
+    '. "$RKT_FROM/settings.sh"; . "$RKT_FROM/artifacts.sh"; rk_entitlements_path jit.entitlements'
+}
+entitlements_at "$rkt_tmp/elsewhere" "$vendored_scripts"
+# The root as found from where the copy is: TMPDIR's own trailing / gone.
+rkt_check "vendored, no RK_ROOT, run from another folder: a relative entitlements plist is under its own app's root" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$(cd "$vendored" && pwd)/jit.entitlements"
+entitlements_at "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
+rkt_check "vendored, RK_ROOT set: a relative entitlements plist is under RK_ROOT" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/elsewhere/jit.entitlements"
+
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait and lines as sign.sh, and an

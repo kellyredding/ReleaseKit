@@ -78,7 +78,10 @@
 #                        (optional)
 #
 # Its hooks and jobs read RK_INSTALL_TEST: true in the run bin/install-test
-# starts, false in every other.
+# starts, false in every other. Its hooks, gates, jobs and build run with
+# MACOSX_DEPLOYMENT_TARGET exported as RK_MIN_MACOS.0, whatever the
+# environment held, so a build that names no macOS of its own aims at the
+# oldest the app runs on.
 #
 # and defines:
 #
@@ -259,6 +262,16 @@ if [[ -n "${RK_INSTALL_TEST_RUN:-}" && "$RK_INSTALL_TEST_RUN" == "$PPID" ]] && $
 fi
 unset RK_INSTALL_TEST_RUN
 export RK_INSTALL_TEST
+# Every build here aims at the oldest macOS the app runs on, not the one that
+# builds it: clang reads MACOSX_DEPLOYMENT_TARGET when its command line names
+# no macOS, and so does every build that links through it. An inherited value
+# is replaced, so no shell's leftover aims a release elsewhere. Set before the
+# preflight and the gates, so a gate runs, and releasekit-gate-why asks make,
+# in the environment the build gets. MEASURED (macOS 26.6, Apple clang 21,
+# GNU Make 3.81, Swift 6.4.4): a build's own setting outranks it (clang's
+# -mmacosx-version-min, a Makefile's `=`, a Swift package's platforms), and
+# rk_check_min_macos holds that one to RK_MIN_MACOS instead, with RK_ARCHS.
+export MACOSX_DEPLOYMENT_TARGET="$RK_MIN_MACOS.0"
 
 # The app's word lists, refused here rather than after the build.
 rkp_copies=()

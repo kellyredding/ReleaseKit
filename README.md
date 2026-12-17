@@ -207,6 +207,16 @@ An app moving from 0.8 changes what each of these touches:
   "A program in another language"), and after a doctor's run ignores it
   again. bash can't do it for the program. A bash app, and a program that
   leaves `SIGPIPE` alone, changes nothing.
+- **`bin/package` aims every build at `RK_MIN_MACOS`** ("Every build aims at
+  `RK_MIN_MACOS`"): it exports `MACOSX_DEPLOYMENT_TARGET` as
+  `RK_MIN_MACOS.0`, replacing any value the environment held, for its hooks,
+  gates, jobs and build, so a program whose build names no macOS of its own
+  is built for the oldest the app runs on, where 0.8.0 built it for the
+  machine that built it and, with `RK_ARCHS` set, refused it on a newer one.
+  An app drops its own pin for what `bin/package` builds, or keeps it as
+  `?=` for builds outside it. An app whose Makefile sets the target with `=`
+  keeps its own value, since a Makefile's `=` beats the environment, and
+  changes nothing until it makes that `?=`.
 
 ### What 0.8.0 breaks
 
@@ -1033,6 +1043,30 @@ rk_after_build() {
 `bin/install-test` names its own process in `RK_INSTALL_TEST_RUN`, and
 `bin/package` sets `true` only when that is its parent and it packages
 `--local`; no app sets either.
+
+**Every build aims at `RK_MIN_MACOS`:** `bin/package` exports
+`MACOSX_DEPLOYMENT_TARGET` as `RK_MIN_MACOS.0` (`15.0`), replacing any value
+the environment held, before its preflight, so its hooks, gates, jobs and
+`rk_build` all run with it. clang reads it whenever its command line names no
+macOS of its own, and so does every build that links through it, so a program
+built on a newer macOS than the app runs on is built for the older one, and
+the app keeps no pin of its own. It doesn't reach every build (MEASURED,
+macOS 26.6, Apple clang 21, GNU Make 3.81 and Swift 6.4.4, but for Xcode):
+
+- `swift build` follows the package's own `platforms` floor in
+  `Package.swift`, whatever the variable says, unless a triple names another;
+- an Xcode project's own deployment target outranks the environment
+  (inferred from the order Xcode reads its build settings in, not measured);
+- builds outside `bin/package` (a developer install, the app's specs, a
+  `make` run by hand) don't get it, and are built for the machine that builds
+  them unless they name a macOS themselves;
+- a Makefile that sets `MACOSX_DEPLOYMENT_TARGET` with `=` beats the
+  environment, so its own value reaches the build, where one set with `?=`
+  takes `bin/package`'s; clang's own `-mmacosx-version-min` beats it too.
+
+Those floors stay the app's own, and with `RK_ARCHS` set, packaging and the
+release still refuse any slice built for a newer macOS than `RK_MIN_MACOS`
+("Names").
 
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held
@@ -2127,7 +2161,13 @@ a build tool's daemon.
    `RK_SIGNING_PROGRESS_LABEL` for the "Signing …" line. `RK_ARCHS` when it
    runs on Intel too, or to have each artifact's slices checked: an app's
    own check of each binary's slices is replaced by `RK_ARCHS`, so drop it
-   from the app's checks and from what it adopts. With an assembled
+   from the app's checks and from what it adopts. Likewise drop the app's
+   own pin of the macOS its programs are built for (`-mmacosx-version-min`,
+   or a `MACOSX_DEPLOYMENT_TARGET` of its own in a Makefile or script):
+   `bin/package` aims every build at `RK_MIN_MACOS` ("Every build aims at
+   `RK_MIN_MACOS`"). A build outside `bin/package` that must run on an older
+   macOS than the one building it keeps its pin as a Makefile's `?=`, which
+   `bin/package`'s value replaces, never `=`, which beats it. With an assembled
    installer, set `RK_MIN_MACOS` and `RK_ARCHS` once, in `install.app.sh`
    (step 7), and nowhere else: `bin/package` and `bin/release` read them
    there, and refuse them set to other words in the app's own settings. With
@@ -2276,7 +2316,7 @@ reaches ReleaseKit.
 | `RK_REPO` | release, installer; package with `releasekit-update` | yes | `owner/name` on GitHub |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
-| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
+| `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. Every build `bin/package` runs aims at it: `MACOSX_DEPLOYMENT_TARGET` is exported as `RK_MIN_MACOS.0`, replacing an inherited value, for its hooks, gates, jobs and build, and a build's own setting (`swift build`'s platforms, an Xcode project's, a Makefile's `=`, clang's `-mmacosx-version-min`) outranks it ("Every build aims at `RK_MIN_MACOS`"). With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |

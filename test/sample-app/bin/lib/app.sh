@@ -23,10 +23,11 @@ RK_RELEASE_GATES="check"
 
 # The command-line tool, and Sample Viewer.app: its executable, a helper and a
 # library inside, which signing reaches before the bundle. Each for arm64, and
-# for Intel too when RK_ARCHS lists it, so it runs here whatever it lists, and
-# each for the macOS it runs on, not the one it is built on.
+# for Intel too when RK_ARCHS lists it, so it runs here whatever it lists. It
+# names no macOS of its own: bin/package aims each at RK_MIN_MACOS, the macOS
+# it runs on, not the one it is built on.
 rk_build() {
-  local out="$RK_LOG_DIR/build" app cc=(xcrun clang -O2 -Wall -Werror -mmacosx-version-min="$RK_MIN_MACOS" -arch arm64)
+  local out="$RK_LOG_DIR/build" app cc=(xcrun clang -O2 -Wall -Werror -arch arm64)
   if [[ " ${RK_ARCHS:-} " == *" x86_64 "* ]]; then cc+=(-arch x86_64); fi
   app="$RK_LOG_DIR/build/Sample Viewer.app/Contents"
   mkdir -p "$out" "$app/MacOS" "$app/Helpers" "$app/Frameworks"

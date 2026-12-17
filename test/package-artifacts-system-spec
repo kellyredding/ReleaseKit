@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016 # each eval'd check is expanded when it runs
 # package-core.sh through the sample app, signing ad hoc, covers what a package
 # holds from outside the build and the system it runs on: staged paths,
-# libraries, the build's macOS floor, and each slice's macOS. The artifacts,
+# libraries, the build's macOS floor, the macOS the build aims at, and each
+# slice's macOS. The artifacts,
 # the hardened runtime, a hook's own lines, a bundle's stamp, copies of a
 # binary, entitlements and gh's sign-in are package-artifacts-bundle-spec's.
 # Its own sample app and scratch folder; the setup is lib/package-setup.sh. gh,
@@ -46,7 +47,13 @@ rkt_check "RK_BUILD_MIN_MACOS within it: builds, whatever RK_MIN_MACOS, the run 
 rkt_run "$app" env RKT_MIN_MACOS=999 bin/package --preflight
 rkt_check "no RK_BUILD_MIN_MACOS: RK_MIN_MACOS is the build floor too" rkt_says "macOS 999 or later is required"
 
-echo "package-core: each slice's macOS"
+echo "package-core: each slice's macOS, and the macOS the build aims at"
+
+# The sample's build names no macOS of its own, so what each program is built
+# for (otool's minos, never the fake vtool's) is what bin/package exported:
+# clang reads MACOSX_DEPLOYMENT_TARGET. Read from the builds below.
+# Usage: aimed_at: the packaged sample-tool's slices' macOS, then the viewer's.
+aimed_at() { printf '%s/%s\n' "$(minos_of "$pkg/bin/sample-tool")" "$(minos_of "$viewer/Contents/MacOS/Sample Viewer")"; }
 
 # A fake vtool: every slice is built for RKT_VTOOL_MINOS.
 cat >"$fakebin/vtool" <<'EOF'
@@ -58,11 +65,15 @@ chmod +x "$fakebin/vtool"
 : >"$rkt_tmp/logs/vtool"
 package
 rkt_check "RK_ARCHS unset: no slice's macOS is asked" test ! -s "$rkt_tmp/logs/vtool"
-package RK_ARCHS="x86_64 arm64" RKT_VTOOL_MINOS=14.0
+package RK_ARCHS="x86_64 arm64" RKT_VTOOL_MINOS=14.0 MACOSX_DEPLOYMENT_TARGET=26.0
 rkt_check "archs: RK_ARCHS's words, in its order" \
   eval 'test "$rkt_status" = 0 && manifest_has "  \"archs\": \"x86_64 arm64\"," || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
+rkt_check "MACOSX_DEPLOYMENT_TARGET 26.0 inherited: replaced, each slice built for RK_MIN_MACOS 14" \
+  test "$(aimed_at)" = "14.0 14.0/14.0 14.0"
 package RK_ARCHS=arm64 RKT_MIN_MACOS=15 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=15.0
 rkt_check "a slice built for 15.0 under RK_MIN_MACOS 15: equal, packages" test "$rkt_status" = 0
+rkt_check "RK_MIN_MACOS 15: the build aims at it, the bundle's helper and library too" \
+  test "$(aimed_at)/$(minos_of "$viewer/Contents/Helpers/sample-helper")/$(minos_of "$viewer/Contents/Frameworks/libsample.dylib")" = 15.0/15.0/15.0/15.0
 rkt_check "each Mach-O file's slices asked, the bundle's nested code too" \
   eval 'grep -q -- "-arch arm64 -show-build .*/bin/sample-tool$" "$rkt_tmp/logs/vtool" && grep -q "Helpers/sample-helper$" "$rkt_tmp/logs/vtool"'
 package RK_ARCHS=arm64 RKT_MIN_MACOS=26 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=14.0

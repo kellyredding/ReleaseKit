@@ -127,6 +127,12 @@ An app moving from 0.7 changes what each of these touches:
   reading its own options at the flag, since check 2's first words after it,
   `--version 1.2.3`, must reach the helper. An app whose update is a word
   changes nothing.
+- **Nothing changes for an installed key source's path, now documented as
+  free to come from the environment** ("An installed key source"): an app
+  whose repository should name no other app's file sets
+  `RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"`, or nothing at all
+  with `RK_KEY_SOURCE_PATH` exported, in each signer's shell profile, as
+  0.7.0 already allowed.
 
 ### What 0.7.0 breaks
 
@@ -1395,6 +1401,21 @@ runs; the app sets neither.
 RK_KEY_SOURCE_PATH="${RK_KEY_SOURCE_PATH:-$HOME/.example-signer/lib/key-source.sh}"
 ```
 
+**The path may come from the environment** rather than the repository, so
+an app whose repository should name no other app's file names none: the
+loader reads `RK_KEY_SOURCE_PATH` as the shell holds it when it loads, so an
+`RK_KEY_SOURCE_PATH` exported in the signer's shell profile is used when the
+app's settings leave it unset, and the app's settings may instead take it
+from a variable of the app's own, which each signer's profile sets, empty
+or unset meaning none:
+
+```bash
+RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"   # set in each signer's shell profile
+```
+
+Unset in both, there is no key source (`none`, below), and the key comes
+from 1Password at this machine, as for an app that names none.
+
 `bin/package` loads it before the app's checks and build whenever it will
 sign with `op` (never with `--sign adhoc`, `--preflight` or `--help`), so a
 line about it comes before the build, and `local_sign=op` counts a ready one
@@ -1876,7 +1897,7 @@ reaches ReleaseKit.
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
 | `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds. These, and `RK_SIGNING_PAUSE` (the seconds between asks, default 3), govern a key source's ask at this machine too, when it waits on 1Password through `rk_op_ask` as `rk_signing_at_machine` does ("The 1Password wait, for a key source") |
-| `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it |
+| `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it; it may come from the environment, exported as it is or taken from a variable of the app's own (`RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"`), so the app's repository names no file |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_KEYSTORE_ITEM_VAR` | keystore | yes, for a key for another platform | the name of the variable holding its item, `op://VAULT/ITEM`, in `RK_SIGNING_OP_ACCOUNT_VAR`'s account; `keystore-new.sh` makes one in the built-in vault while it is unset ("A release key for another platform") |
 | `RK_KEYSTORE_CERT_SHA256` | keystore | yes, for its build | the key's certificate SHA-256, lower case without colons, as `keystore-new.sh` prints it |

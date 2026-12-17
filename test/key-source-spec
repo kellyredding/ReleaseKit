@@ -148,6 +148,14 @@ each "the file's command on PATH" ready_on_path \
 each "the file's command on PATH, under set -euo pipefail" ready_on_path \
   'before="$PATH"; ks_load; ks_vars; ks_slots; [ "$PATH" != "$before" ] || echo "path unchanged"' \
   RK_KEY_SOURCE_PATH="$sources/full.sh" RKT_STRICT=1
+# The path from the environment: every case above exports RK_KEY_SOURCE_PATH
+# itself, with the app's settings leaving it unset; here the app's settings
+# take it from a variable of its own, which each signer's shell profile sets,
+# so its repository names no file.
+each "RK_KEY_SOURCE_PATH from a variable of the app's own, set in the environment" ready_on_path \
+  'RK_KEY_SOURCE_PATH="${EXAMPLE_KEY_SOURCE_PATH:-}"; before="$PATH"; ks_load; ks_vars; ks_slots; [ "$PATH" != "$before" ] || echo "path unchanged"' \
+  EXAMPLE_KEY_SOURCE_PATH="$sources/full.sh"
+each "...that variable unset: none, silent" none 'RK_KEY_SOURCE_PATH="${EXAMPLE_KEY_SOURCE_PATH:-}"; ks_load'
 
 # The command only in ~/.local/bin: that folder goes last on PATH, so the op
 # a FETCH runs is the one PATH already had.

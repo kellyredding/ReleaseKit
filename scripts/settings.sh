@@ -134,9 +134,9 @@ rk_settings_shared() {
 
 # The root of the app whose install.app.sh a script of the app's own reads
 # the shared names and signing's pin from, through a core it sources
-# (signing-env.sh, device-push.sh), and that a path of the app's is under
-# (rk_settings_app_path): RK_ROOT
-# when set; else the app these scripts are vendored into, found from where
+# (signing-env.sh, device-push.sh), whose releasekit.conf sign.sh reads, and
+# that a path of the app's is under (rk_settings_app_path): RK_ROOT when set;
+# else the app these scripts are vendored into, found from where
 # this file is (APP/vendor/ReleaseKit/scripts), never from the working
 # directory. Nothing in ReleaseKit's own checkout, which is no app's.
 # Usage: rk_settings_app_root

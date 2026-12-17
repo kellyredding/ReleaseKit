@@ -11,10 +11,11 @@
 # first (each loose Mach-O file as RK_BINARY_ID_PREFIX.<its name>), then the
 # bundle, as its Info.plist's CFBundleIdentifier. The hardened runtime goes on
 # what the app's hardened_runtime setting says (default: nothing), read from
-# RK_ROOT's releasekit.conf when RK_ROOT is set. Code signed with it carries
+# the releasekit.conf at the app's root, as RK_CERTIFICATE is found: RK_ROOT,
+# else the app this copy is vendored into, never the working directory; none
+# in ReleaseKit's own checkout without RK_ROOT. Code signed with it carries
 # the entitlements RK_ENTITLEMENTS gives its identifier: IDENTIFIER=PLIST words,
-# a relative PLIST under the app's root, as RK_CERTIFICATE is: RK_ROOT, else
-# the app this copy is vendored into, never the working directory.
+# a relative PLIST under the same root.
 #
 # op:    signs with the release identity, fetched into a throwaway keychain
 #        that is deleted on exit: from 1Password at this machine, or from
@@ -53,7 +54,9 @@ rk_sign() (
       || { echo "sign.sh: not a binary or a .app bundle: $path" >&2; exit 2; }
   done
   [[ -n "${RK_BINARY_ID_PREFIX:-}" ]] || { echo "sign.sh: RK_BINARY_ID_PREFIX is not set" >&2; exit 2; }
-  rk_settings_check sign.sh "${RK_ROOT:-}" || exit 2
+  # The app's releasekit.conf, at the root rk_settings_app_root finds, refused
+  # for a line it doesn't know as bin/package refuses it.
+  rk_settings_check sign.sh "$(rk_settings_app_root)" || exit 2
 
   rk_entitlements_check sign.sh || exit 2
   # Every RK_ENTITLEMENTS identifier must be code signed here with the
@@ -72,7 +75,7 @@ rk_sign() (
     done
     for word in $RK_ENTITLEMENTS; do
       [[ "$hardened" == *" ${word%%=*} "* ]] || {
-        echo "sign.sh: RK_ENTITLEMENTS gives entitlements to ${word%%=*}, but nothing signed here is that, with the hardened runtime (hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}"))" >&2
+        echo "sign.sh: RK_ENTITLEMENTS gives entitlements to ${word%%=*}, but nothing signed here is that, with the hardened runtime (hardened_runtime=$(rk_setting hardened_runtime "$(rk_settings_app_root)"))" >&2
         exit 2
       }
     done

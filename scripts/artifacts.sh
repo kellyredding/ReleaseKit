@@ -242,9 +242,12 @@ rk_check_program_list() {
 }
 
 # Whether the app's hardened_runtime setting asks for it on KIND, binary or
-# bundle (a bundle's nested code goes with its bundle).
+# bundle (a bundle's nested code goes with its bundle): from the releasekit.conf
+# at the root rk_settings_app_root finds, RK_ROOT, else the app this copy is
+# vendored into, so a vendored sign.sh run without RK_ROOT signs and verifies
+# as bin/package does.
 rk_runtime_wanted() {
-  case "$(rk_setting hardened_runtime "${RK_ROOT:-}")" in
+  case "$(rk_setting hardened_runtime "$(rk_settings_app_root)")" in
     all) return 0 ;;
     bundles) [[ "$1" == bundle ]] ;;
     *) return 1 ;;
@@ -316,9 +319,9 @@ rk_check_signed() {
   flags="$(sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p' <<<"$sig")"
   [[ ",$flags," == *",runtime,"* ]] && has=true
   if rk_runtime_wanted "$kind"; then
-    $has || rk_die "$label is signed without the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}") asks for"
+    $has || rk_die "$label is signed without the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "$(rk_settings_app_root)") asks for"
   else
-    ! $has || rk_die "$label is signed with the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "${RK_ROOT:-}") leaves off"
+    ! $has || rk_die "$label is signed with the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "$(rk_settings_app_root)") leaves off"
   fi
   # Entitlements RK_ENTITLEMENTS gives it, as they were signed in.
   if [[ -n "${RK_ENTITLEMENTS:-}" ]] && $has; then

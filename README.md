@@ -1076,7 +1076,10 @@ the vendored copy sits in, never the working directory. So `sign.sh`, or a
 script of the app's own that signs, sourced from the vendored copy with no
 `RK_ROOT`, finds and checks the pin wherever it runs from. Set in the app's
 settings to another file than `install.app.sh`'s, it is refused, exit 2,
-before 1Password is asked.
+before 1Password is asked. The app's `releasekit.conf` is found the same way:
+`sign.sh` from the vendored copy with no `RK_ROOT` signs with the hardened
+runtime its `hardened_runtime` asks for, and refuses a line it doesn't know,
+exit 2, as `bin/package` does.
 
 `bin/signing-identity pin` prints the pinned SHA-1, `RK_RELEASE_SHA1`'s or
 the certificate's, with neither `op` nor the two variables, for a line that
@@ -1989,7 +1992,8 @@ but 'B' in install.app.sh: set it once, in install.app.sh, which bin/package
 reads it from." `RK_CERTIFICATE` is read from it where signing needs it
 (`signing-env.sh`), from the same `install.app.sh`, found the same way, and
 its file under the same root, never the working directory, so a script of
-the app's own that signs sets no `RK_ROOT` for the pin either.
+the app's own that signs sets no `RK_ROOT` for the pin either, and `sign.sh`
+reads the app's `releasekit.conf` at that root too.
 `RK_RELEASE_SHA1`, which `bin/assemble` writes into `install.sh`, is read
 never: the pin keeps its own rules (`RK_CERTIFICATE`, above). With
 `installer=own`, the app sets each where its scripts see it.

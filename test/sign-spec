@@ -1030,6 +1030,63 @@ entitlements_at "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
 rkt_check "vendored, RK_ROOT set: a relative entitlements plist is under RK_ROOT" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/elsewhere/jit.entitlements"
 
+# The app's releasekit.conf, the same way: the vendored sign.sh with no RK_ROOT
+# reads it at the root of the app the copy is vendored into, never the working
+# directory, here another folder whose releasekit.conf says otherwise. Its
+# hardened_runtime is what is signed, and what verification from the same copy
+# holds each signature to, and a line it doesn't know is refused. RK_ROOT, when
+# set, still wins; ReleaseKit's own sign.sh reads none without it, as before.
+# Usage: conf_signs DIR SCRIPTS [NAME=VALUE]...: the bundle and the plain
+# binary signed ad hoc by SCRIPTS' sign.sh, run from DIR, no RK_ROOT but given.
+conf_signs() {
+  local dir="$1" from="$2"
+  shift 2
+  tiny_bundle "$bundle"
+  : >"$rkt_tmp/logs/codesign"
+  rkt_run "$dir" env -u RK_ROOT PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    "$from/sign.sh" adhoc "$bundle" "$rkt_tmp/plain"
+}
+# Usage: conf_verifies DIR SCRIPTS [NAME=VALUE]...: rk_check_bundle_signed, as
+# package and release verification run it, from SCRIPTS, run from DIR.
+conf_verifies() {
+  local dir="$1" from="$2"
+  shift 2
+  rkt_run "$dir" env -u RK_ROOT PATH="$system_path" RKT_FROM="$from" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    bash -c '. "$RKT_FROM/settings.sh"; . "$RKT_FROM/artifacts.sh"; rk_die() { echo "$*" >&2; exit 1; }
+      rk_check_bundle_signed adhoc "$0" com.example.sample-tool.tiny' "$bundle"
+}
+printf 'hardened_runtime=bundles\n' >"$vendored/releasekit.conf"
+printf 'hardened_runtime=all\n' >"$rkt_tmp/elsewhere/releasekit.conf"
+conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
+conf_signed="$rkt_status/$(flags_of "$bundle")/$(flags_of "$bundle/Contents/Helpers/tiny-helper")/$(flags_of "$rkt_tmp/plain")"
+conf_verifies "$rkt_tmp/elsewhere" "$vendored_scripts"
+rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: its own app's hardened_runtime=bundles, not the working directory's =all, on the bundle and its nested code alone, which verification from the copy passes" \
+  test "$conf_signed/$rkt_status" = "0/adhoc,runtime/adhoc,runtime/adhoc/0"
+conf_signs "$vendored" "$scripts"
+rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: reads no releasekit.conf there, as before" \
+  test "$rkt_status/$(flags_of "$bundle")/$(flags_of "$rkt_tmp/plain")" = "0/adhoc/adhoc"
+conf_verifies "$rkt_tmp/elsewhere" "$vendored_scripts"
+rkt_check "vendored, no RK_ROOT: verification refuses a bundle signed without the hardened runtime its own app's releasekit.conf asks for" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Tiny Thing.app is signed without the hardened runtime, which hardened_runtime=bundles asks for"'
+conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
+rkt_check "vendored sign.sh, RK_ROOT set, run from the vendored app: RK_ROOT's hardened_runtime=all wins, on the bare binary too" \
+  test "$rkt_status/$(flags_of "$rkt_tmp/plain")" = "0/adhoc,runtime"
+printf 'hardened_runtime=all\n' >"$vendored/releasekit.conf"
+rm -f "${rkt_tmp:?}/elsewhere/releasekit.conf"
+vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
+rkt_check "vendored sign.sh, no RK_ROOT, the release identity: its own app's hardened_runtime=all on what it signs" \
+  eval 'test "$rkt_status" = 0 && grep -q -- "--options runtime --identifier com.example.sample-tool.stand-in --sign $der_sha1 --timestamp=none $rkt_tmp/stand-in\$" "$rkt_tmp/logs/codesign"'
+printf 'hardened_runtime=always\n' >"$vendored/releasekit.conf"
+conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
+rkt_check "vendored sign.sh, no RK_ROOT, a line its own app's releasekit.conf doesn't know: exits 2, naming it, nothing signed" \
+  eval 'test "$rkt_status" = 2 && rkt_says "sign.sh: releasekit.conf: not a setting: hardened_runtime=always" && ! grep -q -- --sign "$rkt_tmp/logs/codesign"'
+conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
+rkt_check "vendored sign.sh, RK_ROOT set: RK_ROOT's releasekit.conf is the one checked" test "$rkt_status" = 0
+conf_signs "$vendored" "$scripts"
+rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: checks no releasekit.conf there, as before" \
+  test "$rkt_status" = 0
+rm -f "${vendored:?}/releasekit.conf"
+
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait and lines as sign.sh, and an

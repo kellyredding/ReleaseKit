@@ -60,13 +60,13 @@ echo "approval"
 rkt_jqs="$(type -ap jq | awk '!seen[$0]++')"
 [ -n "$rkt_jqs" ] || { echo "approval-spec: jq is not installed: brew install jq" >&2; exit 1; }
 
-# Far more names than a pipe holds, under set -e and pipefail, as bin/release
-# runs it: the one slow case, a job of its own when the spec runs in halves.
+# 8,000 names (88 KB) overfill a 64 KiB pipe: by 77 KB, reading the first
+# through head under pipefail always ends the refusal with SIGPIPE.
 rkt_long_names() {
   local many
-  many="first-name$(printf ', name-%05d' $(seq 1 20000))"
+  many="first-name$(printf ', name-%05d' $(seq 1 8000))"
   rkt_named "" "$many" "Go ahead" "Go ahead"
-  rkt_check "20,000 names: still refuses, exiting 1, naming the first" \
+  rkt_check "8,000 names: still refuses, exiting 1, naming the first" \
     test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the approving message doesn't name first-name as a word of its own, so it approves no release of first-name: ask again for approval in words that name first-name."
 }
 if [ "${RKT_HALF:-}" = long ]; then

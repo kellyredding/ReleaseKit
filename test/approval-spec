@@ -23,12 +23,15 @@ mkdir "$rkt_tmp/empty"
 # status in rkt_status, its output, then "went on" when it returned, in
 # $rkt_tmp/out. Usage: rkt_named TOOL NAMES ARGUMENT...
 rkt_shell="$BASH"
-# RK_DISPLAY_NAME is rkt_display's, unset when empty.
+# RK_DISPLAY_NAME is rkt_display's and RK_APPROVAL_OTHER_APPS rkt_others's,
+# each unset when empty.
 rkt_display=""
+rkt_others=""
 rkt_named() {
-  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES -u RK_DISPLAY_NAME PATH="$rkt_jq_dir:/bin")
+  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES -u RK_DISPLAY_NAME -u RK_APPROVAL_OTHER_APPS PATH="$rkt_jq_dir:/bin")
   [ -z "$1" ] || env+=(RK_TOOL="$1")
   [ -z "$rkt_display" ] || env+=(RK_DISPLAY_NAME="$rkt_display")
+  [ -z "$rkt_others" ] || env+=(RK_APPROVAL_OTHER_APPS="$rkt_others")
   [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
   rkt_status=0
   "${env[@]}" "$rkt_shell" -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
@@ -201,6 +204,44 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_named sample-tool "" "Release Sample Tool 1.2.3." "Release Sample" "message m-0001"
   rkt_check "${rkt_jq_label}...a quote cut inside it: exits 1, saying how to quote, the message's own words" \
     test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"Release Sample Tool 1.2.3.\", with no need to ask again."
+
+  # Another app's name that holds the app's as a word of its own, in
+  # RK_APPROVAL_OTHER_APPS: the app's name inside it, however spelled, names
+  # the other app, the message and the quote alike.
+  other_named="bin/release: message m-0001 names ab-cd, another app, not ab, so it approves no release of ab: ask again for approval in words that name ab."
+  for rkt_others in "ab-cd" "AB-CD, other-app"; do
+    for rkt_text in "release ab cd" "release Ab Cd" "release ab-cd" "release abcd" "release AB CD" "release ab  _ cd now"; do
+      rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+      rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS=$rkt_others: '$rkt_text' names the other app: exits 1, saying so" \
+        test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:${other_named//ab-cd/${rkt_others%%,*}}"
+    done
+  done
+  rkt_others="ab-cd"
+  rkt_named ab "" "release ab" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS: the app's name alone still names it" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named ab "" "release ab, not ab cd" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}...and beside the other app's, once of its own" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named ab "" "Release Ab's fix" "Release Ab's fix" "message m-0001"
+  rkt_check "${rkt_jq_label}...and with a possessive" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named ab "" "release ab, not ab cd" "release ab cd" "message m-0001"
+  rkt_check "${rkt_jq_label}...a quote naming the other app, from a message naming the app: exits 1, saying how to quote" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words name ab-cd, another app, not ab, though message m-0001 names ab: quote the words that name ab, e.g. \"release ab, not ab\", with no need to ask again."
+  rkt_named ab "" "release Ab-Cd, then release ab today" "Release Ab Cd" "message m-0001"
+  rkt_check "${rkt_jq_label}...the example the first place the app's name stands of its own" \
+    rkt_says "e.g. \"then release ab today\""
+  rkt_named ab "" "release ab cd" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}...a quote naming the app, from a message naming only the other: refused as the message is" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:$other_named"
+  rkt_others="ab, AB"
+  rkt_named ab "" "release ab" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS naming the app itself: that name left out" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_others=""
+  rkt_named ab "" "release ab cd" "release ab cd" "message m-0001"
+  rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS unset: the app's name a word of its own before another word names it, as before" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
 done <<<"$rkt_runs"
 rkt_shell="$BASH"
 

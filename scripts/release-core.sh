@@ -40,6 +40,9 @@
 #   RK_APPROVAL_NAMES    the names words approving a release must use, comma-
 #                        separated (optional; default RK_DISPLAY_NAME and
 #                        RK_TOOL; approval.sh)
+#   RK_APPROVAL_OTHER_APPS  other apps' names those names could be taken for a
+#                        word of, which such words name instead (optional;
+#                        approval.sh)
 #   RK_APPROVAL_SOURCE_PATH  where an installed approval source lives, whose
 #                        file defines rk_app_option and rk_approve
 #                        (optional; approval-source-load.sh)

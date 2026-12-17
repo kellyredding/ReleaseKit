@@ -2160,6 +2160,7 @@ reaches ReleaseKit.
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
+| `RK_APPROVAL_OTHER_APPS` | release | no (none) | other apps' names, comma-separated (`ab-cd` for an app named `ab`), that hold one of the app's names as a word of their own: where the app's name stands only inside one of them, however speech-to-text spells it ("ab cd", "abcd"), the words name that app, not this one, and `rk_refuse_unless_named` refuses them saying so ("Words that name the app") |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Read from the signer's shell profile, as `RK_KEY_SOURCE_PATH` is, with no variable of the app's own and no default path. Named and not loaded, a real release is refused; a dry run goes on. Unset, with no `rk_approve` of the app's own, a real release goes on only on `yes` typed at the terminal, never in an agent's shell |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
@@ -2394,8 +2395,20 @@ It must still name the app as a whole: followed by a possessive or
 punctuation, but not beside a letter, a digit, `_`, `-` or any other character
 one of the names holds. "Release Sample-Tool's notes" names `sample-tool`,
 while "sample", "sample-tool-extras", "sample tool-extras" and
-"mysample-tool" don't, and "Q++", "Q+1" and "Q +1" don't name `Q+`. Otherwise
-it refuses the release, in plain words naming no
+"mysample-tool" don't, and "Q++", "Q+1" and "Q +1" don't name `Q+`.
+
+**Another app's name may hold the app's as a word of its own,** speech-to-text
+spelling `ab-cd` "ab cd" for an app named `ab`. The app names those other
+apps in `RK_APPROVAL_OTHER_APPS`, comma-separated as `RK_APPROVAL_NAMES` is
+(`RK_APPROVAL_OTHER_APPS="ab-cd"`), and wherever the app's name stands only
+inside one of them, spelled any way that would name it ("ab cd", "Ab Cd",
+"ab-cd", "abcd", "AB CD"), it names the other app, not this one: the words
+name the app only where its name stands outside every one of them ("release
+ab", "release ab, not ab cd"). The message and the quote are held to it
+alike, and a name listed there that is also one of the app's is left out.
+Unset, nothing is taken for another app's name.
+
+Otherwise it refuses the release, in plain words naming no
 person, `NAME` the first of those names (`RK_DISPLAY_NAME`, when it is
 set and `RK_APPROVAL_NAMES` isn't) and `WHAT` the message as the
 app names it (`the approving message` when it doesn't):
@@ -2403,10 +2416,16 @@ app names it (`the approving message` when it doesn't):
 - **The message doesn't name the app,** whatever the quote says: exit 1, and
   the approval must be asked for again.
   `bin/release: WHAT doesn't name NAME as a word of its own, so it approves no release of NAME: ask again for approval in words that name NAME.`
+- **The message names another app of `RK_APPROVAL_OTHER_APPS`,** the app's
+  name only inside it: exit 1, and the approval must be asked for again.
+  `bin/release: WHAT names OTHER, another app, not NAME, so it approves no release of NAME: ask again for approval in words that name NAME.`
 - **The message does, the quote doesn't** (an empty quote included): exit 1,
   saying how to quote better, with the message's own words around the first
   place it names the app, and that nothing need be asked again.
   `bin/release: the quoted words don't name NAME as a word of its own, though WHAT does: quote the words that name NAME, e.g. "good, release NAME", with no need to ask again.`
+  When the quote names another app of `RK_APPROVAL_OTHER_APPS`, the app's
+  name only inside it, the line says so, the same way:
+  `bin/release: the quoted words name OTHER, another app, not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
 - **It can't tell** (no names, or no `jq`): exit 2, never saying the words
   don't name it.
   `bin/release: couldn't tell whether WHAT and the quoted words name NAME: REASON.`

@@ -226,8 +226,11 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_named ab "" "Release Ab's fix" "Release Ab's fix" "message m-0001"
   rkt_check "${rkt_jq_label}...and with a possessive" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
   rkt_named ab "" "release ab, not ab cd" "release ab cd" "message m-0001"
-  rkt_check "${rkt_jq_label}...a quote naming the other app, from a message naming the app: exits 1, saying how to quote" \
-    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words name ab-cd, another app, not ab, though message m-0001 names ab: quote the words that name ab, e.g. \"release ab, not ab\", with no need to ask again."
+  rkt_check "${rkt_jq_label}...a quote naming the other app, from a message naming the app: exits 1, saying how to quote, the other app's name whole" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words name ab-cd, another app, not ab, though message m-0001 names ab: quote the words that name ab, e.g. \"release ab, not ab cd\", with no need to ask again."
+  rkt_named ab "" "release ab cd today, ab too" "release ab cd" "message m-0001"
+  rkt_check "${rkt_jq_label}...the words before the app's name starting inside the other app's: widened to its start" \
+    rkt_says "e.g. \"ab cd today, ab too\""
   rkt_named ab "" "release Ab-Cd, then release ab today" "Release Ab Cd" "message m-0001"
   rkt_check "${rkt_jq_label}...the example the first place the app's name stands of its own" \
     rkt_says "e.g. \"then release ab today\""

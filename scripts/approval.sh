@@ -29,7 +29,8 @@
 #       - the message does, the quoted words don't: exit 1, "bin/release: the
 #         quoted words don't name APP as a word of its own, though WHAT does:
 #         quote the words that name APP, e.g. "…", with no need to ask
-#         again.", the example the message's own words around its name, or,
+#         again.", the example the message's own words around its name, never
+#         ending inside another app's name of RK_APPROVAL_OTHER_APPS, or,
 #         when they name it only inside another app's name, "bin/release: the
 #         quoted words name OTHER, another app, not APP, though WHAT names
 #         APP: quote the words that name APP, e.g. "…", with no need to ask
@@ -179,7 +180,6 @@ rka_names_app() {
     [$names | splits("\n") | select(length > 0)] as $n
     | ([$n[] | scan("[^[:alnum:][:space:]_-]")] | unique | join("") | esc) as $more
     | ("[^[:alnum:]_\\-" + $more + "]") as $edge
-    | ("[[:alnum:]_\\-" + $more + "]") as $inner
     | ("(?:" + ([$n[] | spoken] | join("|")) + ")") as $name
     # Where each name of another app stands in the text, however spelled, any
     # that is also one of the names of this app aside.
@@ -190,18 +190,28 @@ rka_names_app() {
     # The name of another app that a span naming this one stands inside, or
     # null.
     | def inside: . as $m | first($taken[] | select(.s <= $m.s and $m.e <= .e)) // null;
-    if $want == "example" then
-        # Oniguruma refuses a character class in a look-behind under case
-        # folding, so the edge before the name is matched, as a word start.
-        ("[^[:alnum:][:space:]_\\-" + $more + "]") as $mark
-        | [$text
-           | match("(?:^|\\s)(?:\\S+\\s+){0,2}(?:\\S*" + $mark + ")?(" + $name + ")(?!" + $inner + ")\\S*(?:\\s+\\S+){0,2}"; "gi")
-           | select(.captures[0] | {s: .offset, e: (.offset + .length)} | inside == null)]
-        | if length > 0 then .[0].string | gsub("\\s+"; " ") | ltrimstr(" ") else "" end
+    # Whether a span ends inside the name of another app, at either end.
+    def cuts: . as $w | any($taken[]; (.s < $w.s and $w.s < .e) or (.s < $w.e and $w.e < .e));
+    [$text | match("(?:^|" + $edge + ")(" + $name + ")(?=$|" + $edge + ")"; "gi")
+     | .captures[0] | {s: .offset, e: (.offset + .length)}] as $spans
+    | if $want == "example" then
+        # The first place the name stands of its own, with up to two words on
+        # each side, widened to the whole words of any other name of an app
+        # those words cut into, so the quote offered is never cut short.
+        (first($spans[] | select(inside == null)) // null)
+        | if . == null then "" else
+            {s: (.s - ($text[:.s] | match("(?:\\S+\\s+){0,2}\\S*$") | .length)),
+             e: (.e + ($text[.e:] | match("^\\S*(?:\\s+\\S+){0,2}") | .length))}
+            | until(cuts | not;
+                reduce $taken[] as $t (.;
+                  (if $t.s < .s and .s < $t.e then .s = $t.s else . end)
+                  | if $t.s < .e and .e < $t.e then .e = $t.e else . end)
+                | .s -= ($text[:.s] | match("\\S*$") | .length)
+                | .e += ($text[.e:] | match("^\\S*") | .length))
+            | $text[.s:.e] | gsub("\\s+"; " ")
+          end
       else
-        [$text | match("(?:^|" + $edge + ")(" + $name + ")(?=$|" + $edge + ")"; "gi")
-         | .captures[0] | {s: .offset, e: (.offset + .length)}] as $spans
-        | if any($spans[]; inside == null) then "names"
+        if any($spans[]; inside == null) then "names"
           elif $spans != [] then "other\t" + ($spans[0] | inside | .name)
           elif $taken != [] then "other\t" + $taken[0].name
           else "no" end

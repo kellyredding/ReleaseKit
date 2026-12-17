@@ -22,7 +22,8 @@ rkt_fakes "$fakebin"
 # the triple it is given where Swift 6.4's build puts it under the scratch
 # path, logging each call and each scratch path it compiled in. Each build
 # logs "start ARCH SECONDS" as it begins and "end ARCH SECONDS" once it has
-# taken RKT_SWIFT_SLOW seconds (2). It fails for each architecture
+# taken RKT_SWIFT_SLOW seconds (2; only the case that checks both slices
+# overlap needs it, the rest set 0). It fails for each architecture
 # RKT_SWIFT_FAILS lists, and builds for macOS 14 for each RKT_SWIFT_OLD lists.
 cat >"$fakebin/swift" <<'EOF'
 #!/usr/bin/env bash
@@ -120,26 +121,26 @@ rkt_check "...signed under the app's prefix" \
 echo "package-core: a slice that fails"
 
 for arch in x86_64 arm64; do
-  package RKT_SWIFT_FAILS="$arch"
+  package RKT_SWIFT_SLOW=0 RKT_SWIFT_FAILS="$arch"
   rkt_check "$arch's slice failing: exits 1, naming it" \
     eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update for $arch; its log:"'
   rkt_check "...with that slice's log" rkt_says "error: a stand-in failure building for $arch"
   rkt_check "...as the package's releasekit-update job" rkt_says "releasekit-update FAILED in"
   rkt_check "...nothing signed or written" nothing_written
 done
-package RKT_SWIFT_OLD=x86_64
+package RKT_SWIFT_SLOW=0 RKT_SWIFT_OLD=x86_64
 rkt_check "x86_64's slice built for another macOS than the app's: refused, naming it" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: swift built no releasekit-update for x86_64 and macOS 15 at" && nothing_written'
 
 echo "package-core: an app on one architecture"
 
-package RKT_ARCHS=arm64
+package RKT_SWIFT_SLOW=0 RKT_ARCHS=arm64
 rkt_check "an app on arm64 alone: packages, its helper the one slice for macOS 15" \
   eval 'test "$rkt_status" = 0 && test "$(lipo -archs "$helper")/$(minos_of "$helper")" = arm64/15.0'
 rkt_check "...built once, by its triple" \
   eval 'test "$(grep -c "^start arm64 " "$rkt_tmp/logs/slices")/$(grep -c . "$rkt_tmp/logs/slices")" = 1/2 \
     && grep -q -- "--triple arm64-apple-macosx15.0" "$rkt_tmp/logs/swift"'
-package RKT_ARCHS=arm64 RKT_SWIFT_FAILS=arm64
+package RKT_SWIFT_SLOW=0 RKT_ARCHS=arm64 RKT_SWIFT_FAILS=arm64
 rkt_check "...its slice failing: exits 1, with its log, as before" \
   eval 'test "$rkt_status" = 1 && rkt_says "error: a stand-in failure building for arm64" && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update; its log:"'
 

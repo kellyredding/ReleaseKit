@@ -131,7 +131,10 @@ after_both() {
   step="$(line_in_hooks "after build ")" built="$(line_in_hooks "build built")" helper="$(line_in_hooks "helper built")"
   [ -n "$step" ] && [ -n "$built" ] && [ -n "$helper" ] && [ "$step" -gt "$built" ] && [ "$step" -gt "$helper" ]
 }
-package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_SWIFT_SLOW=3
+# The slower build waits on a marker file the other leaves as it ends, so which
+# ends last is the case's own doing, not a guess at how long a build takes.
+mkdir -p "$rkt_tmp/helper-last" "$rkt_tmp/build-last"
+package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_SWIFT_LAST="$rkt_tmp/helper-last"
 rkt_check "a slow helper build: packages, the step run once it ended, after the app's build" \
   eval 'test "$rkt_status" = 0 && after_both'
 rkt_check "...given each artifact rk_build printed, in its order" \
@@ -144,7 +147,7 @@ rkt_check "...its rk_say reaching the terminal, after the kit's own line" \
 rkt_check "...its other output kept in its log" rkt_not_says "the step's noise"
 rkt_check "...before anything is signed" \
   test "$(line_of "==> Running the app's own step after the build")" -lt "$(line_of '==> Signing')"
-package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_BUILD_SLOW=3
+package "${update[@]}" RKT_AFTER_BUILD=1 RKT_SWIFT_SAYS=1 RKT_BUILD_LAST="$rkt_tmp/build-last"
 rkt_check "a slow rk_build: packages, the step run once it ended, after the helper's" \
   eval 'test "$rkt_status" = 0 && after_both'
 mkdir -p "$rkt_tmp/meets"

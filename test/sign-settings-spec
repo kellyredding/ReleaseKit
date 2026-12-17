@@ -687,11 +687,18 @@ identity_shared pin RK_IDENTITY="Other Signing" RK_RELEASE_SHA1="$der_sha1"
 rkt_check "signing-identity, RK_IDENTITY one name in the app's settings, another in install.app.sh: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "bin/signing-identity: RK_IDENTITY is '"'"'Other Signing'"'"' in the app'"'"'s settings but '"'"'Sample Tool Release Signing'"'"' in install.app.sh"'
 
+# On the made-up clock again, only date and sleep of it: the fake op's second
+# is the clock's, so the wait runs out without anyone waiting.
 rm -f "${rkt_tmp:?}/logs/op-ended"
-began=$SECONDS
-identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3
+ticker="$rkt_tmp/ticker"
+mkdir -p "$ticker"
+cp "$clockbin/date" "$clockbin/sleep" "$ticker"
+echo 0 >"$rkt_tmp/clock"
+: >"$rkt_tmp/timeline"
+identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 \
+  PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
 # shellcheck disable=SC2034 # read by the eval'd check below
-waited=$(( SECONDS - began ))
+waited="$(cat "$rkt_tmp/clock")"
 rkt_check "signing-identity, never approved: stops by RK_SIGNING_WAIT, after 2 or 3 asks" \
   eval 'test "$(rkt_calls op)" -ge 2 -a "$(rkt_calls op)" -le 3'
 rkt_check "signing-identity, never approved: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"

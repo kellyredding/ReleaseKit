@@ -18,8 +18,11 @@ rkt_fakes "$fakebin"
 # broken. RKT_SWIFT_NO_BIN_PATH fails --show-bin-path, and RKT_SWIFT_VERSION
 # is the version it says. It logs each call. Building, with RKT_SWIFT_MEETS a
 # folder, it says it started there and waits up to a minute for the app's build
-# to say the same; RKT_SWIFT_SLOW is seconds it takes over it, and with
-# RKT_SWIFT_SAYS set it logs "helper built" to RKT_HOOKS as it ends.
+# to say the same; with RKT_SWIFT_LAST a folder, it waits there for the app's
+# build to say it ended before it ends itself (a helper build slower than the
+# app's, whatever the machine's load); and with RKT_SWIFT_SAYS set it logs
+# "helper built" to RKT_HOOKS as it ends. With RKT_BUILD_LAST a folder, it also
+# says there that it ended, for the app's build to wait on.
 cat >"$fakebin/swift" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$RKT_LOGS/swift"
@@ -43,7 +46,11 @@ if $show; then
   echo "$bin"
   exit 0
 fi
-[ -z "${RKT_SWIFT_SAYS:-}" ] || trap 'echo "helper built" >>"$RKT_HOOKS"' EXIT
+helper_ended() {
+  [ -z "${RKT_SWIFT_SAYS:-}" ] || echo "helper built" >>"$RKT_HOOKS"
+  [ -z "${RKT_BUILD_LAST:-}" ] || : >"$RKT_BUILD_LAST/helper-ended"
+}
+trap helper_ended EXIT
 if [ -n "${RKT_SWIFT_MEETS:-}" ]; then
   : >"$RKT_SWIFT_MEETS/helper-started"
   i=0
@@ -53,7 +60,14 @@ if [ -n "${RKT_SWIFT_MEETS:-}" ]; then
     sleep 0.1
   done
 fi
-[ -z "${RKT_SWIFT_SLOW:-}" ] || sleep "$RKT_SWIFT_SLOW"
+if [ -n "${RKT_SWIFT_LAST:-}" ]; then
+  i=0
+  while [ ! -e "$RKT_SWIFT_LAST/build-ended" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 600 ] || { echo "the app's build never ended beside the helper's" >&2; exit 1; }
+    sleep 0.1
+  done
+fi
 mkdir -p "$bin"
 [ ! -e "$scratch/broken" ] || { echo "error: a stand-in failure in $scratch" >&2; exit 1; }
 [ ! -x "$bin/releasekit-update" ] || exit 0
@@ -102,8 +116,16 @@ printf '%s\n' \
   '      sleep 0.1' \
   '    done' \
   '  fi' \
-  '  [ -z "${RKT_BUILD_SLOW:-}" ] || sleep "$RKT_BUILD_SLOW"' \
+  '  if [ -n "${RKT_BUILD_LAST:-}" ]; then' \
+  '    i=0' \
+  '    while [ ! -e "$RKT_BUILD_LAST/helper-ended" ]; do' \
+  '      i=$((i + 1))' \
+  '      [ "$i" -lt 600 ] || { echo "the helper'"'"'s build never ended beside the app'"'"'s" >&2; return 1; }' \
+  '      sleep 0.1' \
+  '    done' \
+  '  fi' \
   '  [ -z "${RKT_AFTER_BUILD:-}" ] || echo "build built" >>"$RKT_HOOKS"' \
+  '  [ -z "${RKT_SWIFT_LAST:-}" ] || : >"$RKT_SWIFT_LAST/build-ended"' \
   '}' \
   'rkt_after_build() {' \
   '  echo "after build $(printf "%s|" "$@")" >>"$RKT_HOOKS"' \

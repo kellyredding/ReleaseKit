@@ -20,12 +20,12 @@ echo "release-core: the installer's pin and names"
 
 # --- The installer's pin held to the release's, before the checks run ----------
 
-# Usage: installer_pins [LINE]: install.app.sh as it was, plus LINE, committed and pushed.
+# Usage: installer_pins LINE...: install.app.sh as it was, plus the LINEs, committed and pushed.
 installer_as_it_was="$(cat "$app/install.app.sh")"
 installer_pins() {
-  printf '%s\n%s\n' "$installer_as_it_was" "${1:-}" >"$app/install.app.sh"
+  printf '%s\n' "$installer_as_it_was" "$@" >"$app/install.app.sh"
   "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-  rkt_git -C "$app" commit -qam "install.app.sh: ${1:-as it was}"
+  rkt_git -C "$app" commit -qam "install.app.sh: $1"
   rkt_git -C "$app" push -q origin main
   rm -rf "${app:?}/dist"
 }
@@ -35,7 +35,9 @@ refuses "an install.sh pinned to another certificate than the release's" 1 \
   "bin/release: install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but this release is signed and verified against $RKT_PIN (RK_RELEASE_SHA1 in bin/lib/app.sh): point both at one certificate, then run vendor/ReleaseKit/bin/assemble." \
   "${signing[@]}" bin/release --fresh --dry-run
 rkt_check "an install.sh pinned to another certificate: refused before the checks" eval '! grep -q "^checks" "$RKT_HOOKS"'
-installer_pins "RK_RELEASE_SHA1=\"$RKT_PIN\""
+# One install.app.sh, one full run: the installer pinned to the release's
+# certificate, and the app's name set there alone, both read from that run.
+installer_pins "RK_RELEASE_SHA1=\"$RKT_PIN\"" 'RK_DISPLAY_NAME="Sample Tool"'
 dry_run
 rkt_check "an install.sh pinned to the release's certificate: goes on" test "$rkt_status" = 0
 
@@ -43,8 +45,6 @@ rkt_check "an install.sh pinned to the release's certificate: goes on" test "$rk
 
 # Read there first: the app's name in messages, set there alone, then set in
 # both to other words.
-installer_pins 'RK_DISPLAY_NAME="Sample Tool"'
-dry_run
 rkt_check "RK_DISPLAY_NAME in install.app.sh alone: bin/release reads it there" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Releasing Sample Tool 0.0.1"'
 refuses "RK_DISPLAY_NAME one thing in the app's settings, another in install.app.sh" 2 \

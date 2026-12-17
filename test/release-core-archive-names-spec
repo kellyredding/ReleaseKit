@@ -28,7 +28,8 @@ rkt_check "RK_DISPLAY_NAME: names what was verified" rkt_says "archive verified:
 rkt_check "RK_DISPLAY_NAME: names it in the description" rkt_says "Sample Tool is self-signed"
 rkt_check "RK_DISPLAY_NAME: the key source is told the name, and what is signed" \
   grep -q "^key source Sample Tool | Sample Tool 0.0.1 (" "$RKT_HOOKS"
-rm -rf "${app:?}/dist"
+# Only the description's noun differs, and the description is said at release
+# time, not held in the archive: this run reuses the first one's archive.
 rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_DESCRIPTION_NOUN="the app" bin/release --dry-run
 rkt_check "RK_DESCRIPTION_NOUN: exits 0" test "$rkt_status" = 0
 rkt_check "RK_DESCRIPTION_NOUN: the description's noun" rkt_says "browser download: the app is self-signed,"

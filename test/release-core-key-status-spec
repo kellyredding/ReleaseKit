@@ -19,13 +19,16 @@ echo "release-core: the key source's status passes through bin/package"
 
 # --- The key source's status passes through ------------------------------------
 
+# Each run is given the app's RK_TIP_SIGNING_FAILED, which is never said, so the
+# run for 4 serves the tip's case too: no run of its own builds again.
 for code in 3 4 5 6; do
-  rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS="$code" bin/package --local --sign op --out "$rkt_tmp/dist-$code"
+  rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS="$code" RK_TIP_SIGNING_FAILED="See SETUP.md about signing." \
+    bin/package --local --sign op --out "$rkt_tmp/dist-$code"
   rkt_check "bin/package: the key source's $code passes through" test "$rkt_status" = "$code"
+  if [ "$code" = 4 ]; then
+    rkt_check "RK_TIP_SIGNING_FAILED set: never said, the status still passes through" \
+      eval 'test "$rkt_status" = 4 && tip_unsaid "bin/package: signing failed" "See SETUP.md about signing."'
+  fi
 done
-rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 RK_TIP_SIGNING_FAILED="See SETUP.md about signing." \
-  bin/package --local --sign op --out "$rkt_tmp/dist-tip"
-rkt_check "RK_TIP_SIGNING_FAILED set: never said, the status still passes through" \
-  eval 'test "$rkt_status" = 4 && tip_unsaid "bin/package: signing failed" "See SETUP.md about signing."'
 
 rkt_done release-core-key-status-spec

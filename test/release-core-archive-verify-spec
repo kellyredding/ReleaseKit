@@ -31,6 +31,10 @@ rkt_check "rk_verify is given the unpacked archive folder, with its bundle, and 
   grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
 rkt_check "rk_verify refusing: the archive is not marked checked" test ! -e "$app/dist/.checked-commit"
 
+# The refused run left its archive unmarked, as just checked. Marked as checked
+# for HEAD, as a passing dry run marks it, the next run reuses the archive and
+# still runs rk_verify on it.
+rkt_git -C "$app" rev-parse HEAD >"$app/dist/.checked-commit"
 : >"$RKT_HOOKS"
 refuses "a failing command in rk_verify" 1 "the app's own checks of the archive stopped the release" \
   "${signing[@]}" RKT_VERIFY=fail-first bin/release --dry-run

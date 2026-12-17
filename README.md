@@ -1598,31 +1598,31 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 ### An installed key source
 
 Another app may install a key source for every app to share: a bash file
-that defines the key source hook. An app that uses it sets one name and
-nothing else about it, `RK_KEY_SOURCE_PATH`, where the file lives: a path, or
-several separated by `:` as in `PATH`, the first that exists the one loaded. A
-later one is an older release's file, kept so the line about a file that is
-too old can still name it. The file names itself and declares the command it
-runs; the app sets neither.
+that defines the key source hook. One name says where the file lives,
+`RK_KEY_SOURCE_PATH`: a path, or several separated by `:` as in `PATH`, the
+first that exists the one loaded. A later one is an older release's file,
+kept so the line about a file that is too old can still name it. The file
+names itself and declares the command it runs; the app sets neither.
+
+**An app reads the path from the signer's shell profile,** with no variable
+of its own and no default path, so its repository names no other app's file.
+Each signer's profile exports it, once, for every app on the machine:
 
 ```bash
-RK_KEY_SOURCE_PATH="${RK_KEY_SOURCE_PATH:-$HOME/.example-signer/lib/key-source.sh}"
+export RK_KEY_SOURCE_PATH="$HOME/.example-signer/lib/key-source.sh"   # in each signer's shell profile
 ```
 
-**The path may come from the environment** rather than the repository, so
-an app whose repository should name no other app's file names none: the
-loader reads `RK_KEY_SOURCE_PATH` as the shell holds it when it loads, so an
-`RK_KEY_SOURCE_PATH` exported in the signer's shell profile is used when the
-app's settings leave it unset, and the app's settings may instead take it
-from a variable of the app's own, which each signer's profile sets, empty
-or unset meaning none:
+The loader reads `RK_KEY_SOURCE_PATH` as the shell holds it when it loads,
+so a value in the environment wins wherever the app's settings set none.
+Unset there, there is no key source (`none`, below), and the key comes from
+1Password at this machine, as for an app that names none. An app that keeps
+its own checkout's copy of the file, the one that installs it, say, may set
+the path outright in its settings instead, so its own release signs through
+the copy it is releasing rather than the one installed:
 
 ```bash
-RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"   # set in each signer's shell profile
+RK_KEY_SOURCE_PATH="$root/lib/key-source.sh"   # the checkout's own copy, never the profile's
 ```
-
-Unset in both, there is no key source (`none`, below), and the key comes
-from 1Password at this machine, as for an app that names none.
 
 `bin/package` loads it before the app's checks and build whenever it will
 sign with `op` (never with `--sign adhoc`, `--preflight` or `--help`), so a
@@ -1718,13 +1718,19 @@ fi
 
 Another app may install an approval source for every app to share: a bash
 file that defines the approval hooks, `rk_app_option` and `rk_approve`, with
-the words it takes and the rule it holds them to. An app that uses it sets
-one name, `RK_APPROVAL_SOURCE_PATH`, where the file lives: a path, or several
-separated by `:`, the first that exists the one loaded.
+the words it takes and the rule it holds them to. One name says where the
+file lives, `RK_APPROVAL_SOURCE_PATH`: a path, or several separated by `:`,
+the first that exists the one loaded. As for a key source, an app reads it
+from the signer's shell profile, with no variable of its own and no default
+path, and a value in the environment wins wherever the app's settings set
+none; an app that keeps its own checkout's copy of the file may set the path
+outright instead ("An installed key source").
 
 ```bash
-RK_APPROVAL_SOURCE_PATH="${RK_APPROVAL_SOURCE_PATH:-$HOME/.example-approver/lib/approval-source.sh}"
+export RK_APPROVAL_SOURCE_PATH="$HOME/.example-approver/lib/approval-source.sh"   # in each signer's shell profile
 ```
+
+Unset there, there is no approval source (`none`, below).
 
 `bin/release` loads it through `rk_approval_source_load` once its own
 `rk_say`, `rk_die` and `rk_usage_die`, `approval.sh` and `RK_DISPLAY_NAME`
@@ -1988,7 +1994,9 @@ a build tool's daemon.
    `@$(RK_GATE_PASSED)`, naming the targets it ran ("A gate's record").
 6. Decide who may release. To release on someone's word, define `rk_approve`,
    with `rk_app_option` for its options, or load an installed approval
-   source. Without them, anyone who can sign can release. When that word
+   source, whose path each signer's shell profile exports
+   (`RK_APPROVAL_SOURCE_PATH`, "An installed approval source"). Without
+   them, anyone who can sign can release. When that word
    must name the app, set `RK_APPROVAL_NAMES` to every name it goes by
    (unless `RK_DISPLAY_NAME` and `RK_TOOL` are its only ones), and have
    `rk_approve` pass both the whole message and the words quoted from it to
@@ -2014,9 +2022,10 @@ a build tool's daemon.
      `fetch` says.
 8. Make the signing identity with `bin/signing-identity create`, and pin its
    SHA-1, or commit the certificate it writes at `RK_CERTIFICATE`. To get the key from a key source another app installs, set
-   `RK_KEY_SOURCE_PATH` to its file, and nothing else ("An installed key
-   source"). To get it some other way of the app's own, define
-   `rk_key_source`, plus `rk_key_done` if the key comes back as `remote`,
+   nothing: each signer's shell profile exports `RK_KEY_SOURCE_PATH` to its
+   file, and the app keeps no variable of its own and no default path for it
+   ("An installed key source"). To get it some other way of the app's own,
+   define `rk_key_source`, plus `rk_key_done` if the key comes back as `remote`,
    and, if it should, name that source in messages with `RK_KEY_SOURCE_NAME`.
    A script of the app's own that
    needs the signing key without `sign.sh` gets it through
@@ -2128,7 +2137,7 @@ reaches ReleaseKit.
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
-| `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
+| `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Read from the signer's shell profile, as `RK_KEY_SOURCE_PATH` is, with no variable of the app's own and no default path. Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
 | `RK_RELEASE_SHA1` | release, signing, installer | yes (no, in the installer) | the identity's certificate SHA-1, upper case, no colons. Release refuses before anything slow without it, and verification holds every artifact's signature to it; in `install.app.sh`, the certificate every artifact must be signed with, or nothing is installed. `bin/package` records it in the manifest as `certificate_sha1` when it signs with the release identity, and `releasekit-update --doctor` holds each signer to the install record's copy, so no app passes it there |
 | `RK_CERTIFICATE` | package, release, signing, installer (read by `bin/assemble`) | no | the pinned certificate, a DER file under the app's root: its SHA-1 is the pin wherever `RK_RELEASE_SHA1` would be, and `bin/assemble` writes it into `install.sh`. Set in place of `RK_RELEASE_SHA1`, never beside it; `bin/signing-identity create` writes it, and `bin/signing-identity pin` prints its SHA-1. With an assembled installer it is set once, in `install.app.sh`: signing (`bin/package`, `bin/release`, `bin/signing-identity`, `sign.sh` and a script of the app's own that sources `signing-env.sh`) reads it there when the app's own settings pin nothing by SHA-1, from the app's root as the shared names are found, never the working directory, and refuses it set there to another file |
@@ -2139,7 +2148,7 @@ reaches ReleaseKit.
 | `RK_SIGNING_LABEL` | package, signing | no (`RK_DISPLAY_NAME`) | what is signed, as whoever approves it sees it (a bundle's name, say): the key source's `LABEL` and "Approve the 1Password prompt to sign LABEL" |
 | `RK_SIGNING_PROGRESS_LABEL` | package | no (`RK_SIGNING_LABEL`) | what bin/package's "Signing LABEL (op)" line names (a bundle and the binaries beside it, say) |
 | `RK_SIGNING_WAIT` | signing | no (`120`) | how long, in seconds, 1Password at this machine is waited for, from the first ask, by signing and `bin/signing-identity` alike: they ask again every 3 seconds until it is up, never cutting short an ask already running, so the longest wait is this plus one ask. Once an ask has failed and another will follow, they say so: "Waiting up to 2 minutes for it; Ctrl-C stops.", the time worded from this setting ("90 seconds" for 90). Set this to wait longer or shorter. `RK_SIGNING_TRIES` (`RK_OP_WAIT_TRIES` for `bin/signing-identity`), a whole number above 0, also caps the asks; any other value of it is no cap. Set to anything but a whole number above 0 (empty included), it is warned of in one line before the first ask, even one that succeeds, `The signing wait "VALUE" isn't a number of seconds; waiting the default 2 minutes.`, and the default holds. These, and `RK_SIGNING_PAUSE` (the seconds between asks, default 3), govern a key source's ask at this machine too, when it waits on 1Password through `rk_op_ask` as `rk_signing_at_machine` does ("The 1Password wait, for a key source") |
-| `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). The one name an app sets for it; it may come from the environment, exported as it is or taken from a variable of the app's own (`RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"`), so the app's repository names no file |
+| `RK_KEY_SOURCE_PATH` | signing | no (none) | where an installed key source lives, a file another app installs: a path, or several separated by `:`, the first that exists the one loaded ("An installed key source"). Read from the signer's shell profile, which exports it, with no variable of the app's own and no default path, so the app's repository names no file; a value in the environment wins wherever the app's settings set none, and an app that keeps its own checkout's copy may set it outright |
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_KEYSTORE_ITEM_VAR` | keystore | yes, for a key for another platform | the name of the variable holding its item, `op://VAULT/ITEM`, in `RK_SIGNING_OP_ACCOUNT_VAR`'s account; `keystore-new.sh` makes one in the built-in vault while it is unset ("A release key for another platform") |
 | `RK_KEYSTORE_CERT_SHA256` | keystore | yes, for its build | the key's certificate SHA-256, lower case without colons, as `keystore-new.sh` prints it |

@@ -171,24 +171,31 @@ rk_doctor_forward() {
 # saying rk_update_forward_line on stderr when there is no helper there, and
 # rk_update_forward_cant_run_line when the one there can't be run (not
 # executable, not a program, or one the system won't start: it is asked
-# rk_update_forward_starts first). Just before the exit, the app's
-# rk_after_update STATUS runs, when the app defines it: once the helper has
-# ended, however it ended, given its status, and when no helper started,
-# given not-started, after the line (README.md, "Hooks").
+# rk_update_forward_starts first). With --doctor its first word, the kit's
+# doctor through the update (README.md, "Two ways reach ReleaseKit's
+# doctor"), it says the doctor's lines for each instead,
+# rk_doctor_forward_line and rk_doctor_forward_cant_run_line. Just before
+# the exit, the app's rk_after_update STATUS runs, when the app defines it:
+# once the helper has ended, however it ended, given its status, and when no
+# helper started, given not-started, after the line (README.md, "Hooks").
 # Never returns. Usage: rk_update_forward PROGRAM [WORD]...
 rk_update_forward() {
   local rkuf_folder rkuf_helper rkuf_name rkuf_traps rkuf_status=0
+  local rkuf_none=rk_update_forward_line rkuf_cant_run=rk_update_forward_cant_run_line
   rkuf_folder="$(rk_update_forward_folder "$1")"
   shift
   rkuf_helper="$rkuf_folder/releasekit-update"
   rkuf_name="${RK_DISPLAY_NAME:-${RK_TOOL:-this app}}"
+  if [[ "${1:-}" == --doctor ]]; then
+    rkuf_none=rk_doctor_forward_line rkuf_cant_run=rk_doctor_forward_cant_run_line
+  fi
   if [[ ! -e "$rkuf_helper" ]]; then
-    rk_update_forward_line "$rkuf_name" "$rkuf_folder" >&2
+    "$rkuf_none" "$rkuf_name" "$rkuf_folder" >&2
     rk_update_forward_after not-started
     exit 1
   fi
   if ! rk_update_forward_runnable "$rkuf_helper" || ! rk_update_forward_starts "$rkuf_helper"; then
-    rk_update_forward_cant_run_line "$rkuf_name" "$rkuf_folder" >&2
+    "$rkuf_cant_run" "$rkuf_name" "$rkuf_folder" >&2
     rk_update_forward_after not-started
     exit 1
   fi
@@ -203,7 +210,7 @@ rk_update_forward() {
   trap - INT QUIT HUP TERM
   eval "$rkuf_traps"
   if rk_update_forward_never_started "$rkuf_status" "$rkuf_helper"; then
-    rk_update_forward_cant_run_line "$rkuf_name" "$rkuf_folder" >&2
+    "$rkuf_cant_run" "$rkuf_name" "$rkuf_folder" >&2
     rk_update_forward_after not-started
     exit 1
   fi

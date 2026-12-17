@@ -1,6 +1,7 @@
 // A compiled app's update, forwarding to releasekit-update beside it as
 // RULES.md's rule 13 says, its two lines copied verbatim from the README,
-// and the helper asked --start-check first, as the README says.
+// and the doctor's two for update --doctor, and the helper asked
+// --start-check first, as the README says.
 // test/forwarder-spec builds it and holds it to test/forwarder.
 #include <fcntl.h>
 #include <limits.h>
@@ -47,23 +48,38 @@ static int starts(char *helper) {
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 && strcmp(said, "releasekit-update starts\n") == 0;
 }
 
+// The line for a helper that can't be run: the doctor's when the update was
+// given --doctor first, the kit's doctor through the update.
+static void cant_run(const char *folder, int doctor) {
+    if (doctor)
+        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't check its install; install %s again.\n",
+                folder, "Example Tool", "Example Tool");
+    else
+        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
+                folder, "Example Tool", "Example Tool");
+}
+
 static int forward_update(char **words) {
     char self[PATH_MAX], real[PATH_MAX], helper[PATH_MAX];
     uint32_t size = sizeof(self);
     pid_t pid;
     int status;
     struct stat there;
+    int doctor = words[1] != NULL && strcmp(words[1], "--doctor") == 0;
     if (_NSGetExecutablePath(self, &size) != 0 || realpath(self, real) == NULL) return 1;
     char *folder = dirname(real);
     snprintf(helper, sizeof(helper), "%s/releasekit-update", folder);
     if (stat(helper, &there) != 0) {
-        fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't update itself; run the installed copy's update, or install %s again.\n",
-                folder, "Example Tool", "Example Tool");
+        if (doctor)
+            fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't check its install; run the installed copy's doctor, or install %s again.\n",
+                    folder, "Example Tool", "Example Tool");
+        else
+            fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't update itself; run the installed copy's update, or install %s again.\n",
+                    folder, "Example Tool", "Example Tool");
         return 1;
     }
     if (!starts(helper)) {
-        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
-                folder, "Example Tool", "Example Tool");
+        cant_run(folder, doctor);
         return 1;
     }
     words[0] = helper;
@@ -92,8 +108,7 @@ static int forward_update(char **words) {
     }
     for (int i = 0; i < waited_count; i++) sigaction(waited_out[i], &old[i], NULL);
     if (spawned != 0) {
-        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
-                folder, "Example Tool", "Example Tool");
+        cant_run(folder, doctor);
         return 1;
     }
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);

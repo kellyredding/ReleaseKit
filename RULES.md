@@ -174,6 +174,9 @@ is not checked there.
     doctor in every app: `APP doctor`, the helper's `--doctor` and then the
     app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
     helper's alone, since the update passes `--doctor` through like any word.
+    Every way to the doctor says the doctor's lines: given `--doctor` as its
+    first word, the update says the doctor's two above in place of its own,
+    word for word, exit 1 the same.
     - Not checked by `test/installer`: the app's program is, by
       `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
       of it alone in a folder with a stand-in helper beside it, run with
@@ -188,7 +191,8 @@ is not checked there.
       and with one there that isn't executable, is but isn't a program, or
       passes for one but won't start (a program built for another
       architecture, a Mach-O magic number with no NUL byte after it), it
-      never runs the update with it and exits 1 with the second line alone;
+      never runs the update with it and exits 1 with the second line alone,
+      and `update --doctor` the same with each doctor line in their place;
       given `--doctor`, 6 to 8 hold its doctor the same way, both doctor
       lines included; and given `--after-removes PATH`, 9 holds its step
       after the helper to running once the helper has ended, and when none

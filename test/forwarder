@@ -49,7 +49,11 @@
 #      and the same, never the update with it, for two that pass that check
 #      but that the system won't start: a real program built for another
 #      architecture (fw_foreign_program), and a Mach-O magic number with no
-#      NUL byte after it, which bash would run as a script, exiting 0
+#      NUL byte after it, which bash would run as a script, exiting 0; and
+#      `update --doctor`, the kit's doctor through the update, the same for
+#      each of the five, saying the doctor's line for each instead
+#      (rk_doctor_forward_line, rk_doctor_forward_cant_run_line), as check 8
+#      holds a doctor command to
 # and, with --doctor:
 #   6  doctor runs the helper beside the program as its child, --doctor its
 #      first word
@@ -376,7 +380,30 @@ for fw_how in "foreign:a program built for another architecture" "no-nul:a Mach-
   [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
     || fw_fail "5 with $fw_what beside it, which the system won't start, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
 done
-fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app"
+# update --doctor is the kit's doctor through the update, in every app, so it
+# says the doctor's lines for each of the five, never the update's.
+fw_run none --doctor
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
+! fw_decoy_ran || fw_fail "5 with no helper beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
+[ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
+[ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
+[ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+  || fw_fail "5 with no helper beside it, update --doctor said other than ReleaseKit's doctor line ($fw_sandbox/stderr), which is: $fw_want"
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
+for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program" \
+  "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
+  fw_what="${fw_how#*:}"
+  fw_run "${fw_how%%:*}" --doctor
+  ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
+  ! grep -q -- "--doctor" "$fw_log" || fw_fail "5 with $fw_what beside it, update --doctor ran it: $fw_log"
+  [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
+  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
+  [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+    || fw_fail "5 with $fw_what beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run ($fw_sandbox/stderr), which is: $fw_want"
+done
+fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app, and update --doctor the doctor's line for each"
 
 if $fw_doctor; then
   fw_sub=doctor

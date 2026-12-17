@@ -65,6 +65,16 @@ stand_in nostartcheck "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/upda
 [ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
 rk_update_forward_runnable "$h" || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
 trap : INT QUIT HUP TERM; "$h" "$@"'
+# The update's lines for update --doctor too, as 0.8's rk_update_forward said.
+stand_in updatelines-for-doctor "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
+[ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+rk_update_forward_runnable "$h" && rk_update_forward_starts "$h" || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+rk_update_forward "$0" "$@"'
+# The doctor's line for none, but still the update's for one that can't be run.
+stand_in cantrun-for-doctor "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
+if [ ! -e "$h" ]; then [ "${1:-}" = --doctor ] || rk_update_forward "$0" "$@"; rk_doctor_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; fi
+rk_update_forward_runnable "$h" && rk_update_forward_starts "$h" || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+rk_update_forward "$0" "$@"'
 # A mark held around the update (check 9): removed by rk_after_update, as the
 # README says; or by an EXIT trap, at the same moments; or by a step that
 # keeps it when no helper started; or before the helper has ended.
@@ -179,6 +189,15 @@ fails "no start check, so a program built for another architecture is run" 5 \
 forwarder --app "Example Tool" --doctor "$apps/doctor-nonefor-cantrun"
 fails "--doctor, the missing helper's line for one that can't be run" 8 \
   "with one that isn't executable beside it, doctor didn't say ReleaseKit's line for a helper that can't be run"
+forwarder --app "Example Tool" "$apps/updatelines-for-doctor"
+fails "update --doctor saying the update's line for no helper" 5 \
+  "with no helper beside it, update --doctor said other than ReleaseKit's doctor line"
+forwarder --app "Example Tool" "$apps/cantrun-for-doctor"
+fails "update --doctor saying the update's line for a helper that can't be run" 5 \
+  "with one that isn't executable beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run"
+forwarder --app "Example Tool" "$apps/forward"
+rkt_check "...a compiled program, the doctor's two lines copied too: check 5 holds update --doctor to them" \
+  rkt_says "and update --doctor the doctor's line for each"
 forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-started"
 fails "--after-removes, the mark kept when no helper started" 9 \
   "with no helper beside it, so no helper started, ~/.example-tool/installing is still there once the program has ended"

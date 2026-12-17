@@ -57,6 +57,21 @@ An app moving from 0.8 changes what each of these touches:
   of check 5's four to it, so a doctor of the app's own that says the missing
   helper's line, or the update's, for one now fails it; a doctor on
   `rk_doctor_forward` or `releasekit-forward doctor` changes nothing.
+- **`APP update --doctor` says the doctor's lines, never the update's**
+  ("Two ways reach ReleaseKit's doctor"): with no helper beside the program,
+  `Error: there's no releasekit-update in FOLDER, so this copy of APP can't
+  check its install; run the installed copy's doctor, or install APP
+  again.`, and with one that can't be run, `Error:
+  FOLDER/releasekit-update is there but can't be run, so this copy of APP
+  can't check its install; install APP again.`, each exit 1 as before, where
+  0.8.0 said the update's two ("… can't update itself; …"). `make
+  forwarder-test`'s check 5 runs `update --doctor` with each of its five, so
+  a forwarder of the app's own that copies the update's lines alone now
+  fails it: it copies the doctor's two as well and says them when
+  `--doctor` is the first word. A bash app on `rk_update_forward`, and a
+  program on `releasekit-forward update`, changes nothing but its vendored
+  copy; a test of the app's own that held `update --doctor` to the update's
+  line now wants the doctor's.
 - **A new optional hook, `rk_after_update STATUS`,** runs the app's own step
   once, just before the update exits: once the helper has ended, however it
   ended, given its status, and when none started (none beside the program,
@@ -2446,7 +2461,9 @@ command's first word, `PROGRAM --update WORDS`. It must:
    `arm64_32`, which macOS kills as it starts, where an `x86_64` one runs
    under Rosetta), and a Mach-O magic number with no NUL byte after it,
    which bash would run as a script exiting 0. Only the start check tells
-   them (above).
+   them (above). Then `update --doctor`, the kit's doctor through the
+   update, the same with each of the five, saying the doctor's line for
+   each in their place, never the update's.
 
 With `--doctor`, for an app with a `doctor` command, `PROGRAM doctor` must
 also:
@@ -2680,7 +2697,10 @@ Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP c
 
 Each exits 1, as the helper's own refusals do: no update ran, and the
 second offers only installing again, since the copy whose helper is broken
-may be the installed one.
+may be the installed one. Given `--doctor` as its first word,
+`APP update --doctor`, the kit's doctor through the update, it says the
+doctor's two lines in their place, word for word, exit 1 the same ("Two ways
+reach ReleaseKit's doctor", below).
 
 **A bash program** words none of this: it ships the vendored
 `scripts/update-forward.sh` beside its own files (staged and installed with
@@ -2830,8 +2850,15 @@ app's own: `releasekit-update` takes `--doctor` as its first word as the
 doctor, and anything else as the update's own words. An app with no `doctor`
 of its own reaches the check that way; one with a `doctor` documents it, and
 its doctor passes `--apps-dir` itself where `update --doctor` needs it given.
+Every route to the doctor says the doctor's lines: with `--doctor` first,
+the update says the doctor's line when there is no helper, and the doctor's
+second when the one there can't be run, never the update's, exiting 1 as
+it does for those. `rk_update_forward` and ReleaseKit's forwarder run as
+`releasekit-forward update` do it themselves; a program that copies the
+lines copies all four and says the doctor's two for `update --doctor`.
 `make forwarder-test` holds the update to passing `--doctor` through (its
-check 2), and with `--doctor`, the doctor to running it (checks 6 to 8).
+check 2) and to the doctor's lines for it (check 5), and with `--doctor`,
+the doctor to running it (checks 6 to 8).
 
 ### `releasekit-update --doctor`
 

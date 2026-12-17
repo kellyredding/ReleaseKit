@@ -2822,6 +2822,16 @@ exits 2 with its usage.
   after the update, `let after = #"rk_after_update() { rm -f -- "$EXAMPLE_TOOL_MARK"; }"#`
   goes first, `after + "\n" + rkForward` as the text, and
   `setenv("EXAMPLE_TOOL_MARK", mark.path, 1)` just before the `execv`.
+  Right before the `execv`, it also gives the thread an empty signal mask,
+  `var none = sigset_t(); sigemptyset(&none); pthread_sigmask(SIG_SETMASK,
+  &none, nil)`, and sets back to `SIG_DFL` each signal whose disposition the
+  app changed (`signal(SIGPIPE, SIG_DFL)` after an ignore, say). An exec
+  keeps the calling thread's signal mask and every ignored signal, so a
+  program that execs from a thread with signals blocked, as a runtime's
+  threads may be, hands bash, and through it the helper, a mask under which
+  a `TERM` the helper sends itself, or its process group gets, never ends
+  it: the forwarder test's check 4 fails. Any program that execs bash for
+  `releasekit-forward update`, whatever its language, does the same.
 
 The program finds nothing on `PATH` for it, and `make forwarder-test` holds
 the built program to rule 13 as it does any other.

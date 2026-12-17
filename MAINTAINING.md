@@ -245,6 +245,22 @@ says how in its README commit.
   or given a new meaning. Every installer keeps the record beside its bin
   folder (an own installer's too), and that layout is the helper's to rely on:
   `RULES.md`'s rule 12, which `test/installer --helper` holds an installer to.
+- Whether the system starts the helper is asked of the helper itself, never
+  read from the file: the forwarder runs it once with `--start-check` alone
+  and takes nothing but `releasekit-update starts`, exit 0. MEASURED
+  (`/bin/bash` 3.2 and bash 5.3, macOS 26.6): a program built for another
+  architecture can start and be killed at once (watchOS's `arm64_32`,
+  SIGKILL, while an `x86_64` one runs under Rosetta), a Mach-O magic number
+  with no Mach-O behind it fails with bash's own error, and one with no NUL
+  byte bash runs as a script of its own, which may exit 0. The check runs in
+  a `$(…)` whose own stderr is `/dev/null`, so bash's lines about the file,
+  "Killed: 9" among them, never reach the user; the helper's real run keeps
+  its stderr, so bash's line can't be kept from it there. That is why a 126
+  or 127 from the real run counts as never started only when the check then
+  fails too: the helper passes on its installer's status and a checkout's
+  package script's, either of which may be 126 or 127. The word and its
+  answer never change meaning: an app's tests' stand-in helpers and a
+  forwarder of an app's own answer and ask them as the README gives them.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

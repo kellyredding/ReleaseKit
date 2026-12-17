@@ -1,6 +1,8 @@
 // A compiled app's update, forwarding to releasekit-update beside it as
-// RULES.md's rule 13 says, its two lines copied verbatim from the README.
+// RULES.md's rule 13 says, its two lines copied verbatim from the README,
+// and the helper asked --start-check first, as the README says.
 // test/forwarder-spec builds it and holds it to test/forwarder.
+#include <fcntl.h>
 #include <limits.h>
 #include <libgen.h>
 #include <mach-o/dyld.h>
@@ -15,6 +17,36 @@
 
 extern char **environ;
 
+// Whether the system starts the helper: run once with --start-check alone,
+// its input /dev/null and its errors dropped, it answers the kit's token
+// alone and exits 0. A file for another architecture can start and be
+// killed at once, which posix_spawn doesn't report.
+static int starts(char *helper) {
+    int out[2];
+    if (pipe(out) != 0) return 0;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&actions, out[1], 1);
+    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addclose(&actions, out[0]);
+    posix_spawn_file_actions_addclose(&actions, out[1]);
+    char *words[] = {helper, "--start-check", NULL};
+    pid_t pid;
+    int spawned = posix_spawn(&pid, helper, &actions, NULL, words, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(out[1]);
+    char said[64] = {0};
+    size_t got = 0;
+    ssize_t n;
+    while (got < sizeof(said) - 1 && (n = read(out[0], said + got, sizeof(said) - 1 - got)) > 0) got += (size_t)n;
+    close(out[0]);
+    if (spawned != 0) return 0;
+    int status;
+    while (waitpid(pid, &status, 0) < 0) {}
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 && strcmp(said, "releasekit-update starts\n") == 0;
+}
+
 static int forward_update(char **words) {
     char self[PATH_MAX], real[PATH_MAX], helper[PATH_MAX];
     uint32_t size = sizeof(self);
@@ -26,6 +58,11 @@ static int forward_update(char **words) {
     snprintf(helper, sizeof(helper), "%s/releasekit-update", folder);
     if (stat(helper, &there) != 0) {
         fprintf(stderr, "Error: there's no releasekit-update in %s, so this copy of %s can't update itself; run the installed copy's update, or install %s again.\n",
+                folder, "Example Tool", "Example Tool");
+        return 1;
+    }
+    if (!starts(helper)) {
+        fprintf(stderr, "Error: %s/releasekit-update is there but can't be run, so this copy of %s can't update itself; install %s again.\n",
                 folder, "Example Tool", "Example Tool");
         return 1;
     }

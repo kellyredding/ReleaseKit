@@ -56,6 +56,25 @@ doctor_in() {
 doctor_in doctor-good 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "the app'"'"'s own checks: ok"; exit "$s"'
 doctor_in doctor-zero 'rk_doctor_forward "$0" "$@" || true; exit 0'
 doctor_in doctor-words '[ -x "$h" ] || { echo "Error: releasekit-update is missing; reinstall Example Tool." >&2; exit 1; }; "$h" --doctor "$@"'
+# The missing helper's doctor line for one there that can't be run, as 0.8 said.
+doctor_in doctor-nonefor-cantrun '[ -e "$h" ] && rk_update_forward_runnable "$h" || { rk_doctor_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+"$h" --doctor "$@"'
+# 0.8's update: the program check alone, no start check, so bash says why a
+# helper that won't start doesn't, or runs it as a script.
+stand_in nostartcheck "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
+[ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+rk_update_forward_runnable "$h" || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
+trap : INT QUIT HUP TERM; "$h" "$@"'
+# A mark held around the update (check 9): removed by rk_after_update, as the
+# README says; or by an EXIT trap, so also when no helper started; or before
+# the helper has ended.
+marked='m="$HOME/.example-tool/installing"; mkdir -p "${m%/*}"; : >"$m"'
+stand_in after-good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+rk_after_update() { rm -f "$m"; }; rk_update_forward "$0" "$@"'
+stand_in after-always "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+trap '"'"'rm -f "$m"'"'"' EXIT; rk_update_forward "$0" "$@"'
+stand_in after-early "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+rm -f "$m"; rk_update_forward "$0" "$@"'
 # Waits out SIGINT and SIGQUIT alone, as 0.7.0's rule said.
 stand_in intonly 'trap : INT QUIT; "$h" "$@"; exit $?'
 xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -o "$apps/forward" "$here/fixtures/forwarder/forward.c"
@@ -104,6 +123,9 @@ rkt_check "...--version after --update reaching the helper, the words after the 
   rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
 rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
   rkt_says "SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has"
+forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-good"
+rkt_check "--after-removes, a mark rk_after_update removes: passes, check 9 too" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
 
 echo "test/forwarder: forwarders that don't"
 forwarder --app "Example Tool" "$apps/execs"
@@ -146,11 +168,25 @@ forwarder --app "Example Tool" --doctor "$apps/doctor-zero"
 fails "--doctor, exiting 0 whatever the helper found" 7 "the helper found something off (exit 1), and doctor exited 0"
 forwarder --app "Example Tool" --doctor "$apps/doctor-words"
 fails "--doctor, its own words for a missing helper" 8 "with no helper beside it, doctor didn't say ReleaseKit's line"
+forwarder --app "Example Tool" "$apps/nostartcheck"
+fails "no start check, so a program built for another architecture is run" 5 \
+  "with a program built for another architecture beside it, which the system won't start, update exits 137, not 1"
+forwarder --app "Example Tool" --doctor "$apps/doctor-nonefor-cantrun"
+fails "--doctor, the missing helper's line for one that can't be run" 8 \
+  "with one that isn't executable beside it, doctor didn't say ReleaseKit's line for a helper that can't be run"
+forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-always"
+fails "--after-removes, the mark removed when no helper started" 9 "with no helper beside it, ~/.example-tool/installing was removed, though no helper started"
+forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-early"
+# shellcheck disable=SC2088 # the failure line's own words, never a path to expand
+fails "--after-removes, the mark removed before the helper ended" 9 "~/.example-tool/installing was gone while the helper ran"
+forwarder --app "Example Tool" --after-removes /tmp/installing "$apps/after-good"
+rkt_check "--after-removes with an absolute path: exits 2, saying it takes one under the sandbox HOME" \
+  eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '"'"'/tmp/installing'"'"'"'
 
 echo "test/forwarder: words it doesn't take"
 forwarder "$apps/good"
 rkt_check "no --app: exits 2 with its usage" \
-  eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] PROGRAM"'
+  eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] [--after-removes PATH] PROGRAM"'
 forwarder --app "Example Tool" --update-command "--update" "$apps/exec-forward"
 rkt_check "--update-command of one word: exits 2, saying it takes the command as typed" \
   eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --update-command takes the command as the user types it, the app'"'"'s name first, not '"'"'--update'"'"'"'

@@ -150,16 +150,21 @@ is not checked there.
     one the system won't start), it runs nothing and exits 1 the same way,
     saying only this line, word for word, never the system's words for why:
     `Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't update itself; install APP again.`
-    A bash program gets all of it from `update-forward.sh`'s
-    `rk_update_forward`, but for a file that starts as a program does and
-    that the system still won't start (one for another architecture, say),
-    which bash words itself; a program in another language runs that file's
-    text, embedded when it is built, through `/bin/bash -c TEXT
-    releasekit-forward update APP PROGRAM WORDS`, or copies the lines. Its
-    `doctor`, when it has one, runs the helper with `--doctor` first the
-    same way, exits non-zero when it finds anything off, and with none there
-    says ReleaseKit's doctor line on stderr, word for word:
+    To know that the system starts it, it first runs the helper once with
+    `--start-check` alone, its input `/dev/null` and its output and errors
+    its own, and anything but the helper's answer, `releasekit-update
+    starts`, exit 0, is one that can't be run. A bash program gets all of it
+    from `update-forward.sh`'s `rk_update_forward`, and a step of its own
+    after the helper has ended from `rk_after_update`; a program in another
+    language runs that file's text, embedded when it is built, through
+    `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, or
+    copies the lines and the check. Its `doctor`, when it has one, runs the
+    helper with `--doctor` first the same way, exits non-zero when it finds
+    anything off, and says ReleaseKit's doctor lines on stderr, word for
+    word, with none there:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
+    and with one there that can't be run:
+    `Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't check its install; install APP again.`
     (`rk_doctor_forward` for a bash program). So two ways reach ReleaseKit's
     doctor in every app: `APP doctor`, the helper's `--doctor` and then the
     app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
@@ -175,9 +180,14 @@ is not checked there.
       and after each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its
       whole process group, 128 + N once the helper has ended;
       5: with no helper there, it exits 1 with that line alone, on stderr,
-      and with one there that isn't executable, or is but isn't a program,
-      it runs neither and exits 1 with the second line alone; and, given
-      `--doctor`, 6 to 8 hold its doctor the same way.
+      and with one there that isn't executable, is but isn't a program, or
+      passes for one but won't start (a program built for another
+      architecture, a Mach-O magic number with no NUL byte after it), it
+      never runs the update with it and exits 1 with the second line alone;
+      given `--doctor`, 6 to 8 hold its doctor the same way, both doctor
+      lines included; and given `--after-removes PATH`, 9 holds its step
+      after the helper to running once the helper has ended, and never when
+      none started.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

@@ -5,7 +5,7 @@
 # nothing of the real helper runs.
 #
 #   test/forwarder --app APP [--doctor] [--update-command COMMAND]
-#                  [--doctor-command COMMAND] PROGRAM
+#                  [--doctor-command COMMAND] [--after-removes PATH] PROGRAM
 #
 #   --app APP   the app's name as its line gives it (RK_DISPLAY_NAME, else
 #               RK_TOOL)
@@ -19,6 +19,10 @@
 #   --doctor-command COMMAND
 #               what runs its doctor, the same way (default "APP doctor");
 #               implies --doctor
+#   --after-removes PATH
+#               the app's update has a step of its own once the helper has
+#               ended (rk_after_update) that removes PATH, a file under the
+#               sandbox HOME, given relative to it: check 9 holds it
 #   PROGRAM     the app's built program, the file its update runs from
 #
 # Checks, one line each:
@@ -40,14 +44,25 @@
 #      folder it is in; and with one there that can't be run, a file that
 #      isn't executable and one that is but isn't a program (a line of shell
 #      with no #!), it runs neither, exits 1, prints nothing on stdout, and on
-#      stderr only ReleaseKit's line for that (rk_update_forward_cant_run_line)
+#      stderr only ReleaseKit's line for that (rk_update_forward_cant_run_line);
+#      and the same, never the update with it, for two that pass that check
+#      but that the system won't start: a real program built for another
+#      architecture (fw_foreign_program), and a Mach-O magic number with no
+#      NUL byte after it, which bash would run as a script, exiting 0
 # and, with --doctor:
 #   6  doctor runs the helper beside the program as its child, --doctor its
 #      first word
 #   7  doctor exits non-zero when the helper finds something off (exit 1)
 #   8  with no helper beside it, doctor says ReleaseKit's doctor line
 #      (rk_doctor_forward_line), naming APP and the folder, on stderr, a line
-#      of its own, prints nothing of it on stdout, and exits non-zero
+#      of its own, prints nothing of it on stdout, and exits non-zero; and
+#      with each of check 5's four that can't be run, its line for that
+#      (rk_doctor_forward_cant_run_line), the same way, never running it
+# and, with --after-removes PATH:
+#   9  PATH, put in place before each run, is still there while the helper
+#      runs and gone once the program has ended, after the helper exits 0 or
+#      3, a signal ends it, or Ctrl-C reaches the process group; and left in
+#      place when no helper started (none beside it, one that won't start)
 #
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
@@ -56,8 +71,37 @@
 set -euo pipefail
 
 fw_usage() {
-  echo "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] PROGRAM" >&2
+  echo "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] [--after-removes PATH] PROGRAM" >&2
   exit 2
+}
+
+# A real program the system won't start here, written to PATH: `int
+# main(void) { return 0; }` built for watchOS's arm64_32, signed ad hoc by its
+# linker, gzipped. MEASURED (macOS 26.6, Apple Silicon, Rosetta installed):
+# killed as it starts (SIGKILL, 137), where an x86_64 build runs under
+# Rosetta. Its magic number is a Mach-O's, so it passes the program check.
+# test/update-forward-spec takes it from here too.
+# Usage: fw_foreign_program PATH
+fw_foreign_program() {
+  base64 -D <<'EOF' | gunzip >"$1"
+H4sIAAAAAAACA+3de0hTURwH8HO3CVrT7KmxmfOPRKPUssACY0YrLc3SqFHUbblr23Rr6IZmRhdK
+6UEPiFKoPwqCAg0txCKQFkRF9DCTAgNJkLAiI9Oiouzce49uLO1lQX98P3DuuefxO/ecc/fv2b3/
+6fVXLSEqjtALTRNpqqc3VcRApLo0mnh+dcZy0wZTXi7xM5JRSXE+OW6tybw2KEZk9zQPIUpSsSqe
+9wjlHn/37+JpTCgbRxX4QM3wqDTG6yqzu6y83VW4fYQxQmlPs5QHjxE0f2Xd2VmrVpqWZg3F+/xr
+8KiVflxA3HzaEsnmKcWnsnIaLaewdUbT5BaV+30019N8PE2rg+agIqPP72ciiDIufa8k2Vtaklxs
+35ps3VFspWUdm8P1VtdHx7JFe0/fPlLT8awmdh6tM8hbKRlHiFonr02tvDjHLHqNDHhGAl1b9Ai/
+gziapgzVszatsjfyc6U1qRNyQ6SdG54bTfk7Sj2CM2lJEp2nfSsh8ex5NvbOE1nZzd50DCs30vKN
+P90oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACA/4qY51Pzj6Wz3npWE5jLR6uN/uPcYUal
+zRg0inROXEs4Euk/EY9T2QAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAC/wUCU79OnsHLg
+N+3VowVxPJks5dIpfw0RRRqk4p02XigXCrwegbcJFqtQQsKcFruLhCsdWPcJXKT8BwLT5Ht6EaU5
+8CNE83J0oE+dWh8d5Qbx/7+AXvkSPLeIttE6bgZRaaRWqd1Bk5n1C6MPapzCyZ+j/xWhQystEYoF
+S6lQZPfM8bqtFo9Acpzp7eFCc8Y648WobN0W29WbC/boX35I74/Ij3l37VJR7uV7xz/vHIz51bq0
+pJnHTt/v761vSJnaPPh8V8N57tZYxvuYf7K778GmYzntdcb2s4d97wtSF7LdOfCj3TGo/sbu6BLP
+6F3r51VHtCTat8R2VVSdeCrW1rorGvvKDs2Jr5t0YXf9JfP2my8KfZonDx8WqXLNIYOVTZUVVR0t
+BzP3zz431vZM273uvLQ3USu+nKp/pW0Q27iE6I1h26539lxx9HirH/3r54vT7x7d3HZ0z9tp5eeb
+ouPeFA6sSelSD8TNbLnTe2Zx69xvsiMsA3SDAAA=
+EOF
+  chmod 755 "$1"
 }
 
 # The words after a command's first word, into the array NAME; 2, saying so,
@@ -78,10 +122,19 @@ fw_doctor=false
 fw_sub=update
 fw_update_words=(update)
 fw_doctor_words=(doctor)
+fw_after=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) fw_app="${2:?--app needs the name of the app, as the line of its update gives it}"; shift ;;
     --doctor) fw_doctor=true ;;
+    --after-removes)
+      fw_after="${2:?--after-removes needs the path, under the sandbox HOME, that the app removes after its update}"
+      case "/$fw_after/" in
+        //*|*/../*|*/./*|*//*)
+          echo "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '$fw_after'" >&2
+          exit 2 ;;
+      esac
+      shift ;;
     --update-command) fw_command_words fw_update_words --update-command "${2:?--update-command needs the command}"; shift ;;
     --doctor-command) fw_command_words fw_doctor_words --doctor-command "${2:?--doctor-command needs the command}"; fw_doctor=true; shift ;;
     -h|--help) fw_usage ;;
@@ -116,20 +169,27 @@ fw_log="$fw_sandbox/helper.log"
 mkdir -p "$fw_bin" "$fw_sandbox/home" "$fw_sandbox/tmp"
 cp "$fw_program" "$fw_copy"
 chmod +x "$fw_copy"
-# The stand-in helper: logs its pid, its parent's, each word and its stdin,
-# then does what the behaviour file beside it says: exit N, a signal's name,
-# which it kills itself with, or GROUP-SIGNAL: that signal to its whole
-# process group, the program's too, as a terminal's Ctrl-C sends SIGINT (or
-# a closed one SIGHUP), after which it takes a second to clean up and then
-# ends of the signal.
+# The stand-in helper: answers --start-check alone as releasekit-update does,
+# logging it apart; otherwise logs its pid, its parent's, each word, its
+# stdin and whether check 9's path is in place, then does what the behaviour
+# file beside it says: exit N, a signal's name, which it kills itself with,
+# or GROUP-SIGNAL: that signal to its whole process group, the program's too,
+# as a terminal's Ctrl-C sends SIGINT (or a closed one SIGHUP), after which it
+# takes a second to clean up and then ends of the signal.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
 log="$here/../../helper.log"
+if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
+  echo "start check, parent $PPID" >>"$here/../../start.log"
+  echo "releasekit-update starts"
+  exit 0
+fi
 {
   echo "pid $$ parent $PPID"
   for w in "$@"; do printf 'word <%s>\n' "$w"; done
   [ -t 0 ] || printf 'stdin <%s>\n' "$(cat)"
+  if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
 } >>"$log"
 how="$(cat "$here/behaviour")"
 case "$how" in
@@ -162,14 +222,23 @@ fw_decoy_ran() { [ -s "$fw_decoy_log" ]; }
 # Usage: fw_run BEHAVIOUR [WORD]...: the copy's update with WORDS, stdin "the
 # input", the helper doing BEHAVIOUR (none: no helper; unexecutable: the
 # stand-in, not executable; not-a-program: an executable line of shell with no
-# #!, which logs if a shell runs it), the decoy first on PATH; sets fw_status
-# and fw_pid, stdout and stderr in the sandbox.
+# #!, which logs if a shell runs it; foreign: fw_foreign_program; no-nul: a
+# Mach-O magic number, then lines of shell and no NUL byte, which log if a
+# shell runs them and exit 0), the decoy first on PATH; with --after-removes,
+# its path put in place; sets fw_status and fw_pid, stdout and stderr in the
+# sandbox.
 fw_run() {
   local how="$1"
   shift
-  rm -f "$fw_bin/releasekit-update" "$fw_bin/behaviour"
+  rm -f "$fw_bin/releasekit-update" "$fw_bin/behaviour" "$fw_bin/after-path"
   : >"$fw_log"
   : >"$fw_decoy_log"
+  : >"$fw_sandbox/start.log"
+  if [ -n "$fw_after" ]; then
+    mkdir -p "$(dirname "$fw_sandbox/home/$fw_after")"
+    : >"$fw_sandbox/home/$fw_after"
+    printf '%s\n' "$fw_sandbox/home/$fw_after" >"$fw_bin/after-path"
+  fi
   case "$how" in
     none) ;;
     unexecutable)
@@ -179,6 +248,11 @@ fw_run() {
     not-a-program)
       # shellcheck disable=SC2016 # expanded only if a shell runs the file
       printf 'echo "run as a script: $*" >>%q\n' "$fw_log" >"$fw_bin/releasekit-update"
+      chmod 755 "$fw_bin/releasekit-update" ;;
+    foreign) fw_foreign_program "$fw_bin/releasekit-update" ;;
+    no-nul)
+      # shellcheck disable=SC2016 # expanded only if a shell runs the file
+      printf '\317\372\355\376\necho "run as a script: $*" >>%q\nexit 0\n' "$fw_log" >"$fw_bin/releasekit-update"
       chmod 755 "$fw_bin/releasekit-update" ;;
     *)
       cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
@@ -203,7 +277,7 @@ fw_run() {
   fw_waited=false
   if grep -qx "helper ended" "$fw_log"; then fw_waited=true; fi
   case "$how" in
-    none|unexecutable|not-a-program) ;;
+    none|unexecutable|not-a-program|foreign|no-nul) ;;
     *)
       local tries=0
       while ! grep -qx "helper ended" "$fw_log" && [ "$tries" -lt 25 ]; do
@@ -286,7 +360,21 @@ for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that i
   [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
     || fw_fail "5 with $fw_what beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
 done
-fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program), update exits 1, saying ReleaseKit's line for each, naming $fw_app"
+# Two that start as a program does, which the system still won't start: the
+# update is never run with them, and nothing of the system's or bash's words
+# for why is said. A shell may run the second to learn that it doesn't start,
+# never with the update's words.
+for fw_how in "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
+  fw_what="${fw_how#*:}"
+  fw_run "${fw_how%%:*}" --version 1.2.3
+  ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
+  ! grep -q -- "--version" "$fw_log" || fw_fail "5 with $fw_what beside it, update ran it with the update's words: $fw_log"
+  [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, which the system won't start, update exits $fw_status, not 1: $fw_sandbox/stderr"
+  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
+  [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+    || fw_fail "5 with $fw_what beside it, which the system won't start, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
+done
+fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app"
 
 if $fw_doctor; then
   fw_sub=doctor
@@ -312,7 +400,36 @@ if $fw_doctor; then
   ! grep -qF -- "$fw_want" "$fw_sandbox/stdout" || fw_fail "8 with no helper beside it, doctor said its line on stdout: $fw_sandbox/stdout"
   grep -qxF -- "$fw_want" "$fw_sandbox/stderr" \
     || fw_fail "8 with no helper beside it, doctor didn't say ReleaseKit's line on stderr ($fw_sandbox/stderr), which is: $fw_want"
-  fw_ok "8 with no helper beside it, doctor exits non-zero, saying ReleaseKit's line, naming $fw_app"
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
+  for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program" \
+    "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
+    fw_what="${fw_how#*:}"
+    fw_run "${fw_how%%:*}"
+    ! fw_decoy_ran || fw_fail "8 with $fw_what beside it, doctor ran the releasekit-update PATH finds"
+    ! grep -q -- "--doctor" "$fw_log" || fw_fail "8 with $fw_what beside it, doctor ran it: $fw_log"
+    [ "$fw_status" != 0 ] || fw_fail "8 with $fw_what beside it, doctor exits 0"
+    ! grep -qF -- "$fw_want" "$fw_sandbox/stdout" || fw_fail "8 with $fw_what beside it, doctor said its line on stdout: $fw_sandbox/stdout"
+    grep -qxF -- "$fw_want" "$fw_sandbox/stderr" \
+      || fw_fail "8 with $fw_what beside it, doctor didn't say ReleaseKit's line for a helper that can't be run on stderr ($fw_sandbox/stderr), which is: $fw_want"
+  done
+  fw_ok "8 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start), doctor exits non-zero, saying ReleaseKit's line for each, naming $fw_app"
+fi
+
+if [ -n "$fw_after" ]; then
+  fw_sub=update
+  fw_gone="$fw_sandbox/home/$fw_after"
+  for fw_how in "0:exits 0" "3:exits 3" "TERM:is ended by SIGTERM" "GROUP-INT:ends at Ctrl-C to the process group"; do
+    fw_run "${fw_how%%:*}"
+    grep -qx "after-path in place" "$fw_log" \
+      || fw_fail "9 ~/$fw_after was gone while the helper ran: remove it in rk_after_update, once the helper has ended"
+    [ ! -e "$fw_gone" ] || fw_fail "9 the helper ${fw_how#*:} and ~/$fw_after is still there once the program has ended"
+  done
+  for fw_how in "none:no helper beside it" "foreign:a helper beside it that the system won't start"; do
+    fw_run "${fw_how%%:*}"
+    [ -e "$fw_gone" ] || fw_fail "9 with ${fw_how#*:}, ~/$fw_after was removed, though no helper started"
+  done
+  fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and left in place when no helper started"
 fi
 
 fw_passed=true

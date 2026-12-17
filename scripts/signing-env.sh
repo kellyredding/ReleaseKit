@@ -62,13 +62,11 @@
 # an app's own signing script get them too; a core that read them first isn't
 # read again. The app's root is rk_settings_app_root's: RK_ROOT when set, else
 # the app this copy is vendored into, so a script of the app's own that sets
-# no RK_ROOT gets them wherever it runs from. From ReleaseKit's own checkout,
+# no RK_ROOT gets them wherever it runs from, and so do keystore-core.sh and
+# keystore-new.sh, which source this first. From ReleaseKit's own checkout,
 # which is no app's, it reads nothing without RK_ROOT: the caller's settings
 # stand as they are.
-rkse_root="$(rk_settings_app_root)"
-if [[ -n "$rkse_root" ]]; then
-  rk_settings_shared "bin/${0##*/}" "$rkse_root" || exit 2
-fi
+rk_settings_shared_app "bin/${0##*/}" || exit 2
 RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
 # The pinned certificate is set once, in an assembled installer's
 # install.app.sh, whose SHA-1 bin/assemble writes into install.sh: read from

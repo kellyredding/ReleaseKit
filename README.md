@@ -1959,15 +1959,17 @@ reaches ReleaseKit.
 are the installer's as well as the scripts': `RK_TOOL`, `RK_DISPLAY_NAME`,
 `RK_REPO`, `RK_ASSET`, `RK_IDENTITY`, `RK_MIN_MACOS`, `RK_ARCHS`,
 `RK_BINARIES`, `RK_HELPERS` and `RK_PRIVACY_GRANTS`. The app sets each once,
-in `install.app.sh`, and `bin/package`, `bin/release`,
-`bin/signing-identity` and `signing-env.sh` (so `sign.sh` and a script of the
-app's own that signs) read all ten from it first, in one shell, before
-anything else (`rk_settings_shared`, in `scripts/settings.sh`). Signing finds
-the app's `install.app.sh` itself: under `RK_ROOT` when it is set, else in
-the app the vendored copy sits in (`APP/vendor/ReleaseKit/scripts/`), never
-the working directory, so a script of the app's own sets no `RK_ROOT` for
-them, wherever it runs from. Sourced from ReleaseKit's own checkout, which is
-no app's, without `RK_ROOT`, it reads none, and the caller's settings stand
+in `install.app.sh`, and every core that names the app reads all ten from it
+first, in one shell, before anything else (`rk_settings_shared_app`, in
+`scripts/settings.sh`): `bin/package`, `bin/release`, `bin/signing-identity`,
+`device-push.sh` and `signing-env.sh`, so `sign.sh`, `keystore-core.sh`,
+`keystore-new.sh` and a script of the app's own that signs as well. Each
+finds the app's `install.app.sh` itself: under `RK_ROOT` when it is set (an
+app's own `RK_ROOT` still wins, and still means its root), else in the app
+the vendored copy sits in (`APP/vendor/ReleaseKit/scripts/`), never the
+working directory, so a script of the app's own sets no `RK_ROOT` for them,
+wherever it runs from. Sourced from ReleaseKit's own checkout, which is no
+app's, without `RK_ROOT`, a core reads none, and the caller's settings stand
 as they are. A name the
 app's own settings leave unset or empty takes `install.app.sh`'s value; one
 set there too must be the same words, spacing aside, or the run is refused,

@@ -143,8 +143,9 @@ USAGE
 set -euo pipefail
 
 # The names an assembled installer's install.app.sh shares, set once, there
-# (settings.sh, rk_settings_shared_names), read before anything else.
-rk_settings_shared bin/release "$RK_ROOT" || exit 2
+# (settings.sh, rk_settings_shared_names), read before anything else, under
+# RK_ROOT, as every core reads them.
+rk_settings_shared_app bin/release || exit 2
 for rkr_setting in RK_TOOL RK_REPO RK_ASSET RK_IDENTITY RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkr_setting:-}" ]] || rk_usage_die "the app sets no $rkr_setting"
 done

@@ -901,7 +901,11 @@ check.
 there, from an assembled installer's `install.app.sh`, and refuses a word it
 doesn't know. So `releasekit-update --doctor` reads the same log the same
 way, for each installed bundle and each grant the install record names, and
-reports a stale grant as off with the same advice, whenever it runs.
+reports a stale grant as off in the installer's line, word for word, whenever
+it runs: the app's name from the record's `update` settings (`display_name`,
+`RK_DISPLAY_NAME`) for its one bundle, else each bundle's own, and the
+bundle's path with `~` for the home folder. A record written before
+`bin/package` recorded the name names each bundle by its own.
 
 ### Packaging
 

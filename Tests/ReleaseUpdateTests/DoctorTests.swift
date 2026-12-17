@@ -44,8 +44,11 @@ final class DoctorTests: XCTestCase {
     /// release identity records it; nil, none, as an ad hoc build's. SIGNING
     /// is the record's signing, op with a pin and adhoc without one unless
     /// given; "none" leaves it out, as no bin/package record does.
+    /// DISPLAYNAME is the update settings' display_name, RK_DISPLAY_NAME as
+    /// bin/package writes it; nil leaves the settings out.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
-                         signing: String? = nil, grants: String? = nil, viewer: Bool = false) throws {
+                         signing: String? = nil, grants: String? = nil, viewer: Bool = false,
+                         displayName: String? = nil) throws {
         let signing = signing ?? (recordedPin == nil ? "adhoc" : "op")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
@@ -62,7 +65,8 @@ final class DoctorTests: XCTestCase {
           "dirty": false,\(signing == "none" ? "" : "\n  \"signing\": \"\(signing)\",")\
         \(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
           "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
-          "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")
+          "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")\
+        \(displayName.map { "\n  \"update\": {\"display_name\": \"\($0)\"}," } ?? "")
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}\
         \(viewer ? ",\n    {\"name\": \"Viewer.app\", \"identifier\": \"com.example.viewer\", \"version\": \"0.0.2\", \"sha256\": \"0\"}" : "")
@@ -244,7 +248,7 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertTrue(lines.out.contains("off  Full Disk Access for Example is stale: macOS no longer matches it to"
             + " Example's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove"
-            + " Example, add \(apps.path)/Example.app back, and switch it on"), lines.out)
+            + " Example, add \(apps.path)/Example.app back, and switch it on.\n"), lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact",
             "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS"
@@ -253,10 +257,25 @@ final class DoctorTests: XCTestCase {
         XCTAssertFalse(fake.calls.contains { $0.argv.first == "tccutil" })
     }
 
+    /// The stale line is the installer's, word for word, read from the file
+    /// the installer's spec holds it to (test/fixtures/privacy-grant/stale-line,
+    /// privacy-grant-spec): the app's name from the record, the bundle's path
+    /// with ~ for HOME, and the closing full stop.
+    func testAStaleGrantsLineIsTheInstallersWordForWord() async throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("test/fixtures/privacy-grant/stale-line")
+        let line = try String(contentsOf: fixture, encoding: .utf8).trimmingCharacters(in: .newlines)
+        try install(grants: "full-disk-access", displayName: "Example Tool")
+        let findings = await Doctor.check(executable: helper, options: DoctorOptions(), home: scratch.path,
+                                          runner: runner(logLine: staleLine), installOwnsPrivacy: false)
+        XCTAssertTrue(findings.contains(.off(line)), "\(findings)")
+    }
+
     /// A read of the privacy log takes seconds, so it is read once for every
-    /// bundle and grant, each judged from that one answer.
+    /// bundle and grant, each judged from that one answer. With more than one
+    /// bundle, each goes by its own name, as the installer names it.
     func testThePrivacyLogIsReadOnceForEveryBundle() async throws {
-        try install(grants: "full-disk-access", viewer: true)
+        try install(grants: "full-disk-access", viewer: true, displayName: "Example Tool")
         let viewerLine = staleLine.replacingOccurrences(of: "com.example.example-tool", with: "com.example.viewer")
         let fake = runner(logLine: viewerLine)
         let (status, lines) = await doctor(runner: fake)

@@ -84,7 +84,10 @@ chmod +x "$fakes/log" "$fakes/tccutil"
 
 stale_line="Failed to match existing code requirement for subject com.example.example-tool and service kTCCServiceSystemPolicyAllFiles"
 renewed_line="Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to "
-renew="Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on."
+# The stale line for Example Tool's one bundle, ~/Applications/Example.app:
+# the doctor's test (DoctorTests) holds releasekit-update --doctor to this
+# same file, so the two say one line.
+renew="$(cat "$here/fixtures/privacy-grant/stale-line")"
 
 # Usage: installs HOME INSTALL-SH ARCHIVE [NAME=VALUE]... [-- OPTION...]: an
 # install in an environment of nothing else, the stand-in log in place, in a

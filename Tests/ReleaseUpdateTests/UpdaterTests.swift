@@ -452,6 +452,67 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: temporary.path), [])
     }
 
+    func testLocalRefusesAnotherAppsCheckoutThoughItHoldsTheMarkers() async throws {
+        let cases: [(String, String)] = [
+            ("another app's", "RK_REPO=\"example/other-tool\"\nRK_ASSET=\"other-tool-darwin-arm64.tar.gz\"\n"),
+            ("the archive alone", "RK_ASSET=\"example-tool-darwin-arm64.tar.gz\"\n"),
+            ("the repository alone", "RK_REPO=\"example/example-tool\"\n"),
+            ("each inside a longer name", "RK_REPO=\"example/example-tool-extras\"\n"
+                + "RK_ASSET=\"example-tool-darwin-arm64.tar.gz.old\"\n"),
+            ("nothing", ""),
+        ]
+        for (what, installSh) in cases {
+            let repo = try makeCheckout(markers: ["bin/package", "install.sh"], installSh: installSh)
+            let runner = FakeRunner(replies: [
+                ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+                (["bash"], FakeReply()),
+            ], realGit: true)
+            let lines = ConsoleLines()
+            let status = await updater(runner, lines, cwd: scratch.path)
+                .run(UpdateOptions(local: true, localPath: repo.path))
+
+            XCTAssertEqual(status, 1, what)
+            XCTAssertEqual(lines.err, "Error: \(repo.path) is not a checkout of example-tool: its install.sh doesn't"
+                + " name both example/example-tool and example-tool-darwin-arm64.tar.gz.", what)
+            XCTAssertEqual(runner.programCalls, [], what)
+        }
+    }
+
+    func testLocalTakesAnOwnInstallerThatNamesTheAppInItsOwnWords() async throws {
+        let ownInstaller = """
+            #   gh api -H 'Accept: application/vnd.github.raw' repos/example/example-tool/contents/install.sh | bash
+            asset=example-tool-darwin-arm64.tar.gz
+
+            """
+        let repo = try makeCheckout(markers: ["bin/package", "install.sh", "src/app.swift"], installSh: ownInstaller)
+        var marked = settings
+        marked.checkoutMarkers = ["bin/package", "install.sh", "src/app.swift"]
+        let runner = FakeRunner(replies: [
+            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+            (["bash"], FakeReply()),
+        ], realGit: true)
+        let status = await Updater(settings: marked, runner: runner, console: ConsoleLines().console,
+                                   cwd: scratch.path, temporary: try makeTemporary())
+            .run(UpdateOptions(local: true, localPath: repo.path))
+
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(runner.programCalls.count, 2, "\(runner.programCalls)")
+    }
+
+    func testANameCountsOnlyAsAWordOfItsOwn() {
+        let word = "example/example-tool"
+        for text in ["\"example/example-tool\"", "repos/example/example-tool/contents", "example/example-tool",
+                     "x=example/example-tool\n", "(example/example-tool)"] {
+            XCTAssertTrue(Updater.names(word, in: text), text)
+        }
+        for text in ["example/example-tool-extras", "myexample/example-tool", "example/example-tool.old",
+                     "example/example-tool_2", "", "example/example"] {
+            XCTAssertFalse(Updater.names(word, in: text), text)
+        }
+        XCTAssertTrue(Updater.names(word, in: "example/example-tool-extras example/example-tool"))
+        XCTAssertFalse(Updater.names("", in: "anything"))
+    }
+
     func testCheckoutResolvesARelativePathAgainstTheWorkingDirectory() async throws {
         let repo = try makeCheckout(markers: ["bin/package", "install.sh"])
         let runner = FakeRunner(realGit: true)
@@ -536,13 +597,23 @@ final class UpdaterTests: XCTestCase {
                        cwd: cwd ?? scratch.path, temporary: temporary ?? scratch)
     }
 
-    private func makeCheckout(markers: [String]) throws -> URL {
+    /// The lines of an assembled install.sh that name the app.
+    private static let installShNamingTheApp = """
+        RK_TOOL="example-tool"
+        RK_REPO="example/example-tool"
+        RK_ASSET="example-tool-darwin-arm64.tar.gz"
+
+        """
+
+    /// A git checkout holding each marker, empty but for install.sh, which
+    /// holds `installSh`.
+    private func makeCheckout(markers: [String], installSh: String = installShNamingTheApp) throws -> URL {
         let repo = scratch.appendingPathComponent("checkout-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         for marker in markers {
             let file = repo.appendingPathComponent(marker)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data().write(to: file)
+            try Data(marker == "install.sh" ? installSh.utf8 : "".utf8).write(to: file)
         }
         let initialised = Process()
         initialised.executableURL = URL(fileURLWithPath: "/usr/bin/env")

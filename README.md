@@ -95,6 +95,15 @@ An app moving from 0.7 changes what each of these touches:
   `install.app.sh` into its settings to reach them. An app that set
   `RK_PRIVACY_GRANTS` empty where `bin/package` sees it, beside an
   `install.app.sh` that names a grant, now records the grant.
+- **`APP update --local` takes a checkout only when its `install.sh` names
+  the app's repository and archive,** each as a word of its own, beside its
+  markers ("ReleaseUpdate"): another app's checkout, which holds the same
+  `bin/package` and `install.sh`, is refused in one line before it is
+  packaged, where before it was built and then refused for its archive's
+  name. An assembled `install.sh` always names both, so an app changes
+  nothing, and may drop the marker of its own it added to
+  `RK_UPDATE_MARKERS` for that (or keep it, which still holds); an app with
+  its own `install.sh` makes sure it names both.
 
 ### What 0.7.0 breaks
 
@@ -1845,7 +1854,7 @@ reaches ReleaseKit.
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines |
-| `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local` |
+| `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
@@ -2234,7 +2243,14 @@ the same in every app:
   (a leading `v` dropped), **`--local [PATH]`** a checkout (PATH, else the git
   repository it runs in, holding every `checkoutMarkers` file), packaged with
   its own `bin/package --local --out DIR` and installed with its own
-  `install.sh --from`. **`preview`** changes nothing, **`force`** reinstalls
+  `install.sh --from`. A checkout counts only when its `installScript` also
+  names `repository` and `assetName`, each as a word of its own, with no
+  letter, digit, `.`, `_` or `-` beside it (`"example/example-tool"` and
+  `repos/example/example-tool/contents` name `example/example-tool`;
+  `example/example-tool-extras` doesn't), as an assembled `install.sh` always
+  does: every app's checkout holds the default markers, so another app's is
+  refused in one line before anything runs, "Error: PATH is not a checkout of
+  APP: its install.sh doesn't name both OWNER/NAME and ASSET." **`preview`** changes nothing, **`force`** reinstalls
   when up to date, and **`help`** prints the help. Each takes the bare or the
   `--` spelling alike (`local`, `--force`), and `help` takes `-h` as well.
 - **The exit status** is the installer's, or the package script's when that

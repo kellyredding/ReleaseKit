@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
+# bin/vendor and the vendored bin/check and bin/assemble, for an assembled
+# installer, with the vendored installer test reading the app's wrapped
+# setting. Then ReleaseUpdate's vendored source, built by path with the network
+# out of reach. Its parts run side by side (rkt_parts), each this spec again
+# with RKT_PART naming it; the setup is lib/vendor-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-assembled-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/vendor-assembled-spec" vendor by-path
+  rkt_done vendor-assembled-spec
+  exit
+fi
+
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+
+part_vendor() {
+echo "bin/vendor"
+
+app="$rkt_tmp/app"
+fresh_app "$app"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" 0.0.0
+rkt_check "refuses a tag that isn't vX.Y.Z" rkt_says "'0.0.0' is not a release tag like v1.2.3, nor the full sha of a commit of main."
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v9.9.9
+rkt_check "refuses a tag the checkout doesn't have" rkt_says "this ReleaseKit checkout has no tag v9.9.9."
+: >"$snapshot/untracked"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses a ReleaseKit tree with changes" rkt_says "this ReleaseKit checkout has changes"
+rm -f "${snapshot:?}/untracked"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$snapshot" v0.0.0
+rkt_check "refuses to vendor into ReleaseKit itself" rkt_says "an app vendors ReleaseKit, not ReleaseKit itself."
+rkt_check "every refusal left the app unvendored" test ! -e "$app/vendor" -a ! -e "$app/install.sh"
+
+printf 'installer=sometimes\n' >"$app/releasekit.conf"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses a releasekit.conf it doesn't know" rkt_says "releasekit.conf: not a setting: installer=sometimes"
+rm -f "${app:?}/releasekit.conf" "${app:?}/install.app.sh"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "refuses an assembled installer without install.app.sh, naming installer=own" rkt_says "installer=own"
+
+# --- An assembled installer -----------------------------------------------------
+
+fresh_app "$app"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "vendors: exits 0" test "$rkt_status" = 0
+rkt_check "vendors: VERSION's first line is the tag" test "$(head -1 "$app/vendor/ReleaseKit/VERSION")" = v0.0.0
+rkt_check "vendors: VERSION's second line is the tag's commit" \
+  test "$(sed -n 2p "$app/vendor/ReleaseKit/VERSION")" = "$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}')"
+rkt_check "vendors: the cores, what they share, sign.sh and the installer test" \
+  test -f "$app/vendor/ReleaseKit/scripts/release-core.sh" -a -f "$app/vendor/ReleaseKit/scripts/sign.sh" \
+  -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
+  -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -f "$app/vendor/ReleaseKit/scripts/op-ask.sh" \
+  -a -x "$app/vendor/ReleaseKit/test/installer"
+rkt_key_source_file "$rkt_tmp/installed/key-source.sh" plain
+# shellcheck disable=SC2016 # expanded by the vendored scripts' own bash
+rkt_run "$app" env -i PATH=/usr/bin:/bin RKT_HOOKS="$rkt_tmp/hooks.log" RK_KEY_SOURCE_PATH="$rkt_tmp/installed/key-source.sh" \
+  bash -c '. vendor/ReleaseKit/scripts/signing-env.sh; rk_key_source_load; echo "$RK_KEY_SOURCE_STATE"'
+rkt_check "vendors: the key source loader, which loads from vendor/ReleaseKit/scripts" \
+  test -f "$app/vendor/ReleaseKit/scripts/key-source-load.sh" -a "$rkt_status/$(cat "$rkt_tmp/out")" = 0/ready
+# shellcheck disable=SC2016 # expanded by the vendored list's own bash
+rkt_run "$app" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/key-source-api.sh; echo "${RK_KEY_SOURCE_API_CALLS[0]}"'
+rkt_check "vendors: the names a key source may use, for its own check to read" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = 0/rk_op_ask
+rkt_check "vendors: the side-by-side runner, its script and its library" \
+  test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/keychain-list-guard true
+rkt_check "vendors: the keychain guard, which runs from vendor/ReleaseKit/bin" \
+  test -x "$app/vendor/ReleaseKit/bin/keychain-list-guard" -a "$rkt_status" = 0
+rkt_check "vendors: bin/install-test and releasekit.mk, which check-tooling-spec runs from there" \
+  test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
+rkt_check "...each listed in SHA256SUMS" \
+  eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
+  bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
+rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
+ks_java="$rkt_tmp/ks-java"
+mkdir -p "$ks_java/bin" "$app/tools"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do [ "$prev" = -keystore ] && : >"$a"; prev="$a"; done' >"$ks_java/bin/keytool"
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'RK_TOOL=sample-tool RK_KEYSTORE_ALIAS=sample' \
+  'RK_KEYSTORE_FILE_VAR=SAMPLE_KEYSTORE RK_KEYSTORE_PASSWORD_VAR=SAMPLE_KEYSTORE_PASSWORD' \
+  'rk_keystore_build() { echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
+  '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-core.sh" "$@"' >"$app/tools/build-release"
+printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-new.sh"' \
+  >"$app/tools/new-release-key"
+chmod +x "$ks_java/bin/keytool" "$app/tools/build-release" "$app/tools/new-release-key"
+rkt_run "$app" env -i PATH=/usr/bin:/bin JAVA_HOME="$ks_java" TMPDIR="$rkt_tmp" tools/build-release --throwaway
+rkt_check "vendors: keystore-core.sh and keystore.sh, which build from vendor/ReleaseKit/scripts" \
+  eval 'test "$rkt_status" = 0 && rkt_says "built with $rkt_tmp/sample-tool-keystore." && rkt_says "throwaway=true"'
+rkt_run "$app" env -i PATH=/usr/bin:/bin tools/new-release-key
+rkt_check "vendors: keystore-new.sh, which loads from vendor/ReleaseKit/scripts and asks for its settings" \
+  eval 'test "$rkt_status" = 2 && rkt_says "new-release-key: the app sets no RK_KEYSTORE_ALIAS"'
+rm -rf "${app:?}/tools"
+rkt_check "vendors: ReleaseUpdate's package and source, for bin/package to build releasekit-update from" \
+  test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
+  -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
+rkt_check "vendors: SHA256SUMS covers the package and its source" \
+  eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
+rkt_check "the tag holds the repository's own tooling at its root" \
+  eval 'git -C "$snapshot" cat-file -e "v0.0.0:.k""x" && git -C "$snapshot" cat-file -e "v0.0.0:.k""x.local" && git -C "$snapshot" cat-file -e v0.0.0:.gitignore'
+rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA256SUMS" \
+  eval 'test -z "$(find "$app/vendor/ReleaseKit" \( -name ".k""x*" -o -name .gitignore \) -print)" \
+    && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local" && ! grep -Eq "[.]k""x|[.]gitignore" "$app/vendor/ReleaseKit/SHA256SUMS"'
+rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op "
+mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op "
+mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_check "vendors: no self-test, fixture or sample" \
+  test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
+rkt_check "assembles install.sh with one line { of its own" test "$(grep -cx '{' "$app/install.sh")" = 1
+rkt_check "assembles install.sh: install.app.sh before install-core.sh" \
+  test "$(grep -n 'RK_REPO="example/sample-tool"' "$app/install.sh" | cut -d: -f1)" -lt \
+  "$(grep -n 'rki_record=' "$app/install.sh" | cut -d: -f1)"
+rkt_check "assembles install.sh: ending in }" test "$(tail -1 "$app/install.sh")" = "}"
+rkt_run "$app" shellcheck install.sh
+rkt_check "assembles install.sh: shellcheck passes it" test "$rkt_status" = 0
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/check passes on what bin/vendor wrote" test "$rkt_status" = 0
+
+check_fails() { # name says
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "$1: bin/check fails" test "$rkt_status" = 1
+  rkt_check "$1: names it" rkt_says "$2"
+}
+cp "$app/vendor/ReleaseKit/scripts/sign.sh" "$rkt_tmp/sign.sh"
+printf '# edited\n' >>"$app/vendor/ReleaseKit/scripts/sign.sh"
+check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
+cp "$rkt_tmp/sign.sh" "$app/vendor/ReleaseKit/scripts/sign.sh"
+cp "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" "$rkt_tmp/Update.swift"
+printf '// edited\n' >>"$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
+check_fails "ReleaseUpdate's vendored source edited" "vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift differs from ReleaseKit v0.0.0's"
+cp "$rkt_tmp/Update.swift" "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
+: >"$app/vendor/ReleaseKit/scripts/extra.sh"
+check_fails "a file added" "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's"
+rm -f "${app:?}/vendor/ReleaseKit/scripts/extra.sh"
+mv "$app/vendor/ReleaseKit/test/installer" "$rkt_tmp/installer"
+check_fails "a file removed" "vendor/ReleaseKit/test/installer is missing"
+mv "$rkt_tmp/installer" "$app/vendor/ReleaseKit/test/installer"
+cp "$app/install.sh" "$rkt_tmp/install.sh"
+printf '# edited\n' >>"$app/install.sh"
+check_fails "install.sh edited by hand" "install.sh differs from its assembly"
+cp "$rkt_tmp/install.sh" "$app/install.sh"
+printf '# a new line\n' >>"$app/install.app.sh"
+check_fails "install.app.sh edited, not assembled" "edit install.app.sh, then run vendor/ReleaseKit/bin/assemble"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/assemble, then bin/check passes" test "$rkt_status" = 0
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+printf 'installer=own\n' >"$app/releasekit.conf"
+check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_check "the assembly carries fetch=gh by default" grep -qx 'rki_fetch=gh   # releasekit.conf.s fetch' "$app/install.sh"
+printf 'fetch=curl\n' >>"$app/releasekit.conf"
+check_fails "fetch=curl, not assembled again" "install.sh differs from its assembly"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "fetch=curl, assembled again: the assembly carries it" grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$app/install.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "fetch=curl, assembled again: bin/check passes" test "$rkt_status" = 0
+rkt_run "$app" shellcheck install.sh
+rkt_check "fetch=curl, assembled again: shellcheck passes it" test "$rkt_status" = 0
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "no RK_CERTIFICATE: the assembly's header holds no pin" \
+  test -z "$(sed -n '1,8{/^RK_RELEASE_SHA1=/p;}' "$app/install.sh")"
+
+# --- RK_CERTIFICATE: the pin written in, never read at install --------------------
+
+# A DER certificate made for the run. Usage: make_der FILE
+make_der() {
+  mkdir -p "$(dirname "$1")"
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -keyout "$rkt_tmp/der-key.pem" -out "$1" -outform DER -days 1 \
+    -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
+}
+sha1_of() { shasum -a 1 "$1" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]'; }
+make_der "$app/certificates/release.der"
+der_sha1="$(sha1_of "$app/certificates/release.der")"
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$app/install.app.sh"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "bin/assemble writes the DER's SHA-1 into the header, naming the file" \
+  test "$(sed -n 8p "$app/install.sh")" = "RK_RELEASE_SHA1=$der_sha1   # the SHA-1 of install.app.sh's RK_CERTIFICATE, certificates/release.der"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and bin/check passes it" test "$rkt_status" = 0
+rkt_run "$app" shellcheck install.sh
+rkt_check "...and shellcheck passes it" test "$rkt_status" = 0
+cp "$app/certificates/release.der" "$rkt_tmp/release.der"
+make_der "$app/certificates/release.der"
+check_fails "the certificate replaced, not assembled again" \
+  "install.sh pins certificate SHA-1 $der_sha1, but install.app.sh's RK_CERTIFICATE, certificates/release.der, is $(sha1_of "$app/certificates/release.der"): run vendor/ReleaseKit/bin/assemble"
+cp "$rkt_tmp/release.der" "$app/certificates/release.der"
+cp "$app/install.sh" "$rkt_tmp/pinned-install.sh"
+sed -i '' "8s/=$der_sha1/=0123456789ABCDEF0123456789ABCDEF01234567/" "$app/install.sh"
+check_fails "the pin edited by hand" "install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but"
+sed -i '' '8d' "$app/install.sh"
+check_fails "an install.sh with the certificate and no pin" "install.sh pins certificate SHA-1 none, but"
+mkdir -p "$rkt_tmp/elsewhere"
+rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" --no-register
+rkt_check "...which refuses before anything is fetched" \
+  eval 'test "$rkt_status" = 1 && rkt_says "install.sh: this installer names a pinned certificate but holds no pin; nothing was installed."'
+cp "$rkt_tmp/pinned-install.sh" "$app/install.sh"
+# A file planted where the downloaded install.sh runs is never the pin.
+make_der "$rkt_tmp/elsewhere/certificates/release.der"
+mkdir -p "$rkt_tmp/pin-stage/sample-tool/bin"
+cp /usr/bin/true "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool"
+codesign --force --sign - "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool" 2>/dev/null
+printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$rkt_tmp/pin-stage/sample-tool/manifest.json"
+(cd "$rkt_tmp/pin-stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/pin-archive.tar.gz" sample-tool)
+rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" \
+  --from "$rkt_tmp/pin-archive.tar.gz" --no-register
+rkt_check "a certificate planted where install.sh runs: never read, the written-in pin holds" \
+  rkt_says "not the pinned $der_sha1"
+# shellcheck disable=SC2034 # says is read by the eval'd checks
+for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der" "certificates/text.der"; do
+  cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+  case "$bad" in
+    both) printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' "RK_RELEASE_SHA1=$der_sha1" >>"$app/install.app.sh"
+          says="install.app.sh sets both RK_CERTIFICATE and RK_RELEASE_SHA1: keep RK_CERTIFICATE alone" ;;
+    /*|../*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE is $bad: it takes a path under the app's root." ;;
+    *nothing*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE names $bad, which isn't there." ;;
+    *) printf 'not a certificate\n' >"$app/certificates/text.der"
+       printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="$bad isn't a DER certificate." ;;
+  esac
+  rkt_run "$app" vendor/ReleaseKit/bin/assemble
+  rkt_check "bin/assemble refuses RK_CERTIFICATE $bad, naming it" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "bin/check refuses RK_CERTIFICATE $bad too" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+done
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+rm -rf "${app:?}/certificates"
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+}
+
+# --- ReleaseUpdate by path, with the network out of reach --------------------
+
+part_by_path() {
+echo "ReleaseUpdate, built from the vendored source"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+update_pkg="$app/tools/example-update"
+mkdir -p "$update_pkg/Sources/example-update"
+cat >"$update_pkg/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "example-update",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../../vendor/ReleaseKit")],
+    targets: [
+        .executableTarget(name: "example-update",
+                          dependencies: [.product(name: "ReleaseUpdate", package: "ReleaseKit")]),
+    ],
+    swiftLanguageModes: [.v5]
+)
+EOF
+cat >"$update_pkg/Sources/example-update/main.swift" <<'EOF'
+import Foundation
+import ReleaseUpdate
+
+let settings = UpdateSettings(command: "sample-tool update", repository: "example/sample-tool",
+                              assetName: "sample-tool-darwin-arm64.tar.gz",
+                              checkoutMarkers: ["bin/package", "install.sh"],
+                              installs: "Updates ~/.sample-tool and its command in ~/.local/bin.")
+exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
+EOF
+update_build="$rkt_tmp/update-build"
+rkt_run "$app" offline swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
+rkt_check "a package depending on vendor/ReleaseKit by path builds with the network out of reach" test "$rkt_status" = 0
+rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
+  test -z "$(find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null | head -1)"
+rkt_check "...and pinning nothing by URL" test ! -f "$update_pkg/Package.resolved" -o -z "$(grep -l 'https://' "$update_pkg/Package.resolved" 2>/dev/null)"
+rkt_run "$app" "$update_build/release/example-update" help
+rkt_check "what it built is the update command" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
+rm -rf "${app:?}/tools"
+}
+
+"part_${RKT_PART//-/_}"
+rkt_done vendor-assembled-spec

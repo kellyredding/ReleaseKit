@@ -9,7 +9,7 @@ import XCTest
 /// many at once as `RKT_SPEC_JOBS` (the cores over `RKT_PART_JOBS` by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
-/// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-spec` those two side by side
+/// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec` those two side by side
 /// (`swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
 
@@ -74,24 +74,29 @@ final class ScriptsTests: XCTestCase {
         ProcessInfo.processInfo.environment[name].flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
     }
 
-    /// The slowest specs, in the order they start; the rest follow by name.
-    /// A job started last is one the whole waits on alone.
+    /// The jobs that took 25 s or more in a whole run, in the order they start,
+    /// the longest first; the rest follow by name. A job started last is one
+    /// the whole waits on alone.
     private static let slowOrder = [
-        "test/package-gates-run-spec", "test/package-gates-records-spec", "test/package-gates-preflight-spec",
-        "test/package-gates-store-spec", "test/package-artifacts-bundle-spec", "test/package-artifacts-system-spec",
-        "test/package-hooks-spec",
-        "test/package-programs-spec", "test/package-versions-spec", "test/package-fields-spec",
-        "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
-        "test/release-core-archs-spec", "test/release-core-installer-spec", "test/release-core-release-spec",
-        "test/release-core-gate-records-spec", "test/release-core-gate-narrowing-spec",
-        "test/release-core-install-test-spec",
-        "test/release-core-archive-reuse-spec", "test/release-core-archive-verify-spec",
-        "test/release-core-archive-names-spec", "test/release-core-fetch-spec",
-        "test/release-core-key-status-spec", "test/release-core-local-sign-spec",
-        "test/sign-key-spec", "test/sign-settings-spec", "test/sign-keychain-spec",
-        "test/forwarder-bash-spec", "test/forwarder-compiled-spec", "test/forwarder-fails-spec",
-        "test/compat-install-spec", "test/compat-package-spec", "test/compat-signing-spec",
-        "test/compat-key-source-spec", "test/compat-release-spec",
+        "test/package-helper-spec", "test/release-core-refusals-spec", "test/key-source-spec",
+        "test/forwarder-fails-spec", "test/sign-key-spec", "test/sign-settings-spec",
+        "test/package-jobs-spec", "test/op-ask-spec", "test/package-programs-spec",
+        "test/gate-record-spec", "test/package-gates-preflight-spec", "test/release-core-archive-reuse-spec",
+        "test/forwarder-bash-spec", "test/compat-install-spec", "test/approval-spec",
+        "test/install-core-spec", "test/package-artifacts-bundle-spec", "test/package-artifacts-system-spec",
+        "test/release-core-archs-spec", "test/device-push-spec", "test/package-slices-spec",
+        "test/release-core-gate-records-spec", "test/forwarder-compiled-spec",
+        "test/release-core-archive-names-spec", "test/installer-selftest", "test/package-gates-run-spec",
+        "test/release-core-fetch-spec", "bin/test-check-boundary", "test/check-tooling-spec",
+        "test/compat-signing-spec", "test/keystore-spec", "test/package-hooks-spec",
+        "test/vendor-update-spec", "test/compat-key-source-spec", "test/package-gates-store-spec",
+        "test/release-core-gate-narrowing-spec", "test/package-gates-records-spec", "test/vendor-assembled-spec",
+        "test/compat-release-spec", "test/side-by-side-spec", "test/release-core-local-sign-spec",
+        "test/vendor-own-spec", "test/sign-keychain-spec", "test/package-versions-spec",
+        "test/release-core-installer-spec", "test/wiring-check-spec", "test/release-core-install-test-spec",
+        "test/package-failures-spec", "test/release-core-release-spec", "test/package-fields-spec",
+        "test/privacy-grant-spec", "test/release-core-archive-verify-spec", "test/update-forward-spec",
+        "test/bundle-spec", "test/compat-package-spec", "test/release-core-key-status-spec",
     ]
 
     private static func slowestFirst(_ jobs: [String]) -> [String] {

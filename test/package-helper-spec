@@ -16,7 +16,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
 
-# releasekit-update itself is built, signed, installed and run in vendor-spec;
+# releasekit-update itself is built, signed, installed and run in vendor-update-spec;
 # what is refused before any build is held here, and its build for the app's
 # platforms through a stand-in swift.
 echo "package-core: helpers"

@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
+# bin/vendor for an app that keeps its own installer, with the vendored
+# installer test reading the app's wrapped setting; the vendored forwarder
+# test; a tag from before the runner, a checkout at another tag, and an
+# untagged commit of main by its full sha. Its parts run side by side
+# (rkt_parts), each this spec again with RKT_PART naming it; the setup is
+# lib/vendor-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-own-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/vendor-own-spec" tags forwarder own
+  rkt_done vendor-own-spec
+  exit
+fi
+
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+fixtures="$here/fixtures/example-tool"
+
+part_forwarder() {
+echo "bin/vendor: the vendored forwarder test"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+# A stand-in bash app forwarding through the vendored update-forward.sh, held
+# by the vendored forwarder test, which reads the line from there too.
+printf '%s\n' '#!/bin/bash' "[ \"\${1:-}\" = update ] || exit 0" 'shift' 'RK_TOOL=sample-tool' \
+  ". '$app/vendor/ReleaseKit/scripts/update-forward.sh'" 'rk_update_forward "$0" "$@"' >"$rkt_tmp/forwarding-tool"
+chmod +x "$rkt_tmp/forwarding-tool"
+rkt_run "$app" env TMPDIR="$rkt_tmp" vendor/ReleaseKit/test/forwarder --app sample-tool "$rkt_tmp/forwarding-tool"
+rkt_check "vendors: test/forwarder and update-forward.sh, the vendored test holding a forwarder through the vendored script" \
+  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forwarding-tool passes" && grep -q "  test/forwarder$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+}
+
+# --- An app that keeps its own installer ----------------------------------------
+
+part_own() {
+echo "bin/vendor: an app that keeps its own installer"
+
+own="$rkt_tmp/own"
+fresh_app "$own"
+rm -f "${own:?}/install.app.sh"
+cp "$fixtures/install.sh" "$own/install.sh"
+printf 'installer=own\n' >"$own/releasekit.conf"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$own" v0.0.0
+rkt_check "own installer: vendors" test "$rkt_status" = 0
+rkt_check "own installer: install.sh is the app's, untouched" cmp -s "$fixtures/install.sh" "$own/install.sh"
+rkt_check "own installer: no install-core.sh and no bin/assemble" \
+  test ! -e "$own/vendor/ReleaseKit/scripts/install-core.sh" -a ! -e "$own/vendor/ReleaseKit/bin/assemble"
+rkt_check "own installer: the cores and the installer test" \
+  test -f "$own/vendor/ReleaseKit/scripts/package-core.sh" -a -x "$own/vendor/ReleaseKit/test/installer"
+printf '# the app changes its own installer\n' >>"$own/install.sh"
+rkt_run "$own" vendor/ReleaseKit/bin/check
+rkt_check "own installer: bin/check passes after the app edits its install.sh" test "$rkt_status" = 0
+rkt_check "own installer: bin/check says the installer is the app's own" rkt_says "install.sh is the app's own"
+
+# The vendored installer test, against the app's own installer, reads the
+# app's wrapped setting.
+stage="$rkt_tmp/stage/example-tool"
+mkdir -p "$stage/bin"
+printf '#!/bin/sh\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
+chmod +x "$stage/bin/example-tool"
+printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$stage/manifest.json"
+archive="$rkt_tmp/example-tool-darwin-arm64.tar.gz"
+(cd "$rkt_tmp/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
+vendored_installer() {
+  rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$1" --archive "$archive" \
+    --pass --no-register --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool
+}
+vendored_installer "$fixtures/install.sh"
+rkt_check "own installer, wrapped by default: the vendored test passes" test "$rkt_status" = 0
+rkt_check "own installer, wrapped by default: check 6 ran" rkt_says "ok    6 the script cut in half runs nothing"
+vendored_installer "$fixtures/unwrapped.sh"
+rkt_check "own installer, wrapped by default, unwrapped: fails check 6" rkt_says "FAIL  6 "
+printf 'installer=own\nwrapped=false\n' >"$own/releasekit.conf"
+vendored_installer "$fixtures/unwrapped.sh"
+rkt_check "own installer, wrapped=false, unwrapped: passes" test "$rkt_status" = 0
+rkt_check "own installer, wrapped=false: says check 6 was not checked" rkt_says "ok    6 not checked"
+rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$fixtures/unwrapped.sh" --archive "$archive" \
+  --pass --no-register --wrapped true
+rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
+}
+
+part_tags() {
+echo "bin/vendor: a tag from before the runner"
+
+# A tag from before the side-by-side runner, which has no bin/side-by-side,
+# nor lists it among the paths it vendors.
+rkt_git -C "$snapshot" rm -q bin/side-by-side scripts/side-by-side.sh
+sed -i '' 's| bin/side-by-side | |' "$snapshot/scripts/vendor-check.sh"
+rkt_git -C "$snapshot" commit -qam "before the runner"
+rkt_git -C "$snapshot" tag v0.0.1
+older="$rkt_tmp/older"
+fresh_app "$older"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$older" v0.0.1
+rkt_check "a tag from before the runner: vendors" test "$rkt_status" = 0
+rkt_check "a tag from before the runner: no runner, and bin/check passes" \
+  test ! -e "$older/vendor/ReleaseKit/bin/side-by-side" -a ! -e "$older/vendor/ReleaseKit/scripts/side-by-side.sh"
+
+echo "bin/vendor: only from a checkout at the tag"
+
+# The checkout at v0.0.1, vendoring v0.0.0: refused, nothing written.
+mismatched="$rkt_tmp/mismatched"
+fresh_app "$mismatched"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.0
+rkt_check "a checkout at another tag: refused, naming the tag and what the checkout is at" \
+  eval 'test "$rkt_status" = 1 \
+    && rkt_says "bin/vendor: this ReleaseKit checkout is at v0.0.1, $(git -C "$snapshot" rev-parse --short HEAD), not v0.0.0 ($(git -C "$snapshot" rev-parse --short "v0.0.0^{commit}")), so it would vendor another release'"'"'s files; check out v0.0.0 here (git checkout v0.0.0), then vendor again." \
+    && test ! -e "$mismatched/vendor"'
+rkt_git -C "$snapshot" commit -q --allow-empty -m "past every tag"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.1
+rkt_check "a checkout past the tag, at no tag: refused, naming its commit" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout is at $(git -C "$snapshot" rev-parse --short HEAD), not v0.0.1"'
+rkt_git -C "$snapshot" checkout -q v0.0.0
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$mismatched" v0.0.0
+rkt_check "the checkout at the tag: vendors, and bin/check passes" test "$rkt_status" = 0
+# A copy another release's bin/vendor wrote: test/forwarder left out, and
+# SHA256SUMS written for what it took, as an older checkout's would be.
+rm -rf "${mismatched:?}/vendor/ReleaseKit/test/forwarder"
+(cd "$mismatched/vendor/ReleaseKit" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort \
+  | while IFS= read -r f; do shasum -a 256 "$f"; done) >"$rkt_tmp/sums"
+mv "$rkt_tmp/sums" "$mismatched/vendor/ReleaseKit/SHA256SUMS"
+rkt_run "$mismatched" vendor/ReleaseKit/bin/check
+rkt_check "a copy missing a path its release vendors, its sums matching: bin/check fails, naming it and the tag" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: vendor/ReleaseKit/test/forwarder is missing, though ReleaseKit v0.0.0 vendors it: this copy was vendored from a checkout at another tag; vendor again from a checkout at v0.0.0"'
+rkt_run "$rkt_tmp" bash "$snapshot/scripts/vendor-check.sh" paths
+rkt_check "vendor-check.sh paths: what bin/vendor takes, one a line" \
+  eval 'test "$rkt_status" = 0 && rkt_says "test/forwarder" && rkt_says "Sources" && rkt_says "releasekit.mk"'
+
+echo "bin/vendor: an untagged commit of main, by its full sha"
+
+# main's tip is "past every tag"; the checkout is at v0.0.0, with no origin.
+main_commit="$(git -C "$snapshot" rev-parse main)"
+untagged="$rkt_tmp/untagged"
+fresh_app "$untagged"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "${main_commit:0:12}"
+rkt_check "a commit of main by a short sha: refused, one way only" \
+  eval 'test "$rkt_status" = 1 && rkt_says "'"'"'${main_commit:0:12}'"'"' is not a release tag like v1.2.3, nor the full sha of a commit of main."'
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" 0123456789abcdef0123456789abcdef01234567
+rkt_check "a full sha the checkout has no commit for: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout has no commit 0123456789abcdef0123456789abcdef01234567."'
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "a commit with no origin/main to hold it: refused, saying to vendor a pushed commit of main" \
+  eval 'test "$rkt_status" = 1 && rkt_says "${main_commit:0:12} is not on this checkout'"'"'s origin/main: vendor only a commit of main that is pushed"'
+rkt_git -C "$snapshot" update-ref refs/remotes/origin/main "$main_commit"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "a pushed commit of main, the checkout at a tag: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout is at v0.0.0, $(git -C "$snapshot" rev-parse --short HEAD), not main'"'"'s ${main_commit:0:12}, so it would vendor another commit'"'"'s files; check out that commit here (git checkout $main_commit), then vendor again."'
+rkt_check "every refusal left the app unvendored" test ! -e "$untagged/vendor" -a ! -e "$untagged/install.sh"
+rkt_git -C "$snapshot" checkout -q main
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "the checkout at main's pushed commit: vendors, saying main and the commit" \
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/vendor: vendored ReleaseKit main at ${main_commit:0:12} into " && rkt_says "/untagged/vendor/ReleaseKit (installer=assembled)"'
+rkt_check "VERSION's first line is main, saying the copy is untagged" test "$(head -1 "$untagged/vendor/ReleaseKit/VERSION")" = main
+rkt_check "VERSION's second line is the full commit" test "$(sed -n 2p "$untagged/vendor/ReleaseKit/VERSION")" = "$main_commit"
+rkt_check "VERSION holds those two lines alone" test "$(grep -c . "$untagged/vendor/ReleaseKit/VERSION")" = 2
+rkt_run "$untagged" vendor/ReleaseKit/bin/check
+rkt_check "the vendored bin/check passes it, reading main as the copy's name" \
+  eval 'test "$rkt_status" = 0 && rkt_says "vendor-check: vendor/ReleaseKit is ReleaseKit main'"'"'s, and install.sh is its assembly"'
+rkt_check "the assembly's header names main" grep -qx "# Assembled from install.app.sh and ReleaseKit main's install-core.sh" "$untagged/install.sh"
+# shellcheck disable=SC2016 # expanded by the vendored scripts' own bash
+rkt_run "$untagged" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_kit vendor/ReleaseKit/scripts'
+rkt_check "a gate's record holds the kit as main and the commit" test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/main $main_commit"
+# A copy of main another checkout's bin/vendor wrote: test/forwarder left out,
+# its sums matching, as for a tag above; the refusal names the commit.
+cp -R "$untagged" "$rkt_tmp/untagged-short"
+rm -rf "${rkt_tmp:?}/untagged-short/vendor/ReleaseKit/test/forwarder"
+(cd "$rkt_tmp/untagged-short/vendor/ReleaseKit" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort \
+  | while IFS= read -r f; do shasum -a 256 "$f"; done) >"$rkt_tmp/sums"
+mv "$rkt_tmp/sums" "$rkt_tmp/untagged-short/vendor/ReleaseKit/SHA256SUMS"
+rkt_run "$rkt_tmp/untagged-short" vendor/ReleaseKit/bin/check
+rkt_check "a copy of main missing a path it vendors: bin/check fails, naming main's commit to vendor from" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: vendor/ReleaseKit/test/forwarder is missing, though ReleaseKit main at ${main_commit:0:12} vendors it: this copy was vendored from a checkout at another commit; vendor again from a checkout at main'"'"'s ${main_commit:0:12}"'
+rm -rf "${rkt_tmp:?}/untagged-short"
+rkt_git -C "$snapshot" commit -q --allow-empty -m "on main, not pushed"
+unpushed="$(git -C "$snapshot" rev-parse HEAD)"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$unpushed"
+rkt_check "a commit on main past origin/main: refused, the copy left as it was" \
+  eval 'test "$rkt_status" = 1 && rkt_says "${unpushed:0:12} is not on this checkout'"'"'s origin/main" && test "$(sed -n 2p "$untagged/vendor/ReleaseKit/VERSION")" = "$main_commit"'
+}
+
+"part_${RKT_PART//-/_}"
+rkt_done vendor-own-spec

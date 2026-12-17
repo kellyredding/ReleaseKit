@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
+# ReleaseKit's releasekit-update, which the sample app names in RK_HELPERS:
+# built by its bin/package for the app's architectures and macOS, installed
+# unlinked, and run from there, update --local included, all offline. Its parts
+# run side by side (rkt_parts), each this spec again with RKT_PART naming it;
+# the setup is lib/vendor-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-update-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/vendor-update-spec" helper universal
+  # Each releasekit-update build's kept folder, as the two parts that build one
+  # left their names.
+  rkt_check "...built in a folder of its own" \
+    eval 'test -s "$rkt_tmp/parts/helper.kept" && test -s "$rkt_tmp/parts/universal.kept" \
+      && ! grep -qxFf "$rkt_tmp/parts/helper.kept" "$rkt_tmp/parts/universal.kept"'
+  rkt_done vendor-update-spec
+  exit
+fi
+
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+
+# The sample app shipping releasekit-update, and uv, which runs a command as
+# the specs of it do. Usage: helper_setup
+helper_setup() {
+helper_app="$rkt_tmp/helper-app"
+rkt_sample_app "$snapshot" "$helper_app"
+cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
+RK_HELPERS="releasekit-update"
+RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nis restarted, or the install says to restart it now.'
+[ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"
+EOF
+printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
+"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$helper_app" commit -qam "sample-tool ships releasekit-update"
+uv_fakes="$rkt_tmp/uv-fakes"
+uv_home="$rkt_tmp/uv-home"
+mkdir -p "$uv_fakes" "$uv_home" "$rkt_tmp/uv-tmp"
+printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
+printf '#!/bin/sh\nexit 1\n' >"$uv_fakes/launchctl"
+chmod +x "$uv_fakes/gh" "$uv_fakes/launchctl"
+# COMMAND with a sandboxed HOME, gh signed in, no op, and the network out of
+# reach, in an environment of nothing else. Usage: uv COMMAND...
+uv() {
+  env -i HOME="$uv_home" PATH="$uv_fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/uv-tmp" LANG=en_US.UTF-8 \
+    "${offline_env[@]}" "$@"
+}
+uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
+# update --local runs bin/package without --sign adhoc; with no op on this PATH
+# and no key source, local_sign=op, the default, refuses it, and with
+# local_sign=auto it signs ad hoc, and no 1Password prompt can reach anyone.
+if uv /bin/sh -c 'command -v op' >/dev/null; then
+  echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
+  exit 1
+fi
+}
+# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
+minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+# Usage: uv_kept: how many build folders releasekit-update's builds kept.
+uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
+# Leaves the names of the build folders kept for the run to compare.
+# Usage: uv_kept_names PART
+uv_kept_names() {
+  find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' -exec basename {} \; \
+    >"$RKT_PARTS_DIR/$1.kept"
+}
+
+part_helper() {
+echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
+
+helper_setup
+rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
+rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
+mkdir -p "$rkt_tmp/uv-unpacked"
+tar -xzf "$uv_archive" -C "$rkt_tmp/uv-unpacked"
+uv_pkg="$rkt_tmp/uv-unpacked/sample-tool"
+rkt_check "releasekit-update is in the archive's bin/, signed under the app's prefix" \
+  test "$(codesign -dv "$uv_pkg/bin/releasekit-update" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
+rkt_check "...built for the app's arm64 alone and its macOS 14" \
+  test "$(lipo -archs "$uv_pkg/bin/releasekit-update")/$(minos_of "$uv_pkg/bin/releasekit-update")" = arm64/14.0
+rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
+  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted, or the install says to restart it now.", "fetch": "gh", "display_name": "sample-tool"},' \
+  "$uv_pkg/manifest.json"
+rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
+rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'
+
+rkt_run "$rkt_tmp" uv bash "$helper_app/install.sh" --from "$uv_archive" --no-register
+uv_helper="$uv_home/.sample-tool/bin/releasekit-update"
+rkt_check "the installer puts it in the app's bin folder" test "$rkt_status" = 0 -a -x "$uv_helper"
+rkt_check "...and never on PATH" test ! -e "$uv_home/.local/bin/releasekit-update" -a ! -L "$uv_home/.local/bin/releasekit-update"
+rkt_run "$rkt_tmp" uv "$uv_helper" help
+rkt_check "installed, it reads its settings from the install record: its help is the app's update" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes" && rkt_says "Releases install through install.sh on example/sample-tool'"'"'s default branch,"'
+rkt_check "...RK_UPDATE_INSTALLS's two lines as two lines" \
+  eval 'rkt_says "A running \"viewer\"" && grep -qx "is restarted, or the install says to restart it now." "$rkt_tmp/out"'
+rkt_run "$rkt_tmp" uv "$uv_helper" --version
+rkt_check "it has no --version: a usage error, 2" test "$rkt_status" = 2
+uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"
+rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+rkt_check "update --local with no local_sign line and no op: refused before the build, the install record as it was" \
+  eval 'test "$rkt_status" != 0 && rkt_says "the 1Password CLI (op) is not installed" && rkt_not_says "==> Building" \
+    && test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" = "$uv_record"'
+printf 'local_sign=auto\n' >>"$helper_app/releasekit.conf"
+rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+rkt_check "update --local from the installed helper packages and installs the checkout, offline" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update" && rkt_says "is installed."'
+rkt_check "...signing ad hoc, with no op to ask" rkt_says "signing: adhoc"
+rkt_check "...and the install record is the new archive's" \
+  test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
+rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool
+rkt_check "...building the helper in the folder the first packaging kept" test "$(uv_kept)" = 1
+uv_kept_names helper
+}
+
+part_universal() {
+echo "releasekit-update: built for both architectures and a newer macOS"
+
+# An app on both architectures and a newer macOS gets a helper built for them,
+# its macOS set once, in install.app.sh, where bin/package reads it.
+helper_setup
+sed -i '' 's/^RK_MIN_MACOS=14$/RK_MIN_MACOS=15/' "$helper_app/install.app.sh"
+rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
+rkt_git -C "$helper_app" checkout -q install.app.sh
+mkdir -p "$rkt_tmp/uv-unpacked-15"
+tar -xzf "$rkt_tmp/uv-dist-15/sample-tool-darwin-arm64.tar.gz" -C "$rkt_tmp/uv-unpacked-15"
+uv_universal="$rkt_tmp/uv-unpacked-15/sample-tool/bin/releasekit-update"
+rkt_check "RK_ARCHS arm64 and x86_64: releasekit-update is one universal binary" \
+  eval 'test "$rkt_status" = 0 && lipo "$uv_universal" -verify_arch arm64 && lipo "$uv_universal" -verify_arch x86_64'
+rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$uv_universal")" = "15.0 15.0"
+uv_kept_names universal
+}
+
+"part_${RKT_PART//-/_}"
+rkt_done vendor-update-spec

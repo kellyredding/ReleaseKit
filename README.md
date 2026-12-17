@@ -23,7 +23,7 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.8.0. Holds what one or more command-line binaries and `.app` bundles
+v0.9.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.

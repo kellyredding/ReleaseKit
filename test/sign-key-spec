@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
+# sign.sh: ad-hoc signing, the refusals before 1Password, the key source
+# hook's contract, an installed key source, 1Password at this machine and how
+# long it is waited for, and Ctrl-C. op, security and codesign are fakes
+# (codesign signs ad hoc), PATH holds nothing else but the system's, and HOME
+# is a sandbox, so no case reaches 1Password or a keychain, and this machine's
+# search list stays as it is. The setup is lib/sign-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-key-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_sandbox_home
+# shellcheck source=SCRIPTDIR/lib/sign-setup.sh
+. "$here/lib/sign-setup.sh"
+
+echo "sign.sh"
+
+cp /usr/bin/true "$rkt_tmp/true"
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$scripts/sign.sh" adhoc "$rkt_tmp/true"
+rkt_check "sign.sh adhoc signs" test "$rkt_status" = 0
+rkt_check "sign.sh adhoc: the signature verifies" codesign --verify --strict "$rkt_tmp/true"
+codesign -dv "$rkt_tmp/true" >"$rkt_tmp/out" 2>&1 || true
+rkt_check "sign.sh adhoc: names the binary com.example.sample-tool.true" rkt_says "Identifier=com.example.sample-tool.true"
+
+rkt_run "$rkt_tmp" env PATH="$system_path" "$scripts/sign.sh" sometimes "$rkt_tmp/true"
+rkt_check "sign.sh refuses a mode it doesn't know" test "$rkt_status" = 2
+rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/none"
+rkt_check "sign.sh refuses a path that isn't a binary" rkt_says "sign.sh: not a binary"
+
+signs "an empty pin" remote -- RKT_PIN_SET=""
+rkt_check "an empty pin: exits 2" test "$rkt_status" = 2
+rkt_check "an empty pin: says so" rkt_says "sign.sh: no signing identity is pinned: RK_RELEASE_SHA1 in the app's settings is empty."
+rkt_check "an empty pin: refused before any keychain or 1Password" test "$(rkt_calls security)$(rkt_calls op)" = 00
+signs "unset signing variables" none -- SAMPLE_TOOL_SIGNING_OP_ACCOUNT= SAMPLE_TOOL_SIGNING_OP_ITEM=
+rkt_check "unset signing variables: exits 2" test "$rkt_status" = 2
+rkt_check "unset signing variables: names the account" rkt_says "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set"
+rkt_check "unset signing variables: names the item" rkt_says "SAMPLE_TOOL_SIGNING_OP_ITEM is not set"
+rkt_check "unset signing variables: never reached 1Password" test "$(rkt_calls op)" = 0
+
+# --- 1Password at this machine, with no hook ------------------------------------
+
+signs "no hook" none -- RKT_OP_FAILS=1
+rkt_check "no hook: signs" test "$rkt_status" = 0
+rkt_check "no hook: retries 1Password, then reads the file and its password once" test "$(rkt_calls op)" = 3
+rkt_check "no hook: says to approve 1Password's prompt" rkt_says "Approve the 1Password prompt to sign sample-tool"
+rkt_check "no hook: signs as com.example.sample-tool.stand-in" \
+  grep -q -- "--identifier com.example.sample-tool.stand-in" "$rkt_tmp/logs/codesign"
+rkt_check "no hook: adds the throwaway keychain to the search list as it was" \
+  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | head -1)" = "list-keychains -d user -s $login $(kc_of_run)"
+rkt_check "no hook: puts the keychain search list back" \
+  test "$(grep '^list-keychains -d user -s' "$rkt_tmp/logs/security" | tail -1)" = "list-keychains -d user -s $login"
+rkt_check "no hook: the search list is as it was, exactly" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+
+# --- The key source hook --------------------------------------------------------
+
+signs "a remote key" remote --
+rkt_check "a remote key: signs" test "$rkt_status" = 0
+rkt_check "a remote key: rk_key_done is called once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+rkt_check "a remote key: with signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a remote key: reported last, once the keychain is deleted and off the list" \
+  grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
+rkt_check "a remote key: 1Password is never read" test "$(rkt_calls op)" = 0
+
+signs "a local key the hook fetched" local --
+rkt_check "a local key: signs" test "$rkt_status" = 0
+rkt_check "a local key: the hook is given the signing, label and what" \
+  grep -qx "source sample-tool sample-tool sample-tool" "$RKT_HOOKS"
+rkt_check "a local key: 1Password is read once, by the hook, never again" test "$(rkt_calls op)" = 2
+rkt_check "a local key: rk_key_done is not called" test "$(grep -c '^key done' "$RKT_HOOKS")" = 0
+
+signs "a remote key whose password fails" remote -- RKT_IMPORT_FAILS=1
+rkt_check "a password that fails: exits 1" test "$rkt_status" = 1
+rkt_check "a password that fails: says nothing was signed" rkt_says "Nothing was signed: the password from the key source didn't open its identity file."
+rkt_check "a password that fails: rk_key_done is called once, with failed" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")" = 1 -a "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
+
+signs "a remote key that isn't the pinned one" remote -- RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an identity not pinned: exits 1" test "$rkt_status" = 1
+rkt_check "an identity not pinned: says so" rkt_says "The key source's identity isn't the pinned $RKT_PIN"
+rkt_check "an identity not pinned: rk_key_done is called once, with failed" \
+  grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
+rkt_check "an identity not pinned: reported last, once the keychain is deleted and off the list" \
+  grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
+
+signs "RK_KEY_SOURCE_NAME, an identity not pinned" remote -- \
+  RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "RK_KEY_SOURCE_NAME: names the key source, a sentence's first word" \
+  rkt_says "The signing service's identity isn't the pinned $RKT_PIN"
+signs "RK_KEY_SOURCE_NAME, a password that fails" remote -- \
+  RKT_KEY_SOURCE_NAME="Example Vault" RKT_IMPORT_FAILS=1
+rkt_check "RK_KEY_SOURCE_NAME: names the key source the password came from" \
+  rkt_says "Nothing was signed: the password from Example Vault didn't open its identity file."
+rkt_check "RK_KEY_SOURCE_NAME: the key source's own report is as before" \
+  grep -qx "key done sample-tool failed the password didn't open the identity" "$RKT_HOOKS"
+signs "RK_KEY_SOURCE_NAME, a key read from 1Password" local -- \
+  RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "RK_KEY_SOURCE_NAME: a local key is still 1Password's" \
+  rkt_says "1Password's identity isn't the pinned $RKT_PIN"
+
+# An installed key source, the app setting nothing but RK_KEY_SOURCE_PATH: the
+# full file's command, example-signer, only in the sandbox's ~/.local/bin.
+installed="$HOME/key-sources"
+for kind in full plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/bash\nexit 0\n' >"$HOME/.local/bin/example-signer"
+chmod +x "$HOME/.local/bin/example-signer"
+signs "an installed key source" none -- RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_SHOW_PATH=1
+rkt_check "an installed key source: signs with its remote key" test "$rkt_status/$(rkt_calls op)" = 0/0
+rkt_check "an installed key source: its hook given the signing and the label" \
+  grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS"
+rkt_check "an installed key source: its rk_key_done hears it signed, once" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")/$(grep -cx 'key done sample-tool signed' "$RKT_HOOKS")" = 1/1
+rkt_check "an installed key source: ~/.local/bin, added for its command, stays inside the signing" \
+  grep -qxF "path after: $fakebin:$system_path" "$RKT_HOOKS"
+rkt_check "an installed key source: its own line, passed through as it is, and nothing else" \
+  test "$(cat "$rkt_tmp/out")" = "sample-tool's signing key comes from the other device"
+signs "an installed key source, an identity not pinned" none -- \
+  RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an installed key source, not pinned: the refusal names it as its file does" \
+  rkt_says "Nothing was signed: The other device's identity isn't the pinned $RKT_PIN"
+rkt_check "an installed key source, not pinned: its rk_key_done hears it failed" \
+  grep -qx "key done sample-tool failed the identity isn't the pinned one" "$RKT_HOOKS"
+signs "an installed key source naming nothing, an identity not pinned" none -- \
+  RK_KEY_SOURCE_PATH="$installed/plain.sh" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
+rkt_check "an installed key source naming nothing: the refusal says the key source, as 0.3 did" \
+  rkt_says "Nothing was signed: The key source's identity isn't the pinned $RKT_PIN"
+signs "a too-old installed key source" none -- RK_KEY_SOURCE_PATH="$installed/old.sh" RKT_OP_FAILS=1
+rkt_check "a too-old installed key source: signs with 1Password at this machine" \
+  test "$rkt_status/$(rkt_calls op)" = 0/3
+rkt_check "a too-old installed key source: its hook never called" eval '! grep -q "^key source" "$RKT_HOOKS"'
+rkt_check "a too-old installed key source: says so, naming the file, then asks 1Password" \
+  test "$(head -2 "$rkt_tmp/out")" = "Signing at this machine: the key source at ~/key-sources/old.sh doesn't define what sample-tool's signing needs; install it again
+Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)"
+
+for code in 1 3 4 5 6; do
+  signs "the hook returning $code" status "$code" --
+  rkt_check "the hook returning $code: sign.sh exits $code, unchanged" test "$rkt_status" = "$code"
+  rkt_check "the hook returning $code: 1Password is never read" test "$(rkt_calls op)" = 0
+done
+rkt_check "the hook refusing: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
+
+signs "the hook saying neither local nor remote" via elsewhere --
+rkt_check "neither local nor remote: refused" test "$rkt_status" = 1
+rkt_check "neither local nor remote: says so, in plain words" rkt_says "the app's key source answered 'elsewhere', not local or remote"
+rkt_check "neither local nor remote: the hook's contract, on a second line" \
+  rkt_says "  (rk_key_source sets RK_KEY_VIA to local or remote.)"
+
+: >"$rkt_tmp/logs/codesign"
+signs "a command failing inside the hook" midfail --
+rkt_check "a command failing inside the hook: set -e holds there, and the signing ends 1" test "$rkt_status" = 1
+rkt_check "a command failing inside the hook: nothing was signed" \
+  test "$(grep -c -- '--sign' "$rkt_tmp/logs/codesign" 2>/dev/null || true)" = 0
+
+# The report sees the caller's TMPDIR, never the signing's own folder, which
+# is gone by then, however the key source ended.
+caller_tmp="$rkt_tmp/caller-tmp"
+mkdir -p "$caller_tmp"
+signs "a key source failing once it answered remote" remotefail -- TMPDIR="$caller_tmp"
+rkt_check "a key source failing once it answered remote: the signing ends 1" test "$rkt_status" = 1
+rkt_check "a key source failing once it answered remote: reported as failed" \
+  test "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
+rkt_check "a key source failing once it answered remote: the report sees the caller's TMPDIR" \
+  grep -qxF "tmpdir: $caller_tmp, exists" "$RKT_HOOKS"
+cp /usr/bin/true "$rkt_tmp/stand-in"
+: >"$RKT_HOOKS"
+rkt_keychains_reset
+rkt_run "$rkt_tmp" env -u TMPDIR PATH="$fakebin:$system_path" RKT_HOOK=remotefail RKT_HOOK_ARG="" "${account[@]}" \
+  bash "$driver" op "$rkt_tmp/stand-in"
+rkt_check "a key source failing once it answered remote, no TMPDIR: the report sees none" \
+  grep -qx "tmpdir: unset" "$RKT_HOOKS"
+signs "a remote key, TMPDIR set" remote -- TMPDIR="$caller_tmp"
+rkt_check "a remote key: the report sees the caller's TMPDIR" grep -qxF "tmpdir: $caller_tmp, exists" "$RKT_HOOKS"
+
+: >"$rkt_tmp/logs/codesign"
+signs "rk_key_done failing" remote -- RKT_DONE_FAILS=1
+rkt_check "rk_key_done failing: the signing still succeeds" test "$rkt_status" = 0
+rkt_check "rk_key_done failing: set -e holds inside it" test "$(grep -c '^key done' "$RKT_HOOKS")" = 0
+
+# --- An app that still defines rk_fetch_failed: never called -------------------
+
+# As signs does, but stdout apart, in $rkt_tmp/stdout; stderr in $rkt_tmp/out.
+signs_apart() {
+  local hook="$2"
+  shift 3
+  cp /usr/bin/true "$rkt_tmp/stand-in"
+  : >"$RKT_HOOKS"
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_keychains_reset
+  rkt_status=0
+  (cd "$rkt_tmp" && env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="" "${account[@]}" "$@" \
+    bash "$driver" op "$rkt_tmp/stand-in") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+
+fetch_hook_calls() { grep -c '^fetch failed' "$RKT_HOOKS" || true; }
+no_advice() { ! grep -q "advice" "$rkt_tmp/out" && test ! -s "$rkt_tmp/stdout"; }
+
+signs_apart "1Password giving up, no rk_fetch_failed" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3
+cp "$rkt_tmp/out" "$rkt_tmp/out.without"
+status_without="$rkt_status"
+rkt_check "1Password giving up: the signing fails 1, after every try" test "$rkt_status/$(rkt_calls op)" = 1/3
+rkt_check "1Password giving up: ReleaseKit's own lines, then the signing's last words" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+signs_apart "1Password giving up, the app defining rk_fetch_failed" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3 RKT_FETCH_HINT=1
+rkt_check "rk_fetch_failed defined: never called, and no advice" eval 'test "$(fetch_hook_calls)" = 0 && no_advice'
+rkt_check "rk_fetch_failed defined: the same status as without it, never refused for it" \
+  test "$rkt_status" = "$status_without"
+rkt_check "rk_fetch_failed defined: the same lines as without it" cmp -s "$rkt_tmp/out.without" "$rkt_tmp/out"
+signs_apart "a key source hook falling back to 1Password here" machine -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RKT_FETCH_HINT=1
+rkt_check "a hook running rk_signing_at_machine, rk_fetch_failed defined: never called when it gives up" \
+  eval 'test "$rkt_status/$(fetch_hook_calls)" = 1/0 && no_advice'
+
+# --- op signed out: no approval can help, so no retries ----------------------------
+
+# op 2.34.0's three ways of saying its CLI isn't signed in, each inside a line
+# shaped like op's errors.
+for signed_out in \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions" \
+  "[ERROR] 2026/01/02 03:04:05 You are not currently signed in this account" \
+  "[ERROR] 2026/01/02 03:04:05 the example.1password.com account is not signed in"; do
+  signs_apart "op signed out" none -- RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
+  rkt_check "op signed out (${signed_out:28}): asks op once, never again" test "$(rkt_calls op)" = 1
+  rkt_check "op signed out (${signed_out:28}): the signing fails 1" test "$rkt_status" = 1
+  rkt_check "op signed out (${signed_out:28}): rk_fetch_failed defined, never called" \
+    eval 'test "$(fetch_hook_calls)" = 0 && no_advice'
+done
+rkt_check "op signed out: says nothing was signed, and why" \
+  rkt_says "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what sample-tool needs. op said: $signed_out"
+rkt_check "op signed out: says what to check" \
+  rkt_says "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+rkt_check "op signed out: never asks for an approval" rkt_not_says "Approve the 1Password prompt"
+rkt_check "op signed out: never says 1Password gave up after its tries" rkt_not_says "1Password never provided"
+rkt_check "op signed out: ReleaseKit's lines, then the signing's last words" \
+  test "$(line_of "Check that the 1Password app")" = "$(( $(line_of 'To build without it') - 1 ))"
+cp "$rkt_tmp/out" "$rkt_tmp/out.defined"
+signs_apart "op signed out, no rk_fetch_failed" none -- RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out"
+rkt_check "op signed out, no rk_fetch_failed: stops at once all the same, with the same lines" \
+  eval 'test "$rkt_status/$(rkt_calls op)" = 1/1 && cmp -s "$rkt_tmp/out.defined" "$rkt_tmp/out"'
+signs_apart "op signed out, through a key source hook falling back to 1Password here" machine -- \
+  RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
+rkt_check "op signed out, through a hook running rk_signing_at_machine: stops at once, rk_fetch_failed never called" \
+  test "$rkt_status/$(rkt_calls op)/$(fetch_hook_calls)" = 1/1/0
+# No op on PATH at all: FETCH fails with the shell's "command not found", 127.
+noop="$rkt_tmp/noop"
+mkdir -p "$noop"
+ln -s "$fakebin/security" "$noop/security"
+ln -s "$fakebin/codesign" "$noop/codesign"
+signs_apart "op not installed" none -- PATH="$noop:$system_path" RKT_FETCH_HINT=1 RK_SIGNING_WAIT=60
+rkt_check "op not installed: the signing fails 1, rk_fetch_failed never called" \
+  test "$rkt_status/$(fetch_hook_calls)" = 1/0
+rkt_check "op not installed: says so in one line, then the signing's last words" \
+  test "$(cat "$rkt_tmp/out")" = "Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what sample-tool needs.
+To build without it: bin/package --local --sign adhoc"
+signs_apart "op failing another way" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3 RKT_FETCH_HINT=1 \
+  RKT_OP_ERROR="[ERROR] 2026/01/02 03:04:05 authorization prompt dismissed, please try again"
+rkt_check "op's other errors: still retried every try" test "$(rkt_calls op)/$(fetch_hook_calls)" = 3/0
+
+# --- How long 1Password at this machine is waited for: RK_SIGNING_WAIT ------------
+
+run_tmp="$rkt_tmp/run-tmp"
+# As signs_apart, with a TMPDIR of its own, emptied first, and the whole
+# seconds it took in $waited. Usage: waits NAME HOOK -- ENV...
+waits() {
+  rm -rf "${run_tmp:?}"
+  mkdir "$run_tmp"
+  rm -f "${rkt_tmp:?}/logs/op-ended"
+  local began=$SECONDS
+  signs_apart "$@" TMPDIR="$run_tmp"
+  waited=$(( SECONDS - began ))
+}
+left_in_tmp() { find "$run_tmp" -mindepth 1 | wc -l | tr -d ' '; }
+
+# op takes a second to fail each time; the wait is 3.
+waits "op failing slowly, never approved" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 RKT_FETCH_HINT=1
+rkt_check "RK_SIGNING_WAIT: stops by time, after 2 or 3 asks, not 20" \
+  eval 'test "$(rkt_calls op)" -ge 2 -a "$(rkt_calls op)" -le 3'
+rkt_check "RK_SIGNING_WAIT: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"
+rkt_check "RK_SIGNING_WAIT: stopped in the bound plus one ask" eval 'test "$waited" -ge 2 -a "$waited" -le 5'
+rkt_check "RK_SIGNING_WAIT: says how long it waits, once, from the setting" \
+  test "$(grep -cxF "Waiting up to 3 seconds for it; Ctrl-C stops." "$rkt_tmp/out")" = 1
+rkt_check "RK_SIGNING_WAIT: the lines and their order are 0.2.0's, the new line after the first failure" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 3 seconds for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+rkt_check "RK_SIGNING_WAIT: the signing fails 1, rk_fetch_failed never called" \
+  test "$rkt_status/$(fetch_hook_calls)" = 1/0
+rkt_check "RK_SIGNING_WAIT: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
+
+waits "an ask running past the wait" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=2 RK_SIGNING_WAIT=1
+rkt_check "an ask running past the wait: never cut short" test "$(rkt_calls op)/$(ended)" = 1/1
+rkt_check "an ask running past the wait: waited for it" test "$waited" -ge 2
+rkt_check "an ask running past the wait: no line says it waits on" rkt_not_says "Waiting up to"
+rkt_check "an ask running past the wait: gives up as before" \
+  rkt_says "1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet"
+
+waits "a pause longer than the wait" none -- RKT_OP_FAILS=99 RK_SIGNING_PAUSE=30 RK_SIGNING_WAIT=2
+rkt_check "a pause longer than the wait: sleeps only what is left, then asks once more" \
+  test "$(rkt_calls op)/$rkt_status" = 2/1
+rkt_check "a pause longer than the wait: stops by the bound, not the pause" test "$waited" -le 4
+
+waits "RK_SIGNING_TRIES with a long wait" none -- RKT_OP_FAILS=99 RK_SIGNING_WAIT=60 RK_SIGNING_TRIES=3
+rkt_check "RK_SIGNING_TRIES, when set, still caps the asks" test "$(rkt_calls op)/$rkt_status" = 3/1
+rkt_check "RK_SIGNING_TRIES: the wait's line still worded from RK_SIGNING_WAIT" \
+  rkt_says "Waiting up to 1 minute for it; Ctrl-C stops."
+waits "the default wait" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2
+rkt_check "the default wait: 2 minutes" rkt_says "Waiting up to 2 minutes for it; Ctrl-C stops."
+waits "a wait of 90" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=90
+rkt_check "a wait of 90: 90 seconds" rkt_says "Waiting up to 90 seconds for it; Ctrl-C stops."
+for bad_wait in "" 0 -5 abc 1.5; do
+  waits "a wait of '$bad_wait'" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT="$bad_wait"
+  rkt_check "a wait of '$bad_wait': says so once, first, and waits the default" \
+    test "$(cat "$rkt_tmp/out")" = "The signing wait \"$bad_wait\" isn't a number of seconds; waiting the default 2 minutes.
+Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+  rkt_check "a wait of '$bad_wait': still asks, and fails 1 as before" test "$(rkt_calls op)/$rkt_status" = 2/1
+done
+waits "1Password providing after a retry, in a TMPDIR of its own" none -- RKT_OP_FAILS=1
+rkt_check "providing after a retry: signs, leaving nothing in TMPDIR" test "$rkt_status/$(left_in_tmp)" = 0/0
+
+# Ctrl-C, as a terminal sends it: SIGINT to the signing's whole process group,
+# while op's first ask is running; the search list reading empty once the
+# check before the ask has passed, as a 0.3.0 signing once read it and put the
+# empty list back.
+rm -rf "${run_tmp:?}"
+mkdir "$run_tmp"
+rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/op-ended"
+: >"$rkt_tmp/logs/security"
+rkt_keychains_reset
+cp /usr/bin/true "$rkt_tmp/stand-in"
+set -m
+env PATH="$fakebin:$system_path" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" RKT_OP_FAILS=99 RKT_OP_SLEEP=5 \
+  RKT_EMPTY_FROM=2 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
+ctrlc_pid=$!
+set +m
+for _ in $(seq 100); do [ ! -s "$rkt_tmp/logs/op" ] || break; sleep 0.1; done
+ctrlc_errors="$(find "$run_tmp" -path "$run_tmp/releasekit-sign.*/releasekit-op.*" | wc -l | tr -d ' ')"
+kill -INT -- "-$ctrlc_pid"
+ctrlc_status=0
+wait "$ctrlc_pid" || ctrlc_status=$?
+rkt_check "Ctrl-C: op's error file was in the signing's work folder" test "$ctrlc_errors" = 1
+rkt_check "Ctrl-C: ends the signing (130)" test "$ctrlc_status" = 130
+rkt_check "Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$ctrlc_pid" 2>/dev/null'
+rkt_check "Ctrl-C: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
+rkt_check "Ctrl-C before the throwaway keychain was added: sets no search list" \
+  eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "Ctrl-C, the list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "Ctrl-C: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
+
+rkt_done sign-key-spec

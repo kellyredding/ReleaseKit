@@ -8,8 +8,8 @@ import XCTest
 /// Everything runs side by side, one job per script, the slowest first, as
 /// many at once as `RKT_SPEC_JOBS` (the cores over `RKT_PART_JOBS` by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
-/// test/ runs without a line here. `RKT_ONLY_SPEC=sign-spec` runs that one
-/// alone, and `RKT_ONLY_SPEC=sign-spec,vendor-spec` those two side by side
+/// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
+/// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-spec` those two side by side
 /// (`swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
 
@@ -83,7 +83,8 @@ final class ScriptsTests: XCTestCase {
         "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
         "test/release-core-archs-spec", "test/release-core-installer-spec", "test/release-core-release-spec",
         "test/release-core-gates-spec", "test/release-core-archive-spec", "test/release-core-fetch-spec",
-        "test/release-core-key-status-spec", "test/sign-spec",
+        "test/release-core-key-status-spec",
+        "test/sign-key-spec", "test/sign-settings-spec", "test/sign-keychain-spec",
     ]
 
     private static func slowestFirst(_ jobs: [String]) -> [String] {

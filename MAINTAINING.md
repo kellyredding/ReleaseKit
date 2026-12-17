@@ -84,23 +84,25 @@ cases would fail every time.
   test`, and `swift test` hands the first to every spec it starts.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift` (the `package-*` specs,
-  `install-core`, `release-core-*`, `sign`), the rest after them by name, so
-  a long job never starts last. A spec that is slow in a part of its own starts
-  that part first (`rkt_halves`' slow job).
+  `install-core`, `release-core-*`, the three `sign` parts), the rest after
+  them by name, so a long job never starts last. A spec that is slow in a part
+  of its own starts that part first (`rkt_halves`' slow job).
 
-- **One spec alone:** `bash test/sign-spec`, or through the gate with
-  `RKT_ONLY_SPEC=sign-spec swift test --filter
+- **One spec alone:** `bash test/sign-key-spec`, or through the gate with
+  `RKT_ONLY_SPEC=sign-key-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
-  side, comma-separated (`RKT_ONLY_SPEC=sign-spec,vendor-spec`).
+  side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-spec`).
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are thirteen files and the release
-  specs eight, `test/package-*-spec` and `test/release-core-*-spec`, so they run side by
-  side. Each has a sample app and a scratch folder of its own, and shares its
-  setup through `test/lib/package-setup.sh` (the gates' parts also
-  `test/lib/package-gates-setup.sh`) or `test/lib/release-core-setup.sh`;
-  a case goes in the part whose subject it is, with nothing of an earlier case's
-  left for it to find.
+- **A spec in parts:** the package specs are thirteen files, the release
+  specs eight and the signing spec three, `test/package-*-spec`,
+  `test/release-core-*-spec` and `test/sign-{key,keychain,settings}-spec`, so
+  they run side by side. Each has a scratch folder and a sandboxed `HOME` of
+  its own (a package or release part a sample app too), and shares its setup
+  through `test/lib/package-setup.sh` (the gates' parts also
+  `test/lib/package-gates-setup.sh`), `test/lib/release-core-setup.sh` or
+  `test/lib/sign-setup.sh`; a case goes in the part whose subject it is, with
+  nothing of an earlier case's left for it to find.
 - **Both bashes side by side:** a spec that runs its cases under `/bin/bash`
   and the bash running it starts itself twice (`rkt_halves`, in
   `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`

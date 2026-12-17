@@ -341,7 +341,7 @@ rkt_check "sourcing it runs nothing and says nothing" \
 rkt_check "...sourced by a program called releasekit-forward, nothing either" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' releasekit-forward "$forward" 2>&1)" = sourced
 # Its text as bash's command, as a program in another language runs it
-# (test/forwarder-spec holds a compiled one to rule 13 through it).
+# (test/forwarder-compiled-spec holds a compiled one to rule 13 through it).
 forward_text="$(cat "$forward")"
 usage_line="usage: bash -c TEXT releasekit-forward update|doctor APP PROGRAM [WORD]..."
 for words in "" "update" "update Example" "repair Example /bin/true"; do

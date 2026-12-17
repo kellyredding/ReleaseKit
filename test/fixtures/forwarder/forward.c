@@ -2,7 +2,7 @@
 // RULES.md's rule 13 says, its two lines copied verbatim from the README,
 // and the doctor's two for update --doctor, and the helper asked
 // --start-check first, as the README says.
-// test/forwarder-spec builds it and holds it to test/forwarder.
+// test/forwarder-compiled-spec builds it and holds it to test/forwarder.
 #include <fcntl.h>
 #include <limits.h>
 #include <libgen.h>

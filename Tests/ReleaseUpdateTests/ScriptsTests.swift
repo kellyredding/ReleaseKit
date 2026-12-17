@@ -87,6 +87,7 @@ final class ScriptsTests: XCTestCase {
         "test/release-core-archive-spec", "test/release-core-fetch-spec",
         "test/release-core-key-status-spec", "test/release-core-local-sign-spec",
         "test/sign-key-spec", "test/sign-settings-spec", "test/sign-keychain-spec",
+        "test/forwarder-bash-spec", "test/forwarder-compiled-spec", "test/forwarder-fails-spec",
         "test/compat-install-spec", "test/compat-package-spec", "test/compat-signing-spec",
         "test/compat-key-source-spec", "test/compat-release-spec",
     ]

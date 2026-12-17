@@ -1,12 +1,12 @@
 // A compiled app whose update and doctor are flags (--update, --doctor), each
 // forwarding through ReleaseKit's update-forward.sh, its text embedded when
-// it was built (RK_FORWARD_TEXT, a header test/forwarder-spec writes from
-// the file): --update execs /bin/bash with it, and --doctor runs bash as its
+// it was built (RK_FORWARD_TEXT, a header test/forwarder-compiled-spec
+// writes from the file): --update execs /bin/bash with it, and --doctor runs bash as its
 // child, then its own check. It stops reading its own options at either
 // flag, so every word after it, --version included, is the helper's. It
 // ignores SIGPIPE as it starts, as Crystal's runtime does, so it sets it back
 // to its default before it hands over to bash, as the README says.
-// test/forwarder-spec builds it and holds it to test/forwarder.
+// test/forwarder-compiled-spec builds it and holds it to test/forwarder.
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <signal.h>

@@ -1021,6 +1021,24 @@ rk_after_build() {
 
 A job is no gate's target and no gate is a job, so a target runs once.
 
+**`RK_INSTALL_TEST` tells the hooks and jobs which run this is:** `true` in
+the run `make install-test` starts, `false` in every other, a real package
+and a release included, whatever the environment held. `rk_build`,
+`rk_after_build` and each package job read it, so a step only a release
+needs, its smoke test say, may stand aside in the install test, which checks
+the installer, not the build:
+
+```bash
+rk_after_build() {
+  [[ "$RK_INSTALL_TEST" != true ]] || return 0   # every real package runs it
+  "$root/.build/smoke/smoke" --release "$1"
+}
+```
+
+`bin/install-test` names its own process in `RK_INSTALL_TEST_RUN`, and
+`bin/package` sets `true` only when that is its parent and it packages
+`--local`; no app sets either.
+
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held
 its certificate to (`RK_RELEASE_SHA1`, or `RK_CERTIFICATE`'s), as
@@ -2248,6 +2266,7 @@ reaches ReleaseKit.
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | builds of its own beside the build that `rk_after_build` then runs (a smoke test's, say), make targets in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the build, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
+| `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |

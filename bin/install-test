@@ -71,6 +71,9 @@ if [[ -n "$rkit_real" && "$rkit_head" =~ ^[0-9a-f]{40}$ ]]; then
     done
   fi
 fi
+# This run's own id, by which bin/package, its child, tells the app's hooks
+# and jobs it is an install test (RK_INSTALL_TEST).
+export RK_INSTALL_TEST_RUN="$$"
 "$rkit_app/bin/package" --local --sign adhoc --out "$rkit_tmp/dist"
 
 rkit_archives=()

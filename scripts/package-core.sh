@@ -77,6 +77,9 @@
 #                        rk_after_build then runs, its smoke test's say
 #                        (optional)
 #
+# Its hooks and jobs read RK_INSTALL_TEST: true in the run bin/install-test
+# starts, false in every other.
+#
 # and defines:
 #
 #   rk_build    builds optimized, printing each artifact's path, one a line,
@@ -244,6 +247,16 @@ if [[ -n "${RK_RELEASE_RUN:-}" ]]; then
   fi
 fi
 unset RK_RELEASE_RUN
+# bin/install-test's own run, its child: RK_INSTALL_TEST_RUN holds its
+# process id. The app's hooks and jobs then see RK_INSTALL_TEST=true, so a
+# step only a real package needs (a release smoke test, say) may stand aside;
+# every other run sees false, whatever the environment said.
+RK_INSTALL_TEST=false
+if [[ -n "${RK_INSTALL_TEST_RUN:-}" && "$RK_INSTALL_TEST_RUN" == "$PPID" ]] && $rkp_local && ! $rkp_preflighted; then
+  RK_INSTALL_TEST=true
+fi
+unset RK_INSTALL_TEST_RUN
+export RK_INSTALL_TEST
 
 # The app's word lists, refused here rather than after the build.
 rkp_copies=()

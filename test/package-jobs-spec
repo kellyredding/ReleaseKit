@@ -46,14 +46,17 @@ printf '%s\n' \
   '      sleep 0.1' \
   '    done' \
   '  fi' \
+  '  echo "build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
   '  rkt_sample_rk_build' \
   '}' \
   'rk_after_build() {' \
   '  echo "after build" >>"$RKT_HOOKS"' \
+  '  echo "after build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
   '  [ -z "$RK_PACKAGE_JOBS" ] || "$RKT_SMOKE_DIR/smoke" >>"$RKT_HOOKS"' \
   '}' >>"$app/bin/lib/app.sh"
 printf '%s\n' '' '.PHONY: smoke-build' 'smoke-build:' \
   '	@echo "smoke-build ran" >>"$$RKT_HOOKS"' \
+  '	@echo "smoke-build: install test $$RK_INSTALL_TEST" >>"$$RKT_HOOKS"' \
   '	@echo "the job'"'"'s own words"' \
   '	@if [ -n "$$RKT_MEETS" ]; then : >"$$RKT_MEETS/job-started"; i=0; while [ ! -e "$$RKT_MEETS/build-started" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done; fi' \
   '	@[ -z "$$RKT_JOB_FAILS" ]' \
@@ -127,5 +130,29 @@ rkt_check "a job named twice: refused, exit 2" \
 package RKT_PACKAGE_JOBS="syntax"
 rkt_check "a job that is also a gate: refused, exit 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_PACKAGE_JOBS names syntax twice, or as one of RK_PACKAGE_GATES too"'
+
+echo "package-core: RK_INSTALL_TEST, for the app's hooks and jobs"
+
+# Usage: told WORD: rk_build, the job and rk_after_build each saw
+# RK_INSTALL_TEST=WORD.
+told() {
+  grep -qx "build: install test $1" "$RKT_HOOKS" && grep -qx "smoke-build: install test $1" "$RKT_HOOKS" \
+    && grep -qx "after build: install test $1" "$RKT_HOOKS"
+}
+package
+rkt_check "a package of its own: false, in rk_build, the job and rk_after_build" eval 'test "$rkt_status" = 0 && told false'
+package RK_INSTALL_TEST=true
+rkt_check "...true in its environment: false all the same" eval 'test "$rkt_status" = 0 && told false'
+package RK_INSTALL_TEST_RUN=1
+rkt_check "...another process named as bin/install-test's run: false" eval 'test "$rkt_status" = 0 && told false'
+: >"$RKT_HOOKS"
+rm -rf "${RKT_SMOKE_DIR:?}"
+mkdir -p "$rkt_tmp/it-tmp"
+# As an app's Makefile runs it, with this machine's own HOME, whose list its
+# guard reads; it packages in a sandbox of its own.
+rkt_run "$app" env HOME="$rkt_real_home" TMPDIR="$rkt_tmp/it-tmp" vendor/ReleaseKit/bin/install-test \
+  --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+rkt_check "under bin/install-test: true, in rk_build, the job and rk_after_build" \
+  eval 'test "$rkt_status" = 0 && told true || { sed "s/^/        /" "$rkt_tmp/out" "$RKT_HOOKS" >&2; false; }'
 
 rkt_done package-jobs-spec

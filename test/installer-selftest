@@ -9,7 +9,8 @@
 # installed and held absent from .local/bin, and to RULES.md's rule 12 by
 # --helper; installers that keep the record in the bin folder, put the helper
 # outside it, copy it over the old one or link it fail. A file the app
-# retires (--retired), removed by its hook before the record, passes; left, or
+# retires (--retired), removed by its hook before the record or named in
+# RK_RETIRED_PATHS, passes; left, or
 # removed only as a file and not as a link, it fails; and a retired path
 # outside the sandbox HOME is refused. Then fetch: a gh installer held
 # to fetch=curl fails check 3, and the sample assembled with fetch=curl passes
@@ -253,6 +254,13 @@ st_retiring '[[ -f "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.a
 "$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 st_vendored "$retire_app" "${st_retired[@]}"
 st_helper_fails "4 --force left the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, in place: an install must remove it"
+echo "installer-selftest: the sample app retiring that file by RK_RETIRED_PATHS, with no hook, held to --retired"
+setting_app="$scratch/sample-retired-paths"
+rkt_sample_app "$scratch/snapshot" "$setting_app"
+printf '%s\n' 'RK_RETIRED_PATHS="lib/old-helper.sh"' >>"$setting_app/install.app.sh"
+"$setting_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+st_vendored "$setting_app" "${st_retired[@]}"
+[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer retiring a file by RK_RETIRED_PATHS fails --retired"; }
 
 echo "installer-selftest: a retired path outside the sandbox HOME, refused"
 st_sandboxes() { find "$scratch" -maxdepth 1 -name 'release-installer.*' | wc -l | tr -d ' '; }

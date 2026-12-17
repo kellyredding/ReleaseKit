@@ -104,6 +104,12 @@ An app moving from 0.7 changes what each of these touches:
   nothing, and may drop the marker of its own it added to
   `RK_UPDATE_MARKERS` for that (or keep it, which still holds); an app with
   its own `install.sh` makes sure it names both.
+- **A new optional name in `install.app.sh`, `RK_RETIRED_PATHS`,** removes
+  the paths under `RK_ROOT_DIR` an older install left and this one no longer
+  installs, before `rk_before_record` ("The installer"). An app that removes
+  such a file in a hook of its own moves it there and drops the hook's
+  removal (its `make install-test` keeps naming it with `--retired`); an app
+  that names none changes nothing.
 
 ### What 0.7.0 breaks
 
@@ -327,6 +333,7 @@ RK_MIN_MACOS=14
 # RK_HELPERS="releasekit-update"              # installed, never linked
 
 # RK_INSTALLED_PATHS="skills lib/key-source.sh"   # staged, installed under RK_ROOT_DIR
+# RK_RETIRED_PATHS="lib/old-helper.sh"             # left by an older install, removed
 # RK_LAUNCH_SERVICES=true                          # register each bundle
 # RK_LAUNCH_AGENT="com.example.example-tool"       # restarts a copy running from before
 # RK_LAUNCH_AGENT_BINARY="example-tool"            # the agent runs this binary, not a bundle
@@ -435,6 +442,19 @@ Beyond its binaries, helpers and bundles, in this order:
   one leaves the installed copy as it is, and nothing else under
   `RK_ROOT_DIR` the list doesn't name is touched.
   Never `bin/`, the record or a bundle.
+- **`RK_RETIRED_PATHS`**, paths under `RK_ROOT_DIR` an older install left
+  and this one no longer installs (a script under `lib/`, a binary of `bin/`
+  the app dropped), are removed, each said `Removed PATH, which APP no
+  longer installs`, a link as a link and a folder whole; one not there says
+  nothing. A path below a folder under `RK_ROOT_DIR` that is a link is never
+  reached through it, which could remove what lies outside the root: it is
+  left, and said so ("Left PATH, …: a folder above it is a link"). One that is
+  absolute, has an empty, `.` or `..` part, or is a path this installer
+  installs (`bin/` itself, a binary's or a helper's place, the record, or one
+  of `RK_INSTALLED_PATHS`, inside one or holding one) is refused before
+  anything. A preview removes nothing. So an app retiring a file names it
+  here, keeps no hook of its own for it, and names it to the installer test
+  with `--retired` ("The installer test").
 - **`RK_LAUNCH_SERVICES=true`** registers each bundle it installed with Launch
   Services (`lsregister -f`) and unregisters every copy of it in an Xcode
   build folder (`…/Build/Products/*/NAME.app`), saying `Unregistered PATH`,
@@ -1857,6 +1877,7 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
+| `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |
 | `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, last, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
@@ -2147,8 +2168,10 @@ as a file, in place: an install must remove it"). A file of its name under
 another root is held untouched with `--keep`. Since the test writes it, a
 retired path must lie inside the sandbox `HOME`: one that is absolute or has
 an empty, `.` or `..` part is refused, exit 2, before anything runs. An app
-that retires a file names it here and keeps no spec of its own for the
-removal. Each run gets an environment of
+that retires a file names it here, and in `install.app.sh`'s
+`RK_RETIRED_PATHS`, which removes it (`--retired .example-tool/lib/old.sh`
+for `RK_RETIRED_PATHS="lib/old.sh"`), and keeps no spec or hook of its own
+for the removal. Each run gets an environment of
 nothing but the sandbox's `HOME` and `TMPDIR`, `PATH`, `LANG`, `RK_SANDBOX`
 (the installer's test marker) and what `--env` sets, so no variable of the caller's can point the install elsewhere, and
 fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`

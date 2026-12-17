@@ -35,6 +35,11 @@
 #   RK_INSTALLED_PATHS  paths in the archive folder, as RK_STAGED_PATHS staged
 #                  them, installed at the same path under RK_ROOT_DIR, never
 #                  writable by group or others (default: none)
+#   RK_RETIRED_PATHS  paths under RK_ROOT_DIR an older install left and this
+#                  one no longer installs (a script under lib/, a binary of
+#                  bin/ the app dropped): each removed before rk_before_record,
+#                  a link as a link, never reached through a linked folder,
+#                  and never a path this installer installs (default: none)
 #   RK_LAUNCH_SERVICES  true: each bundle is registered with Launch Services,
 #                  and copies of it in an Xcode build folder unregistered,
 #                  unless --no-register (default: false)
@@ -174,6 +179,22 @@ for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   [[ "$rki_p" != /* && "/$rki_p/" != */../* && "/$rki_p/" != */./* && "$rki_p" != bin && "$rki_p" != bin/* \
      && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != *.app ]] \
     || rk_die "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, the record or a bundle, not $rki_p"
+done
+# A retired path lies under RK_ROOT_DIR, and is never one this installer
+# installs: bin/ itself, a binary's or a helper's place, the record, or an
+# installed path, inside one or holding one.
+read -r -a rki_retired <<<"${RK_RETIRED_PATHS:-}"
+for rki_p in ${rki_retired[@]+"${rki_retired[@]}"}; do
+  rki_ok=true
+  [[ "$rki_p" != /* && "/$rki_p/" != *//* && "/$rki_p/" != */../* && "/$rki_p/" != */./* \
+     && "$rki_p" != bin && "$rki_p" != installed-manifest.json ]] || rki_ok=false
+  for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+    [[ "$rki_p" != "bin/$rki_b" ]] || rki_ok=false
+  done
+  for rki_i in ${rki_paths[@]+"${rki_paths[@]}"}; do
+    [[ "$rki_p" != "$rki_i" && "$rki_p" != "$rki_i"/* && "$rki_i" != "$rki_p"/* ]] || rki_ok=false
+  done
+  $rki_ok || rk_die "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn't install (bin/ itself, a binary's or helper's, the record or an installed path), not $rki_p"
 done
 # bin/assemble writes the certificate's SHA-1 in; the file itself is never
 # read here, where it would be whatever sits in the folder this runs from.
@@ -571,6 +592,26 @@ for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   mv -f "$rki_dest.new" "$rki_dest"
   rm -rf "${rki_dest:?}.old"
   rk_step "Installed $rki_p"
+done
+# Each path the app no longer installs, as an older install left it, removed,
+# a link as a link and a folder whole, before the app's last step. Never
+# through a folder below RK_ROOT_DIR that is a link, which would remove what
+# lies outside it: such a path is left, and said so.
+for rki_p in ${rki_retired[@]+"${rki_retired[@]}"}; do
+  rki_dest="$RK_ROOT_DIR/$rki_p"
+  [[ -e "$rki_dest" || -L "$rki_dest" ]] || continue
+  rki_linked=false
+  rki_up="$(dirname "$rki_dest")"
+  while [[ "$rki_up" == "$RK_ROOT_DIR"/* ]]; do
+    [[ ! -L "$rki_up" ]] || rki_linked=true
+    rki_up="$(dirname "$rki_up")"
+  done
+  if $rki_linked; then
+    rk_step "Left $rki_p, which $RK_DISPLAY_NAME no longer installs: a folder above it is a link"
+    continue
+  fi
+  rm -rf "${rki_dest:?}"
+  rk_step "Removed $rki_p, which $RK_DISPLAY_NAME no longer installs"
 done
 if [[ "${RK_LAUNCH_SERVICES:-false}" == true ]] && $RK_REGISTER && (( ${#rki_bundles[@]} > 0 )); then
   # Not on PATH but in a test's sandbox, whose fake stands in for it.

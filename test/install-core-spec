@@ -7,7 +7,7 @@
 # linked into ~/.local/bin, a link an older install made to it removed, and
 # the refusals; a release from before releasekit-update refused like any
 # archive without a helper the installer names.
-# Then RK_INSTALLED_PATHS, RK_LAUNCH_SERVICES with a fake
+# Then RK_INSTALLED_PATHS, RK_RETIRED_PATHS, RK_LAUNCH_SERVICES with a fake
 # lsregister, rk_before_record and rk_after_install with what they read,
 # rk_next_step after the closing lines, agreeing with them, the
 # signers, and a latest release still being published, through fake gh and
@@ -691,6 +691,57 @@ done
 assembled "$bad_sh" 'RK_LAUNCH_SERVICES=yes'
 full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
 rkt_check "RK_LAUNCH_SERVICES yes: refused, naming what it takes" rkt_says "RK_LAUNCH_SERVICES takes true or false, not yes"
+
+echo "install-core.sh, the paths the app no longer installs"
+
+# RK_RETIRED_PATHS: a file, a folder and a binary an older install left, and
+# a path never there; a hook before the record sees whether each is gone.
+retired_sh="$rkt_tmp/retired.sh"
+# shellcheck disable=SC2016 # expanded when the installer runs
+assembled "$retired_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' \
+  'RK_RETIRED_PATHS="lib/old-helper.sh share/old bin/example-old never-there linked/old.sh"' \
+  'rk_before_record() { echo "before old=$([ -e "$RK_ROOT_DIR/lib/old-helper.sh" ] || [ -L "$RK_ROOT_DIR/lib/old-helper.sh" ] && echo there)" >>"$HOME/hooks.log"; }'
+h="$rkt_tmp/home-retired"
+mkdir -p "$h/.example-tool/lib" "$h/.example-tool/share/old/deep" "$h/.example-tool/bin" "$h/elsewhere"
+echo "old" >"$h/.example-tool/lib/old-helper.sh"
+echo "old" >"$h/.example-tool/share/old/deep/file"
+cp /usr/bin/true "$h/.example-tool/bin/example-old"
+# A folder below the root that is a link: what it reaches is never touched.
+echo "outside" >"$h/elsewhere/old.sh"
+ln -s "$h/elsewhere" "$h/.example-tool/linked"
+full_installs "$h" "$retired_sh" "$full"
+rkt_check "RK_RETIRED_PATHS: installs, exits 0" test "$rkt_status" = 0
+rkt_check "RK_RETIRED_PATHS: a file, a folder whole and a binary the app dropped, each gone" \
+  test ! -e "$h/.example-tool/lib/old-helper.sh" -a ! -e "$h/.example-tool/share/old" -a ! -e "$h/.example-tool/bin/example-old"
+rkt_check "RK_RETIRED_PATHS: each said, one a line, a path never there unsaid" \
+  eval 'rkt_says "  Removed lib/old-helper.sh, which example-tool no longer installs" && rkt_says "  Removed share/old, which example-tool no longer installs" \
+    && rkt_says "  Removed bin/example-old, which example-tool no longer installs" && rkt_not_says "never-there"'
+rkt_check "RK_RETIRED_PATHS: gone before rk_before_record runs" logged "before old="
+rkt_check "RK_RETIRED_PATHS: never through a linked folder, the file it reaches kept, and said" \
+  eval 'test "$(cat "$h/elsewhere/old.sh")" = outside && test -L "$h/.example-tool/linked" \
+    && rkt_says "  Left linked/old.sh, which example-tool no longer installs: a folder above it is a link"'
+rkt_check "RK_RETIRED_PATHS: what the archive installs, installed as ever" \
+  test -f "$h/.example-tool/lib/source.sh" -a -x "$h/.example-tool/bin/example-tool"
+rm -f "${h:?}/.example-tool/linked"
+ln -s "$rkt_tmp/nothing-here" "$h/.example-tool/lib/old-helper.sh"
+full_installs "$h" "$retired_sh" "$full" --force
+rkt_check "RK_RETIRED_PATHS: a link to nothing, removed as a link" \
+  eval 'test "$rkt_status" = 0 && test ! -L "$h/.example-tool/lib/old-helper.sh" && rkt_says "  Removed lib/old-helper.sh"'
+full_installs "$h" "$retired_sh" "$full" --force
+rkt_check "RK_RETIRED_PATHS: nothing left to remove, nothing said" rkt_not_says "  Removed "
+mkdir -p "$rkt_tmp/home-retired-preview/.example-tool/lib"
+echo "old" >"$rkt_tmp/home-retired-preview/.example-tool/lib/old-helper.sh"
+installs "$rkt_tmp/home-retired-preview" "$retired_sh" "$full" --preview
+rkt_check "RK_RETIRED_PATHS: a preview removes nothing and says nothing of them" \
+  eval 'test -f "$rkt_tmp/home-retired-preview/.example-tool/lib/old-helper.sh" && rkt_not_says "Removed "'
+for bad in '/etc/hosts' '../escape' 'lib//old.sh' './old.sh' 'lib/' 'bin' 'bin/example-tool' 'installed-manifest.json' \
+           'skills' 'skills/one' 'lib'; do
+  bad_sh="$rkt_tmp/bad-retired.sh"
+  assembled "$bad_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' "RK_RETIRED_PATHS=\"$bad\""
+  full_installs "$rkt_tmp/home-bad-retired" "$bad_sh" "$full"
+  rkt_check "RK_RETIRED_PATHS $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad-retired/.example-tool" && rkt_says "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn'"'"'t install"'
+done
 
 echo "install-core.sh, a bundle the manifest lists"
 

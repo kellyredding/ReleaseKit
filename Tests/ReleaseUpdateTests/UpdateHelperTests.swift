@@ -94,6 +94,25 @@ final class UpdateHelperTests: XCTestCase {
         XCTAssertTrue(asked.err.hasPrefix("example-tool: --version needs a version"), asked.err)
     }
 
+    func testTheStartCheckAloneAnswersTheTokenAndDoesNothingElse() async {
+        let helper = scratch.appendingPathComponent("build/releasekit-update")
+        let runner = FakeRunner()
+        let lines = ConsoleLines()
+        let status = await UpdateHelper.run(executable: helper, arguments: ["--start-check"], runner: runner,
+                                            console: lines.console)
+
+        XCTAssertEqual(status, 0, "answered with no install record beside it")
+        XCTAssertEqual(lines.out, "releasekit-update starts")
+        XCTAssertEqual(lines.err, "")
+        XCTAssertEqual(runner.calls, [])
+
+        let after = ConsoleLines()
+        let more = await UpdateHelper.run(executable: helper, arguments: ["--start-check", "--force"], runner: runner,
+                                          console: after.console)
+        XCTAssertEqual(more, 1, "with another word it is the update's, which finds no record")
+        XCTAssertEqual(after.out, "")
+    }
+
     func testWithNoRecordItRefusesInOneLineAndRunsNothing() async {
         let helper = scratch.appendingPathComponent("build/releasekit-update")
         let runner = FakeRunner()

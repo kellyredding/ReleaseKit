@@ -170,6 +170,15 @@ An app moving from 0.8 changes what each of these touches:
   sends the `TERM` to the process group, `kill -s TERM -- -PGID`, and
   expects 143 once the helper has ended, or sends it to the forwarder alone
   and expects the helper's status. An app with no such spec changes nothing.
+- **`RK_APPROVAL_NAMES` defaults to `RK_DISPLAY_NAME` and `RK_TOOL`, in
+  that order, a name the two share counted once** ("Words that name the
+  app"), where 0.8.0's default was `RK_TOOL` alone: words naming the app by
+  its display name now approve its release without the setting, and
+  without it the refusals name the display name, the first. An app whose
+  `RK_APPROVAL_NAMES` lists only those two names drops the line. An app
+  that relies on its display name not counting, one shared with another app,
+  say, sets `RK_APPROVAL_NAMES` to the names that count, `RK_TOOL` alone
+  among them.
 
 ### What 0.8.0 breaks
 
@@ -1959,8 +1968,9 @@ a build tool's daemon.
    with `rk_app_option` for its options, or load an installed approval
    source. Without them, anyone who can sign can release. When that word
    must name the app, set `RK_APPROVAL_NAMES` to every name it goes by
-   (unless `RK_TOOL` is its only one), and have `rk_approve` pass both the
-   whole message and the words quoted from it to `rk_refuse_unless_named`
+   (unless `RK_DISPLAY_NAME` and `RK_TOOL` are its only ones), and have
+   `rk_approve` pass both the whole message and the words quoted from it to
+   `rk_refuse_unless_named`
    ("Words that name the app"), every app's release script alike, rather
    than matching names itself or checking only one of them.
 7. Choose the installer:
@@ -2091,7 +2101,7 @@ reaches ReleaseKit.
 | `RK_VERSION_CHECK` | release | no | a file whose `"X.Y.Z"` must match `VERSION` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
-| `RK_APPROVAL_NAMES` | release | no (`RK_TOOL`) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
+| `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_HELP` | release | no | printed after `bin/release --help` |
 | `RK_APPROVAL_SOURCE_PATH` | release | no (none) | where an installed approval source lives, a file another app installs that defines `rk_app_option` and `rk_approve`: a path, or several separated by `:`, the first that exists the one loaded ("An installed approval source"). Named and not loaded, a real release is refused; a dry run goes on |
 | `RK_IDENTITY` | release, signing, installer | yes (no, in the installer) | the signing identity's common name; in `install.app.sh`, with `RK_RELEASE_SHA1`, the name each artifact must be signed by |
@@ -2280,7 +2290,8 @@ rk_refuse_unless_named "$message" "$quoted_words" "message $message_id"
 ```
 
 `rk_refuse_unless_named MESSAGE QUOTED [WHAT]` returns 0 when both hold one of
-`RK_APPROVAL_NAMES` as a word of its own. A name counts however
+`RK_APPROVAL_NAMES` as a word of its own (without it, `RK_DISPLAY_NAME` or
+`RK_TOOL`, in that order). A name counts however
 speech-to-text spells it, every form derived from the name itself, so an app
 lists no spoken forms of its own:
 
@@ -2299,7 +2310,8 @@ one of the names holds. "Release Sample-Tool's notes" names `sample-tool`,
 while "sample", "sample-tool-extras", "sample tool-extras" and
 "mysample-tool" don't, and "Q++", "Q+1" and "Q +1" don't name `Q+`. Otherwise
 it refuses the release, in plain words naming no
-person, `NAME` the first of `RK_APPROVAL_NAMES` and `WHAT` the message as the
+person, `NAME` the first of those names (`RK_DISPLAY_NAME`, when it is
+set and `RK_APPROVAL_NAMES` isn't) and `WHAT` the message as the
 app names it (`the approving message` when it doesn't):
 
 - **The message doesn't name the app,** whatever the quote says: exit 1, and

@@ -22,9 +22,12 @@ mkdir "$rkt_tmp/empty"
 # status in rkt_status, its output, then "went on" when it returned, in
 # $rkt_tmp/out. Usage: rkt_named TOOL NAMES ARGUMENT...
 rkt_shell="$BASH"
+# RK_DISPLAY_NAME is rkt_display's, unset when empty.
+rkt_display=""
 rkt_named() {
-  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES PATH="$rkt_jq_dir:/bin")
+  local env=(env -u RK_TOOL -u RK_APPROVAL_NAMES -u RK_DISPLAY_NAME PATH="$rkt_jq_dir:/bin")
   [ -z "$1" ] || env+=(RK_TOOL="$1")
+  [ -z "$rkt_display" ] || env+=(RK_DISPLAY_NAME="$rkt_display")
   [ -z "$2" ] || env+=(RK_APPROVAL_NAMES="$2")
   rkt_status=0
   "${env[@]}" "$rkt_shell" -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
@@ -115,6 +118,23 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_doesnt "a name of two words, inside a longer word" "release Q Plusses"
   rkt_doesnt "a hyphenated name inside another word" "release q-plus-extras"
   rkt_doesnt "RK_TOOL, when RK_APPROVAL_NAMES names the app" "release sample-tool"
+
+  # Without RK_APPROVAL_NAMES: RK_DISPLAY_NAME and RK_TOOL both count.
+  rkt_names=""
+  rkt_display="Sample Viewer"
+  rkt_names_it "RK_DISPLAY_NAME, without RK_APPROVAL_NAMES" "release Sample Viewer 1.2.3"
+  rkt_names_it "RK_DISPLAY_NAME as speech-to-text spells it" "release sampleviewer"
+  rkt_named sample-tool "" "release Sample Viewer and sample-tool" "release Sample Viewer"
+  rkt_status_display="$rkt_status"
+  rkt_named sample-tool "" "release Sample Viewer and sample-tool" "release sample-tool"
+  rkt_check "${rkt_jq_label}names it: a quote naming RK_DISPLAY_NAME and one naming RK_TOOL, each alone" \
+    test "$rkt_status_display:$rkt_status" = "0:0"
+  rkt_named "" "" "release Sample Viewer" "release Sample Viewer"
+  rkt_check "${rkt_jq_label}names it: RK_DISPLAY_NAME alone, with no RK_TOOL" test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
+  rkt_named sample-tool "" "Go ahead" "Go ahead" "message m-0001"
+  rkt_check "${rkt_jq_label}without RK_APPROVAL_NAMES, the refusals name RK_DISPLAY_NAME, the first" \
+    test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name Sample Viewer as a word of its own, so it approves no release of Sample Viewer: ask again for approval in words that name Sample Viewer."
+  rkt_display=""
 
   # A symbol spoken: every form from the one name, none listed by the app.
   rkt_names="Q+"
@@ -225,7 +245,7 @@ rkt_check "a question answered that doesn't name it: exits 1, saying to ask agai
 for rkt_texts in "release sample-tool|release sample-tool" "Go ahead|Go ahead" "release sample-tool|it's ready"; do
   rkt_named "" "" "${rkt_texts%%|*}" "${rkt_texts#*|}" "message m-0001"
   rkt_check "no names ($rkt_texts): exits 2, saying it couldn't tell, and why" \
-    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name."
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "2:bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name."
 done
 rkt_named sample-tool " , " "release sample-tool" "release sample-tool"
 rkt_check "only commas and spaces for names: exits 2" test "$rkt_status" = 2

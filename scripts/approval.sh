@@ -7,7 +7,8 @@
 #   RK_APPROVAL_NAMES   the app's names, comma-separated ("Q+, Example
 #                       Tool"), never their spoken forms, which the match
 #                       derives; the first is the one messages give
-#                       (optional; default RK_TOOL)
+#                       (optional; default RK_DISPLAY_NAME and RK_TOOL, in
+#                       that order, a name the two share counted once)
 #
 #   rk_refuse_unless_named MESSAGE QUOTED [WHAT]
 #       Returns 0 when the whole message approving the release and the words
@@ -73,15 +74,22 @@ else
   . ./settings.sh
 fi
 
-# The app's names, one a line, trimmed; a name of nothing but spaces, "-" and
-# "_" names nothing, so it is left out.
+# The app's names, one a line, trimmed, each once: RK_APPROVAL_NAMES's, or
+# without it RK_DISPLAY_NAME's and RK_TOOL's, in that order. A name of
+# nothing but spaces, "-" and "_" names nothing, so it is left out.
 rka_names() {
-  local name names=()
-  IFS=, read -r -a names <<<"${RK_APPROVAL_NAMES:-${RK_TOOL:-}}"
+  local name names=() seen=$'\n'
+  if [[ -n "${RK_APPROVAL_NAMES:-}" ]]; then
+    IFS=, read -r -a names <<<"$RK_APPROVAL_NAMES"
+  else
+    names=("${RK_DISPLAY_NAME:-}" "${RK_TOOL:-}")
+  fi
   for name in ${names[@]+"${names[@]}"}; do
     name="${name#"${name%%[![:space:]]*}"}"
     name="${name%"${name##*[![:space:]]}"}"
-    [[ -z "${name//[[:space:]_-]/}" ]] || printf '%s\n' "$name"
+    [[ -n "${name//[[:space:]_-]/}" && "$seen" != *$'\n'"$name"$'\n'* ]] || continue
+    seen+="$name"$'\n'
+    printf '%s\n' "$name"
   done
 }
 
@@ -111,7 +119,7 @@ rka_names_app() {
   rka_why=""
   names="$(rka_names)"
   if [[ -z "$names" ]]; then
-    rka_why="RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name"
+    rka_why="RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name"
     return 2
   fi
   if ! command -v jq >/dev/null; then

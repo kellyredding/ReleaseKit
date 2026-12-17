@@ -38,7 +38,8 @@
 #   RK_RECORD_LINE       a line that ends the description and the tag's
 #                        message (optional; rk_approve may set it)
 #   RK_APPROVAL_NAMES    the names words approving a release must use, comma-
-#                        separated (optional; default RK_TOOL; approval.sh)
+#                        separated (optional; default RK_DISPLAY_NAME and
+#                        RK_TOOL; approval.sh)
 #   RK_APPROVAL_SOURCE_PATH  where an installed approval source lives, whose
 #                        file defines rk_app_option and rk_approve
 #                        (optional; approval-source-load.sh)

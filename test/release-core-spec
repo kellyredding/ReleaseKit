@@ -176,6 +176,8 @@ refuses "a message and words naming one of RK_APPROVAL_NAMES pass the approval h
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
 refuses "a message and words naming the app as speech-to-text spells it pass the approval hook" 1 "VERSION holds 'nope'" \
   env RKT_APPROVE=named RKT_MESSAGE="Release SAMPLE tool 1.2.3." RKT_WORDS="Release sampletool" bin/release
+refuses "without RK_APPROVAL_NAMES, a message and words naming RK_DISPLAY_NAME pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_DISPLAY_NAME="Sample Viewer" RKT_MESSAGE="Release Sample Viewer 1.2.3." RKT_WORDS="Release Sample Viewer" bin/release
 refuses "a message not naming the app" 1 \
   "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
   env RKT_APPROVE=named RKT_MESSAGE="release sample-tool-extras's fix" RKT_WORDS="release sample-tool" bin/release
@@ -187,7 +189,7 @@ rkt_check "words that don't name the app: not approved" rkt_says "not approved; 
 refuses "a message naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "message m-0001 doesn't name Sample as a word of its own" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample-tool" bin/release
 refuses "words that can't be checked" 2 \
-  "bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_TOOL without it, names nothing for words to name." \
+  "bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name." \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES=" , " RKT_WORDS="release sample-tool" bin/release
 rkt_check "words that can't be checked: never said not to name the app" rkt_not_says "doesn't name"
 rkt_check "words that can't be checked: not approved" rkt_says "not approved; nothing was tagged or published"

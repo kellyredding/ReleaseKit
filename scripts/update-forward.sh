@@ -81,13 +81,14 @@ rk_update_forward_folder() {
 # DIR, say) and the caller's stdin, stdout and stderr, and returns its status,
 # 128 + N when a signal N ended it, so the app's doctor goes on to its own
 # checks and ends non-zero when any is off. Returns 1, saying
-# rk_doctor_forward_line on stderr, when there is no helper there.
+# rk_doctor_forward_line on stderr, when there is no helper there, or none
+# rk_update_forward_runnable takes for a program.
 # Usage: rk_doctor_forward PROGRAM [WORD]...
 rk_doctor_forward() {
   local rkuf_folder rkuf_status=0
   rkuf_folder="$(rk_update_forward_folder "$1")"
   shift
-  if [[ ! -f "$rkuf_folder/releasekit-update" || ! -x "$rkuf_folder/releasekit-update" ]]; then
+  if ! rk_update_forward_runnable "$rkuf_folder/releasekit-update"; then
     rk_doctor_forward_line "${RK_DISPLAY_NAME:-${RK_TOOL:-this app}}" "$rkuf_folder" >&2
     return 1
   fi
@@ -136,7 +137,7 @@ if [[ -z "${BASH_SOURCE[0]:-}" && "$0" == releasekit-forward ]]; then
     rk_update_forward "$3" "${@:4}"
   fi
   rkuf_folder="$(rk_update_forward_folder "$3")"
-  if [[ ! -f "$rkuf_folder/releasekit-update" || ! -x "$rkuf_folder/releasekit-update" ]]; then
+  if ! rk_update_forward_runnable "$rkuf_folder/releasekit-update"; then
     rk_doctor_forward_line "$RK_DISPLAY_NAME" "$rkuf_folder" >&2
     exit 1
   fi

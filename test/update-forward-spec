@@ -179,6 +179,11 @@ word </Applications/My Apps>"
   rkt_check "$sh_name: doctor with no helper beside it: the one line, naming the app and its folder, nothing on stdout" \
     eval 'said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \
       && printed "" && test "$rkt_status" = 1 && ! grep -q "^helper" "$RKT_LOG" && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+  plant script
+  rkt_sub=doctor runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" --
+  rkt_check "$sh_name: doctor with an executable helper that isn't a program: runs nothing, the doctor's line, the app's checks still run" \
+    eval 'said "Error: there'"'"'s no releasekit-update in $broken, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \
+      && printed "" && test "$rkt_status" = 1 && ! grep -q "run as a script" "$RKT_LOG" && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
 done
 
 echo "update-forward.sh: the line every app says"
@@ -218,6 +223,12 @@ said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forwar
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
 rkt_check "run as releasekit-forward doctor with no helper: exits 1, saying the doctor's line" \
+  test "$status/$said" = "1/$want"
+printf 'echo "run as a script"\n' >"$rkt_tmp/forward-mode/bin/releasekit-update"
+chmod +x "$rkt_tmp/forward-mode/bin/releasekit-update"
+said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward doctor "Example Tool" \
+  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+rkt_check "run as releasekit-forward doctor with an executable helper that isn't a program: exits 1, running nothing, saying the doctor's line" \
   test "$status/$said" = "1/$want"
 printf '#!/bin/bash\necho "helper pid $$ words $*"\nexit 4\n' >"$rkt_tmp/forward-mode/bin/releasekit-update"
 chmod +x "$rkt_tmp/forward-mode/bin/releasekit-update"

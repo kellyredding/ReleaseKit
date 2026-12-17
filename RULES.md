@@ -131,9 +131,9 @@ is not checked there.
       test names it with `--helper`; a run without `--helper` is not held to
       this rule.
 
-13. **The app's `update` only forwards to `releasekit-update`, and when it
-    can't, says one of ReleaseKit's two lines.** It runs the
-    helper beside its program, links resolved, as a child, with every word
+13. **The app's `update` only forwards to `releasekit-update`, through
+    ReleaseKit's forwarder, and when it can't, says one of ReleaseKit's two
+    lines.** It runs the helper beside its program, links resolved, as a child, with every word
     after `update` (or after the flag an app's update is, `--update`), as
     given and unparsed, and exits with its status, 128 + N after a signal N.
     A signal to its whole process group reaches it and the helper both
@@ -159,13 +159,16 @@ is not checked there.
     To know that the system starts it, it first runs the helper once with
     `--start-check` alone, its input `/dev/null` and its output and errors
     its own, and anything but the helper's answer, `releasekit-update
-    starts`, exit 0, is one that can't be run. A bash program gets all of it
-    from `update-forward.sh`'s `rk_update_forward`, and a step of its own
+    starts`, exit 0, is one that can't be run. It hands over only through
+    ReleaseKit's forwarder, which does all of it, and no app words or copies
+    either line, or the check, itself. A bash program calls
+    `update-forward.sh`'s `rk_update_forward`, and gets a step of its own
     after the update, once the helper has ended or when none started, from
-    `rk_after_update`; a program in another
-    language runs that file's text, embedded when it is built, through
-    `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, or
-    copies the lines and the check. One that runs it, and finds `/bin/bash`
+    `rk_after_update`; a program in another language execs
+    `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, `TEXT`
+    that file's text, embedded when it is built, exactly as the README gives
+    it, its step after the update an `rk_after_update` in `TEXT` ahead of
+    the file's. One that runs it, and finds `/bin/bash`
     itself can't be started (its exec, or its doctor's spawn, fails), runs
     nothing and exits 1, saying only this line, word for word, for its update
     and its doctor alike, never the system's words for why:

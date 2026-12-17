@@ -60,8 +60,9 @@ only one app takes, and never an app's name.
   `bin/package` builds from the vendored source (`Package.swift` and
   `Sources/`, `ReleaseUpdate` inside) and ships as a helper. No app keeps an
   `update` of its own or depends on `ReleaseUpdate` itself, whatever its
-  program is written in: its `update` only forwards to the helper, as a
-  child, exiting with its status. `Package.swift` declares the specs' target
+  program is written in: its `update` only forwards to the helper, through
+  ReleaseKit's forwarder and never a copy of it or its lines, as a child,
+  exiting with its status. `Package.swift` declares the specs' target
   only where `Tests/` is, since a vendored copy has none and SwiftPM fails a
   package with a target missing its folder.
 
@@ -311,8 +312,9 @@ says how in its README commit.
   or 127 from the real run counts as never started only when the check then
   fails too: the helper passes on its installer's status and a checkout's
   package script's, either of which may be 126 or 127. The word and its
-  answer never change meaning: an app's tests' stand-in helpers and a
-  forwarder of an app's own answer and ask them as the README gives them.
+  answer never change meaning: an app's tests' stand-in helpers answer it as
+  the README gives it, and ReleaseKit's forwarder, which every app hands
+  over through (`RULES.md`, rule 13), asks it.
 - An app's doctor waits out a signal sent to it alone as its update does,
   and only the program itself can: a signal sent to a process is that
   process's, and no shell it starts can catch one for it. So

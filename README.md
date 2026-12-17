@@ -41,10 +41,10 @@ An app moving from 0.8 changes what each of these touches:
   ran a file with no NUL byte as a script of its own, exiting 0 as if it had
   updated. `make forwarder-test`'s check 5 puts both beside the program, so
   a forwarder of the app's own that only checks the first bytes now fails
-  it: it asks `--start-check` first, as the README says, or moves onto
-  ReleaseKit's, `/bin/bash -c TEXT releasekit-forward update APP PROGRAM
-  WORDS`. A bash app on `rk_update_forward`, and a program already on
-  `releasekit-forward`, changes nothing but its vendored copy. A stand-in
+  it, and moves onto ReleaseKit's, `/bin/bash -c TEXT releasekit-forward
+  update APP PROGRAM WORDS` (below: no app keeps a copy). A bash app on
+  `rk_update_forward`, and a program already on `releasekit-forward`,
+  changes nothing but its vendored copy. A stand-in
   helper in an app's own tests answers `--start-check` alone with
   `releasekit-update starts`, exit 0, or the update takes it for one that
   can't be run.
@@ -89,11 +89,10 @@ An app moving from 0.8 changes what each of these touches:
   can't check its install; install APP again.`, each exit 1 as before, where
   0.8.0 said the update's two ("… can't update itself; …"). `make
   forwarder-test`'s check 5 runs `update --doctor` with each of its five, so
-  a forwarder of the app's own that copies the update's lines alone now
-  fails it: it copies the doctor's two as well and says them when
-  `--doctor` is the first word. A bash app on `rk_update_forward`, and a
-  program on `releasekit-forward update`, changes nothing but its vendored
-  copy; a test of the app's own that held `update --doctor` to the update's
+  a forwarder of the app's own that says the update's lines alone now
+  fails it, and moves onto ReleaseKit's (below). A bash app on
+  `rk_update_forward`, and a program on `releasekit-forward update`,
+  changes nothing but its vendored copy; a test of the app's own that held `update --doctor` to the update's
   line now wants the doctor's.
 - **`local_sign` defaults to `op`, for every app, bundle or not**
   ("Choices"): a `--local` build without `--sign`, `APP update --local`
@@ -130,8 +129,7 @@ An app moving from 0.8 changes what each of these touches:
   language"): `Error: /bin/bash can't be started, so this copy of APP can't
   update itself or check its install.`, exit 1, for its update's exec and
   its doctor's spawn alike, where 0.8.0 gave it no words and it said its
-  own, or nothing. A program that copies the lines instead, or a bash app,
-  changes nothing.
+  own, or nothing. A bash app changes nothing.
 - **A stand-in helper in an app's own tests that does its work on any
   words still passes the start check, by doing that work during it**
   ("The app's `update` forwards to it"): the update runs it once with
@@ -150,8 +148,8 @@ An app moving from 0.8 changes what each of these touches:
   line for one; packaging's `rk_is_macho`, and so signing and the release's
   verification, now takes a universal file with 64-bit offsets
   (`cafebabf`), and no longer a byte-swapped universal header (`bebafeca`),
-  which never occurs on disk. A forwarder of the app's own takes the six
-  the README lists, and nothing else.
+  which never occurs on disk. An app on ReleaseKit's forwarder changes
+  nothing but its vendored copy.
 - **Every core reads `install.app.sh`'s shared names from the app it is
   vendored into, `RK_ROOT` or not**
   ("Set once, in `install.app.sh`"): `signing-env.sh`, `device-push.sh`,
@@ -194,8 +192,8 @@ An app moving from 0.8 changes what each of these touches:
   expects 143 once the helper has ended, or sends it to the forwarder alone
   and expects the helper's status. `make forwarder-test`'s check 4 now sends
   a `SIGINT` and a `SIGTERM` to the program alone, so a forwarder of the
-  app's own that passes either on to its helper fails it until it waits them
-  out. An app with no such spec, and a forwarder that waits them out,
+  app's own that passes either on to its helper fails it, and moves onto
+  ReleaseKit's (below). An app on ReleaseKit's forwarder with no such spec
   changes nothing.
 - **An app's doctor waits out a signal sent to it alone, as its update does,
   and exits with the helper's status** ("The app's `doctor`, when it has
@@ -219,6 +217,20 @@ An app moving from 0.8 changes what each of these touches:
   status of the helper's that isn't 0 instead (`if ! own_checks && [
   "$status" = 0 ]; then status=1; fi`). An app with no doctor changes
   nothing.
+- **An app's `update` hands over only through ReleaseKit's forwarder, never
+  a copy of it or of its lines** (`RULES.md`, rule 13; "A program in
+  another language"), as its doctor does: where 0.8.0 let a program in
+  another language copy the update's two lines and the start check in place
+  of running the kit's forwarder, it now execs `/bin/bash -c TEXT
+  releasekit-forward update APP PROGRAM WORDS`, `TEXT` the vendored
+  `update-forward.sh` embedded when it is built, exactly as the README gives
+  it. An app with its own copy of the lines or of the forwarder, in any
+  language, drops it and runs the kit's: a bash program
+  `rk_update_forward`, any other that exec. What it held around the update
+  it lets go of in an `rk_after_update` in `TEXT`. `make forwarder-test`
+  can't tell a copy that keeps every check from the kit's forwarder, so it
+  fails none; the rule holds it. A bash app on `rk_update_forward`, and a
+  program already on `releasekit-forward update`, changes nothing.
 - **`RK_APPROVAL_NAMES` defaults to `RK_DISPLAY_NAME` and `RK_TOOL`, in
   that order, a name the two share counted once** ("Words that name the
   app"), where 0.8.0's default was `RK_TOOL` alone: words naming the app by
@@ -2340,20 +2352,25 @@ a build tool's daemon.
     else) and `RK_UPDATE_INSTALLS` where `bin/package` sees it, its
     installer keeps the helper unlinked, and its own `update` only forwards
     to it, as a child, exiting with its status. No app keeps an `update` of
-    its own, nor calls `ReleaseUpdate` itself, nor words its own refusal
-    when the helper is missing or can't be run: a bash program calls the
-    vendored `rk_update_forward`; one in another language says ReleaseKit's
-    two lines verbatim. Add `--helper` with the helper's installed path
+    its own, nor calls `ReleaseUpdate` itself, nor words or copies its
+    refusal when the helper is missing or can't be run: it hands over only
+    through ReleaseKit's forwarder, a bash program calling the vendored
+    `rk_update_forward`, one in another language exec'ing
+    `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS` with the
+    vendored `update-forward.sh` embedded ("A program in another
+    language"). Add `--helper` with the helper's installed path
     (`.example-tool/bin/releasekit-update`, say) to `RK_INSTALL_TEST_ARGS`,
     and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
     `make install-test` and `make forwarder-test` hold both. The app's
     doctor, if it has one, runs `releasekit-update --doctor` (with
     `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
-    record, so it passes none) and adds only its own checks, never its own
-    of the record, versions, stamps, signer, privacy grants or Launch
-    Services. The doctor is on demand only: an app's `rk_after_install`
-    never runs its doctor, since the installer's own checks cover the
-    moment after an install ("The installer").
+    record, so it passes none) through the same forwarder,
+    `rk_doctor_forward` or `releasekit-forward doctor` as a child ("The
+    app's `doctor`, when it has one"), and adds only its own checks, never
+    its own of the record, versions, stamps, signer, privacy grants or
+    Launch Services. The doctor is on demand only: an app's
+    `rk_after_install` never runs its doctor, since the installer's own
+    checks cover the moment after an install ("The installer").
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
 14. If the app puts a build on a client device over USB, the client keeps
@@ -3055,7 +3072,9 @@ the installer test's `--helper` holds it there).
   helper in an app's own tests answers it the same way.
 
 **The app's `update` forwards to it, and does nothing else.** Whatever the
-app's program is written in, Swift included, its `update` command:
+app's program is written in, Swift included, its `update` command hands
+over through ReleaseKit's forwarder alone, never a copy of it or of its
+lines (below), which:
 
 - finds `releasekit-update` beside its own executable, resolved through links,
   so in `RK_ROOT_DIR/bin`, never on `PATH`;
@@ -3133,9 +3152,12 @@ reach ReleaseKit's doctor", below).
 `rk_update_forward`, which does all of the above, both lines included, and
 never returns. Bash runs any file it can't start as a script of its own, so
 `rk_update_forward` asks `--start-check` only of an executable file starting
-as a program does (`#!`, or a Mach-O file's magic number), and runs the
-helper only when it answers; bash's own lines about one that doesn't never
-reach the caller. Should the helper then end 126 or 127 and no longer answer
+as a program does, its first four bytes, in the file's order, `23 21` (`#!`)
+and any two more, or one of six Mach-O magic numbers: `cf fa ed fe`, `ce fa
+ed fe`, `fe ed fa cf`, `fe ed fa ce` (a thin file, 64- or 32-bit, in its
+architecture's byte order), `ca fe ba be` or `ca fe ba bf` (a universal
+file, whose header is always big-endian). It runs the helper only when it
+answers; bash's own lines about one that doesn't never reach the caller. Should the helper then end 126 or 127 and no longer answer
 the check, it is one that can't be run after all, and says the second line:
 the helper passes those two statuses on from its installer or a checkout's
 package script, so neither alone means it didn't start. It names the app
@@ -3156,30 +3178,11 @@ case "${1:-}" in
 esac
 ```
 
-**A program in another language** (Swift, Crystal) copies both lines above
-verbatim, filling in `FOLDER` and `APP` and nothing else: the first only
-when nothing is at the helper's path (not when what is there isn't
-executable), the second when starting what is there fails for any reason,
-the error caught and the line said in its place, or when it doesn't answer
-`--start-check` as above, which it asks first: a file for another
-architecture can start and be killed at once, which a language's way of
-starting a program needn't report. Where its way of starting
-a program runs a file that isn't one through a shell, it first checks, as
-`rk_update_forward` does, that the helper is an executable file starting
-with `#!` or a Mach-O magic number, and says the second line otherwise. Its
-first four bytes, in the file's order, are then `23 21` and any two more, or
-one of six: `cf fa ed fe`, `ce fa ed fe`, `fe ed fa cf`, `fe ed fa ce` (a
-thin file, 64- or 32-bit, in its architecture's byte order), `ca fe ba be`
-or `ca fe ba bf` (a universal file, whose header is always big-endian).
-OBSERVED (Swift 6.4.4 Foundation's `Process.run()`, Crystal 1.18.2's
-`Process.run`): Swift's throws for a file that isn't a program, and
-Crystal's runs it through a shell. Every app, bash included, holds its
-built program to all of the above, each line word for word, with
-`make forwarder-test` ("The forwarder test").
-
-**Or, in place of a forwarder of its own, it runs ReleaseKit's,** the text
-of the vendored `scripts/update-forward.sh` embedded in the program when it
-is built, so it words, checks and waits out nothing itself:
+**A program in another language** (Swift, Crystal) runs ReleaseKit's
+forwarder too, never one of its own, and copies neither line nor the start
+check: the text of the vendored `scripts/update-forward.sh`, embedded in the
+program when it is built, as bash's command, so it words, checks and waits
+out nothing itself:
 
 ```text
 /bin/bash -c TEXT releasekit-forward update APP PROGRAM [WORD]...
@@ -3196,9 +3199,9 @@ to wait for. A forwarder in C linked into the program instead would lose the
 helper's status wherever the language's runtime reaps children itself, as
 Crystal's does. An exec gives up what the program holds that doesn't
 survive it (a lock on a file opened close-on-exec), so an app that holds
-something around its update copies the lines instead, or lets go of it in
-its step after the update: the exec never returns to the program, so that
-step is bash's, an `rk_after_update` the program puts in `TEXT` ahead of
+something around its update holds what survives the exec (a mark on disk,
+say) and lets go of it in its step after the update: the exec never returns
+to the program, so that step is bash's, an `rk_after_update` the program puts in `TEXT` ahead of
 the file's own text (a line of its own, then the file), which bash runs
 whether a helper started or not (`not-started`), reading what it
 needs from the environment the program gives bash, never from words spliced
@@ -3277,8 +3280,9 @@ always starts where the test runs.
   it: the forwarder test's check 4 fails. Any program that execs bash for
   `releasekit-forward update`, whatever its language, does the same.
 
-The program finds nothing on `PATH` for it, and `make forwarder-test` holds
-the built program to rule 13 as it does any other.
+The program finds nothing on `PATH` for it. Every app, bash included, holds
+its built program to all of the above, each line word for word, with
+`make forwarder-test` ("The forwarder test").
 
 **The app's `doctor`, when it has one, forwards the same way.** It hands to
 `releasekit-update --doctor` beside its own executable first, through
@@ -3351,8 +3355,8 @@ Every route to the doctor says the doctor's lines: with `--doctor` first,
 the update says the doctor's line when there is no helper, and the doctor's
 second when the one there can't be run, never the update's, exiting 1 as
 it does for those. `rk_update_forward` and ReleaseKit's forwarder run as
-`releasekit-forward update` do it themselves; a program that copies the
-lines copies all four and says the doctor's two for `update --doctor`.
+`releasekit-forward update` do it themselves, so no app words any of the
+four.
 `make forwarder-test` holds the update to passing `--doctor` through (its
 check 2) and to the doctor's lines for it (check 5), and with `--doctor`,
 the doctor to waiting out a lone signal (check 4) and to running it (checks

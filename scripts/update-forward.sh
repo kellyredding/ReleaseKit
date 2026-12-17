@@ -92,6 +92,16 @@ rk_doctor_forward_cant_run_line() {
     "$2" "$1" "$1"
 }
 
+# The one line a program in another language says when it runs this file's
+# text through /bin/bash (releasekit-forward, below) and /bin/bash itself
+# can't be started, the exec or the spawn failing: for its update and its
+# doctor alike, word for word, exit 1, never the system's words for why. Bash
+# never says it, being what failed; it is here so every app's words are the
+# kit's. Usage: rk_update_forward_no_bash_line APP
+rk_update_forward_no_bash_line() {
+  printf "Error: /bin/bash can't be started, so this copy of %s can't update itself or check its install.\n" "$1"
+}
+
 # Whether the helper's status after a run says it never started: 126 or 127,
 # which bash gives a program it couldn't start, and the helper no longer
 # answering --start-check. The helper passes on its installer's status, or a

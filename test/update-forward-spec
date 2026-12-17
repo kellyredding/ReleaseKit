@@ -322,6 +322,15 @@ rkt_check "rk_doctor_forward_cant_run_line APP FOLDER: the doctor's line for a h
 rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$doctor_cant_run_line" "$rkt_root/README.md"
 rkt_check "RULES.md's rule 13 quotes both doctor lines" \
   eval 'grep -qF -- "\`$doctor_line\`" "$rkt_root/RULES.md" && grep -qF -- "\`$doctor_cant_run_line\`" "$rkt_root/RULES.md"'
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+no_bash_line="$(. "$forward" && rk_update_forward_no_bash_line APP)"
+rkt_check "rk_update_forward_no_bash_line APP: the line for /bin/bash that can't be started, as the README gives it" \
+  test "$no_bash_line" = "Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install."
+rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$no_bash_line" "$rkt_root/README.md"
+rkt_check "RULES.md's rule 13 quotes it" grep -qF -- "\`$no_bash_line\`" "$rkt_root/RULES.md"
+rkt_check "test/fixtures/forwarder/exec-forward.c copies it, for its exec and its spawn" \
+  eval 'test "$(grep -cF "Error: /bin/bash can'"'"'t be started, so this copy of %s can'"'"'t update itself or check its install." "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 1 \
+    && test "$(grep -c "return no_bash();" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 2'
 rkt_check "sourcing it runs nothing and says nothing" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
 rkt_check "...sourced by a program called releasekit-forward, nothing either" \

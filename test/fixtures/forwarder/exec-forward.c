@@ -18,6 +18,14 @@
 
 extern char **environ;
 
+// The kit's line when /bin/bash itself can't be started, copied from the
+// README, for the update's exec and the doctor's spawn alike.
+static int no_bash(void) {
+    fprintf(stderr, "Error: /bin/bash can't be started, so this copy of %s can't update itself or check its install.\n",
+            "Example Tool");
+    return 1;
+}
+
 // bash's words: -c, the text, $0, then update or doctor, the app's name,
 // this program's path and the words after the flag.
 static char **forward_words(const char *what, char *self, int argc, char **argv, int after) {
@@ -46,13 +54,13 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[i], "--update") == 0) {
             execv("/bin/bash", forward_words("update", self, argc, argv, i + 1));
-            return 1;
+            return no_bash();
         }
         if (strcmp(argv[i], "--doctor") == 0) {
             pid_t pid;
             int status = 1;
             if (posix_spawn(&pid, "/bin/bash", NULL, NULL, forward_words("doctor", self, argc, argv, i + 1), environ) != 0)
-                return 1;
+                return no_bash();
             while (waitpid(pid, &status, 0) < 0) {}
             printf("the app's own checks: ok\n");
             return WIFEXITED(status) ? WEXITSTATUS(status) : 1;

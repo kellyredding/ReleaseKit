@@ -102,6 +102,13 @@ An app moving from 0.8 changes what each of these touches:
   once the update has ended whether a helper started or not, so a forwarder
   of the app's own that keeps it when none started fails it. An app with no
   such step changes nothing.
+- **A program that runs ReleaseKit's forwarder through `/bin/bash` says the
+  kit's line when bash itself can't be started** ("A program in another
+  language"): `Error: /bin/bash can't be started, so this copy of APP can't
+  update itself or check its install.`, exit 1, for its update's exec and
+  its doctor's spawn alike, where 0.8.0 gave it no words and it said its
+  own, or nothing. A program that copies the lines instead, or a bash app,
+  changes nothing.
 - **A stand-in helper in an app's own tests that does its work on any
   words still passes the start check, by doing that work during it**
   ("The app's `update` forwards to it"): the update runs it once with
@@ -2803,6 +2810,20 @@ second when the one there can't be run, and otherwise execs the helper with
 `--doctor` and the words, so the helper is the program's child and its
 status the child's. Sourced, the file runs nothing; run any other way, it
 exits 2 with its usage.
+
+Should `/bin/bash` itself not start, the exec for the update or the spawn
+for the doctor failing, no line of bash's can be said, so the program says
+the kit's line for that, word for word, on stderr, and exits 1, running
+nothing and never saying the system's words for why, for its update and its
+doctor alike:
+
+```text
+Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install.
+```
+
+It offers no remedy: installing the app again doesn't mend the system's own
+shell. `make forwarder-test` can't hold a program to it, as `/bin/bash`
+always starts where the test runs.
 
 - **Crystal** embeds it at compile time, `RK_FORWARD =
   {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward.sh") }}`

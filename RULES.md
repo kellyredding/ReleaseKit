@@ -163,8 +163,12 @@ is not checked there.
     `rk_after_update`; a program in another
     language runs that file's text, embedded when it is built, through
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, or
-    copies the lines and the check. Its `doctor`, when it has one, runs the
-    helper with `--doctor` first the same way, exits non-zero when it finds
+    copies the lines and the check. One that runs it, and finds `/bin/bash`
+    itself can't be started (its exec, or its doctor's spawn, fails), runs
+    nothing and exits 1, saying only this line, word for word, for its update
+    and its doctor alike, never the system's words for why:
+    `Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install.`
+    Its `doctor`, when it has one, runs the helper with `--doctor` first the same way, exits non-zero when it finds
     anything off, and says ReleaseKit's doctor lines on stderr, word for
     word, with none there:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`

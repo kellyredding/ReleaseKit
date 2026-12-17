@@ -12,7 +12,12 @@
 #
 #   . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
 #
-# The app sets first:
+# The app sets first, with an assembled installer each of the names
+# install.app.sh shares (RK_TOOL, RK_DISPLAY_NAME, RK_REPO, RK_ASSET,
+# RK_IDENTITY, RK_MIN_MACOS, RK_ARCHS, RK_BINARIES, RK_HELPERS and
+# RK_PRIVACY_GRANTS) once, there, where this reads them first (settings.sh,
+# rk_settings_shared); set as well where this sees it, a name must be the same
+# words:
 #
 #   RK_TOOL              its name: the archive's folder, and its main binary
 #   RK_ASSET             the archive's name, as its releases carry it
@@ -152,9 +157,9 @@ USAGE
 
 set -euo pipefail
 
-# Set once, in an assembled installer's install.app.sh, where the installer
-# needs them too.
-rk_settings_from_installer bin/package "$RK_ROOT" RK_MIN_MACOS RK_ARCHS RK_HELPERS || exit 2
+# The names an assembled installer's install.app.sh shares, set once, there
+# (settings.sh, rk_settings_shared_names), read before anything else.
+rk_settings_shared bin/package "$RK_ROOT" || exit 2
 for rkp_setting in RK_TOOL RK_ASSET RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkp_setting:-}" ]] || { echo "bin/package: the app sets no $rkp_setting" >&2; exit 2; }
 done
@@ -247,16 +252,9 @@ for rkp_word in ${RK_XCODE_COMPONENTS:-}; do
     || { echo "bin/package: RK_XCODE_COMPONENTS takes the names of Xcode's components, not '$rkp_word'" >&2; exit 2; }
 done
 # The privacy grants the app's bundles hold, for the install record, where
-# releasekit-update --doctor reads them: as bin/package sees RK_PRIVACY_GRANTS,
-# else, unset there, as an assembled installer's install.app.sh sets it.
-if [[ -n "${RK_PRIVACY_GRANTS+set}" ]]; then
-  rkp_grants="$RK_PRIVACY_GRANTS"
-elif [[ "$(rk_setting installer "$RK_ROOT")" == assembled ]]; then
-  rkp_grants="$(rk_install_app_value "$RK_ROOT" RK_PRIVACY_GRANTS)"
-else
-  rkp_grants=""
-fi
-read -r -a rkp_grant_words <<<"$rkp_grants"
+# releasekit-update --doctor reads them: as an assembled installer's
+# install.app.sh sets RK_PRIVACY_GRANTS, read above, or the app's settings.
+read -r -a rkp_grant_words <<<"${RK_PRIVACY_GRANTS:-}"
 for rkp_word in ${rkp_grant_words[@]+"${rkp_grant_words[@]}"}; do
   [[ "$rkp_word" == full-disk-access ]] \
     || { echo "bin/package: RK_PRIVACY_GRANTS takes full-disk-access, not '$rkp_word'" >&2; exit 2; }

@@ -804,6 +804,21 @@ printf '%s\n' 'RK_PRIVACY_GRANTS="full-disk-access"' >>"$app/install.app.sh"
 package
 rkt_check "an assembled installer's RK_PRIVACY_GRANTS, unset for bin/package: recorded" \
   manifest_has '  "privacy_grants": "full-disk-access",'
+# Every name install.app.sh shares, read there in the same way: the app's name
+# in messages, set there alone, and its archive's, set in both to other words.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_DISPLAY_NAME="Sample Tool"' >>"$app/install.app.sh"
+package
+rkt_check "RK_DISPLAY_NAME in install.app.sh alone: bin/package reads it there" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Packaging Sample Tool 0.0.1 ("'
+package RK_DISPLAY_NAME="Other Tool"
+rkt_check "RK_DISPLAY_NAME one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 \
+    && rkt_says "bin/package: RK_DISPLAY_NAME is '"'"'Other Tool'"'"' in the app'"'"'s settings but '"'"'Sample Tool'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
+printf '%s\n' 'RK_ASSET="sample-other.tar.gz"' >>"$app/install.app.sh"
+package
+rkt_check "RK_ASSET one thing in the app's settings, another in install.app.sh: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_ASSET is '"'"'sample-tool-darwin-arm64.tar.gz'"'"' in the app'"'"'s settings but '"'"'sample-other.tar.gz'"'"' in install.app.sh"'
 # RK_MIN_MACOS and RK_ARCHS, set once, in install.app.sh.
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 printf '%s\n' 'RK_MIN_MACOS=15' 'RK_ARCHS="arm64 x86_64"' >>"$app/install.app.sh"

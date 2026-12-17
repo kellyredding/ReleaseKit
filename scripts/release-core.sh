@@ -8,7 +8,11 @@
 #
 #   . "$root/vendor/ReleaseKit/scripts/release-core.sh" "$@"
 #
-# The app sets first:
+# The app sets first, with an assembled installer each of the names
+# install.app.sh shares (RK_TOOL, RK_DISPLAY_NAME, RK_REPO, RK_ASSET,
+# RK_IDENTITY, RK_MIN_MACOS, RK_ARCHS, RK_BINARIES, RK_HELPERS and
+# RK_PRIVACY_GRANTS) once, there, where this reads them first (settings.sh,
+# rk_settings_shared):
 #
 #   RK_TOOL              its name: the archive's folder, and its main binary,
 #                        which must answer --version with "RK_TOOL X.Y.Z"
@@ -138,9 +142,9 @@ USAGE
 
 set -euo pipefail
 
-# Set once, in an assembled installer's install.app.sh, where the installer
-# needs them too.
-rk_settings_from_installer bin/release "$RK_ROOT" RK_MIN_MACOS RK_ARCHS || exit 2
+# The names an assembled installer's install.app.sh shares, set once, there
+# (settings.sh, rk_settings_shared_names), read before anything else.
+rk_settings_shared bin/release "$RK_ROOT" || exit 2
 for rkr_setting in RK_TOOL RK_REPO RK_ASSET RK_IDENTITY RK_BINARY_ID_PREFIX RK_MIN_MACOS; do
   [[ -n "${!rkr_setting:-}" ]] || rk_usage_die "the app sets no $rkr_setting"
 done

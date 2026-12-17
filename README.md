@@ -83,6 +83,18 @@ An app moving from 0.7 changes what each of these touches:
   ("A gate's record"). A record written on 0.7.0 by an app whose `RK_TOOLS`
   lacks `make` holds another toolchain, so its gate runs again once, and is
   recorded anew. An app may drop `make` from `RK_TOOLS`.
+- **Every name an assembled installer shares is read from `install.app.sh`,
+  all ten, by every script that needs one** ("Settings and hooks", "Set once,
+  in `install.app.sh`"): `RK_TOOL`, `RK_DISPLAY_NAME`, `RK_REPO`, `RK_ASSET`,
+  `RK_IDENTITY`, `RK_MIN_MACOS`, `RK_ARCHS`, `RK_BINARIES`, `RK_HELPERS` and
+  `RK_PRIVACY_GRANTS`, where 0.7.0 read only the architectures, the
+  floor, the helpers and the grants there. `bin/release`, `bin/signing-identity` and
+  `signing-env.sh` read them too. Set in the app's own settings to other
+  words than `install.app.sh`'s, one is refused, exit 2; the same words still
+  pass. An app drops its second copy of each, and any line that sources
+  `install.app.sh` into its settings to reach them. An app that set
+  `RK_PRIVACY_GRANTS` empty where `bin/package` sees it, beside an
+  `install.app.sh` that names a grant, now records the grant.
 
 ### What 0.7.0 breaks
 
@@ -577,6 +589,7 @@ RK_TOOL="example-tool"
 RK_ASSET="example-tool-darwin-arm64.tar.gz"
 RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name>
 # RK_MIN_MACOS and RK_ARCHS: set once, in install.app.sh, which this reads
+# (with an assembled installer, RK_TOOL and RK_ASSET may be left to it too)
 RK_TOOLS="swift"                                 # beyond the core's own tools
 RK_PACKAGE_GATES="sweep specs-optimized"         # make targets, run beside the build
 rk_build() {                                     # prints each artifact's path
@@ -1854,6 +1867,23 @@ reaches ReleaseKit.
 | `RK_DEVICE_CERT_SHA256` | `device-push.sh` | no (`RK_KEYSTORE_CERT_SHA256`) | the release key's certificate SHA-256, lower case without colons, that a build must be signed with to be current or installed; `none` for a build no release key signs, whose signature is then never read |
 | `RK_DEVICE_ADB`, `RK_DEVICE_APKSIGNER` | `device-push.sh` | no (the SDK's under `ANDROID_HOME`, `platform-tools/adb` and the newest `build-tools/*/apksigner`; else `adb` and `apksigner` on `PATH`) | the device bridge, and what reads a build's signature |
 | `RK_DEVICE_SERIAL` | `device-push.sh` | no | which device to install on when several are attached and the app has no `rk_device_connect` |
+
+**Set once, in `install.app.sh`.** With an assembled installer, ten names
+are the installer's as well as the scripts': `RK_TOOL`, `RK_DISPLAY_NAME`,
+`RK_REPO`, `RK_ASSET`, `RK_IDENTITY`, `RK_MIN_MACOS`, `RK_ARCHS`,
+`RK_BINARIES`, `RK_HELPERS` and `RK_PRIVACY_GRANTS`. The app sets each once,
+in `install.app.sh`, and `bin/package`, `bin/release`,
+`bin/signing-identity` and `signing-env.sh` (so `sign.sh` and a script of the
+app's own that signs) read all ten from it first, in one shell, before
+anything else (`rk_settings_shared`, in `scripts/settings.sh`). A name the
+app's own settings leave unset or empty takes `install.app.sh`'s value; one
+set there too must be the same words, spacing aside, or the run is refused,
+exit 2, before anything: "bin/package: RK_ASSET is 'A' in the app's settings
+but 'B' in install.app.sh: set it once, in install.app.sh, which bin/package
+reads it from." `RK_CERTIFICATE` is read from it where signing needs it, as
+before, and `RK_RELEASE_SHA1`, which `bin/assemble` writes into `install.sh`,
+never: the pin keeps its own rules (`RK_CERTIFICATE`, above). With
+`installer=own`, the app sets each where its scripts see it.
 
 `bin/package` gives the app's build `RK_ROOT` (its root), `RK_LOG_DIR`,
 `rk_say` and `rk_run_logged NAME COMMAND...`, with gh's sign-in lent. An app's

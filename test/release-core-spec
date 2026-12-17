@@ -598,6 +598,15 @@ rkt_check "an install.sh pinned to another certificate: refused before the check
 installer_pins "RK_RELEASE_SHA1=\"$RKT_PIN\""
 dry_run
 rkt_check "an install.sh pinned to the release's certificate: goes on" test "$rkt_status" = 0
+# The names install.app.sh shares, read there first: the app's name in
+# messages, set there alone, then set in both to other words.
+installer_pins 'RK_DISPLAY_NAME="Sample Tool"'
+dry_run
+rkt_check "RK_DISPLAY_NAME in install.app.sh alone: bin/release reads it there" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Releasing Sample Tool 0.0.1"'
+refuses "RK_DISPLAY_NAME one thing in the app's settings, another in install.app.sh" 2 \
+  "bin/release: RK_DISPLAY_NAME is 'Other Tool' in the app's settings but 'Sample Tool' in install.app.sh: set it once, in install.app.sh, which bin/release reads it from." \
+  "${signing[@]}" RKT_DISPLAY_NAME="Other Tool" bin/release --dry-run
 installer_pins
 
 refuses "the main binary at a version other than VERSION's" 1 "sample-tool reports 'sample-tool 9.9.9', not 'sample-tool 0.0.1'" \

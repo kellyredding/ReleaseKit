@@ -897,6 +897,18 @@ rkt_check "RK_CERTIFICATE one file in the app's settings, another in install.app
 installer_certificate_case RK_RELEASE_SHA1="$der_sha1"
 rkt_check "a SHA-1 pin in the app's settings: install.app.sh's certificate not read in its place" \
   eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 where=RK_RELEASE_SHA1 in the app'"'"'s settings"'
+# The names install.app.sh shares, RK_TOOL among them, read there too, so
+# sign.sh and an app's own signing script get them.
+shared_case() {
+  rkt_run "$rkt_tmp" env -u RK_TOOL RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" "$@" bash -c \
+    '. "$RKT_SCRIPTS/signing-env.sh"; echo "tool=$RK_TOOL signing=$RK_SIGNING_NAME"'
+}
+shared_case
+rkt_check "RK_TOOL in install.app.sh alone: signing-env.sh reads it there, the signing's name after it" \
+  eval 'test "$rkt_status" = 0 && rkt_says "tool=sample-tool signing=sample-tool"'
+shared_case RK_TOOL=other-tool
+rkt_check "RK_TOOL one name in the app's settings, another in install.app.sh: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
 printf 'installer=own\n' >"$certs/root/releasekit.conf"
 installer_certificate_case
 rkt_check "installer=own: install.app.sh isn't read, so nothing is pinned" \
@@ -1080,6 +1092,23 @@ rkt_check "signing-identity pin, nothing pinned: rk_require_pin's refusal" \
 identity create RK_ROOT="$certs/root" RK_CERTIFICATE=certificates/release.der SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com
 rkt_check "signing-identity create, a certificate already at RK_CERTIFICATE: refused before 1Password" \
   eval 'test "$rkt_status" = 1 && rkt_says "the certificate certificates/release.der is already there" && test "$(rkt_calls op)" = 0'
+# RK_TOOL and RK_IDENTITY set once, in an assembled installer's install.app.sh,
+# read there first: the app's own settings name neither.
+mkdir -p "$rkt_tmp/identity-root"
+printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_IDENTITY="Sample Tool Release Signing"' >"$rkt_tmp/identity-root/install.app.sh"
+# Usage: identity_shared VERB [ENV]...
+identity_shared() {
+  local verb="$1"
+  shift
+  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_SCRIPTS="$scripts" RK_ROOT="$rkt_tmp/identity-root" "$@" bash -c \
+    'RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" "$0"' "$verb"
+}
+identity_shared --help
+rkt_check "signing-identity, RK_TOOL and RK_IDENTITY in install.app.sh alone: reads them there" \
+  eval 'test "$rkt_status" = 0 && rkt_says "signs sample-tool'"'"'s releases, \"Sample Tool Release Signing\"."'
+identity_shared pin RK_IDENTITY="Other Signing" RK_RELEASE_SHA1="$der_sha1"
+rkt_check "signing-identity, RK_IDENTITY one name in the app's settings, another in install.app.sh: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/signing-identity: RK_IDENTITY is '"'"'Other Signing'"'"' in the app'"'"'s settings but '"'"'Sample Tool Release Signing'"'"' in install.app.sh"'
 
 rm -f "${rkt_tmp:?}/logs/op-ended"
 began=$SECONDS

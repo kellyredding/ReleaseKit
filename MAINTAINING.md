@@ -336,6 +336,11 @@ says how in its README commit.
   helper leaves it no parent but the test itself, which it must never
   signal, so it signals itself then, the program it has become, and the
   signal is noted as having reached the helper.
+- The release the forwarder names to the helper, `RK_FORWARD_RELEASE`, lives
+  once, as `rkuf_release` in `scripts/update-forward.sh`: `test/forwarder`
+  reads it from the `update-forward.sh` beside it, which `bin/check` holds to
+  the same tag, and `test/update-forward-spec` holds it to the README's status
+  line, so pointing the README at a new version changes it too.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

@@ -1,8 +1,8 @@
-// A compiled app's update, forwarding to releasekit-update beside it as
-// RULES.md's rule 13 says, its two lines copied verbatim from the README,
+// A compiled app's update with a forwarder of its own, forwarding to
+// releasekit-update beside it, its two lines copied verbatim from the README,
 // and the doctor's two for update --doctor, and the helper asked
-// --start-check first, as the README says.
-// test/forwarder-compiled-spec builds it and holds it to test/forwarder.
+// --start-check first: every check kept, but not through ReleaseKit's
+// forwarder, so test/forwarder-compiled-spec holds it to failing check 1.
 #include <fcntl.h>
 #include <limits.h>
 #include <libgen.h>

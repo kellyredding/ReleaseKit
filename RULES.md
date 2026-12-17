@@ -200,7 +200,9 @@ is not checked there.
       `test/forwarder --app APP PROGRAM` (`make forwarder-test`), on a copy
       of it alone in a folder with a stand-in helper beside it, run with
       `update` (or the words `--update-command` gives, an app's flag). Check 1: the
-      helper runs as its child, never exec'd, and it waits for it; 2: the
+      helper runs as its child, never exec'd, and it waits for it, through
+      this release's forwarder, never a copy, which the stand-in tells by the
+      release the forwarder names to it; 2: the
       words after `update`, `--doctor` first among them, and stdin, reach the
       helper as given, SIGPIPE at its default; 3: it exits
       with the helper's status; 4: 128 + N after a signal N ends the helper,

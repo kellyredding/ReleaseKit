@@ -119,6 +119,7 @@ runs() {
   shift
   : >"$RKT_LOG"
   : >"$RKT_LOG.start"
+  : >"$RKT_LOG.release"
   rkt_status=0
   env -i PATH="$on_path:$(dirname "$shell"):/usr/bin:/bin" RKT_LOG="$RKT_LOG" RKT_FORWARD="$forward" \
     ${envs[@]+"${envs[@]}"} "$shell" "$program" "${rkt_sub:-update}" "$@" \
@@ -250,11 +251,13 @@ app let go"
     eval 'test "$rkt_status" = 1 \
       && test "$(tail -n 1 "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t check its install; install Example Tool again."'
   echo "update-forward.sh, $sh_name: the app's step after the update"
-  runs "$shell" "$root/example-tool" RKT_AFTER=: RKT_HELPER_EXIT=3 -- --version 1.2.3
+  runs "$shell" "$root/example-tool" RKT_AFTER='echo "<${RK_FORWARD_RELEASE-unset}>" >"$RKT_LOG.release"' RKT_HELPER_EXIT=3 -- --version 1.2.3
   rkt_check "$sh_name: rk_after_update runs once the helper has ended, given its status, before the app lets go; the exit is the helper's" \
     eval 'test "$rkt_status" = 3 && test "$(grep -v "^word\|^stdin\|^app [0-9]" "$RKT_LOG")" = "helper parent $(app_pid)
 after 3
 app let go"'
+  rkt_check "$sh_name: the forwarder's release, the helper's alone, never reaches rk_after_update" \
+    test "$(cat "$RKT_LOG.release")" = "<unset>"
   runs "$shell" "$root/example-tool" RKT_AFTER=: RKT_HELPER_EXIT=INT --
   rkt_check "$sh_name: after Ctrl-C ended the helper: rk_after_update 130, exit 130" \
     eval 'test "$rkt_status" = 130 && grep -qx "after 130" "$RKT_LOG"'
@@ -289,9 +292,11 @@ word </Applications/My Apps>"
     eval 'grep -qx "helper parent $(app_pid)" "$RKT_LOG" && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks" \
       && ! grep -q "the helper on PATH" "$RKT_LOG"'
   rkt_check "$sh_name: doctor: the helper's own lines, as they are" eval 'printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
-  rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=1 --
+  rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=1 RKT_OWN='echo "<${RK_FORWARD_RELEASE-unset}>" >"$RKT_LOG.release"' --
   rkt_check "$sh_name: doctor: a check of the helper's off (1): returned, the app's checks still run, exit 1" \
     eval 'test "$rkt_status" = 1 && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+  rkt_check "$sh_name: doctor: the forwarder's release, the helper's alone, never reaches the app's own checks" \
+    test "$(cat "$RKT_LOG.release")" = "<unset>"
   rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=ALONE --
   rkt_check "$sh_name: doctor: a TERM and an INT to the app alone while the helper runs: waited out, the app's checks after it, the helper's 4" \
     eval 'test "$rkt_status" = 4 && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks"'
@@ -350,6 +355,10 @@ rkt_check "RULES.md's rule 13 quotes it" grep -qF -- "\`$no_bash_line\`" "$rkt_r
 rkt_check "test/fixtures/forwarder/exec-forward.c copies it, for its exec and its spawn" \
   eval 'test "$(grep -cF "Error: /bin/bash can'"'"'t be started, so this copy of %s can'"'"'t update itself or check its install." "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 1 \
     && test "$(grep -c "return no_bash();" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 2'
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+release="$(. "$forward" && echo "$rkuf_release")"
+rkt_check "the release it hands the helper ($release) is the README's status line's, so a forwarder embedded from another release names another" \
+  eval 'test "$(sed -n "s/^v\([0-9][0-9.]*\)\. Holds .*/\1/p" "$rkt_root/README.md")" = "$release"'
 rkt_check "sourcing it runs nothing and says nothing" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
 rkt_check "...sourced by a program called releasekit-forward, nothing either" \

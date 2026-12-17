@@ -5,7 +5,7 @@
 # a spec's cases side by side. A spec sets here and rkt_tmp and sources
 # helpers.sh before this, defines its case_ functions, then calls
 # fwd_case_child (which ends a run of one case), fwd_prepare, the programs it
-# needs (fwd_stand_ins, fwd_build_compiled) and fwd_run_cases.
+# needs (fwd_stand_ins, fwd_build_compiled, fwd_copies) and fwd_run_cases.
 #
 # Each case_ function is one run of test/forwarder with the checks on what it
 # said, in a sandbox of its own. The cases run side by side, started through
@@ -161,6 +161,18 @@ fwd_build_compiled() {
   } >"$rkt_tmp/include/forward-text.h"
   xcrun clang -O2 -Wall -Werror -mmacosx-version-min=14 -arch arm64 -I "$rkt_tmp/include" \
     -o "$apps/exec-forward" "$here/fixtures/forwarder/exec-forward.c"
+}
+
+# Copies of ReleaseKit's forwarder that keep every check but its release, in
+# $apps, as forward.c is: its file without the line naming it, sourced by a
+# bash program; its file naming another, as a program that embedded a stale
+# one execs it; and a doctor of its own.
+fwd_copies() {
+  sed '/^rkuf_release=/d' "$rkt_root/scripts/update-forward.sh" >"$apps/copied-forward.sh"
+  sed 's/^rkuf_release=.*/rkuf_release=0.8.0/' "$rkt_root/scripts/update-forward.sh" >"$apps/stale-forward.sh"
+  stand_in copied "RK_DISPLAY_NAME='Example Tool'; . '$apps/copied-forward.sh'; rk_update_forward \"\$0\" \"\$@\""
+  stand_in stale "exec /bin/bash -c \"\$(cat '$apps/stale-forward.sh')\" releasekit-forward update 'Example Tool' \"\$0\" \"\$@\""
+  doctor_in doctor-copy 'trap : INT QUIT HUP TERM; s=0; "$h" --doctor "$@" || s=$?; exit "$s"'
 }
 
 # Every case, side by side: as many at once as rkt_part_jobs says, through

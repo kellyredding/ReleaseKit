@@ -228,9 +228,19 @@ An app moving from 0.8 changes what each of these touches:
   language, drops it and runs the kit's: a bash program
   `rk_update_forward`, any other that exec. What it held around the update
   it lets go of in an `rk_after_update` in `TEXT`. `make forwarder-test`
-  can't tell a copy that keeps every check from the kit's forwarder, so it
-  fails none; the rule holds it. A bash app on `rk_update_forward`, and a
+  now fails a copy (below). A bash app on `rk_update_forward`, and a
   program already on `releasekit-forward update`, changes nothing.
+- **A forwarder of the app's own, in any language, now fails `make
+  forwarder-test`** ("The forwarder test"): ReleaseKit's forwarder names its
+  release to the helper on every run, and the test's stand-in requires it,
+  so a copy that keeps every check, or the kit's forwarder embedded from
+  another release (a copy of the text kept in the app's own tree), fails
+  check 1, and given `--doctor` a doctor's fails check 6, each saying the
+  program's update or doctor doesn't hand over through this release's
+  forwarder. The app drops its copy and runs the kit's, as above, embedding
+  the vendored file each time it builds. A bash app on `rk_update_forward`
+  and `rk_doctor_forward`, and a program that embeds the vendored file for
+  `releasekit-forward`, changes nothing.
 - **`RK_APPROVAL_NAMES` defaults to `RK_DISPLAY_NAME` and `RK_TOOL`, in
   that order, a name the two share counted once** ("Words that name the
   app"), where 0.8.0's default was `RK_TOOL` alone: words naming the app by
@@ -2930,6 +2940,10 @@ The stand-in logs and exits, and answers `--start-check` as
 helper runs. Vendored, it reads the lines from the vendored
 `update-forward.sh`. It prints one line per check and exits 1 at the first
 failure, keeping the sandbox for inspection; 2 for words it doesn't take.
+On every run it requires the release ReleaseKit's forwarder names to it, so
+a copy of the forwarder, in any language and every check kept, or one
+embedded from another release fails check 1 (check 6 for the doctor), saying
+the program's update doesn't hand over through this release's forwarder.
 
 ## ReleaseUpdate
 

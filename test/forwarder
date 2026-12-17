@@ -36,7 +36,9 @@
 # Checks, one line each:
 #   1  the helper beside the program runs as its child, never exec'd and
 #      never a releasekit-update PATH finds (a decoy is first on PATH), and
-#      the program ends only once the helper has
+#      the program ends only once the helper has; through this release's
+#      forwarder, which names its release to every run of the helper, never a
+#      copy of it or one embedded from another release
 #   2  the words after update reach the helper as they were given, unparsed,
 #      --version (which the app takes as its own too) first, an empty one and
 #      one with spaces included, and --doctor first, so update --doctor runs
@@ -68,7 +70,7 @@
 #      holds a doctor command to
 # and, with --doctor:
 #   6  doctor runs the helper beside the program as its child, --doctor its
-#      first word, SIGPIPE at its default
+#      first word, SIGPIPE at its default, through this release's forwarder
 #   7  doctor exits non-zero when the helper finds something off (exit 1)
 #   8  with no helper beside it, doctor says ReleaseKit's doctor line
 #      (rk_doctor_forward_line), naming APP and the folder, on stderr, a line
@@ -196,7 +198,9 @@ fw_log="$fw_sandbox/helper.log"
 mkdir -p "$fw_bin" "$fw_sandbox/home" "$fw_sandbox/tmp"
 cp "$fw_program" "$fw_copy"
 chmod +x "$fw_copy"
-# The stand-in helper: answers --start-check alone as releasekit-update does,
+# The stand-in helper: notes any run, the start check's too, whose
+# RK_FORWARD_RELEASE isn't this release's, as the kit's forwarder hands it;
+# answers --start-check alone as releasekit-update does,
 # logging it apart; otherwise logs its pid, its parent's, each word, its
 # stdin, whether SIGPIPE ends a command of its own that writes to a closed
 # pipe (141) or is ignored, and whether check 9's path is in place, then does
@@ -211,6 +215,8 @@ cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
 log="$here/../../helper.log"
+read -r release <"$here/../../forwarder.release"
+[ "${RK_FORWARD_RELEASE-}" = "$release" ] || echo "run without this release's forwarder: $*" >>"$here/../../forwarder.log"
 if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
   echo "start check, parent $PPID" >>"$here/../../start.log"
   echo "releasekit-update starts"
@@ -301,6 +307,10 @@ chmod +x "$fw_sandbox/releasekit-update"
 # This test's own process, the parent of every program it runs, which the
 # stand-in never signals.
 echo "$$" >"$fw_sandbox/forwarder.pid"
+# The release the stand-in requires the forwarder to name on each run, read
+# from the update-forward.sh vendored beside this test, so of the same tag.
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+(. "$fw_here/../scripts/update-forward.sh" && echo "$rkuf_release") >"$fw_sandbox/forwarder.release"
 # A decoy releasekit-update first on PATH, which logs that it ran: the
 # program must run the helper beside it, never one PATH finds.
 fw_decoy="$fw_sandbox/path-bin"
@@ -326,6 +336,7 @@ fw_run() {
   : >"$fw_log"
   : >"$fw_decoy_log"
   : >"$fw_sandbox/start.log"
+  : >"$fw_sandbox/forwarder.log"
   if [ -n "$fw_after" ]; then
     mkdir -p "$(dirname "$fw_sandbox/home/$fw_after")"
     : >"$fw_sandbox/home/$fw_after"
@@ -391,7 +402,17 @@ fw_check_1() {
     || fw_fail "1 the program exec'd the helper (it ran as the program's own process, $fw_pid); run it as a child"
   [ "${fw_line#* parent }" = "$fw_pid" ] \
     || fw_fail "1 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
-  fw_ok "1 the helper beside the program runs as its child, never one on PATH, and the program waits for it"
+  fw_through 1 update rk_update_forward
+  fw_ok "1 the helper beside the program runs as its child, never one on PATH, through this release's forwarder, and the program waits for it"
+}
+
+# The last run's helper, its start check included, was run by this release's
+# forwarder, which names its release to it (RK_FORWARD_RELEASE): a copy of it,
+# or one embedded from another release, doesn't. Usage: fw_through CHECK WHAT
+# BASH, WHAT the update or the doctor, BASH the function a bash program calls
+fw_through() {
+  [ ! -s "$fw_sandbox/forwarder.log" ] \
+    || fw_fail "$1 the program's $2 doesn't hand over through this release's forwarder, so it is a copy, or one embedded from another release: call $3, or run releasekit-forward $2 with the vendored update-forward.sh embedded when it is built"
 }
 
 fw_check_2() {
@@ -547,7 +568,8 @@ fw_check_6() {
     || fw_fail "6 doctor ran the helper without --doctor first: $fw_log"
   grep -qx 'sigpipe 141' "$fw_log" \
     || fw_fail "6 doctor started the helper with SIGPIPE ignored: set SIGPIPE back to its default before starting it, or bash for ReleaseKit's forwarder"
-  fw_ok "6 doctor runs the helper beside the program as its child, --doctor first, SIGPIPE at its default"
+  fw_through 6 doctor rk_doctor_forward
+  fw_ok "6 doctor runs the helper beside the program as its child, --doctor first, SIGPIPE at its default, through this release's forwarder"
 }
 
 fw_check_7() {

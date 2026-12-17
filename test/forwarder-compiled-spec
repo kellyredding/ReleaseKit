@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034,SC2317 # each stand-in program is expanded when it runs; fails_line is read in eval; each case_ function is called by its name
 # test/forwarder against the two compiled stand-in apps, the only ones this
-# kit builds: a compiled program (fixtures/forwarder/forward.c) and a compiled
-# one whose update and doctor are flags, exec'ing bash with the file's text
-# embedded (fixtures/forwarder/exec-forward.c), pass; run with the words of
+# kit builds: a compiled one whose update and doctor are flags, exec'ing bash
+# with the file's text embedded (fixtures/forwarder/exec-forward.c), passes; a
+# compiled forwarder of its own (fixtures/forwarder/forward.c) fails check 1,
+# and keeps check 5's lines, as do copies of the kit's forwarder in bash, a
+# stale one among them, and a doctor of its own check 6; run with the words of
 # the other, or for another app, each fails the check that holds it; and a
 # one-word update command exits 2. The other forwarders are bash programs,
 # in test/forwarder-bash-spec and test/forwarder-fails-spec. The setup, and
@@ -23,16 +25,11 @@ fi
 # shellcheck source=SCRIPTDIR/lib/forwarder-setup.sh
 . "$here/lib/forwarder-setup.sh"
 
-case_1keep_02_compiled() {
-  forwarder --app "Example Tool" "$apps/forward"
-  rkt_check "a compiled program, its two lines copied from the README: passes" \
-    eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forward passes"'
-  rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
-}
 case_1keep_04_flags() {
   forwarder --app "Example Tool" "${flags[@]}" "$apps/exec-forward"
   rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 too" \
     eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+  rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
   rkt_check "...--version after --update reaching the helper, the words after the flag named" \
     rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
   rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
@@ -50,9 +47,27 @@ case_2fail_17_other_app() {
   fails "the line naming another app" 5 "with no helper beside it, update said other than ReleaseKit's line"
 }
 case_2fail_27_compiled_doctor_lines() {
-  forwarder --app "Example Tool" "$apps/forward"
+  forwarder --app "Example Tool" --only-check 5 "$apps/forward"
   rkt_check "...a compiled program, the doctor's two lines copied too: check 5 holds update --doctor to them" \
     rkt_says "and update --doctor the doctor's line for each"
+}
+case_2fail_35_compiled_copy() {
+  forwarder --app "Example Tool" "$apps/forward"
+  fails "a compiled forwarder of its own, its lines and checks copied from the README" 1 \
+    "the program's update doesn't hand over through this release's forwarder"
+}
+case_2fail_36_copied() {
+  forwarder --app "Example Tool" "$apps/copied"
+  fails "a bash copy of the forwarder, every check kept" 1 "the program's update doesn't hand over through this release's forwarder"
+}
+case_2fail_37_stale() {
+  forwarder --app "Example Tool" "$apps/stale"
+  fails "the forwarder embedded from another release, its release another's" 1 \
+    "the program's update doesn't hand over through this release's forwarder"
+}
+case_2fail_38_doctor_copy() {
+  forwarder --app "Example Tool" --only-check 6 --doctor "$apps/doctor-copy"
+  fails "--doctor, a doctor of its own" 6 "the program's doctor doesn't hand over through this release's forwarder"
 }
 
 case_3words_02_one_word_command() {
@@ -64,6 +79,7 @@ case_3words_02_one_word_command() {
 fwd_case_child
 fwd_prepare
 fwd_build_compiled
+fwd_copies
 fwd_run_cases "$here/forwarder-compiled-spec"
 
 rkt_done forwarder-compiled-spec

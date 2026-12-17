@@ -23,6 +23,11 @@
 # program's own after the update goes in an rk_after_update defined in TEXT
 # ahead of this file's.
 
+# This forwarder's release, the README status line's, handed to the helper
+# alone as RK_FORWARD_RELEASE: releasekit-update ignores it, and
+# test/forwarder's stand-in requires it, so a copy or another release's fails.
+rkuf_release=0.9.0
+
 # The one line every app's update says when there is no releasekit-update
 # beside it, the same word for word whatever the program is written in.
 # APP is the app's name, FOLDER the folder its program is in, links resolved.
@@ -74,7 +79,7 @@ rk_update_forward_runnable() {
 # Usage: rk_update_forward_starts HELPER
 rk_update_forward_starts() {
   local rkuf_said
-  rkuf_said="$(exec 2>/dev/null; "$1" --start-check </dev/null)" || return 1
+  rkuf_said="$(exec 2>/dev/null; RK_FORWARD_RELEASE="$rkuf_release" "$1" --start-check </dev/null)" || return 1
   [[ "$rkuf_said" == "releasekit-update starts" ]]
 }
 
@@ -143,7 +148,7 @@ rk_update_forward_run() {
   rkuf_traps="$(trap -p INT QUIT HUP TERM)"
   trap : INT QUIT HUP TERM
   rkuf_status=0
-  "$@" || rkuf_status=$?
+  RK_FORWARD_RELEASE="$rkuf_release" "$@" || rkuf_status=$?
   trap - INT QUIT HUP TERM
   eval "$rkuf_traps"
 }
@@ -265,5 +270,5 @@ if [[ -z "${BASH_SOURCE[0]:-}" && "$0" == releasekit-forward ]]; then
     rk_doctor_forward_cant_run_line "$RK_DISPLAY_NAME" "$rkuf_folder" >&2
     exit 1
   fi
-  exec "$rkuf_folder/releasekit-update" --doctor "${@:4}"
+  RK_FORWARD_RELEASE="$rkuf_release" exec "$rkuf_folder/releasekit-update" --doctor "${@:4}"
 fi

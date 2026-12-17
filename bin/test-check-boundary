@@ -19,18 +19,25 @@ tcb_fail() {
   failures=$((failures + 1))
 }
 
-# A fresh copy of what this checkout tracks or would take (never what it
-# ignores), as a git checkout of its own with nothing committed, at $tmp/copy.
+cases=0
+
+# What this checkout tracks or would take (never what it ignores), taken once
+# at $tmp/pristine.
+mkdir "$tmp/pristine"
+(cd "$root" && git ls-files --cached --others --exclude-standard -z | xargs -0 tar -cf -) | (cd "$tmp/pristine" && tar -xf -)
+
+# A fresh copy of it, as a git checkout of its own with nothing committed, at
+# $tmp/copy.
 tcb_copy() {
   rm -rf "${tmp:?}/copy"
-  mkdir "$tmp/copy"
-  (cd "$root" && git ls-files --cached --others --exclude-standard -z | xargs -0 tar -cf -) | (cd "$tmp/copy" && tar -xf -)
+  cp -cR "$tmp/pristine" "$tmp/copy" 2>/dev/null || cp -R "$tmp/pristine" "$tmp/copy"
   git -C "$tmp/copy" init -q
 }
 
 # Usage: tcb_passes WHAT
 tcb_passes() {
   tcb_run
+  cases=$((cases + 1))
   [ "$tcb_status" = 0 ] || tcb_fail "$1 fails: $tcb_output"
 }
 
@@ -40,9 +47,9 @@ tcb_run() {
   tcb_output="$("$root/bin/check-boundary" "$tmp/copy" 2>&1)" || tcb_status=$?
 }
 
-# Usage: tcb_refuses WHAT EXPECTED-IN-OUTPUT
-tcb_refuses() {
-  tcb_run
+# The last run refused, and said EXPECTED. Usage: tcb_reported WHAT EXPECTED-IN-OUTPUT
+tcb_reported() {
+  cases=$((cases + 1))
   if [ "$tcb_status" != 1 ]; then
     tcb_fail "$1 exits $tcb_status, not 1"
   elif [[ $tcb_output != *"$2"* ]]; then
@@ -50,8 +57,26 @@ tcb_refuses() {
   fi
 }
 
+# The last run, of a copy where many files were planted, said nothing of FILE.
+# Usage: tcb_cleared WHAT FILE
+tcb_cleared() {
+  cases=$((cases + 1))
+  if [ "$tcb_status" != 0 ] && [ "$tcb_status" != 1 ]; then
+    tcb_fail "$1 exits $tcb_status: $tcb_output"
+  elif [[ $tcb_output == *"$2"* ]]; then
+    tcb_fail "the near miss or placeholder $1 fails: $tcb_output"
+  fi
+}
+
+# Usage: tcb_refuses WHAT EXPECTED-IN-OUTPUT
+tcb_refuses() {
+  tcb_run
+  tcb_reported "$@"
+}
+
 tcb_copy
 tcb_run
+cases=$((cases + 1))
 [ "$tcb_status" = 0 ] || tcb_fail "the clean copy fails: $tcb_output"
 
 refused=(
@@ -67,10 +92,17 @@ refused=(
   'tail1a2b3.ts''.net' 'build-box.tail1a2b3.ts''.net' 'https://build-box.acme-corp.ts''.net:8443' 'build-box.example.ts''.net'
   '/Us''ers/pat' '/Us''ers/pat/projects/app' '/Us''ers/examples' '/Users/example /Us''ers/pat'
 )
+tcb_copy
+n=0
 for word in "${refused[@]}"; do
-  tcb_copy
-  printf 'import Foundation\n\n%s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
-  tcb_refuses "'$word'" "Sources/ReleaseUpdate/Planted.swift:3:"
+  n=$((n + 1))
+  printf 'import Foundation\n\n%s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted-$n.swift"
+done
+tcb_run
+n=0
+for word in "${refused[@]}"; do
+  n=$((n + 1))
+  tcb_reported "'$word'" "Sources/ReleaseUpdate/Planted-$n.swift:3:"
 done
 
 tcb_copy
@@ -85,26 +117,32 @@ tcb_copy
 tcb_refuses "a file named for a tailnet host" "test/fixtures/build-box"
 
 # shellcheck disable=SC2016 # a placeholder may be a variable, kept literal
-for word in 'GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+' \
-  'react@18.3.1' '"${list[@]}"' '1password.com' 'notes.ts' '/Users' '/usr/local' \
-  'example@example.com' 'pat@example.org' 'pat@mail.example.net' 'pat@build.test' 'pat@host.invalid' 'Pat <pat@example.com>.' \
-  'example.1password.com' 'Example.1password.ca' '<account>.1password.com' \
-  'op://Vault/Item' 'op://Vault/Item/field' 'op://Vault' 'op://VAULT/ITEM' 'op://vault/item' 'op://Example/Item' \
-  'op://<vault>/<item>' 'op://$VAULT/$ITEM' 'op://${vault}/${item}' \
-  'example.ts.net' 'example.example.ts.net' '<host>.example.ts.net' '<host>.<tailnet>.ts.net' 'https://example.ts.net:8443' \
-  '/Users/example' '/Users/example/my app' '/Users/name' '/Users/Shared/Data' '/Users/<name>' '/Users/$USER' '/Users/${USER}'; do
-  tcb_copy
-  printf 'import Foundation\n\n// %s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
-  tcb_run
-  [ "$tcb_status" = 0 ] || tcb_fail "the near miss or placeholder '$word' fails: $tcb_output"
+near_misses=('GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+'
+  'react@18.3.1' '"${list[@]}"' '1password.com' 'notes.ts' '/Users' '/usr/local'
+  'example@example.com' 'pat@example.org' 'pat@mail.example.net' 'pat@build.test' 'pat@host.invalid' 'Pat <pat@example.com>.'
+  'example.1password.com' 'Example.1password.ca' '<account>.1password.com'
+  'op://Vault/Item' 'op://Vault/Item/field' 'op://Vault' 'op://VAULT/ITEM' 'op://vault/item' 'op://Example/Item'
+  'op://<vault>/<item>' 'op://$VAULT/$ITEM' 'op://${vault}/${item}'
+  'example.ts.net' 'example.example.ts.net' '<host>.example.ts.net' '<host>.<tailnet>.ts.net' 'https://example.ts.net:8443'
+  '/Users/example' '/Users/example/my app' '/Users/name' '/Users/Shared/Data' '/Users/<name>' '/Users/$USER' '/Users/${USER}')
+tcb_copy
+n=0
+for word in "${near_misses[@]}"; do
+  n=$((n + 1))
+  printf 'import Foundation\n\n// %s\n' "$word" >"$tmp/copy/Sources/ReleaseUpdate/Near-$n.swift"
+done
+tcb_run
+n=0
+for word in "${near_misses[@]}"; do
+  n=$((n + 1))
+  tcb_cleared "'$word'" "Sources/ReleaseUpdate/Near-$n.swift"
 done
 
 url='https://github.com/kellyredding/ReleaseKit.git'
 tcb_copy
 printf '\n%s\n' "$url" >>"$tmp/copy/README.md"
 printf '\n%s\n' "$url" >>"$tmp/copy/MAINTAINING.md"
-tcb_run
-[ "$tcb_status" = 0 ] || tcb_fail "the repository's URL in README.md and MAINTAINING.md fails: $tcb_output"
+tcb_passes "the repository's URL in README.md and MAINTAINING.md"
 tcb_copy
 printf '// %s\n' "$url" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
 tcb_refuses "the repository's URL in a .swift file" "Planted.swift:1:"
@@ -151,6 +189,7 @@ tcb_refuses "a local workspace config git doesn't ignore" ".k""x.local:1:"
 tcb_copy
 rm -rf "${tmp:?}/copy/.git"
 tcb_run
+cases=$((cases + 1))
 [ "$tcb_status" = 2 ] && [[ $tcb_output == *"is not the top of a git checkout"* ]] \
   || tcb_fail "a folder that isn't a git checkout isn't refused with 2: $tcb_status $tcb_output"
 
@@ -182,4 +221,4 @@ if [ "$failures" -ne 0 ]; then
   echo "test-check-boundary: $failures failed" >&2
   exit 1
 fi
-echo "test-check-boundary: ok"
+echo "test-check-boundary: ok ($cases cases)"

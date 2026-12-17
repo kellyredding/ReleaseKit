@@ -53,16 +53,28 @@ cb_patterns=(
   -e '/Users/[A-Za-z0-9_]'
 )
 
-# Text less its placeholders (MAINTAINING.md, "The boundary"), one for one, so
-# a real name beside one on a line is still refused. Usage: cb_placeholders
+# The placeholders (MAINTAINING.md, "The boundary"): what matches, and what
+# stays of it, one for one.
+cb_ph_re=(
+  '[A-Za-z0-9._%+-]+@(([A-Za-z0-9-]+\.)*example\.(com|org|net)|([A-Za-z0-9-]+\.)+(test|example|invalid|localhost))([^A-Za-z0-9_-]|$)'
+  '(^|[^A-Za-z0-9.-])([Ee]xample|EXAMPLE)\.1password\.(com|ca|eu)'
+  'op://([Vv]ault|VAULT|[Ee]xample|EXAMPLE)([^A-Za-z0-9_-]|$)'
+  '(^|[^A-Za-z0-9.-])(([Ee]xample|EXAMPLE|<[A-Za-z0-9_-]+>)\.)+ts\.net'
+  '/Users/([Ee]xample|EXAMPLE|name|Shared)([^A-Za-z0-9._-]|$)'
+)
+cb_ph_keep=('\6' '\1' '\2' '\1' '\2')
+
+# Text less its placeholders, one for one, so a real name beside one on a line
+# is still refused. Usage: cb_placeholders
 cb_placeholders() {
-  sed -E \
-    -e 's#[A-Za-z0-9._%+-]+@(([A-Za-z0-9-]+\.)*example\.(com|org|net)|([A-Za-z0-9-]+\.)+(test|example|invalid|localhost))([^A-Za-z0-9_-]|$)#\6#g' \
-    -e 's#(^|[^A-Za-z0-9.-])([Ee]xample|EXAMPLE)\.1password\.(com|ca|eu)#\1#g' \
-    -e 's#op://([Vv]ault|VAULT|[Ee]xample|EXAMPLE)([^A-Za-z0-9_-]|$)#\2#g' \
-    -e 's#(^|[^A-Za-z0-9.-])(([Ee]xample|EXAMPLE|<[A-Za-z0-9_-]+>)\.)+ts\.net#\1#g' \
-    -e 's#/Users/([Ee]xample|EXAMPLE|name|Shared)([^A-Za-z0-9._-]|$)#\2#g'
+  local script=() i
+  for i in "${!cb_ph_re[@]}"; do script+=(-e "s#${cb_ph_re[$i]}#${cb_ph_keep[$i]}#g"); done
+  sed -E "${script[@]}"
 }
+
+# The same matches as grep's patterns, to find the files a placeholder touches.
+cb_ph_find=()
+for cb_i in "${!cb_ph_re[@]}"; do cb_ph_find+=(-e "${cb_ph_re[$cb_i]}"); done
 
 # The text of FILE as the check reads it, less its placeholders: README.md and
 # MAINTAINING.md less the repository's URL, LICENSE less the holder's name on
@@ -77,6 +89,7 @@ cb_text() {
 
 hits=""
 paths=""
+files=()
 cd "$dir"
 while IFS= read -r -d '' file; do
   case "$file" in bin/check-boundary|bin/test-check-boundary) continue ;; esac
@@ -86,12 +99,40 @@ while IFS= read -r -d '' file; do
   [ -e "$file" ] || [ -L "$file" ] || continue
   paths+="$file"$'\n'
   [ -f "$file" ] && [ ! -L "$file" ] || continue
-  # Binary files are skipped, as grep -I skips them.
-  grep -Iq . "$file" 2>/dev/null || continue
-  found="$(cb_text "$file" | grep -nE "${cb_patterns[@]}" || true)"
-  # shellcheck disable=SC2001 # a prefix on every line of several
-  [ -z "$found" ] || hits+="$(sed "s|^|$file:|" <<<"$found")"$'\n'
+  files+=("$file")
 done < <(git ls-files --cached --others --exclude-standard -z)
+
+# A file no placeholder or special text touches is held to the patterns as it
+# is, every such file by one grep; the others, each as cb_text reads it. Binary
+# files are skipped, as grep -I skips them.
+if [ ${#files[@]} -gt 0 ]; then
+  touched="$(printf '%s\0' "${files[@]}" | xargs -0 grep -lIE "${cb_ph_find[@]}" -- || true)"
+  plain=()
+  special=()
+  for file in "${files[@]}"; do
+    case "$file" in
+      README.md|MAINTAINING.md|LICENSE) special+=("$file"); continue ;;
+    esac
+    case $'\n'"$touched"$'\n' in
+      *$'\n'"$file"$'\n'*) special+=("$file") ;;
+      *) plain+=("$file") ;;
+    esac
+  done
+  if [ ${#plain[@]} -gt 0 ]; then
+    found="$(printf '%s\0' "${plain[@]}" | xargs -0 grep -InHIE "${cb_patterns[@]}" -- || true)"
+    [ -z "$found" ] || hits+="$found"$'\n'
+  fi
+  if [ ${#special[@]} -gt 0 ]; then
+    for file in "${special[@]}"; do
+      grep -Iq . "$file" 2>/dev/null || continue
+      found="$(cb_text "$file" | grep -nE "${cb_patterns[@]}" || true)"
+      # shellcheck disable=SC2001 # a prefix on every line of several
+      [ -z "$found" ] || hits+="$(sed "s|^|$file:|" <<<"$found")"$'\n'
+    done
+  fi
+  hits="$(printf '%s' "$hits" | LC_ALL=C sort -s -t: -k1,1 -k2,2n)"
+  [ -z "$hits" ] || hits+=$'\n'
+fi
 names="$(printf '%s' "$paths" | cb_placeholders | grep -E "${cb_patterns[@]}" || true)"
 
 if [ -n "$hits$names" ]; then

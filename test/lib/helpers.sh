@@ -42,23 +42,39 @@ rkt_run() {
 }
 
 # Runs COMMAND... in DIR at a terminal of its own, script(1)'s, typing ANSWER
-# and a return once it asks ("Type yes") or refuses ("bin/release: "), or
-# after 10 seconds: typed sooner, the terminal's setup could drop it. What the
-# terminal showed is in $rkt_tmp/out; sets rkt_status.
+# and a return once it asks ("Type yes") or refuses ("bin/release: "), or has
+# ended without either: typed sooner, the terminal's setup could drop it, and
+# how long it takes to ask is the machine's load's to say. Only a hang ends
+# the wait otherwise: after 60 seconds nothing is typed, the command is
+# stopped, and "timed out" is said and left in $rkt_tmp/out, status 124. What
+# the terminal showed is in $rkt_tmp/out; sets rkt_status.
 # Usage: rkt_at_terminal DIR ANSWER COMMAND...
 rkt_at_terminal() {
-  local dir="$1" answer="$2" tries=0
+  local dir="$1" answer="$2" pidfile="$rkt_tmp/at-terminal.pid" pid deadline=$((SECONDS + 60))
   shift 2
   : >"$rkt_tmp/out"
+  rm -f "${pidfile:?}" "${pidfile:?}.timed-out"
   rkt_status=0
+  # The command's pid, left by the shell that becomes script(1), is how the
+  # typing sees it end; no pid yet is not started yet.
   # shellcheck disable=SC2094 # the typing waits on what the terminal has shown
-  {
-    while ! grep -qE 'Type yes|bin/release: ' "$rkt_tmp/out" && [ "$tries" -lt 100 ]; do
+  { {
+    while ! grep -qE 'Type yes|bin/release: ' "$rkt_tmp/out"; do
+      pid="$(cat "$pidfile" 2>/dev/null || true)"
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        : >"$pidfile.timed-out"
+        [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+        exit 0
+      fi
       sleep 0.1
-      tries=$((tries + 1))
     done
     printf '%s\n' "$answer"
-  } | (cd "$dir" && exec /usr/bin/script -q /dev/null "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  } | (cd "$dir" && exec /bin/sh -c 'echo "$$" >"$0" && exec /usr/bin/script -q /dev/null "$@"' "$pidfile" "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?; } 2>/dev/null
+  if [ -f "$pidfile.timed-out" ]; then
+    rkt_status=124
+    echo "rkt_at_terminal: timed out after 60 s waiting for the prompt or the end of: $*" | tee -a "$rkt_tmp/out" >&2
+  fi
 }
 
 # The last output holds TEXT, or is shown.

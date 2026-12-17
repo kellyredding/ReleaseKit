@@ -177,6 +177,22 @@ for signed_out in \
   each "signed out (${signed_out:28:30})" signedout RKT_STOP=yes
 done
 
+# Signed out partway through the wait, after two asks still waiting on an
+# approval: the third ask's sign-out ends the wait there, as one at the first
+# ask does, with nothing more asked, slept or said, and STOP not asked of it.
+signed_out="[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions"
+printf '%s\n' "[ERROR] not yet" "[ERROR] not yet" "$signed_out" "[ERROR] not yet" >"$answers"
+signed_out_mid_wait() {
+  rkt_check "$1: returns 1, signedout, op's line" test "$(result)" = "status=1 ended=signedout error=$signed_out"
+  rkt_check "$1: three asks, the two pauses before the sign-out and none after" test "$(asks)/$(sleeps)" = "3/3 3 "
+  rkt_check "$1: says to approve and how long it waits, once each, and no last line" said "$approve
+$waiting"
+  rkt_check "$1: STOP asked of the two waiting failures alone" test "$(grep -c . "$rkt_tmp/asks.stop")" = 2
+  rkt_check "$1: nothing on stdout, nothing left in TMPDIR" test "$(quiet && left_in_tmp)" = 0
+}
+each "signed out mid-wait" signed_out_mid_wait RKT_STOP=no
+each "signed out mid-wait, under set -euo pipefail" signed_out_mid_wait RKT_STOP=no RKT_STRICT=1
+
 printf '%s\n' missing >"$answers"
 op_missing() {
   rkt_check "$1: returns 1, missing, the shell's line" \

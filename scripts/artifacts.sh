@@ -8,13 +8,16 @@
 
 rk_is_bundle() { [[ -d "$1" && ! -L "$1" && "$1" == *.app ]]; }
 
-# Whether FILE is Mach-O, thin or universal, by its first four bytes.
+# Whether FILE is Mach-O, thin or universal, by its first four bytes in the
+# file's order, the six update-forward.sh's rk_update_forward_runnable takes
+# (which says why): thin cffaedfe, cefaedfe, feedfacf and feedface; universal
+# cafebabe and cafebabf, always big-endian on disk.
 rk_is_macho() {
   local magic
   [[ -f "$1" && ! -L "$1" ]] || return 1
   magic="$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')"
   case "$magic" in
-    cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|bebafeca) return 0 ;;
+    cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|cafebabf) return 0 ;;
   esac
   return 1
 }

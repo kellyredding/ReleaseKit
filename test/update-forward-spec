@@ -241,4 +241,44 @@ said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forwar
 rkt_check "run as releasekit-forward update: runs the helper with the words as given, exiting with its status" \
   test "$status/${said#helper pid * }" = "4/words --version 1.2.3"
 
+echo "update-forward.sh and artifacts.sh: a program's first four bytes"
+
+# An executable file of each first four bytes, in the file's order, then
+# nothing that matters: rk_update_forward_runnable takes each Mach-O magic
+# number (<mach-o/loader.h>, <mach-o/fat.h>) and #!, and artifacts.sh's
+# rk_is_macho the same Mach-O six; both refuse the rest. A universal header is
+# always big-endian on disk, so its byte-swapped forms are no program.
+magic_dir="$rkt_tmp/magic"
+mkdir -p "$magic_dir"
+# Usage: magic_file NAME HEX: an executable file whose first bytes are HEX.
+magic_file() {
+  # shellcheck disable=SC2059 # the format is the bytes, written as escapes
+  printf "$(printf '%s' "$2" | sed 's/../\\x&/g')\\000\\000\\000\\002rest of the file\\n" >"$magic_dir/$1"
+  chmod 755 "$magic_dir/$1"
+}
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+runnable() { (. "$forward" && rk_update_forward_runnable "$1"); }
+# shellcheck source=SCRIPTDIR/../scripts/artifacts.sh
+is_macho() { (. "$rkt_root/scripts/artifacts.sh" && rk_is_macho "$1"); }
+for taken in "thin 64-bit, little-endian:cffaedfe" "thin 32-bit, little-endian:cefaedfe" \
+  "thin 64-bit, big-endian:feedfacf" "thin 32-bit, big-endian:feedface" \
+  "universal:cafebabe" "universal, 64-bit offsets:cafebabf"; do
+  magic_file "${taken##*:}" "${taken##*:}"
+  rkt_check "${taken%:*} (${taken##*:}): a program, to the forwarder and to packaging alike" \
+    eval 'runnable "$magic_dir/${taken##*:}" && is_macho "$magic_dir/${taken##*:}"'
+done
+printf '#!/bin/sh\necho hello\n' >"$magic_dir/script"
+chmod 755 "$magic_dir/script"
+rkt_check "a script with #!: a program to the forwarder, no Mach-O to packaging" \
+  eval 'runnable "$magic_dir/script" && ! is_macho "$magic_dir/script"'
+for refused in "a universal header byte-swapped:bebafeca" "a 64-bit universal header byte-swapped:bfbafeca" \
+  "a line of shell with no #!:6563686f"; do
+  magic_file "${refused##*:}" "${refused##*:}"
+  rkt_check "${refused%:*} (${refused##*:}): no program, to the forwarder or to packaging" \
+    eval '! runnable "$magic_dir/${refused##*:}" && ! is_macho "$magic_dir/${refused##*:}"'
+done
+cp /usr/bin/true "$magic_dir/true"
+rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program to both" \
+  eval 'runnable "$magic_dir/true" && is_macho "$magic_dir/true"'
+
 rkt_done update-forward-spec

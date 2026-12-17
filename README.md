@@ -2512,7 +2512,11 @@ executable), the second when starting what is there fails for any reason,
 the error caught and the line said in its place. Where its way of starting
 a program runs a file that isn't one through a shell, it first checks, as
 `rk_update_forward` does, that the helper is an executable file starting
-with `#!` or a Mach-O magic number, and says the second line otherwise.
+with `#!` or a Mach-O magic number, and says the second line otherwise. Its
+first four bytes, in the file's order, are then `23 21` and any two more, or
+one of six: `cf fa ed fe`, `ce fa ed fe`, `fe ed fa cf`, `fe ed fa ce` (a
+thin file, 64- or 32-bit, in its architecture's byte order), `ca fe ba be`
+or `ca fe ba bf` (a universal file, whose header is always big-endian).
 OBSERVED (Swift 6.4.4 Foundation's `Process.run()`, Crystal 1.18.2's
 `Process.run`): Swift's throws for a file that isn't a program, and
 Crystal's runs it through a shell. Every app, bash included, holds its

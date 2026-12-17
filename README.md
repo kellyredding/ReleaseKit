@@ -108,6 +108,16 @@ An app moving from 0.8 changes what each of these touches:
   core refuses one. A script of the app's own that signs this way changes
   nothing once its `releasekit.conf` says what it means; a test of the app's
   own that signs with stand-in choices sets an `RK_ROOT` of its own.
+- **ReleaseKit's forwarder waits out a lone `TERM`, as 0.8.0's did** ("The
+  app's `update` forwards to it"): sent to the forwarder alone, not its
+  process group, it reaches neither the helper nor its installer, so the
+  helper runs on to its end and the update exits with the helper's status.
+  An app whose own forwarder passed a lone `TERM` on to its helper and
+  exited 143, with a spec of its own holding it to that, changes that spec
+  when it moves onto `rk_update_forward` or `releasekit-forward update`: it
+  sends the `TERM` to the process group, `kill -s TERM -- -PGID`, and
+  expects 143 once the helper has ended, or sends it to the forwarder alone
+  and expects the helper's status. An app with no such spec changes nothing.
 
 ### What 0.8.0 breaks
 
@@ -2593,6 +2603,14 @@ app's program is written in, Swift included, its `update` command:
   or `SIG_IGN` around the wait with the helper given their defaults back, as
   `system(3)` does the first two), so the helper ends first, cleaning up as
   it must, and the app exits 128 + N (130 after Ctrl-C, 128 + `SIGINT`'s 2);
+- waits out a signal sent to it alone the same way, a lone `TERM` included,
+  and never passes it on: the helper runs on to its end, and the app exits
+  with the helper's status. To stop an update, signal its process group,
+  `kill -s TERM -- -PGID` (`PGID` from `ps -o pgid= -p PID`, `PID` the
+  app's), which reaches the helper and the installer it runs both; the app
+  waits that out and exits 128 + N, as above. A `TERM` to the helper alone
+  would stop it, as it handles no signals, and leave its installer still
+  renaming files into place, with nothing waiting for it;
 - has no help or words of its own: `update help` is the helper's;
 - refuses when there is no helper beside it (a build run from a checkout,
   say), exiting 1 with nothing on stdout and ReleaseKit's line on stderr,

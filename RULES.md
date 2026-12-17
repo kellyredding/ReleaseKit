@@ -140,9 +140,13 @@ is not checked there.
     (Ctrl-C at the terminal, a hang-up when the terminal closes, a TERM): it
     waits out SIGINT, SIGQUIT, SIGHUP and SIGTERM while the helper runs, the
     helper getting their defaults, so it ends only once the helper has, with
-    128 + N (130 after Ctrl-C). A program may exec `/bin/bash` with
-    ReleaseKit's forwarder in its place, which keeps its process and runs the
-    helper as its child. With none there, it exits 1, printing nothing on stdout and on stderr
+    128 + N (130 after Ctrl-C). One sent to it alone, a lone TERM included,
+    it waits out the same way and never passes on: the helper runs on to its
+    end, and it exits with the helper's status. An update is stopped by
+    signalling its process group, which reaches the helper's installer too.
+    A program may exec `/bin/bash` with ReleaseKit's forwarder in its place,
+    which keeps its process and runs the helper as its child.
+    With none there, it exits 1, printing nothing on stdout and on stderr
     only this line, word for word, `FOLDER` the folder its program is in and
     `APP` the app's name:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again.`

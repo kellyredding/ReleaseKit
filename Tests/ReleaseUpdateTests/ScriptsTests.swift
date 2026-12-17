@@ -2,123 +2,51 @@ import XCTest
 
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
 /// shellcheck over every script, the script specs under test/ (an app on
-/// the last minor's settings seeing its output among them), the installer self-test
-/// against both stand-ins, and the boundary with its own test.
+/// the last minor's settings seeing its output among them), the installer
+/// self-test against both stand-ins, and the boundary with its own test.
+///
+/// Everything runs side by side, one job per script, as many at once as the
+/// machine has cores. A script is found by its name, so a new spec under
+/// test/ runs without a line here. `RKT_ONLY_SPEC=sign-spec` runs that one
+/// alone, and `RKT_ONLY_SPEC=sign-spec,vendor-spec` those two side by side
+/// (`swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
 
     func testShellcheckPassesEveryScript() throws {
-        let scripts = try Self.files(in: "scripts") + Self.files(in: "bin") + [
-            "test/installer", "test/installer-selftest",
-            "test/release-core-spec", "test/package-spec", "test/sign-spec", "test/bundle-spec",
-            "test/git-credentials-spec", "test/vendor-spec", "test/compat-spec", "test/approval-spec",
-            "test/op-ask-spec", "test/install-core-spec", "test/side-by-side-spec", "test/key-source-spec",
-            "test/check-tooling-spec", "test/keystore-spec", "test/approval-source-spec",
-            "test/privacy-grant-spec",
-            "test/update-forward-spec", "test/forwarder", "test/forwarder-spec",
-            "test/install-guard-spec",
-            "test/gate-record-spec",
-            "test/lib/helpers.sh",
-            "test/device-push-spec",
+        let scripts = try Self.files(in: "scripts") + Self.files(in: "bin")
+            + Self.files(in: "test", endingWith: "-spec") + Self.files(in: "test/lib") + [
+            "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
         ]
-        try assertPasses(["shellcheck", "-x"] + scripts, missing: "shellcheck is missing. Run: brew install shellcheck")
+        let run = try Self.runSideBySide(["shellcheck", "-x"], on: scripts, batch: 6)
+        if run.status == 127 {
+            XCTFail("shellcheck is missing. Run: brew install shellcheck")
+            return
+        }
+        XCTAssertEqual(run.status, 0, "shellcheck -x over \(scripts.count) scripts:\n\(run.output)")
     }
 
-    func testTheInstallerTestPassesItsSelfTest() throws {
-        try assertPasses(["test/installer-selftest"])
-    }
-
-    func testReleaseCoreAndPackageCore() throws {
-        try assertPasses(["test/release-core-spec"])
-    }
-
-    func testPackagingArtifactsAndTheAppsSettings() throws {
-        try assertPasses(["test/package-spec"])
-    }
-
-    func testAGatesRecordIsWrittenOnlyByAPassAndTrustedOnlyForItsCommit() throws {
-        try assertPasses(["test/gate-record-spec"])
-    }
-
-    func testSigningAndTheKeySourceHook() throws {
-        try assertPasses(["test/sign-spec"])
-    }
-
-    func testAPreviewNamesTheCommandThatInstallsIt() throws {
-        try assertPasses(["test/install-core-spec"])
-    }
-
-    func testAStalePrivacyGrantIsNamedAfterAnInstall() throws {
-        try assertPasses(["test/privacy-grant-spec"])
-    }
-
-    func testThe1PasswordWaitAlone() throws {
-        try assertPasses(["test/op-ask-spec"])
-    }
-
-    func testAnInstalledKeySourceLoads() throws {
-        try assertPasses(["test/key-source-spec"])
-    }
-
-    func testChecksRunSideBySide() throws {
-        try assertPasses(["test/side-by-side-spec"])
-    }
-
-    func testTheChecksAnAppSharesGuardThisMachinesKeychains() throws {
-        try assertPasses(["test/check-tooling-spec"])
-    }
-
-    func testABuildForAnotherPlatformSignedWithItsReleaseKey() throws {
-        try assertPasses(["test/keystore-spec"])
-    }
-
-    func testABundleSignedAndVerifiedWithAThrowawayIdentity() throws {
-        try assertPasses(["test/bundle-spec"])
-    }
-
-    func testAnInstalledApprovalSourceLoads() throws {
-        try assertPasses(["test/approval-source-spec"])
-    }
-
-    func testApprovalWordsNameTheAppAsAWordOfItsOwn() throws {
-        try assertPasses(["test/approval-spec"])
-    }
-
-    func testAnAgentsDeveloperInstallNeverReplacesTheLiveInstall() throws {
-        try assertPasses(["test/install-guard-spec"])
-    }
-
-    func testGitBorrowsGhsSignInForTheBuildAlone() throws {
-        try assertPasses(["test/git-credentials-spec"])
-    }
-
-    func testABashAppsUpdateForwardsToTheHelper() throws {
-        try assertPasses(["test/update-forward-spec"])
-    }
-
-    func testTheForwarderTestHoldsAnAppsUpdateToRule13() throws {
-        try assertPasses(["test/forwarder-spec"])
-    }
-
-    func testABuildPutOnAClientDeviceOverUSB() throws {
-        try assertPasses(["test/device-push-spec"])
-    }
-
-    func testVendoring() throws {
-        try assertPasses(["test/vendor-spec"])
-    }
-
-    func testAnAppOnTheLastMinorsSettingsSeesNoChange() throws {
-        try assertPasses(["test/compat-spec"])
-    }
-
-    func testTheBoundaryCheckPassesItsOwnTest() throws {
-        try assertPasses(["bin/test-check-boundary"])
-    }
-
-    func testNothingHereNamesAnAppOrAPerson() throws {
-        try assertPasses(["bin/check-boundary"])
+    func testEveryScriptSpecAndCheckRunsSideBySide() throws {
+        var jobs = try Self.files(in: "test", endingWith: "-spec")
+            + ["test/installer-selftest", "bin/test-check-boundary", "bin/check-boundary"]
+        if let only = ProcessInfo.processInfo.environment["RKT_ONLY_SPEC"], !only.isEmpty {
+            let names = only.split(separator: ",").map { name in
+                name.hasPrefix("test/") || name.hasPrefix("bin/") ? String(name) : "test/\(name)"
+            }
+            if let unknown = names.first(where: { !jobs.contains($0) }) {
+                XCTFail("RKT_ONLY_SPEC names no spec: '\(unknown)'. One of:\n\(jobs.joined(separator: "\n"))")
+                return
+            }
+            jobs = names
+        }
+        let results = try Self.runEachSideBySide(jobs)
+        for result in results.sorted(by: { $0.seconds > $1.seconds }) {
+            print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")
+        }
+        for result in results where result.status != 0 {
+            XCTFail("\(result.job) exited \(result.status):\n\(result.output)")
+        }
     }
 
     // MARK: - Helpers
@@ -128,44 +56,78 @@ final class ScriptsTests: XCTestCase {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    /// The files directly in a folder of the package, relative to its root.
-    private static func files(in folder: String) throws -> [String] {
+    private static var jobCount: String { String(ProcessInfo.processInfo.activeProcessorCount) }
+
+    /// The files directly in a folder of the package, relative to its root,
+    /// those whose name ends as given when it is.
+    private static func files(in folder: String, endingWith suffix: String = "") throws -> [String] {
         let url = packageRoot.appendingPathComponent(folder)
         return try FileManager.default.contentsOfDirectory(atPath: url.path)
             .filter { name in
                 var isDirectory: ObjCBool = false
                 FileManager.default.fileExists(atPath: url.appendingPathComponent(name).path, isDirectory: &isDirectory)
-                return !isDirectory.boolValue
+                return !isDirectory.boolValue && name.hasSuffix(suffix)
             }
             .sorted()
             .map { "\(folder)/\($0)" }
     }
 
-    /// Runs argv from the package root through env, failing with its output
-    /// unless it exits 0; with `missing`, when env can't find the command.
-    private func assertPasses(_ argv: [String], missing: String? = nil,
-                              file: StaticString = #filePath, line: UInt = #line) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = argv
-        process.currentDirectoryURL = Self.packageRoot
-        let output = FileManager.default.temporaryDirectory
+    /// Runs `command` over `arguments`, `batch` at a time, side by side, from
+    /// the package root: its status (xargs's: 0, 123 when any run failed, 127
+    /// when the command isn't found) and everything it said.
+    private static func runSideBySide(_ command: [String], on arguments: [String], batch: Int) throws -> (status: Int32, output: String) {
+        let log = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-kit-\(UUID().uuidString).log")
-        FileManager.default.createFile(atPath: output.path, contents: nil)
-        defer { try? FileManager.default.removeItem(at: output) }
-        let handle = try FileHandle(forWritingTo: output)
-        process.standardOutput = handle
-        process.standardError = handle
-        process.standardInput = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let handle = try FileHandle(forWritingTo: log)
+        let status = try xargs(["-P", jobCount, "-n", String(batch), "/usr/bin/env"] + command,
+                               input: arguments, output: handle)
         try handle.close()
-        let text = (try? String(contentsOf: output, encoding: .utf8)) ?? ""
-        // env exits 127 when it can't find the command.
-        if process.terminationStatus == 127, let missing {
-            XCTFail(missing, file: file, line: line)
-            return
+        return (status, (try? String(contentsOf: log, encoding: .utf8)) ?? "")
+    }
+
+    /// Runs each script alone, side by side, from the package root, each with
+    /// a log of its own; how it ended and for how long. Started through xargs
+    /// and never a bare `&`, which leaves a job ignoring SIGINT, so a spec's
+    /// signal cases would fail every time.
+    private static func runEachSideBySide(_ scripts: [String]) throws -> [(job: String, status: Int32, seconds: Int, output: String)] {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-kit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = #"""
+        log="$1/$(printf %s "$2" | tr / _)"
+        "$2" >"$log.log" 2>&1 </dev/null
+        status=$?
+        echo "$status $SECONDS" >"$log.status"
+        """#
+        _ = try xargs(["-P", jobCount, "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}"],
+                      input: scripts, output: FileHandle.nullDevice)
+        return scripts.map { job in
+            let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path
+            let ended = ((try? String(contentsOfFile: base + ".status", encoding: .utf8)) ?? "")
+                .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+            let output = (try? String(contentsOfFile: base + ".log", encoding: .utf8)) ?? ""
+            guard ended.count == 2 else { return (job, -1, 0, output + "\n(it never ended)") }
+            return (job, Int32(ended[0]), ended[1], output)
         }
-        XCTAssertEqual(process.terminationStatus, 0, "\(argv.joined(separator: " ")):\n\(text)", file: file, line: line)
+    }
+
+    /// xargs from the package root, one argument a line on its input.
+    private static func xargs(_ arguments: [String], input: [String], output: FileHandle) throws -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xargs")
+        process.arguments = arguments
+        process.currentDirectoryURL = packageRoot
+        let pipe = Pipe()
+        process.standardInput = pipe
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        pipe.fileHandleForWriting.write(Data((input.joined(separator: "\n") + "\n").utf8))
+        try pipe.fileHandleForWriting.close()
+        process.waitUntilExit()
+        return process.terminationStatus
     }
 }

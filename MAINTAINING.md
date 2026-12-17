@@ -68,6 +68,25 @@ only one app takes, and never an app's name.
 Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
 
+## Running the checks
+
+`swift test` runs every script spec side by side, one job per script through
+`xargs -P`, as many at once as the machine has cores, and shows a failing
+script's whole log. It finds the specs by the name `test/*-spec`, so a new one
+needs no line in `Tests/`. A job is started by `xargs`, never a bare `&`, which
+leaves it ignoring SIGINT, so a spec's signal cases would fail every time.
+
+- **One spec alone:** `bash test/sign-spec`, or through the gate with
+  `RKT_ONLY_SPEC=sign-spec swift test --filter
+  ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
+  side, comma-separated (`RKT_ONLY_SPEC=sign-spec,vendor-spec`).
+- **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
+  way, each in a sandbox of its own.
+- **`test/forwarder --only-check N`** runs checks N to 9 and skips those before
+  N. It is an aid to the kit's own spec, whose planted failures are each aimed
+  at one check and needn't pay for the ones before it; an app's own test never
+  passes it, and without it every check runs.
+
 ## Testing a change in an app before releasing
 
 - **Scripts:** commit the change on a branch here, tag it locally with a

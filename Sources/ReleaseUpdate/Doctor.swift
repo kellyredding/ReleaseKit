@@ -351,10 +351,8 @@ public enum Doctor {
     /// without any prompt. Off when the last half hour shows one, saying where
     /// to renew it; the grant itself is never touched. The log is read once
     /// for them all, whatever their number: each read costs seconds. Only a
-    /// failure newer than the install (the record's time, INSTALLEDAT) and
-    /// than the grant's last renewal, tccd's update of its record, counts: an
-    /// older one was about another signature, or a grant since renewed. The
-    /// ok line says renewed only when the log showed a renewal. A stale
+    /// failure newer than the install (the record's time, INSTALLEDAT) counts:
+    /// an older one was about another signature. A stale
     /// grant's line is the installer's, word for word: the app's name,
     /// DISPLAYNAME, when the record lists one bundle (BUNDLECOUNT), else the
     /// bundle's own, and its path with ~ for HOME.
@@ -366,7 +364,6 @@ public enum Doctor {
             var pane: String
             var path: String
             var failed: String
-            var renewed: String
         }
         // In order: a finding known without the log, or one the log answers.
         enum Either {
@@ -391,14 +388,11 @@ public enum Doctor {
                 }
                 order.append(.asked(Asked(shown: shown, pane: known.pane, path: saidPath(bundle.url.path, home: home),
                     failed: "Failed to match existing code requirement for subject \(identifier)"
-                        + " and service \(known.service)",
-                    renewed: "Update Access Record: \(known.service) for \(identifier) to ")))
+                        + " and service \(known.service)")))
             }
         }
         var wanted: [String] = []
-        for case .asked(let asked) in order {
-            for message in [asked.failed, asked.renewed] where !wanted.contains(message) { wanted.append(message) }
-        }
+        for case .asked(let asked) in order where !wanted.contains(asked.failed) { wanted.append(asked.failed) }
         var shown: [Substring]?
         if !wanted.isEmpty {
             let predicate = "process == \"tccd\" AND ("
@@ -419,13 +413,8 @@ public enum Doctor {
                         + " can't be looked for")
                 }
                 let failed = shown.filter { $0.contains(asked.failed) }.map(timeOf).max()
-                let renewal = shown.filter { $0.contains(asked.renewed) }.map(timeOf).max()
-                let renewed = renewal ?? ""
-                guard let failed, failed > since, failed > renewed else {
-                    // Renewed only when the log showed a renewal, after the
-                    // install: the renewal's wording is unconfirmed (README).
-                    let cut = renewal.map { $0 > since } == true ? " since it was renewed,"
-                        : since.isEmpty ? "" : " since it was installed,"
+                guard let failed, failed > since else {
+                    let cut = since.isEmpty ? "" : " since it was installed,"
                     return .ok("\(asked.pane) for \(asked.shown): no failed match\(cut) in the privacy log's last half hour")
                 }
                 return .off("\(asked.pane) for \(asked.shown) is stale: macOS no longer matches it to"

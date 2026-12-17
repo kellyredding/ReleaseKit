@@ -863,19 +863,10 @@ together, and for each failure it finds says one line:
 Full Disk Access for Example Tool is stale: macOS no longer matches it to Example Tool's signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Example Tool, add ~/Applications/Example.app back, and switch it on.
 ```
 
-Only a failure newer than the install before this one and than the grant's
-last renewal counts: an older failure was about another signature, or a grant
-renewed since, so a grant renewed inside the half hour never reads as stale.
-A renewal is `tccd`'s update of the grant's record (`Update Access Record:
-kTCCServiceSystemPolicyAllFiles for ID to …`), which the same read asks for;
-the log's local times are compared with the install record's. That line is
-unconfirmed, inferred from how `tccd` is known to log rather than seen: a
-week of one machine's log held no failed match at all, only matches that
-passed, and renewing a grant to see it would mean making one stale first. If
-macOS words it otherwise, no renewal is found, and only the install's cut
-holds. The doctor's `ok` line says the grant was renewed only when the log
-showed that line; otherwise it says "no failed match since it was
-installed".
+Only a failure newer than the install before this one counts: an older
+failure was about another signature. The log's local times are compared with
+the install record's. The doctor's `ok` line says "no failed match since it
+was installed".
 
 The install is the stale line's one owner on an install or an update, never
 the doctor too. No app's hook runs the doctor ("The installer"), and should
@@ -2337,7 +2328,7 @@ reaches ReleaseKit.
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
-| `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before and the grant's last renewal, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
+| `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run a gate with one set there, before any runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
@@ -3228,8 +3219,8 @@ or "M of N checks are off.". The findings, in order:
 6. **Each privacy grant** the record's `privacy_grants` names, for each
    bundle, against the privacy log, read once for them all, as the installer
    reads it ("A privacy grant the app holds"), counting only a failure newer
-   than this install (the record's time) and than the grant's last renewal:
-   stale is off, saying how to renew it, and a log that can't be read is off.
+   than this install (the record's time): stale is off, saying how to renew
+   it, and a log that can't be read is off.
    Run from an install's own hook (`RK_INSTALL_OWNS_PRIVACY=true`), it
    leaves the grants to the install, which says a stale one itself, and
    reads no log.

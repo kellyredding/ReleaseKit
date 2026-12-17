@@ -251,8 +251,7 @@ final class DoctorTests: XCTestCase {
             + " Example, add \(apps.path)/Example.app back, and switch it on.\n"), lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact",
-            "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS"
-                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to \")",
+            "--predicate", "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\")",
         ]])
         XCTAssertFalse(fake.calls.contains { $0.argv.first == "tccutil" })
     }
@@ -282,10 +281,7 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertEqual(fake.calls.filter { $0.argv.first == "/usr/bin/log" }.map(\.argv), [[
             "/usr/bin/log", "show", "--last", "30m", "--style", "compact", "--predicate",
-            "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS"
-                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to \""
-                + " OR eventMessage CONTAINS \"\(viewerLine)\" OR eventMessage CONTAINS"
-                + " \"Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.viewer to \")",
+            "process == \"tccd\" AND (eventMessage CONTAINS \"\(staleLine)\" OR eventMessage CONTAINS \"\(viewerLine)\")",
         ]])
         XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match"), lines.out)
         XCTAssertTrue(lines.out.contains("off  Full Disk Access for Viewer is stale"), lines.out)
@@ -309,39 +305,15 @@ final class DoctorTests: XCTestCase {
             + " so a stale grant can't be looked for"), lines.out)
     }
 
-    /// The half hour is cut at the install and at the grant's last renewal,
-    /// tccd's update of its record: a failure before either is about another
-    /// signature, or a grant renewed since.
-    func testOnlyAFailureSinceTheInstallAndTheLastRenewalIsStale() async throws {
+    /// The half hour is cut at the install: a failure before it is about
+    /// another signature.
+    func testOnlyAFailureSinceTheInstallIsStale() async throws {
         try install(grants: "full-disk-access")
-        let renewed = "Update Access Record: kTCCServiceSystemPolicyAllFiles for com.example.example-tool to Allowed"
-            + " (System Set) (v1)"
         let stale = "off  Full Disk Access for Example is stale"
-        var (status, lines) = await doctor(runner: runner(logLines: [
-            ("2026-12-15 10:00:00.000", staleLine), ("2026-12-15 10:05:00.000", renewed)]))
+        var (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 08:00:00.000", staleLine)]))
         XCTAssertEqual(status, 0, lines.out)
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was renewed,"
-            + " in the privacy log's last half hour"), lines.out)
-
-        // Renewed is said only on a renewal the log showed, after the install.
-        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 08:00:00.000", renewed)]))
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"),
-                      "a renewal before the install:\n\(lines.out)")
-        (status, lines) = await doctor(runner: runner(logLines: [("2026-12-15 08:00:00.000", staleLine)]))
-        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"),
-                      "no renewal shown:\n\(lines.out)")
-        XCTAssertFalse(lines.out.contains("renewed"), lines.out)
-
-        (status, lines) = await doctor(runner: runner(logLines: [
-            ("2026-12-15 10:05:00.000", renewed), ("2026-12-15 10:10:00.000", staleLine)]))
-        XCTAssertEqual(status, 1, lines.out)
-        XCTAssertTrue(lines.out.contains(stale), lines.out)
-
-        (status, lines) = await doctor(runner: runner(logLines: [
-            ("2026-12-15 10:00:00.000", staleLine),
-            ("2026-12-15 10:05:00.000", renewed.replacingOccurrences(of: "com.example.example-tool", with: "com.example.other")),
-        ]))
-        XCTAssertTrue(lines.out.contains(stale), "another app's renewal renews nothing here:\n\(lines.out)")
+        XCTAssertTrue(lines.out.contains("ok   Full Disk Access for Example: no failed match since it was installed,"
+            + " in the privacy log's last half hour"), "a failure before the install:\n\(lines.out)")
 
         try FileManager.default.setAttributes([.modificationDate: Self.at("2026-12-15 10:30:00")],
                                               ofItemAtPath: scratch.appendingPathComponent("root/installed-manifest.json").path)

@@ -10,6 +10,10 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-update-forward-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves update-forward-spec
+rkt_half_setup
 forward="$rkt_root/scripts/update-forward.sh"
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 
@@ -123,7 +127,7 @@ app_pid() { sed -n 's/^app \([0-9][0-9]*\)$/\1/p' "$RKT_LOG"; }
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 line="$(. "$forward" && rk_update_forward_line APP FOLDER)"
 
-for shell in /bin/bash "$BASH"; do
+for shell in "${rkt_shells[@]}"; do
   sh_name="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
   echo "update-forward.sh, $sh_name: forwarding"
 
@@ -297,6 +301,7 @@ word </Applications/My Apps>"
   rkt_check "$sh_name: doctor with a link to nothing: no helper, the doctor's line for none" \
     said "Error: there's no releasekit-update in $broken, so this copy of Example Tool can't check its install; run the installed copy's doctor, or install Example Tool again."
 done
+rkt_system_half_ends update-forward-spec
 
 echo "update-forward.sh: the line every app says"
 rkt_check "rk_update_forward_line APP FOLDER: the line, as the README gives it" \

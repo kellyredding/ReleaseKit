@@ -11,6 +11,10 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-op-ask-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves op-ask-spec
+rkt_half_setup loops
 
 # The made-up clock: date prints the seconds in RKT_CLOCK, or fails with
 # RKT_DATE_FAILS set; sleep logs its argument and moves the clock on by its
@@ -71,8 +75,6 @@ rkt_ended="${RKT_VAR}_OP_ENDED" rkt_error="${RKT_VAR}_OP_ERROR"
 printf 'status=%s ended=%s error=%s\n' "$rkt_status" "${!rkt_ended}" "${!rkt_error}" >"$RKT_RESULT"
 EOF
 
-bashes=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
 run_tmp="$rkt_tmp/run-tmp"
 answers="$rkt_tmp/answers"
 
@@ -102,13 +104,15 @@ bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
 each() {
   local name="$1" checks="$2" shell variant file fn var what
   shift 2
-  for shell in "${bashes[@]}"; do
+  rkt_in_shells=1
+  for shell in "${rkt_shells[@]}"; do
     for variant in "${variants[@]}"; do
       IFS='|' read -r file fn var what <<<"$variant"
       ask_once "$file" "$fn" "$var" "$shell" "$@"
       "$checks" "$name ($what, $(bash_of "$shell"))"
     done
   done
+  rkt_in_shells=
 }
 
 result() { cat "$rkt_tmp/result" 2>/dev/null; }
@@ -265,13 +269,15 @@ in_shell() {
 # Usage: each_shell NAME CHECKS SCRIPT
 each_shell() {
   local name="$1" checks="$2" script="$3" shell variant file fn var what
-  for shell in "${bashes[@]}"; do
+  rkt_in_shells=1
+  for shell in "${rkt_shells[@]}"; do
     for variant in "${variants[@]}"; do
       IFS='|' read -r file fn var what <<<"$variant"
       in_shell "$file" "$fn" "$var" "$shell" "$script"
       "$checks" "$name ($what, $(bash_of "$shell"))"
     done
   done
+  rkt_in_shells=
 }
 
 ended_signedout() {
@@ -340,7 +346,8 @@ each_shell "every public function leaves the options and traps as they were" lea
 
 # Sourced in a shell of nothing else, every name it adds is its own.
 names_alone() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")" = "0/"; }
-for shell in "${bashes[@]}"; do
+rkt_in_shells=1
+for shell in "${rkt_shells[@]}"; do
   for variant in "${variants[@]}"; do
     IFS='|' read -r file fn var what <<<"$variant"
     rkt_status=0
@@ -353,6 +360,7 @@ for shell in "${bashes[@]}"; do
     names_alone "sourced alone, it adds only ${fn}_op_ and ${var}_OP_ names ($what, $(bash_of "$shell"))"
   done
 done
+rkt_in_shells=
 
 # A caller's variables, named as the wait's locals would be without their
 # prefix, are what FETCH sees: no local of the wait's hides them.

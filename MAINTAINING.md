@@ -88,6 +88,11 @@ leaves it ignoring SIGINT, so a spec's signal cases would fail every time.
   setup through `test/lib/package-setup.sh` or `test/lib/release-core-setup.sh`;
   a case goes in the part whose subject it is, with nothing of an earlier case's
   left for it to find.
+- **Both bashes side by side:** a spec that runs its cases under `/bin/bash`
+  and the bash running it starts itself twice (`rkt_halves`, in
+  `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`
+  or `RKT_HALF=own` runs one half alone, and the cases that run under no shell
+  of their own run in the `own` half.
 - **`test/forwarder --only-check N`** runs checks N to 9 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

@@ -15,6 +15,10 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-guard-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves install-guard-spec
+rkt_half_setup
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 rkt_sandbox_home
 guard="$rkt_root/scripts/install-guard"
@@ -44,7 +48,7 @@ refused() { [ "$rkt_status" = 1 ] || { echo "        exited $rkt_status" >&2; se
 allowed() { [ "$rkt_status" = 0 ] && [ ! -s "$rkt_tmp/out" ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 live=(--live '~/.example-tool' --live '~/Applications/Example.app')
 
-for rkt_shell in /bin/bash "$BASH"; do
+for rkt_shell in "${rkt_shells[@]}"; do
   sh_name="$("$rkt_shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
   echo "install-guard, $sh_name: an agent"
 
@@ -95,6 +99,7 @@ for rkt_shell in /bin/bash "$BASH"; do
   rkt_check "$sh_name: the live install, writing under HOME: allowed, saying nothing" allowed
 done
 unset rkt_shell
+rkt_system_half_ends install-guard-spec
 
 echo "install-guard: its words"
 guards person -- example-tool

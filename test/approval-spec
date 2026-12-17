@@ -6,13 +6,17 @@
 # combination of the two refused in its own words, the one-text form
 # refused, and a release nothing else approves held to a yes typed at a
 # terminal, never in an agent's shell. Each matching case runs with every jq on PATH, under /bin/bash and
-# this bash. bin/release's own use of it is in release-core-spec.
+# this bash. bin/release's own use of it is in release-core-refusals-spec.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves approval-spec long
+rkt_half_setup loops
 
 rkt_approval="$rkt_root/scripts/approval.sh"
 mkdir "$rkt_tmp/empty"
@@ -55,13 +59,29 @@ echo "approval"
 
 rkt_jqs="$(type -ap jq | awk '!seen[$0]++')"
 [ -n "$rkt_jqs" ] || { echo "approval-spec: jq is not installed: brew install jq" >&2; exit 1; }
+
+# Far more names than a pipe holds, under set -e and pipefail, as bin/release
+# runs it: the one slow case, a job of its own when the spec runs in halves.
+rkt_long_names() {
+  local many
+  many="first-name$(printf ', name-%05d' $(seq 1 20000))"
+  rkt_named "" "$many" "Go ahead" "Go ahead"
+  rkt_check "20,000 names: still refuses, exiting 1, naming the first" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the approving message doesn't name first-name as a word of its own, so it approves no release of first-name: ask again for approval in words that name first-name."
+}
+if [ "${RKT_HALF:-}" = long ]; then
+  rkt_jq_dir="${rkt_jqs%%$'\n'*}"
+  rkt_jq_dir="${rkt_jq_dir%/*}"
+  rkt_long_names
+  rkt_done approval-spec
+  exit
+fi
 # Every jq on PATH, each under /bin/bash (macOS's 3.2, where the scripts run)
 # and this bash: one JQ<tab>BASH a line.
-rkt_shells=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || rkt_shells+=("$BASH")
 rkt_runs="$(while IFS= read -r rkt_jq; do
   for rkt_shell in "${rkt_shells[@]}"; do printf '%s\t%s\n' "$rkt_jq" "$rkt_shell"; done
 done <<<"$rkt_jqs")"
+rkt_in_shells=1
 while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_jq_dir="${rkt_jq%/*}"
   rkt_jq_label="($("$rkt_jq" --version), $("$rkt_shell" -c 'echo "bash $BASH_VERSION"')) "
@@ -246,6 +266,7 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS unset: the app's name a word of its own before another word names it, as before" \
     test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
 done <<<"$rkt_runs"
+rkt_in_shells=
 rkt_shell="$BASH"
 
 rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
@@ -336,6 +357,7 @@ rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
 
 # The app's name in words, which an approval source passes the two below:
 # approval.sh alone gives it, with nothing but jq on PATH.
+rkt_in_shells=1
 for rkt_shell in "${rkt_shells[@]}"; do
   rkt_check "rk_app_name, $rkt_shell: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(
     env -i PATH="$rkt_jq_dir" RK_TOOL=sample-tool "$rkt_shell" -c '. "$1"; rk_app_name; echo; RK_DISPLAY_NAME="Sample Tool" rk_app_name; echo; RK_TOOL= rk_app_name' \
@@ -343,6 +365,7 @@ for rkt_shell in "${rkt_shells[@]}"; do
 Sample Tool
 this app"
 done
+rkt_in_shells=
 rkt_shell="$BASH"
 
 # An agent's release with no relayed word, and the help on who releases: the
@@ -456,10 +479,6 @@ rkt_run "$rkt_tmp" "${confirming_agent[@]}" true "Sample Tool" 1.2.3 </dev/null
 rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
   test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:went on"
 
-# Far more names than a pipe holds, under set -e and pipefail, as bin/release runs.
-rkt_long_names="first-name$(printf ', name-%05d' $(seq 1 20000))"
-rkt_named "" "$rkt_long_names" "Go ahead" "Go ahead"
-rkt_check "20,000 names: still refuses, exiting 1, naming the first" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the approving message doesn't name first-name as a word of its own, so it approves no release of first-name: ask again for approval in words that name first-name."
+[ -n "${RKT_HALF:-}" ] || rkt_long_names
 
 rkt_done approval-spec

@@ -29,6 +29,10 @@ rkt_sbs_cleanup() {
 trap 'rkt_sbs_cleanup; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves side-by-side-spec
+rkt_half_setup loops
 
 lib="$rkt_root/scripts/side-by-side.sh"
 
@@ -143,10 +147,9 @@ wait_for_lines() {
   done
 }
 
-bashes=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
 n=0
-for shell in "${bashes[@]}"; do
+rkt_in_shells=1
+for shell in "${rkt_shells[@]}"; do
   n=$((n + 1))
   label="bash$n"
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
@@ -496,6 +499,7 @@ false'
     test "$(cat "$rkt_tmp/err")" = "side-by-side: nothing says how to run a job
     define rk_job NAME, which runs the job NAME, before rk_side_by_side"
 done
+rkt_in_shells=
 
 # --- bin/side-by-side, from an app's vendor/ReleaseKit/ ---------------------------
 snapshot="$rkt_tmp/snapshot"
@@ -519,7 +523,8 @@ rkt_check "vendored: SHA256SUMS covers the script and the library" \
 rkt_check "vendored: the script is executable" test -x "$app/vendor/ReleaseKit/bin/side-by-side"
 
 n=0
-for shell in "${bashes[@]}"; do
+rkt_in_shells=1
+for shell in "${rkt_shells[@]}"; do
   n=$((n + 1))
   label="vendored$n"
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
@@ -555,5 +560,6 @@ for shell in "${bashes[@]}"; do
   rkt_run "$app" env TMPDIR="$RKT_CASE/tmp" make --no-print-directory check
   rkt_check "$v, vendored, from a Makefile: make check passes through it" test "$rkt_status" = 0
 done
+rkt_in_shells=
 
 rkt_done side-by-side-spec

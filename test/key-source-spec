@@ -16,6 +16,10 @@ in_tmp="$(mktemp -d /private/tmp/releasekit-key-source-spec.XXXXXX)"
 trap 'rm -rf "${rkt_tmp:?}" "${in_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves key-source-spec
+rkt_half_setup loops
 
 home="$rkt_tmp/home"
 sources="$home/sources"
@@ -69,8 +73,6 @@ ks_shell() { printf '%s|%s' "$-" "$(trap -p)"; }
 eval "$RKT_CASE"
 EOF
 
-bashes=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
 bash_of() { "$1" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'; }
 
 # Usage: ks_once BASH SCRIPT [NAME=VALUE]...: stdout in $rkt_tmp/stdout,
@@ -89,10 +91,12 @@ ks_once() {
 each() {
   local name="$1" checks="$2" script="$3" shell
   shift 3
-  for shell in "${bashes[@]}"; do
+  rkt_in_shells=1
+  for shell in "${rkt_shells[@]}"; do
     ks_once "$shell" "$script" "$@"
     "$checks" "$name ($(bash_of "$shell"))"
   done
+  rkt_in_shells=
 }
 printed() { test "$(cat "$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" "$rkt_tmp/out" >&2; return 1; }; }
 said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
@@ -647,7 +651,8 @@ ks_seen() {
 ks_alike() {
   local name="$1" shell
   shift
-  for shell in "${bashes[@]}"; do
+  rkt_in_shells=1
+  for shell in "${rkt_shells[@]}"; do
     ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits.sh"
     ks_seen >"$rkt_tmp/seen-calls"
     ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-new.sh"
@@ -657,6 +662,7 @@ ks_alike() {
     rkt_check "$name: the app's rk_fetch_failed never called, no advice ($(bash_of "$shell"))" \
       eval '! grep -qE "fetch failed|advises" "$rkt_tmp/seen-calls"'
   done
+  rkt_in_shells=
 }
 rkt_check "the two stand-ins: only the one built for 0.6.0 calls rk_op_hook" \
   eval 'grep -q "rk_op_hook rk_fetch_failed" "$sources/waits.sh" && ! grep -q "rk_op_hook" "$sources/waits-new.sh"'

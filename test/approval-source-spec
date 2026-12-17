@@ -4,13 +4,17 @@
 # nothing else: an installed approval source found on its path, loaded once,
 # and each state it can leave, with its one line; then the frozen list both
 # sides hold to, and the README's section listing it. How bin/release uses
-# what it loads is held in release-core-spec, in the core's own order.
+# what it loads is held in release-core-refusals-spec, in the core's own order.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-source-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves approval-source-spec
+rkt_half_setup
 scripts="$rkt_root/scripts"
 home="$rkt_tmp/home"
 sources="$home/sources"
@@ -93,7 +97,7 @@ loads() {
 states() { grep -q "^state=$1 " "$rkt_tmp/out" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 sourced() { grep -c '^sourced' "$RKT_HOOKS" || true; }
 
-for shell in /bin/bash "$BASH"; do
+for shell in "${rkt_shells[@]}"; do
   sh_name="$($shell -c 'echo "bash ${BASH_VERSINFO[0]}"')"
   echo "approval-source-load.sh, $sh_name"
 
@@ -163,6 +167,7 @@ for shell in /bin/bash "$BASH"; do
   loads "$shell" RK_APPROVAL_SOURCE_PATH="$sources/guarded.sh" RK_APPROVAL_SOURCE_COMMAND=from-the-app
   rkt_check "$sh_name: a file that is too old leaves the declaration as it was" rkt_says "command=from-the-app"
 done
+rkt_system_half_ends approval-source-spec
 
 echo "the frozen list"
 

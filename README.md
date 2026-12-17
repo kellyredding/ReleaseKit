@@ -28,6 +28,87 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What 0.9.0 breaks
+
+An app moving from 0.8 changes what each of these touches:
+
+- **An app's `update` asks the helper `--start-check` before it runs it,
+  and a helper that passes for a program but that the system won't start
+  is one that can't be run** ("The app's `update` forwards to it"): built
+  for another architecture, or a Mach-O magic number with no Mach-O behind
+  it, the update says ReleaseKit's second line and exits 1, never the
+  system's or bash's words. Before, bash said why itself and exited 126, or
+  ran a file with no NUL byte as a script of its own, exiting 0 as if it had
+  updated. `make forwarder-test`'s check 5 puts both beside the program, so
+  a forwarder of the app's own that only checks the first bytes now fails
+  it: it asks `--start-check` first, as the README says, or moves onto
+  ReleaseKit's, `/bin/bash -c TEXT releasekit-forward update APP PROGRAM
+  WORDS`. A bash app on `rk_update_forward`, and a program already on
+  `releasekit-forward`, changes nothing but its vendored copy. A stand-in
+  helper in an app's own tests answers `--start-check` alone with
+  `releasekit-update starts`, exit 0, or the update takes it for one that
+  can't be run.
+- **An app's doctor says a line of its own for a helper there that can't be
+  run** ("The app's `doctor`, when it has one"): `Error: FOLDER/releasekit-update
+  is there but can't be run, so this copy of APP can't check its install;
+  install APP again.`, where 0.8.0's `rk_doctor_forward` and
+  `releasekit-forward doctor` said there was none. It asks `--start-check`
+  first too. `make forwarder-test`'s check 8, given `--doctor`, holds each
+  of check 5's four to it, so a doctor of the app's own that says the missing
+  helper's line, or the update's, for one now fails it; a doctor on
+  `rk_doctor_forward` or `releasekit-forward doctor` changes nothing.
+- **A new optional hook, `rk_after_update STATUS`,** runs the app's own step
+  once the helper has ended, however it ended, and never when none started
+  ("Hooks"). An app that lets go of something after its update (a mark that
+  an install is under way, say) moves it there: a program that execs bash
+  for `releasekit-forward update` never gets control back, so its step goes
+  in the text it gives bash, ahead of the file's ("A program in another
+  language"), and a bash app defines it before `rk_update_forward`, in place
+  of an `EXIT` trap that would let go when no helper started too. The app
+  names the file it removes in `RK_FORWARDER_TEST_ARGS`, `--after-removes
+  PATH`, and `make forwarder-test`'s new check 9 holds the step to it. An
+  app with no such step changes nothing.
+- **The forwarder and packaging take the same six Mach-O magic numbers,**
+  read in the file's byte order: `cffaedfe`, `cefaedfe`, `feedfacf`,
+  `feedface`, `cafebabe` and `cafebabf`. The forwarder now takes a thin
+  big-endian Mach-O (`feedfacf`, `feedface`), where 0.8.0 said its second
+  line for one; packaging's `rk_is_macho`, and so signing and the release's
+  verification, now takes a universal file with 64-bit offsets
+  (`cafebabf`), and no longer a byte-swapped universal header (`bebafeca`),
+  which never occurs on disk. A forwarder of the app's own takes the six
+  the README lists, and nothing else.
+- **Every core reads `install.app.sh`'s shared names from the app it is
+  vendored into, `RK_ROOT` or not**
+  ("Set once, in `install.app.sh`"): `signing-env.sh`, `device-push.sh`,
+  `keystore-core.sh` and `keystore-new.sh` as well as `bin/package`,
+  `bin/release` and `bin/signing-identity`, where 0.8.0 read them only
+  under an `RK_ROOT` the script set. A script of the app's own that sets one
+  of them to other words than `install.app.sh`'s is now refused, exit 2,
+  as the cores refuse it; one that left a name to `install.app.sh`, a push
+  script's display name say, now gets it. A test of the app's own that
+  sources a vendored core with stand-in names (`RK_IDENTITY`, say) sets its
+  own `RK_ROOT` to a temporary root, so the app's `install.app.sh` isn't
+  read against them; an app drops any line that sourced `install.app.sh`
+  into its own settings to reach the names.
+- **Signing finds the certificate pin, and a relative entitlements plist,
+  under the app's root, from any folder** ("Signing"): `RK_CERTIFICATE` is
+  read from the `install.app.sh` of the app the vendored copy sits in, and
+  the certificate and each `RK_ENTITLEMENTS` plist are found under that
+  root, never the working directory, where 0.8.0 read the pin only under an
+  `RK_ROOT` the script set and found both files from wherever it ran. A
+  script of the app's own that signs, run from another folder, now signs
+  with the pin; one that set the certificate in its own settings to another
+  file than `install.app.sh`'s is refused, exit 2, as before; one that
+  counted on a path being read from the folder it ran in names it from the
+  app's root, or sets `RK_ROOT`, which still wins.
+- **A vendored `sign.sh` run with no `RK_ROOT` reads the app's
+  `releasekit.conf`,** from the same root: it signs, and verifies, with the
+  hardened runtime `hardened_runtime` asks for, where it signed with none
+  before, and refuses a line it doesn't know, naming it, exit 2, as every
+  core refuses one. A script of the app's own that signs this way changes
+  nothing once its `releasekit.conf` says what it means; a test of the app's
+  own that signs with stand-in choices sets an `RK_ROOT` of its own.
+
 ### What 0.8.0 breaks
 
 An app moving from 0.7 changes what each of these touches:

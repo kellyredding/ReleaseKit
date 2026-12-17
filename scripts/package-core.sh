@@ -72,6 +72,10 @@
 #   RK_PACKAGE_GATES     the app's checks before signing, make targets, run
 #                        beside the build; one a gate's record says passed on
 #                        this very commit isn't run again (gates.sh) (optional)
+#   RK_PACKAGE_JOBS      make targets run beside the build every time, which no
+#                        gate's record skips: a build of the app's own that
+#                        rk_after_build then runs, its smoke test's say
+#                        (optional)
 #
 # and defines:
 #
@@ -184,6 +188,16 @@ for rkp_word in ${rkp_gates[@]+"${rkp_gates[@]}"}; do
     || { echo "bin/package: RK_PACKAGE_GATES takes make targets other than build and releasekit-update, not '$rkp_word'" >&2; exit 2; }
   [[ "$rkp_seen" != *" $rkp_word "* ]] \
     || { echo "bin/package: RK_PACKAGE_GATES names $rkp_word twice" >&2; exit 2; }
+  rkp_seen+="$rkp_word "
+done
+# Jobs beside the build that are no checks, so no record ever stands in for
+# one, and each target runs once: none is also a gate.
+read -r -a rkp_package_jobs <<<"${RK_PACKAGE_JOBS:-}"
+for rkp_word in ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"}; do
+  rk_gate_name "$rkp_word" && [[ "$rkp_word" != build && "$rkp_word" != releasekit-update ]] \
+    || { echo "bin/package: RK_PACKAGE_JOBS takes make targets other than build and releasekit-update, not '$rkp_word'" >&2; exit 2; }
+  [[ "$rkp_seen" != *" $rkp_word "* ]] \
+    || { echo "bin/package: RK_PACKAGE_JOBS names $rkp_word twice, or as one of RK_PACKAGE_GATES too" >&2; exit 2; }
   rkp_seen+="$rkp_word "
 done
 RK_DISPLAY_NAME="${RK_DISPLAY_NAME:-$RK_TOOL}"
@@ -309,7 +323,7 @@ if $rkp_preflight || ! $rkp_preflighted; then
   [[ -z "${RK_XCODE_COMPONENTS:-}" ]] || rkp_more_tools+=" xcodebuild"
   [[ -z "${RK_ARCHS:-}" ]] || rkp_more_tools+=" vtool"
   # The tools the kit runs a gate with, which a gate's record holds too.
-  (( ${#rkp_gates[@]} == 0 )) || rkp_more_tools+=" $rk_gate_kit_tools"
+  (( ${#rkp_gates[@]} + ${#rkp_package_jobs[@]} == 0 )) || rkp_more_tools+=" $rk_gate_kit_tools"
   # shellcheck disable=SC2086 # RK_TOOLS is a list of words
   for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
     command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
@@ -547,7 +561,10 @@ rkp_join() { local IFS=,; printf '%s\n' "$*" | sed 's/,/, /g'; }
 rkp_jobs=()
 for rkp_word in ${rkp_gates_run[@]+"${rkp_gates_run[@]}"}; do rkp_jobs+=("make $rkp_word"); done
 (( ${#rkp_jobs[@]} == 0 )) || rk_say "Checking beside the build: $(rkp_join "${rkp_jobs[@]}")"
-rkp_jobs=(${rkp_gates_run[@]+"${rkp_gates_run[@]}"} build)
+rkp_jobs=()
+for rkp_word in ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"}; do rkp_jobs+=("make $rkp_word"); done
+(( ${#rkp_jobs[@]} == 0 )) || rk_say "Running beside the build: $(rkp_join "${rkp_jobs[@]}")"
+rkp_jobs=(${rkp_gates_run[@]+"${rkp_gates_run[@]}"} ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"} build)
 ! $rkp_update_helper || rkp_jobs+=(releasekit-update)
 rkp_built="$RK_LOG_DIR/built"
 mkdir -p "$RK_LOG_DIR/jobs"

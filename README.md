@@ -48,6 +48,13 @@ An app moving from 0.8 changes what each of these touches:
   helper in an app's own tests answers `--start-check` alone with
   `releasekit-update starts`, exit 0, or the update takes it for one that
   can't be run.
+- **A new optional setting, `RK_PACKAGE_JOBS`,** names make targets
+  `bin/package` runs beside the build every time, which no gate's record
+  spares ("Packaging"): a build that `rk_after_build` then runs, a smoke
+  test's say, moves there from a package gate, where a record of `make
+  check` skipped it and left the step nothing to run. `make install-test`
+  now trusts the real home's record for its commit, so a package gate `make
+  check` covers isn't run again there. An app with neither changes nothing.
 - **An app's doctor says a line of its own for a helper there that can't be
   run** ("The app's `doctor`, when it has one"): `Error: FOLDER/releasekit-update
   is there but can't be run, so this copy of APP can't check its install;
@@ -941,7 +948,8 @@ runner ("Running checks side by side"), once the preflight, the tree, the
 signing settings and gh's sign-in have passed: a job for each of
 `RK_PACKAGE_GATES` (`make --no-print-directory TARGET` at the app's root)
 that no gate's record says passed on this very commit ("A gate's record"),
-`build`, which runs `rk_build`, and `releasekit-update` when the app ships it.
+each of `RK_PACKAGE_JOBS` (below), `build`, which runs `rk_build`, and
+`releasekit-update` when the app ships it.
 The first failure stops the rest, each job keeps a log of its own, and
 nothing is staged or signed unless every one passed:
 
@@ -987,6 +995,31 @@ It runs in a subshell under `set -e`, its input `/dev/null`, its output in
 reaching the terminal. A non-zero status stops the packaging with that
 status, nothing signed: `bin/package: the app's own step after the build
 failed; nothing was packaged or signed. Its log: PATH`.
+
+**A build of the app's own that the step runs** (its smoke test's, say) is a
+package job, a make target in `RK_PACKAGE_JOBS`: each runs as `make
+--no-print-directory TARGET` at the app's root, a job beside the build, the
+gates and `releasekit-update`, every time. Unlike a gate, it is no check, so
+no gate's record ever spares it, and `make check` having passed changes
+nothing for it. A job that fails stops the run as a gate does, and
+`rk_after_build` never runs; once every job has passed, the step runs what
+the jobs built, where the app's Makefile put it:
+
+```bash
+RK_PACKAGE_GATES="sweep specs-optimized"
+RK_PACKAGE_JOBS="smoke-build"                    # make targets, run every time
+rk_after_build() {
+  rk_say "Smoke-testing the release build"
+  "$root/.build/smoke/smoke" --release "$1" --helper "$RK_UPDATE_BUILT"
+}
+```
+
+```text
+==> Already passed on this commit, so not run again: make sweep, make specs-optimized
+==> Running beside the build: make smoke-build
+```
+
+A job is no gate's target and no gate is a job, so a target runs once.
 
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held
@@ -2214,6 +2247,7 @@ reaches ReleaseKit.
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
+| `RK_PACKAGE_JOBS` | package | no (none) | builds of its own beside the build that `rk_after_build` then runs (a smoke test's, say), make targets in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the build, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |

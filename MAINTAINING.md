@@ -403,6 +403,12 @@ says how in its README commit.
   helper only through `RK_UPDATE_BUILT`, exported, never the core's own
   names. `test/package-spec` proves the two builds still overlap without a
   clock: each waits to see the other start.
+- `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
+  looked up in a gate's record and never asked `releasekit-gate-why`: they
+  are builds, not checks, so nothing vouches for one and nothing narrows one
+  a record would trust. A job may not be a gate too, so no target runs twice
+  in one run. `test/package-jobs-spec` holds it, the job and the build
+  overlapping as the two builds do.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
   its own process id, and that run skips the preflight only when the id is its

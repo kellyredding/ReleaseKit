@@ -132,10 +132,10 @@ rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
 
 rkp_usage() {
-  local signs="Signs with the release identity when op is installed or a
-               key source could take the signing, ad-hoc otherwise."
-  [[ "$rkp_local_sign" != op ]] || signs="Signs with the release identity or fails, never falling back
+  local signs="Signs with the release identity or fails, never falling back
                to ad hoc (local_sign=op)."
+  [[ "$rkp_local_sign" != auto ]] || signs="Signs with the release identity when op is installed or a
+               key source could take the signing, ad-hoc otherwise."
   cat <<USAGE
 Builds $RK_DISPLAY_NAME optimized, once its checks pass, signs it, and writes
 one archive for install.sh: <out>/$RK_ASSET and its .sha256.
@@ -373,10 +373,12 @@ fi
 
 # Local builds sign with the release identity whenever op is installed, and
 # fail rather than fall back: an ad-hoc build makes macOS announce a launch
-# agent that runs it as new, which is easy to miss in the output. With
-# local_sign=op a local build without op is refused instead of signed ad hoc.
-# Without op, auto still signs through a key source that could take this
-# signing now: one only loaded may still need op, and auto never fails for it.
+# agent that runs it as new, which is easy to miss in the output, and an app
+# whose installer holds the archive to its pin refuses one anyway. With
+# local_sign=op, the default, a local build without op or a key source is
+# refused instead of signed ad hoc. Without op, local_sign=auto still signs
+# through a key source that could take this signing now: one only loaded may
+# still need op, and auto never fails for it.
 if [[ -z "$rkp_sign" ]]; then
   if ! $rkp_local || [[ "$rkp_local_sign" == op ]] || command -v op >/dev/null; then
     rkp_sign=op

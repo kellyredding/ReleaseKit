@@ -656,9 +656,21 @@ rm -rf "${app:?}/dist"
 # --- local_sign ------------------------------------------------------------------
 
 no_op_path="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin"
+# No local_sign line: op, the default, which never falls back to ad hoc.
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" PATH="$no_op_path" RKT_NO_KEY_SOURCE=1 bin/package --local --out "$rkt_tmp/dist-default"
+rkt_check "no local_sign line, no op and no key source: refused before the checks and build, as local_sign=op is" \
+  eval 'test "$rkt_status" = 1 && rkt_not_says "==> Checking" \
+    && rkt_says "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."'
+rkt_run "$app" bin/package --help
+rkt_check "no local_sign line: --help says --local never falls back" rkt_says "Signs with the release identity or fails, never falling back"
+printf 'local_sign=auto\n' >>"$app/releasekit.conf"
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" bin/package --local --out "$rkt_tmp/dist-auto"
 rkt_check "local_sign=auto, no op: falls back to ad hoc, as before" \
   eval 'test "$rkt_status" = 0 && rkt_says "signing: adhoc"'
+rkt_run "$app" bin/package --help
+rkt_check "local_sign=auto: --help says --local signs ad hoc without op" rkt_says "ad-hoc otherwise."
+rkt_git -C "$app" checkout -q releasekit.conf
 printf 'local_sign=op\n' >>"$app/releasekit.conf"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" RKT_NO_KEY_SOURCE=1 bin/package --local --out "$rkt_tmp/dist-op"

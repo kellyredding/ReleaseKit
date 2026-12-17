@@ -72,6 +72,18 @@ An app moving from 0.8 changes what each of these touches:
   program on `releasekit-forward update`, changes nothing but its vendored
   copy; a test of the app's own that held `update --doctor` to the update's
   line now wants the doctor's.
+- **`local_sign` defaults to `op`, for every app, bundle or not**
+  ("Choices"): a `--local` build without `--sign`, `APP update --local`
+  included, is signed with the release identity, through `op` or a key
+  source, or refused before it builds when there is neither, never signed ad
+  hoc. An app's installer that holds the archive to its pin refuses an ad
+  hoc archive anyway, so the fallback only put the refusal off until the
+  install. Every app drops its `local_sign=op` line, which now says what the
+  default does. An app that wants the ad hoc fallback on a machine with
+  neither `op` nor a key source sets `local_sign=auto`; a spec of the app's
+  own that ran `bin/package --local` without `--sign` on such a machine, and
+  wanted it signed ad hoc, passes `--sign adhoc` as `make install-test` does,
+  or sets that line.
 - **A new optional hook, `rk_after_update STATUS`,** runs the app's own step
   once, just before the update exits: once the helper has ended, however it
   ended, given its status, and when none started (none beside the program,
@@ -816,9 +828,10 @@ built from, the manifest's `commit`. It checks the stamp after signing, and
 the release checks it again, against `VERSION` and the commit it releases. The core writes one
 archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
-`--local` allows a dirty tree, and signs with the release identity when `op`
-is installed, ad hoc otherwise, unless `local_sign=op` says it never falls
-back; `--sign op|adhoc` picks the signing, `--preflight` checks only the
+`--local` allows a dirty tree, and signs with the release identity, through
+`op` or a key source, never falling back to ad hoc (`local_sign=op`, the
+default), unless `local_sign=auto` lets it sign ad hoc without either;
+`--sign op|adhoc` picks the signing, `--preflight` checks only the
 machine and tools, and `--toolchain` prints what a gate's record holds of
 them. `test/sample-app` is a whole
 app built this way, with a bundle.
@@ -1589,8 +1602,8 @@ from 1Password at this machine, as for an app that names none.
 
 `bin/package` loads it before the app's checks and build whenever it will
 sign with `op` (never with `--sign adhoc`, `--preflight` or `--help`), so a
-line about it comes before the build, and `local_sign=op` counts a ready one
-as a key source; signing loads it when it gets the key (`rk_signing_obtain`)
+line about it comes before the build, and `local_sign=op`, the default,
+counts a ready one as a key source; signing loads it when it gets the key (`rk_signing_obtain`)
 otherwise, as when `sign.sh` runs alone. Both go through
 `rk_key_source_load`, which an app's own script may also call. It loads once:
 called again, or in a subshell after, it answers as before and says nothing.
@@ -1889,9 +1902,12 @@ a build tool's daemon.
      its bundles or on everything;
    - `fetch=curl` when the repository is public and installs with `curl`
      rather than a signed-in `gh`;
-   - `local_sign=op` when a `--local` build must be signed with the release
-     identity or fail, never ad hoc (an app whose permissions hang on its
-     signature, say).
+   - `local_sign`: nothing, since a `--local` build is signed with the release
+     identity or fails, never ad hoc (`op`, the default: an installer that
+     holds the archive to its pin refuses an ad hoc one, and an app's
+     permissions may hang on its signature); `local_sign=auto` only for an
+     app that wants a `--local` build signed ad hoc on a machine with neither
+     `op` nor a key source.
 3. Set the required names: `RK_TOOL`, `RK_REPO`, `RK_ASSET`,
    `RK_BINARY_ID_PREFIX`, `RK_MIN_MACOS`, `RK_IDENTITY`, `RK_RELEASE_SHA1`
    (or `RK_CERTIFICATE`, the certificate itself, which with an assembled
@@ -2170,7 +2186,7 @@ a line they don't know, naming it.
 | `wrapped` | `true`, `false` | `true` | whether the vendored `test/installer` holds `install.sh` to `RULES.md`'s rule 1: the whole script inside `{ … }`, so a download cut off partway runs nothing |
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
 | `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to. and how the app's `update`, `releasekit-update`, fetches `install.sh` |
-| `local_sign` | `auto`, `op` | `auto` | how `bin/package --local` signs without `--sign`: with the release identity when `op` is installed or, without it, when the key source could take this signing now (`rk_key_source_can_take`), ad hoc otherwise (`auto`, which never refuses for want of `op`); or with the release identity or not at all (`op`; refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready). `--sign adhoc` still signs ad hoc |
+| `local_sign` | `op`, `auto` | `op` | how `bin/package --local` signs without `--sign`, `APP update --local` included: with the release identity or not at all (`op`, every app's default, bundle or not: refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready, which is then asked for the key); or with the release identity when `op` is installed or, without it, when the key source could take this signing now (`rk_key_source_can_take`), ad hoc otherwise (`auto`, which never refuses for want of `op`, for an app that wants that fallback). `--sign adhoc` still signs ad hoc |
 
 ### Hooks
 

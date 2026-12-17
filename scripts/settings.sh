@@ -9,7 +9,7 @@
 #   wrapped=true|false                 default true
 #   hardened_runtime=none|bundles|all  default none
 #   fetch=gh|curl                      default gh
-#   local_sign=auto|op                 default auto
+#   local_sign=op|auto                 default op
 
 # The app's name in words, the same in every core and every file another app
 # installs (an approval source's lines): RK_DISPLAY_NAME, else RK_TOOL, else
@@ -23,7 +23,7 @@ rk_settings_known() {
     'wrapped true false' \
     'hardened_runtime none bundles all' \
     'fetch gh curl' \
-    'local_sign auto op'
+    'local_sign op auto'
 }
 
 # The architectures RK_ARCHS lists (default arm64) as people know them, joined

@@ -131,11 +131,11 @@ rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA25
     && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local" && ! grep -Eq "[.]k""x|[.]gitignore" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=auto "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op "
 mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=auto "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op "
 mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_check "vendors: no self-test, fixture or sample" \
   test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
@@ -382,7 +382,8 @@ uv() {
 }
 uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
 # update --local runs bin/package without --sign adhoc; with no op on this PATH
-# and no key source it signs ad hoc, and no 1Password prompt can reach anyone.
+# and no key source, local_sign=op, the default, refuses it, and with
+# local_sign=auto it signs ad hoc, and no 1Password prompt can reach anyone.
 if uv /bin/sh -c 'command -v op' >/dev/null; then
   echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
   exit 1
@@ -417,6 +418,11 @@ rkt_check "...RK_UPDATE_INSTALLS's two lines as two lines" \
 rkt_run "$rkt_tmp" uv "$uv_helper" --version
 rkt_check "it has no --version: a usage error, 2" test "$rkt_status" = 2
 uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"
+rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+rkt_check "update --local with no local_sign line and no op: refused before the build, the install record as it was" \
+  eval 'test "$rkt_status" != 0 && rkt_says "the 1Password CLI (op) is not installed" && rkt_not_says "==> Building" \
+    && test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" = "$uv_record"'
+printf 'local_sign=auto\n' >>"$helper_app/releasekit.conf"
 rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
 rkt_check "update --local from the installed helper packages and installs the checkout, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update" && rkt_says "is installed."'

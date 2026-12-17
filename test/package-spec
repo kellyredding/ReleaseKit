@@ -955,8 +955,20 @@ done
 rkt_check "local_sign=op, no op, a too-old key source: says that first" test "$(head -1 "$rkt_tmp/out")" = "$too_old_line"
 cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 
-# local_sign=auto (the sample's) with no op: a key source that could take
-# this signing signs the build; one that couldn't, or none, leaves it ad hoc.
+# No local_sign line (the sample's): op, the default, for every app.
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/nothing.sh" bin/package --local --out "$out"
+rkt_check "no local_sign line, no op, no key source: refused before the build, as local_sign=op is" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 1/0 \
+    && rkt_says "local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."'
+: >"$RKT_HOOKS"
+rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" RKT_POSSIBLE=no bin/package --local --out "$out"
+rkt_check "no local_sign line, no op, a ready key source that says it couldn't take it now: asked for the key all the same, never ad hoc" \
+  eval 'rkt_says "==> Signing sample-tool (op)" && grep -qx "key source sample-tool sample-tool" "$RKT_HOOKS"'
+
+# local_sign=auto with no op: a key source that could take this signing
+# signs the build; one that couldn't, or none, leaves it ad hoc.
+printf 'local_sign=auto\n' >>"$app/releasekit.conf"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${no_op[@]}" RK_KEY_SOURCE_PATH="$installed/plain.sh" bin/package --local --out "$out"
 rkt_check "local_sign=auto, no op, a key source that could take it: signed with its key, reported" \
@@ -969,6 +981,7 @@ for case in "RKT_POSSIBLE=no" "RK_KEY_SOURCE_PATH=$installed/nothing.sh"; do
   rkt_check "local_sign=auto, no op, ${case%%=*} ${case##*/}: ad hoc, the key source never asked for the key" \
     eval 'test "$rkt_status" = 0 && rkt_says "==> Signing sample-tool (adhoc)" && ! grep -q "^key source" "$RKT_HOOKS"'
 done
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 
 echo "package-core: gh's sign-in, lent to the build"
 

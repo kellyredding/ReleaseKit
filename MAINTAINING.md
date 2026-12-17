@@ -94,7 +94,7 @@ cases would fail every time.
   side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-spec`).
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are thirteen files, the release
+- **A spec in parts:** the package specs are fourteen files, the release
   specs ten, the signing spec three and the compat spec five,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec` and `test/compat-*-spec`, so

@@ -549,6 +549,59 @@ check: lint releasekit-check
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
 
+### An app's wiring check
+
+Of its own tests of ReleaseKit, an app keeps one: that it is wired to the
+kit, through `vendor/ReleaseKit/scripts/wiring-check`, the same in every app.
+It replaces the app's own tests that load its key source or its approval
+source, or hold words to its names: ReleaseKit's specs cover how each loads
+and each rule, and the app's check covers only that its scripts bring them
+in.
+
+```make
+wiring-check:
+	env -u RK_KEY_SOURCE_PATH -u RK_APPROVAL_SOURCE_PATH vendor/ReleaseKit/scripts/wiring-check --sandbox \
+	    --key-source none --approval-source missing --names "Example Tool, example-tool" \
+	    --approves "release Example Tool" --refuses "release it now"
+```
+
+It runs the app's `bin/package` (for `--key-source`) and `bin/release` (for
+the rest) as themselves, each in a shell of its own, until each sources its
+core, which never runs: the kit's loaders run in its place, so the app's
+names and hooks are read as at a release. One line for each check, `ok` or
+`FAIL` first:
+
+- each script sources this copy's core, `package-core.sh` or
+  `release-core.sh`, and reads the app's settings as the cores do,
+  `releasekit.conf` and `install.app.sh`'s shared names, and `bin/package`
+  its signing settings too;
+- `RK_KEY_SOURCE_STATE` is `--key-source`'s once `rk_key_source_load` has
+  loaded the key source as a signing with `op` does (`own`, `none`,
+  `missing`, `writable`, `old`, `no-command` or `ready`), and
+  `RK_APPROVAL_SOURCE_STATE` is `--approval-source`'s once
+  `rk_approval_source_load` has (`own`, `none`, `missing`, `writable`, `old`
+  or `ready`), a `FAIL` saying the loader's line;
+- `--names` and `--other-apps` (comma-separated, `""` for none) are the
+  names `RK_APPROVAL_NAMES` and `RK_APPROVAL_OTHER_APPS` give the check, read
+  as it reads them;
+- each `--approves MESSAGE` approves a release and each `--refuses MESSAGE`
+  approves none, held by `rk_refuse_unless_named` as an answered question
+  is, the message as both texts.
+
+It exits 1 when a check failed, 2 for words it doesn't take. Nothing builds
+or signs, no secret is read and nothing asks: a key source is loaded, never
+asked for a key, and `op` or `security` called while the settings load
+fails the check. It runs with the caller's environment, so a profile's
+`RK_KEY_SOURCE_PATH` or `RK_APPROVAL_SOURCE_PATH` counts as at a release; a
+test that wants the same answer on every machine unsets them, or sets them
+to a file of its own. `--sandbox` runs it in a sandboxed `HOME`
+(`rk_sandbox_home`), failing if this machine's keychain search list changed,
+so a source the app finds under `HOME` reads as `missing` there. `--root`,
+`--package` and `--release` name another root or other scripts. The app's
+own files its scripts source, `bin/lib/app.sh` say, are sourced through a
+function, so, as an installed source does, they use no `declare` or `local`
+at their top level.
+
 ### The installer
 
 `install.sh` is fetched alone (`gh api …/contents/install.sh | bash`), so it

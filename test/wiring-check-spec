@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each stand-in, is expanded when it runs
+# scripts/wiring-check, under /bin/bash and this bash, in an environment of
+# nothing else, against stand-in apps vendoring this checkout's scripts: one
+# wired right, its key source and approval source in each state an app may
+# expect or meet, its names and the messages held to them, its settings
+# refused, a script that ends first or sources another copy, and a sandboxed
+# HOME. A stand-in op on PATH fails, logging, if anything ever calls it.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+real_home="$HOME"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-wiring-check-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+scripts="$rkt_root/scripts"
+home="$rkt_tmp/home"
+keys="$home/keys"
+approvers="$home/approvers"
+fakebin="$rkt_tmp/fakebin"
+mkdir -p "$keys" "$approvers" "$fakebin"
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+export RKT_OP_CALLS="$rkt_tmp/op-calls"
+: >"$RKT_OP_CALLS"
+
+printf '%s\n' '#!/bin/bash' 'echo "op $*" >>"$RKT_OP_CALLS"' 'echo "op: never to be called here" >&2' 'exit 1' >"$fakebin/op"
+chmod +x "$fakebin/op"
+# jq, which holding words to the app's names needs, from wherever it is.
+jq_dir="$(dirname "$(command -v jq)")"
+
+# Key sources: ready, writable, one whose command is nowhere.
+rkt_key_source_file "$keys/plain.sh" plain
+rkt_key_source_file "$keys/full.sh" full
+cp "$keys/plain.sh" "$keys/writable.sh"
+chmod g+w "$keys/writable.sh"
+
+# Approval sources: ready, writable and old (guarded on a function no
+# ReleaseKit has). Usage: approval_source FILE KIND
+approval_source() {
+  local guard="rk_die rk_say rk_usage_die rk_refuse_unless_named rk_refuse_unrelayed rk_relay_help rk_app_name"
+  [ "$2" != old ] || guard="$guard rk_from_a_later_release"
+  {
+    echo "declare -F $guard >/dev/null || return 0"
+    echo 'rk_app_option() { return 1; }'
+    echo 'rk_approve() { rk_refuse_unless_named "$1" "$1"; }'
+  } >"$1"
+  chmod go-w "$1"
+}
+approval_source "$approvers/ready.sh" ready
+approval_source "$approvers/old.sh" old
+cp "$approvers/ready.sh" "$approvers/writable.sh"
+chmod g+w "$approvers/writable.sh"
+rkt_private_folders "$keys"
+rkt_private_folders "$approvers"
+
+# A stand-in app at DIR, its vendor/ReleaseKit/scripts this checkout's, its
+# shared names in install.app.sh, its bin/package and bin/release sourcing
+# bin/lib/app.sh before their cores, as an app's do. app.sh follows RKT_
+# knobs: RKT_OWN_KEY_SOURCE (the app's own rk_key_source), RKT_CALLS_OP (op
+# at its top level), RKT_TOOL_HERE (RK_TOOL set there too), RKT_SEEN (a file
+# it writes HOME and RK_SANDBOX to); bin/release, RKT_ENDS_FIRST (exit 3
+# before its core) and RKT_OTHER_KIT (the scripts it sources its core from).
+# Usage: stand_in_app DIR [CONF-LINE]
+stand_in_app() {
+  local app="$1"
+  mkdir -p "$app/bin/lib" "$app/vendor/ReleaseKit"
+  ln -s "$scripts" "$app/vendor/ReleaseKit/scripts"
+  printf '%s\n' 'RK_TOOL=example-tool' 'RK_DISPLAY_NAME="Example Tool"' 'RK_REPO=example/example-tool' \
+    'RK_ASSET=example-tool.tar.gz' 'RK_MIN_MACOS=14' >"$app/install.app.sh"
+  printf '%s\n' 'hardened_runtime=none' ${2:+"$2"} >"$app/releasekit.conf"
+  cat >"$app/bin/lib/app.sh" <<'EOF'
+# shellcheck shell=bash
+RK_BINARY_ID_PREFIX=com.example.example-tool
+RK_IDENTITY="Example Tool Release Signing"
+RK_SIGNING_OP_ACCOUNT_VAR=EXAMPLE_TOOL_OP_ACCOUNT
+RK_SIGNING_OP_ITEM_VAR=EXAMPLE_TOOL_OP_ITEM
+RK_RELEASE_SHA1=""
+[ -z "${RKT_TOOL_HERE:-}" ] || RK_TOOL="$RKT_TOOL_HERE"
+[ -z "${RKT_CALLS_OP:-}" ] || op whoami
+[ -z "${RKT_SEEN:-}" ] || echo "home=$HOME sandbox=${RK_SANDBOX:-}" >"$RKT_SEEN"
+if [ -n "${RKT_OWN_KEY_SOURCE:-}" ]; then
+  rk_key_source() { return 1; }
+  rk_key_done() { :; }
+fi
+EOF
+  cat >"$app/bin/package" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/bin/lib/app.sh"
+RK_PACKAGE_GATES=""
+rk_build() { echo "rk_build ran" >>"$RKT_HOOKS"; }
+. "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
+EOF
+  cat >"$app/bin/release" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/bin/lib/app.sh"
+RK_RELEASE_GATES="check"
+RK_APPROVAL_OTHER_APPS="example-tool-pro"
+RK_APPROVAL_SOURCE_PATH="${RK_APPROVAL_SOURCE_PATH:-${HOME:+$HOME/.example-approver/lib/approval-source.sh}}"
+[ -z "${RKT_ENDS_FIRST:-}" ] || { echo "bin/release: a stand-in that ends first" >&2; exit 3; }
+. "${RKT_OTHER_KIT:-$root/vendor/ReleaseKit/scripts}/release-core.sh" "$@"
+EOF
+  chmod +x "$app/bin/package" "$app/bin/release"
+}
+app="$rkt_tmp/app"
+stand_in_app "$app"
+stand_in_app "$rkt_tmp/app-unknown-line" "colour=blue"
+other_kit="$rkt_tmp/other-kit/scripts"
+mkdir -p "$other_kit"
+cp "$scripts"/*.sh "$other_kit/"
+other_kit="$(cd "$other_kit" && pwd -P)"
+
+# Usage: wired SHELL [NAME=VALUE]... -- [ARG]...: the app's wiring check, in
+# an environment of nothing else, its output in $rkt_tmp/out.
+wired() {
+  local shell="$1" envs=()
+  shift
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  rkt_run "$app" env -i HOME="$home" PATH="$fakebin:$jq_dir:/usr/bin:/bin" TMPDIR="$rkt_tmp" \
+    RKT_HOOKS="$RKT_HOOKS" RKT_OP_CALLS="$RKT_OP_CALLS" ${envs[@]+"${envs[@]}"} \
+    "$shell" "$app/vendor/ReleaseKit/scripts/wiring-check" "$@"
+}
+status_is() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+lines() { grep -c "^$1 " "$rkt_tmp/out" || true; }
+
+bashes=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || bashes+=("$BASH")
+for shell in "${bashes[@]}"; do
+  sh_name="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}"')"
+  echo "wiring-check, $sh_name"
+
+  : >"$RKT_HOOKS"
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/plain.sh" RK_APPROVAL_SOURCE_PATH="$approvers/ready.sh" -- \
+    --key-source ready --approval-source ready --names "Example Tool, example-tool" --other-apps example-tool-pro \
+    --approves "release Example Tool 1.2" --refuses "release example-tool-pro"
+  rkt_check "$sh_name: wired right: every check ok, exit 0" eval 'status_is 0 && test "$(lines ok)/$(lines FAIL)" = 11/0'
+  rkt_check "$sh_name: wired right: each script sources this copy's core and reads the app's settings" \
+    eval 'rkt_says "ok    bin/package sources this copy'"'"'s package-core.sh" && rkt_says "ok    bin/release sources this copy'"'"'s release-core.sh" && test "$(grep -c "reads the app'"'"'s settings, releasekit.conf and install.app.sh" "$rkt_tmp/out")" = 2'
+  rkt_check "$sh_name: wired right: each source, the names and both messages" \
+    eval 'rkt_says "ok    the key source: ready" && rkt_says "ok    the approval source: ready" && rkt_says "ok    the app'"'"'s names: Example Tool, example-tool" && rkt_says "ok    the other apps'"'"' names: example-tool-pro" && rkt_says "ok    approves: \"release Example Tool 1.2\"" && rkt_says "ok    refuses: \"release example-tool-pro\""'
+  rkt_check "$sh_name: wired right: the key source sourced, nothing built" \
+    eval 'grep -qx "sourced plain" "$RKT_HOOKS" && ! grep -q "rk_build ran" "$RKT_HOOKS"'
+
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/writable.sh" -- --key-source ready
+  rkt_check "$sh_name: a key source others may write, ready expected: its FAIL line with the loader's, exit 1" \
+    eval 'status_is 1 && rkt_says "FAIL  the key source: writable, where the app expects ready: Signing at this machine: the key source at ~/keys/writable.sh can be changed by users other than its owner"'
+  rkt_check "$sh_name: ...and only bin/package runs, for the key source alone" eval 'test "$(lines ok)/$(lines FAIL)" = 3/1'
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/writable.sh" -- --key-source writable
+  rkt_check "$sh_name: the same file, writable expected: ok" eval 'status_is 0 && rkt_says "ok    the key source: writable"'
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/full.sh" -- --key-source ready
+  rkt_check "$sh_name: a key source whose command is nowhere: no-command, named" \
+    eval 'status_is 1 && rkt_says "FAIL  the key source: no-command, where the app expects ready: Signing at this machine: the key source at ~/keys/full.sh needs example-signer"'
+  wired "$shell" -- --key-source none
+  rkt_check "$sh_name: no key source path: none, as expected" eval 'status_is 0 && rkt_says "ok    the key source: none"'
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/plain.sh" RKT_OWN_KEY_SOURCE=1 -- --key-source own
+  rkt_check "$sh_name: the app's own rk_key_source: own, as expected" eval 'status_is 0 && rkt_says "ok    the key source: own"'
+  wired "$shell" RK_KEY_SOURCE_PATH="$keys/plain.sh" RKT_OWN_KEY_SOURCE=1 -- --key-source ready
+  rkt_check "$sh_name: ...ready expected: FAIL" eval 'status_is 1 && rkt_says "FAIL  the key source: own, where the app expects ready"'
+
+  wired "$shell" -- --approval-source ready
+  rkt_check "$sh_name: no approval source where bin/release looks: missing, named, exit 1" \
+    eval 'status_is 1 && rkt_says "FAIL  the approval source: missing, where the app expects ready: Approving at this machine: there'"'"'s no approval source at ~/.example-approver/lib/approval-source.sh"'
+  rkt_check "$sh_name: ...and only bin/release runs" eval 'test "$(lines ok)/$(lines FAIL)" = 2/1 && rkt_not_says "bin/package"'
+  wired "$shell" RK_APPROVAL_SOURCE_PATH="$approvers/writable.sh" -- --approval-source ready
+  rkt_check "$sh_name: an approval source others may write: writable, its line" \
+    eval 'status_is 1 && rkt_says "FAIL  the approval source: writable, where the app expects ready: Approving at this machine: the approval source at ~/approvers/writable.sh can be changed by users other than its owner"'
+  wired "$shell" RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" -- --approval-source ready
+  rkt_check "$sh_name: an approval source of another release: old, its line naming the app" \
+    eval 'status_is 1 && rkt_says "FAIL  the approval source: old, where the app expects ready: Approving at this machine: the approval source at ~/approvers/old.sh is a different version from what Example Tool'"'"'s release takes"'
+  wired "$shell" RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" -- --approval-source old
+  rkt_check "$sh_name: ...old expected: ok" eval 'status_is 0 && rkt_says "ok    the approval source: old"'
+
+  wired "$shell" -- --approves "release it now" --refuses "release Example Tool" --refuses "release example-tool-pro" \
+    --approves "release example tool"
+  rkt_check "$sh_name: a message naming no app, to approve: FAIL with the check's refusal" \
+    eval 'status_is 1 && rkt_says "FAIL  approves: \"release it now\" is refused: bin/release: the approving message doesn'"'"'t name Example Tool as a word of its own"'
+  rkt_check "$sh_name: a message naming the app, to refuse: FAIL, it approves" \
+    eval 'rkt_says "FAIL  refuses: \"release Example Tool\" approves a release of Example Tool"'
+  rkt_check "$sh_name: another app's name holding the app's: refused, ok" rkt_says 'ok    refuses: "release example-tool-pro"'
+  rkt_check "$sh_name: the app's name however spelled: approves, ok" rkt_says 'ok    approves: "release example tool"'
+  rkt_check "$sh_name: one line for each message" eval 'test "$(grep -cE "^(ok|FAIL)  +(approves|refuses):" "$rkt_tmp/out")" = 4'
+  wired "$shell" -- --names "example-tool" --other-apps ""
+  rkt_check "$sh_name: names other than the app's: FAIL naming both lists; none expected of other apps: FAIL" \
+    eval 'status_is 1 && rkt_says "FAIL  the app'"'"'s names: Example Tool, example-tool, where the app expects example-tool" && rkt_says "FAIL  the other apps'"'"' names: example-tool-pro, where the app expects none"'
+  wired "$shell" RK_APPROVAL_NAMES=" example-tool ,Example Tool,example-tool" -- --names "example-tool, Example Tool"
+  rkt_check "$sh_name: RK_APPROVAL_NAMES read as the check reads it, trimmed, each once" \
+    eval 'status_is 0 && rkt_says "ok    the app'"'"'s names: example-tool, Example Tool"'
+
+  rkt_run "$app" env -i HOME="$home" PATH="$fakebin:$jq_dir:/usr/bin:/bin" TMPDIR="$rkt_tmp" RKT_HOOKS="$RKT_HOOKS" \
+    "$shell" "$app/vendor/ReleaseKit/scripts/wiring-check" --root "$rkt_tmp/app-unknown-line" --key-source none --approval-source missing
+  rkt_check "$sh_name: a releasekit.conf line no setting takes: each script refuses it, exit 1" \
+    eval 'status_is 1 && test "$(grep -c "refuses the app'"'"'s settings: bin/.*: releasekit.conf: not a setting: colour=blue" "$rkt_tmp/out")" = 2'
+  wired "$shell" RKT_TOOL_HERE=other-tool -- --key-source none
+  rkt_check "$sh_name: a shared name set to other words than install.app.sh's: refused, naming both" \
+    eval 'status_is 1 && rkt_says "FAIL  bin/package refuses the app'"'"'s settings: bin/package: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'example-tool'"'"' in install.app.sh"'
+  wired "$shell" RKT_ENDS_FIRST=1 -- --approval-source none
+  rkt_check "$sh_name: a script that ends before its core: FAIL, its status and last line" \
+    eval 'status_is 1 && rkt_says "FAIL  bin/release ended, exit 3, before it sourced ReleaseKit'"'"'s release-core.sh: bin/release: a stand-in that ends first"'
+  wired "$shell" RKT_OTHER_KIT="$other_kit" -- --approval-source missing
+  rkt_check "$sh_name: a core sourced from another copy: FAIL naming its folder, the rest still read" \
+    eval 'status_is 1 && rkt_says "FAIL  bin/release sources the release-core.sh in $other_kit, not this copy'"'"'s" && rkt_says "ok    the approval source: missing"'
+  wired "$shell" -- --package bin/release --key-source none
+  rkt_check "$sh_name: a packaging script that sources the release core: FAIL" \
+    eval 'status_is 1 && rkt_says "FAIL  bin/release sources release-core.sh, not package-core.sh"'
+  wired "$shell" -- --release bin/nothing --approval-source none
+  rkt_check "$sh_name: a script that isn't there: FAIL" eval 'status_is 1 && rkt_says "FAIL  bin/nothing isn'"'"'t there"'
+
+  wired "$shell" RKT_CALLS_OP=1 -- --key-source none --approval-source missing
+  rkt_check "$sh_name: settings that run op: FAIL for each script, and op never reached" \
+    eval 'status_is 1 && test "$(grep -c "ran op while the app'"'"'s settings loaded" "$rkt_tmp/out")" = 2 && test ! -s "$RKT_OP_CALLS"'
+
+  rkt_run "$app" env -i HOME="$real_home" PATH="$fakebin:$jq_dir:/usr/bin:/bin" TMPDIR="$rkt_tmp" \
+    RKT_HOOKS="$RKT_HOOKS" RKT_SEEN="$rkt_tmp/seen" \
+    "$shell" "$app/vendor/ReleaseKit/scripts/wiring-check" --sandbox --approval-source missing
+  rkt_check "$sh_name: --sandbox: the app's scripts see a sandboxed HOME under TMPDIR, RK_SANDBOX set" \
+    eval 'status_is 0 && grep -qE "^home=$rkt_tmp/releasekit-wiring-check\.[^/]+/home sandbox=1$" "$rkt_tmp/seen"'
+  rkt_check "$sh_name: --sandbox: the sandbox is gone after" eval '! ls -d "$rkt_tmp"/releasekit-wiring-check.* 2>/dev/null'
+
+  wired "$shell" -- --key-source maybe
+  rkt_check "$sh_name: a state no loader leaves: exit 2, naming those it takes" \
+    eval 'status_is 2 && rkt_says "--key-source takes own, none, missing, writable, old, no-command, ready, not '"'"'maybe'"'"'"'
+  wired "$shell" --
+  rkt_check "$sh_name: nothing expected: exit 2" status_is 2
+done
+
+rkt_check "op was never called" test ! -s "$RKT_OP_CALLS"
+
+rkt_done wiring-check-spec

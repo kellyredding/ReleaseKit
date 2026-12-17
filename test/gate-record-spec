@@ -26,7 +26,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # Its parts side by side (rkt_parts), each this spec again with RKT_PART
 # naming it, with an app and a HOME of its own.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/gate-record-spec" written flags environment why tree store trust install-test
+  rkt_parts "$here/gate-record-spec" written flags environment why tree store trust has install-test
   rkt_done gate-record-spec
   exit
 fi
@@ -44,7 +44,7 @@ rkt_sample_app "$rkt_tmp/snapshot" "$app"
 # the Makefile names in RK_GATE_VARIABLES, set by the Makefile in each way or
 # not at all, with a make that runs it.
 printf '%s\n' '' \
-  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus listed listed-outer' \
+  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus listed listed-outer skippable' \
   'RK_GATE_VARIABLES = RKT_LISTED RKT_DEFAULTED RKT_OVERRIDDEN RKT_ASSIGNED RKT_EXPORTED' \
   'RKT_DEFAULTED ?= all' 'override RKT_OVERRIDDEN = all' 'RKT_ASSIGNED = all' 'export RKT_EXPORTED ?= all' \
   'listed:' \
@@ -58,7 +58,8 @@ printf '%s\n' '' \
   'nested:' '	@$(MAKE) --no-print-directory inner' '	@$(RK_GATE_PASSED) inner' \
   'inner:' '	@echo "inner start: $$RK_GATE_START" >>"$(RKT_STARTS)"' \
   'outer:' '	@$(MAKE) --no-print-directory nested' \
-  'plus:' '	+@$(RK_GATE_PASSED)' >>"$app/Makefile"
+  'plus:' '	+@$(RK_GATE_PASSED)' \
+  'skippable:' '	@$(RK_GATE_HAS) syntax || echo "skippable ran its work"' >>"$app/Makefile"
 rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "the spec's gates"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
@@ -313,6 +314,48 @@ rkt_check "a record its group may write: no" eval '! trusted check'
 chmod 600 "$record"
 printf 'not a record\n' >"$store/$head_commit/check"
 rkt_check "a file that isn't a record: no" eval '! trusted check'
+}
+
+part_has() {
+echo "gate-record --has: whether a record covers a target on this commit"
+
+# Usage: has TARGET [ENV]...: gate-record --has TARGET in the app, outside make.
+has() {
+  local hs_target="$1"
+  shift
+  rkt_run "$app" env "$@" vendor/ReleaseKit/scripts/gate-record --has "$hs_target"
+}
+rm -rf "${store:?}"
+has check
+rkt_check "no record: 1, saying nothing" eval 'test "$rkt_status" = 1 && test ! -s "$rkt_tmp/out"'
+rkt_run "$app" make skippable
+rkt_check "no record: RK_GATE_HAS in a recipe, the work run" rkt_says "skippable ran its work"
+rkt_run "$app" make check
+has check
+rkt_check "make check recorded: its own target, 0, saying nothing" eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
+has syntax
+rkt_check "...a target it covers, 0" test "$rkt_status" = 0
+has spec-other
+rkt_check "...a target it doesn't cover, 1" test "$rkt_status" = 1
+rkt_run "$app" make skippable
+rkt_check "...RK_GATE_HAS in a recipe, the work a record covers skipped" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "skippable ran its work"'
+: >"$app/untracked"
+has check
+rkt_check "a tree with changes: 1" test "$rkt_status" = 1
+rm -f "${app:?}/untracked"
+chmod g+w "$record"
+has check
+rkt_check "a record its group may write: 1" test "$rkt_status" = 1
+chmod 600 "$record"
+has check RK_TOOLS=tar
+rkt_check "another toolchain than the record's: 1" test "$rkt_status" = 1
+rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
+has check
+rkt_check "a later commit: 1" test "$rkt_status" = 1
+rkt_git -C "$app" reset -q --hard "$head_commit"
+has "a/b"
+rkt_check "a word that can't name a target: refused, exit 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: gate-record"'
 }
 
 part_install_test() {

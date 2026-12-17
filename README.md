@@ -1328,6 +1328,21 @@ server-test:
   that is a link, is never trusted, nor written through. `bin/release
   --fresh` trusts none; the package step it starts then trusts only records
   written since the release began, its own gates' own.
+- **A check inside the build keeps a record the same way.** A check
+  `rk_build` runs itself, a spec of the optimized build say, goes through
+  `rk_gate_check NAME COMMAND...`, called bare: on a clean tree, a record of
+  `NAME` for this commit, kit and toolchain stands in for it (`==> Already
+  passed on this commit, so not run again: NAME`); otherwise `COMMAND` runs,
+  a failure failing the build, and once it passes with the tree still the
+  clean commit the package began on, `NAME`'s record is written (`==> NAME
+  passed on 0123456789ab: recorded`). A tree with changes runs it and records
+  nothing, and a release's `--fresh` trusts only what it wrote itself.
+- **A Makefile asks a record too:** `vendor/ReleaseKit/scripts/gate-record
+  --has TARGET`, `$(RK_GATE_HAS) TARGET` in a recipe, exits 0 when a record
+  `bin/package` would trust says `TARGET` passed on this clean commit (its
+  own or one covering it), and 1 otherwise, saying nothing, so a recipe
+  skips work a record covers: `@$(RK_GATE_HAS) specs || swift test`. It only
+  reads.
 - **Trusted by `make install-test` too, from the real home.** Its package
   runs with `HOME` a sandbox, whose store is empty, so `bin/install-test`
   copies the real home's records for `HEAD` into it first, only where the

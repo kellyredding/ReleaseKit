@@ -111,7 +111,9 @@
 # log of its own, the build's job running rk_build, all with gh's GitHub
 # sign-in lent to git (git-credentials.sh); rk_say prints a step's line,
 # rk_run_logged NAME COMMAND... keeps a step's output in a log shown only when
-# it fails, and RK_LOG_DIR holds those logs. rk_say writes to file descriptor
+# it fails, rk_gate_check NAME COMMAND... runs a check inside rk_build that a
+# gate's record of NAME stands in for, and writes one when it passes on a
+# clean commit, and RK_LOG_DIR holds those logs. rk_say writes to file descriptor
 # 3, which reaches the terminal from every hook and job, a logged step's
 # command or a hook whose output is captured too; a command may write there
 # itself (>&3). The app's root is RK_ROOT, by default the folder above its
@@ -374,13 +376,17 @@ if ! $rkp_local && $rkp_dirty; then
 fi
 # Which package gates passed on this very commit, by a gate's record (gates.sh),
 # read before anything is loaded that could change what the toolchain reads.
-# A tree with changes trusts none.
+# A tree with changes trusts none. The commit, kit and toolchain serve
+# rk_gate_check too.
 rkp_gates_run=()
 rkp_gates_trusted=()
-if (( ${#rkp_gates[@]} > 0 )) && ! $rkp_dirty; then
+rkp_head=""
+if ! $rkp_dirty; then
   rkp_head="$(git rev-parse HEAD)"
   rkp_kit="$(rk_gate_kit "$rkp_dir")"
   rkp_toolchain="$(rk_gate_toolchain)"
+fi
+if (( ${#rkp_gates[@]} > 0 )) && ! $rkp_dirty; then
   for rkp_word in "${rkp_gates[@]}"; do
     if rk_gate_trusted "$rkp_word" "$rkp_head" "$rkp_kit" "$rkp_toolchain" "$rkp_since"; then
       rkp_gates_trusted+=("make $rkp_word")
@@ -391,6 +397,30 @@ if (( ${#rkp_gates[@]} > 0 )) && ! $rkp_dirty; then
 else
   rkp_gates_run=(${rkp_gates[@]+"${rkp_gates[@]}"})
 fi
+# A check of the app's own that rk_build runs, held to a gate's record as a
+# package gate is: on a clean tree, a record of NAME for this commit, kit and
+# toolchain (and, in a release's --fresh run, written since it began) stands
+# in for it, said in one line; otherwise COMMAND runs, bare, so a failure
+# fails the build, and once it passes on the clean commit the package began
+# on, NAME's record is written, which a gate or a later package then trusts.
+# Usage: rk_gate_check NAME COMMAND...
+# shellcheck disable=SC2329 # called by the app's rk_build
+rk_gate_check() {
+  local rkp_check="$1"
+  shift
+  rk_gate_name "$rkp_check" || rk_die "rk_gate_check takes a name a make target could have, not '$rkp_check'"
+  (( $# > 0 )) || rk_die "rk_gate_check $rkp_check names no command to run"
+  if [[ -n "$rkp_head" ]] && rk_gate_trusted "$rkp_check" "$rkp_head" "$rkp_kit" "$rkp_toolchain" "$rkp_since"; then
+    rk_say "Already passed on this commit, so not run again: $rkp_check"
+    return 0
+  fi
+  "$@"
+  [[ -n "$rkp_head" && -z "$(git -C "$RK_ROOT" status --porcelain)" && "$(git -C "$RK_ROOT" rev-parse HEAD)" == "$rkp_head" ]] \
+    || return 0
+  if rk_gate_write "$rkp_check" "$rkp_head" "$rkp_kit" "$rkp_toolchain" 2>/dev/null; then
+    rk_say "$rkp_check passed on ${rkp_head:0:12}: recorded"
+  fi
+}
 # A gate the environment or make's options would narrow is refused before
 # anything is built, as its last line would refuse to record it.
 if (( ${#rkp_gates_run[@]} > 0 )); then

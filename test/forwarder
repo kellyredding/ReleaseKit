@@ -25,6 +25,12 @@
 #               file under the sandbox HOME, given relative to it: check 9
 #               holds it
 #   PROGRAM     the app's built program, the file its update runs from
+#   --only-check N
+#               an aid for this kit's own spec, not for an app: runs checks N
+#               to 9 and skips the checks before N, so a planted failure aimed
+#               at check N doesn't first pay for the ones it isn't about. An
+#               app's own test never passes it: without it every check runs,
+#               and that is what holds an app to the rule
 #
 # Checks, one line each:
 #   1  the helper beside the program runs as its child, never exec'd and
@@ -131,6 +137,7 @@ fw_sub=update
 fw_update_words=(update)
 fw_doctor_words=(doctor)
 fw_after=""
+fw_only=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) fw_app="${2:?--app needs the name of the app, as the line of its update gives it}"; shift ;;
@@ -141,6 +148,13 @@ while [ $# -gt 0 ]; do
         //*|*/../*|*/./*|*//*)
           echo "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '$fw_after'" >&2
           exit 2 ;;
+      esac
+      shift ;;
+    --only-check)
+      fw_only="${2:?--only-check needs the number of a check, 1 to 9}"
+      case "$fw_only" in
+        [1-9]) ;;
+        *) echo "forwarder: --only-check takes the number of a check, 1 to 9, not '$fw_only'" >&2; exit 2 ;;
       esac
       shift ;;
     --update-command) fw_command_words fw_update_words --update-command "${2:?--update-command needs the command}"; shift ;;
@@ -298,21 +312,24 @@ fw_run() {
   esac
 }
 
-fw_run 0 one
-! fw_decoy_ran || fw_fail "1 the program ran the releasekit-update PATH finds, not the one beside it: find it beside the program's own executable"
-grep -q '^pid ' "$fw_log" || fw_fail "1 the helper beside the program never ran: update exits $fw_status, $fw_sandbox/stderr"
-fw_line="$(grep '^pid ' "$fw_log")"
-$fw_waited || fw_fail "1 the program ended before the helper did: wait for it"
-fw_helper_pid="${fw_line#pid }"
-[ "${fw_helper_pid%% *}" != "$fw_pid" ] \
-  || fw_fail "1 the program exec'd the helper (it ran as the program's own process, $fw_pid); run it as a child"
-[ "${fw_line#* parent }" = "$fw_pid" ] \
-  || fw_fail "1 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
-fw_ok "1 the helper beside the program runs as its child, never one on PATH, and the program waits for it"
+fw_check_1() {
+  fw_run 0 one
+  ! fw_decoy_ran || fw_fail "1 the program ran the releasekit-update PATH finds, not the one beside it: find it beside the program's own executable"
+  grep -q '^pid ' "$fw_log" || fw_fail "1 the helper beside the program never ran: update exits $fw_status, $fw_sandbox/stderr"
+  fw_line="$(grep '^pid ' "$fw_log")"
+  $fw_waited || fw_fail "1 the program ended before the helper did: wait for it"
+  fw_helper_pid="${fw_line#pid }"
+  [ "${fw_helper_pid%% *}" != "$fw_pid" ] \
+    || fw_fail "1 the program exec'd the helper (it ran as the program's own process, $fw_pid); run it as a child"
+  [ "${fw_line#* parent }" = "$fw_pid" ] \
+    || fw_fail "1 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
+  fw_ok "1 the helper beside the program runs as its child, never one on PATH, and the program waits for it"
+}
 
-# shellcheck disable=SC2016 # a word that must reach the helper unexpanded
-fw_run 0 --version 1.2.3 "two words" "" "*" '$HOME' -- --force
-[ "$(grep '^word ' "$fw_log")" = "word <--version>
+fw_check_2() {
+  # shellcheck disable=SC2016 # a word that must reach the helper unexpanded
+  fw_run 0 --version 1.2.3 "two words" "" "*" '$HOME' -- --force
+  [ "$(grep '^word ' "$fw_log")" = "word <--version>
 word <1.2.3>
 word <two words>
 word <>
@@ -320,103 +337,110 @@ word <*>
 word <\$HOME>
 word <-->
 word <--force>" ] || fw_fail "2 the words after ${fw_update_words[*]} reached the helper changed: $fw_log"
-grep -qx 'stdin <the input>' "$fw_log" || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
-# Whether a command this test runs ends of SIGPIPE: it can't hold the program
-# to what it wasn't given itself.
-[ "$(set +e +o pipefail; yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")" = 141 ] \
-  || fw_fail "2 test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper: run it from a shell that leaves SIGPIPE at its default"
-grep -qx 'sigpipe 141' "$fw_log" \
-  || fw_fail "2 the helper started with SIGPIPE ignored: set SIGPIPE back to its default before starting the helper, or bash for ReleaseKit's forwarder (a runtime may ignore it as it starts)"
-# update --doctor is the kit's doctor through the update: the words reach the
-# helper as they are, --doctor first.
-fw_run 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
-[ "$(grep '^word ' "$fw_log")" = "word <--doctor>
+  grep -qx 'stdin <the input>' "$fw_log" || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
+  # Whether a command this test runs ends of SIGPIPE: it can't hold the program
+  # to what it wasn't given itself.
+  [ "$(set +e +o pipefail; yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")" = 141 ] \
+    || fw_fail "2 test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper: run it from a shell that leaves SIGPIPE at its default"
+  grep -qx 'sigpipe 141' "$fw_log" \
+    || fw_fail "2 the helper started with SIGPIPE ignored: set SIGPIPE back to its default before starting the helper, or bash for ReleaseKit's forwarder (a runtime may ignore it as it starts)"
+  # update --doctor is the kit's doctor through the update: the words reach the
+  # helper as they are, --doctor first.
+  fw_run 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
+  [ "$(grep '^word ' "$fw_log")" = "word <--doctor>
 word <--apps-dir>
 word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 ${fw_update_words[*]} --doctor reached the helper changed, so it can't run the doctor: $fw_log"
-fw_ok "2 the words after ${fw_update_words[*]} reach the helper as given, --version, which the app takes too, among them, an empty one and one with spaces included, --doctor first too, and so does stdin, SIGPIPE at its default"
+  fw_ok "2 the words after ${fw_update_words[*]} reach the helper as given, --version, which the app takes too, among them, an empty one and one with spaces included, --doctor first too, and so does stdin, SIGPIPE at its default"
+}
 
-for fw_want in 0 3; do
-  fw_run "$fw_want"
-  [ "$fw_status" = "$fw_want" ] || fw_fail "3 the helper exited $fw_want, the program $fw_status"
-done
-fw_ok "3 the program exits with the helper's status (0, 3)"
+fw_check_3() {
+  for fw_want in 0 3; do
+    fw_run "$fw_want"
+    [ "$fw_status" = "$fw_want" ] || fw_fail "3 the helper exited $fw_want, the program $fw_status"
+  done
+  fw_ok "3 the program exits with the helper's status (0, 3)"
+}
 
-for fw_signal in TERM:15 KILL:9; do
-  fw_run "${fw_signal%%:*}"
-  [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
-    || fw_fail "4 SIG${fw_signal%%:*} ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
-done
-fw_run GROUP-INT
-$fw_waited || fw_fail "4 Ctrl-C ended the program before the helper had ended: ignore SIGINT while it runs, and wait for it"
-[ "$fw_status" = 130 ] || fw_fail "4 Ctrl-C ended the helper and the program exited $fw_status, not 130"
-for fw_signal in QUIT:3 HUP:1 TERM:15; do
-  fw_run "GROUP-${fw_signal%%:*}"
-  $fw_waited || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the program before the helper had ended: wait out SIGINT, SIGQUIT, SIGHUP and SIGTERM while it runs"
-  [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
-    || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
-done
-fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143"
+fw_check_4() {
+  for fw_signal in TERM:15 KILL:9; do
+    fw_run "${fw_signal%%:*}"
+    [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
+      || fw_fail "4 SIG${fw_signal%%:*} ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
+  done
+  fw_run GROUP-INT
+  $fw_waited || fw_fail "4 Ctrl-C ended the program before the helper had ended: ignore SIGINT while it runs, and wait for it"
+  [ "$fw_status" = 130 ] || fw_fail "4 Ctrl-C ended the helper and the program exited $fw_status, not 130"
+  for fw_signal in QUIT:3 HUP:1 TERM:15; do
+    fw_run "GROUP-${fw_signal%%:*}"
+    $fw_waited || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the program before the helper had ended: wait out SIGINT, SIGQUIT, SIGHUP and SIGTERM while it runs"
+    [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
+      || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
+  done
+  fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143"
+}
 
-fw_run none --version 1.2.3
-# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_line "$fw_app" "$fw_bin")"
-! fw_decoy_ran || fw_fail "5 with no helper beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
-[ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
-[ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update printed on stdout: $fw_sandbox/stdout"
-[ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
-  || fw_fail "5 with no helper beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
-# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_cant_run_line "$fw_app" "$fw_bin")"
-for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program"; do
-  fw_what="${fw_how#*:}"
-  fw_run "${fw_how%%:*}" --version 1.2.3
-  ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
-  [ ! -s "$fw_log" ] || fw_fail "5 with $fw_what beside it, update ran it anyway: $fw_log"
-  [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
-  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
+fw_check_5() {
+  fw_run none --version 1.2.3
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_line "$fw_app" "$fw_bin")"
+  ! fw_decoy_ran || fw_fail "5 with no helper beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
+  [ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
+  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update printed on stdout: $fw_sandbox/stdout"
   [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
-    || fw_fail "5 with $fw_what beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
-done
-# Two that start as a program does, which the system still won't start: the
-# update is never run with them, and nothing of the system's or bash's words
-# for why is said. A shell may run the second to learn that it doesn't start,
-# never with the update's words.
-for fw_how in "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
-  fw_what="${fw_how#*:}"
-  fw_run "${fw_how%%:*}" --version 1.2.3
-  ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
-  ! grep -q -- "--version" "$fw_log" || fw_fail "5 with $fw_what beside it, update ran it with the update's words: $fw_log"
-  [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, which the system won't start, update exits $fw_status, not 1: $fw_sandbox/stderr"
-  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
+    || fw_fail "5 with no helper beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_cant_run_line "$fw_app" "$fw_bin")"
+  for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program"; do
+    fw_what="${fw_how#*:}"
+    fw_run "${fw_how%%:*}" --version 1.2.3
+    ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
+    [ ! -s "$fw_log" ] || fw_fail "5 with $fw_what beside it, update ran it anyway: $fw_log"
+    [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
+    [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
+    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+      || fw_fail "5 with $fw_what beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
+  done
+  # Two that start as a program does, which the system still won't start: the
+  # update is never run with them, and nothing of the system's or bash's words
+  # for why is said. A shell may run the second to learn that it doesn't start,
+  # never with the update's words.
+  for fw_how in "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
+    fw_what="${fw_how#*:}"
+    fw_run "${fw_how%%:*}" --version 1.2.3
+    ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
+    ! grep -q -- "--version" "$fw_log" || fw_fail "5 with $fw_what beside it, update ran it with the update's words: $fw_log"
+    [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, which the system won't start, update exits $fw_status, not 1: $fw_sandbox/stderr"
+    [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
+    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+      || fw_fail "5 with $fw_what beside it, which the system won't start, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
+  done
+  # update --doctor is the kit's doctor through the update, in every app, so it
+  # says the doctor's lines for each of the five, never the update's.
+  fw_run none --doctor
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
+  ! fw_decoy_ran || fw_fail "5 with no helper beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
+  [ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
+  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
   [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
-    || fw_fail "5 with $fw_what beside it, which the system won't start, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
-done
-# update --doctor is the kit's doctor through the update, in every app, so it
-# says the doctor's lines for each of the five, never the update's.
-fw_run none --doctor
-# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
-! fw_decoy_ran || fw_fail "5 with no helper beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
-[ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
-[ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
-[ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
-  || fw_fail "5 with no helper beside it, update --doctor said other than ReleaseKit's doctor line ($fw_sandbox/stderr), which is: $fw_want"
-# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
-for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program" \
-  "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
-  fw_what="${fw_how#*:}"
-  fw_run "${fw_how%%:*}" --doctor
-  ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
-  ! grep -q -- "--doctor" "$fw_log" || fw_fail "5 with $fw_what beside it, update --doctor ran it: $fw_log"
-  [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
-  [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
-  [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
-    || fw_fail "5 with $fw_what beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run ($fw_sandbox/stderr), which is: $fw_want"
-done
-fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app, and update --doctor the doctor's line for each"
+    || fw_fail "5 with no helper beside it, update --doctor said other than ReleaseKit's doctor line ($fw_sandbox/stderr), which is: $fw_want"
+  # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+  fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
+  for fw_how in "unexecutable:one that isn't executable" "not-a-program:one that isn't a program" \
+    "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
+    fw_what="${fw_how#*:}"
+    fw_run "${fw_how%%:*}" --doctor
+    ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
+    ! grep -q -- "--doctor" "$fw_log" || fw_fail "5 with $fw_what beside it, update --doctor ran it: $fw_log"
+    [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
+    [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
+    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+      || fw_fail "5 with $fw_what beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run ($fw_sandbox/stderr), which is: $fw_want"
+  done
+  fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app, and update --doctor the doctor's line for each"
+}
 
-if $fw_doctor; then
+fw_check_6() {
   fw_sub=doctor
   fw_run 0
   ! fw_decoy_ran || fw_fail "6 doctor ran the releasekit-update PATH finds, not the one beside the program"
@@ -429,11 +453,17 @@ if $fw_doctor; then
   grep -qx 'sigpipe 141' "$fw_log" \
     || fw_fail "6 doctor started the helper with SIGPIPE ignored: set SIGPIPE back to its default before starting it, or bash for ReleaseKit's forwarder"
   fw_ok "6 doctor runs the helper beside the program as its child, --doctor first, SIGPIPE at its default"
+}
 
+fw_check_7() {
+  fw_sub=doctor
   fw_run 1
   [ "$fw_status" != 0 ] || fw_fail "7 the helper found something off (exit 1), and doctor exited 0"
   fw_ok "7 doctor exits non-zero when the helper finds something off"
+}
 
+fw_check_8() {
+  fw_sub=doctor
   fw_run none
   # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
   fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
@@ -456,9 +486,9 @@ if $fw_doctor; then
       || fw_fail "8 with $fw_what beside it, doctor didn't say ReleaseKit's line for a helper that can't be run on stderr ($fw_sandbox/stderr), which is: $fw_want"
   done
   fw_ok "8 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start), doctor exits non-zero, saying ReleaseKit's line for each, naming $fw_app"
-fi
+}
 
-if [ -n "$fw_after" ]; then
+fw_check_9() {
   fw_sub=update
   fw_gone="$fw_sandbox/home/$fw_after"
   for fw_how in "0:exits 0" "3:exits 3" "TERM:is ended by SIGTERM" "GROUP-INT:ends at Ctrl-C to the process group"; do
@@ -475,9 +505,26 @@ if [ -n "$fw_after" ]; then
       || fw_fail "9 with ${fw_how#*:}, so no helper started, ~/$fw_after is still there once the program has ended: remove it in rk_after_update, which runs then too, given not-started"
   done
   fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and when no helper started (none beside it, or one that can't be run)"
+}
+
+[ "$fw_only" -le 1 ] || echo "forwarder: --only-check $fw_only: checks 1 to $((fw_only - 1)) are not run (a spec's aid, not a pass of them)"
+for fw_n in 1 2 3 4 5; do
+  [ "$fw_n" -lt "$fw_only" ] || "fw_check_$fw_n"
+done
+if $fw_doctor; then
+  for fw_n in 6 7 8; do
+    [ "$fw_n" -lt "$fw_only" ] || "fw_check_$fw_n"
+  done
+fi
+if [ -n "$fw_after" ]; then
+  [ 9 -lt "$fw_only" ] || fw_check_9
 else
   fw_ok "9 not checked: no --after-removes, so the app names no step of its own after the update"
 fi
 
 fw_passed=true
-echo "forwarder: $(basename "$fw_program") passes"
+if [ "$fw_only" -le 1 ]; then
+  echo "forwarder: $(basename "$fw_program") passes"
+else
+  echo "forwarder: $(basename "$fw_program") passes checks $fw_only to 9 only (--only-check)"
+fi

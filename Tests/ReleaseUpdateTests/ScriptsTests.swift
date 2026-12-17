@@ -14,21 +14,20 @@ import XCTest
 final class ScriptsTests: XCTestCase {
 
     func testShellcheckPassesEveryScript() throws {
-        let scripts = try Self.files(in: "scripts") + Self.files(in: "bin")
-            + Self.files(in: "test", endingWith: "-spec") + Self.files(in: "test/lib") + [
-            "test/installer", "test/installer-selftest", "test/forwarder",
-            "test/sample-app/install.app.sh", "test/sample-app/bin/package",
-            "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
-        ]
-        let run = try Self.runSideBySide(["shellcheck", "-x"], on: scripts, batch: 6)
+        // Already running when the pool test started it; started here when
+        // this test runs alone.
+        let run = try Self.shellcheck.start().wait()
         if run.status == 127 {
             XCTFail("shellcheck is missing. Run: brew install shellcheck")
             return
         }
-        XCTAssertEqual(run.status, 0, "shellcheck -x over \(scripts.count) scripts:\n\(run.output)")
+        XCTAssertEqual(run.status, 0, "shellcheck -x over \(run.count) scripts:\n\(run.output)")
     }
 
     func testEveryScriptSpecAndCheckRunsSideBySide() throws {
+        // Shellcheck is pure CPU, so it runs niced beside the pool and
+        // testShellcheckPassesEveryScript collects its result.
+        Self.shellcheck.start()
         var jobs = try Self.files(in: "test", endingWith: "-spec")
             + ["test/installer-selftest", "bin/test-check-boundary", "bin/check-boundary"]
         if let only = ProcessInfo.processInfo.environment["RKT_ONLY_SPEC"], !only.isEmpty {
@@ -49,7 +48,80 @@ final class ScriptsTests: XCTestCase {
         }
     }
 
+    override class func tearDown() {
+        shellcheck.stop()
+        super.tearDown()
+    }
+
     // MARK: - Helpers
+
+    /// The one `shellcheck -x` pass over every script, started in the
+    /// background (at nice 10) by whichever test needs it first.
+    private static let shellcheck = BackgroundShellcheck()
+
+    private struct ShellcheckRun {
+        var status: Int32
+        var output: String
+        var count: Int
+    }
+
+    private final class BackgroundShellcheck: @unchecked Sendable {
+        private let lock = NSLock()
+        private let finished = DispatchGroup()
+        private var started = false
+        private var result: Result<ShellcheckRun, Error>?
+        private var pid: pid_t = 0
+
+        @discardableResult
+        func start() -> BackgroundShellcheck {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !started else { return self }
+            started = true
+            finished.enter()
+            Thread.detachNewThread { [self] in
+                let outcome = Result { try ScriptsTests.runShellcheck(onStart: { self.setPid($0) }) }
+                lock.lock()
+                result = outcome
+                lock.unlock()
+                finished.leave()
+            }
+            return self
+        }
+
+        func wait() throws -> ShellcheckRun {
+            finished.wait()
+            lock.lock()
+            defer { lock.unlock() }
+            return try result!.get()
+        }
+
+        /// Ends a pass nobody collected, so none outlives the test class.
+        func stop() {
+            lock.lock()
+            let running = started && result == nil ? pid : 0
+            lock.unlock()
+            if running > 0 { kill(running, SIGTERM) }
+            if started { finished.wait() }
+        }
+
+        private func setPid(_ value: pid_t) {
+            lock.lock()
+            pid = value
+            lock.unlock()
+        }
+    }
+
+    private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
+        let scripts = try files(in: "scripts") + files(in: "bin")
+            + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
+            "test/installer", "test/installer-selftest", "test/forwarder",
+            "test/sample-app/install.app.sh", "test/sample-app/bin/package",
+            "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
+        ]
+        let run = try runSideBySide(["nice", "-n", "10", "shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)
+        return ShellcheckRun(status: run.status, output: run.output, count: scripts.count)
+    }
 
     private static let packageRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -121,14 +193,15 @@ final class ScriptsTests: XCTestCase {
     /// Runs `command` over `arguments`, `batch` at a time, side by side, from
     /// the package root: its status (xargs's: 0, 123 when any run failed, 127
     /// when the command isn't found) and everything it said.
-    private static func runSideBySide(_ command: [String], on arguments: [String], batch: Int) throws -> (status: Int32, output: String) {
+    private static func runSideBySide(_ command: [String], on arguments: [String], batch: Int,
+                                      onStart: ((pid_t) -> Void)? = nil) throws -> (status: Int32, output: String) {
         let log = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-kit-\(UUID().uuidString).log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: log) }
         let handle = try FileHandle(forWritingTo: log)
         let status = try xargs(["-P", jobCount, "-n", String(batch), "/usr/bin/env"] + command,
-                               input: arguments, output: handle)
+                               input: arguments, output: handle, onStart: onStart)
         try handle.close()
         return (status, (try? String(contentsOf: log, encoding: .utf8)) ?? "")
     }
@@ -163,7 +236,8 @@ final class ScriptsTests: XCTestCase {
 
     /// xargs from the package root, one argument a line on its input.
     private static func xargs(_ arguments: [String], input: [String], output: FileHandle,
-                              environment: [String: String] = [:]) throws -> Int32 {
+                              environment: [String: String] = [:],
+                              onStart: ((pid_t) -> Void)? = nil) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xargs")
         process.arguments = arguments
@@ -174,6 +248,7 @@ final class ScriptsTests: XCTestCase {
         process.standardOutput = output
         process.standardError = output
         try process.run()
+        onStart?(process.processIdentifier)
         pipe.fileHandleForWriting.write(Data((input.joined(separator: "\n") + "\n").utf8))
         try pipe.fileHandleForWriting.close()
         process.waitUntilExit()

@@ -107,6 +107,7 @@ rkt_parts() {
   local rkt_spec="$1" rkt_part rkt_status rkt_p rkt_f
   shift
   mkdir -p "$rkt_tmp/parts"
+  rkt_snapshot_key
   # shellcheck disable=SC2016 # expanded by the shell each part starts in
   printf '%s\n' "$@" | RKT_PARTS_DIR="$rkt_tmp/parts" xargs -P "$(rkt_part_jobs)" -I @ /bin/bash -c \
     'RKT_PART="$1" "$2" </dev/null >"$RKT_PARTS_DIR/$1.log" 2>&1; echo "$?" >"$RKT_PARTS_DIR/$1.status"' _ @ "$rkt_spec"
@@ -160,15 +161,26 @@ rkt_cache_keep() {
   find "$rkt_cache" -maxdepth 1 -type f -mtime +0 -exec rm -f {} + 2>/dev/null || true
 }
 
+# RKT_SNAPSHOT_KEY, exported, names this working tree by every file's bytes and
+# mode: worked out once, here, by the first spec to need it; the parts it runs
+# (rkt_parts) read it from their environment instead of reading every file
+# again, and so would a runner that sets it before it starts the specs.
+rkt_snapshot_key() {
+  [ -z "${RKT_SNAPSHOT_KEY:-}" ] || return 0
+  RKT_SNAPSHOT_KEY="$(cd "$rkt_root" && {
+    git ls-files -co --exclude-standard -z | xargs -0 shasum -a 256
+    git ls-files -co --exclude-standard -z | xargs -0 stat -f '%Lp %N'
+  } | shasum -a 256 | cut -c 1-24)"
+  export RKT_SNAPSHOT_KEY
+}
+
 # This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
 # vendor what is here now: from the cache when the tree's files, each one's
 # bytes and mode, are those of an entry. Usage: rkt_snapshot DEST
 rkt_snapshot() {
   local dest="$1" key
-  key="snapshot-$(cd "$rkt_root" && {
-    git ls-files -co --exclude-standard -z | xargs -0 shasum -a 256
-    git ls-files -co --exclude-standard -z | xargs -0 stat -f '%Lp %N'
-  } | shasum -a 256 | cut -c 1-24)"
+  rkt_snapshot_key
+  key="snapshot-$RKT_SNAPSHOT_KEY"
   rkt_cache_take "$key" "$dest" && return 0
   mkdir -p "$dest"
   (cd "$rkt_root" && git ls-files -co --exclude-standard -z | xargs -0 tar -cf -) | tar -xf - -C "$dest"
@@ -177,6 +189,33 @@ rkt_snapshot() {
   rkt_git -C "$dest" commit -qm "snapshot"
   rkt_git -C "$dest" tag v0.0.0
   rkt_cache_keep "$key" "$dest"
+}
+
+# The snapshot, made once here in DEST for the parts rkt_parts runs next, which
+# read it and never change it (RKT_SNAPSHOT_SHARED, exported). A part that
+# commits into its snapshot keeps its own with rkt_snapshot.
+# Usage: rkt_share_snapshot DEST
+rkt_share_snapshot() {
+  rkt_snapshot "$1"
+  RKT_SNAPSHOT_SHARED="$1"
+  export RKT_SNAPSHOT_SHARED
+}
+# In a part, rkt_snapshot_dir: the shared snapshot, read only; made in DEST when
+# the part runs alone, with no parent to share one. Usage: rkt_part_snapshot DEST
+rkt_part_snapshot() {
+  if [ -n "${RKT_SNAPSHOT_SHARED:-}" ] && [ -d "$RKT_SNAPSHOT_SHARED/.git" ]; then
+    rkt_snapshot_dir="$RKT_SNAPSHOT_SHARED"
+  else
+    rkt_snapshot "$1"
+    rkt_snapshot_dir="$1"
+  fi
+}
+
+# A copy of the folder SRC at DEST, a new one, cloned where the volume can
+# (APFS shares the bytes until one changes), copied where not.
+# Usage: rkt_clone SRC DEST
+rkt_clone() {
+  cp -cR "$1" "$2" 2>/dev/null || { rm -rf "${2:?}" && cp -R "$1" "$2"; }
 }
 
 # The sample app in DEST, with releasekit.conf holding CONF's lines when given,

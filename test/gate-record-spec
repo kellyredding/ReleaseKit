@@ -26,17 +26,19 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # Its parts side by side (rkt_parts), each this spec again with RKT_PART
 # naming it, with an app and a HOME of its own.
 if [ -z "${RKT_PART:-}" ]; then
+  rkt_share_snapshot "$rkt_tmp/snapshot"
   rkt_parts "$here/gate-record-spec" written flags environment why tree store trust has install-test
   rkt_done gate-record-spec
   exit
 fi
 
-rkt_snapshot "$rkt_tmp/snapshot"
+rkt_part_snapshot "$rkt_tmp/snapshot"
+snapshot="$rkt_snapshot_dir"
 rkt_sandbox_home
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT MAKELEVEL MAKEFLAGS
 app="$rkt_tmp/app"
-rkt_sample_app "$rkt_tmp/snapshot" "$app"
+rkt_sample_app "$snapshot" "$app"
 # Gates of the spec's own: one that fails before its last line, one whose
 # prerequisite fails, one that writes into the tree as it runs, one whose jobs
 # run make again here, a make that runs that one, one whose last line make
@@ -102,7 +104,7 @@ rkt_check "make check on a clean tree: passes, saying it recorded" \
   eval 'test "$rkt_status" = 0 && rkt_says "check passed on ${head_commit:0:12}: recorded, so its release won'"'"'t run it again"'
 rkt_check "the record: its format, gate, commit, clean tree, the kit and what it covers" \
   test "$(sed -n 1,6p "$record" | tr '\n' '|')" \
-  = "ReleaseKit gate record 1|gate check|commit $head_commit|tree clean|kit v0.0.0 $(git -C "$rkt_tmp/snapshot" rev-parse v0.0.0)|covers syntax|"
+  = "ReleaseKit gate record 1|gate check|commit $head_commit|tree clean|kit v0.0.0 $(git -C "$snapshot" rev-parse v0.0.0)|covers syntax|"
 rkt_check "the record: when it passed" eval 'sed -n 7p "$record" | grep -qE "^passed [0-9]+$"'
 rkt_check "the record: the toolchain, as the app's bin/package --toolchain prints it" \
   eval 'test "$(sed -n "8,\$p" "$record")" = "toolchain"$'"'"'\n'"'"'"$(cd "$app" && bin/package --toolchain)"'

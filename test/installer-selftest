@@ -43,8 +43,10 @@ chmod +x "$scratch/gh/gh"
 # installs its archive; then each part side by side (rkt_parts), this test
 # again with RKT_PART naming it.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_snapshot "$scratch/snapshot"
+  rkt_share_snapshot "$scratch/snapshot"
   rkt_sample_app "$scratch/snapshot" "$scratch/sample-app"
+  # Before it is packaged: the plain app each part that changes one clones.
+  rkt_clone "$scratch/sample-app" "$scratch/plain-app"
   PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$scratch/sample-app/bin/package" --local --sign adhoc --out "$scratch/dist" \
     >"$scratch/package.log" 2>&1 \
     || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package fails"; }
@@ -54,7 +56,8 @@ if [ -z "${RKT_PART:-}" ]; then
   echo "installer-selftest: ok"
   exit 0
 fi
-rkt_snapshot "$scratch/snapshot"
+rkt_part_snapshot "$scratch/snapshot"
+snapshot="$rkt_snapshot_dir"
 app="$RKT_SELFTEST_SHARED/sample-app"
 sample_archive="$RKT_SELFTEST_SHARED/dist/sample-tool-darwin-arm64.tar.gz"
 
@@ -162,7 +165,7 @@ st_helper_fails() {
 part_helper() {
 echo "installer-selftest: the sample app with a helper, installed but never linked"
 helper_app="$scratch/sample-helper"
-rkt_sample_app "$scratch/snapshot" "$helper_app"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$helper_app"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' 'eval "st_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
@@ -252,7 +255,7 @@ st_retiring() {
     '}'
 }
 retire_app="$scratch/sample-retire"
-rkt_sample_app "$scratch/snapshot" "$retire_app"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$retire_app"
 # shellcheck disable=SC2016 # expanded when the installer runs
 st_retiring '[[ -e "$RK_ROOT_DIR/lib/old-helper.sh" || -L "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.app.sh"
 "$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
@@ -277,7 +280,7 @@ st_vendored "$retire_app" "${st_retired[@]}"
 st_helper_fails "4 --force left the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, in place: an install must remove it"
 echo "installer-selftest: the sample app retiring that file by RK_RETIRED_PATHS, with no hook, held to --retired"
 setting_app="$scratch/sample-retired-paths"
-rkt_sample_app "$scratch/snapshot" "$setting_app"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$setting_app"
 printf '%s\n' 'RK_RETIRED_PATHS="lib/old-helper.sh"' >>"$setting_app/install.app.sh"
 "$setting_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 st_vendored "$setting_app" "${st_retired[@]}"
@@ -308,7 +311,7 @@ esac
 
 echo "installer-selftest: the sample app with fetch=curl, for arm64 and x86_64"
 curl_app="$scratch/sample-curl"
-rkt_sample_app "$scratch/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
+rkt_sample_app "$snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
 printf 'RK_ARCHS="arm64 x86_64"\n' >>"$curl_app/install.app.sh"
 "$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$curl_app/install.sh" || st_fail "the assembly does not carry fetch=curl"
@@ -336,7 +339,7 @@ part_intel() {
 echo "installer-selftest: an installer for Intel alone, on this machine"
 mkdir -p "$scratch/home-curl"
 intel_app="$scratch/sample-intel"
-rkt_sample_app "$scratch/snapshot" "$intel_app"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$intel_app"
 printf 'RK_ARCHS="x86_64"\n' >>"$intel_app/install.app.sh"
 "$intel_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 st_status=0
@@ -361,7 +364,7 @@ for st_cert in pinned other; do
 done
 pin="$(shasum -a 1 "$certs/pinned.der" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
 pinned_app="$scratch/sample-pinned"
-rkt_sample_app "$scratch/snapshot" "$pinned_app"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$pinned_app"
 printf 'RK_IDENTITY="Sample Tool Release Signing"\nRK_RELEASE_SHA1="%s"\n' "$pin" >>"$pinned_app/install.app.sh"
 "$pinned_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 st_vendored "$pinned_app"

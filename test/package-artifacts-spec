@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers the artifacts,
+# the hardened runtime, a hook's own lines, a bundle's stamp, copies, staged paths
+# and libraries, entitlements, the build's macOS floor, each slice's macOS, and
+# gh's sign-in lent to the build. Its own sample app and scratch folder; the setup
+# is lib/package-setup.sh. gh, op, security and codesign are fakes (codesign signs
+# ad hoc for real), PATH holds nothing else but the system's, and HOME is a
+# sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-artifacts-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+
+echo "package-core: artifacts"
+
+package
+rkt_check "a binary and a bundle: packages" test "$rkt_status" = 0
+rkt_check "the bundle at the archive folder's top" test -x "$viewer/Contents/MacOS/Sample Viewer"
+rkt_check "the bundle verifies, nested code and all" codesign --verify --deep --strict "$viewer"
+rkt_check "the bundle signed as its CFBundleIdentifier" test "$(identifier_of "$viewer")" = com.example.sample-tool.viewer
+rkt_check "the bundle's helper signed under the prefix" \
+  test "$(identifier_of "$viewer/Contents/Helpers/sample-helper")" = com.example.sample-tool.sample-helper
+rkt_check "the bundle and its library with the hardened runtime, as the sample's hardened_runtime=bundles asks" \
+  test "$(flags_of "$viewer")/$(flags_of "$viewer/Contents/Frameworks/libsample.dylib")" = "adhoc,runtime/adhoc,runtime"
+rkt_check "the binary without it" test "$(flags_of "$pkg/bin/sample-tool")" = adhoc
+rkt_check "the manifest keeps one binary's binary_sha256" \
+  manifest_has "  \"binary_sha256\": \"$(shasum -a 256 "$pkg/bin/sample-tool" | cut -d' ' -f1)\","
+viewer_sum="$(bash -c '. "$1/scripts/settings.sh"; . "$1/scripts/artifacts.sh"; rk_tree_sha256 "$2"' _ "$rkt_root" "$viewer")"
+rkt_check "the manifest records the bundle: name, identifier, version and checksum" \
+  manifest_has "    {\"name\": \"Sample Viewer.app\", \"identifier\": \"com.example.sample-tool.viewer\", \"version\": \"0.0.1\", \"sha256\": \"$viewer_sum\"}"
+rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
+rkt_check "an ad hoc build: the manifest records no certificate pin" eval '! grep -q certificate_sha1 "$pkg/manifest.json"'
+rkt_check "rk_preflight ran" grep -qx preflight "$RKT_HOOKS"
+
+echo "package-core: hardened_runtime"
+
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+rm -f "${app:?}/releasekit.conf"
+package
+rkt_check "no releasekit.conf: packages" test "$rkt_status" = 0
+rkt_check "no releasekit.conf: the bundle without the hardened runtime" test "$(flags_of "$viewer")" = adhoc
+rkt_check "no releasekit.conf: nor its nested code" test "$(flags_of "$viewer/Contents/Helpers/sample-helper")" = adhoc
+printf 'hardened_runtime=all\n' >"$app/releasekit.conf"
+package
+rkt_check "hardened_runtime=all: the binary has it too" test "$(flags_of "$pkg/bin/sample-tool")" = "adhoc,runtime"
+printf 'hardened_runtime=none\n' >"$app/releasekit.conf"
+package
+rkt_check "hardened_runtime=none: the bundle has none" test "$(flags_of "$viewer")" = adhoc
+printf 'hardened_runtime=sometimes\n' >"$app/releasekit.conf"
+package
+rkt_check "a value it doesn't know: exits 2" test "$rkt_status" = 2
+rkt_check "a value it doesn't know: names the line" rkt_says "bin/package: releasekit.conf: not a setting: hardened_runtime=sometimes"
+rkt_check "a value it doesn't know: lists what it takes, the default first" rkt_says "hardened_runtime=none|bundles|all"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+
+echo "package-core: a hook's own lines"
+
+package
+rkt_check "rk_say in a logged step: reaches the terminal" rkt_says "==> lint passed in 0 s"
+rkt_check "rk_say in a logged step: as the step runs, before the signing" \
+  test "$(line_of 'lint passed in 0 s')" -lt "$(line_of '==> Signing')"
+rkt_check "a logged step writing to descriptor 3: reaches the terminal" rkt_says "lint, straight to the terminal"
+rkt_check "a logged step's other output: kept in its log" rkt_not_says "lint noise"
+rkt_check "rk_say in rk_build: reaches the terminal" rkt_says "==> Building sample-tool and Sample Viewer.app"
+rkt_check "rk_say in rk_manifest_fields: reaches the terminal" rkt_says "==> Adding the app's fields"
+rkt_check "rk_say in rk_manifest_fields: never a field" manifest_lacks "fields"
+package RKT_LINT_FAILS=1
+rkt_check "a logged step failing: its log is shown" rkt_says "lint noise on stderr"
+rkt_check "a logged step failing: its rk_say line shown once, not again from the log" \
+  test "$(grep -c 'lint passed in 0 s' "$rkt_tmp/out")" = 1
+
+echo "package-core: a bundle's stamp and identifier"
+
+# The app's build stamps nothing: another version, no CFBundleVersion.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" -c "Delete :CFBundleVersion" "$plist" 2>/dev/null \
+  || /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$plist"
+package
+stamp_of() {
+  local key out=""
+  for key in CFBundleShortVersionString CFBundleVersion RKBuildCommit; do
+    out+="$(/usr/libexec/PlistBuddy -c "Print :$key" "$1/Contents/Info.plist" 2>/dev/null || echo "<none>") "
+  done
+  printf '%s' "${out% }"
+}
+commit="$(git -C "$app" rev-parse --short=12 HEAD)"
+rkt_check "a bundle the build left at another version: packages" test "$rkt_status" = 0
+rkt_check "a bundle the build left at another version: stamped with VERSION, twice, and the commit" \
+  test "$(stamp_of "$viewer")" = "0.0.1 0.0.1 $commit"
+rkt_check "the stamp is the manifest's commit" grep -qF "\"commit\": \"$commit\"" "$pkg/manifest.json"
+rkt_check "the stamp is sealed in the bundle's signature" codesign --verify --deep --strict "$viewer"
+rkt_check "the app's own Info.plist is left as it was" \
+  test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 9.9.9
+cp "$rkt_tmp/Info.plist" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.example.other" "$plist"
+package
+rkt_check "a bundle outside the prefix: refused" rkt_says "CFBundleIdentifier, 'com.example.other', is not com.example.sample-tool or under it"
+cp "$rkt_tmp/Info.plist" "$plist"
+
+echo "package-core: copies, staged paths and libraries"
+
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a copy: packages" test "$rkt_status" = 0
+rkt_check "a copy: byte for byte its source" cmp -s "$pkg/bin/sample-copy" "$pkg/bin/sample-tool"
+rkt_check "a copy: carries its source's identifier" test "$(identifier_of "$pkg/bin/sample-copy")" = com.example.sample-tool.sample-tool
+rkt_check "a copy: never signed itself" test "$(grep -- '--sign' "$rkt_tmp/logs/codesign" | grep -c 'sample-copy' || true)" = 0
+rkt_check "a copy: both binaries in binaries_sha256" grep -q '"binaries_sha256": "sample-copy:[0-9a-f]* sample-tool:' "$pkg/manifest.json"
+package RKT_COPIES="sample-copy=nothing"
+rkt_check "a copy of no binary: refused" rkt_says "RK_BINARY_COPIES copies nothing, which the app's build made no binary of"
+package RKT_COPIES="a=b=c"
+rkt_check "a malformed copy: exits 2" test "$rkt_status" = 2
+
+package RKT_STAGED="src/viewer=extras/viewer-source src/version.h=lib/version.h"
+rkt_check "staged paths: packages" test "$rkt_status" = 0
+rkt_check "staged paths: a folder, as it is" cmp -s "$pkg/extras/viewer-source/helper.c" "$app/src/viewer/helper.c"
+rkt_check "staged paths: a file, under a folder of its own" cmp -s "$pkg/lib/version.h" "$app/src/version.h"
+package RKT_STAGED="src/version.h=bin/version.h"
+rkt_check "a path staged into bin/: exits 2" test "$rkt_status" = 2
+package RKT_STAGED="src/nothing=lib/nothing"
+rkt_check "a path that isn't there: refused" rkt_says "RK_STAGED_PATHS stages src/nothing, which isn't there"
+
+package RKT_FOREIGN=1
+rkt_check "a library from Homebrew: refused" rkt_says "sample-foreign links a library outside the system"
+rkt_check "a library from Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
+package RKT_FOREIGN=1 RKT_LIB_ROOTS="/opt/homebrew/lib/"
+rkt_check "a library under an allowed root: packages" test "$rkt_status" = 0
+package RKT_FAT_FOREIGN=1
+rkt_check "a universal binary, one slice of which links Homebrew: refused" rkt_says "sample-fat links a library outside the system"
+rkt_check "a universal binary, one slice of which links Homebrew: named" rkt_says "/opt/homebrew/lib/libgreet.dylib"
+
+echo "package-core: entitlements"
+
+package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"
+rkt_check "entitlements for the bundle: packages, verified" test "$rkt_status" = 0
+has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q com.apple.security.cs.allow-jit; }
+lacks_jit() { ! has_jit "$1"; }
+rkt_check "entitlements for the bundle: it carries them" has_jit "$viewer"
+rkt_check "entitlements for the bundle: its helper none" lacks_jit "$viewer/Contents/Helpers/sample-helper"
+package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/nothing.entitlements"
+rkt_check "entitlements from a file that isn't there: exits 2 before building" \
+  test "$rkt_status/$(grep -c '^build' "$RKT_HOOKS")" = 2/0
+rkt_check "entitlements from a file that isn't there: names it" rkt_says "src/viewer/nothing.entitlements, which is no property list"
+package RKT_ENTITLEMENTS="com.example.sample-tool.sample-tool=src/viewer/viewer.entitlements"
+rkt_check "entitlements for the bare binary, which the sample signs without the runtime: exits 2" test "$rkt_status" = 2
+
+echo "package-core: the build's macOS floor"
+
+rkt_run "$app" env RKT_BUILD_MIN_MACOS=999 bin/package --preflight
+rkt_check "RK_BUILD_MIN_MACOS above this machine's: refused" rkt_says "macOS 999 or later is required"
+rkt_run "$app" env RKT_MIN_MACOS=999 RKT_BUILD_MIN_MACOS=14 bin/package --preflight
+rkt_check "RK_BUILD_MIN_MACOS within it: builds, whatever RK_MIN_MACOS, the run floor, says" test "$rkt_status" = 0
+rkt_run "$app" env RKT_MIN_MACOS=999 bin/package --preflight
+rkt_check "no RK_BUILD_MIN_MACOS: RK_MIN_MACOS is the build floor too" rkt_says "macOS 999 or later is required"
+
+echo "package-core: each slice's macOS"
+
+# A fake vtool: every slice is built for RKT_VTOOL_MINOS.
+cat >"$fakebin/vtool" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/vtool"
+printf '%s\n' "${!#} (architecture $2):" "Load command 9" "      cmd LC_BUILD_VERSION" " platform MACOS" "    minos ${RKT_VTOOL_MINOS:-14.0}" "      sdk 26.0"
+EOF
+chmod +x "$fakebin/vtool"
+: >"$rkt_tmp/logs/vtool"
+package
+rkt_check "RK_ARCHS unset: no slice's macOS is asked" test ! -s "$rkt_tmp/logs/vtool"
+package RK_ARCHS="x86_64 arm64" RKT_VTOOL_MINOS=14.0
+rkt_check "archs: RK_ARCHS's words, in its order" \
+  eval 'test "$rkt_status" = 0 && manifest_has "  \"archs\": \"x86_64 arm64\"," || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
+package RK_ARCHS=arm64 RKT_MIN_MACOS=15 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=15.0
+rkt_check "a slice built for 15.0 under RK_MIN_MACOS 15: equal, packages" test "$rkt_status" = 0
+rkt_check "each Mach-O file's slices asked, the bundle's nested code too" \
+  eval 'grep -q -- "-arch arm64 -show-build .*/bin/sample-tool$" "$rkt_tmp/logs/vtool" && grep -q "Helpers/sample-helper$" "$rkt_tmp/logs/vtool"'
+package RK_ARCHS=arm64 RKT_MIN_MACOS=26 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=14.0
+rkt_check "a slice built for 14.0 under RK_MIN_MACOS 26: older runs, packages" test "$rkt_status" = 0
+package RK_ARCHS=arm64 RKT_MIN_MACOS=15 RKT_BUILD_MIN_MACOS=14 RKT_VTOOL_MINOS=15.1
+rkt_check "a slice built for 15.1 under RK_MIN_MACOS 15: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "sample-tool (arm64) is built for macOS 15.1, newer than RK_MIN_MACOS 15"'
+/usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion 15.0" "$plist"
+package RK_ARCHS=arm64 RKT_VTOOL_MINOS=14.0
+rkt_check "a bundle's LSMinimumSystemVersion newer than RK_MIN_MACOS: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Sample Viewer.app'"'"'s LSMinimumSystemVersion is 15.0, newer than RK_MIN_MACOS 14"'
+cp "$rkt_tmp/Info.plist" "$plist"
+rkt_check "rk_version_newer: compared a part at a time as numbers" \
+  bash -c '. "$1/scripts/artifacts.sh"; rk_version_newer 15.10 15.9 && ! rk_version_newer 15.0 15 && ! rk_version_newer 15 15.0 && rk_version_newer 26 15.6 && ! rk_version_newer 14.0 26' _ "$rkt_root"
+
+echo "package-core: gh's sign-in, lent to the build"
+
+package
+rkt_check "the build is given the two git pairs, gh's helper last" \
+  grep -qxF "build 2 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0" "$RKT_HOOKS"
+rkt_check "gh is asked only whether it is signed in" \
+  test "$(grep -c -v '^auth status$' "$rkt_tmp/logs/gh" || true)" = 0
+: >"$rkt_tmp/logs/gh"
+package RKT_GH_SIGNED_OUT=1
+rkt_check "gh signed out: exits 1" test "$rkt_status" = 1
+rkt_check "gh signed out: one line, saying to sign gh in" \
+  test "$(grep -c . "$rkt_tmp/out")/$(grep -c 'Run: gh auth login' "$rkt_tmp/out")" = "1/1"
+rkt_check "gh signed out: nothing is built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+rkt_check "the app's git config is untouched" test -z "$(git -C "$app" config --local --get-regexp '^credential' || true)"
+
+rkt_done package-artifacts-spec

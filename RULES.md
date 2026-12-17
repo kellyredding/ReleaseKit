@@ -216,6 +216,6 @@ is not checked there.
     release of it, and a badly cut quote is refused with how to quote
     better rather than a new ask.
     - Not checked by `test/installer`: `test/approval-spec` holds the check
-      to every combination of the two texts, and `test/release-core-spec`
+      to every combination of the two texts, and `test/release-core-refusals-spec`
       holds `bin/release` to it. The one-text functions earlier releases
       gave refuse whenever they are called.

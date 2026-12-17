@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover each refusal
+# before the slow part: the approval hook and the words that name the app, a
+# release nothing approves, VERSION, the pin, the branch, the tree, the origin,
+# the notes, gh, a tag, op, the signing variables, a failing check, and an
+# installed approval source loaded in the core's own order. Its own sample app,
+# origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
+# security and codesign are fakes, PATH holds nothing else but the system's, and
+# HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: refusals, and an approval source"
+
+refuses "an unknown option" 2 "unknown option '--nope'" bin/release --dry-run --nope
+refuses "an app option without its value" 2 "--approver needs a value" bin/release --approver
+
+: >"$RKT_HOOKS"
+refuses "the approval hook returning 1" 1 "not approved; nothing was tagged or published" \
+  env RKT_APPROVE=refuse bin/release --dry-run
+rkt_check "the approval hook runs before every other refusal, given the dry run, tool and version" \
+  grep -qx "approve true sample-tool 0.0.1 by no one" "$RKT_HOOKS"
+rkt_check "the approval hook refusing: no check ran" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+rkt_check "the refusal is the last line" \
+  last_line_is "bin/release: not approved; nothing was tagged or published."
+tipped NOT_APPROVED "not approved; nothing was tagged or published." env RKT_APPROVE=refuse bin/release --dry-run
+refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
+  env RKT_APPROVE=die bin/release
+: >"$RKT_HOOKS"
+rkt_run "$app" bin/release --approver someone --dry-run
+rkt_check "an app option reaches the approval hook" grep -qx "approve true sample-tool 0.0.1 by someone" "$RKT_HOOKS"
+
+printf 'nope\n' >"$app/VERSION"
+refuses "a malformed VERSION" 1 "VERSION holds 'nope', not a version like 1.2.3." bin/release --dry-run
+
+# The approval hook holds the whole message and the words quoted from it to
+# naming the app with approval.sh's check, which the core gives it; a
+# malformed VERSION is the next refusal.
+refuses "a message and words naming the app, as RK_TOOL names it, pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_MESSAGE="The notes look good. Release Sample-Tool's notes" RKT_WORDS="Release Sample-Tool's notes" bin/release
+refuses "a message and words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
+refuses "a message and words naming the app as speech-to-text spells it pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_MESSAGE="Release SAMPLE tool 1.2.3." RKT_WORDS="Release sampletool" bin/release
+refuses "without RK_APPROVAL_NAMES, a message and words naming RK_DISPLAY_NAME pass the approval hook" 1 "VERSION holds 'nope'" \
+  env RKT_APPROVE=named RKT_DISPLAY_NAME="Sample Viewer" RKT_MESSAGE="Release Sample Viewer 1.2.3." RKT_WORDS="Release Sample Viewer" bin/release
+refuses "a message not naming the app" 1 \
+  "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
+  env RKT_APPROVE=named RKT_MESSAGE="release sample-tool-extras's fix" RKT_WORDS="release sample-tool" bin/release
+rkt_check "a message not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "words that don't name the app, from a message that does" 1 \
+  "bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"good, release sample-tool\", with no need to ask again." \
+  env RKT_APPROVE=named RKT_MESSAGE="Notes look good, release sample-tool" RKT_WORDS="Notes look good" bin/release
+rkt_check "words that don't name the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "a message naming RK_TOOL, not RK_APPROVAL_NAMES" 1 "message m-0001 doesn't name Sample as a word of its own" \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample-tool" bin/release
+refuses "words that can't be checked" 2 \
+  "bin/release: couldn't tell whether message m-0001 and the quoted words name the app: RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name." \
+  env RKT_APPROVE=named RKT_APPROVAL_NAMES=" , " RKT_WORDS="release sample-tool" bin/release
+rkt_check "words that can't be checked: never said not to name the app" rkt_not_says "doesn't name"
+rkt_check "words that can't be checked: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "an approval hook holding one text alone, words naming the app" 2 \
+  "bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it." \
+  env RKT_APPROVE=one-text RKT_WORDS="release sample-tool" bin/release
+rkt_check "one text alone: the second line names what the app's check calls instead" \
+  rkt_says "  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed."
+rkt_check "one text alone: not approved" rkt_says "not approved; nothing was tagged or published"
+
+# No approval check of the app's own and no approval source: a real release
+# goes on only on a person's yes typed at the terminal, never in an agent's
+# shell; a dry run goes on, asking nothing. Past the approval, the malformed
+# VERSION is the next refusal.
+unapproved=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH=)
+printf 'yes\n' >"$rkt_tmp/yes"
+: >"$RKT_HOOKS"
+refuses "nothing approving, an agent's shell" 1 \
+  "bin/release: a release of sample-tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints." \
+  env "${unapproved[@]}" CLAUDECODE=1 bin/release </dev/null
+rkt_check "nothing approving, an agent's shell: refused before any check, never asking" \
+  eval '! grep -q "^checks" "$RKT_HOOKS" && rkt_not_says "Type yes" && rkt_not_says "VERSION holds"'
+rkt_at_terminal "$app" yes env "${unapproved[@]}" CLAUDECODE=1 bin/release
+rkt_check "nothing approving, an agent's shell at a terminal, yes typed: refused all the same" \
+  eval 'test "$rkt_status" = 1 && rkt_says "nothing can take that word from an agent" && rkt_not_says "Type yes" && untouched'
+refuses "nothing approving, no terminal, yes on its input" 1 \
+  "bin/release: with no approval source, a release of sample-tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none." \
+  env -u CLAUDECODE "${unapproved[@]}" bin/release <"$rkt_tmp/yes"
+rkt_check "nothing approving, no terminal: never asking, nor going on" eval 'rkt_not_says "Type yes" && rkt_not_says "VERSION holds"'
+rkt_at_terminal "$app" no env -u CLAUDECODE "${unapproved[@]}" bin/release
+rkt_check "nothing approving, a person's terminal, no typed: asked, then refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Release sample-tool nope? With no approval source, it goes on your word alone. Type yes to release it:" \
+    && rkt_says "bin/release: not approved, as only yes releases sample-tool; nothing was tagged or published." && rkt_not_says "VERSION holds" && untouched'
+rkt_at_terminal "$app" yes env -u CLAUDECODE "${unapproved[@]}" RKT_DISPLAY_NAME="Sample Tool" bin/release
+rkt_check "nothing approving, a person's terminal, yes typed: goes on, asked in the app's name" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Release Sample Tool nope? With no approval source" && rkt_says "VERSION holds '"'"'nope'"'"'" && untouched'
+rkt_run "$app" env "${unapproved[@]}" CLAUDECODE=1 bin/release --dry-run </dev/null
+rkt_check "nothing approving, a dry run in an agent's shell with no terminal: goes on, asking nothing" \
+  eval 'test "$rkt_status" = 1 && rkt_says "VERSION holds '"'"'nope'"'"'" && rkt_not_says "Type yes" && rkt_not_says "from an agent"'
+printf '9.9.9\n' >"$app/VERSION"
+refuses "VERSION apart from RK_VERSION_CHECK's file" 1 "src/version.h says 0.0.1 but VERSION says 9.9.9. Bump both." \
+  bin/release --dry-run
+rkt_git -C "$app" checkout -q VERSION
+
+: >"$RKT_HOOKS"
+refuses "no pin" 2 "bin/release: no signing identity is pinned: RK_RELEASE_SHA1 in bin/lib/app.sh is empty." \
+  "${signing[@]}" RKT_PIN_SET="" bin/release --dry-run
+rkt_check "no pin: refused before any check or build" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+
+rkt_git -C "$app" switch -qc elsewhere
+refuses "a branch other than main" 1 "releases are made from main (currently on elsewhere)." bin/release --dry-run
+rkt_check "a branch other than main: the refusal, saying what to do, is the last line" \
+  last_line_is "bin/release: releases are made from main (currently on elsewhere). Merge into main, then release from it."
+tipped NOT_ON_MAIN "releases are made from main (currently on elsewhere)." bin/release --dry-run
+rkt_git -C "$app" switch -q main
+
+: >"$app/untracked"
+refuses "a working tree with changes" 1 "bin/release: the working tree has changes. Commit them, then release again." \
+  bin/release --dry-run
+tipped DIRTY_TREE "bin/release: the working tree has changes." bin/release --dry-run
+rm -f "${app:?}/untracked"
+
+rkt_git -C "$app" commit -q --allow-empty -m "unpushed"
+refuses "main ahead of origin/main" 1 "main is not origin/main" bin/release --dry-run
+tipped NOT_PUSHED "main is not origin/main" bin/release --dry-run
+rkt_git -C "$app" reset -q --hard origin/main
+
+rkt_git -C "$app" rm -q release-notes/v0.0.1.md
+rkt_git -C "$app" commit -qm "no notes"
+rkt_git -C "$app" push -q origin main
+refuses "missing release notes" 1 "release-notes/v0.0.1.md is missing" bin/release --dry-run
+tipped NO_NOTES "release-notes/v0.0.1.md is missing" bin/release --dry-run
+rkt_git -C "$app" revert --no-edit HEAD >/dev/null
+rkt_git -C "$app" push -q origin main
+
+refuses "gh signed out" 1 "gh is not signed in" env RKT_GH_SIGNED_OUT=1 bin/release --dry-run
+tipped GH_SIGNED_OUT "bin/release: gh is not signed in" env RKT_GH_SIGNED_OUT=1 bin/release --dry-run
+
+rkt_git -C "$app" tag v0.0.1 HEAD~1
+rkt_run "$app" bin/release --dry-run
+rkt_check "a tag at another commit: exits 1" test "$rkt_status" = 1
+rkt_check "a tag at another commit: says so" rkt_says "v0.0.1 already exists at"
+tipped TAG_EXISTS "v0.0.1 already exists at" bin/release --dry-run
+rkt_git -C "$app" tag -d v0.0.1 >/dev/null
+
+refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
+  env PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+tipped MISSING_TOOL "the 1Password CLI (op) is not installed." \
+  env PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+
+refuses "unset signing variables" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
+rkt_check "unset signing variables: names the item too" rkt_says "SAMPLE_TOOL_SIGNING_OP_ITEM is not set"
+refuses "a malformed item" 2 "must be a 1Password item" \
+  env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item/field bin/release --dry-run
+
+refuses "bin/package --sign op with unset signing variables, before building" 2 \
+  "SAMPLE_TOOL_SIGNING_OP_ITEM is not set" bin/package --local --sign op
+rkt_check "bin/package --sign op with unset signing variables: offers ad-hoc" \
+  rkt_says "To build without them: bin/package --local --sign adhoc"
+refuses "bin/package refuses a release signed ad hoc" 1 "a release must be signed with the release identity" \
+  bin/package --sign adhoc
+refuses "bin/package refuses an unknown signing" 2 "--sign takes op or adhoc, not 'other'" bin/package --sign other
+
+: >"$RKT_HOOKS"
+refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then release again." \
+  "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
+rkt_check "a failing check that isn't the last line of its gate still fails the release" \
+  test "$(grep -c '^spec-check went on' "$RKT_HOOKS")" = 0
+rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
+rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
+rkt_check "a failing check: named once as failed" test "$(grep -c "^    spec-check FAILED" "$rkt_tmp/out")" = 1
+rkt_check "a failing check: the refusal is the last line" \
+  last_line_is "bin/release: a check failed; nothing was packaged. Fix it, then release again."
+tipped CHECK_FAILED "a check failed; nothing was packaged." "${signing[@]}" RKT_CHECKS=fail-first bin/release --dry-run
+refuses "a check writing into the tree" 1 "the checks modified the working tree" \
+  "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
+rm -f "${app:?}/untracked-by-a-check"
+
+# --- An installed approval source, loaded in the core's own order -------------
+
+# A stand-in another app would install: guarded on every function the frozen
+# list lets it call, so loaded before bin/release defines them it would read
+# as too old; its own option, its approval and its help.
+source_file="$HOME/approver/lib/approval-source.sh"
+mkdir -p "$(dirname "$source_file")"
+cat >"$source_file" <<'EOF'
+declare -F rk_die rk_say rk_usage_die rk_refuse_unless_named >/dev/null || return 0
+rk_app_option() {
+  case "$1" in
+    --word) [ $# -ge 2 ] || rk_usage_die "--word needs the word"; rkt_source_word="$2"; RK_OPTION_TAKES=2 ;;
+    *) return 1 ;;
+  esac
+}
+rk_approve() {
+  echo "source approves $*" >>"$RKT_HOOKS"
+  [ -n "${rkt_source_word:-}" ] || rk_die "the source wants a word"
+  [ -z "${RKT_SOURCE_MESSAGE:-}" ] || rk_refuse_unless_named "$RKT_SOURCE_MESSAGE" "$rkt_source_word" "the source's message"
+  RK_RECORD_LINE="Released on the source's word: $rkt_source_word"
+}
+rk_approval_help() { echo "The source's own help: bin/release --word WORD"; }
+EOF
+chmod go-w "$source_file"
+sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --fresh --dry-run --word yes
+rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
+  eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "different version"'
+rkt_check "...its own option taken, its record line ending the description" rkt_says "Released on the source's word: yes"
+rm -rf "${app:?}/dist"
+rkt_run "$app" env "${sourcing[@]}" RK_HELP="The app's own help." bin/release --help
+rkt_check "--help: the source's help after the app's own" \
+  eval 'test "$rkt_status" = 0 && rkt_says "The source'"'"'s own help: bin/release --word WORD" \
+    && test "$(grep -n "The app'"'"'s own help." "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n "The source'"'"'s own help" "$rkt_tmp/out" | cut -d: -f1)"'
+refuses "the source refusing" 1 "bin/release: the source wants a word" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run
+refuses "the source holding its message and quote to naming the app, the quote cut short" 1 \
+  "bin/release: the quoted words don't name sample-tool as a word of its own, though the source's message does: quote the words that name sample-tool, e.g. \"go, release sample-tool\", with no need to ask again." \
+  "${signing[@]}" "${sourcing[@]}" RKT_SOURCE_MESSAGE="Ready to go, release sample-tool" bin/release --dry-run --word "Ready to go"
+missing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$HOME/approver/lib/nothing.sh")
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" "${missing[@]}" bin/release --fresh --dry-run
+rkt_check "no approval source, a dry run: its line, then on, needing no approval" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/approver/lib/nothing.sh" \
+    && rkt_says "Dry run: stopping before the tag"'
+rm -rf "${app:?}/dist"
+: >"$RKT_HOOKS"
+refuses "no approval source, a real release" 1 \
+  "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." \
+  "${signing[@]}" "${missing[@]}" RK_TIP_NOT_APPROVED="Install the approver." bin/release
+rkt_check "no approval source, a real release: the refusal last, an app's tip never said" \
+  last_line_is "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none."
+rkt_check "no approval source, a real release: refused before any check" eval '! grep -q "^checks" "$RKT_HOOKS"'
+chmod g+w "$source_file"
+refuses "an approval source others may write, a real release" 1 "nothing can approve this release" \
+  "${signing[@]}" "${sourcing[@]}" bin/release
+chmod go-w "$source_file"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVAL_SOURCE_PATH="$source_file" bin/release --fresh --dry-run
+rkt_check "the app's own rk_approve: the source never loaded" \
+  eval 'test "$rkt_status" = 0 && ! grep -q "^source approves" "$RKT_HOOKS" && grep -q "^approve true" "$RKT_HOOKS"'
+rm -rf "${app:?}/dist"
+
+rkt_done release-core-refusals-spec

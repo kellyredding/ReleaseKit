@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers Xcode's
+# components, rk_preflight and rk_manifest_fields, no app's tips, the manifest's
+# own fields, and the program list. Its own sample app and scratch folder; the
+# setup is lib/package-setup.sh. gh, op, security and codesign are fakes (codesign
+# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is a
+# sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-manifest-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+
+echo "package-core: Xcode's components"
+
+# A fake xcodebuild: each component RKT_XCODE_HAS names is installed, and
+# with RKT_XCODE_FAILS it answers nothing but an error.
+cat >"$fakebin/xcodebuild" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_LOGS/xcodebuild"
+[ -z "${RKT_XCODE_FAILS:-}" ] || { echo "xcodebuild: error: no answer" >&2; exit 70; }
+[ "$1" = -showComponent ] || exit 64
+echo "Asset Path: /nowhere"
+case " ${RKT_XCODE_HAS:-} " in
+  *" $2 "*) echo "Status: installed" ;;
+  *) echo "Status: uninstalled" ;;
+esac
+echo "Toolchain Identifier: example"
+EOF
+chmod +x "$fakebin/xcodebuild"
+: >"$rkt_tmp/logs/xcodebuild"
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
+rkt_check "an installed component: the preflight passes, having asked for it" \
+  eval 'test "$rkt_status" = 0 && grep -qx "\-showComponent MetalToolchain" "$rkt_tmp/logs/xcodebuild"'
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
+rkt_check "a component that isn't installed: refused, naming it and how to get it, the last line" \
+  eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "bin/package: this machine can'"'"'t build sample-tool: Xcode'"'"'s OtherKit component isn'"'"'t installed. Run: xcodebuild -downloadComponent OtherKit."'
+rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_FAILS=1 bin/package --preflight
+rkt_check "xcodebuild refusing to answer: refused as not installed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Xcode'"'"'s MetalToolchain component isn'"'"'t installed"'
+rkt_run "$app" env RK_XCODE_COMPONENTS="Metal;Toolchain" bin/package --preflight
+rkt_check "a word that is no component's name: exits 2" \
+  eval 'test "$rkt_status" = 2 && rkt_says "RK_XCODE_COMPONENTS takes the names of Xcode'"'"'s components"'
+: >"$rkt_tmp/logs/xcodebuild"
+rkt_run "$app" bin/package --preflight
+rkt_check "no RK_XCODE_COMPONENTS: xcodebuild is never asked" test ! -s "$rkt_tmp/logs/xcodebuild"
+
+echo "package-core: rk_preflight and rk_manifest_fields"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" bin/package --preflight
+rkt_check "--preflight runs rk_preflight" grep -qx preflight "$RKT_HOOKS"
+rkt_check "--preflight: builds nothing" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+rkt_run "$app" env RKT_PREFLIGHT_FAILS=1 bin/package --preflight
+rkt_check "rk_preflight refusing: exits 1" test "$rkt_status" = 1
+rkt_check "rk_preflight refusing: says so, its last line the reason" \
+  test "$(cat "$rkt_tmp/out")" = "checking for a graphics card
+bin/package: this machine can't build sample-tool: no graphics card here."
+rkt_run "$app" env RKT_PREFLIGHT_FAILS=quiet bin/package --preflight
+rkt_check "rk_preflight refusing without a word: says so, with no reason" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/package: this machine can't build sample-tool."
+rkt_run "$app" env RKT_PREFLIGHT_SAYS=1 bin/package --preflight
+rkt_check "rk_preflight passing: what it said is still shown" \
+  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:checking for a graphics card"
+package RKT_PREFLIGHT_FAILS=1
+rkt_check "rk_preflight refusing: nothing is built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+
+echo "package-core: no app's tips"
+
+# An app's RK_TIP_ settings, which 0.4 printed after a refusal, are no longer
+# read: each refusal is ReleaseKit's own line, the last.
+last_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+rkt_run "$app" env RKT_PREFLIGHT_FAILS=1 RK_TIP_CANT_BUILD="See SETUP.md." bin/package --preflight
+rkt_check "RK_TIP_CANT_BUILD set, rk_preflight refusing: never printed, the refusal last" \
+  last_is "bin/package: this machine can't build sample-tool: no graphics card here."
+rkt_run "$app" env RK_TOOLS=rkt-no-such-tool RK_TIP_MISSING_TOOL="brew bundle, then try again." bin/package --preflight
+rkt_check "RK_TIP_MISSING_TOOL set: never printed, the refusal last" last_is "bin/package: 'rkt-no-such-tool' is not installed."
+: >"$app/untracked"
+rkt_run "$app" env RK_TIP_DIRTY_TREE="Commit first." bin/package --sign adhoc --out "$out"
+rkt_check "RK_TIP_DIRTY_TREE set: never printed, the refusal's own hint last" \
+  last_is "bin/package: the working tree has changes. Commit them, or use --local."
+rm -f "${app:?}/untracked"
+package RKT_GH_SIGNED_OUT=1 RK_TIP_GH_SIGNED_OUT="Sign gh in as the release account."
+rkt_check "RK_TIP_GH_SIGNED_OUT set, building: never printed" rkt_not_says "Sign gh in as the release account."
+rkt_check "no core defines rk_tip or rk_die_tip any more" \
+  eval '! grep -rqE "rk_tip|rk_die_tip|RK_TIP_" "$rkt_root/scripts"'
+
+package RKT_FIELDS='"tools": {"sample-tool": "0.0.1"}'
+rkt_check "a field of the app's: packages" test "$rkt_status" = 0
+rkt_check "a field of the app's: in the manifest" grep -qF '  "tools": {"sample-tool": "0.0.1"},' "$pkg/manifest.json"
+rkt_check "a field of the app's: the manifest is still JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
+package RKT_FIELDS='"version": "9.9.9"'
+rkt_check "a field the manifest owns: refused" rkt_says "the app's manifest fields hold \"version\", which is the manifest's own field"
+package RKT_FIELDS='"update": {}'
+rkt_check "update, the field releasekit-update's settings take: the manifest's own, refused" \
+  rkt_says "the app's manifest fields hold \"update\", which is the manifest's own field"
+package RKT_FIELDS='"tools": {"sample-tool": '
+rkt_check "a field that isn't JSON: refused" rkt_says "manifest.json is not JSON a property list can hold"
+package RKT_FIELDS='tools = 1'
+rkt_check "a line that isn't a field: refused" rkt_says "the app's manifest fields hold 'tools = 1'"
+package RKT_FIELDS_FAIL=1
+rkt_check "rk_manifest_fields failing: exits 1" test "$rkt_status" = 1
+rkt_check "rk_manifest_fields failing: says so in plain words" \
+  rkt_says "bin/package: the app's own manifest fields failed; nothing was packaged."
+rkt_check "rk_manifest_fields failing: names neither the hook nor its status" rkt_not_says "rk_manifest_fields"
+package RKT_BUILD_STRAY=1
+rkt_check "the build naming a path that is no artifact: refused in plain words" \
+  rkt_says "/nothing-built, which is no built binary or .app bundle."
+rkt_check "the build naming a path that is no artifact: the hook's contract on a second line" \
+  rkt_says "  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
+
+echo "package-core: the manifest's own fields"
+
+package
+rkt_check "archs, min_macos and binary_versions follow the checksum, one line each" \
+  test "$(sed -n '/"binary_sha256"/,/"bundles"/p' "$pkg/manifest.json" | sed -n '2,4p' | tr '\n' '|')" \
+  = '  "archs": "arm64",|  "min_macos": "14",|  "binary_versions": {"sample-tool": "0.0.1"},|'
+rkt_check "RK_TOOL's version is VERSION's, never asked of the app" eval '! grep -q "^binary version sample-tool" "$RKT_HOOKS"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION=2.1.0
+rkt_check "rk_binary_version: another binary's version, by name, beside RK_TOOL's" \
+  manifest_has '  "binary_versions": {"sample-copy": "2.1.0", "sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "rk_binary_version printing nothing: that binary isn't listed" \
+  manifest_has '  "binary_versions": {"sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool" RKT_HELPERS="sample-copy" RKT_COPY_VERSION=2.1.0
+rkt_check "a helper: never asked, never listed" \
+  eval 'manifest_has "  \"binary_versions\": {\"sample-tool\": \"0.0.1\"}," && ! grep -q "^binary version sample-copy" "$RKT_HOOKS"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION="two"
+rkt_check "rk_binary_version printing what isn't a version: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s version for bin/sample-copy is '"'"'two'"'"', not a version like 1.2.3."'
+package RKT_COPIES="sample-copy=sample-tool" RKT_VERSION_FAILS=1
+rkt_check "rk_binary_version failing: refused in plain words, stopped at its failing command" \
+  eval 'test "$rkt_status" = 1 && rkt_says "the app'"'"'s version for bin/sample-copy couldn'"'"'t be read; nothing was packaged." \
+    && rkt_not_says "rk_binary_version" && ! grep -q "never reached" "$RKT_HOOKS"'
+for field in archs min_macos binary_versions certificate_sha1; do
+  package RKT_FIELDS="\"$field\": \"x\""
+  rkt_check "rk_manifest_fields writing $field: refused, as the manifest's own" \
+    rkt_says "the app's manifest fields hold \"$field\", which is the manifest's own field"
+done
+package
+rkt_check "no privacy grant: none recorded" eval '! grep -q privacy_grants "$pkg/manifest.json"'
+package RK_PRIVACY_GRANTS=full-disk-access
+rkt_check "RK_PRIVACY_GRANTS: recorded for the doctor, one line" manifest_has '  "privacy_grants": "full-disk-access",'
+package RK_PRIVACY_GRANTS="full-disk-access camera"
+rkt_check "RK_PRIVACY_GRANTS naming a grant it doesn't know: exits 2 before building, naming it" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_PRIVACY_GRANTS takes full-disk-access, not '"'"'camera'"'"'"'
+package RKT_MIN_MACOS=14.0
+rkt_check "RK_MIN_MACOS not a whole major version: exits 2 before building" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'14.0'"'"'"'
+
+echo "package-core: the program list"
+
+cp "$app/releasekit.conf" "$rkt_tmp/conf-own"
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+grep -v '^installer=own$' "$rkt_tmp/conf-own" >"$app/releasekit.conf"
+package
+rkt_check "an assembled installer naming what the build made: packages" test "$rkt_status" = 0
+printf '%s\n' 'RK_PRIVACY_GRANTS="full-disk-access"' >>"$app/install.app.sh"
+package
+rkt_check "an assembled installer's RK_PRIVACY_GRANTS, unset for bin/package: recorded" \
+  manifest_has '  "privacy_grants": "full-disk-access",'
+# Every name install.app.sh shares, read there in the same way: the app's name
+# in messages, set there alone, and its archive's, set in both to other words.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_DISPLAY_NAME="Sample Tool"' >>"$app/install.app.sh"
+package
+rkt_check "RK_DISPLAY_NAME in install.app.sh alone: bin/package reads it there" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Packaging Sample Tool 0.0.1 ("'
+package RK_DISPLAY_NAME="Other Tool"
+rkt_check "RK_DISPLAY_NAME one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 \
+    && rkt_says "bin/package: RK_DISPLAY_NAME is '"'"'Other Tool'"'"' in the app'"'"'s settings but '"'"'Sample Tool'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
+printf '%s\n' 'RK_ASSET="sample-other.tar.gz"' >>"$app/install.app.sh"
+package
+rkt_check "RK_ASSET one thing in the app's settings, another in install.app.sh: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_ASSET is '"'"'sample-tool-darwin-arm64.tar.gz'"'"' in the app'"'"'s settings but '"'"'sample-other.tar.gz'"'"' in install.app.sh"'
+# RK_MIN_MACOS and RK_ARCHS, set once, in install.app.sh.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_MIN_MACOS=15' 'RK_ARCHS="arm64 x86_64"' >>"$app/install.app.sh"
+package RKT_MIN_MACOS=
+rkt_check "RK_MIN_MACOS and RK_ARCHS set in install.app.sh alone: bin/package reads them there" \
+  eval 'test "$rkt_status" = 0 && manifest_has "  \"min_macos\": \"15\"," && manifest_has "  \"archs\": \"arm64 x86_64\","'
+rkt_check "...RK_ARCHS read there turns the slice check on" eval 'lipo "$pkg/bin/sample-tool" -verify_arch x86_64'
+package RKT_MIN_MACOS=15 RKT_ARCHS="arm64   x86_64"
+rkt_check "the same words in both places, spaced otherwise: packages" test "$rkt_status" = 0
+package RKT_MIN_MACOS=14
+rkt_check "RK_MIN_MACOS one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 \
+    && rkt_says "bin/package: RK_MIN_MACOS is '"'"'14'"'"' in the app'"'"'s settings but '"'"'15'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
+package RKT_MIN_MACOS= RKT_ARCHS=arm64
+rkt_check "RK_ARCHS one thing here, another there: refused, naming both" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_ARCHS is '"'"'arm64'"'"' in the app'"'"'s settings but '"'"'arm64 x86_64'"'"' in install.app.sh"'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a program the build made and install.app.sh doesn't name: refused before signing" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the build made bin/sample-copy, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS, so no install would put it in place." \
+    && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign"'
+printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a copy named in RK_BINARIES: counted as made, packages" test "$rkt_status" = 0
+package
+rkt_check "a binary install.app.sh names and the build didn't make: refused" \
+  rkt_says "bin/package: install.app.sh names sample-copy in RK_BINARIES, but the build made no bin/sample-copy, so every install would refuse the archive."
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_HELPERS="sample-runner"' >>"$app/install.app.sh"
+package
+rkt_check "a helper install.app.sh names and the build didn't make: read as bin/package's own, and refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: RK_HELPERS names sample-runner, which the app'"'"'s build made no binary of"'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_BINARIES="sample-tool other another"' >>"$app/install.app.sh"
+package
+rkt_check "each mismatch named, one a line, in one run" \
+  eval 'rkt_says "names other in RK_BINARIES" && rkt_says "names another in RK_BINARIES"'
+# RK_HELPERS, set once, in install.app.sh.
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_HELPERS="releasekit-update"' >>"$app/install.app.sh"
+package TMPDIR="$helper_tmp" RKT_UPDATE_INSTALLS="Updates it."
+rkt_check "RK_HELPERS in install.app.sh alone: bin/package builds and ships the helper it names" \
+  eval 'test "$rkt_status" = 0 && test -x "$pkg/bin/releasekit-update" && grep -q "^  \"update\": " "$pkg/manifest.json"'
+package TMPDIR="$helper_tmp" RKT_HELPERS="releasekit-update" RKT_UPDATE_INSTALLS="Updates it."
+rkt_check "RK_HELPERS the same in both places: packages" test "$rkt_status" = 0
+package RKT_HELPERS="sample-runner"
+rkt_check "RK_HELPERS one thing in the app's settings, another in install.app.sh: refused before building, naming both" \
+  eval 'test "$rkt_status/$(builds)" = 2/0 \
+    && rkt_says "bin/package: RK_HELPERS is '"'"'sample-runner'"'"' in the app'"'"'s settings but '"'"'releasekit-update'"'"' in install.app.sh: set it once, in install.app.sh, which bin/package reads it from."'
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+cp "$rkt_tmp/conf-own" "$app/releasekit.conf"
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "installer=own: install.app.sh isn't read" test "$rkt_status" = 0
+
+rkt_done package-manifest-spec

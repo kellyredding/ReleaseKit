@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover the
+# installer's pin, the main binary's version, fetch and RK_ARCHS, and a dry run
+# and a release end to end. Its own sample app, origin and scratch folder; the
+# setup is lib/release-core-setup.sh. gh, op, security and codesign are fakes,
+# PATH holds nothing else but the system's, and HOME is a sandbox, so no case can
+# reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-source-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: the installer, the binary and the release"
+
+# --- The main binary's version, fetch and RK_ARCHS -----------------------------
+
+conf_as_it_was="$(cat "$app/releasekit.conf")"
+# Usage: conf_says [LINE]: releasekit.conf as it was, plus LINE, committed and pushed.
+conf_says() {
+  if [ -n "${1:-}" ]; then
+    printf '%s\n%s\n' "$conf_as_it_was" "$1" >"$app/releasekit.conf"
+  else
+    printf '%s\n' "$conf_as_it_was" >"$app/releasekit.conf"
+  fi
+  rkt_git -C "$app" commit -qam "releasekit.conf: ${1:-as it was}"
+  rkt_git -C "$app" push -q origin main
+  rm -rf "${app:?}/dist"
+}
+dry_run() { rkt_run "$app" "${signing[@]}" "$@" bin/release --fresh --dry-run; }
+
+# The installer's pin held to the release's, before the checks run.
+# Usage: installer_pins [LINE]: install.app.sh as it was, plus LINE, committed and pushed.
+installer_as_it_was="$(cat "$app/install.app.sh")"
+installer_pins() {
+  printf '%s\n%s\n' "$installer_as_it_was" "${1:-}" >"$app/install.app.sh"
+  "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+  rkt_git -C "$app" commit -qam "install.app.sh: ${1:-as it was}"
+  rkt_git -C "$app" push -q origin main
+  rm -rf "${app:?}/dist"
+}
+installer_pins 'RK_RELEASE_SHA1="0123456789ABCDEF0123456789ABCDEF01234567"'
+: >"$RKT_HOOKS"
+refuses "an install.sh pinned to another certificate than the release's" 1 \
+  "bin/release: install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but this release is signed and verified against $RKT_PIN (RK_RELEASE_SHA1 in bin/lib/app.sh): point both at one certificate, then run vendor/ReleaseKit/bin/assemble." \
+  "${signing[@]}" bin/release --fresh --dry-run
+rkt_check "an install.sh pinned to another certificate: refused before the checks" eval '! grep -q "^checks" "$RKT_HOOKS"'
+installer_pins "RK_RELEASE_SHA1=\"$RKT_PIN\""
+dry_run
+rkt_check "an install.sh pinned to the release's certificate: goes on" test "$rkt_status" = 0
+# The names install.app.sh shares, read there first: the app's name in
+# messages, set there alone, then set in both to other words.
+installer_pins 'RK_DISPLAY_NAME="Sample Tool"'
+dry_run
+rkt_check "RK_DISPLAY_NAME in install.app.sh alone: bin/release reads it there" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Releasing Sample Tool 0.0.1"'
+refuses "RK_DISPLAY_NAME one thing in the app's settings, another in install.app.sh" 2 \
+  "bin/release: RK_DISPLAY_NAME is 'Other Tool' in the app's settings but 'Sample Tool' in install.app.sh: set it once, in install.app.sh, which bin/release reads it from." \
+  "${signing[@]}" RKT_DISPLAY_NAME="Other Tool" bin/release --dry-run
+installer_pins
+
+refuses "the main binary at a version other than VERSION's" 1 "sample-tool reports 'sample-tool 9.9.9', not 'sample-tool 0.0.1'" \
+  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 9.9.9" bin/release --fresh --dry-run
+refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1', not 'sample-tool 0.0.1'" \
+  "${signing[@]}" RKT_TOOL_SAYS="0.0.1" bin/release --fresh --dry-run
+
+conf_says fetch=curl
+dry_run RKT_ARCHS="arm64 x86_64"
+rkt_check "fetch=curl: exits 0" test "$rkt_status" = 0
+rkt_check "fetch=curl: the description installs through curl, from the default branch" \
+  rkt_says "curl -fsSL https://raw.githubusercontent.com/example/sample-tool/HEAD/install.sh | bash"
+description_lacks() { ! sed -n '/^Install or update:/,$p' "$rkt_tmp/out" | grep -qF -- "$1"; }
+rkt_check "fetch=curl: the description never says gh is needed" description_lacks 'Needs `gh`'
+rkt_check "fetch=curl: nor installs through gh" description_lacks 'gh api'
+rkt_check "fetch=curl, RK_ARCHS: the architectures and the floor, a line of their own" \
+  grep -qx "Apple Silicon or Intel, macOS 14 or later." "$rkt_tmp/out"
+conf_says
+dry_run RKT_ARCHS="arm64 x86_64"
+rkt_check "fetch=gh, RK_ARCHS: needs gh, then the architectures" \
+  rkt_says 'Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.'
+dry_run RKT_ARCHS="x86_64"
+rkt_check "RK_ARCHS=x86_64: Intel alone" rkt_says "sample-tool. Intel, macOS 14 or later."
+refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes arm64 and x86_64, not ppc" \
+  "${signing[@]}" RKT_ARCHS="arm64 ppc" bin/release --dry-run
+
+# Every Mach-O file holds a slice for each architecture RK_ARCHS lists, when
+# the app sets it: the binary, the bundle's executable, helper and library.
+dry_run RKT_ARCHS="arm64 x86_64"
+rkt_check "RK_ARCHS, both: a universal build verifies" test "$rkt_status" = 0
+for rkt_file in "sample-tool/bin/sample-tool" "sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper"; do
+  rkt_check "RK_ARCHS, both: ${rkt_file##*/} holds both slices" \
+    eval "tar -xzOf '$app/dist/sample-tool-darwin-arm64.tar.gz' '$rkt_file' >'$rkt_tmp/slices' && test \"\$(lipo -archs '$rkt_tmp/slices')\" = 'x86_64 arm64'"
+done
+refuses "RK_ARCHS, both, packaging a thin build" 1 \
+  "bin/package: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
+  "${signing[@]}" RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --fresh --dry-run
+rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" test "$(rkt_calls op)" = 0
+dry_run RKT_THIN=1
+rkt_check "RK_ARCHS unset: a thin build verifies, as before" test "$rkt_status" = 0
+refuses "RK_ARCHS, both, verifying a reused thin archive" 1 \
+  "bin/release: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
+  "${signing[@]}" RKT_ARCHS="arm64 x86_64" bin/release --dry-run
+rkt_check "RK_ARCHS, both, verifying a reused thin archive: the archive was reused" rkt_says "Reusing the archive"
+rm -rf "${app:?}/dist"
+
+# --- A dry run and a release, end to end ---------------------------------------
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone --dry-run
+rkt_check "a dry run: exits 0" test "$rkt_status" = 0
+rkt_check "a dry run: verifies the archive" rkt_says "archive verified: sample-tool 0.0.1, signed by $RKT_IDENTITY ($RKT_PIN)"
+rkt_check "a dry run: the description ends with the record line" \
+  test "$(sed '/^$/d' "$rkt_tmp/out" | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "a dry run: the notes are in the description" rkt_says "- The first release of sample-tool"
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+rkt_check "a dry run: the preamble follows the install steps" \
+  test "$(line_of 'and macOS blocks a browser download')" -lt "$(line_of 'Sample Viewer 0.0.1 installs into')"
+rkt_check "a dry run: the preamble comes before the release notes" \
+  test "$(line_of 'Sample Viewer 0.0.1 installs into')" -lt "$(line_of "## What's new")"
+rkt_check "a dry run: rk_verify ran" grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
+rkt_check "a dry run: the key source's signing is reported signed, once" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+rkt_check "a dry run: reported signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a dry run: nothing tagged or published" untouched
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone
+rkt_check "the release: exits 0" test "$rkt_status" = 0
+rkt_check "the release: reuses the dry run's archive" rkt_says "Reusing the archive a dry run checked and built"
+rkt_check "the release: runs no check again" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+rkt_check "the release: pushes v0.0.1 to the origin" test "$(git -C "$origin" tag -l)" = v0.0.1
+rkt_check "the release: the tag's message ends with the record line" \
+  test "$(git -C "$origin" tag -l --format='%(contents)' v0.0.1 | sed '/^$/d' | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "the release: publishes it marked latest" grep -q '^release create v0.0.1 --repo example/sample-tool --title sample-tool 0.0.1 .*--latest' "$rkt_tmp/logs/gh"
+rkt_check "the release: never asked op" test "$(rkt_calls op)" = 0
+
+rkt_run "$app" "${signing[@]}" bin/release
+rkt_check "a release already made: exits 0" test "$rkt_status" = 0
+rkt_check "a release already made: says so" rkt_says "sample-tool 0.0.1 is already released"
+
+# --- The key source's status passes through ------------------------------------
+
+for code in 3 4 5 6; do
+  rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS="$code" bin/package --local --sign op --out "$rkt_tmp/dist-$code"
+  rkt_check "bin/package: the key source's $code passes through" test "$rkt_status" = "$code"
+done
+# A release whose GitHub release is gone again packages afresh, signing anew.
+rm -f "${RKT_STATE:?}/released"
+rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
+rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
+rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
+rkt_check "signing failed: its line is the last" last_line_is "bin/package: signing failed"
+rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 RK_TIP_SIGNING_FAILED="See SETUP.md about signing." \
+  bin/package --local --sign op --out "$rkt_tmp/dist-tip"
+rkt_check "RK_TIP_SIGNING_FAILED set: never said, the status still passes through" \
+  eval 'test "$rkt_status" = 4 && tip_unsaid "bin/package: signing failed" "See SETUP.md about signing."'
+
+rkt_done release-core-source-spec

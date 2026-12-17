@@ -82,6 +82,12 @@ leaves it ignoring SIGINT, so a spec's signal cases would fail every time.
   side, comma-separated (`RKT_ONLY_SPEC=sign-spec,vendor-spec`).
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
+- **A spec in parts:** the package and release specs are four files each,
+  `test/package-*-spec` and `test/release-core-*-spec`, so they run side by
+  side. Each has a sample app and a scratch folder of its own, and shares its
+  setup through `test/lib/package-setup.sh` or `test/lib/release-core-setup.sh`;
+  a case goes in the part whose subject it is, with nothing of an earlier case's
+  left for it to find.
 - **`test/forwarder --only-check N`** runs checks N to 9 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never
@@ -401,7 +407,7 @@ says how in its README commit.
   is called in a subshell under `set -e`, its status read with `set +e`
   around it and handed on as the packaging's own, and it learns of the
   helper only through `RK_UPDATE_BUILT`, exported, never the core's own
-  names. `test/package-spec` proves the two builds still overlap without a
+  names. `test/package-helper-spec` proves the two builds still overlap without a
   clock: each waits to see the other start.
 - `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
   looked up in a gate's record and never asked `releasekit-gate-why`: they

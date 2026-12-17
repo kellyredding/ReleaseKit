@@ -1,0 +1,141 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2016,SC2154,SC2034 # the app's lines are as written; rkt_tmp is the part's, the rest are its to read
+# What the release-core-*-spec files share: the sample app with the hooks
+# every case drives through RKT_APPROVE and RKT_CHECKS, its pin the fake
+# certificate's, and a key source in place of 1Password, committed and pushed
+# to its origin on main, with gh, op, security, codesign and jq as the only
+# tools beside the system's, and HOME a sandbox. The spec sets rkt_tmp, and
+# sources helpers.sh, before this.
+
+rkt_snapshot "$rkt_tmp/snapshot"
+rkt_sandbox_home
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+# The one real tool beside the system's: approval.sh matches words with jq.
+rkt_jq="$(command -v jq)" || { echo "release-core-spec: jq is not installed: brew install jq" >&2; exit 1; }
+ln -s "$rkt_jq" "$fakebin/jq"
+export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+
+# The sample app, with the hooks every case drives through RKT_APPROVE and
+# RKT_CHECKS, its pin the fake certificate's, and a key source in place of
+# 1Password; committed and pushed to its origin on main.
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+# shellcheck disable=SC2016 # expanded when the app runs
+printf '%s\n' \
+  'RK_RELEASE_SHA1="${RKT_PIN_SET-'"$RKT_PIN"'}"' \
+  'rk_app_option() {' \
+  '  case "$1" in' \
+  '    --approver) [ $# -ge 2 ] || rk_usage_die "--approver needs a value"; RKT_APPROVER="$2"; RK_OPTION_TAKES=2 ;;' \
+  '    *) return 1 ;;' \
+  '  esac' \
+  '}' \
+  'rk_approve() {' \
+  '  echo "approve $* by ${RKT_APPROVER:-no one}" >>"$RKT_HOOKS"' \
+  '  case "${RKT_APPROVE:-}" in' \
+  '    refuse) return 1 ;;' \
+  '    die) rk_die "the app says no" ;;' \
+  '    record) RK_RECORD_LINE="Released on the app'"'"'s own check, by ${RKT_APPROVER:-no one}." ;;' \
+  '    named) rk_refuse_unless_named "${RKT_MESSAGE-$RKT_WORDS}" "$RKT_WORDS" "message m-0001" ;;' \
+  '    one-text) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \
+  '  esac' \
+  '}' \
+  'RK_RELEASE_GATES="${RKT_RELEASE_GATES-check spec-check}"' \
+  '[ -z "${RKT_OLD_CHECKS:-}" ] || rk_release_checks() { echo "old checks" >>"$RKT_HOOKS"; }' \
+  'rk_preflight() { echo "preflight" >>"$RKT_HOOKS"; }' \
+  'rk_key_source() {' \
+  '  echo "key source $2 | $3" >>"$RKT_HOOKS"' \
+  '  [ -z "${RKT_KEY_STATUS:-}" ] || return "$RKT_KEY_STATUS"' \
+  '  printf "stand-in p12" >"$5"' \
+  '  RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in' \
+  '}' \
+  'rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }' \
+  'rk_verify() {' \
+  '  echo "verify ${1##*/} $2 $(test -d "$1/Sample Viewer.app" && echo with-bundle)" >>"$RKT_HOOKS"' \
+  '  case "${RKT_VERIFY:-}" in' \
+  '    refuse) echo "the viewer says 0.0.0, not $2"; return 3 ;;' \
+  '    fail-first) false; echo "after the failure" >>"$RKT_HOOKS" ;;' \
+  '  esac' \
+  '}' \
+  'rk_description_preamble() {' \
+  '  [ -z "${RKT_PREAMBLE_FAILS:-}" ] || return 4' \
+  '  echo "Sample Viewer $1 installs into ~/Applications."' \
+  '}' \
+  'RK_DISPLAY_NAME="${RKT_DISPLAY_NAME:-}"' \
+  'RK_APPROVAL_NAMES="${RKT_APPROVAL_NAMES:-}"' \
+  'RK_SIGNING_LABEL="${RKT_SIGNING_LABEL:-}"' \
+  'RK_SIGNING_PROGRESS_LABEL="${RKT_SIGNING_PROGRESS_LABEL:-}"' \
+  'RK_DESCRIPTION_NOUN="${RKT_DESCRIPTION_NOUN:-}"' \
+  '[ -z "${RKT_NO_NEW_HOOKS:-}" ] || unset -f rk_verify rk_description_preamble' \
+  '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_done' \
+  '[ -z "${RKT_SOURCE_APPROVES:-}" ] || unset -f rk_app_option rk_approve' \
+  'RK_APPROVAL_SOURCE_PATH="${RKT_APPROVAL_SOURCE_PATH:-}"' \
+  'RK_ARCHS="${RKT_ARCHS:-}"' \
+  'eval "rkt_sample_$(declare -f rk_build)"' \
+  'rk_build() {' \
+  '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_sample_rk_build; else rkt_sample_rk_build; fi' \
+  '  [ -z "${RKT_TOOL_SAYS:-}" ] || rkt_tool_saying "$RKT_TOOL_SAYS" "$RK_LOG_DIR/build/sample-tool"' \
+  '}' \
+  'rk_binary_version() { [ -z "${RKT_BINARY_VERSION:-}" ] || echo "$RKT_BINARY_VERSION"; }' \
+  'rkt_tool_saying() {' \
+  '  printf "#include <stdio.h>\nint main(void) { puts(\"%s\"); return 0; }\n" "$1" | xcrun clang -x c -o "$2" - >&2' \
+  '}' \
+  >>"$app/bin/lib/app.sh"
+# A gate of the spec's own beside the sample's make check, which records: it
+# logs each run, its noise kept in its log, and follows RKT_CHECKS, failing on
+# its first line that fails or writing into the tree. It records nothing, so
+# it runs on every release. The gates read RKT_NARROW, which the Makefile names.
+# shellcheck disable=SC2016 # make's own words
+printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-check:' \
+  '	@echo "checks" >>"$$RKT_HOOKS"' \
+  '	@echo "a passing check'"'"'s noise"' \
+  '	@[ "$$RKT_CHECKS" != fail-first ]' \
+  '	@echo "spec-check went on" >>"$$RKT_HOOKS"' \
+  '	@[ "$$RKT_CHECKS" != write ] || : >untracked-by-a-check' >>"$app/Makefile"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool's hooks for the spec"
+origin="$rkt_tmp/origin.git"
+rkt_git init -q --bare "$origin"
+rkt_git -C "$app" remote add origin "$origin"
+rkt_git -C "$app" push -q origin main
+
+signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+
+# Nothing was tagged here or at the origin, nothing published, op never asked.
+untouched() {
+  [ -z "$(git -C "$app" tag -l)" ] && [ -z "$(git -C "$origin" tag -l)" ] \
+    && ! grep -qs '^release create' "$rkt_tmp/logs/gh" && [ "$(rkt_calls op)" = 0 ]
+}
+
+# Usage: refuses NAME STATUS WHY COMMAND...
+refuses() {
+  local name="$1" status="$2" why="$3"
+  shift 3
+  rkt_run "$app" "$@"
+  rkt_check "$name: exits $status" test "$rkt_status" = "$status"
+  rkt_check "$name: says $why" rkt_says "$why"
+  rkt_check "$name: nothing tagged or published" untouched
+}
+
+# An app's RK_TIP_ settings, which 0.4 printed after a refusal, are no longer
+# read: the refusal is said, and the tip never is.
+# Usage: tip_unsaid TEXT TIP
+tip_unsaid() {
+  if grep -qF -- "$1" "$rkt_tmp/out" && ! grep -qF -- "$2" "$rkt_tmp/out"; then return 0; fi
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
+}
+# Runs COMMAND... with RK_TIP_NAME set, then checks the refusal TEXT is said
+# without it. Usage: tipped NAME TEXT COMMAND...
+tipped() {
+  local name="$1" text="$2"
+  shift 2
+  rkt_run "$app" env "RK_TIP_$name=The app's tip for $name." "$@"
+  rkt_check "RK_TIP_$name set: the refusal, and never the tip" tip_unsaid "$text" "The app's tip for $name."
+}
+last_line_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ]; }
+# A PATH with every fake but op.
+mkdir -p "$rkt_tmp/no-op"
+for tool in gh security codesign; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done

@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover the app's own
+# verification, the preamble, a reused archive verified as hard as a new one, the
+# manifest's own fields, and the names in messages. Its own sample app, origin and
+# scratch folder; the setup is lib/release-core-setup.sh. gh, op, security and
+# codesign are fakes, PATH holds nothing else but the system's, and HOME is a
+# sandbox, so no case can reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: the archive"
+
+# --- The app's own verification, the preamble, and the names -------------------
+
+: >"$RKT_HOOKS"
+refuses "rk_verify refusing" 1 "bin/release: the app's own checks of the archive stopped the release; nothing was tagged or published." \
+  "${signing[@]}" RKT_VERIFY=refuse bin/release --dry-run
+rkt_check "rk_verify refusing: names neither the hook nor its status" eval 'rkt_not_says "rk_verify" && rkt_not_says "exit 3"'
+rkt_check "rk_verify refusing: its own words say why" rkt_says "the viewer says 0.0.0, not 0.0.1"
+rkt_check "rk_verify runs once ReleaseKit's own verification has passed" \
+  test "$(grep -n 'archive verified' "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n 'the viewer says' "$rkt_tmp/out" | cut -d: -f1)"
+rkt_check "rk_verify is given the unpacked archive folder, with its bundle, and the version" \
+  grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
+rkt_check "rk_verify refusing: the archive is not marked checked" test ! -e "$app/dist/.checked-commit"
+
+: >"$RKT_HOOKS"
+refuses "a failing command in rk_verify" 1 "the app's own checks of the archive stopped the release" \
+  "${signing[@]}" RKT_VERIFY=fail-first bin/release --dry-run
+rkt_check "a failing command in rk_verify: set -e holds inside it" test "$(grep -c '^after the failure' "$RKT_HOOKS")" = 0
+
+refuses "rk_description_preamble failing" 1 "bin/release: the app's part of the release description failed; nothing was tagged or published." \
+  "${signing[@]}" RKT_PREAMBLE_FAILS=1 bin/release --dry-run
+rkt_check "rk_description_preamble failing: names neither the hook nor its status" \
+  eval 'rkt_not_says "rk_description_preamble" && rkt_not_says "exit 4"'
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_NO_NEW_HOOKS=1 bin/release --dry-run
+rkt_check "an app without the new hooks: exits 0" test "$rkt_status" = 0
+rkt_check "an app without the new hooks: no verification of its own" rkt_not_says "Running the app's own verification"
+rkt_check "an app without the new hooks: the description is as it was, What's new after the install steps" \
+  test "$(grep -A2 'and macOS blocks a browser download of it.' "$rkt_tmp/out" | tail -2 | tr '\n' '|')" = "|## What's new|"
+
+# A reused archive is verified as hard as a new one: a bundle changed after the
+# dry run that checked it, its archive's checksum made to match again.
+tamper="$rkt_tmp/tamper"
+mkdir -p "$tamper"
+tar -xzf "$app/dist/$RKT_ASSET" -C "$tamper"
+printf '<!-- changed -->\n' >>"$tamper/sample-tool/Sample Viewer.app/Contents/Info.plist"
+(cd "$tamper" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+: >"$RKT_HOOKS"
+refuses "a bundle changed after it was checked" 1 "Sample Viewer.app's checksum is not the manifest's" \
+  "${signing[@]}" bin/release --dry-run
+rkt_check "a bundle changed after it was checked: the archive was reused" rkt_says "Reusing the archive a dry run checked"
+rkt_check "a bundle changed after it was checked: rk_verify never ran" test "$(grep -c '^verify' "$RKT_HOOKS")" = 0
+rm -rf "${app:?}/dist"
+
+# The manifest's own fields, verified: a dry run with a copy whose version the
+# app gives, then its archive's manifest changed and its checksum made to
+# match again, so the reused archive is verified anew.
+copying=(RK_BINARY_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
+# The installer names the copy too, as the program list holds it to.
+cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
+printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" commit -qam "install.app.sh names the copy"
+rkt_git -C "$app" push -q origin main
+rkt_run "$app" "${signing[@]}" "${copying[@]}" bin/release --dry-run
+rkt_check "binary_versions: a release verifies each listed binary's --version" test "$rkt_status" = 0
+mkdir -p "$rkt_tmp/fields"
+tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/fields"
+rkt_check "the manifest's own fields, in order, after the checksums" \
+  test "$(grep -n -e '"binaries_sha256"' -e '"archs"' -e '"min_macos"' -e '"binary_versions"' "$rkt_tmp/fields/sample-tool/manifest.json" | cut -d: -f2- | tr '\n' '|')" \
+  = '  "binaries_sha256": "'"$(sed -n 's/^  "binaries_sha256": "\(.*\)",$/\1/p' "$rkt_tmp/fields/sample-tool/manifest.json")"'",|  "archs": "arm64",|  "min_macos": "14",|  "binary_versions": {"sample-copy": "0.0.1", "sample-tool": "0.0.1"},|'
+# Usage: tampered SED-EXPRESSION: the dry run's archive, its manifest changed.
+tampered() {
+  rm -rf "${rkt_tmp:?}/fields"
+  mkdir -p "$rkt_tmp/fields"
+  tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/fields"
+  cp "$app/dist/$RKT_ASSET" "$rkt_tmp/fields.tar.gz"
+  sed -i '' "$1" "$rkt_tmp/fields/sample-tool/manifest.json"
+  (cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+  (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+}
+untampered() { cp "$rkt_tmp/fields.tar.gz" "$app/dist/$RKT_ASSET"; (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256"); }
+tampered 's/"sample-copy": "0.0.1"/"sample-copy": "0.0.2"/'
+refuses "a binary whose --version isn't its listed version" 1 "bin/sample-copy reports 0.0.1, but the manifest says 0.0.2" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"sample-tool": "0.0.1"/"sample-tool": "9.9.9"/'
+refuses "the main binary listed at another version than VERSION" 1 "the manifest says sample-tool is 9.9.9, but VERSION says 0.0.1" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"binary_versions": {/"binary_versions": {"sample-nothing": "1.0.0", /'
+refuses "a listed binary the archive lacks" 1 "the manifest gives bin/sample-nothing a version, but the archive holds no bin/sample-nothing" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"archs": "arm64"/"archs": "x86_64"/'
+refuses "archs not RK_ARCHS's" 1 "the manifest says the archive runs on 'x86_64', but RK_ARCHS says 'arm64'" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/"min_macos": "14"/"min_macos": "15"/'
+refuses "min_macos not RK_MIN_MACOS" 1 "the manifest says the archive needs macOS '15', but RK_MIN_MACOS says 14" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+rkt_check "certificate_sha1: the pin the release was signed against, after the signing" \
+  grep -qxF "  \"certificate_sha1\": \"$RKT_PIN\"," "$rkt_tmp/fields/sample-tool/manifest.json"
+tampered "s/\"certificate_sha1\": \"$RKT_PIN\"/\"certificate_sha1\": \"$(printf '%040d' 0)\"/"
+refuses "certificate_sha1 not the release's pin" 1 \
+  "the manifest records the certificate '$(printf '%040d' 0)', but this release is pinned to $RKT_PIN" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+untampered
+tampered 's/^{$/{/'
+cp "$rkt_tmp/fields/sample-tool/bin/sample-tool" "$rkt_tmp/fields/sample-tool/bin/sample-extra"
+(cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
+(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+refuses "an archive holding a program install.app.sh doesn't name" 1 \
+  "bin/release: the build made bin/sample-extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS" \
+  "${signing[@]}" "${copying[@]}" bin/release --dry-run
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" commit -qam "install.app.sh as it was"
+rkt_git -C "$app" push -q origin main
+rm -rf "${app:?}/dist" "${rkt_tmp:?}/fields" "${rkt_tmp:?}/fields.tar.gz"
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" bin/release --dry-run
+rkt_check "RK_DISPLAY_NAME: exits 0" test "$rkt_status" = 0
+rkt_check "RK_DISPLAY_NAME: names the release" rkt_says "Releasing Sample Tool 0.0.1"
+rkt_check "RK_DISPLAY_NAME: names what was verified" rkt_says "archive verified: Sample Tool 0.0.1, signed by"
+rkt_check "RK_DISPLAY_NAME: names it in the description" rkt_says "Sample Tool is self-signed"
+rkt_check "RK_DISPLAY_NAME: the key source is told the name, and what is signed" \
+  grep -q "^key source Sample Tool | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_DESCRIPTION_NOUN="the app" bin/release --dry-run
+rkt_check "RK_DESCRIPTION_NOUN: exits 0" test "$rkt_status" = 0
+rkt_check "RK_DESCRIPTION_NOUN: the description's noun" rkt_says "browser download: the app is self-signed,"
+rkt_check "RK_DESCRIPTION_NOUN: the description names nothing else so" rkt_not_says "Sample Tool is self-signed"
+rkt_check "RK_DESCRIPTION_NOUN: the display name still names the release" rkt_says "Releasing Sample Tool 0.0.1"
+rkt_check "RK_DESCRIPTION_NOUN: and what was verified" rkt_says "archive verified: Sample Tool 0.0.1, signed by"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
+  bin/package --local --sign op --out "$rkt_tmp/dist-label"
+rkt_check "RK_SIGNING_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_LABEL: names what is signed" rkt_says "Signing Sample Viewer.app (op)"
+rkt_check "RK_SIGNING_LABEL: the key source's label, beside the display name" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
+  RKT_SIGNING_PROGRESS_LABEL="Sample Viewer.app and the command" bin/package --local --sign op --out "$rkt_tmp/dist-progress"
+rkt_check "RK_SIGNING_PROGRESS_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_PROGRESS_LABEL: names the signing's progress line" \
+  rkt_says "==> Signing Sample Viewer.app and the command (op)"
+rkt_check "RK_SIGNING_PROGRESS_LABEL: the key source's label is still RK_SIGNING_LABEL" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
+rm -rf "${app:?}/dist"
+
+rkt_done release-core-archive-spec

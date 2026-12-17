@@ -80,8 +80,9 @@ final class ScriptsTests: XCTestCase {
         "test/package-gates-spec", "test/package-artifacts-spec", "test/package-hooks-spec",
         "test/package-programs-spec", "test/package-versions-spec", "test/package-fields-spec",
         "test/package-helper-spec", "test/package-jobs-spec", "test/install-core-spec",
-        "test/release-core-source-spec", "test/release-core-gates-spec", "test/release-core-archive-spec",
-        "test/sign-spec",
+        "test/release-core-archs-spec", "test/release-core-installer-spec", "test/release-core-release-spec",
+        "test/release-core-gates-spec", "test/release-core-archive-spec", "test/release-core-fetch-spec",
+        "test/release-core-key-status-spec", "test/sign-spec",
     ]
 
     private static func slowestFirst(_ jobs: [String]) -> [String] {

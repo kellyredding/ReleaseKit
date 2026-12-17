@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover a dry run and
+# a release end to end, a release already made, and the key source's status 4
+# passing through bin/release. Its own sample app, origin and scratch folder; the
+# setup is lib/release-core-setup.sh. gh, op, security and codesign are fakes,
+# PATH holds nothing else but the system's, and HOME is a sandbox, so no case can
+# reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-release-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: a dry run and a release, end to end"
+
+# --- A dry run and a release, end to end ---------------------------------------
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone --dry-run
+rkt_check "a dry run: exits 0" test "$rkt_status" = 0
+rkt_check "a dry run: verifies the archive" rkt_says "archive verified: sample-tool 0.0.1, signed by $RKT_IDENTITY ($RKT_PIN)"
+rkt_check "a dry run: the description ends with the record line" \
+  test "$(sed '/^$/d' "$rkt_tmp/out" | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "a dry run: the notes are in the description" rkt_says "- The first release of sample-tool"
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+rkt_check "a dry run: the preamble follows the install steps" \
+  test "$(line_of 'and macOS blocks a browser download')" -lt "$(line_of 'Sample Viewer 0.0.1 installs into')"
+rkt_check "a dry run: the preamble comes before the release notes" \
+  test "$(line_of 'Sample Viewer 0.0.1 installs into')" -lt "$(line_of "## What's new")"
+rkt_check "a dry run: rk_verify ran" grep -qx "verify sample-tool 0.0.1 with-bundle" "$RKT_HOOKS"
+rkt_check "a dry run: the key source's signing is reported signed, once" \
+  test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+rkt_check "a dry run: reported signed" grep -qx "key done sample-tool signed" "$RKT_HOOKS"
+rkt_check "a dry run: nothing tagged or published" untouched
+
+: >"$RKT_HOOKS"
+rkt_run "$app" "${signing[@]}" RKT_APPROVE=record bin/release --approver someone
+rkt_check "the release: exits 0" test "$rkt_status" = 0
+rkt_check "the release: reuses the dry run's archive" rkt_says "Reusing the archive a dry run checked and built"
+rkt_check "the release: runs no check again" test "$(grep -c '^checks' "$RKT_HOOKS")" = 0
+rkt_check "the release: pushes v0.0.1 to the origin" test "$(git -C "$origin" tag -l)" = v0.0.1
+rkt_check "the release: the tag's message ends with the record line" \
+  test "$(git -C "$origin" tag -l --format='%(contents)' v0.0.1 | sed '/^$/d' | tail -1)" = "Released on the app's own check, by someone."
+rkt_check "the release: publishes it marked latest" grep -q '^release create v0.0.1 --repo example/sample-tool --title sample-tool 0.0.1 .*--latest' "$rkt_tmp/logs/gh"
+rkt_check "the release: never asked op" test "$(rkt_calls op)" = 0
+
+rkt_run "$app" "${signing[@]}" bin/release
+rkt_check "a release already made: exits 0" test "$rkt_status" = 0
+rkt_check "a release already made: says so" rkt_says "sample-tool 0.0.1 is already released"
+
+# --- The key source's status passes through bin/release ------------------------
+
+# A release whose GitHub release is gone again packages afresh, signing anew.
+rm -f "${RKT_STATE:?}/released"
+rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
+rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
+rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
+rkt_check "signing failed: its line is the last" last_line_is "bin/package: signing failed"
+
+rkt_done release-core-release-spec

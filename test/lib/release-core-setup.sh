@@ -136,6 +136,9 @@ tipped() {
   rkt_check "RK_TIP_$name set: the refusal, and never the tip" tip_unsaid "$text" "The app's tip for $name."
 }
 last_line_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ]; }
+# A dry run from scratch, with ASSIGNMENTS (VAR=value) set for it.
+# Usage: dry_run [ASSIGNMENT...]
+dry_run() { rkt_run "$app" "${signing[@]}" "$@" bin/release --fresh --dry-run; }
 # A PATH with every fake but op.
 mkdir -p "$rkt_tmp/no-op"
 for tool in gh security codesign; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done

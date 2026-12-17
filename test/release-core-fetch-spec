@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
+# release-core.sh and package-core.sh through the sample app, cover the main
+# binary's version and the app's fetch setting: what the description says when
+# the installer is fetched through curl. Its own sample app, origin and scratch
+# folder; the setup is lib/release-core-setup.sh. gh, op, security and codesign
+# are fakes, PATH holds nothing else but the system's, and HOME is a sandbox, so
+# no case can reach GitHub, 1Password or a keychain.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-fetch-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+echo "release-core: the main binary's version, and fetch"
+
+# --- The main binary's version -------------------------------------------------
+
+refuses "the main binary at a version other than VERSION's" 1 "sample-tool reports 'sample-tool 9.9.9', not 'sample-tool 0.0.1'" \
+  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 9.9.9" bin/release --fresh --dry-run
+refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1', not 'sample-tool 0.0.1'" \
+  "${signing[@]}" RKT_TOOL_SAYS="0.0.1" bin/release --fresh --dry-run
+
+# --- fetch=curl ----------------------------------------------------------------
+
+# Usage: conf_says LINE: releasekit.conf as it was, plus LINE, committed and pushed.
+conf_as_it_was="$(cat "$app/releasekit.conf")"
+conf_says() {
+  printf '%s\n%s\n' "$conf_as_it_was" "$1" >"$app/releasekit.conf"
+  rkt_git -C "$app" commit -qam "releasekit.conf: $1"
+  rkt_git -C "$app" push -q origin main
+  rm -rf "${app:?}/dist"
+}
+conf_says fetch=curl
+dry_run RKT_ARCHS="arm64 x86_64"
+rkt_check "fetch=curl: exits 0" test "$rkt_status" = 0
+rkt_check "fetch=curl: the description installs through curl, from the default branch" \
+  rkt_says "curl -fsSL https://raw.githubusercontent.com/example/sample-tool/HEAD/install.sh | bash"
+description_lacks() { ! sed -n '/^Install or update:/,$p' "$rkt_tmp/out" | grep -qF -- "$1"; }
+rkt_check "fetch=curl: the description never says gh is needed" description_lacks 'Needs `gh`'
+rkt_check "fetch=curl: nor installs through gh" description_lacks 'gh api'
+rkt_check "fetch=curl, RK_ARCHS: the architectures and the floor, a line of their own" \
+  grep -qx "Apple Silicon or Intel, macOS 14 or later." "$rkt_tmp/out"
+
+rkt_done release-core-fetch-spec

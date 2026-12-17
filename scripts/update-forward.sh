@@ -101,6 +101,22 @@ rk_update_forward_never_started() {
   [[ "$1" == 126 || "$1" == 127 ]] && ! rk_update_forward_starts "$2"
 }
 
+# The app's rk_after_update STATUS, when it defines one, run once, just before
+# the update exits: STATUS the helper's, or not-started when no helper started
+# (none there, or one that can't be run), never a number a helper could exit
+# with. In a subshell under set -e, never in a ||, so a failing command ends
+# the hook there; its status is ignored, and the caller's errexit given back.
+# Usage: rk_update_forward_after STATUS
+rk_update_forward_after() {
+  local rkuf_errexit=false
+  declare -F rk_after_update >/dev/null || return 0
+  case "$-" in *e*) rkuf_errexit=true ;; esac
+  set +e
+  (set -e; rk_after_update "$1")
+  if $rkuf_errexit; then set -e; fi
+  return 0
+}
+
 # The folder PROGRAM is in, links resolved, where its releasekit-update is.
 # Usage: rk_update_forward_folder PROGRAM
 rk_update_forward_folder() {
@@ -155,22 +171,25 @@ rk_doctor_forward() {
 # saying rk_update_forward_line on stderr when there is no helper there, and
 # rk_update_forward_cant_run_line when the one there can't be run (not
 # executable, not a program, or one the system won't start: it is asked
-# rk_update_forward_starts first). Once the helper has ended, however it
-# ended, and never when it didn't start, the app's rk_after_update STATUS
-# runs, when the app defines it, before the exit (README.md, "Hooks").
+# rk_update_forward_starts first). Just before the exit, the app's
+# rk_after_update STATUS runs, when the app defines it: once the helper has
+# ended, however it ended, given its status, and when no helper started,
+# given not-started, after the line (README.md, "Hooks").
 # Never returns. Usage: rk_update_forward PROGRAM [WORD]...
 rk_update_forward() {
-  local rkuf_folder rkuf_helper rkuf_name rkuf_traps rkuf_errexit=false rkuf_status=0
+  local rkuf_folder rkuf_helper rkuf_name rkuf_traps rkuf_status=0
   rkuf_folder="$(rk_update_forward_folder "$1")"
   shift
   rkuf_helper="$rkuf_folder/releasekit-update"
   rkuf_name="${RK_DISPLAY_NAME:-${RK_TOOL:-this app}}"
   if [[ ! -e "$rkuf_helper" ]]; then
     rk_update_forward_line "$rkuf_name" "$rkuf_folder" >&2
+    rk_update_forward_after not-started
     exit 1
   fi
   if ! rk_update_forward_runnable "$rkuf_helper" || ! rk_update_forward_starts "$rkuf_helper"; then
     rk_update_forward_cant_run_line "$rkuf_name" "$rkuf_folder" >&2
+    rk_update_forward_after not-started
     exit 1
   fi
   # A signal the helper gets as well (^C, or a hang-up or TERM to the whole
@@ -185,16 +204,10 @@ rk_update_forward() {
   eval "$rkuf_traps"
   if rk_update_forward_never_started "$rkuf_status" "$rkuf_helper"; then
     rk_update_forward_cant_run_line "$rkuf_name" "$rkuf_folder" >&2
+    rk_update_forward_after not-started
     exit 1
   fi
-  # In a subshell under set -e, never in a ||, so a failing command ends the
-  # hook there; its status is ignored, and the caller's errexit given back.
-  if declare -F rk_after_update >/dev/null; then
-    case "$-" in *e*) rkuf_errexit=true ;; esac
-    set +e
-    (set -e; rk_after_update "$rkuf_status")
-    if $rkuf_errexit; then set -e; fi
-  fi
+  rk_update_forward_after "$rkuf_status"
   exit "$rkuf_status"
 }
 

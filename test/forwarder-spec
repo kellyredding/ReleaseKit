@@ -66,13 +66,15 @@ stand_in nostartcheck "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/upda
 rk_update_forward_runnable "$h" || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
 trap : INT QUIT HUP TERM; "$h" "$@"'
 # A mark held around the update (check 9): removed by rk_after_update, as the
-# README says; or by an EXIT trap, so also when no helper started; or before
-# the helper has ended.
+# README says; or by an EXIT trap, at the same moments; or by a step that
+# keeps it when no helper started; or before the helper has ended.
 marked='m="$HOME/.example-tool/installing"; mkdir -p "${m%/*}"; : >"$m"'
 stand_in after-good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
 rk_after_update() { rm -f "$m"; }; rk_update_forward "$0" "$@"'
-stand_in after-always "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+stand_in after-exit "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
 trap '"'"'rm -f "$m"'"'"' EXIT; rk_update_forward "$0" "$@"'
+stand_in after-started "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+rk_after_update() { [ "$1" = not-started ] || rm -f "$m"; }; rk_update_forward "$0" "$@"'
 stand_in after-early "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
 rm -f "$m"; rk_update_forward "$0" "$@"'
 # Waits out SIGINT and SIGQUIT alone, as 0.7.0's rule said.
@@ -126,6 +128,9 @@ rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
 forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-good"
 rkt_check "--after-removes, a mark rk_after_update removes: passes, check 9 too" \
   eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
+forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-exit"
+rkt_check "--after-removes, a mark an EXIT trap removes, however the update ends: passes, check 9 too" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
 
 echo "test/forwarder: forwarders that don't"
 forwarder --app "Example Tool" "$apps/execs"
@@ -174,8 +179,9 @@ fails "no start check, so a program built for another architecture is run" 5 \
 forwarder --app "Example Tool" --doctor "$apps/doctor-nonefor-cantrun"
 fails "--doctor, the missing helper's line for one that can't be run" 8 \
   "with one that isn't executable beside it, doctor didn't say ReleaseKit's line for a helper that can't be run"
-forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-always"
-fails "--after-removes, the mark removed when no helper started" 9 "with no helper beside it, ~/.example-tool/installing was removed, though no helper started"
+forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-started"
+fails "--after-removes, the mark kept when no helper started" 9 \
+  "with no helper beside it, so no helper started, ~/.example-tool/installing is still there once the program has ended"
 forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-early"
 # shellcheck disable=SC2088 # the failure line's own words, never a path to expand
 fails "--after-removes, the mark removed before the helper ended" 9 "~/.example-tool/installing was gone while the helper ran"

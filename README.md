@@ -58,16 +58,23 @@ An app moving from 0.8 changes what each of these touches:
   helper's line, or the update's, for one now fails it; a doctor on
   `rk_doctor_forward` or `releasekit-forward doctor` changes nothing.
 - **A new optional hook, `rk_after_update STATUS`,** runs the app's own step
-  once the helper has ended, however it ended, and never when none started
-  ("Hooks"). An app that lets go of something after its update (a mark that
-  an install is under way, say) moves it there: a program that execs bash
-  for `releasekit-forward update` never gets control back, so its step goes
-  in the text it gives bash, ahead of the file's ("A program in another
-  language"), and a bash app defines it before `rk_update_forward`, in place
-  of an `EXIT` trap that would let go when no helper started too. The app
-  names the file it removes in `RK_FORWARDER_TEST_ARGS`, `--after-removes
-  PATH`, and `make forwarder-test`'s new check 9 holds the step to it. An
-  app with no such step changes nothing.
+  once, just before the update exits: once the helper has ended, however it
+  ended, given its status, and when none started (none beside the program,
+  or one that can't be run), given the word `not-started`, after
+  ReleaseKit's line, the update still exiting 1 ("Hooks"). An app that lets
+  go of something after its update (a mark that an install is under way,
+  say) moves it there, so nothing it held outlives an update that never
+  started: a program that execs bash for `releasekit-forward update` never
+  gets control back, so its step goes in the text it gives bash, ahead of
+  the file's ("A program in another language"), and a bash app defines it
+  before `rk_update_forward`, or keeps an `EXIT` trap, which lets go at the
+  same moments. A step that reads `STATUS` as a number first checks for
+  `not-started`. The app names the file it removes in
+  `RK_FORWARDER_TEST_ARGS`, `--after-removes PATH`, and `make
+  forwarder-test`'s new check 9 holds the step to it, wanting the file gone
+  once the update has ended whether a helper started or not, so a forwarder
+  of the app's own that keeps it when none started fails it. An app with no
+  such step changes nothing.
 - **The forwarder and packaging take the same six Mach-O magic numbers,**
   read in the file's byte order: `cffaedfe`, `cefaedfe`, `feedfacf`,
   `feedface`, `cafebabe` and `cafebabf`. The forwarder now takes a thin
@@ -2150,7 +2157,7 @@ alone.
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
 | `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them, nor the app's next step | ignored: it never fails an install that is done |
 | `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
-| `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), just before the update exits with its status, `STATUS`; never when no helper started (none beside the program, or one that can't be run). In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say); its status is ignored, and the update's exit is the helper's |
+| `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
@@ -2427,9 +2434,10 @@ given relative to it (`.example-tool/installing`):
 
 9. `PATH`, put in place before each run, is still there while the helper
    runs and gone once the program has ended, whether the helper exits 0 or
-   3, a signal ends it, or Ctrl-C reaches its process group; and is left in
-   place when no helper started, none beside it or one the system won't
-   start.
+   3, a signal ends it, or Ctrl-C reaches its process group; and gone too
+   once the program has ended when no helper started, none beside it or
+   each of check 5's four that can't be run, so nothing the app held
+   outlives an update that never started.
 
 The stand-in logs and exits, and answers `--start-check` as
 `releasekit-update` does; nothing is installed and nothing of the real
@@ -2618,9 +2626,11 @@ app's program is written in, Swift included, its `update` command:
 - refuses the same way when there is one beside it that can't be run (not
   executable, not a program, or one the system won't start), with
   ReleaseKit's second line, never the system's words for why;
-- runs a step of the app's own after the update, when it has one, once the
-  helper has ended, however it ended, and never when no helper started:
-  `rk_after_update STATUS` ("Hooks").
+- runs a step of the app's own after the update, when it has one, once,
+  just before it exits: once the helper has ended, however it ended, and
+  when no helper started too, after its line, so nothing it held outlives an
+  update that never started: `rk_after_update STATUS` ("Hooks"), `STATUS`
+  the helper's, or `not-started`.
 
 The lines, word for word, with `FOLDER` the folder the app's program is in,
 links resolved, and `APP` the app's name, `RK_DISPLAY_NAME` or else
@@ -2654,7 +2664,8 @@ the check, it is one that can't be run after all, and says the second line:
 the helper passes those two statuses on from its installer or a checkout's
 package script, so neither alone means it didn't start. It names the app
 from `RK_DISPLAY_NAME`, else `RK_TOOL`, else "this app", and runs the app's
-`rk_after_update`, when it defines one, before it exits:
+`rk_after_update`, when it defines one, before it exits, given the helper's
+status or, when none started, `not-started`:
 
 ```bash
 . "$app_root/lib/update-forward.sh"   # wherever the program installed it
@@ -2664,7 +2675,7 @@ case "${1:-}" in
     shift
     example_tool_mark="$HOME/.example-tool/installing"     # the app's own mark
     : >"$example_tool_mark"                                # held while the helper runs
-    rk_after_update() { rm -f -- "$example_tool_mark"; }   # let go once it has ended
+    rk_after_update() { rm -f -- "$example_tool_mark"; }   # let go, started or not
     rk_update_forward "$0" "$@" ;;
 esac
 ```
@@ -2712,7 +2723,8 @@ survive it (a lock on a file opened close-on-exec), so an app that holds
 something around its update copies the lines instead, or lets go of it in
 its step after the update: the exec never returns to the program, so that
 step is bash's, an `rk_after_update` the program puts in `TEXT` ahead of
-the file's own text (a line of its own, then the file), reading what it
+the file's own text (a line of its own, then the file), which bash runs
+whether a helper started or not (`not-started`), reading what it
 needs from the environment the program gives bash, never from words spliced
 into the text. For the doctor it runs bash as a child, as its own checks
 follow: bash says ReleaseKit's doctor line when there is no helper, and its

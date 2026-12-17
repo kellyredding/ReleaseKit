@@ -183,10 +183,11 @@ app let go"
   echo "update-forward.sh, $sh_name: a helper beside it that can't be run"
   for how in "unexecutable:not executable" "script:an executable line of shell with no #!" "empty:an empty executable file" "folder:a folder"; do
     plant "${how%%:*}"
-    runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool -- --version 1.2.3
-    rkt_check "$sh_name: ${how#*:}: exits 1, running nothing, saying the line for a helper that can't be run, nothing on stdout" \
+    runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool RKT_AFTER=: -- --version 1.2.3
+    rkt_check "$sh_name: ${how#*:}: exits 1, running nothing, saying the line for a helper that can't be run, nothing on stdout, then the step after, not-started" \
       eval 'test "$rkt_status" = 1 && ! grep -q "helper\|run as a script" "$RKT_LOG" && printed "" \
-        && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
+        && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again." \
+        && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
   done
   plant unexecutable
   runs "$shell" "$broken/example-tool" --
@@ -198,15 +199,16 @@ app let go"
     for words in "--version 1.2.3" "--doctor"; do
       # shellcheck disable=SC2086 # the words, split
       runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER=: -- $words
-      rkt_check "$sh_name: ${how#*:}, update $words: exits 1, never run with the words, the line for a helper that can't be run alone, no step after" \
-        eval 'test "$rkt_status" = 1 && ! grep -q -- "$words\|^after" "$RKT_LOG" && printed "" \
-          && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
+      rkt_check "$sh_name: ${how#*:}, update $words: exits 1, never run with the words, the line for a helper that can't be run alone, then the step after, not-started" \
+        eval 'test "$rkt_status" = 1 && ! grep -q -- "$words" "$RKT_LOG" && printed "" \
+          && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again." \
+          && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
     done
   done
   plant spoils
   runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_HELPER_EXIT=SPOIL126 RKT_AFTER=: --
-  rkt_check "$sh_name: a helper that started for its check, then ended 126 and no longer starts: the line for a helper that can't be run, exit 1, no step after" \
-    eval 'test "$rkt_status" = 1 && ! grep -q "^after" "$RKT_LOG" \
+  rkt_check "$sh_name: a helper that started for its check, then ended 126 and no longer starts: the line for a helper that can't be run, exit 1, the step after once, not-started" \
+    eval 'test "$rkt_status" = 1 && test "$(grep "^after" "$RKT_LOG")" = "after not-started" \
       && test "$(tail -n 1 "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
 
   echo "update-forward.sh, $sh_name: the app's step after the update"
@@ -227,8 +229,17 @@ app let go"'
   runs "$shell" "$root/example-tool" RKT_AFTER='kill -s TERM $$' --
   rkt_check "$sh_name: rk_after_update runs with the caller's signals back: a TERM to the update then ends it (143), not waited out" \
     test "$rkt_status" = 143
-  runs "$shell" "$checkout/example-tool" RKT_AFTER=: --
-  rkt_check "$sh_name: no helper beside it: no step after" eval 'test "$rkt_status" = 1 && ! grep -q "^after" "$RKT_LOG"'
+  runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER='echo "the step after" >&2' --
+  rkt_check "$sh_name: no helper beside it: the step after, once, not-started, after the line, before the app lets go; exit 1" \
+    eval 'test "$rkt_status" = 1 && test "$(grep -v "^app [0-9]" "$RKT_LOG")" = "after not-started
+app let go" && said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t update itself; run the installed copy'"'"'s update, or install Example Tool again.
+the step after"'
+  runs "$shell" "$checkout/example-tool" RKT_AFTER='false; echo "went on" >>"$RKT_LOG"; exit 9' --
+  rkt_check "$sh_name: no helper beside it, rk_after_update under set -e: a failing command ends it, its status ignored, exit 1" \
+    eval 'test "$rkt_status" = 1 && grep -qx "after not-started" "$RKT_LOG" && ! grep -q "went on" "$RKT_LOG"'
+  runs "$shell" "$checkout/example-tool" RKT_AFTER='kill -s TERM $$' --
+  rkt_check "$sh_name: no helper beside it, rk_after_update with the caller's signals: a TERM to the update ends it (143)" \
+    test "$rkt_status" = 143
 
   echo "update-forward.sh, $sh_name: the doctor"
   rkt_sub=doctor runs "$shell" "$local_bin/example-tool" -- --apps-dir "/Applications/My Apps"
@@ -306,6 +317,13 @@ said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forwar
 want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
 rkt_check "run as releasekit-forward doctor with no helper: exits 1, saying the doctor's line" \
   test "$status/$said" = "1/$want"
+said="$(env -i PATH=/usr/bin:/bin /bin/bash -c 'rk_after_update() { echo "after $*"; }'$'\n'"$forward_text" releasekit-forward update "Example Tool" \
+  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+want="$(. "$forward" && rk_update_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+rkt_check "run as releasekit-forward update with no helper, rk_after_update in the text ahead of the file's: exits 1, saying the line, then the step after, not-started" \
+  test "$status/$said" = "1/$want
+after not-started"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 want="$(. "$forward" && rk_doctor_forward_cant_run_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
@@ -327,10 +345,11 @@ for how in foreign no-nul; do
     "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
   rkt_check "run as releasekit-forward doctor with a helper the system won't start ($how): exits 1, saying the doctor's line for it alone" \
     test "$status/$said" = "1/$want"
-  said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "rk_after_update() { echo after; }"$'\n'"$forward_text" releasekit-forward update "Example Tool" \
+  said="$(env -i PATH=/usr/bin:/bin /bin/bash -c 'rk_after_update() { echo "after $*"; }'$'\n'"$forward_text" releasekit-forward update "Example Tool" \
     "$rkt_tmp/forward-mode/bin/example-tool" --version 1.2.3 2>&1)" && status=0 || status=$?
-  rkt_check "run as releasekit-forward update with a helper the system won't start ($how): exits 1, saying the update's line for it alone, no step after" \
-    test "$status/$said" = "1/$want_update"
+  rkt_check "run as releasekit-forward update with a helper the system won't start ($how): exits 1, saying the update's line for it alone, then the step after, not-started" \
+    test "$status/$said" = "1/$want_update
+after not-started"
 done
 printf '#!/bin/bash\n[ "$*" != --start-check ] || { echo "releasekit-update starts"; exit 0; }\necho "helper pid $$ words $*"\nexit 4\n' \
   >"$rkt_tmp/forward-mode/bin/releasekit-update"

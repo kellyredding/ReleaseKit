@@ -21,8 +21,9 @@
 #               implies --doctor
 #   --after-removes PATH
 #               the app's update has a step of its own once the helper has
-#               ended (rk_after_update) that removes PATH, a file under the
-#               sandbox HOME, given relative to it: check 9 holds it
+#               ended, or none started (rk_after_update), that removes PATH, a
+#               file under the sandbox HOME, given relative to it: check 9
+#               holds it
 #   PROGRAM     the app's built program, the file its update runs from
 #
 # Checks, one line each:
@@ -61,8 +62,9 @@
 # and, with --after-removes PATH:
 #   9  PATH, put in place before each run, is still there while the helper
 #      runs and gone once the program has ended, after the helper exits 0 or
-#      3, a signal ends it, or Ctrl-C reaches the process group; and left in
-#      place when no helper started (none beside it, one that won't start)
+#      3, a signal ends it, or Ctrl-C reaches the process group; and gone too
+#      once it has ended when no helper started (none beside it, or each of
+#      check 5's four that can't be run)
 #
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
@@ -425,11 +427,14 @@ if [ -n "$fw_after" ]; then
       || fw_fail "9 ~/$fw_after was gone while the helper ran: remove it in rk_after_update, once the helper has ended"
     [ ! -e "$fw_gone" ] || fw_fail "9 the helper ${fw_how#*:} and ~/$fw_after is still there once the program has ended"
   done
-  for fw_how in "none:no helper beside it" "foreign:a helper beside it that the system won't start"; do
+  for fw_how in "none:no helper beside it" "unexecutable:one beside it that isn't executable" \
+    "not-a-program:one beside it that isn't a program" "foreign:a program beside it built for another architecture" \
+    "no-nul:a Mach-O magic number with no NUL byte after it beside it"; do
     fw_run "${fw_how%%:*}"
-    [ -e "$fw_gone" ] || fw_fail "9 with ${fw_how#*:}, ~/$fw_after was removed, though no helper started"
+    [ ! -e "$fw_gone" ] \
+      || fw_fail "9 with ${fw_how#*:}, so no helper started, ~/$fw_after is still there once the program has ended: remove it in rk_after_update, which runs then too, given not-started"
   done
-  fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and left in place when no helper started"
+  fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and when no helper started (none beside it, or one that can't be run)"
 fi
 
 fw_passed=true

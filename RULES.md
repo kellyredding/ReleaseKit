@@ -159,7 +159,8 @@ is not checked there.
     its own, and anything but the helper's answer, `releasekit-update
     starts`, exit 0, is one that can't be run. A bash program gets all of it
     from `update-forward.sh`'s `rk_update_forward`, and a step of its own
-    after the helper has ended from `rk_after_update`; a program in another
+    after the update, once the helper has ended or when none started, from
+    `rk_after_update`; a program in another
     language runs that file's text, embedded when it is built, through
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, or
     copies the lines and the check. Its `doctor`, when it has one, runs the
@@ -190,8 +191,8 @@ is not checked there.
       never runs the update with it and exits 1 with the second line alone;
       given `--doctor`, 6 to 8 hold its doctor the same way, both doctor
       lines included; and given `--after-removes PATH`, 9 holds its step
-      after the helper to running once the helper has ended, and never when
-      none started.
+      after the helper to running once the helper has ended, and when none
+      started too, so nothing it held outlives an update that never started.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

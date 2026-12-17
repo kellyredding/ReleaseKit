@@ -1683,6 +1683,10 @@ rk_device_build() { "$root/bin/build-other"; }     # the release build, over key
 . "$root/vendor/ReleaseKit/scripts/device-push.sh" "$@"
 ```
 
+With an assembled installer, the app's name comes from `install.app.sh`, as
+every core reads the names it shares ("Set once, in `install.app.sh`"), so
+the push script sets `RK_DISPLAY_NAME` only with `installer=own`.
+
 In order, each step's line starting `==`:
 
 1. **The device:** the app's `rk_device_connect`, given the script's

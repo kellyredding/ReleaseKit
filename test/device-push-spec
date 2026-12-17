@@ -18,7 +18,8 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 rkt_sandbox_home
 # The push finds the SDK's adb under ANDROID_HOME first: never this machine's.
-unset ANDROID_HOME
+# RK_ROOT, when a case sets it, names the app whose install.app.sh it reads.
+unset ANDROID_HOME RK_ROOT
 
 app="$rkt_tmp/app"
 fakes="$rkt_tmp/fakes"
@@ -96,7 +97,15 @@ cat >"$app/bin/push" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-RK_DISPLAY_NAME="Example Tool"
+rkt_core="$RKT_ROOT/scripts/device-push.sh"
+if [ -n "${RKT_VENDORED:-}" ]; then
+  # The vendored copy, the app's display name left to install.app.sh unless
+  # RKT_NAME sets one.
+  rkt_core="$root/vendor/ReleaseKit/scripts/device-push.sh"
+  [ -z "${RKT_NAME:-}" ] || RK_DISPLAY_NAME="$RKT_NAME"
+else
+  RK_DISPLAY_NAME="Example Tool"
+fi
 RK_DEVICE_PACKAGE=com.example.tool
 RK_DEVICE_ARTIFACT="$root/build/example-release.apk"
 RK_DEVICE_SOURCES="$root/src $root/build.gradle"
@@ -118,7 +127,7 @@ if [ -n "${RKT_CONNECT:-}" ]; then
     printf '%s\tThe stand-in device\n' "$RKT_CONNECT"
   }
 fi
-. "$RKT_ROOT/scripts/device-push.sh" "$@"
+. "$rkt_core" "$@"
 EOF
 chmod +x "$app/bin/push"
 
@@ -127,7 +136,8 @@ built_sum="$(printf 'a new build\n' | shasum -a 256 | cut -d' ' -f1)"
 # Runs the push with the build as STATE says (none, current, stale: a source
 # newer than it, or unsigned: current but signed by another key), the
 # variables given and, after --, its arguments; its output in $rkt_tmp/out.
-# rkt_shell, when set, is the bash it runs under.
+# rkt_shell, when set, is the bash it runs under, and rkt_cwd the folder it
+# runs from (default the app's root).
 # Usage: pushes STATE [NAME=VALUE]... [-- ARG...]
 pushes() {
   local state="$1" envs=() runner=("$app/bin/push")
@@ -149,7 +159,7 @@ pushes() {
   esac
   [ "$state" != stale ] || touch -t 202601030000 "$app/src/Main.kt"
   rkt_status=0
-  (cd "$app" && env ${envs[@]+"${envs[@]}"} PATH="$fakes:$PATH" "${runner[@]}" "$@") \
+  (cd "${rkt_cwd:-$app}" && env ${envs[@]+"${envs[@]}"} PATH="$fakes:$PATH" "${runner[@]}" "$@") \
     >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
 }
 called() { [ -f "$RKT_LOGS/$1" ] && grep -qxF -- "$2" "$RKT_LOGS/$1"; }
@@ -333,6 +343,35 @@ rkt_check "ANDROID_HOME without the tools: PATH's" eval 'status_is 0 && test ! -
 rkt_shell=/bin/bash pushes stale
 rkt_check "under /bin/bash: builds a stale one, installs and opens it" \
   eval 'status_is 0 && test "$(calls gradle)" = 1 && called adb "$installed" && called adb "$opened"'
+
+echo "device-push.sh: the names install.app.sh shares"
+
+# The app's install.app.sh names it; the push above, from ReleaseKit's own
+# checkout with no RK_ROOT, never reads it, even run from the app's root.
+printf '%s\n' 'RK_TOOL="example-tool"' 'RK_DISPLAY_NAME="Example Shared Name"' >"$app/install.app.sh"
+pushes current
+rkt_check "ReleaseKit's own checkout, no RK_ROOT: install.app.sh isn't read, the script's name stands" \
+  eval 'status_is 0 && rkt_says "== opened Example Tool on Example Device"'
+# The push over the app's vendored copy, which names the app in no setting of
+# its own, run from outside the app.
+mkdir -p "$app/vendor/ReleaseKit"
+cp -R "$rkt_root/scripts" "$app/vendor/ReleaseKit/scripts"
+rkt_cwd="$rkt_tmp" pushes none RKT_VENDORED=1
+rkt_check "vendored, no RK_ROOT, run from outside the app: builds and opens it by install.app.sh's display name" \
+  eval 'status_is 0 && rkt_says "== building Example Shared Name: there is none yet" && rkt_says "== opened Example Shared Name on Example Device"'
+other_root="$rkt_tmp/other-root"
+mkdir -p "$other_root"
+printf '%s\n' 'RK_DISPLAY_NAME="Example Other Name"' >"$other_root/install.app.sh"
+pushes current RKT_VENDORED=1 RK_ROOT="$other_root"
+rkt_check "vendored, RK_ROOT set: its install.app.sh's name, as RK_ROOT still wins" \
+  eval 'status_is 0 && rkt_says "== opened Example Other Name on Example Device"'
+pushes current RKT_VENDORED=1 RKT_NAME="Example Shared Name"
+rkt_check "vendored, the same name in the script's settings: passes" \
+  eval 'status_is 0 && rkt_says "== opened Example Shared Name on Example Device"'
+pushes current RKT_VENDORED=1 RKT_NAME="Example Tool"
+rkt_check "vendored, another name in the script's settings: refused, exit 2, naming both, nothing asked of the device" \
+  eval 'status_is 2 && rkt_says "push: RK_DISPLAY_NAME is '"'"'Example Tool'"'"' in the app'"'"'s settings but '"'"'Example Shared Name'"'"' in install.app.sh: set it once, in install.app.sh" && test "$(calls adb)" = 0'
+rm -rf "${app:?}/vendor" "${app:?}/install.app.sh"
 
 echo "device-push.sh: what it never does"
 rkt_check "never stops adb's server" eval '! grep -q "kill-server" "$RKT_ALL"'

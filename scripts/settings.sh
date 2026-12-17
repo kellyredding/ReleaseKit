@@ -132,7 +132,8 @@ rk_settings_shared() {
 }
 
 # The root of the app whose install.app.sh a script of the app's own reads
-# the shared names from, through a core it sources (signing-env.sh): RK_ROOT
+# the shared names from, through a core it sources (signing-env.sh,
+# device-push.sh): RK_ROOT
 # when set; else the app these scripts are vendored into, found from where
 # this file is (APP/vendor/ReleaseKit/scripts), never from the working
 # directory. Nothing in ReleaseKit's own checkout, which is no app's.
@@ -143,6 +144,16 @@ rk_settings_app_root() {
   rksa_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   [[ "$rksa_dir" == */vendor/ReleaseKit/scripts ]] || return 0
   printf '%s' "${rksa_dir%/vendor/ReleaseKit/scripts}"
+}
+
+# The shared names (rk_settings_shared) from the install.app.sh of the app
+# rk_settings_app_root finds, first thing in a core that names the app;
+# nothing when it finds none. Returns 2, saying so as WHO, as
+# rk_settings_shared does. Usage: rk_settings_shared_app WHO
+rk_settings_shared_app() {
+  local rkss_root
+  rkss_root="$(rk_settings_app_root)"
+  [[ -z "$rkss_root" ]] || rk_settings_shared "$1" "$rkss_root"
 }
 
 # The pin the installer of the app at ROOT holds: the SHA-1 of the certificate

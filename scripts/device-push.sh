@@ -35,6 +35,12 @@
 #   RK_DISPLAY_NAME        the app's name in its lines (default RK_TOOL, else
 #                          RK_DEVICE_PACKAGE)
 #
+# The names an assembled installer's install.app.sh shares, RK_DISPLAY_NAME
+# and RK_TOOL among them, are read there first, as every core reads them
+# (rk_settings_shared_app), from the app rk_settings_app_root finds: RK_ROOT
+# when set, else the app this copy is vendored into, wherever the script runs
+# from.
+#
 # and defines:
 #
 #   rk_device_build        builds RK_DEVICE_ARTIFACT, in a subshell under
@@ -61,6 +67,10 @@ rkdp_say() { printf '== %s\n' "$*"; }
 rkdp_refuse() { printf '%s: %s\n' "$rkdp_who" "$*" >&2; exit 1; }
 
 # --- The settings ------------------------------------------------------------
+
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/settings.sh"
+rk_settings_shared_app "$rkdp_who" || exit 2
 
 rkdp_bad=()
 [[ -n "${RK_DEVICE_PACKAGE:-}" ]] || rkdp_bad+=("RK_DEVICE_PACKAGE is unset: the app's package name on the device")

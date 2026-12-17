@@ -75,6 +75,17 @@ An app moving from 0.8 changes what each of these touches:
   once the update has ended whether a helper started or not, so a forwarder
   of the app's own that keeps it when none started fails it. An app with no
   such step changes nothing.
+- **A stand-in helper in an app's own tests that does its work on any
+  words still passes the start check, by doing that work during it**
+  ("The app's `update` forwards to it"): the update runs it once with
+  `--start-check` alone before the run with the update's words, and a
+  stand-in that says `releasekit-update starts` and exits 0 whatever it is
+  given, then logs, writes or installs as it would for an update, is taken
+  for one that starts, having done that work once already, so a test of
+  the app's own that counts its runs or reads what it did sees the check's
+  run as well. A stand-in answers `--start-check` given alone with exactly
+  `releasekit-update starts`, exit 0, and does nothing else; only other
+  words get its work.
 - **The forwarder and packaging take the same six Mach-O magic numbers,**
   read in the file's byte order: `cffaedfe`, `cefaedfe`, `feedfacf`,
   `feedface`, `cafebabe` and `cafebabf`. The forwarder now takes a thin

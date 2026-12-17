@@ -1856,30 +1856,52 @@ what went wrong; no app's advice follows them.
 ### A build on a client device
 
 An app whose build for another platform runs on a client device puts its
-latest build on one over USB in one step, from a push script of its own
-(`bin/push`, or a Makefile target that runs it) built over
-`scripts/device-push.sh`. The app gives its names and its build; the core
+latest build on one over USB in one step, from the client's push script
+(`other/bin/push`, or a Makefile target that runs it) built over
+`scripts/device-push.sh`. The client gives its names and its build; the core
 decides what to build, install and open:
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
-root="$(cd "$(dirname "$0")/.." && pwd)"
-sdk="${EXAMPLE_SDK:-/path/to/the/sdk}"
-. "$root/bin/lib/signing.sh"                       # RK_KEYSTORE_CERT_SHA256, the release key's pin
-RK_DISPLAY_NAME="Example Tool"
-RK_DEVICE_PACKAGE=com.example.tool
-RK_DEVICE_ARTIFACT="$root/other/app/build/outputs/apk/release/app-release.apk"
-RK_DEVICE_SOURCES=("$root/other/app/src" "$root/other/app/build.gradle.kts" "$root/other/gradle")
-RK_DEVICE_ADB="$sdk/platform-tools/adb"            # adb on PATH when unset
-RK_DEVICE_APKSIGNER="$sdk/build-tools/36.0.0/apksigner"
-rk_device_build() { "$root/bin/build-other"; }     # the release build, over keystore-core.sh
-. "$root/vendor/ReleaseKit/scripts/device-push.sh" "$@"
+client="$(cd "$(dirname "$0")/.." && pwd)"
+. "$client/bin/lib/app.sh"                           # the client's own settings, below
+rk_device_build() { "$client/bin/build-release"; }   # the release build, over keystore-core.sh
+. "$client/../vendor/ReleaseKit/scripts/device-push.sh" "$@"
 ```
 
-With an assembled installer, the app's name comes from `install.app.sh`, as
-every core reads the names it shares ("Set once, in `install.app.sh`"), so
-the push script sets `RK_DISPLAY_NAME` only with `installer=own`.
+```bash
+# shellcheck shell=bash
+# other/bin/lib/app.sh: the client's own settings
+client="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$client/../bin/lib/signing.sh"                    # shared with the host: RK_KEYSTORE_CERT_SHA256, the release key's pin
+sdk="${EXAMPLE_SDK:-/path/to/the/sdk}"
+RK_DEVICE_DISPLAY_NAME="Example Client"              # the app's name when unset
+RK_DEVICE_PACKAGE=com.example.tool
+RK_DEVICE_ARTIFACT="$client/app/build/outputs/apk/release/app-release.apk"
+RK_DEVICE_SOURCES=("$client/app/src" "$client/app/build.gradle.kts" "$client/gradle")
+RK_DEVICE_ADB="$sdk/platform-tools/adb"              # adb on PATH when unset
+RK_DEVICE_APKSIGNER="$sdk/build-tools/36.0.0/apksigner"
+```
+
+**The client's own settings.** A client build keeps a settings file of its
+own, `<client>/bin/lib/app.sh`, beside its scripts, as the app keeps
+`bin/lib/app.sh`: its name, package, build file and sources, and anything
+else only the client's scripts read (a debug build, say). Its push, release
+build and key scripts source it, never the host's settings, and each still
+defines its own hooks. It shares only the signing and keystore settings with
+the host, sourcing the shared signing file the host's settings load too: the
+1Password account, the key source, and the release key and its pin.
+ReleaseKit never reads the file itself; the core takes its names as the push
+script sets them.
+
+**A push never sets `RK_DISPLAY_NAME`.** That is the app's own name, set once
+with the names the installer shares ("Set once, in `install.app.sh`"), and
+with an assembled installer a push that sets it to other words is refused,
+exit 2. The build on the device is named by `RK_DEVICE_DISPLAY_NAME`, set in
+the client's own settings, in the push's "building …" and "opened … on …"
+lines; unset, it is `RK_DISPLAY_NAME`, else `RK_TOOL`, else
+`RK_DEVICE_PACKAGE`.
 
 In order, each step's line starting `==`:
 
@@ -2051,8 +2073,11 @@ a build tool's daemon.
     moment after an install ("The installer").
 13. Report anything the app needs that has no name, choice or hook. Never
     patch `vendor/ReleaseKit/` to work around one.
-14. If the app puts a build on a client device over USB, its push script sets
-    the `RK_DEVICE_` names, defines `rk_device_build` (and
+14. If the app puts a build on a client device over USB, the client keeps
+    its own settings in `<client>/bin/lib/app.sh`, which sets the
+    `RK_DEVICE_` names (`RK_DEVICE_DISPLAY_NAME` for the build's name, never
+    `RK_DISPLAY_NAME`) and sources the shared signing settings, and its push
+    script sources that file, defines `rk_device_build` (and
     `rk_device_connect`, when it connects or finds the device its own way)
     and sources `scripts/device-push.sh "$@"` ("A build on a client device"),
     keeping no build check, install check or opening of its own.
@@ -2147,6 +2172,7 @@ reaches ReleaseKit.
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run a gate with one set there, before any runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
+| `RK_DEVICE_DISPLAY_NAME` | `device-push.sh` | no (`RK_DISPLAY_NAME`, else `RK_TOOL`, else `RK_DEVICE_PACKAGE`) | the build's name in the push's "building …" and "opened … on …" lines, set in the client's own settings; a push never sets `RK_DISPLAY_NAME`, the app's own name |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |
 | `RK_DEVICE_SOURCES` | `device-push.sh` | yes, for a push | what the build is made from, files or folders: a bash array, one path an element, so a path may hold a space (`RK_DEVICE_SOURCES=("$root/src" "$root/build.gradle")`), or words: the build is stale when a file under one is newer than it; one that isn't there is refused |
 | `RK_DEVICE_LAUNCH` | `device-push.sh` | no (`RK_DEVICE_PACKAGE/.MainActivity`) | what opens the app on the device, `PACKAGE/ACTIVITY` as `am start -n` takes it |

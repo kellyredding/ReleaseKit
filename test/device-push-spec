@@ -6,9 +6,10 @@
 # is older than its sources, or when it isn't signed with the release key, and
 # refuses a new build that still isn't; installs unless the device has that
 # very build; opens the app; finds the one device attached, or the one
-# RK_DEVICE_SERIAL names, or asks the app's rk_device_connect; refuses in plain
-# words, naming no device or app; and never stops adb's server or gradle's
-# daemon. HOME is a sandbox, since adb keeps its key there.
+# RK_DEVICE_SERIAL names, or asks the app's rk_device_connect; names the build
+# by the client's own name, else the app's, never setting the app's; refuses
+# in plain words, naming no device or app; and never stops adb's server or
+# gradle's daemon. HOME is a sandbox, since adb keeps its key there.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-device-push-spec.XXXXXX")"
@@ -92,7 +93,8 @@ esac
 EOF
 chmod +x "$fakes/gradle" "$fakes/apksigner" "$fakes/adb"
 
-# The stand-in app's push script, as an app writes one.
+# The stand-in app's push script, as an app writes one: the build's name is
+# the client's own, RKT_DEVICE_NAME's when set (empty: none, so it falls back).
 cat >"$app/bin/push" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -100,11 +102,13 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 rkt_core="$RKT_ROOT/scripts/device-push.sh"
 if [ -n "${RKT_VENDORED:-}" ]; then
   # The vendored copy, the app's display name left to install.app.sh unless
-  # RKT_NAME sets one.
+  # RKT_NAME sets one, and no name of the build's own unless RKT_DEVICE_NAME
+  # gives one.
   rkt_core="$root/vendor/ReleaseKit/scripts/device-push.sh"
   [ -z "${RKT_NAME:-}" ] || RK_DISPLAY_NAME="$RKT_NAME"
+  [ -z "${RKT_DEVICE_NAME:-}" ] || RK_DEVICE_DISPLAY_NAME="$RKT_DEVICE_NAME"
 else
-  RK_DISPLAY_NAME="Example Tool"
+  RK_DEVICE_DISPLAY_NAME="${RKT_DEVICE_NAME-Example Tool}"
 fi
 RK_DEVICE_PACKAGE=com.example.tool
 RK_DEVICE_ARTIFACT="$root/build/example-release.apk"
@@ -128,6 +132,7 @@ if [ -n "${RKT_CONNECT:-}" ]; then
   }
 fi
 . "$rkt_core" "$@"
+[ -z "${RKT_SHOW_NAMES:-}" ] || echo "after the push, RK_DISPLAY_NAME is <${RK_DISPLAY_NAME-unset}>"
 EOF
 chmod +x "$app/bin/push"
 
@@ -306,6 +311,24 @@ pushes current RKT_CERT_SETTING=ABC
 rkt_check "a pin that isn't a SHA-256: exit 2" \
   eval 'status_is 2 && rkt_says "RK_DEVICE_CERT_SHA256 is not a SHA-256 in lower case without colons, nor none"'
 
+echo "device-push.sh: the build's name"
+
+pushes none RKT_DEVICE_NAME="Example Client" RK_DISPLAY_NAME="Example Display" RK_TOOL=example-tool
+rkt_check "RK_DEVICE_DISPLAY_NAME set: names the build in its building and opened lines, over the app's name" \
+  eval 'status_is 0 && rkt_says "== building Example Client: there is none yet" && rkt_says "== opened Example Client on Example Device" && rkt_not_says "Example Display"'
+pushes none RKT_DEVICE_NAME="" RK_DISPLAY_NAME="Example Display" RK_TOOL=example-tool
+rkt_check "RK_DEVICE_DISPLAY_NAME unset: RK_DISPLAY_NAME names the build" \
+  eval 'status_is 0 && rkt_says "== building Example Display: there is none yet" && rkt_says "== opened Example Display on Example Device"'
+pushes current RKT_DEVICE_NAME="" RK_DISPLAY_NAME="" RK_TOOL=example-tool
+rkt_check "...and without RK_DISPLAY_NAME, RK_TOOL" \
+  eval 'status_is 0 && rkt_says "== opened example-tool on Example Device"'
+pushes current RKT_DEVICE_NAME="" RK_DISPLAY_NAME="" RK_TOOL=""
+rkt_check "...and without RK_TOOL, the package" \
+  eval 'status_is 0 && rkt_says "== opened com.example.tool on Example Device"'
+pushes current RKT_DEVICE_NAME="Example Client" RKT_SHOW_NAMES=1
+rkt_check "RK_DEVICE_DISPLAY_NAME set: RK_DISPLAY_NAME is never set from it" \
+  eval 'status_is 0 && rkt_says "after the push, RK_DISPLAY_NAME is <unset>"'
+
 echo "device-push.sh: a source path with a space, and the SDK's own tools"
 
 mkdir -p "$app/my src"
@@ -371,6 +394,11 @@ rkt_check "vendored, the same name in the script's settings: passes" \
 pushes current RKT_VENDORED=1 RKT_NAME="Example Tool"
 rkt_check "vendored, another name in the script's settings: refused, exit 2, naming both, nothing asked of the device" \
   eval 'status_is 2 && rkt_says "push: RK_DISPLAY_NAME is '"'"'Example Tool'"'"' in the app'"'"'s settings but '"'"'Example Shared Name'"'"' in install.app.sh: set it once, in install.app.sh" && test "$(calls adb)" = 0'
+rkt_cwd="$rkt_tmp" pushes none RKT_VENDORED=1 RKT_DEVICE_NAME="Example Client" RKT_SHOW_NAMES=1
+rkt_check "vendored, RK_DEVICE_DISPLAY_NAME beside install.app.sh's display name: passes, nothing refused" status_is 0
+rkt_check "...the client's name in the building and opened lines" \
+  eval 'rkt_says "== building Example Client: there is none yet" && rkt_says "== opened Example Client on Example Device" && rkt_not_says "== opened Example Shared Name"'
+rkt_check "...and RK_DISPLAY_NAME still install.app.sh's" rkt_says "after the push, RK_DISPLAY_NAME is <Example Shared Name>"
 rm -rf "${app:?}/vendor" "${app:?}/install.app.sh"
 
 echo "device-push.sh: what it never does"

@@ -32,8 +32,10 @@
 #                          apksigner on PATH)
 #   RK_DEVICE_SERIAL       which device, when several are attached and the app
 #                          has no rk_device_connect
-#   RK_DISPLAY_NAME        the app's name in its lines (default RK_TOOL, else
-#                          RK_DEVICE_PACKAGE)
+#   RK_DEVICE_DISPLAY_NAME the build's name in its lines, set in the client's
+#                          own settings (default RK_DISPLAY_NAME, else RK_TOOL,
+#                          else RK_DEVICE_PACKAGE); a push never sets
+#                          RK_DISPLAY_NAME, the app's own name
 #
 # The names an assembled installer's install.app.sh shares, RK_DISPLAY_NAME
 # and RK_TOOL among them, are read there first, as every core reads them
@@ -105,7 +107,7 @@ if (( ${#rkdp_bad[@]} > 0 )); then
   exit 2
 fi
 rkdp_artifact="$RK_DEVICE_ARTIFACT"
-rkdp_name="${RK_DISPLAY_NAME:-${RK_TOOL:-$RK_DEVICE_PACKAGE}}"
+rkdp_name="${RK_DEVICE_DISPLAY_NAME:-${RK_DISPLAY_NAME:-${RK_TOOL:-$RK_DEVICE_PACKAGE}}}"
 # The SDK's own NAME under ANDROID_HOME, when it has one: adb in its platform
 # tools, apksigner in its newest build tools. Usage: rkdp_sdk_tool NAME
 rkdp_sdk_tool() {

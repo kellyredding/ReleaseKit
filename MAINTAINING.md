@@ -313,6 +313,24 @@ says how in its README commit.
   package script's, either of which may be 126 or 127. The word and its
   answer never change meaning: an app's tests' stand-in helpers and a
   forwarder of an app's own answer and ask them as the README gives them.
+- An app's doctor waits out a signal sent to it alone as its update does,
+  and only the program itself can: a signal sent to a process is that
+  process's, and no shell it starts can catch one for it. So
+  `rk_doctor_forward` runs the helper through `rk_update_forward_run`, the
+  same traps as `rk_update_forward`'s, and returns; and a program in
+  another language that runs `releasekit-forward doctor` as its child traps
+  the four itself around that run, the bash text unchanged: bash execs the
+  helper, so the helper is the program's child (check 6). An exec of bash for
+  the doctor, as for the update, would never give the program back for its
+  own checks. Its status is the helper's when that isn't 0, so check 4's
+  lone run, whose helper exits 4, holds a doctor to it whatever its own
+  checks find in the sandbox. Check 4 runs the doctor's lone signals first,
+  so a doctor that fails them pays for none of the update's runs.
+- `test/forwarder`'s stand-in sends check 4's lone signals to its parent,
+  which checks 1 and 6 hold to be the program. A program that exec'd the
+  helper leaves it no parent but the test itself, which it must never
+  signal, so it signals itself then, the program it has become, and the
+  signal is noted as having reached the helper.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

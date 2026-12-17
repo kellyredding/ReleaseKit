@@ -170,13 +170,23 @@ is not checked there.
     nothing and exits 1, saying only this line, word for word, for its update
     and its doctor alike, never the system's words for why:
     `Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install.`
-    Its `doctor`, when it has one, runs the helper with `--doctor` first the same way, exits non-zero when it finds
-    anything off, and says ReleaseKit's doctor lines on stderr, word for
-    word, with none there:
+    Its `doctor`, when it has one, hands to the helper the same way, through
+    ReleaseKit's forwarder, `--doctor` its first word: it waits out SIGINT,
+    SIGQUIT, SIGHUP and SIGTERM while the helper runs, one sent to it alone
+    included, never passing one on, and only once the helper has ended adds
+    its own checks. It then exits with the helper's status when that isn't 0
+    (1 when a check of the kit's is off, 128 + N after a signal N), else 1
+    when one of its own is off, else 0. A bash program calls
+    `rk_doctor_forward "$0" WORDS`, which returns that status for its own
+    checks to follow; a program in another language runs
+    `/bin/bash -c TEXT releasekit-forward doctor APP PROGRAM WORDS` as its
+    child, with the four trapped, never ignored, until bash has ended, since
+    a signal sent to the program alone is the program's to wait out. It
+    says ReleaseKit's doctor lines on stderr, word for word, with none there:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
     and with one there that can't be run:
     `Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't check its install; install APP again.`
-    (`rk_doctor_forward` for a bash program). So two ways reach ReleaseKit's
+    So two ways reach ReleaseKit's
     doctor in every app: `APP doctor`, the helper's `--doctor` and then the
     app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
     helper's alone, since the update passes `--doctor` through like any word.
@@ -194,7 +204,9 @@ is not checked there.
       and after each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its
       whole process group, 128 + N once the helper has ended; and a SIGINT
       and a SIGTERM sent to it alone never reach the helper, which runs on to
-      its end, the program exiting with its status;
+      its end, the program exiting with its status, and given `--doctor` (or
+      `--doctor-command`), the same for its doctor, which exits with the
+      helper's status, its own checks after;
       5: with no helper there, it exits 1 with that line alone, on stderr,
       and with one there that isn't executable, is but isn't a program, or
       passes for one but won't start (a program built for another

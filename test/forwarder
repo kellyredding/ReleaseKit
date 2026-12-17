@@ -10,7 +10,8 @@
 #   --app APP   the app's name as its line gives it (RK_DISPLAY_NAME, else
 #               RK_TOOL)
 #   --doctor    the app has a doctor command, `PROGRAM doctor`, which runs
-#               releasekit-update --doctor first: checks 6 to 8 hold it
+#               releasekit-update --doctor first: check 4's lone signals and
+#               checks 6 to 8 hold it
 #   --update-command COMMAND
 #               what the user types to update, as RK_UPDATE_COMMAND says it,
 #               its first word the app's (default "APP update"): the program
@@ -48,7 +49,8 @@
 #      program only once the helper has, exiting 128 + N (130, 131, 129, 143);
 #      and a SIGINT and a SIGTERM sent to the program alone it waits out and
 #      never passes on: the helper runs on to its end, and the program exits
-#      with its status
+#      with its status; and, with --doctor, the same for the program's doctor,
+#      which exits with the helper's status once its own checks have run
 #   5  with no helper beside it, the program exits 1, prints nothing on
 #      stdout, and on stderr only ReleaseKit's line
 #      (update-forward.sh's rk_update_forward_line), naming APP and the
@@ -264,12 +266,16 @@ case "$how" in
     exit 99 ;;
   ALONE-*)
     # Neither is the helper's to act on: one passed on to it is noted, and it
-    # runs on to its end, as it would have.
+    # runs on to its end, as it would have. The program is the helper's
+    # parent, unless it exec'd the helper, which is then the program itself,
+    # its parent this test, which is never signalled.
     got=false
     trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
     trap 'got=true; echo "helper got SIGTERM" >>"$log"' TERM
-    kill -s TERM "$PPID"
-    kill -s INT "$PPID"
+    program="$PPID"
+    [ "$PPID" != "$(cat "$here/../../forwarder.pid")" ] || program=$$
+    kill -s TERM "$program"
+    kill -s INT "$program"
     # window's moment, in builtins and sleeps waited for by wait alone: bash
     # never runs an INT trap that came while a command in the foreground (a
     # sleep, a ps, a grep) ran on and exited 0. It ends at once when the
@@ -292,6 +298,9 @@ case "$how" in
 esac
 EOF
 chmod +x "$fw_sandbox/releasekit-update"
+# This test's own process, the parent of every program it runs, which the
+# stand-in never signals.
+echo "$$" >"$fw_sandbox/forwarder.pid"
 # A decoy releasekit-update first on PATH, which logs that it ran: the
 # program must run the helper beside it, never one PATH finds.
 fw_decoy="$fw_sandbox/path-bin"
@@ -420,7 +429,33 @@ fw_check_3() {
   fw_ok "3 the program exits with the helper's status (0, 3)"
 }
 
+# Sent to the program alone, never its process group, a SIGINT and a SIGTERM
+# are waited out and never passed on: the helper runs on to its end, and its
+# status is the program's. The update's run and the doctor's are the same.
+# Usage: fw_alone WHAT ADVICE: fw_run ALONE-4 and its checks, WHAT the
+# program as the lines name it, ADVICE what to do once it has waited
+fw_alone() {
+  fw_run ALONE-4
+  for fw_signal in INT TERM; do
+    ! grep -qx "helper got SIG$fw_signal" "$fw_log" \
+      || fw_fail "4 a SIG$fw_signal sent to $1 reached the helper: wait it out, never pass it on"
+  done
+  $fw_waited || fw_fail "4 a SIGINT and a SIGTERM sent to $1 ended it before the helper had ended: wait them out"
+  [ "$fw_status" = 4 ] \
+    || fw_fail "4 after a SIGINT and a SIGTERM sent to $1, the helper exited 4 and the program $fw_status: $2"
+}
+
 fw_check_4() {
+  # The doctor first, a run of its own, so a doctor that fails it pays for no
+  # other: it hands to the helper as the update does. The helper's 4 is no
+  # check's, so the doctor's own checks can't make it 0 or 1.
+  fw_also=""
+  if $fw_doctor; then
+    fw_sub=doctor
+    fw_alone "the program alone, running ${fw_doctor_words[*]}," "exit with the helper's status when it isn't 0"
+    fw_sub=update
+    fw_also="; and the same running ${fw_doctor_words[*]}, exiting with the helper's status"
+  fi
   for fw_signal in TERM:15 KILL:9; do
     fw_run "${fw_signal%%:*}"
     [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
@@ -435,18 +470,8 @@ fw_check_4() {
     [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
       || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
   done
-  # Sent to the program alone, never its process group, a SIGINT and a SIGTERM
-  # are waited out and never passed on: the helper runs on to its end, and its
-  # status is the program's.
-  fw_run ALONE-4
-  for fw_signal in INT TERM; do
-    ! grep -qx "helper got SIG$fw_signal" "$fw_log" \
-      || fw_fail "4 a SIG$fw_signal sent to the program alone reached the helper: wait it out, never pass it on"
-  done
-  $fw_waited || fw_fail "4 a SIGINT and a SIGTERM sent to the program alone ended it before the helper had ended: wait them out"
-  [ "$fw_status" = 4 ] \
-    || fw_fail "4 after a SIGINT and a SIGTERM sent to the program alone, the helper exited 4 and the program $fw_status: exit with the helper's status"
-  fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143; a SIGINT and a SIGTERM to it alone it waits out, never passing them on"
+  fw_alone "the program alone" "exit with the helper's status"
+  fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143; a SIGINT and a SIGTERM to it alone it waits out, never passing them on$fw_also"
 }
 
 fw_check_5() {

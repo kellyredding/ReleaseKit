@@ -32,6 +32,8 @@ case_1keep_03_doctor() {
   forwarder --app "Example Tool" --doctor "$apps/doctor-good"
   rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
     eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+  rkt_check "...check 4 holds the doctor to a lone SIGINT and SIGTERM too, waited out, the helper's status its own" \
+    rkt_says "; and the same running doctor, exiting with the helper's status"
 }
 case_1keep_05_after_removes() {
   forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-good"

@@ -37,6 +37,8 @@ case_1keep_04_flags() {
     rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
   rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
     rkt_says "SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has"
+  rkt_check "...its --doctor, releasekit-forward doctor with the four trapped, waits out a lone SIGINT and SIGTERM too" \
+    rkt_says "; and the same running --doctor, exiting with the helper's status"
 }
 
 case_2fail_15_flags_unset() {

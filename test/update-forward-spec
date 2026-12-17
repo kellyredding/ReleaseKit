@@ -45,6 +45,7 @@ case "${1:-}" in
     s=0
     rk_doctor_forward "$0" "$@" || s=$?
     echo "the app's own checks" >>"$RKT_LOG"
+    [ -z "${RKT_OWN:-}" ] || eval "$RKT_OWN"
     exit "$s" ;;
 esac
 echo "not reached" >>"$RKT_LOG"
@@ -55,8 +56,11 @@ ln -s ../../root/bin/example-tool "$local_bin/example-tool"
 # The helper: answers --start-check alone as releasekit-update does, logging
 # it apart; otherwise logs its parent, its words, one at a time, and its
 # stdin, says a line on each of stdout and stderr, then exits as
-# RKT_HELPER_EXIT says, a signal's name killing itself with that signal, and
-# SPOILN making itself a file that no longer starts, then exiting N.
+# RKT_HELPER_EXIT says, a signal's name killing itself with that signal,
+# SPOILN making itself a file that no longer starts, then exiting N, and ALONE
+# a TERM and then an INT to the app alone, then exiting 4: an app that waits
+# them out runs the trap once the helper has ended, and one that doesn't ends
+# at the TERM, so no sleep is needed to tell them apart.
 cat >"$root/releasekit-update" <<'EOF'
 #!/bin/bash
 if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
@@ -71,6 +75,7 @@ echo "helper's stdout"
 echo "helper's stderr" >&2
 case "${RKT_HELPER_EXIT:-0}" in
   SPOIL*) printf '\317\372\355\376\nexit 0\n' >"$0"; exit "${RKT_HELPER_EXIT#SPOIL}" ;;
+  ALONE) kill -s TERM "$PPID"; kill -s INT "$PPID"; exit 4 ;;
   [A-Z]*) kill -s "$RKT_HELPER_EXIT" $$; sleep 5 ;;
   *) exit "${RKT_HELPER_EXIT:-0}" ;;
 esac
@@ -165,6 +170,9 @@ app let go"
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=INT --
   rkt_check "$sh_name: a helper ^C ended: 130, and what the app holds let go" \
     eval 'test "$rkt_status" = 130 && grep -qx "app let go" "$RKT_LOG"'
+  runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=ALONE --
+  rkt_check "$sh_name: a TERM and an INT to the app alone while the helper runs: waited out, the helper's 4, and what the app holds let go" \
+    eval 'test "$rkt_status" = 4 && grep -qx "app let go" "$RKT_LOG"'
 
   echo "update-forward.sh, $sh_name: no helper beside it"
   runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool -- --version 1.2.3
@@ -284,6 +292,12 @@ word </Applications/My Apps>"
   rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=1 --
   rkt_check "$sh_name: doctor: a check of the helper's off (1): returned, the app's checks still run, exit 1" \
     eval 'test "$rkt_status" = 1 && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+  rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=ALONE --
+  rkt_check "$sh_name: doctor: a TERM and an INT to the app alone while the helper runs: waited out, the app's checks after it, the helper's 4" \
+    eval 'test "$rkt_status" = 4 && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks"'
+  rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_OWN='kill -s TERM $$' --
+  rkt_check "$sh_name: doctor: the app's signals given back once the helper has ended: a TERM in its own checks ends it (143)" \
+    test "$rkt_status" = 143
   rkt_sub=doctor runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" --
   rkt_check "$sh_name: doctor with no helper beside it: the one line, naming the app and its folder, nothing on stdout" \
     eval 'said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \

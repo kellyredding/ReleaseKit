@@ -144,6 +144,21 @@ case_2fail_31_passes_term() {
   forwarder --app "Example Tool" --only-check 4 "$apps/passes-term"
   fails "passing a TERM sent to it alone on to the helper" 4 "a SIGTERM sent to the program alone reached the helper"
 }
+case_2fail_32_doctor_untrapped() {
+  forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-untrapped"
+  fails "--doctor, releasekit-forward doctor run as a child with nothing trapped, ending at a lone TERM" 4 \
+    "a SIGINT and a SIGTERM sent to the program alone, running doctor, ended it before the helper had ended"
+}
+case_2fail_33_doctor_passes_term() {
+  forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-passes-term"
+  fails "--doctor, passing a TERM sent to it alone on to the helper" 4 \
+    "a SIGTERM sent to the program alone, running doctor, reached the helper"
+}
+case_2fail_34_doctor_execs() {
+  forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-execs"
+  fails "--doctor, exec'ing the helper, so a lone signal reaches it, and never this test" 4 \
+    "a SIGINT sent to the program alone, running doctor, reached the helper"
+}
 
 case_3words_01_no_app() {
   forwarder "$apps/good"

@@ -124,6 +124,16 @@ rm -f "$m"; rk_update_forward "$0" "$@"'
   # stand-in passes on a SIGINT so: bash, waiting, sometimes drops the trap.
   stand_in passes-term 'trap : INT QUIT HUP; trap '"'"'kill -s TERM "$c"'"'"' TERM; set -m; "$h" "$@" <&0 & c=$!
 while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
+  # Doctors that don't wait out a lone signal, their update rk_update_forward:
+  # one that runs ReleaseKit's forwarder as releasekit-forward doctor through a
+  # child bash and traps nothing, as 0.9.0's README gave a program in another
+  # language, so a TERM sent to it alone ends it before the helper; one that
+  # passes that TERM on to the helper, as passes-term does; and one that execs
+  # the helper, which is then the program a lone signal reaches.
+  doctor_in doctor-untrapped "s=0; /bin/bash -c \"\$(cat '$rkt_root/scripts/update-forward.sh')\" releasekit-forward doctor 'Example Tool' \"\$0\" \"\$@\" || s=\$?; exit \"\$s\""
+  doctor_in doctor-passes-term 'trap : INT QUIT HUP; trap '"'"'kill -s TERM "$c"'"'"' TERM; set -m; "$h" --doctor "$@" <&0 & c=$!
+while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
+  doctor_in doctor-execs 'exec "$h" --doctor "$@"'
   # Ignores SIGPIPE before it forwards, as a runtime may as it starts, and never
   # sets it back, so the helper starts with it ignored.
   stand_in pipe-ignored "trap '' PIPE; RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; rk_update_forward \"\$0\" \"\$@\""

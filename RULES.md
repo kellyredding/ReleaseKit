@@ -192,7 +192,9 @@ is not checked there.
       helper as given, SIGPIPE at its default; 3: it exits
       with the helper's status; 4: 128 + N after a signal N ends the helper,
       and after each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its
-      whole process group, 128 + N once the helper has ended;
+      whole process group, 128 + N once the helper has ended; and a SIGINT
+      and a SIGTERM sent to it alone never reach the helper, which runs on to
+      its end, the program exiting with its status;
       5: with no helper there, it exits 1 with that line alone, on stderr,
       and with one there that isn't executable, is but isn't a program, or
       passes for one but won't start (a program built for another

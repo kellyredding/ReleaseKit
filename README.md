@@ -176,7 +176,11 @@ An app moving from 0.8 changes what each of these touches:
   when it moves onto `rk_update_forward` or `releasekit-forward update`: it
   sends the `TERM` to the process group, `kill -s TERM -- -PGID`, and
   expects 143 once the helper has ended, or sends it to the forwarder alone
-  and expects the helper's status. An app with no such spec changes nothing.
+  and expects the helper's status. `make forwarder-test`'s check 4 now sends
+  a `SIGINT` and a `SIGTERM` to the program alone, so a forwarder of the
+  app's own that passes either on to its helper fails it until it waits them
+  out. An app with no such spec, and a forwarder that waits them out,
+  changes nothing.
 - **`RK_APPROVAL_NAMES` defaults to `RK_DISPLAY_NAME` and `RK_TOOL`, in
   that order, a name the two share counted once** ("Words that name the
   app"), where 0.8.0's default was `RK_TOOL` alone: words naming the app by
@@ -2772,7 +2776,9 @@ command's first word, `PROGRAM --update WORDS`. It must:
    `KILL`), and, after each of `SIGINT` (Ctrl-C), `SIGQUIT`, `SIGHUP` and
    `SIGTERM` to its whole process group, as a terminal, a closed one or a
    stop sends it (which the stand-in takes a second to clean up after), end
-   only once the helper has, exiting 128 + N (130, 131, 129, 143);
+   only once the helper has, exiting 128 + N (130, 131, 129, 143); and wait
+   out a `SIGINT` and a `SIGTERM` sent to it alone, never passing either on:
+   the helper runs on to its end, and the copy exits with its status;
 5. with no helper beside it, exit 1, printing nothing on stdout and on
    stderr only ReleaseKit's line, naming `APP` and the copy's folder; and
    with one there that can't be run, first a file that isn't executable,

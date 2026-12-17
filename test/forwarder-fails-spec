@@ -140,6 +140,10 @@ case_2fail_30_after_absolute() {
   rkt_check "--after-removes with an absolute path: exits 2, saying it takes one under the sandbox HOME" \
     eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '"'"'/tmp/installing'"'"'"'
 }
+case_2fail_31_passes_term() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/passes-term"
+  fails "passing a TERM sent to it alone on to the helper" 4 "a SIGTERM sent to the program alone reached the helper"
+}
 
 case_3words_01_no_app() {
   forwarder "$apps/good"

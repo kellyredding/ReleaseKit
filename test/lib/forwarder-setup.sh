@@ -117,6 +117,13 @@ rk_after_update() { [ "$1" = not-started ] || rm -f "$m"; }; rk_update_forward "
 rm -f "$m"; rk_update_forward "$0" "$@"'
   # Waits out SIGINT and SIGQUIT alone, as 0.7.0's rule said.
   stand_in intonly 'trap : INT QUIT; "$h" "$@"; exit $?'
+  # Passes a TERM sent to it alone on to the helper, then waits for it again,
+  # waiting out the other three, as a forwarder that holds a mark while the
+  # helper runs once did. The helper runs as a job of its own (set -m), so it
+  # starts with SIGINT at its default, not ignored as a bare & leaves it. No
+  # stand-in passes on a SIGINT so: bash, waiting, sometimes drops the trap.
+  stand_in passes-term 'trap : INT QUIT HUP; trap '"'"'kill -s TERM "$c"'"'"' TERM; set -m; "$h" "$@" <&0 & c=$!
+while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
   # Ignores SIGPIPE before it forwards, as a runtime may as it starts, and never
   # sets it back, so the helper starts with it ignored.
   stand_in pipe-ignored "trap '' PIPE; RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; rk_update_forward \"\$0\" \"\$@\""

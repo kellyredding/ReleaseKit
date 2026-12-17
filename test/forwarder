@@ -45,7 +45,10 @@
 #   4  after a signal N ends the helper, the program exits 128 + N; and
 #      each of SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to the whole
 #      process group, as a terminal or a closed one sends it, ends the
-#      program only once the helper has, exiting 128 + N (130, 131, 129, 143)
+#      program only once the helper has, exiting 128 + N (130, 131, 129, 143);
+#      and a SIGINT and a SIGTERM sent to the program alone it waits out and
+#      never passes on: the helper runs on to its end, and the program exits
+#      with its status
 #   5  with no helper beside it, the program exits 1, prints nothing on
 #      stdout, and on stderr only ReleaseKit's line
 #      (update-forward.sh's rk_update_forward_line), naming APP and the
@@ -200,7 +203,8 @@ chmod +x "$fw_copy"
 # the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
 # SIGHUP), after which it gives the program a moment to end before it does,
 # notes whether the program was still there as it ended, and ends of the
-# signal.
+# signal; or ALONE-N: a SIGTERM and then a SIGINT to the program alone, noting
+# either if it reaches the helper, then the same moment and note, and exit N.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -258,6 +262,27 @@ case "$how" in
     kill -s "$sig" $$
     sleep 5
     exit 99 ;;
+  ALONE-*)
+    # Neither is the helper's to act on: one passed on to it is noted, and it
+    # runs on to its end, as it would have.
+    got=false
+    trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
+    trap 'got=true; echo "helper got SIGTERM" >>"$log"' TERM
+    kill -s TERM "$PPID"
+    kill -s INT "$PPID"
+    # window's moment, in builtins and sleeps waited for by wait alone: bash
+    # never runs an INT trap that came while a command in the foreground (a
+    # sleep, a ps, a grep) ran on and exited 0. It ends at once when the
+    # program ends or passes one on; one that waits them out, as it should,
+    # can only be given the whole of it.
+    for _ in 1 2 3 4 5 6; do
+      kill -0 "$PPID" 2>/dev/null || break
+      ! $got || break
+      sleep 0.05 &
+      wait "$!"
+    done
+    ends
+    exit "${how#ALONE-}" ;;
 esac
 window
 ends
@@ -322,8 +347,8 @@ fw_run() {
   # A run whose signal goes to its process group is a group of its own, as a
   # terminal's foreground job is, so the signal reaches it alone; job control
   # is on for that fork alone, and also keeps bash from ignoring SIGINT and
-  # SIGQUIT in it.
-  case "$how" in GROUP-*) set -m ;; esac
+  # SIGQUIT in it, as it must for a run whose signals go to the program alone.
+  case "$how" in GROUP-*|ALONE-*) set -m ;; esac
   (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH="$fw_decoy:/usr/bin:/bin" \
     LANG="${LANG:-en_US.UTF-8}" "$fw_copy" "${fw_words[@]}" "$@" <<<"the input" \
     >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr") &
@@ -410,7 +435,18 @@ fw_check_4() {
     [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
       || fw_fail "4 SIG${fw_signal%%:*} to its process group ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
   done
-  fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143"
+  # Sent to the program alone, never its process group, a SIGINT and a SIGTERM
+  # are waited out and never passed on: the helper runs on to its end, and its
+  # status is the program's.
+  fw_run ALONE-4
+  for fw_signal in INT TERM; do
+    ! grep -qx "helper got SIG$fw_signal" "$fw_log" \
+      || fw_fail "4 a SIG$fw_signal sent to the program alone reached the helper: wait it out, never pass it on"
+  done
+  $fw_waited || fw_fail "4 a SIGINT and a SIGTERM sent to the program alone ended it before the helper had ended: wait them out"
+  [ "$fw_status" = 4 ] \
+    || fw_fail "4 after a SIGINT and a SIGTERM sent to the program alone, the helper exited 4 and the program $fw_status: exit with the helper's status"
+  fw_ok "4 after a signal ends the helper, the program exits 128 + N (143 for TERM, 137 for KILL), and SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has, with 130, 131, 129 and 143; a SIGINT and a SIGTERM to it alone it waits out, never passing them on"
 }
 
 fw_check_5() {

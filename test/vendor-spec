@@ -39,7 +39,7 @@ echo "bin/vendor"
 app="$rkt_tmp/app"
 fresh_app "$app"
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" 0.0.0
-rkt_check "refuses a tag that isn't vX.Y.Z" rkt_says "'0.0.0' is not a release tag like v1.2.3."
+rkt_check "refuses a tag that isn't vX.Y.Z" rkt_says "'0.0.0' is not a release tag like v1.2.3, nor the full sha of a commit of main."
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v9.9.9
 rkt_check "refuses a tag the checkout doesn't have" rkt_says "this ReleaseKit checkout has no tag v9.9.9."
 : >"$snapshot/untracked"
@@ -483,5 +483,45 @@ rkt_check "a copy missing a path its release vendors, its sums matching: bin/che
 rkt_run "$rkt_tmp" bash "$snapshot/scripts/vendor-check.sh" paths
 rkt_check "vendor-check.sh paths: what bin/vendor takes, one a line" \
   eval 'test "$rkt_status" = 0 && rkt_says "test/forwarder" && rkt_says "Sources" && rkt_says "releasekit.mk"'
+
+echo "bin/vendor: an untagged commit of main, by its full sha"
+
+# main's tip is "past every tag"; the checkout is at v0.0.0, with no origin.
+main_commit="$(git -C "$snapshot" rev-parse main)"
+untagged="$rkt_tmp/untagged"
+fresh_app "$untagged"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "${main_commit:0:12}"
+rkt_check "a commit of main by a short sha: refused, one way only" \
+  eval 'test "$rkt_status" = 1 && rkt_says "'"'"'${main_commit:0:12}'"'"' is not a release tag like v1.2.3, nor the full sha of a commit of main."'
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" 0123456789abcdef0123456789abcdef01234567
+rkt_check "a full sha the checkout has no commit for: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout has no commit 0123456789abcdef0123456789abcdef01234567."'
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "a commit with no origin/main to hold it: refused, saying to vendor a pushed commit of main" \
+  eval 'test "$rkt_status" = 1 && rkt_says "${main_commit:0:12} is not on this checkout'"'"'s origin/main: vendor only a commit of main that is pushed"'
+rkt_git -C "$snapshot" update-ref refs/remotes/origin/main "$main_commit"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "a pushed commit of main, the checkout at a tag: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "this ReleaseKit checkout is at v0.0.0, $(git -C "$snapshot" rev-parse --short HEAD), not main'"'"'s ${main_commit:0:12}, so it would vendor another commit'"'"'s files; check out that commit here (git checkout $main_commit), then vendor again."'
+rkt_check "every refusal left the app unvendored" test ! -e "$untagged/vendor" -a ! -e "$untagged/install.sh"
+rkt_git -C "$snapshot" checkout -q main
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$main_commit"
+rkt_check "the checkout at main's pushed commit: vendors, saying main and the commit" \
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/vendor: vendored ReleaseKit main at ${main_commit:0:12} into " && rkt_says "/untagged/vendor/ReleaseKit (installer=assembled)"'
+rkt_check "VERSION's first line is main, saying the copy is untagged" test "$(head -1 "$untagged/vendor/ReleaseKit/VERSION")" = main
+rkt_check "VERSION's second line is the full commit" test "$(sed -n 2p "$untagged/vendor/ReleaseKit/VERSION")" = "$main_commit"
+rkt_check "VERSION holds those two lines alone" test "$(grep -c . "$untagged/vendor/ReleaseKit/VERSION")" = 2
+rkt_run "$untagged" vendor/ReleaseKit/bin/check
+rkt_check "the vendored bin/check passes it, reading main as the copy's name" \
+  eval 'test "$rkt_status" = 0 && rkt_says "vendor-check: vendor/ReleaseKit is ReleaseKit main'"'"'s, and install.sh is its assembly"'
+rkt_check "the assembly's header names main" grep -qx "# Assembled from install.app.sh and ReleaseKit main's install-core.sh" "$untagged/install.sh"
+# shellcheck disable=SC2016 # expanded by the vendored scripts' own bash
+rkt_run "$untagged" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_kit vendor/ReleaseKit/scripts'
+rkt_check "a gate's record holds the kit as main and the commit" test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/main $main_commit"
+rkt_git -C "$snapshot" commit -q --allow-empty -m "on main, not pushed"
+unpushed="$(git -C "$snapshot" rev-parse HEAD)"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$unpushed"
+rkt_check "a commit on main past origin/main: refused, the copy left as it was" \
+  eval 'test "$rkt_status" = 1 && rkt_says "${unpushed:0:12} is not on this checkout'"'"'s origin/main" && test "$(sed -n 2p "$untagged/vendor/ReleaseKit/VERSION")" = "$main_commit"'
 
 rkt_done vendor-spec

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Vendors a tagged ReleaseKit into an app: that tag's scripts/, test/installer,
+# Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: that
+# tag's or commit's scripts/, test/installer,
 # test/forwarder, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
 # releasekit.mk (the app's Makefile's three targets), Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
 # releasekit-update from) into
 # APP/vendor/ReleaseKit/, with VERSION holding the
-# tag and, on its second line, the tag's commit, and SHA256SUMS every file's
-# checksum, and writes vendor/ReleaseKit/bin/check for the app's own checks.
-# Nothing is fetched while the app builds. It runs only from a clean
-# checkout at the tag itself, since which paths a release vendors is its own.
+# tag (or the word main) and, on its second line, the commit, and SHA256SUMS
+# every file's checksum, and writes vendor/ReleaseKit/bin/check for the app's
+# own checks. Nothing is fetched while the app builds. It runs only from a
+# clean checkout at that very commit, since which paths a release vendors is
+# its own. A commit of main is named by its full sha, and must be on the
+# checkout's origin/main, so the commit VERSION names is one anyone can fetch.
 #
 # What it does with the installer follows the app's releasekit.conf:
 #
@@ -19,26 +22,45 @@
 #   installer=own        the app keeps its own install.sh: install-core.sh is
 #                        left out, and nothing assembles the installer
 #
-# Usage: bin/vendor APP vX.Y.Z
+# Usage: bin/vendor APP vX.Y.Z|COMMIT
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 rkvd_die() { echo "bin/vendor: $*" >&2; exit 1; }
-[[ $# -eq 2 ]] || { echo "usage: bin/vendor APP vX.Y.Z" >&2; exit 2; }
+[[ $# -eq 2 ]] || { echo "usage: bin/vendor APP vX.Y.Z|COMMIT" >&2; exit 2; }
 app="$1"
 tag="$2"
 
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || rkvd_die "'$tag' is not a release tag like v1.2.3."
+if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  rkvd_on_main=false
+elif [[ "$tag" =~ ^[0-9a-f]{40}$ ]]; then
+  rkvd_on_main=true
+else
+  rkvd_die "'$tag' is not a release tag like v1.2.3, nor the full sha of a commit of main."
+fi
 [[ -z "$(git -C "$root" status --porcelain)" ]] \
   || rkvd_die "this ReleaseKit checkout has changes; vendor from a clean tree."
-git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null \
-  || rkvd_die "this ReleaseKit checkout has no tag $tag."
-# The checkout is the tag: which paths to take is this bin/vendor's own
-# knowledge, so a checkout at another release would take that one's.
-rkvd_commit="$(git -C "$root" rev-parse "$tag^{commit}")"
-if [[ "$(git -C "$root" rev-parse HEAD)" != "$rkvd_commit" ]]; then
-  rkvd_at="$(git -C "$root" describe --tags --exact-match HEAD 2>/dev/null || true)"
-  rkvd_die "this ReleaseKit checkout is at ${rkvd_at:+$rkvd_at, }$(git -C "$root" rev-parse --short HEAD), not $tag ($(git -C "$root" rev-parse --short "$rkvd_commit")), so it would vendor another release's files; check out $tag here (git checkout $tag), then vendor again."
+rkvd_at="$(git -C "$root" describe --tags --exact-match HEAD 2>/dev/null || true)"
+rkvd_head="$(git -C "$root" rev-parse --short HEAD)"
+# The checkout is the tag or the commit: which paths to take is this
+# bin/vendor's own knowledge, so a checkout at another would take that one's.
+if [[ "$rkvd_on_main" == false ]]; then
+  git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null \
+    || rkvd_die "this ReleaseKit checkout has no tag $tag."
+  rkvd_commit="$(git -C "$root" rev-parse "$tag^{commit}")"
+  rkvd_name="$tag"
+  [[ "$(git -C "$root" rev-parse HEAD)" == "$rkvd_commit" ]] \
+    || rkvd_die "this ReleaseKit checkout is at ${rkvd_at:+$rkvd_at, }$rkvd_head, not $tag ($(git -C "$root" rev-parse --short "$rkvd_commit")), so it would vendor another release's files; check out $tag here (git checkout $tag), then vendor again."
+else
+  git -C "$root" rev-parse -q --verify "$tag^{commit}" >/dev/null \
+    || rkvd_die "this ReleaseKit checkout has no commit $tag."
+  rkvd_commit="$tag"
+  rkvd_name=main
+  # Untagged, so VERSION says main: only a commit main holds, and one pushed.
+  git -C "$root" merge-base --is-ancestor "$tag" refs/remotes/origin/main 2>/dev/null \
+    || rkvd_die "${tag:0:12} is not on this checkout's origin/main: vendor only a commit of main that is pushed (git fetch origin, then check it out)."
+  [[ "$(git -C "$root" rev-parse HEAD)" == "$rkvd_commit" ]] \
+    || rkvd_die "this ReleaseKit checkout is at ${rkvd_at:+$rkvd_at, }$rkvd_head, not main's ${tag:0:12}, so it would vendor another commit's files; check out that commit here (git checkout $tag), then vendor again."
 fi
 [[ -d "$app" ]] || rkvd_die "no app checkout at $app."
 app="$(cd "$app" && pwd)"
@@ -53,10 +75,10 @@ mkdir -p "$vendored/bin"
 # tag lacks.
 rkvd_paths=()
 while IFS= read -r rkvd_path; do
-  if git -C "$root" cat-file -e "$tag:$rkvd_path" 2>/dev/null; then rkvd_paths+=("$rkvd_path"); fi
+  if git -C "$root" cat-file -e "$rkvd_commit:$rkvd_path" 2>/dev/null; then rkvd_paths+=("$rkvd_path"); fi
 done < <(bash "$root/scripts/vendor-check.sh" paths)
-git -C "$root" archive "$tag" "${rkvd_paths[@]}" | tar -x -C "$vendored"
-printf '%s\n%s\n' "$tag" "$rkvd_commit" > "$vendored/VERSION"
+git -C "$root" archive "$rkvd_commit" "${rkvd_paths[@]}" | tar -x -C "$vendored"
+printf '%s\n%s\n' "$rkvd_name" "$rkvd_commit" > "$vendored/VERSION"
 
 # The tag's own reading of releasekit.conf, which refuses what it doesn't know.
 settings="$(bash "$vendored/scripts/vendor-check.sh" settings "$app")" || exit
@@ -92,4 +114,6 @@ rm -rf "${app:?}/vendor/ReleaseKit"
 mv "$vendored" "$app/vendor/ReleaseKit"
 [[ "$installer" != assembled ]] || "$app/vendor/ReleaseKit/bin/assemble"
 "$app/vendor/ReleaseKit/bin/check"
-echo "bin/vendor: vendored ReleaseKit $tag into $app/vendor/ReleaseKit (installer=$installer)"
+rkvd_said="$tag"
+[[ "$rkvd_on_main" == false ]] || rkvd_said="main at ${tag:0:12}"
+echo "bin/vendor: vendored ReleaseKit $rkvd_said into $app/vendor/ReleaseKit (installer=$installer)"

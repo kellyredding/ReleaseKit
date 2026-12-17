@@ -399,13 +399,32 @@ a release vendors is that release's own: a checkout at another tag would take
 another set. The vendored `bin/check` holds a copy to its release's paths
 too, naming each one missing, however the copy was written.
 
-copies that tag's `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`,
-`bin/keychain-list-guard`, `bin/install-test`, `releasekit.mk`,
-`Package.swift` and `Sources/` (`ReleaseUpdate`'s source, without its specs)
-into the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag and, on its
-second line, the tag's commit, and `SHA256SUMS` each file's checksum, and
-writes `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a
-vendored file isn't the tag's. The app commits `vendor/ReleaseKit/` as it is
+An untagged commit of `main` is vendored the same way, named by its full sha,
+from a clean checkout at that very commit, which must be on the checkout's
+`origin/main` (pushed, so anyone can fetch what `VERSION` names):
+
+```bash
+git checkout main && git pull --ff-only
+bin/vendor ~/path/to/app "$(git rev-parse HEAD)"
+```
+
+`VERSION`'s first line is then `main`, saying the copy is untagged, and its
+second the full commit, as for a tag; the vendored `bin/check`, a gate's
+record and the assembled `install.sh`'s header read the first line only as
+the copy's name. A short sha, a branch name or a commit `origin/main` doesn't
+hold is refused. Every app words its commit of the copy the same way:
+`chore(deps): vendor ReleaseKit X.Y.Z` for a tag, and
+`chore(deps): vendor ReleaseKit main at COMMIT` for a commit of `main`,
+`COMMIT` its first 12 characters, as `bin/vendor`'s last line says it.
+
+`bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
+`test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
+`bin/install-test`, `releasekit.mk`, `Package.swift` and `Sources/`
+(`ReleaseUpdate`'s source, without its specs) into the app's
+`vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`) and, on its
+second line, the commit, and `SHA256SUMS` each file's checksum, and writes
+`vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
+file isn't the tag's (or commit's). The app commits `vendor/ReleaseKit/` as it is
 and never edits it. `bin/package` builds `releasekit-update` from it there,
 so nothing is fetched to build it, offline included, and the vendoring is its
 one pin.
@@ -1113,7 +1132,7 @@ server-test:
   and the record `600`, written by rename. A folder of a commit no record has
   touched for 30 days is removed when one is written.
 - **What it holds:** the gate, the full commit, `clean`, the kit
-  (`vendor/ReleaseKit/VERSION`'s tag and commit), the targets it covers, when
+  (`vendor/ReleaseKit/VERSION`'s tag, or `main`, and commit), the targets it covers, when
   it passed, and the toolchain as the app's `bin/package --toolchain` prints
   it: macOS's version and build, Xcode's folder (`DEVELOPER_DIR`, else
   `xcode-select -p`), `TOOLCHAINS`, the SDK's path and build, `swift
@@ -1844,8 +1863,9 @@ a build tool's daemon.
 
 ## Adopting ReleaseKit: a checklist
 
-1. Pick a tag. From a clean ReleaseKit checkout, run
-   `bin/vendor ~/path/to/app vX.Y.Z`. Commit `vendor/ReleaseKit/` as it is,
+1. Pick a tag, or a pushed commit of `main`. From a clean ReleaseKit
+   checkout at it, run `bin/vendor ~/path/to/app vX.Y.Z` (or the commit's
+   full sha; "Vendoring the scripts"). Commit `vendor/ReleaseKit/` as it is,
    and never edit it.
 2. Write `releasekit.conf` with only the choices that differ from the
    defaults ("Choices"):

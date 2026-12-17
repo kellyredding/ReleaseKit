@@ -134,11 +134,16 @@ set -m; "$h" "$@" <&0 & c=$!
 while :; do t=; wait "$c"; s=$?; [ -n "$t" ] || break; done; exit "$s"'
   # Doctors that don't wait out a lone signal, their update rk_update_forward:
   # one that runs ReleaseKit's forwarder as releasekit-forward doctor through a
-  # child bash and traps nothing, as 0.9.0's README gave a program in another
+  # child bash and traps nothing, as 0.8.0's README gave a program in another
   # language, so a TERM sent to it alone ends it before the helper; one that
   # passes that TERM on to the helper, as passes-term does; and one that execs
   # the helper, which is then the program a lone signal reaches.
   doctor_in doctor-untrapped "s=0; /bin/bash -c \"\$(cat '$rkt_root/scripts/update-forward.sh')\" releasekit-forward doctor 'Example Tool' \"\$0\" \"\$@\" || s=\$?; exit \"\$s\""
+  # A doctor that waits a lone signal out with traps of its own around a child
+  # bash running releasekit-forward doctor, as the README gave a program in
+  # another language before --own-checks: bash runs the helper as its own
+  # child, so the helper is no longer the program's.
+  doctor_in doctor-trapped-child "trap : INT QUIT HUP TERM; s=0; /bin/bash -c \"\$(cat '$rkt_root/scripts/update-forward.sh')\" releasekit-forward doctor 'Example Tool' \"\$0\" \"\$@\" || s=\$?; trap - INT QUIT HUP TERM; exit \"\$s\""
   doctor_in doctor-passes-term 'trap : INT QUIT HUP; trap '"'"'kill -s TERM "$c"'"'"' TERM; set -m; "$h" --doctor "$@" <&0 & c=$!
 while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
   doctor_in doctor-execs 'exec "$h" --doctor "$@"'

@@ -175,6 +175,12 @@ case_2fail_34_doctor_execs() {
   fails "--doctor, exec'ing the helper, so a lone signal reaches it, and never this test" 4 \
     "a SIGINT sent to the program alone, running doctor, reached the helper"
 }
+case_2fail_39_doctor_trapped_child() {
+  forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-trapped-child"
+  rkt_check "--doctor, traps of its own around releasekit-forward doctor run as a child: check 4's lone signals waited out" \
+    rkt_says "; and the same running doctor, exiting with the helper's status"
+  fails "...but the helper is bash's child, not the program's" 6 "the helper's parent is"
+}
 
 case_3words_01_no_app() {
   forwarder "$apps/good"

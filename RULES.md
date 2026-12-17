@@ -169,7 +169,7 @@ is not checked there.
     that file's text, embedded when it is built, exactly as the README gives
     it, its step after the update an `rk_after_update` in `TEXT` ahead of
     the file's. One that runs it, and finds `/bin/bash`
-    itself can't be started (its exec, or its doctor's spawn, fails), runs
+    itself can't be started (its update's exec, or its doctor's, fails), runs
     nothing and exits 1, saying only this line, word for word, for its update
     and its doctor alike, never the system's words for why:
     `Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install.`
@@ -181,10 +181,13 @@ is not checked there.
     (1 when a check of the kit's is off, 128 + N after a signal N), else 1
     when one of its own is off, else 0. A bash program calls
     `rk_doctor_forward "$0" WORDS`, which returns that status for its own
-    checks to follow; a program in another language runs
-    `/bin/bash -c TEXT releasekit-forward doctor APP PROGRAM WORDS` as its
-    child, with the four trapped, never ignored, until bash has ended, since
-    a signal sent to the program alone is the program's to wait out. It
+    checks to follow; a program in another language execs
+    `/bin/bash -c TEXT releasekit-forward doctor --own-checks ENTRY APP PROGRAM WORDS`
+    and traps nothing itself: bash, in the program's own process, waits the
+    four out while the helper runs, then execs `PROGRAM ENTRY STATUS`, the
+    program's own checks given the helper's status, which exit by the same
+    rule (with no checks of its own, it leaves out `--own-checks ENTRY`, and
+    bash exits with the helper's status). It
     says ReleaseKit's doctor lines on stderr, word for word, with none there:
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
     and with one there that can't be run:

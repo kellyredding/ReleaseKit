@@ -128,7 +128,7 @@ An app moving from 0.8 changes what each of these touches:
   kit's line when bash itself can't be started** ("A program in another
   language"): `Error: /bin/bash can't be started, so this copy of APP can't
   update itself or check its install.`, exit 1, for its update's exec and
-  its doctor's spawn alike, where 0.8.0 gave it no words and it said its
+  its doctor's alike, where 0.8.0 gave it no words and it said its
   own, or nothing. A bash app changes nothing.
 - **A stand-in helper in an app's own tests that does its work on any
   words still passes the start check, by doing that work during it**
@@ -206,13 +206,20 @@ An app moving from 0.8 changes what each of these touches:
   doctor at once and left the helper running with nothing waiting for it.
   `make forwarder-test`'s check 4, given `--doctor` (or `--doctor-command`),
   now sends its lone `SIGINT` and `SIGTERM` to the doctor too, so a doctor
-  that doesn't forward that way fails it: a program that runs
-  `releasekit-forward doctor` as its child traps the four around that run
-  ("A program in another language"); a doctor that turned the helper's
-  status into 1 exits with it; and a doctor of the app's own that passes a
-  lone signal on, ends before the helper, or execs it moves onto the kit's
-  forwarder. A bash app on `rk_doctor_forward` changes nothing but its
-  vendored copy, and, where an off check of its own sets the status to 1
+  that doesn't forward that way fails it: a program in another language
+  execs `/bin/bash -c TEXT releasekit-forward doctor --own-checks ENTRY APP
+  PROGRAM WORDS` and traps nothing, its own checks moving to `PROGRAM ENTRY
+  STATUS`, which bash execs once the helper has ended, given its status ("A
+  program in another language"); a doctor that turned the helper's status
+  into 1 exits with it; and a doctor of the app's own that passes a lone
+  signal on, ends before the helper, or execs it moves onto the kit's
+  forwarder. The form changed again before 0.9.0 was tagged: a program that
+  runs `releasekit-forward doctor` as its child with the four trapped around
+  it, as this README gave it for a while, passes check 4 but now fails check
+  6, the helper bash's child rather than the program's, so it drops its traps
+  and the child and execs as above. A bash app on `rk_doctor_forward`
+  changes nothing but its vendored copy, and, where an off check of its own
+  sets the status to 1
   whatever the helper's was (0.8.0's `own_checks || status=1`), keeps a
   status of the helper's that isn't 0 instead (`if ! own_checks && [
   "$status" = 0 ]; then status=1; fi`). An app with no doctor changes
@@ -267,9 +274,9 @@ An app moving from 0.8 changes what each of these touches:
   ignores `SIGPIPE` as it starts, Crystal's, handed that on to bash, the
   helper and its installer, so they erred writing to a closed pipe where
   they would end; it now fails those checks until it sets `SIGPIPE` back
-  just before it execs bash or starts the helper (`Signal::PIPE.reset`,
-  "A program in another language"), and after a doctor's run ignores it
-  again. bash can't do it for the program. A bash app, and a program that
+  just before it execs bash, for its update and its doctor alike
+  (`Signal::PIPE.reset`, "A program in another language"). bash can't do it
+  for the program. A bash app, and a program that
   leaves `SIGPIPE` alone, changes nothing.
 - **`bin/package` aims every build at `RK_MIN_MACOS`** ("Every build aims at
   `RK_MIN_MACOS`"): it exports `MACOSX_DEPLOYMENT_TARGET` as
@@ -2375,8 +2382,9 @@ a build tool's daemon.
     doctor, if it has one, runs `releasekit-update --doctor` (with
     `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
     record, so it passes none) through the same forwarder,
-    `rk_doctor_forward` or `releasekit-forward doctor` as a child ("The
-    app's `doctor`, when it has one"), and adds only its own checks, never
+    `rk_doctor_forward`, or an exec of `releasekit-forward doctor
+    --own-checks ENTRY` ("The app's `doctor`, when it has one"), and adds
+    only its own checks, never
     its own of the record, versions, stamps, signer, privacy grants or
     Launch Services. The doctor is on demand only: an app's
     `rk_after_install` never runs its doctor, since the installer's own
@@ -3209,7 +3217,7 @@ out nothing itself:
 
 ```text
 /bin/bash -c TEXT releasekit-forward update APP PROGRAM [WORD]...
-/bin/bash -c TEXT releasekit-forward doctor APP PROGRAM [WORD]...
+/bin/bash -c TEXT releasekit-forward doctor [--own-checks ENTRY] APP PROGRAM [WORD]...
 ```
 
 `APP` is the app's name for its lines (`RK_DISPLAY_NAME`, else `RK_TOOL`),
@@ -3228,23 +3236,28 @@ to the program, so that step is bash's, an `rk_after_update` the program puts in
 the file's own text (a line of its own, then the file), which bash runs
 whether a helper started or not (`not-started`), reading what it
 needs from the environment the program gives bash, never from words spliced
-into the text. For the doctor it runs bash as a child, as its own checks
-follow: bash says ReleaseKit's doctor line when there is no helper, and its
-second when the one there can't be run, and otherwise execs the helper with
-`--doctor` and the words, so the helper is the program's child and its
-status the child's. While that child runs, the program traps `SIGINT`,
-`SIGQUIT`, `SIGHUP` and `SIGTERM` with a handler that does nothing, and puts
-each back once it has ended, so it waits out each as its update does: a
-signal sent to the program alone is the program's, and no shell it starts
-can wait one out for it. A trap, never an ignore: an exec resets a trapped
-signal to its default but keeps an ignored one, so bash and the helper start
-with each one's default, and a Ctrl-C or a `TERM` to the process group still
-ends the helper, the doctor exiting 128 + N once its own checks have run.
-Sourced, the file runs nothing; run any other way, it exits 2 with its
-usage.
+into the text. For the doctor it execs bash too, never runs it as a child,
+`--own-checks ENTRY` after `doctor`, `ENTRY` a word of the program's own
+that runs its own checks (`doctor-own-checks`, say, left out of its help):
+bash keeps the program's process and runs the helper with `--doctor` and the
+words as its child, waiting out `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM`
+while it runs as for the update, says ReleaseKit's doctor line when there is
+no helper and its second when the one there can't be run, and then execs
+`PROGRAM ENTRY STATUS`, `STATUS` the helper's (128 + N when a signal N ended
+it, 1 after either line). So the helper is the program's child, a signal
+sent to the program alone is bash's to wait out, and the program traps
+nothing: its own checks start afresh in the same process, each signal at its
+default, and exit with `STATUS` when it isn't 0, else 1 when one of their
+own is off, else 0, so a Ctrl-C or a `TERM` to the process group still ends
+the helper and the doctor exits 128 + N once its own checks have run. They
+get no word but `STATUS`: what they need of the doctor's words the program
+puts in the environment it gives bash, which the exec keeps. A program with
+no checks of its own leaves out `--own-checks ENTRY`, and bash exits with
+the helper's status. Sourced, the file runs nothing; run any other way, it
+exits 2 with its usage.
 
-Should `/bin/bash` itself not start, the exec for the update or the spawn
-for the doctor failing, no line of bash's can be said, so the program says
+Should `/bin/bash` itself not start, the exec for the update or the doctor
+failing, no line of bash's can be said, so the program says
 the kit's line for that, word for word, on stderr, and exits 1, running
 nothing and never saying the system's words for why, for its update and its
 doctor alike:
@@ -3262,13 +3275,12 @@ always starts where the test runs.
   (the path from the source file), and calls `Signal::PIPE.reset`, then
   `Process.exec("/bin/bash", ["-c", RK_FORWARD, "releasekit-forward",
   "update", "Example Tool", Process.executable_path.not_nil!] + words)`; its
-  doctor runs the same with `doctor` through `Process.run`, its input,
-  output and error inherited, between `Signal::PIPE.reset` and
-  `Signal::PIPE.ignore`, with `STOP = [Signal::INT, Signal::QUIT,
-  Signal::HUP, Signal::TERM]` trapped around it, `STOP.each { |signal|
-  signal.trap { } }` before and `STOP.each(&.reset)` in an `ensure` after,
-  and reads the
-  status, 128 + N when a signal N ended bash. Crystal ignores `SIGPIPE` as it starts, and neither
+  doctor execs the same after the same reset, `"doctor", "--own-checks",
+  "doctor-own-checks"` in place of `"update"`, and traps nothing. Its `main`
+  takes `doctor-own-checks STATUS` first of all, `when "doctor-own-checks"
+  then exit own_checks(ARGV[1].to_i)`, where `own_checks(status)` runs the
+  checks and returns `status` when it isn't 0, else 1 when one is off, else
+  0. Crystal ignores `SIGPIPE` as it starts, and neither
   `Process.exec` nor `Process.run` sets it back (OBSERVED, Crystal 1.18.2),
   so without the reset bash, the helper and its installer all start with it
   ignored: the forwarder test's checks 2 and 6 fail. bash can't set it back
@@ -3283,16 +3295,16 @@ always starts where the test runs.
   string literal (`let rkForward = #"""` … `"""#`, from a Makefile step or a
   build-tool plugin, before `swift build`), and calls `execv("/bin/bash",
   …)` with the same words, `Bundle.main.executablePath` as `PROGRAM`; its
-  doctor starts the same through `Process` and waits for it, with a handler
-  that does nothing set for each of the four just before the run,
-  `let stop = [SIGINT, SIGQUIT, SIGHUP, SIGTERM]; let before = stop.map {
-  signal($0, { _ in }) }`, and each put back once it has ended,
-  `for (number, handler) in zip(stop, before) { signal(number, handler) }`,
-  reading 128 + N when `terminationReason` is `.uncaughtSignal`. With a step
+  doctor execs the same with `"doctor", "--own-checks", "doctor-own-checks"`,
+  setting no handler for any signal, and its entry point runs its own checks
+  first of all when `CommandLine.arguments[1]` is `doctor-own-checks`, given
+  `Int32(CommandLine.arguments[2])`, exiting with it when it isn't 0, else 1
+  when one is off, else 0. One with no checks of its own, its doctor the
+  helper's alone, execs `"doctor"` with no `--own-checks`. With a step
   after the update, `let after = #"rk_after_update() { rm -f -- "$EXAMPLE_TOOL_MARK"; }"#`
   goes first, `after + "\n" + rkForward` as the text, and
   `setenv("EXAMPLE_TOOL_MARK", mark.path, 1)` just before the `execv`.
-  Right before the `execv`, it also gives the thread an empty signal mask,
+  Right before each `execv`, it also gives the thread an empty signal mask,
   `var none = sigset_t(); sigemptyset(&none); pthread_sigmask(SIG_SETMASK,
   &none, nil)`, and sets back to `SIG_DFL` each signal whose disposition the
   app changed (`signal(SIGPIPE, SIG_DFL)` after an ignore, say). An exec
@@ -3301,7 +3313,8 @@ always starts where the test runs.
   threads may be, hands bash, and through it the helper, a mask under which
   a `TERM` the helper sends itself, or its process group gets, never ends
   it: the forwarder test's check 4 fails. Any program that execs bash for
-  `releasekit-forward update`, whatever its language, does the same.
+  `releasekit-forward`, its update or its doctor, whatever its language,
+  does the same.
 
 The program finds nothing on `PATH` for it. Every app, bash included, holds
 its built program to all of the above, each line word for word, with
@@ -3357,11 +3370,15 @@ case "${1:-}" in
 esac
 ```
 
-A program in another language runs ReleaseKit's forwarder for it as a
-child, `/bin/bash -c TEXT releasekit-forward doctor APP PROGRAM [WORD]...`,
-with the four signals trapped until bash has ended ("A program in another
-language", below): a signal sent to the program alone is the program's own,
-which no shell it starts can wait out for it. `make forwarder-test` holds the
+A program in another language execs ReleaseKit's forwarder for it,
+`/bin/bash -c TEXT releasekit-forward doctor --own-checks ENTRY APP PROGRAM
+[WORD]...`, and traps nothing ("A program in another language", above): bash
+keeps the program's process, so a signal sent to the program alone is bash's
+to wait out, and once the helper has ended it execs `PROGRAM ENTRY STATUS`,
+the program's own checks, given the helper's status. One that ran bash as a
+child instead would have to wait the signals out itself, as no shell it
+starts can for it, and the helper would be bash's child, not the program's,
+which check 6 fails. `make forwarder-test` holds the
 doctor to all of this when the app adds `--doctor` to
 `RK_FORWARDER_TEST_ARGS` (or `--doctor-command`, for a doctor that is a
 flag): check 4's lone `SIGINT` and `SIGTERM`, and checks 6 to 8.

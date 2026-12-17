@@ -11,17 +11,17 @@
 # built, as bash's command (README.md, "A program in another language"):
 #
 #   /bin/bash -c TEXT releasekit-forward update APP PROGRAM [WORD]...
-#   /bin/bash -c TEXT releasekit-forward doctor APP PROGRAM [WORD]...
+#   /bin/bash -c TEXT releasekit-forward doctor [--own-checks ENTRY] APP PROGRAM [WORD]...
 #
 # APP its name, PROGRAM its own executable's path and WORDS the ones after
-# its update or doctor. For update the program execs bash, which keeps its
-# process and runs the helper as its child, as rk_update_forward does; for
-# doctor it runs bash as its child, trapping SIGINT, SIGQUIT, SIGHUP and
-# SIGTERM until bash has ended, as rk_doctor_forward waits them out, then its
-# own checks, and bash, once the helper is there and starts, execs it, so the
-# helper is the program's child and its status bash's. A step of the
-# program's own after the update goes in an rk_after_update defined in TEXT
-# ahead of this file's.
+# its update or doctor. The program execs bash for either, which keeps its
+# process and runs the helper as its child, waiting out SIGINT, SIGQUIT,
+# SIGHUP and SIGTERM, as rk_update_forward and rk_doctor_forward do. For the
+# doctor, once the helper has ended, or a line said there is none it can run,
+# bash execs `PROGRAM ENTRY STATUS`, the program's own checks, given the
+# helper's status (1 after a line), or with no --own-checks exits with it. A
+# step of the program's own after the update goes in an rk_after_update
+# defined in TEXT ahead of this file's.
 
 # This forwarder's release, the README status line's, handed to the helper
 # alone as RK_FORWARD_RELEASE: releasekit-update ignores it, and
@@ -252,23 +252,23 @@ rk_update_forward() {
 # Run as bash's command, the text of this file, by a program in another
 # language (above): never when sourced, which runs nothing.
 if [[ -z "${BASH_SOURCE[0]:-}" && "$0" == releasekit-forward ]]; then
+  rkuf_entry=""
+  if [[ "${1:-}" == doctor && "${2:-}" == --own-checks ]]; then
+    rkuf_entry="${3:-}"
+    set -- doctor "${@:4}"
+    [[ -n "$rkuf_entry" ]] || set --
+  fi
   if [[ $# -lt 3 || ( "$1" != update && "$1" != doctor ) ]]; then
-    echo "usage: bash -c TEXT releasekit-forward update|doctor APP PROGRAM [WORD]..." >&2
+    echo "usage: bash -c TEXT releasekit-forward update APP PROGRAM [WORD]..." >&2
+    echo "       bash -c TEXT releasekit-forward doctor [--own-checks ENTRY] APP PROGRAM [WORD]..." >&2
     exit 2
   fi
   RK_DISPLAY_NAME="$2"
   if [[ "$1" == update ]]; then
     rk_update_forward "$3" "${@:4}"
   fi
-  rkuf_folder="$(rk_update_forward_folder "$3")"
-  if [[ ! -e "$rkuf_folder/releasekit-update" ]]; then
-    rk_doctor_forward_line "$RK_DISPLAY_NAME" "$rkuf_folder" >&2
-    exit 1
-  fi
-  if ! rk_update_forward_runnable "$rkuf_folder/releasekit-update" \
-    || ! rk_update_forward_starts "$rkuf_folder/releasekit-update"; then
-    rk_doctor_forward_cant_run_line "$RK_DISPLAY_NAME" "$rkuf_folder" >&2
-    exit 1
-  fi
-  RK_FORWARD_RELEASE="$rkuf_release" exec "$rkuf_folder/releasekit-update" --doctor "${@:4}"
+  rkuf_status=0
+  rk_doctor_forward "$3" "${@:4}" || rkuf_status=$?
+  [[ -n "$rkuf_entry" ]] || exit "$rkuf_status"
+  exec "$3" "$rkuf_entry" "$rkuf_status"
 fi

@@ -319,16 +319,18 @@ says how in its README commit.
   the README gives it, and ReleaseKit's forwarder, which every app hands
   over through (`RULES.md`, rule 13), asks it.
 - An app's doctor waits out a signal sent to it alone as its update does,
-  and only the program itself can: a signal sent to a process is that
-  process's, and no shell it starts can catch one for it. So
+  and only the program's own process can: a signal sent to a process is
+  that process's, and no shell it starts as a child can catch one for it. So
   `rk_doctor_forward` runs the helper through `rk_update_forward_run`, the
   same traps as `rk_update_forward`'s, and returns; and a program in
-  another language that runs `releasekit-forward doctor` as its child traps
-  the four itself around that run, the bash text unchanged: bash execs the
-  helper, so the helper is the program's child (check 6). An exec of bash for
-  the doctor, as for the update, would never give the program back for its
-  own checks. Its status is the helper's when that isn't 0, so check 4's
-  lone run, whose helper exits 4, holds a doctor to it whatever its own
+  another language execs bash for `releasekit-forward doctor --own-checks
+  ENTRY`, as for the update, so the program's process is bash's, which
+  waits the four out through `rk_doctor_forward` and runs the helper as its
+  child (check 6), then execs `PROGRAM ENTRY STATUS` to give the program back
+  for its own checks. The program traps nothing: one that ran bash as a child
+  had to trap the four itself, and made the helper bash's child, not its own,
+  which check 6 fails. Its status is the helper's when that isn't 0, so check
+  4's lone run, whose helper exits 4, holds a doctor to it whatever its own
   checks find in the sandbox. Check 4 runs the doctor's lone signals first,
   so a doctor that fails them pays for none of the update's runs.
 - `test/forwarder`'s stand-in sends check 4's lone signals to the program,

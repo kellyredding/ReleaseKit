@@ -527,14 +527,17 @@ rkt_check "rk_wait_for_op, the account variable unset: refused at once naming it
 waits_for_op RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com
 rkt_check "rk_wait_for_op, an account: asks op for it, as RK_OP_WAIT_TRIES caps" \
   eval 'test "$(rkt_calls op)" = 2 && grep -qx "vault list --account example.1password.com" "$rkt_tmp/logs/op"'
-# Every line it printed is one the README quotes, new-key there as WHO, its
-# lines' wrapping aside.
+# Every line it printed is one the README quotes, new-key there as WHO and
+# op's error, when given, as ERROR, its lines' wrapping aside.
+# Usage: readme_quotes_it [OP'S ERROR]
 readme_quotes_it() {
-  local readme line
+  local readme line quoted
   readme="$(tr -s ' \n' '  ' <"$rkt_root/README.md")"
   [ -s "$rkt_tmp/out" ] || return 1
   while IFS= read -r line; do
-    [[ "$readme" == *"${line//new-key/WHO}"* ]] || { echo "        README.md doesn't quote: $line" >&2; return 1; }
+    quoted="$line"
+    [ -z "${1:-}" ] || quoted="${quoted//"$1"/ERROR}"
+    [[ "$readme" == *"${quoted//new-key/WHO}"* ]] || { echo "        README.md doesn't quote: $line" >&2; return 1; }
   done <"$rkt_tmp/out"
 }
 rkt_check "rk_wait_for_op, never approved: the README quotes its three lines" \
@@ -550,6 +553,73 @@ env -i PATH="$system_path" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMP
 rkt_check "rk_wait_for_op, no op on PATH: stops at once, 1, with the missing-op line alone, RK_OP_ENDED left as found" \
   test "$(( $(date +%s) - rkt_started < 10 ))/$(cat "$rkt_tmp/stdout")/$(cat "$rkt_tmp/out")" = "1/status 1 ended [unset]/Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what new-key needs."
 rkt_check "rk_wait_for_op, no op on PATH: the README quotes its line" readme_quotes_it
+
+# Signed out, at the first ask or partway through the wait: it stops at the
+# sign-out with signing's lines for it, asking and pausing no more, as
+# rk_op_ask does. On op-ask-spec's made-up clock, so no case waits: date
+# prints RKT_CLOCK and sleep moves it on by its whole seconds, while op
+# answers each ask with the next line of RKT_ANSWERS ("ok" succeeds; anything
+# else is its last line of error), each ask and pause written in turn to
+# RKT_TIMELINE. No cap on the asks, and signing's default wait and pause.
+clockbin="$rkt_tmp/clockbin"
+mkdir -p "$clockbin"
+cat >"$clockbin/date" <<'EOF'
+#!/bin/bash
+cat "$RKT_CLOCK"
+EOF
+cat >"$clockbin/sleep" <<'EOF'
+#!/bin/bash
+echo "sleep $1" >>"$RKT_TIMELINE"
+whole="${1%%.*}"
+echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
+EOF
+cat >"$clockbin/op" <<'EOF'
+#!/bin/bash
+echo ask >>"$RKT_TIMELINE"
+n="$(grep -c '^ask$' "$RKT_TIMELINE")"
+line="$(sed -n "${n}p" "$RKT_ANSWERS")"
+[ -n "$line" ] || line="$(tail -n 1 "$RKT_ANSWERS")"
+[ "$line" != ok ] || exit 0
+echo "op's earlier line" >&2
+echo "$line" >&2
+exit 1
+EOF
+chmod +x "$clockbin/date" "$clockbin/sleep" "$clockbin/op"
+# Usage: waits_on_clock BASH: rk_wait_for_op under BASH, the clock at 0.
+waits_on_clock() {
+  echo 0 >"$rkt_tmp/clock"
+  : >"$rkt_tmp/timeline"
+  rkt_status=0
+  env -i PATH="$clockbin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
+    RKT_ANSWERS="$rkt_tmp/answers" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
+    SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com "$1" -c '. "$RKT_SCRIPTS/signing-env.sh"
+      rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}] error [${RK_OP_ERROR-unset}]"' \
+    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+}
+timeline() { tr '\n' ' ' <"$rkt_tmp/timeline"; }
+signed_out="[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions"
+signed_out_lines="Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what new-key needs. op said: $signed_out
+Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+wait_shells=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || wait_shells+=("$BASH")
+for wait_shell in "${wait_shells[@]}"; do
+  wait_bash="$("$wait_shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  printf '%s\n' "$signed_out" >"$rkt_tmp/answers"
+  waits_on_clock "$wait_shell"
+  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): stops at once, 1, after one ask and no pause, RK_OP_ENDED and RK_OP_ERROR left as found" \
+    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask "
+  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): signing's two lines for a sign-out alone, with op's last line" \
+    test "$(cat "$rkt_tmp/out")" = "$signed_out_lines"
+  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): the README quotes its lines" readme_quotes_it "$signed_out"
+  printf '%s\n' "[ERROR] not yet" "[ERROR] not yet" "$signed_out" "[ERROR] not yet" >"$rkt_tmp/answers"
+  waits_on_clock "$wait_shell"
+  rkt_check "rk_wait_for_op, signed out mid-wait ($wait_bash): stops at the sign-out, 1, with no ask or pause after it" \
+    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask sleep 3 ask sleep 3 ask "
+  rkt_check "rk_wait_for_op, signed out mid-wait ($wait_bash): its waiting lines, then signing's two for a sign-out, never the never-approved line" \
+    test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to continue...
+Waiting up to 2 minutes for it; Ctrl-C stops.
+$signed_out_lines"
+done
 
 # rk_signing_done, from an app's script: the report under set -e, stopped at
 # its failing line, its status ignored, and the caller's set -e as it was.

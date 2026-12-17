@@ -121,12 +121,13 @@ rk_signing_account() {
 # It asks again for as long as signing waits (RK_SIGNING_WAIT, RK_SIGNING_PAUSE
 # apart), and no more than RK_OP_WAIT_TRIES, a whole number above 0, when set.
 # Refuses at once, with rk_require_signing_account's lines, when there is no
-# account to ask for, and with rk_op_say_ended's line for a missing op when op
-# isn't on PATH (status 127), as rk_op_ask does.
+# account to ask for; stops at once, with rk_op_say_ended's lines, when op
+# isn't on PATH (status 127) or says its CLI isn't signed in
+# (rk_op_signed_out), at the first ask or any later one, as rk_op_ask does.
 # Usage: rk_wait_for_op <the caller's name>
 rk_wait_for_op() {
   local who="$1" tries="" bound start attempt=0 status
-  local RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_ENDED=""
+  local RK_OP_PAUSE="${RK_SIGNING_PAUSE-}" RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_ENDED="" RK_OP_ERROR=""
   rk_require_signing_account "$who" || return 1
   if [[ "${RK_OP_WAIT_TRIES:-}" =~ ^[0-9]+$ ]] && (( 10#$RK_OP_WAIT_TRIES > 0 )); then
     tries=$(( 10#$RK_OP_WAIT_TRIES ))
@@ -136,10 +137,16 @@ rk_wait_for_op() {
   while :; do
     attempt=$(( attempt + 1 ))
     status=0
-    op vault list --account "$(rk_signing_account)" >/dev/null 2>&1 || status=$?
+    # op's errors kept, its output dropped: the last line is what it said.
+    RK_OP_ERROR="$(op vault list --account "$(rk_signing_account)" 2>&1 >/dev/null)" || status=$?
     (( status != 0 )) || return 0
+    RK_OP_ERROR="${RK_OP_ERROR##*$'\n'}"
     if (( status == 127 )); then
       RK_OP_ENDED=missing
+    elif rk_op_signed_out "$RK_OP_ERROR"; then
+      RK_OP_ENDED=signedout
+    fi
+    if [[ -n "$RK_OP_ENDED" ]]; then
       rk_op_say_ended "$who"
       return 1
     fi

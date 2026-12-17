@@ -211,7 +211,9 @@ says how in its README commit.
   always runs to its end. Every wait is built on `scripts/op-ask.sh`:
   signing's, a key source's and an app's own scripts' on its `rk_op_ask`, and
   `rk_wait_for_op` on its pieces (`rk_op_bound`, `rk_op_now`, `rk_op_left`,
-  `rk_op_pause`, `rk_op_say_waiting`). `rk_wait_for_op` is
+  `rk_op_pause`, `rk_op_say_waiting`, and `rk_op_signed_out` and
+  `rk_op_say_ended`, so a sign-out ends it at once as it ends
+  `rk_op_ask`). `rk_wait_for_op` is
   `bin/signing-identity`'s, and an app's own script's that needs `op` for
   something other than a signing (README, "The 1Password wait, for a script of
   the app's own"); it keeps a loop and lines of its own only because

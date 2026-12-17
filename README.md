@@ -1769,6 +1769,12 @@ script in its lines.
 - **Without `op` it stops at once,** after one ask, with signing's line for a
   missing `op`: "Nothing was signed: 1Password's CLI (op) isn't installed at
   this machine, so nothing can provide what WHO needs."
+- **When `op` says its CLI isn't signed in,** which no approval changes, it
+  stops at once, at the first ask or partway through the wait, with signing's
+  lines for it: "Nothing was signed: 1Password's CLI isn't signed in at this
+  machine, so no approval can provide what WHO needs. op said: ERROR" and "Check
+  that the 1Password app is running and unlocked, with its command-line
+  integration on, then run it again."
 - **It returns 0 or 1 and calls no hook,** so `rk_wait_for_op WHO || exit 1`
   is safe, and the script says anything only it knows itself.
 

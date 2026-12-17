@@ -94,8 +94,8 @@ cases would fail every time.
   side, comma-separated (`RKT_ONLY_SPEC=sign-spec,vendor-spec`).
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
-- **A spec in parts:** the package and release specs are four files each,
-  `test/package-*-spec` and `test/release-core-*-spec`, so they run side by
+- **A spec in parts:** the package specs are seven files and the release
+  specs four, `test/package-*-spec` and `test/release-core-*-spec`, so they run side by
   side. Each has a sample app and a scratch folder of its own, and shares its
   setup through `test/lib/package-setup.sh` or `test/lib/release-core-setup.sh`;
   a case goes in the part whose subject it is, with nothing of an earlier case's

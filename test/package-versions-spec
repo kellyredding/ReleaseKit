@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers the manifest's
+# own archs, min_macos and binary_versions lines, and the versions an app's
+# rk_binary_version gives. Its own sample app and scratch folder; the setup is
+# lib/package-setup.sh. gh, op, security and codesign are fakes (codesign signs
+# ad hoc for real), PATH holds nothing else but the system's, and HOME is a
+# sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-versions-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+
+echo "package-core: the manifest's own fields"
+
+package
+rkt_check "archs, min_macos and binary_versions follow the checksum, one line each" \
+  test "$(sed -n '/"binary_sha256"/,/"bundles"/p' "$pkg/manifest.json" | sed -n '2,4p' | tr '\n' '|')" \
+  = '  "archs": "arm64",|  "min_macos": "14",|  "binary_versions": {"sample-tool": "0.0.1"},|'
+rkt_check "RK_TOOL's version is VERSION's, never asked of the app" eval '! grep -q "^binary version sample-tool" "$RKT_HOOKS"'
+# This build is the one "no privacy grant" reads too: an app that sets none
+# packages the same as the line above's, so it isn't built twice.
+rkt_check "no privacy grant: none recorded" eval '! grep -q privacy_grants "$pkg/manifest.json"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION=2.1.0
+rkt_check "rk_binary_version: another binary's version, by name, beside RK_TOOL's" \
+  manifest_has '  "binary_versions": {"sample-copy": "2.1.0", "sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool"
+rkt_check "rk_binary_version printing nothing: that binary isn't listed" \
+  manifest_has '  "binary_versions": {"sample-tool": "0.0.1"},'
+package RKT_COPIES="sample-copy=sample-tool" RKT_HELPERS="sample-copy" RKT_COPY_VERSION=2.1.0
+rkt_check "a helper: never asked, never listed" \
+  eval 'manifest_has "  \"binary_versions\": {\"sample-tool\": \"0.0.1\"}," && ! grep -q "^binary version sample-copy" "$RKT_HOOKS"'
+package RKT_COPIES="sample-copy=sample-tool" RKT_COPY_VERSION="two"
+rkt_check "rk_binary_version printing what isn't a version: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s version for bin/sample-copy is '"'"'two'"'"', not a version like 1.2.3."'
+package RKT_COPIES="sample-copy=sample-tool" RKT_VERSION_FAILS=1
+rkt_check "rk_binary_version failing: refused in plain words, stopped at its failing command" \
+  eval 'test "$rkt_status" = 1 && rkt_says "the app'"'"'s version for bin/sample-copy couldn'"'"'t be read; nothing was packaged." \
+    && rkt_not_says "rk_binary_version" && ! grep -q "never reached" "$RKT_HOOKS"'
+
+rkt_done package-versions-spec

@@ -2503,6 +2503,10 @@ given relative to it (`.example-tool/installing`):
    each of check 5's four that can't be run, so nothing the app held
    outlives an update that never started.
 
+Without `--after-removes`, check 9 is reported not checked (`ok    9 not
+checked: …`), as the installer test reports its check 6 under
+`wrapped=false`, so a run's lines say what it left out.
+
 The stand-in logs and exits, and answers `--start-check` as
 `releasekit-update` does; nothing is installed and nothing of the real
 helper runs. Vendored, it reads the lines from the vendored

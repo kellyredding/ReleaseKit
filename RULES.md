@@ -196,7 +196,8 @@ is not checked there.
       given `--doctor`, 6 to 8 hold its doctor the same way, both doctor
       lines included; and given `--after-removes PATH`, 9 holds its step
       after the helper to running once the helper has ended, and when none
-      started too, so nothing it held outlives an update that never started.
+      started too, so nothing it held outlives an update that never started;
+      without it, 9 is reported not checked.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

@@ -68,7 +68,8 @@
 #      runs and gone once the program has ended, after the helper exits 0 or
 #      3, a signal ends it, or Ctrl-C reaches the process group; and gone too
 #      once it has ended when no helper started (none beside it, or each of
-#      check 5's four that can't be run)
+#      check 5's four that can't be run); without --after-removes, check 9 is
+#      reported not checked
 #
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
@@ -462,6 +463,8 @@ if [ -n "$fw_after" ]; then
       || fw_fail "9 with ${fw_how#*:}, so no helper started, ~/$fw_after is still there once the program has ended: remove it in rk_after_update, which runs then too, given not-started"
   done
   fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and when no helper started (none beside it, or one that can't be run)"
+else
+  fw_ok "9 not checked: no --after-removes, so the app names no step of its own after the update"
 fi
 
 fw_passed=true

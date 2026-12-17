@@ -489,7 +489,15 @@ check: lint releasekit-check
   arguments (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`,
   `--retired` for each file it no longer installs, and `--certificate` with
   `--authority` for an installer that pins). It exits with the installer
-  test's status.
+  test's status. `--version-cmd` names the link on `PATH`
+  (`.local/bin/APP`), the command a person types, and `--expect` the root's
+  own file (`.APP/bin/APP`), as above, never the other way round: through
+  the link, `--version` proves the link runs the installed binary, each
+  `--helper` is held beside the file the link resolves to, and `--force`'s
+  rename is read through it, while the root's file, an `--expect`, is held
+  unmoved by the up-to-date run. The other way, `--expect` takes a link to
+  nothing, or to another copy, and that run's check holds the link, not the
+  binary.
 - **`make forwarder-test`** runs `vendor/ReleaseKit/test/forwarder
   $(RK_FORWARDER_TEST_ARGS)`, `--app APP`, `--doctor` when the app has a
   doctor, `--update-command` and `--doctor-command` when they are flags

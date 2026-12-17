@@ -524,6 +524,17 @@ rkt_check "the assembly's header names main" grep -qx "# Assembled from install.
 # shellcheck disable=SC2016 # expanded by the vendored scripts' own bash
 rkt_run "$untagged" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_kit vendor/ReleaseKit/scripts'
 rkt_check "a gate's record holds the kit as main and the commit" test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/main $main_commit"
+# A copy of main another checkout's bin/vendor wrote: test/forwarder left out,
+# its sums matching, as for a tag above; the refusal names the commit.
+cp -R "$untagged" "$rkt_tmp/untagged-short"
+rm -rf "${rkt_tmp:?}/untagged-short/vendor/ReleaseKit/test/forwarder"
+(cd "$rkt_tmp/untagged-short/vendor/ReleaseKit" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort \
+  | while IFS= read -r f; do shasum -a 256 "$f"; done) >"$rkt_tmp/sums"
+mv "$rkt_tmp/sums" "$rkt_tmp/untagged-short/vendor/ReleaseKit/SHA256SUMS"
+rkt_run "$rkt_tmp/untagged-short" vendor/ReleaseKit/bin/check
+rkt_check "a copy of main missing a path it vendors: bin/check fails, naming main's commit to vendor from" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: vendor/ReleaseKit/test/forwarder is missing, though ReleaseKit main at ${main_commit:0:12} vendors it: this copy was vendored from a checkout at another commit; vendor again from a checkout at main'"'"'s ${main_commit:0:12}"'
+rm -rf "${rkt_tmp:?}/untagged-short"
 rkt_git -C "$snapshot" commit -q --allow-empty -m "on main, not pushed"
 unpushed="$(git -C "$snapshot" rev-parse HEAD)"
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$unpushed"

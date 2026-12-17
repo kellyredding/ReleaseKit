@@ -114,10 +114,16 @@ case "$rkv_mode" in
       fi
     done < "$rkv_sums"
     # Every path this release vendors, whatever bin/vendor wrote the copy: one
-    # from a checkout at another tag took that release's paths.
+    # from a checkout at another tag took that release's paths. A copy of an
+    # untagged commit of main names that commit, as bin/vendor does.
+    rkv_release="${rkv_tag:-?}" rkv_another="another tag" rkv_at="${rkv_tag:-the tag}"
+    if [[ "$rkv_tag" == main ]]; then
+      rkv_commit="$(sed -n 2p "$rkv_vendor/VERSION" | tr -d '[:space:]')"
+      rkv_release="main at ${rkv_commit:0:12}" rkv_another="another commit" rkv_at="main's ${rkv_commit:0:12}"
+    fi
     while IFS= read -r rkv_path; do
       [[ -e "$rkv_vendor/$rkv_path" ]] \
-        || rkv_failures+=("vendor/ReleaseKit/$rkv_path is missing, though ReleaseKit ${rkv_tag:-?} vendors it: this copy was vendored from a checkout at another tag; vendor again from a checkout at ${rkv_tag:-the tag}")
+        || rkv_failures+=("vendor/ReleaseKit/$rkv_path is missing, though ReleaseKit $rkv_release vendors it: this copy was vendored from a checkout at $rkv_another; vendor again from a checkout at $rkv_at")
     done < <(rkv_paths)
     (cd "$rkv_vendor" && find . -type f ! -path ./SHA256SUMS | sed 's|^\./||') > "$rkv_found"
     while IFS= read -r rkv_file; do

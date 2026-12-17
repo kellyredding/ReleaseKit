@@ -612,7 +612,7 @@ if declare -F rk_after_build >/dev/null; then
   set -e
   if (( rkp_after_status != 0 )); then
     tail -40 "$rkp_after_log" >&2
-    echo "bin/package: the app's own step after the build failed; nothing was signed or packaged. Its log: $rkp_after_log" >&2
+    echo "bin/package: the app's own step after the build failed; nothing was packaged or signed. Its log: $rkp_after_log" >&2
     exit "$rkp_after_status"
   fi
 fi

@@ -729,7 +729,7 @@ It runs in a subshell under `set -e`, its input `/dev/null`, its output in
 `after-build.log` under `RK_LOG_DIR`, shown only when it fails, and `rk_say`
 reaching the terminal. A non-zero status stops the packaging with that
 status, nothing signed: `bin/package: the app's own step after the build
-failed; nothing was signed or packaged. Its log: PATH`.
+failed; nothing was packaged or signed. Its log: PATH`.
 
 The manifest records how it was signed, `"signing": "op"` or `"adhoc"`, and,
 signed with the release identity, that identity's pin, the SHA-1 signing held

@@ -620,7 +620,7 @@ rkt_check "no helper to build: packages, RK_UPDATE_BUILT empty" \
   eval 'test "$rkt_status" = 0 && grep -qx "after build helper none" "$RKT_HOOKS"'
 package RKT_AFTER_BUILD=fail
 rkt_check "a failing command in the step: stops the packaging there, exit 1, saying so" \
-  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s own step after the build failed; nothing was signed or packaged. Its log: "'
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s own step after the build failed; nothing was packaged or signed. Its log: "'
 rkt_check "...under set -e, the step's next line never run" eval '! grep -q "never reached" "$RKT_HOOKS"'
 rkt_check "...its log shown" rkt_says "the step's noise"
 rkt_check "...naming neither the hook nor a status" eval 'rkt_not_says "rk_after_build" && rkt_not_says "exit 1"'

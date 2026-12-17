@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check, and the app's own lines, are expanded when they run
+# shellcheck disable=SC2016,SC2034 # each eval'd check, and the app's own lines, are expanded when they run, their variables read then
 # package-core.sh's package jobs (RK_PACKAGE_JOBS) through the sample app,
 # signing ad hoc: each a make target run beside the build every time, a gate's
 # record that spares the gates sparing none of them, what one built run by
-# rk_after_build, a failing one stopping the package before anything is
-# signed, and the words RK_PACKAGE_JOBS refuses. gh, op, security and codesign
-# are fakes (codesign signs ad hoc for real), PATH holds nothing else but the
-# system's, and HOME is a sandbox.
+# rk_after_build, which waits for a slow package gate, a failing one stopping
+# the package before anything is signed, and the words RK_PACKAGE_JOBS
+# refuses. gh, op, security and codesign are fakes (codesign signs ad hoc for
+# real), PATH holds nothing else but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-spec.XXXXXX")"
@@ -49,6 +49,7 @@ printf '%s\n' \
   '  echo "build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
   '  [ -z "${RKT_BUILD_CHECK:-}" ] || rk_gate_check build-specs rkt_build_specs' \
   '  rkt_sample_rk_build' \
+  '  [ -z "${RKT_GATE_GO:-}" ] || echo "build ended" >>"$RKT_HOOKS"' \
   '}' \
   'rkt_build_specs() { echo "build-specs ran" >>"$RKT_HOOKS"; [ "$RKT_BUILD_CHECK" != fail ]; }' \
   'rk_after_build() {' \
@@ -63,6 +64,13 @@ printf '%s\n' '' '.PHONY: smoke-build' 'smoke-build:' \
   '	@if [ -n "$$RKT_MEETS" ]; then : >"$$RKT_MEETS/job-started"; i=0; while [ ! -e "$$RKT_MEETS/build-started" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done; fi' \
   '	@[ -z "$$RKT_JOB_FAILS" ]' \
   '	@mkdir -p "$$RKT_SMOKE_DIR" && printf "#!/bin/sh\necho \"smoke ran\"\n" >"$$RKT_SMOKE_DIR/smoke" && chmod +x "$$RKT_SMOKE_DIR/smoke"' \
+  >>"$app/Makefile"
+# slow-gate, a gate that ends only once the spec creates RKT_GATE_GO (up to a
+# minute), saying it started in RKT_GATE_STARTED and, as it ends, in RKT_HOOKS.
+printf '%s\n' '' '.PHONY: slow-gate' 'slow-gate:' \
+  '	@: >"$$RKT_GATE_STARTED"' \
+  '	@i=0; while [ ! -e "$$RKT_GATE_GO" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done' \
+  '	@echo "slow-gate ended" >>"$$RKT_HOOKS"' \
   >>"$app/Makefile"
 printf 'installer=own\n' >>"$app/releasekit.conf"
 rkt_git -C "$app" commit -qam "sample-tool's package job for the spec"
@@ -95,6 +103,39 @@ rkt_check "the job and the build side by side, each waiting to see the other sta
 package RKT_PACKAGE_JOBS=""
 rkt_check "no job: none named, none run" \
   eval 'test "$rkt_status" = 0 && rkt_not_says "Running beside the build" && test -z "$(hook_line "smoke-build ran")"'
+
+echo "package-core: rk_after_build waits for a slow package gate"
+
+# The package runs in the background, its only gate slow-gate, which ends once
+# this spec creates its file. The spec does that only after the build and the
+# job have ended, the gate has started, and rk_after_build has not run, so
+# nothing here depends on how long anything takes. Usage: slow_gate_ready.
+slow_started="$rkt_tmp/slow-gate-started" slow_go="$rkt_tmp/slow-gate-go"
+slow_gate_ready() {
+  local i=0
+  until grep -qx "build ended" "$RKT_HOOKS" && [ -x "$RKT_SMOKE_DIR/smoke" ] && [ -e "$slow_started" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 600 ] || return 1
+    sleep 0.1
+  done
+}
+: >"$RKT_HOOKS"
+: >"$rkt_tmp/logs/codesign"
+rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}" "${slow_started:?}" "${slow_go:?}"
+(cd "$app" && env RKT_PACKAGE_GATES=slow-gate RKT_GATE_STARTED="$slow_started" RKT_GATE_GO="$slow_go" \
+  bin/package --local --sign adhoc --out "$out") >"$rkt_tmp/out" 2>&1 &
+slow_pid=$!
+slow_ready=true slow_early=false
+slow_gate_ready || slow_ready=false
+[ -z "$(hook_line "after build")" ] || slow_early=true
+: >"$slow_go"
+rkt_status=0
+wait "$slow_pid" || rkt_status=$?
+rkt_check "rk_after_build waits for a slow package gate: run once, only after the gate ended" \
+  eval 'test "$slow_ready/$slow_early/$rkt_status" = true/false/0 && test -n "$(hook_line "slow-gate ended")" \
+    && test "$(hook_line "slow-gate ended")" -lt "$(hook_line "after build")" && test "$(grep -c "^after build$" "$RKT_HOOKS")" = 1 \
+    && test "$(hook_line "build ended")" -lt "$(hook_line "after build")" \
+    || { sed "s/^/        /" "$rkt_tmp/out" "$RKT_HOOKS" >&2; false; }'
 
 echo "package-core: a gate's record spares no package job"
 

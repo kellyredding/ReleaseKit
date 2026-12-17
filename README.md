@@ -133,6 +133,16 @@ An app moving from 0.7 changes what each of these touches:
   `RK_KEY_SOURCE_PATH="${EXAMPLE_TOOL_KEY_SOURCE_PATH:-}"`, or nothing at all
   with `RK_KEY_SOURCE_PATH` exported, in each signer's shell profile, as
   0.7.0 already allowed.
+- **A run of `rk_side_by_side` nested inside a job ends once and at once when
+  the outer run stops it,** on bash 5.3 as on 3.2: it no longer takes the
+  outer run's traps, which bash 5.3 shows inside a job, for its caller's, so
+  it stops its own jobs, says "Interrupted: …" once and ends by the signal.
+  Before, it ran its interrupt again and again until the outer run killed it
+  at the end of the grace, printing thousands of "Interrupted." lines (Ctrl-C
+  during a package whose `rk_build` runs one). And a stop's grace,
+  `RK_SIDE_BY_SIDE_GRACE`, is kept by the clock as well as by its count of
+  polls, so a busy machine no longer stretches 10 s past 20. Nothing for an
+  app to change; a job that works around either can drop the workaround.
 
 ### What 0.7.0 breaks
 
@@ -1928,7 +1938,7 @@ reaches ReleaseKit.
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`) | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run a gate with one set there, before any runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
-| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`; anything but a whole number is warned of in one line, and 10 holds |
+| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |
 | `RK_DEVICE_SOURCES` | `device-push.sh` | yes, for a push | what the build is made from, files or folders: a bash array, one path an element, so a path may hold a space (`RK_DEVICE_SOURCES=("$root/src" "$root/build.gradle")`), or words: the build is stale when a file under one is newer than it; one that isn't there is refused |

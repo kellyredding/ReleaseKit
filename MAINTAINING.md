@@ -285,6 +285,16 @@ says how in its README commit.
   3.2), the signal sent with the caller's trap back never ran that trap.
   `test/side-by-side-spec` holds each, under both bashes, and checks that no
   process a job started outlives a run by the pids the jobs record.
+- The caller's traps the runner puts back are read with `trap -p` alone, then
+  stripped of the runner's own (`rk_sbs_interrupt`): MEASURED (bash 5.3), a
+  subshell's `trap -p` shows its parent's traps until it sets one, so a run
+  nested in a job took the outer run's for its caller's and ran its own
+  interrupt again until the outer stop killed it; and bash 3.2 shows no traps
+  in a pipeline's subshell, so piping `trap -p` itself would lose the
+  caller's. A stop's grace is bounded by `SECONDS` as well as by its count of
+  polls, whichever comes first: a poll on a busy machine takes far longer
+  than its sleep, and the count alone once stretched 10 s past 20, while a
+  stand-in `sleep` that returns at once still ends the wait by the count.
 - A gate's record is written by the gate's own last line and nothing else
   (`scripts/gate-record --passed`, which refuses outside make): make stops a
   recipe at its first failing line, so that line is reached only by a pass.

@@ -88,7 +88,10 @@
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
 # with no helper beside the program, checks 5 and 8 fail if it does too. Exits 1 at the first failure, keeping the sandbox for
-# inspection; 2 for words it doesn't take.
+# inspection; 2 for words it doesn't take. The stand-in judges the program
+# once it has settled, never after a moment, and waits for that only so long
+# (10 seconds), a guard against a hang: should the wait run out, the check is
+# reported not checked, the machine too busy to tell, and the run exits 3.
 set -euo pipefail
 
 fw_usage() {
@@ -191,6 +194,16 @@ fw_fail() {
   echo "forwarder: the sandbox is kept for inspection: $fw_sandbox" >&2
   exit 1
 }
+# The check running, for a line that can't say which.
+fw_check=0
+# The stand-in gave up waiting for the program to settle: neither a pass nor a
+# failure, so the run proves nothing and exits 3, never passing.
+fw_busy() {
+  printf 'BUSY  %s not checked: this machine was too busy for the program to settle within %s seconds, so the check proved nothing; run the test again once the machine is less busy\n' \
+    "$fw_check" "$fw_settle_wait"
+  fw_passed=true
+  exit 3
+}
 
 fw_bin="$fw_sandbox/app/bin"
 fw_copy="$fw_bin/$(basename "$fw_program")"
@@ -207,10 +220,11 @@ chmod +x "$fw_copy"
 # what the behaviour file beside it says: exit N, a signal's name, which it
 # kills itself with, or GROUP-SIGNAL: that signal to its whole process group,
 # the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
-# SIGHUP), after which it gives the program a moment to end before it does,
-# notes whether the program was still there as it ended, and ends of the
-# signal; or ALONE-N: a SIGTERM and then a SIGINT to the program alone, noting
-# either if it reaches the helper, then the same moment and note, and exit N.
+# SIGHUP), after which it ends of the signal; or ALONE-N: once the program has
+# settled, a SIGTERM and then a SIGINT to the program alone, noting either if
+# it reaches the helper, then exit N. Before it ends, each waits for the
+# program to end or settle, never for a moment, and notes whether it was still
+# there.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -230,20 +244,108 @@ fi
   if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
 } >>"$log"
 how="$(cat "$here/behaviour")"
+read -r test_pid <"$here/../../forwarder.pid"
+read -r settle_wait <"$here/../../settle-wait"
+# Waits for a command of its own started in the background, by wait alone:
+# bash never runs an INT trap that came while a command in the foreground (a
+# sleep, a ps) ran on and exited 0, and a trap that runs ends a wait early.
+waited() {
+  while kill -0 "$1" 2>/dev/null; do wait "$1"; done
+}
+# The table of processes, pid, parent, state and process group a line, read
+# at one moment.
+processes="$here/../../processes"
+snapshot() {
+  ps -A -o pid=,ppid=,stat=,pgid= >"$processes" 2>/dev/null &
+  waited "$!"
+}
+# The program is the process this test started: the helper's parent, or the
+# one above it that this test is the parent of (a program that runs ReleaseKit's
+# forwarder as a child of its own). chain holds it and each process between it
+# and the helper. A program that exec'd the helper is the helper itself, its
+# parent this test, which is never signalled.
+program=$$ chain=" " gone=false
+snapshot
+pid=$PPID
+while [ "$pid" != "$test_pid" ] && [ "$pid" -gt 1 ]; do
+  chain=" $pid$chain"
+  program=$pid
+  parent=1
+  while read -r p pp _; do [ "$p" != "$pid" ] || parent=$pp; done <"$processes"
+  pid=$parent
+done
+# None of its parents is this test's: the program has already ended, and left
+# the helper to another.
+[ "$pid" = "$test_pid" ] || program=$PPID chain=" " gone=true
+# The program's count of Unix system calls so far, in calls, empty once it
+# has ended: proc_info's PROC_PIDTASKINFO (SYS_proc_info 336, call 2, flavor
+# 4), pti_syscalls_unix in <sys/proc_info.h>'s struct proc_taskinfo.
+calls() {
+  /usr/bin/perl -e '$b = "\0" x 96; syscall(336, 2, $ARGV[0] + 0, 4, 0, $b, 96) == 96 or exit 1;
+    print((unpack "Q6 l12", $b)[13], "\n")' "$program" >"$here/../../calls" 2>/dev/null &
+  waited "$!"
+  calls=""
+  read -r calls <"$here/../../calls" || calls=""
+}
+# What the program must have moved past before it counts as settled: the count
+# of its system calls read just before something that wakes it (a signal sent
+# it, a child of its own seen), or -1 when nothing has.
+since=-1
+# Whether the program has settled: ended, or each process of the chain asleep
+# (S or I) with no child but the next one down, so nothing it does is still
+# under way, the program having made a system call since anything that woke it
+# and none while the table was read. MEASURED (macOS 26.6): ps's sig and
+# sigmask columns read 0 with a signal pending and blocked, and ps shows a
+# process that traps the signal sent it asleep (S) after kill has returned and
+# before its trap has run, so neither tells that it has acted on one; the
+# count of its calls moves once it has.
+settled() {
+  local p pp st state="" busy=false before
+  [ "$chain" != " " ] || return 0
+  calls
+  before=$calls
+  snapshot
+  calls
+  while read -r p pp st _; do
+    case "$chain" in
+      *" $p "*)
+        [ "$p" != "$program" ] || state=$st
+        case "$st" in [SI]*) ;; *) busy=true ;; esac ;;
+      *) case "$chain" in *" $pp "*) [ "$p" = $$ ] || busy=true ;; esac ;;
+    esac
+  done <"$processes"
+  case "$state" in ""|Z*) return 0 ;; esac
+  if $busy || [ -z "$before" ] || [ "$calls" != "$before" ]; then
+    since=${before:-$since}
+    return 1
+  fi
+  [ "$before" -gt "$since" ]
+}
+# Waits for the program to settle, polling its state, never for a moment, or
+# with --or-got for this helper to get a signal it passed on. The wait is a
+# guard against a hang alone, settle-wait's seconds: run out, it is noted for
+# the test, which then says the machine was too busy to tell, never ok.
+settle() {
+  local start=$SECONDS noted=false
+  until { [ "${1:-}" = --or-got ] && $got; } || settled; do
+    if [ $((SECONDS - start)) -ge "$settle_wait" ]; then
+      echo "the program never settled" >>"$log"
+      return 1
+    fi
+    $noted || echo "the program was at work as the helper waited" >>"$log"
+    noted=true
+    sleep 0.01 &
+    waited "$!"
+  done
+  # A point at which a trap of its own still pending runs.
+  : &
+  waited "$!"
+}
 # Whether the program that started it is still there: one that has ended but
 # not yet been waited for is not.
 there() {
-  kill -0 "$PPID" 2>/dev/null || return 1
-  case "$(ps -o stat= -p "$PPID" 2>/dev/null)" in Z*) return 1 ;; esac
-}
-# Gives the program a moment to end before the helper does, and goes on at
-# once when it has.
-window() {
-  local i
-  for i in 1 2 3 4 5 6; do
-    there || return 0
-    sleep 0.05
-  done
+  ! $gone && kill -0 "$program" 2>/dev/null || return 1
+  case "$(ps -o stat= -p "$program" 2>/dev/null)" in Z*) return 1 ;; esac
 }
 # Says whether the program was there at the moment the helper ends, then that
 # it has: what the test reads, so that when it looks makes no difference.
@@ -251,11 +353,20 @@ ends() {
   if there; then echo "the program was there" >>"$log"; fi
   echo "helper ended" >>"$log"
 }
+got=false
 case "$how" in
   GROUP-*)
     sig="${how#GROUP-}"
-    got=false
     trap 'got=true' "$sig"
+    # The signal reaches the program too only when it shares this group.
+    snapshot
+    mine="" theirs=""
+    while read -r p _ _ g; do
+      [ "$p" != $$ ] || mine=$g
+      [ "$p" != "$program" ] || theirs=$g
+    done <"$processes"
+    calls
+    [ -z "$mine" ] || [ "$mine" != "$theirs" ] || since=${calls:--1}
     kill -s "$sig" 0
     # Short sleeps, not one of 5 seconds, so the signal is acted on within a
     # moment; and the helper ends of it outside the trap, where bash lets it.
@@ -265,38 +376,31 @@ case "$how" in
     done
     $got || exit 99
     trap - "$sig"
-    window
+    settle
     ends
     kill -s "$sig" $$
     sleep 5
     exit 99 ;;
   ALONE-*)
     # Neither is the helper's to act on: one passed on to it is noted, and it
-    # runs on to its end, as it would have. The program is the helper's
-    # parent, unless it exec'd the helper, which is then the program itself,
-    # its parent this test, which is never signalled.
-    got=false
+    # runs on to its end, as it would have. Each is sent once the program has
+    # settled, so it is waiting on the helper, alone, and judged once it has
+    # settled again: OBSERVED (/bin/bash 3.2), a TERM and an INT that reached
+    # bash together in `wait` once left its TERM trap never run.
     trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
     trap 'got=true; echo "helper got SIGTERM" >>"$log"' TERM
-    program="$PPID"
-    [ "$PPID" != "$(cat "$here/../../forwarder.pid")" ] || program=$$
-    kill -s TERM "$program"
-    kill -s INT "$program"
-    # window's moment, in builtins and sleeps waited for by wait alone: bash
-    # never runs an INT trap that came while a command in the foreground (a
-    # sleep, a ps, a grep) ran on and exited 0. It ends at once when the
-    # program ends or passes one on; one that waits them out, as it should,
-    # can only be given the whole of it.
-    for _ in 1 2 3 4 5 6; do
-      kill -0 "$PPID" 2>/dev/null || break
-      ! $got || break
-      sleep 0.05 &
-      wait "$!"
-    done
+    if settle; then
+      for sig in TERM INT; do
+        calls
+        since=${calls:--1}
+        kill -s "$sig" "$program"
+        settle --or-got || break
+      done
+    fi
     ends
     exit "${how#ALONE-}" ;;
 esac
-window
+settle
 ends
 case "$how" in
   [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
@@ -307,6 +411,17 @@ chmod +x "$fw_sandbox/releasekit-update"
 # This test's own process, the parent of every program it runs, which the
 # stand-in never signals.
 echo "$$" >"$fw_sandbox/forwarder.pid"
+# How long the stand-in waits for the program to settle before it gives up, a
+# guard against a hang alone. RKT_FORWARDER_SETTLE_WAIT shortens it for this
+# kit's own spec, and only under its harness's marker, RK_SANDBOX.
+fw_settle_wait=10
+if [ "${RK_SANDBOX:-}" = 1 ] && [ -n "${RKT_FORWARDER_SETTLE_WAIT:-}" ]; then
+  case "$RKT_FORWARDER_SETTLE_WAIT" in
+    *[!0-9]*) echo "forwarder: RKT_FORWARDER_SETTLE_WAIT takes whole seconds, not '$RKT_FORWARDER_SETTLE_WAIT'" >&2; exit 2 ;;
+  esac
+  fw_settle_wait="$RKT_FORWARDER_SETTLE_WAIT"
+fi
+echo "$fw_settle_wait" >"$fw_sandbox/settle-wait"
 # The release the stand-in requires the forwarder to name on each run, read
 # from the update-forward.sh vendored beside this test, so of the same tag.
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
@@ -375,18 +490,21 @@ fw_run() {
   fw_pid=$!
   set +m
   wait "$fw_pid" || fw_status=$?
-  # A helper the program left running is given 5 seconds to end, so no run
-  # overlaps the next; then whether the program was still there when the
-  # helper ended, which is what waiting for it means.
+  # A helper the program left running is waited for until it says it ended,
+  # or nothing run from the copy's folder is left, the helper or a fork about
+  # to become it, so no run overlaps the next; a minute at most, against a
+  # hang. Then whether the program was still there when the helper ended,
+  # which is what waiting for it means.
   fw_waited=false
   case "$how" in
     none|unexecutable|not-a-program|foreign|no-nul) ;;
     *)
       local tries=0
-      while ! grep -qx "helper ended" "$fw_log" && [ "$tries" -lt 100 ]; do
+      while ! grep -qx "helper ended" "$fw_log" && pgrep -f -- "$fw_bin/" >/dev/null && [ "$tries" -lt 1200 ]; do
         sleep 0.05
         tries=$((tries + 1))
       done
+      ! grep -qx "the program never settled" "$fw_log" || fw_busy
       if grep -qx "the program was there" "$fw_log"; then fw_waited=true; fi ;;
   esac
 }
@@ -626,14 +744,17 @@ fw_check_9() {
 
 [ "$fw_only" -le 1 ] || echo "forwarder: --only-check $fw_only: checks 1 to $((fw_only - 1)) are not run (a spec's aid, not a pass of them)"
 for fw_n in 1 2 3 4 5; do
+  fw_check=$fw_n
   [ "$fw_n" -lt "$fw_only" ] || "fw_check_$fw_n"
 done
 if $fw_doctor; then
   for fw_n in 6 7 8; do
+    fw_check=$fw_n
     [ "$fw_n" -lt "$fw_only" ] || "fw_check_$fw_n"
   done
 fi
 if [ -n "$fw_after" ]; then
+  fw_check=9
   [ 9 -lt "$fw_only" ] || fw_check_9
 else
   fw_ok "9 not checked: no --after-removes, so the app names no step of its own after the update"

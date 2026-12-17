@@ -331,11 +331,32 @@ says how in its README commit.
   lone run, whose helper exits 4, holds a doctor to it whatever its own
   checks find in the sandbox. Check 4 runs the doctor's lone signals first,
   so a doctor that fails them pays for none of the update's runs.
-- `test/forwarder`'s stand-in sends check 4's lone signals to its parent,
-  which checks 1 and 6 hold to be the program. A program that exec'd the
-  helper leaves it no parent but the test itself, which it must never
-  signal, so it signals itself then, the program it has become, and the
-  signal is noted as having reached the helper.
+- `test/forwarder`'s stand-in sends check 4's lone signals to the program,
+  the process the test started, found up the helper's parents. A program
+  that exec'd the helper leaves it no parent but the test itself, which it
+  must never signal, so it signals itself then, the program it has become,
+  and the signal is noted as having reached the helper.
+- The stand-in judges the program once it has settled, never after a moment:
+  ended, or asleep with no child but the one the helper runs under, read from
+  one `ps -A` snapshot, so its state and its children are of one moment. It
+  sends the lone signals only once the program has settled, so a forwarder
+  is always waiting on the helper when they come, and judges once it has
+  settled again, so one starved of CPU, or with work of its own in a trap,
+  is judged on what it did, not on how fast. MEASURED (macOS 26.6): `ps`'s
+  `sig` and `sigmask` columns read 0 even with a signal pending and blocked,
+  so a signal not yet acted on is read from the state alone; that a signal
+  posted to a sleeping process wakes it is the kernel's (inferred, not
+  measured). The wait is a guard against a hang alone, 10 seconds: run out,
+  the check is reported not checked, the machine too busy to tell, and the
+  run exits 3, never passing, so a busy machine neither passes a broken
+  forwarder nor fails a correct one. `RKT_FORWARDER_SETTLE_WAIT` shortens it
+  for the kit's own spec, honoured only under `RK_SANDBOX=1`, as
+  `RKT_SKIP_INSTALL_TEST` is; no app sets it. The stand-in's other waits are
+  counted in its own polls, each of which runs any trap pending, so a busy
+  machine only makes them longer; and the test waits for a helper the
+  program left running until it says it ended or nothing run from the
+  copy's folder is left, a minute at most against a hang, never for a fixed
+  time.
 - The release the forwarder names to the helper, `RK_FORWARD_RELEASE`, lives
   once, as `rkuf_release` in `scripts/update-forward.sh`: `test/forwarder`
   reads it from the `update-forward.sh` beside it, which `bin/check` holds to

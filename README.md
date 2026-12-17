@@ -2940,6 +2940,15 @@ The stand-in logs and exits, and answers `--start-check` as
 helper runs. Vendored, it reads the lines from the vendored
 `update-forward.sh`. It prints one line per check and exits 1 at the first
 failure, keeping the sandbox for inspection; 2 for words it doesn't take.
+It judges the program once the program has settled (ended, or asleep with
+nothing of its own under way), never after a moment, so a busy machine only
+makes it slower, and waits for that 10 seconds at most, a guard against a
+hang. Should the wait run out, it says the check was not checked, the
+machine too busy to tell, and exits 3, never passing:
+
+```text
+BUSY  4 not checked: this machine was too busy for the program to settle within 10 seconds, so the check proved nothing; run the test again once the machine is less busy
+```
 On every run it requires the release ReleaseKit's forwarder names to it, so
 a copy of the forwarder, in any language and every check kept, or one
 embedded from another release fails check 1 (check 6 for the doctor), saying

@@ -144,6 +144,22 @@ case_2fail_31_passes_term() {
   forwarder --app "Example Tool" --only-check 4 "$apps/passes-term"
   fails "passing a TERM sent to it alone on to the helper" 4 "a SIGTERM sent to the program alone reached the helper"
 }
+case_2fail_31b_passes_term_late() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/passes-term-late"
+  fails "passing a lone TERM on only once its trap's own work has ended" 4 "a SIGTERM sent to the program alone reached the helper"
+}
+case_2fail_31c_too_busy() {
+  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=0 \
+    "$rkt_root/test/forwarder" --app "Example Tool" --only-check 4 "$apps/passes-term-late"
+  rkt_check "the stand-in's wait for the program run out: check 4 not checked, the machine too busy, exit 3, never ok" \
+    eval 'test "$rkt_status" = 3 && rkt_says "BUSY  4 not checked: this machine was too busy for the program to settle within 0 seconds, so the check proved nothing; run the test again once the machine is less busy" \
+      && rkt_not_says "ok    4" && rkt_not_says "FAIL" && rkt_not_says "passes"'
+}
+case_2fail_31d_short_wait_outside_the_harness() {
+  rkt_run "$rkt_tmp" env -u RK_SANDBOX TMPDIR="$rkt_tmp/tmp" RKT_FORWARDER_SETTLE_WAIT=0 \
+    "$rkt_root/test/forwarder" --app "Example Tool" --only-check 4 "$apps/passes-term-late"
+  fails "RKT_FORWARDER_SETTLE_WAIT without the harness's marker, ignored" 4 "a SIGTERM sent to the program alone reached the helper"
+}
 case_2fail_32_doctor_untrapped() {
   forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-untrapped"
   fails "--doctor, releasekit-forward doctor run as a child with nothing trapped, ending at a lone TERM" 4 \

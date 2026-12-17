@@ -124,6 +124,14 @@ rm -f "$m"; rk_update_forward "$0" "$@"'
   # stand-in passes on a SIGINT so: bash, waiting, sometimes drops the trap.
   stand_in passes-term 'trap : INT QUIT HUP; trap '"'"'kill -s TERM "$c"'"'"' TERM; set -m; "$h" "$@" <&0 & c=$!
 while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
+  # The same, passing it on only once work of its own in the trap has ended: a
+  # child that waits until the stand-in helper has seen it at work, or has
+  # ended. A test that judged it after a moment, not once it had settled, never
+  # saw the TERM passed on.
+  stand_in passes-term-late 'log="${h%/*}/../../helper.log"; trap "t=1" INT QUIT HUP
+trap '"'"'(until grep -qx -e "the program was at work as the helper waited" -e "helper ended" "$log"; do sleep 0.01; done); kill -s TERM "$c"; t=1'"'"' TERM
+set -m; "$h" "$@" <&0 & c=$!
+while :; do t=; wait "$c"; s=$?; [ -n "$t" ] || break; done; exit "$s"'
   # Doctors that don't wait out a lone signal, their update rk_update_forward:
   # one that runs ReleaseKit's forwarder as releasekit-forward doctor through a
   # child bash and traps nothing, as 0.9.0's README gave a program in another

@@ -84,7 +84,7 @@ cases would fail every time.
   test`, and `swift test` hands the first to every spec it starts.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift` (the `package-*` specs,
-  `install-core`, `release-core-*`, the three `sign` parts), the rest after
+  `install-core`, `release-core-*`, the three `sign` parts, the five `compat` parts), the rest after
   them by name, so a long job never starts last. A spec that is slow in a part
   of its own starts that part first (`rkt_halves`' slow job).
 
@@ -95,13 +95,14 @@ cases would fail every time.
 - **Inside a spec,** `test/forwarder-spec` runs its cases side by side the same
   way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are thirteen files, the release
-  specs ten and the signing spec three, `test/package-*-spec`,
-  `test/release-core-*-spec` and `test/sign-{key,keychain,settings}-spec`, so
+  specs ten, the signing spec three and the compat spec five,
+  `test/package-*-spec`, `test/release-core-*-spec`,
+  `test/sign-{key,keychain,settings}-spec` and `test/compat-*-spec`, so
   they run side by side. Each has a scratch folder and a sandboxed `HOME` of
-  its own (a package or release part a sample app too), and shares its setup
-  through `test/lib/package-setup.sh` (the gates' parts also
-  `test/lib/package-gates-setup.sh`), `test/lib/release-core-setup.sh` or
-  `test/lib/sign-setup.sh`; a case goes in the part whose subject it is, with
+  its own (a package, release or compat part a sample app too), and shares its
+  setup through `test/lib/package-setup.sh` (the gates' parts also
+  `test/lib/package-gates-setup.sh`), `test/lib/release-core-setup.sh`,
+  `test/lib/sign-setup.sh` or `test/lib/compat-setup.sh`; a case goes in the part whose subject it is, with
   nothing of an earlier case's left for it to find.
 - **Both bashes side by side:** a spec that runs its cases under `/bin/bash`
   and the bash running it starts itself twice (`rkt_halves`, in
@@ -141,13 +142,15 @@ Releases are tags only; there are no GitHub releases.
 4. Tag that commit with a lightweight tag `vX.Y.Z`, push the tag, and confirm
    with `git ls-remote --tags origin vX.Y.Z`.
 
-`test/compat-spec` holds an app on the last minor's names, choices and hooks
-to that minor's output, byte for byte: its fixtures, `test/fixtures/compat`,
-were written by the spec run against that tag's scripts. A change that sets
-nothing new must leave them as they are, but for a line meant for every app,
-added to its fixture by hand and named in the spec's header. To move them to a new minor, run the
-spec from a clone at its tag with `RKT_WRITE_GOLDEN=DIR` and copy `DIR` in,
-in a commit of its own.
+The five `test/compat-*-spec` files (`package`, `signing`, `key-source`,
+`release` and `install`) hold an app on the last minor's names, choices and
+hooks to that minor's output, byte for byte, each golden compared by one of
+them: its fixtures, `test/fixtures/compat`, were written by the specs run
+against that tag's scripts. A change that sets nothing new must leave them as
+they are, but for a line meant for every app, added to its fixture by hand and
+named in `test/lib/compat-setup.sh`'s header. To move them to a new minor, run
+each of the five from a clone at its tag with `RKT_WRITE_GOLDEN=DIR` and copy
+`DIR` in, in a commit of its own.
 
 A minor release brings new surface or behaviour an app notices: a new hook, a
 new setting, a change in what a core refuses. A patch is a fix with neither.

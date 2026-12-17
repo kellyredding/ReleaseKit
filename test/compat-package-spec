@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# byte: the sample app's package and release helps, its ad hoc package, the
+# codesign calls it made and its manifest. Compared with fixtures/compat
+# (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-package-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/compat-setup.sh
+. "$here/lib/compat-setup.sh"
+
+echo "compat: an app on 0.5's settings, its help and its package"
+
+rkt_run "$app" bin/package --help
+same package-help "$rkt_tmp/out"
+rkt_run "$app" bin/release --help
+same release-help "$rkt_tmp/out"
+
+: >"$rkt_tmp/logs/codesign"
+rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
+same package-adhoc "$rkt_tmp/out"
+same package-adhoc-codesign "$rkt_tmp/logs/codesign"
+mkdir -p "$rkt_tmp/unpacked"
+tar -xzf "$rkt_tmp/dist/$RKT_ASSET" -C "$rkt_tmp/unpacked"
+same manifest "$rkt_tmp/unpacked/sample-tool/manifest.json"
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-package-spec

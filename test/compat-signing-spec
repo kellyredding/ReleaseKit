@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# byte, when it signs with 1Password at this machine: failing and never
+# provided, signed out, waited for by a bad setting, a key source's identity
+# refused, missing before the build, and a toolchain it can't build with.
+# Compared with fixtures/compat (RKT_WRITE_GOLDEN=DIR writes there instead).
+# The setup is lib/compat-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-signing-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/compat-setup.sh
+. "$here/lib/compat-setup.sh"
+
+echo "compat: an app on 0.5's settings, signing"
+
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-op-never-provided
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 RKT_OP_ERROR="[ERROR] You are not currently signed in." \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-op-signed-out
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 RKT_SIGNING_WAIT=soon \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-op-bad-wait
+rkt_run "$app" "${signing[@]}" RKT_FOUND_SHA1=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF \
+  bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-key-source-not-pinned
+
+# local_sign=op with neither op nor a key source, refused before the build.
+compat_no_op_bin
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bin/package --local --out "$rkt_tmp/dist-op"
+same_with_status package-local-op-missing
+rkt_run "$app" env RKT_CANT_BUILD=1 bin/package --preflight
+same_with_status package-cant-build
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-signing-spec

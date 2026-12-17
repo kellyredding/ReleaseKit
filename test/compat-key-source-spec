@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# byte, with a key source another app installed: signing, standing in for op
+# where local_sign=op finds none, and too old, so 1Password at this machine
+# signs. Compared with fixtures/compat (RKT_WRITE_GOLDEN=DIR writes there
+# instead). The setup is lib/compat-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-key-source-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/compat-setup.sh
+. "$here/lib/compat-setup.sh"
+
+echo "compat: an app on 0.5's settings, an installed key source"
+
+compat_no_op_bin
+# A key source another app installed, at RK_KEY_SOURCE_PATH, its command only
+# in the sandbox's ~/.local/bin: signing, standing in for op where
+# local_sign=op finds none, and too old, so 1Password at this machine signs.
+key_source="$HOME/.stand-in-signer/key-source.sh"
+mkdir -p "$HOME/.stand-in-signer" "$HOME/.local/bin"
+chmod go-w "$HOME" "$HOME/.stand-in-signer"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-signer"
+chmod +x "$HOME/.local/bin/stand-in-signer"
+# Usage: stand_in_key_source [old], old leaving out rk_key_source_possible.
+stand_in_key_source() {
+  # shellcheck disable=SC2016 # expanded when the file is sourced
+  {
+    printf '%s\n' \
+      'declare -F rk_op_ask rk_op_say_ended rk_op_hook >/dev/null || return 0' \
+      'RK_KEY_SOURCE_COMMAND=stand-in-signer' \
+      'RK_KEY_SOURCE_NAME="the stand-in signer"' \
+      'rk_key_source_way() { echo "$2'"'"'s key comes from the stand-in signer"; }' \
+      'rk_key_source() { printf "stand-in p12" >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }' \
+      'rk_key_done() { echo "The stand-in signer heard: $*" >&2; }'
+    [ "${1:-}" = old ] || echo 'rk_key_source_possible() { return 0; }'
+  } >"$key_source"
+  chmod 644 "$key_source"
+}
+stand_in_key_source
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-installed-key-source
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
+  bin/package --local --out "$rkt_tmp/dist-op"
+same_with_status package-installed-key-source-no-op
+stand_in_key_source old
+rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 bin/package --local --sign op --out "$rkt_tmp/dist-op"
+same_with_status package-installed-key-source-old
+rm -f "${key_source:?}"
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-key-source-spec

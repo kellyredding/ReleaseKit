@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# byte, when it releases: a dry run and its codesign calls, its approval
+# refused, and an approval source another app installed, its help, its refusal
+# and, too old, the refusal of a real release. Compared with fixtures/compat
+# (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-release-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/compat-setup.sh
+. "$here/lib/compat-setup.sh"
+
+echo "compat: an app on 0.5's settings, releasing"
+
+mkdir -p "$HOME/.local/bin"
+chmod go-w "$HOME"
+: >"$rkt_tmp/logs/codesign"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run \
+  --message "The notes look good. Release sample  tool 0.0.1, please." --words "Release sample  tool 0.0.1, please."
+same_with_status release-dry-run
+same release-dry-run-codesign "$rkt_tmp/logs/codesign"
+rkt_run "$app" "${signing[@]}" bin/release --dry-run --message "Release the stand-in app." --words "Release the stand-in app."
+same_with_status release-not-approved
+
+# An approval source another app installed, at RK_APPROVAL_SOURCE_PATH, its
+# command only in the sandbox's ~/.local/bin: its help, its refusal, and too
+# old, which refuses a real release.
+approval_source="$HOME/.stand-in-approver/approval-source.sh"
+mkdir -p "$HOME/.stand-in-approver"
+chmod go-w "$HOME/.stand-in-approver"
+printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-approver"
+chmod +x "$HOME/.local/bin/stand-in-approver"
+# Usage: stand_in_approval_source [old], old guarded on a function no
+# ReleaseKit has.
+stand_in_approval_source() {
+  local guard="rk_die rk_say rk_usage_die rk_refuse_unless_named"
+  [ "${1:-}" != old ] || guard="$guard rk_from_a_later_release"
+  # shellcheck disable=SC2016 # expanded when the file is sourced
+  printf '%s\n' \
+    "declare -F $guard >/dev/null || return 0" \
+    'RK_APPROVAL_SOURCE_COMMAND=stand-in-approver' \
+    'stand_in_words=""' \
+    'rk_app_option() {' \
+    '  case "$1" in' \
+    '    --approving-words) [ $# -ge 2 ] || rk_usage_die "--approving-words needs the words"; stand_in_words="$2"; RK_OPTION_TAKES=2 ;;' \
+    '    *) return 1 ;;' \
+    '  esac' \
+    '}' \
+    'rk_approve() {' \
+    '  rk_refuse_unless_named "$stand_in_words" "$stand_in_words" "the stand-in approver'"'"'s message"' \
+    '  RK_RECORD_LINE="Approved by the stand-in approver: $stand_in_words"' \
+    '}' \
+    'rk_approval_help() { echo "  --approving-words TEXT   the words that approve the release"; }' \
+    >"$approval_source"
+  chmod 644 "$approval_source"
+}
+stand_in_approval_source
+rkt_run "$app" env RKT_NO_APPROVAL_HOOKS=1 bin/release --help
+same_with_status release-help-approval-source
+rkt_run "$app" "${signing[@]}" RKT_NO_APPROVAL_HOOKS=1 bin/release --dry-run --approving-words "Release the stand-in app."
+same_with_status release-approval-source-not-approved
+stand_in_approval_source old
+rkt_run "$app" "${signing[@]}" RKT_NO_APPROVAL_HOOKS=1 bin/release
+same_with_status release-approval-source-old
+rm -f "${approval_source:?}"
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-release-spec

@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# byte, when its installer installs: the assembled installer run as a release
+# installs it, from the archive, through a fake gh, forced, previewed and asked
+# for help, through a fake curl, and refusing the ad hoc archive as it is; then
+# test/installer's lines and the vendored check. Compared with fixtures/compat
+# (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh;
+# the app with fetch=curl is made here, for these cases alone.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-install-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/compat-setup.sh
+. "$here/lib/compat-setup.sh"
+
+# The same app with fetch=curl, for its installer alone.
+curl_app="$rkt_tmp/app-curl"
+rkt_sample_app "$rkt_tmp/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
+printf '%s\n' "${installer_lines[@]}" >>"$curl_app/install.app.sh"
+"$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
+
+echo "compat: an app on 0.5's settings, installing"
+
+# The archive the installer installs, packaged as compat-package-spec packages
+# it, its output compared there.
+rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
+[ "$rkt_status" = 0 ] || { cat "$rkt_tmp/out" >&2; echo "  FAIL  the sample's package for the installer runs" >&2; exit 1; }
+
+# The assembled installer, run as a release installs it: from the archive, from
+# the release through a fake gh, forced, previewed, and asked for help; then
+# fetched through a fake curl; then refusing the ad hoc archive as it is. Its
+# fake codesign shows every signature as the pinned identity's.
+mkdir -p "$rkt_tmp/inst-bin" "$rkt_tmp/inst-gh-only"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-gh" "$rkt_tmp/dist/$RKT_ASSET"
+  cat <<'FAKE'
+printf '%s\n' "$*" >>"$fake_log"
+case "${1:-} ${2:-}" in
+  "auth status") exit 0 ;;
+  "release view") echo v0.0.1; exit 0 ;;
+  "release download")
+    shift 2
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --dir) dir="$2"; shift ;;
+        --pattern) case "$2" in *.sha256) cp "$fake_archive.sha256" "$dir/$2" ;; *) cp "$fake_archive" "$dir/$2" ;; esac; shift ;;
+      esac
+      shift
+    done
+    exit 0 ;;
+esac
+exit 1
+FAKE
+} >"$rkt_tmp/inst-bin/gh"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-curl" "$rkt_tmp/dist/$RKT_ASSET"
+  cat <<'FAKE'
+printf '%s\n' "$*" >>"$fake_log"
+url=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -*) ;;
+    *) url="$1" ;;
+  esac
+  shift
+done
+case "$url" in
+  https://github.com/example/sample-tool/releases/latest/download/*)
+    case "$url" in *.sha256) cp "$fake_archive.sha256" "$out" ;; *) cp "$fake_archive" "$out" ;; esac
+    exit 0 ;;
+esac
+echo "curl: (22) The requested URL returned error: 404" >&2
+exit 22
+FAKE
+} >"$rkt_tmp/inst-bin/curl"
+{
+  echo '#!/usr/bin/env bash'
+  printf 'fake_cert=%q\nfake_authority=%q\n' "$RKT_CERT" "$RKT_IDENTITY"
+  cat <<'FAKE'
+case " $* " in
+  *" -dv "*)
+    shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
+    printf '%s\n' "$shown" | awk -v a="Authority=$fake_authority" 'NR == 1 { print; print a; next } { print }' >&2 ;;
+  *" --extract-certificates="*)
+    for arg in "$@"; do
+      case "$arg" in --extract-certificates=*) printf '%s' "$fake_cert" >"${arg#--extract-certificates=}0" ;; esac
+    done ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac
+FAKE
+} >"$rkt_tmp/inst-bin/codesign"
+chmod +x "$rkt_tmp/inst-bin/gh" "$rkt_tmp/inst-bin/curl" "$rkt_tmp/inst-bin/codesign"
+ln -s "$rkt_tmp/inst-bin/gh" "$rkt_tmp/inst-gh-only/gh"
+: >"$rkt_tmp/logs/inst-gh"
+: >"$rkt_tmp/logs/inst-curl"
+# Usage: installs ARG..., with inst_home, inst_bin and inst_sh set
+installs() {
+  mkdir -p "$inst_home"
+  (cd "$rkt_tmp/tmp" && env -i HOME="$inst_home" PATH="$inst_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 bash -s -- "$@" --no-register <"$inst_sh") 2>&1
+  echo "exit $?"
+}
+inst_home="$rkt_tmp/home" inst_bin="$rkt_tmp/inst-bin" inst_sh="$app/install.sh"
+{
+  installs --from "$rkt_tmp/dist/$RKT_ASSET" || true
+  installs || true
+  installs --force || true
+  installs --preview || true
+  installs --help || true
+} >"$rkt_tmp/installs.out"
+same installer-runs "$rkt_tmp/installs.out"
+same installer-gh-calls "$rkt_tmp/logs/inst-gh"
+
+inst_home="$rkt_tmp/home-curl" inst_sh="$curl_app/install.sh"
+{
+  installs || true
+  installs || true
+  installs --help || true
+} >"$rkt_tmp/installs-curl.out"
+same installer-curl-runs "$rkt_tmp/installs-curl.out"
+same installer-curl-calls "$rkt_tmp/logs/inst-curl"
+
+inst_home="$rkt_tmp/home-unpinned" inst_bin="$rkt_tmp/inst-gh-only" inst_sh="$app/install.sh"
+installs --from "$rkt_tmp/dist/$RKT_ASSET" >"$rkt_tmp/installs-unpinned.out" || true
+same installer-refuses-unpinned "$rkt_tmp/installs-unpinned.out"
+
+printf '%s' "$RKT_CERT" >"$rkt_tmp/pinned.der"
+rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
+  --pass --no-register --expect .sample-tool/bin/sample-tool --expect .sample-tool/notes/sample-notes.txt \
+  --version-cmd .local/bin/sample-tool \
+  --helper .sample-tool/bin/releasekit-update --certificate "$rkt_tmp/pinned.der" --authority "$RKT_IDENTITY"
+same installer-test "$rkt_tmp/out"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+same vendor-check "$rkt_tmp/out"
+
+[ -n "$golden" ] && exit 0
+rkt_done compat-install-spec

@@ -198,7 +198,8 @@ chmod +x "$fw_copy"
 # what the behaviour file beside it says: exit N, a signal's name, which it
 # kills itself with, or GROUP-SIGNAL: that signal to its whole process group,
 # the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
-# SIGHUP), after which it takes a second to clean up and then ends of the
+# SIGHUP), after which it gives the program a moment to end before it does,
+# notes whether the program was still there as it ended, and ends of the
 # signal.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
@@ -217,17 +218,49 @@ fi
   if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
 } >>"$log"
 how="$(cat "$here/behaviour")"
+# Whether the program that started it is still there: one that has ended but
+# not yet been waited for is not.
+there() {
+  kill -0 "$PPID" 2>/dev/null || return 1
+  case "$(ps -o stat= -p "$PPID" 2>/dev/null)" in Z*) return 1 ;; esac
+}
+# Gives the program a moment to end before the helper does, and goes on at
+# once when it has.
+window() {
+  local i
+  for i in 1 2 3 4 5 6; do
+    there || return 0
+    sleep 0.05
+  done
+}
+# Says whether the program was there at the moment the helper ends, then that
+# it has: what the test reads, so that when it looks makes no difference.
+ends() {
+  if there; then echo "the program was there" >>"$log"; fi
+  echo "helper ended" >>"$log"
+}
 case "$how" in
   GROUP-*)
     sig="${how#GROUP-}"
-    # shellcheck disable=SC2064 # the signal's name, now
-    trap "sleep 1; echo 'helper ended' >>'$log'; trap - $sig; kill -s $sig \$\$; sleep 5; exit 99" "$sig"
+    got=false
+    trap 'got=true' "$sig"
     kill -s "$sig" 0
+    # Short sleeps, not one of 5 seconds, so the signal is acted on within a
+    # moment; and the helper ends of it outside the trap, where bash lets it.
+    for _ in $(seq 100); do
+      $got && break
+      sleep 0.05
+    done
+    $got || exit 99
+    trap - "$sig"
+    window
+    ends
+    kill -s "$sig" $$
     sleep 5
     exit 99 ;;
 esac
-sleep 1
-echo "helper ended" >>"$log"
+window
+ends
 case "$how" in
   [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
   *) exit "$how" ;;
@@ -297,18 +330,19 @@ fw_run() {
   fw_pid=$!
   set +m
   wait "$fw_pid" || fw_status=$?
-  # Whether the helper had ended when the program did; then a helper the
-  # program left running is given 5 seconds to end, so no run overlaps the next.
+  # A helper the program left running is given 5 seconds to end, so no run
+  # overlaps the next; then whether the program was still there when the
+  # helper ended, which is what waiting for it means.
   fw_waited=false
-  if grep -qx "helper ended" "$fw_log"; then fw_waited=true; fi
   case "$how" in
     none|unexecutable|not-a-program|foreign|no-nul) ;;
     *)
       local tries=0
-      while ! grep -qx "helper ended" "$fw_log" && [ "$tries" -lt 25 ]; do
-        sleep 0.2
+      while ! grep -qx "helper ended" "$fw_log" && [ "$tries" -lt 100 ]; do
+        sleep 0.05
         tries=$((tries + 1))
-      done ;;
+      done
+      if grep -qx "the program was there" "$fw_log"; then fw_waited=true; fi ;;
   esac
 }
 

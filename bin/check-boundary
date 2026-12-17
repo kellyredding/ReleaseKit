@@ -76,15 +76,44 @@ cb_placeholders() {
 cb_ph_find=()
 for cb_i in "${!cb_ph_re[@]}"; do cb_ph_find+=(-e "${cb_ph_re[$cb_i]}"); done
 
-# The text of FILE as the check reads it, less its placeholders: README.md and
-# MAINTAINING.md less the repository's URL, LICENSE less the holder's name on
-# its Copyright line. Usage: cb_text FILE
-cb_text() {
-  case "$1" in
-    README.md|MAINTAINING.md) sed 's#github\.com/kellyredding/ReleaseKit##g' "$1" ;;
-    LICENSE) sed -E 's/^(Copyright \(c\) [0-9]{4}(-[0-9]{4})?) Kelly Redding$/\1/' "$1" ;;
-    *) cat "$1" ;;
-  esac | cb_placeholders
+# The text of each FILE as the check reads it, less its placeholders: README.md
+# and MAINTAINING.md less the repository's URL, LICENSE less the holder's name
+# on its Copyright line. Every line comes out as "\001FILE-NUMBER:LINE\001TEXT",
+# a tag no placeholder reaches into, so one pass over all the files tells each
+# line's file and number afterwards. Usage: cb_text_tagged FILE...
+cb_text_tagged() {
+  awk '
+    FNR == 1 { fi++ }
+    {
+      line = $0
+      if (FILENAME == "./README.md" || FILENAME == "./MAINTAINING.md") {
+        gsub(/github\.com\/kellyredding\/ReleaseKit/, "", line)
+      } else if (FILENAME == "./LICENSE" && match(line, /^Copyright \(c\) [0-9]{4}(-[0-9]{4})? Kelly Redding$/)) {
+        line = substr(line, 1, RLENGTH - length(" Kelly Redding"))
+      }
+      print "\001" fi ":" FNR "\001" line
+    }
+  ' "${@/#/./}" | cb_placeholders
+}
+
+# Reads cb_text_tagged's lines and prints file:line:text for each that holds a
+# pattern. The patterns and the names of the files, in order, come in
+# CB_PATTERNS and CB_NAMES, one a line.
+cb_tagged_hits() {
+  awk '
+    BEGIN {
+      n = split(ENVIRON["CB_PATTERNS"], pat, "\n")
+      split(ENVIRON["CB_NAMES"], name, "\n")
+    }
+    {
+      i = index(substr($0, 2), "\001") + 1
+      split(substr($0, 2, i - 2), tag, ":")
+      text = substr($0, i + 1)
+      for (k = 1; k <= n; k++) {
+        if (text ~ pat[k]) { print name[tag[1]] ":" tag[2] ":" text; break }
+      }
+    }
+  '
 }
 
 hits=""
@@ -123,12 +152,21 @@ if [ ${#files[@]} -gt 0 ]; then
     [ -z "$found" ] || hits+="$found"$'\n'
   fi
   if [ ${#special[@]} -gt 0 ]; then
-    for file in "${special[@]}"; do
-      grep -Iq . "$file" 2>/dev/null || continue
-      found="$(cb_text "$file" | grep -nE "${cb_patterns[@]}" || true)"
-      # shellcheck disable=SC2001 # a prefix on every line of several
-      [ -z "$found" ] || hits+="$(sed "s|^|$file:|" <<<"$found")"$'\n'
-    done
+    # The files that are text with something in them, all by one grep, and
+    # then all of them by one pass.
+    text=()
+    while IFS= read -r file; do
+      text+=("$file")
+    done < <(printf '%s\0' "${special[@]}" | xargs -0 grep -Il . -- 2>/dev/null || true)
+    if [ ${#text[@]} -gt 0 ]; then
+      cb_pat_lines=""
+      for cb_i in "${cb_patterns[@]}"; do
+        [ "$cb_i" = -e ] || cb_pat_lines+="$cb_i"$'\n'
+      done
+      found="$(cb_text_tagged "${text[@]}" \
+        | CB_PATTERNS="${cb_pat_lines%$'\n'}" CB_NAMES="$(printf '%s\n' "${text[@]}")" cb_tagged_hits)"
+      [ -z "$found" ] || hits+="$found"$'\n'
+    fi
   fi
   hits="$(printf '%s' "$hits" | LC_ALL=C sort -s -t: -k1,1 -k2,2n)"
   [ -z "$hits" ] || hits+=$'\n'

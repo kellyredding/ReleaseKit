@@ -105,16 +105,26 @@ for word in "${refused[@]}"; do
   tcb_reported "'$word'" "Sources/ReleaseUpdate/Planted-$n.swift:3:"
 done
 
+# The refusals that stand apart from each other, planted together at paths of
+# their own in one copy and run once: each is told by its own path.
 tcb_copy
 : >"$tmp/copy/test/fixtures/hub.sh"
-tcb_refuses "a file named hub.sh" "test/fixtures/hub.sh"
-tcb_copy
 mkdir "$tmp/copy/Galaxy"
 : >"$tmp/copy/Galaxy/notes.txt"
-tcb_refuses "a folder named Galaxy" "Galaxy/notes.txt"
-tcb_copy
 : >"$tmp/copy/test/fixtures/build-box.tail1a2b3.ts"".net"
-tcb_refuses "a file named for a tailnet host" "test/fixtures/build-box"
+url='https://github.com/kellyredding/ReleaseKit.git'
+printf '// %s\n' "$url" >"$tmp/copy/Sources/ReleaseUpdate/UrlPlanted.swift"
+printf 'pull\n' >"$tmp/copy/test/fixtures/.k""x"
+printf 'kx-hub\n' >"$tmp/copy/test/fixtures/.gitignore"
+printf 'kx-hub\n' >"$tmp/copy/.gitignore.bak"
+tcb_run
+tcb_reported "a file named hub.sh" "test/fixtures/hub.sh"
+tcb_reported "a folder named Galaxy" "Galaxy/notes.txt"
+tcb_reported "a file named for a tailnet host" "test/fixtures/build-box"
+tcb_reported "the repository's URL in a .swift file" "UrlPlanted.swift:1:"
+tcb_reported "a workspace config in a subfolder" "test/fixtures/.k""x"
+tcb_reported "a .gitignore in a subfolder naming a refused word" "test/fixtures/.gitignore:1:"
+tcb_reported "a file beside the root .gitignore naming a refused word" ".gitignore.bak:1:"
 
 # shellcheck disable=SC2016 # a placeholder may be a variable, kept literal
 near_misses=('GitHub' 'github.com' 'macOS' 'hubris' 'karts' 'telephone' 'box' 'tokens' 'Machine' 'Tool+'
@@ -138,14 +148,10 @@ for word in "${near_misses[@]}"; do
   tcb_cleared "'$word'" "Sources/ReleaseUpdate/Near-$n.swift"
 done
 
-url='https://github.com/kellyredding/ReleaseKit.git'
 tcb_copy
 printf '\n%s\n' "$url" >>"$tmp/copy/README.md"
 printf '\n%s\n' "$url" >>"$tmp/copy/MAINTAINING.md"
 tcb_passes "the repository's URL in README.md and MAINTAINING.md"
-tcb_copy
-printf '// %s\n' "$url" >"$tmp/copy/Sources/ReleaseUpdate/Planted.swift"
-tcb_refuses "the repository's URL in a .swift file" "Planted.swift:1:"
 tcb_copy
 printf '\n%s, for Kelly\n' "$url" >>"$tmp/copy/README.md"
 tcb_refuses "a refused word beside the URL in README.md" "README.md:"
@@ -203,19 +209,10 @@ tcb_copy
 printf 'pull\n' >"$tmp/copy/.k""x"
 tcb_passes "a clean root workspace config"
 tcb_copy
-printf 'pull\n' >"$tmp/copy/test/fixtures/.k""x"
-tcb_refuses "a workspace config in a subfolder" "test/fixtures/.k""x"
-tcb_copy
 rm -f "${tmp:?}/copy/.k""x"
 mkdir "$tmp/copy/.k""x"
 printf 'pull\n' >"$tmp/copy/.k""x/config"
 tcb_refuses "a folder named for the workspace tool, at the root" ".k""x/config"
-tcb_copy
-printf 'kx-hub\n' >"$tmp/copy/test/fixtures/.gitignore"
-tcb_refuses "a .gitignore in a subfolder naming a refused word" "test/fixtures/.gitignore:1:"
-tcb_copy
-printf 'kx-hub\n' >"$tmp/copy/.gitignore.bak"
-tcb_refuses "a file beside the root .gitignore naming a refused word" ".gitignore.bak:1:"
 
 if [ "$failures" -ne 0 ]; then
   echo "test-check-boundary: $failures failed" >&2

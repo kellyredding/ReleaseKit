@@ -6,7 +6,8 @@
 # built by path with the network out of reach, and ReleaseKit's
 # releasekit-update, which the sample app names in RK_HELPERS: built by its
 # bin/package for the app's architectures and macOS, installed unlinked, and
-# run from there, update --local included, all offline.
+# run from there, update --local included, all offline. Its parts run side by
+# side (rkt_parts), each this spec again with RKT_PART naming it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-spec.XXXXXX")"
@@ -14,16 +15,29 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/vendor-spec" vendor forwarder own by-path helper universal tags
+  # Each releasekit-update build's kept folder, as the two parts that build one
+  # left their names.
+  rkt_check "...built in a folder of its own" \
+    eval 'test -s "$rkt_tmp/parts/helper.kept" && test -s "$rkt_tmp/parts/universal.kept" \
+      && ! grep -qxFf "$rkt_tmp/parts/helper.kept" "$rkt_tmp/parts/universal.kept"'
+  rkt_done vendor-spec
+  exit
+fi
+
 snapshot="$rkt_tmp/snapshot"
 rkt_snapshot "$snapshot"
 # The repository's own tooling at the root, the workspace config and its local
 # settings (which git ignores, so a snapshot of what is not ignored lacks it),
 # both in the tag: a vendored copy must hold neither. Spelled apart so this
-# file names no tool.
+# file names no tool. Committed at a fixed time, so the tag is the same commit
+# in every part, and the sample app vendored from it comes from the cache.
 printf 'commands:\n' >"$snapshot/.k""x"
 printf 'commands:\n' >"$snapshot/.k""x.local"
 rkt_git -C "$snapshot" add -f ".k""x" ".k""x.local"
-rkt_git -C "$snapshot" commit -qm "the repository's own tooling"
+GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000" \
+  rkt_git -C "$snapshot" commit -qm "the repository's own tooling"
 rkt_git -C "$snapshot" tag -f v0.0.0 >/dev/null
 fixtures="$here/fixtures/example-tool"
 
@@ -34,6 +48,14 @@ fresh_app() {
   (cd "$here/sample-app" && tar -cf - .) | tar -xf - -C "$1"
 }
 
+# Every proxy a fetch could use is a port nothing listens on, so anything
+# SwiftPM tried to fetch would fail the build, as it does a URL dependency's.
+# Usage: offline COMMAND...
+offline_env=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
+  HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0)
+offline() { env "${offline_env[@]}" "$@"; }
+
+part_vendor() {
 echo "bin/vendor"
 
 app="$rkt_tmp/app"
@@ -89,14 +111,6 @@ rkt_check "vendors: bin/install-test and releasekit.mk, which check-tooling-spec
   test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
 rkt_check "...each listed in SHA256SUMS" \
   eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS"'
-# A stand-in bash app forwarding through the vendored update-forward.sh, held
-# by the vendored forwarder test, which reads the line from there too.
-printf '%s\n' '#!/bin/bash' "[ \"\${1:-}\" = update ] || exit 0" 'shift' 'RK_TOOL=sample-tool' \
-  ". '$app/vendor/ReleaseKit/scripts/update-forward.sh'" 'rk_update_forward "$0" "$@"' >"$rkt_tmp/forwarding-tool"
-chmod +x "$rkt_tmp/forwarding-tool"
-rkt_run "$app" env TMPDIR="$rkt_tmp" vendor/ReleaseKit/test/forwarder --app sample-tool "$rkt_tmp/forwarding-tool"
-rkt_check "vendors: test/forwarder and update-forward.sh, the vendored test holding a forwarder through the vendored script" \
-  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forwarding-tool passes" && grep -q "  test/forwarder$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
   bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \
@@ -260,8 +274,34 @@ done
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
 rm -rf "${app:?}/certificates"
 rkt_run "$app" vendor/ReleaseKit/bin/assemble
+}
+
+# The sample app vendored from the snapshot, as bin/vendor writes it.
+# Usage: vendored_app DIR
+vendored_app() {
+  fresh_app "$1"
+  "$snapshot/bin/vendor" "$1" v0.0.0 >/dev/null
+}
+
+part_forwarder() {
+echo "bin/vendor: the vendored forwarder test"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+# A stand-in bash app forwarding through the vendored update-forward.sh, held
+# by the vendored forwarder test, which reads the line from there too.
+printf '%s\n' '#!/bin/bash' "[ \"\${1:-}\" = update ] || exit 0" 'shift' 'RK_TOOL=sample-tool' \
+  ". '$app/vendor/ReleaseKit/scripts/update-forward.sh'" 'rk_update_forward "$0" "$@"' >"$rkt_tmp/forwarding-tool"
+chmod +x "$rkt_tmp/forwarding-tool"
+rkt_run "$app" env TMPDIR="$rkt_tmp" vendor/ReleaseKit/test/forwarder --app sample-tool "$rkt_tmp/forwarding-tool"
+rkt_check "vendors: test/forwarder and update-forward.sh, the vendored test holding a forwarder through the vendored script" \
+  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forwarding-tool passes" && grep -q "  test/forwarder$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+}
 
 # --- An app that keeps its own installer ----------------------------------------
+
+part_own() {
+echo "bin/vendor: an app that keeps its own installer"
 
 own="$rkt_tmp/own"
 fresh_app "$own"
@@ -305,17 +345,15 @@ rkt_check "own installer, wrapped=false: says check 6 was not checked" rkt_says 
 rkt_run "$own" vendor/ReleaseKit/test/installer --install-sh "$fixtures/unwrapped.sh" --archive "$archive" \
   --pass --no-register --wrapped true
 rkt_check "--wrapped true overrides the app's wrapped=false" rkt_says "FAIL  6 "
+}
 
 # --- ReleaseUpdate by path, with the network out of reach --------------------
 
+part_by_path() {
 echo "ReleaseUpdate, built from the vendored source"
 
-# Every proxy a fetch could use is a port nothing listens on, so anything
-# SwiftPM tried to fetch would fail the build, as it does a URL dependency's.
-# Usage: offline COMMAND...
-offline_env=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
-  HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0)
-offline() { env "${offline_env[@]}" "$@"; }
+app="$rkt_tmp/app"
+vendored_app "$app"
 update_pkg="$app/tools/example-update"
 mkdir -p "$update_pkg/Sources/example-update"
 cat >"$update_pkg/Package.swift" <<'EOF'
@@ -355,9 +393,11 @@ rkt_check "what it built is the update command" \
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 rm -rf "${app:?}/tools"
+}
 
-echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
-
+# The sample app shipping releasekit-update, and uv, which runs a command as
+# the specs of it do. Usage: helper_setup
+helper_setup() {
 helper_app="$rkt_tmp/helper-app"
 rkt_sample_app "$snapshot" "$helper_app"
 cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
@@ -388,6 +428,22 @@ if uv /bin/sh -c 'command -v op' >/dev/null; then
   echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
   exit 1
 fi
+}
+# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
+minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+# Usage: uv_kept: how many build folders releasekit-update's builds kept.
+uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
+# Leaves the names of the build folders kept for the run to compare.
+# Usage: uv_kept_names PART
+uv_kept_names() {
+  find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' -exec basename {} \; \
+    >"$RKT_PARTS_DIR/$1.kept"
+}
+
+part_helper() {
+echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
+
+helper_setup
 rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
 rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
@@ -396,8 +452,6 @@ tar -xzf "$uv_archive" -C "$rkt_tmp/uv-unpacked"
 uv_pkg="$rkt_tmp/uv-unpacked/sample-tool"
 rkt_check "releasekit-update is in the archive's bin/, signed under the app's prefix" \
   test "$(codesign -dv "$uv_pkg/bin/releasekit-update" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
-# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
-minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
 rkt_check "...built for the app's arm64 alone and its macOS 14" \
   test "$(lipo -archs "$uv_pkg/bin/releasekit-update")/$(minos_of "$uv_pkg/bin/releasekit-update")" = arm64/14.0
 rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
@@ -430,12 +484,16 @@ rkt_check "...signing ad hoc, with no op to ask" rkt_says "signing: adhoc"
 rkt_check "...and the install record is the new archive's" \
   test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
 rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool
-# Usage: uv_kept: how many build folders releasekit-update's builds kept.
-uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
 rkt_check "...building the helper in the folder the first packaging kept" test "$(uv_kept)" = 1
+uv_kept_names helper
+}
+
+part_universal() {
+echo "releasekit-update: built for both architectures and a newer macOS"
 
 # An app on both architectures and a newer macOS gets a helper built for them,
 # its macOS set once, in install.app.sh, where bin/package reads it.
+helper_setup
 sed -i '' 's/^RK_MIN_MACOS=14$/RK_MIN_MACOS=15/' "$helper_app/install.app.sh"
 rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
 rkt_git -C "$helper_app" checkout -q install.app.sh
@@ -445,7 +503,11 @@ uv_universal="$rkt_tmp/uv-unpacked-15/sample-tool/bin/releasekit-update"
 rkt_check "RK_ARCHS arm64 and x86_64: releasekit-update is one universal binary" \
   eval 'test "$rkt_status" = 0 && lipo "$uv_universal" -verify_arch arm64 && lipo "$uv_universal" -verify_arch x86_64'
 rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$uv_universal")" = "15.0 15.0"
-rkt_check "...built in a folder of its own" test "$(uv_kept)" = 2
+uv_kept_names universal
+}
+
+part_tags() {
+echo "bin/vendor: a tag from before the runner"
 
 # A tag from before the side-by-side runner, which has no bin/side-by-side,
 # nor lists it among the paths it vendors.
@@ -540,5 +602,7 @@ unpushed="$(git -C "$snapshot" rev-parse HEAD)"
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$untagged" "$unpushed"
 rkt_check "a commit on main past origin/main: refused, the copy left as it was" \
   eval 'test "$rkt_status" = 1 && rkt_says "${unpushed:0:12} is not on this checkout'"'"'s origin/main" && test "$(sed -n 2p "$untagged/vendor/ReleaseKit/VERSION")" = "$main_commit"'
+}
 
+"part_${RKT_PART//-/_}"
 rkt_done vendor-spec

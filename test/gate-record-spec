@@ -23,6 +23,14 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
+# Its parts side by side (rkt_parts), each this spec again with RKT_PART
+# naming it, with an app and a HOME of its own.
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/gate-record-spec" written flags environment why tree store trust install-test
+  rkt_done gate-record-spec
+  exit
+fi
+
 rkt_snapshot "$rkt_tmp/snapshot"
 rkt_sandbox_home
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
@@ -58,6 +66,34 @@ head_commit="$(git -C "$app" rev-parse HEAD)"
 record="$store/$head_commit/check"
 export RKT_STARTS="$rkt_tmp/starts" RKT_SEEN="$rkt_tmp/seen"
 
+# Usage: unrecorded GATE WHY STATUS COMMAND...: COMMAND, run in the app,
+# exits STATUS and records nothing of GATE, saying WHY in one line.
+unrecorded() {
+  local ur_gate="$1" ur_why="$2" ur_status="$3"
+  shift 3
+  rm -rf "${store:?}"
+  rkt_run "$app" "$@"
+  rkt_check "$*: exits $ur_status, records no $ur_gate, saying $ur_why" \
+    eval 'test "$rkt_status" = "$ur_status" && test ! -e "$store/$head_commit/$ur_gate" \
+      && rkt_says "$ur_gate ran, but $ur_why, so it wasn'"'"'t recorded" && test "$(grep -c "wasn'"'"'t recorded" "$rkt_tmp/out")" = 1'
+}
+# Usage: recorded GATE COMMAND...: COMMAND, run in the app, passes and records GATE.
+recorded() {
+  local rd_gate="$1"
+  shift
+  rm -rf "${store:?}"
+  rkt_run "$app" "$@"
+  rkt_check "$*: passes, and records $rd_gate" \
+    eval 'test "$rkt_status" = 0 && test -f "$store/$head_commit/$rd_gate" && rkt_says "$rd_gate passed on ${head_commit:0:12}: recorded"'
+}
+ignoring="make was told to ignore failing commands"
+environment="make was told to let the environment override the Makefile"
+assuming="make was told to take some targets as up to date or as changed"
+makefile="make was told which makefile to read"
+not_running="make was told not to run its commands"
+variable="make was given a variable on its command line"
+
+part_written() {
 echo "gate-record: written by a gate's last line"
 
 rkt_run "$app" make check
@@ -95,34 +131,10 @@ rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" 
 rkt_check "by hand with make's variables, under no make: records nothing, saying no make was found" \
   eval 'test "$rkt_status" = 0 && test ! -e "$record" && rkt_says "check ran, but the make that ran it couldn'"'"'t be found, so it wasn'"'"'t recorded"'
 
-echo "gate-record: only for a make that ran the gate as written"
+}
 
-# Usage: unrecorded GATE WHY STATUS COMMAND...: COMMAND, run in the app,
-# exits STATUS and records nothing of GATE, saying WHY in one line.
-unrecorded() {
-  local ur_gate="$1" ur_why="$2" ur_status="$3"
-  shift 3
-  rm -rf "${store:?}"
-  rkt_run "$app" "$@"
-  rkt_check "$*: exits $ur_status, records no $ur_gate, saying $ur_why" \
-    eval 'test "$rkt_status" = "$ur_status" && test ! -e "$store/$head_commit/$ur_gate" \
-      && rkt_says "$ur_gate ran, but $ur_why, so it wasn'"'"'t recorded" && test "$(grep -c "wasn'"'"'t recorded" "$rkt_tmp/out")" = 1'
-}
-# Usage: recorded GATE COMMAND...: COMMAND, run in the app, passes and records GATE.
-recorded() {
-  local rd_gate="$1"
-  shift
-  rm -rf "${store:?}"
-  rkt_run "$app" "$@"
-  rkt_check "$*: passes, and records $rd_gate" \
-    eval 'test "$rkt_status" = 0 && test -f "$store/$head_commit/$rd_gate" && rkt_says "$rd_gate passed on ${head_commit:0:12}: recorded"'
-}
-ignoring="make was told to ignore failing commands"
-environment="make was told to let the environment override the Makefile"
-assuming="make was told to take some targets as up to date or as changed"
-makefile="make was told which makefile to read"
-not_running="make was told not to run its commands"
-variable="make was given a variable on its command line"
+part_flags() {
+echo "gate-record: only for a make that ran the gate as written"
 
 unrecorded failing "$ignoring" 0 make -i failing
 unrecorded failing "$ignoring" 0 make --ignore-errors failing
@@ -167,7 +179,9 @@ rkt_check "make -k, a failing line: fails, records nothing" \
 rkt_run "$app" make -k prerequisite-failing
 rkt_check "make -k, a failing prerequisite: fails, never runs the gate's last line, records nothing" \
   eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/prerequisite-failing" && rkt_not_says "recorded"'
+}
 
+part_environment() {
 echo "gate-record: only for a make whose environment left the gate as written"
 
 listed_one="RKT_LISTED was set in its environment"
@@ -199,7 +213,9 @@ rkt_check "an exported default, handed down: the make the gate starts ran with i
   test "$(tail -n 1 "$RKT_SEEN")" = "listed saw: [] all all all unset all"
 recorded listed env RKT_UNLISTED=one make listed
 unrecorded check "$listed_one" 0 env RKT_LISTED=one make check
+}
 
+part_why() {
 echo "gate-record: why a core's gate wouldn't run as written (releasekit-gate-why)"
 
 # Usage: why_says TEXT COMMAND...: COMMAND, run in the app, passes printing TEXT alone.
@@ -231,7 +247,9 @@ rkt_check "rk_gate_why, the core's question: one sentence, saying what to change
   = "RKT_LISTED is set in the environment. Unset RKT_LISTED"
 rkt_check "rk_gate_why, nothing narrowing: nothing" \
   test -z "$(cd "$app" && bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')"
+}
 
+part_tree() {
 echo "gate-record: the tree as make found it"
 
 : >"$RKT_STARTS"
@@ -241,7 +259,9 @@ rkt_check "a start inherited from another folder's make: read again here, and re
 rkt_check "the make a gate starts here inherits the start rather than read it again" \
   grep -qx "inner start: $head_commit" "$RKT_STARTS"
 rkt_check "the gate's record covers what it names" grep -qx "covers inner" "$store/$head_commit/nested"
+}
 
+part_store() {
 echo "gate-record: the store"
 
 rm -rf "${store:?}"
@@ -265,7 +285,9 @@ rkt_run "$app" make check
 rkt_check "bin/package can't say the toolchain: passes, records nothing, says so" \
   eval 'test "$rkt_status" = 0 && rkt_says "bin/package couldn'"'"'t say this machine'"'"'s toolchain, so it wasn'"'"'t recorded"'
 rkt_git -C "$app" reset -q --hard "$head_commit"
+}
 
+part_trust() {
 echo "gates.sh: trusting a record"
 
 rm -rf "${store:?}"
@@ -273,6 +295,7 @@ rkt_run "$app" make check
 kit="$(sed -n 's/^kit //p' "$record")"
 toolchain="$(cd "$app" && bin/package --toolchain)"
 # Usage: trusted TARGET [COMMIT] [KIT] [TOOLCHAIN] [SINCE]
+# shellcheck disable=SC2329 # run by rkt_check
 trusted() {
   bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_trusted "$2" "$3" "$4" "$5" "$6"' _ \
     "$app" "$1" "${2:-$head_commit}" "${3:-$kit}" "${4:-$toolchain}" "${5:-0}"
@@ -290,7 +313,9 @@ rkt_check "a record its group may write: no" eval '! trusted check'
 chmod 600 "$record"
 printf 'not a record\n' >"$store/$head_commit/check"
 rkt_check "a file that isn't a record: no" eval '! trusted check'
+}
 
+part_install_test() {
 echo "bin/install-test: the real home's record for this commit"
 
 # The spec's HOME stands for the real home bin/install-test packages beside
@@ -328,6 +353,7 @@ printf '%s\n' "recorded $app $HOME" "dirty $it/dirty-app $HOME" "later $it/later
   "no-record $app $it/no-record-home" "loose $app $it/loose-home" | RKT_IT="$it" xargs -P 5 -n 3 "$it/run"
 # Usage: it_ran NAME: the run passed the installer test, running the gate
 # rather than trusting a record.
+# shellcheck disable=SC2329 # run by rkt_check
 it_ran() {
   cp "$it/$1.out" "$rkt_tmp/out"
   test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "Already passed"
@@ -341,5 +367,7 @@ rkt_check "no record at the real home: the gate run" it_ran no-record
 rkt_check "a record at the real home its group may write: never trusted through the copy, the gate run" it_ran loose
 rkt_check "the real home's store as it was: nothing written there" \
   test "$(find "$store" -print0 | xargs -0 stat -f '%N %p %m %z')" = "$real_store_before"
+}
 
+"part_${RKT_PART//-/_}"
 rkt_done gate-record-spec

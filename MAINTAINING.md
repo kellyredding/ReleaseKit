@@ -447,6 +447,22 @@ says how in its README commit.
   there), so even a real `security` reached by mistake changes only the
   sandbox's. The specs that use a real identity make it for the run, and a
   login keychain for the sandbox.
+- A long spec runs its parts side by side through `rkt_parts`
+  (`test/lib/helpers.sh`): the spec again for each part, `RKT_PART` naming
+  it, through `xargs -P`, never a bare `&`, under which a non-interactive
+  shell ignores SIGINT and a spec's signal cases fail (MEASURED). Each part
+  makes its own app, `HOME` and `TMPDIR`, so no part reads another's state,
+  and the run shows each part's log and adds up their counts once all have
+  ended. A check across parts, two builds' folders say, runs in the spec
+  itself after `rkt_parts`, from what each part left in `RKT_PARTS_DIR`.
+- `rkt_snapshot` and `rkt_sample_app` keep what they make in a cache under
+  `TMPDIR`, one tar file an entry, named for all it is made from (the tree's
+  files, bytes and modes; the snapshot's tag and checkout, and the
+  `releasekit.conf` lines), written by rename so specs side by side never
+  read half of one, dropped a day after it was last read, and used only while
+  the folder is this user's alone. A spec that commits to its snapshot before
+  vendoring from it commits at a fixed time, as `vendor-spec` does, or its
+  sample app is made again every run.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is

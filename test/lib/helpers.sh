@@ -77,12 +77,46 @@ rkt_not_says() {
 
 # Usage: rkt_done SPEC-NAME; exits 1 when a check failed, or when this
 # machine's keychain search list changed since rkt_sandbox_home.
+# In a part rkt_parts runs, the counts are left for it to add up as well.
 rkt_done() {
   if [ -n "${rkt_real_home:-}" ]; then
     rkt_check "this machine's keychain search list is as it was, its login keychain on it" rk_sandbox_list_same
   fi
-  echo "$1: $rkt_passed passed, $rkt_failed failed"
+  if [ -n "${RKT_PART:-}" ] && [ -n "${RKT_PARTS_DIR:-}" ]; then
+    echo "$rkt_passed $rkt_failed" >"$RKT_PARTS_DIR/$RKT_PART.counts"
+    echo "$1 ($RKT_PART): $rkt_passed passed, $rkt_failed failed"
+  else
+    echo "$1: $rkt_passed passed, $rkt_failed failed"
+  fi
   [ "$rkt_failed" = 0 ]
+}
+
+# Runs SPEC once for each PART, side by side through xargs -P, never a bare &
+# (under which a spec ignores SIGINT, and its signal cases fail), as many at
+# once as this machine has cores, each with RKT_PART naming the part and its
+# output in a log of its own. Once every part has ended, shows each one's log
+# in the order given and adds its counts to this spec's; a part that ended
+# otherwise than its rkt_done says counts as a failure too. Usage: rkt_parts
+# SPEC PART...
+rkt_parts() {
+  local rkt_spec="$1" rkt_part rkt_status rkt_p rkt_f
+  shift
+  mkdir -p "$rkt_tmp/parts"
+  # shellcheck disable=SC2016 # expanded by the shell each part starts in
+  printf '%s\n' "$@" | RKT_PARTS_DIR="$rkt_tmp/parts" xargs -P "$(sysctl -n hw.ncpu)" -I @ /bin/bash -c \
+    'RKT_PART="$1" "$2" </dev/null >"$RKT_PARTS_DIR/$1.log" 2>&1; echo "$?" >"$RKT_PARTS_DIR/$1.status"' _ @ "$rkt_spec"
+  for rkt_part in "$@"; do
+    cat "$rkt_tmp/parts/$rkt_part.log" 2>/dev/null || true
+    rkt_status="$(cat "$rkt_tmp/parts/$rkt_part.status" 2>/dev/null || echo none)"
+    rkt_p=0 rkt_f=0
+    [ ! -f "$rkt_tmp/parts/$rkt_part.counts" ] || read -r rkt_p rkt_f <"$rkt_tmp/parts/$rkt_part.counts"
+    rkt_passed=$((rkt_passed + rkt_p))
+    rkt_failed=$((rkt_failed + rkt_f))
+    if [ "$rkt_status" != 0 ] && [ "$rkt_f" = 0 ]; then
+      rkt_failed=$((rkt_failed + 1))
+      echo "  FAIL  the part $rkt_part ended with $rkt_status, its log above" >&2
+    fi
+  done
 }
 
 # The real-list guard again, last in each spec's EXIT trap, so a spec that
@@ -91,22 +125,63 @@ rkt_done() {
 # Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_exit_guard() { rk_sandbox_guard; }
 
+# What rkt_snapshot and rkt_sample_app make, kept under TMPDIR between specs
+# and runs: each entry one tar file named for all it is made from, written by
+# rename, so specs side by side never read half of one, and removed once a
+# day passes unread. Used only while the folder is this user's alone.
+rkt_cache="${TMPDIR:-/tmp}/releasekit-spec-cache.$(id -u)"
+rkt_cache_ready() {
+  mkdir -m 700 "$rkt_cache" 2>/dev/null || true
+  [ -d "$rkt_cache" ] && [ ! -L "$rkt_cache" ] && [ -O "$rkt_cache" ] && [ "$(stat -f %Lp "$rkt_cache")" = 700 ]
+}
+# DEST, a new folder, made from the entry NAME; 1, leaving no DEST, without
+# one. Usage: rkt_cache_take NAME DEST
+rkt_cache_take() {
+  rkt_cache_ready && [ -f "$rkt_cache/$1.tar" ] || return 1
+  mkdir -p "$2"
+  if tar -xf "$rkt_cache/$1.tar" -C "$2" 2>/dev/null; then
+    touch "$rkt_cache/$1.tar"
+    return 0
+  fi
+  rm -rf "${2:?}"
+  return 1
+}
+# Keeps DIR as the entry NAME. Usage: rkt_cache_keep NAME DIR
+rkt_cache_keep() {
+  local rkt_entry
+  rkt_cache_ready || return 0
+  rkt_entry="$(mktemp "$rkt_cache/.$1.XXXXXX")" || return 0
+  if tar -cf "$rkt_entry" -C "$2" . 2>/dev/null; then mv -f "$rkt_entry" "$rkt_cache/$1.tar"; else rm -f "${rkt_entry:?}"; fi
+  find "$rkt_cache" -maxdepth 1 -type f -mtime +0 -exec rm -f {} + 2>/dev/null || true
+}
+
 # This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
-# vendor what is here now. Usage: rkt_snapshot DEST
+# vendor what is here now: from the cache when the tree's files, each one's
+# bytes and mode, are those of an entry. Usage: rkt_snapshot DEST
 rkt_snapshot() {
-  local dest="$1"
+  local dest="$1" key
+  key="snapshot-$(cd "$rkt_root" && {
+    git ls-files -co --exclude-standard -z | xargs -0 shasum -a 256
+    git ls-files -co --exclude-standard -z | xargs -0 stat -f '%Lp %N'
+  } | shasum -a 256 | cut -c 1-24)"
+  rkt_cache_take "$key" "$dest" && return 0
   mkdir -p "$dest"
   (cd "$rkt_root" && git ls-files -co --exclude-standard -z | xargs -0 tar -cf -) | tar -xf - -C "$dest"
   rkt_git -C "$dest" init -q
   rkt_git -C "$dest" add -A
   rkt_git -C "$dest" commit -qm "snapshot"
   rkt_git -C "$dest" tag v0.0.0
+  rkt_cache_keep "$key" "$dest"
 }
 
 # The sample app in DEST, with releasekit.conf holding CONF's lines when given,
-# vendored from SNAPSHOT and committed on main. Usage: rkt_sample_app SNAPSHOT DEST [CONF]
+# vendored from SNAPSHOT and committed on main: from the cache when SNAPSHOT's
+# v0.0.0 and checkout, and CONF, are an entry's. Usage: rkt_sample_app
+# SNAPSHOT DEST [CONF]
 rkt_sample_app() {
-  local snapshot="$1" dest="$2" conf="${3:-}"
+  local snapshot="$1" dest="$2" conf="${3:-}" key
+  key="app-$({ git -C "$snapshot" rev-parse 'v0.0.0^{commit}' HEAD; printf '%s' "$conf"; } | shasum -a 256 | cut -c 1-24)"
+  rkt_cache_take "$key" "$dest" && return 0
   mkdir -p "$dest"
   (cd "$rkt_root/test/sample-app" && tar -cf - .) | tar -xf - -C "$dest"
   [ -z "$conf" ] || printf '%s\n' "$conf" >"$dest/releasekit.conf"
@@ -114,6 +189,7 @@ rkt_sample_app() {
   rkt_git -C "$dest" init -q
   rkt_git -C "$dest" add -A
   rkt_git -C "$dest" commit -qm "sample-tool"
+  rkt_cache_keep "$key" "$dest"
 }
 
 # HOME, exported, the spec's own sandbox (rk_sandbox_home), where security

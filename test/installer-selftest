@@ -17,7 +17,8 @@
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
 # archive until --certificate and --authority give it a throwaway
-# certificate's, and refuses another certificate of the same name.
+# certificate's, and refuses another certificate of the same name. The sample
+# is packaged once; its parts then run side by side.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 fixtures="$here/fixtures/example-tool"
@@ -29,13 +30,33 @@ st_fail() {
   exit 1
 }
 
-# The negative fixture must differ from the installer only by its wrapper and
-# its comments.
-[ "$(grep -cx '{' "$fixtures/install.sh")" = 1 ] || st_fail "install.sh has no line { of its own"
-grep -qx '{' "$fixtures/unwrapped.sh" && st_fail "unwrapped.sh still has its {"
-st_code() { grep -vx -e '{' -e '}' -e '#.*' -e '' "$1"; }
-diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev/null \
-  || st_fail "unwrapped.sh is not install.sh without its { … }"
+rkt_tmp="$scratch/rkt"
+mkdir -p "$rkt_tmp"
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
+mkdir -p "$scratch/gh"
+printf '#!/bin/sh\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
+chmod +x "$scratch/gh/gh"
+
+# The sample app, vendored and packaged once, here, for every part that
+# installs its archive; then each part side by side (rkt_parts), this test
+# again with RKT_PART naming it.
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_snapshot "$scratch/snapshot"
+  rkt_sample_app "$scratch/snapshot" "$scratch/sample-app"
+  PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$scratch/sample-app/bin/package" --local --sign adhoc --out "$scratch/dist" \
+    >"$scratch/package.log" 2>&1 \
+    || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package fails"; }
+  export RKT_SELFTEST_SHARED="$scratch"
+  rkt_parts "$here/installer-selftest" example sample helper retire outside fetch intel pinned
+  [ "$rkt_failed" = 0 ] || st_fail "$rkt_failed of its parts failed"
+  echo "installer-selftest: ok"
+  exit 0
+fi
+rkt_snapshot "$scratch/snapshot"
+app="$RKT_SELFTEST_SHARED/sample-app"
+sample_archive="$RKT_SELFTEST_SHARED/dist/sample-tool-darwin-arm64.tar.gz"
 
 # The stand-in release: a command that prints its version, and a dirty
 # manifest, as a local package writes one.
@@ -61,6 +82,15 @@ st_installer() {
     --version-cmd .local/bin/example-tool "$@"
 }
 
+part_example() {
+# The negative fixture must differ from the installer only by its wrapper and
+# its comments.
+[ "$(grep -cx '{' "$fixtures/install.sh")" = 1 ] || st_fail "install.sh has no line { of its own"
+grep -qx '{' "$fixtures/unwrapped.sh" && st_fail "unwrapped.sh still has its {"
+st_code() { grep -vx -e '{' -e '}' -e '#.*' -e '' "$1"; }
+diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev/null \
+  || st_fail "unwrapped.sh is not install.sh without its { … }"
+
 echo "installer-selftest: the example installer"
 st_installer "$fixtures/install.sh" || st_fail "the example installer fails"
 
@@ -85,24 +115,11 @@ case "$output" in
   *"ok    6 not checked"*) ;;
   *) st_fail "with wrapped=false, check 6 did not say it was not checked: $output" ;;
 esac
+}
 
+part_sample() {
 echo "installer-selftest: the sample app, vendored, packaged and installed"
-rkt_tmp="$scratch/rkt"
-mkdir -p "$rkt_tmp"
-# shellcheck source=SCRIPTDIR/lib/helpers.sh
-. "$here/lib/helpers.sh"
-rkt_snapshot "$scratch/snapshot"
-app="$scratch/sample-app"
-rkt_sample_app "$scratch/snapshot" "$app"
 [ "$(grep -cx '{' "$app/install.sh")" = 1 ] || st_fail "the sample's assembled install.sh has no line { of its own"
-# A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
-mkdir -p "$scratch/gh"
-printf '#!/bin/sh\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
-chmod +x "$scratch/gh/gh"
-PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$app/bin/package" --local --sign adhoc --out "$scratch/dist" \
-  >"$scratch/package.log" 2>&1 \
-  || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package fails"; }
-sample_archive="$scratch/dist/sample-tool-darwin-arm64.tar.gz"
 diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample-app/expected-layout") \
   || st_fail "the sample's archive is not laid out as sample-app/expected-layout says"
 "$app/vendor/ReleaseKit/test/installer" --install-sh "$app/install.sh" --archive "$sample_archive" \
@@ -115,6 +132,7 @@ diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample
   --keep .sample-tool/state/settings.json \
   --version-cmd .local/bin/sample-tool \
   || st_fail "the sample's assembled installer fails"
+}
 
 # Usage: st_vendored APP [OPTION]...: APP's vendored installer test on its own
 # install.sh and the sample's archive, its output in $scratch/out.
@@ -136,7 +154,12 @@ st_refused_at_2() {
     st_fail "check 2 did not fail saying: $1"
   fi
 }
+# Usage: st_helper_fails SAYS: the last run failed, its FAIL line holding SAYS.
+st_helper_fails() {
+  grep -q "^FAIL  $1" "$scratch/out" || { cat "$scratch/out" >&2; st_fail "it did not fail saying: $1"; }
+}
 
+part_helper() {
 echo "installer-selftest: the sample app with a helper, installed but never linked"
 helper_app="$scratch/sample-helper"
 rkt_sample_app "$scratch/snapshot" "$helper_app"
@@ -162,10 +185,6 @@ st_helper() {
   TMPDIR="$scratch" "$helper_app/vendor/ReleaseKit/test/installer" --install-sh "$install_sh" \
     --archive "$helper_archive" --pass --no-register --version-cmd .local/bin/sample-tool \
     --expect .sample-tool/bin/sample-tool "$@" >"$scratch/out" 2>&1 || st_status=$?
-}
-# Usage: st_helper_fails SAYS: the last run failed, its FAIL line holding SAYS.
-st_helper_fails() {
-  grep -q "^FAIL  $1" "$scratch/out" || { cat "$scratch/out" >&2; st_fail "it did not fail saying: $1"; }
 }
 st_absent=(--expect .sample-tool/bin/sample-update --absent .local/bin/sample-update)
 st_helper "$helper_app/install.sh" "${st_absent[@]}"
@@ -217,7 +236,9 @@ sed 's|^  ln -sfn "\$RK_BIN_DIR/\$rki_b" "\$RK_LOCAL_BIN/\$rki_b"$|  if [[ "$rki
 ! cmp -s "$helper_app/install.sh" "$scratch/helper-linked-elsewhere.sh" || st_fail "the helper-linked-elsewhere installer is the assembled one"
 st_helper "$scratch/helper-linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
 st_helper_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
+}
 
+part_retire() {
 echo "installer-selftest: the sample app retiring a file an older release installed, by --retired"
 # Usage: st_retiring TEST: install.app.sh's hook before the record, removing
 # lib/old-helper.sh when TEST holds, as an app retires a file.
@@ -261,7 +282,9 @@ printf '%s\n' 'RK_RETIRED_PATHS="lib/old-helper.sh"' >>"$setting_app/install.app
 "$setting_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 st_vendored "$setting_app" "${st_retired[@]}"
 [ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer retiring a file by RK_RETIRED_PATHS fails --retired"; }
+}
 
+part_outside() {
 echo "installer-selftest: a retired path outside the sandbox HOME, refused"
 st_sandboxes() { find "$scratch" -maxdepth 1 -name 'release-installer.*' | wc -l | tr -d ' '; }
 for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./; do
@@ -273,7 +296,9 @@ for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helpe
     || st_fail "--retired $st_path was not refused in the kit's line: $output"
   [ "$(st_sandboxes)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
 done
+}
 
+part_fetch() {
 echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
 output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"
 case "$output" in
@@ -305,8 +330,11 @@ st_status=0
   bash "$curl_app/install.sh" --version 0.0.1 --no-register) >"$scratch/out" 2>&1 || st_status=$?
 grep -qF "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a release of sample-tool?)" "$scratch/out" \
   || { cat "$scratch/out" >&2; st_fail "a release by tag is not fetched from its download URL"; }
+}
 
+part_intel() {
 echo "installer-selftest: an installer for Intel alone, on this machine"
+mkdir -p "$scratch/home-curl"
 intel_app="$scratch/sample-intel"
 rkt_sample_app "$scratch/snapshot" "$intel_app"
 printf 'RK_ARCHS="x86_64"\n' >>"$intel_app/install.app.sh"
@@ -320,7 +348,9 @@ if [ "$(uname -m)" = arm64 ]; then
     st_fail "an installer for Intel alone did not refuse this machine"
   fi
 fi
+}
 
+part_pinned() {
 echo "installer-selftest: a pinned installer, its certificate a throwaway one"
 certs="$scratch/certs"
 mkdir -p "$certs"
@@ -344,4 +374,7 @@ st_vendored "$pinned_app" --certificate "$certs/pinned.der" --authority "Sample 
 [ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the pinned installer fails with its certificate and authority given"; }
 grep -q '^ok    7 .*codesign only showed or verified' "$scratch/out" \
   || st_fail "with --certificate, codesign did more than show or verify"
-echo "installer-selftest: ok"
+}
+
+"part_$RKT_PART"
+echo "installer-selftest ($RKT_PART): ok"

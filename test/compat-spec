@@ -21,7 +21,8 @@
 # checksums, dates and sizes are masked. The run's seconds are masked, and its
 # lines sorted, as they end in any order. gh, op, security, codesign, curl,
 # swift and xcodebuild are fakes, PATH holds nothing else but the system's and
-# jq, and HOME is a sandbox.
+# jq, and HOME is a sandbox. Its parts run side by side, each with an app of
+# its own.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-spec.XXXXXX")"
@@ -32,6 +33,16 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
 golden="${RKT_WRITE_GOLDEN:-}"
 expected="$here/fixtures/compat"
+
+# Its parts side by side (rkt_parts), each this spec again with RKT_PART
+# naming it, each with an app, a HOME and a TMPDIR of its own.
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/compat-spec" package signing key-source release install
+  if [ -n "$golden" ]; then exit $((rkt_failed > 0)); fi
+  rkt_done compat-spec
+  exit
+fi
+
 mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/seen"
 export TMPDIR="$rkt_tmp/tmp"
 
@@ -205,7 +216,8 @@ same_with_status() {
   same "$1" "$rkt_tmp/out"
 }
 
-echo "compat: an app on 0.5's settings"
+part_package() {
+echo "compat: an app on 0.5's settings, its help and its package"
 
 rkt_run "$app" bin/package --help
 same package-help "$rkt_tmp/out"
@@ -219,6 +231,10 @@ same package-adhoc-codesign "$rkt_tmp/logs/codesign"
 mkdir -p "$rkt_tmp/unpacked"
 tar -xzf "$rkt_tmp/dist/$RKT_ASSET" -C "$rkt_tmp/unpacked"
 same manifest "$rkt_tmp/unpacked/sample-tool/manifest.json"
+}
+
+part_signing() {
+echo "compat: an app on 0.5's settings, signing"
 
 rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 RKT_OP_FAILS=99 \
   bin/package --local --sign op --out "$rkt_tmp/dist-op"
@@ -241,7 +257,13 @@ rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:
 same_with_status package-local-op-missing
 rkt_run "$app" env RKT_CANT_BUILD=1 bin/package --preflight
 same_with_status package-cant-build
+}
 
+part_key_source() {
+echo "compat: an app on 0.5's settings, an installed key source"
+
+mkdir -p "$rkt_tmp/fakebin-no-op"
+for tool in gh security codesign swift xcodebuild; do ln -s "$fakebin/$tool" "$rkt_tmp/fakebin-no-op/$tool"; done
 # A key source another app installed, at RK_KEY_SOURCE_PATH, its command only
 # in the sandbox's ~/.local/bin: signing, standing in for op where
 # local_sign=op finds none, and too old, so 1Password at this machine signs.
@@ -275,7 +297,13 @@ stand_in_key_source old
 rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 bin/package --local --sign op --out "$rkt_tmp/dist-op"
 same_with_status package-installed-key-source-old
 rm -f "${key_source:?}"
+}
 
+part_release() {
+echo "compat: an app on 0.5's settings, releasing"
+
+mkdir -p "$HOME/.local/bin"
+chmod go-w "$HOME"
 : >"$rkt_tmp/logs/codesign"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run \
   --message "The notes look good. Release sample  tool 0.0.1, please." --words "Release sample  tool 0.0.1, please."
@@ -325,6 +353,15 @@ stand_in_approval_source old
 rkt_run "$app" "${signing[@]}" RKT_NO_APPROVAL_HOOKS=1 bin/release
 same_with_status release-approval-source-old
 rm -f "${approval_source:?}"
+}
+
+part_install() {
+echo "compat: an app on 0.5's settings, installing"
+
+# The archive the installer installs, packaged as the package part packages
+# it, its output compared there.
+rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
+[ "$rkt_status" = 0 ] || { cat "$rkt_tmp/out" >&2; echo "  FAIL  the sample's package for the installer runs" >&2; exit 1; }
 
 # The assembled installer, run as a release installs it: from the archive, from
 # the release through a fake gh, forced, previewed, and asked for help; then
@@ -436,6 +473,8 @@ rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" -
 same installer-test "$rkt_tmp/out"
 rkt_run "$app" vendor/ReleaseKit/bin/check
 same vendor-check "$rkt_tmp/out"
+}
 
+"part_${RKT_PART//-/_}"
 [ -n "$golden" ] && exit 0
 rkt_done compat-spec

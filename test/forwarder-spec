@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016,SC2034 # each stand-in program is expanded when it runs; fails_line is read in eval
+# shellcheck disable=SC2016,SC2034,SC2317 # each stand-in program is expanded when it runs; fails_line is read in eval; each case_ function is called by its name
 # test/forwarder against stand-in apps: a bash program forwarding through
 # update-forward.sh, a compiled one (fixtures/forwarder/forward.c) and a
 # compiled one whose update and doctor are flags, exec'ing bash with the
@@ -7,15 +7,245 @@
 # one breaking rule 13 one way each fails the check that holds it, the test
 # itself started with SIGPIPE ignored failing as it can't tell; and words it
 # doesn't take exit 2.
+#
+# Each case_ function below is one run of test/forwarder with the checks on
+# what it said, in a sandbox of its own. The cases run side by side, started
+# through xargs as this script again with RKT_FWD_CASE naming one, and their
+# logs are shown in order once every one has ended. A case's planted failure
+# passes --only-check, so it skips the checks before the one it is aimed at.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-spec.XXXXXX")"
-rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+if [ -n "${RKT_FWD_CASE:-}" ] && [ -n "${RKT_FWD_TMP:-}" ]; then
+  rkt_tmp="$RKT_FWD_TMP"
+else
+  rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-spec.XXXXXX")"
+  rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+fi
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 apps="$rkt_tmp/apps"
-mkdir -p "$apps" "$rkt_tmp/tmp"
+flags=(--update-command "example-tool --update" --doctor-command "example-tool --doctor")
+
+# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
+forwarder() { rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" "$@"; }
+# Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
+fails() {
+  fails_line="FAIL  $2 $3"
+  rkt_check "$1: fails check $2" eval 'test "$rkt_status" = 1 && rkt_says "$fails_line"'
+}
+
+case_1keep_01_bash() {
+  forwarder --app "Example Tool" "$apps/good"
+  rkt_check "a bash program through rk_update_forward: passes, each check" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-5] " "$rkt_tmp/out")" = 5 && rkt_says "forwarder: good passes"'
+  rkt_check "...no --after-removes: check 9 reported not checked, as the installer test reports its check 6" \
+    rkt_says "ok    9 not checked: no --after-removes, so the app names no step of its own after the update"
+}
+case_1keep_02_compiled() {
+  forwarder --app "Example Tool" "$apps/forward"
+  rkt_check "a compiled program, its two lines copied from the README: passes" \
+    eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forward passes"'
+  rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
+}
+case_1keep_03_doctor() {
+  forwarder --app "Example Tool" --doctor "$apps/doctor-good"
+  rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+}
+case_1keep_04_flags() {
+  forwarder --app "Example Tool" "${flags[@]}" "$apps/exec-forward"
+  rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+  rkt_check "...--version after --update reaching the helper, the words after the flag named" \
+    rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
+  rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
+    rkt_says "SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has"
+}
+case_1keep_05_after_removes() {
+  forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-good"
+  rkt_check "--after-removes, a mark rk_after_update removes: passes, check 9 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
+}
+case_1keep_06_after_removes_exit_trap() {
+  forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-exit"
+  rkt_check "--after-removes, a mark an EXIT trap removes, however the update ends: passes, check 9 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
+}
+
+case_2fail_01_exec() {
+  forwarder --app "Example Tool" "$apps/execs"
+  fails "exec'ing the helper" 1 "the program exec'd the helper"
+  rkt_check "a run that fails keeps its sandbox, and says where" rkt_says "the sandbox is kept for inspection: $rkt_tmp/tmp/release-forwarder."
+}
+case_2fail_02_path() {
+  forwarder --app "Example Tool" "$apps/onpath"
+  fails "running the helper PATH finds" 1 "the program ran the releasekit-update PATH finds, not the one beside it"
+}
+case_2fail_03_falls_back() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/fallsback"
+  fails "falling back to a helper on PATH when none is beside it" 5 "with no helper beside it, update ran the releasekit-update PATH finds"
+}
+case_2fail_04_leaves() {
+  forwarder --app "Example Tool" "$apps/leaves"
+  fails "not waiting for the helper" 1 "the program ended before the helper did"
+}
+case_2fail_05_splits() {
+  forwarder --app "Example Tool" --only-check 2 "$apps/splits"
+  fails "the words split and joined again" 2 "the words after update reached the helper changed"
+}
+case_2fail_06_no_doctor() {
+  forwarder --app "Example Tool" --only-check 2 "$apps/nodoctor"
+  fails "update --doctor kept from the helper" 2 "update --doctor reached the helper changed"
+}
+case_2fail_07_zero() {
+  forwarder --app "Example Tool" --only-check 3 "$apps/zero"
+  fails "exiting 0 whatever the helper did" 3 "the helper exited 3, the program 0"
+}
+case_2fail_08_signal() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/signal"
+  fails "a signal's status turned into 1" 4 "SIGTERM ended the helper and the program exited 1, not 143"
+}
+case_2fail_09_quits() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/quits"
+  fails "ending at Ctrl-C before the helper has" 4 "Ctrl-C ended the program before the helper had ended"
+}
+case_2fail_10_int_only() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/intonly"
+  fails "waiting out SIGINT and SIGQUIT alone" 4 "SIGHUP to its process group ended the program before the helper had ended"
+}
+case_2fail_11_pipe_ignored() {
+  forwarder --app "Example Tool" --only-check 2 "$apps/pipe-ignored"
+  fails "the helper started with SIGPIPE ignored" 2 "the helper started with SIGPIPE ignored: set SIGPIPE back to its default"
+}
+case_2fail_12_doctor_pipe_ignored() {
+  forwarder --app "Example Tool" --only-check 6 --doctor "$apps/doctor-pipe-ignored"
+  fails "--doctor, the helper started with SIGPIPE ignored" 6 "doctor started the helper with SIGPIPE ignored"
+}
+case_2fail_13_test_pipe_ignored() {
+  rkt_status=0
+  (trap '' PIPE; exec env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" --app "Example Tool" --only-check 2 "$apps/good") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  fails "the test itself started with SIGPIPE ignored, a forwarder that keeps rule 13" 2 \
+    "test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper"
+}
+case_2fail_14_parses_all() {
+  forwarder --app "Example Tool" --only-check 2 "${flags[@]}" "$apps/parses-all"
+  fails "flags, the app's own options read past the update's" 2 "the words after --update reached the helper changed"
+}
+case_2fail_15_flags_unset() {
+  forwarder --app "Example Tool" "$apps/exec-forward"
+  fails "flags, run as update without --update-command" 1 "the helper beside the program never ran"
+}
+case_2fail_16_words() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/words"
+  fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
+}
+case_2fail_17_other_app() {
+  forwarder --app "Other Tool" --only-check 5 "$apps/forward"
+  fails "the line naming another app" 5 "with no helper beside it, update said other than ReleaseKit's line"
+}
+case_2fail_18_none_for_no_exec() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/nonefornoexec"
+  fails "the missing helper's line for one that isn't executable" 5 \
+    "with one that isn't executable beside it, update said other than ReleaseKit's line"
+}
+case_2fail_19_runs_any() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/runsany"
+  fails "running a file that isn't a program, as bash does a script" 5 "with one that isn't a program beside it, update ran it anyway"
+}
+case_2fail_20_doctor_missing() {
+  forwarder --app "Example Tool" --only-check 6 --doctor "$apps/good"
+  fails "--doctor, a program without a doctor" 6 "doctor never ran the helper beside the program"
+}
+case_2fail_21_doctor_zero() {
+  forwarder --app "Example Tool" --only-check 7 --doctor "$apps/doctor-zero"
+  fails "--doctor, exiting 0 whatever the helper found" 7 "the helper found something off (exit 1), and doctor exited 0"
+}
+case_2fail_22_doctor_words() {
+  forwarder --app "Example Tool" --only-check 8 --doctor "$apps/doctor-words"
+  fails "--doctor, its own words for a missing helper" 8 "with no helper beside it, doctor didn't say ReleaseKit's line"
+}
+case_2fail_23_no_start_check() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/nostartcheck"
+  fails "no start check, so a program built for another architecture is run" 5 \
+    "with a program built for another architecture beside it, which the system won't start, update exits 137, not 1"
+}
+case_2fail_24_doctor_none_for_cant_run() {
+  forwarder --app "Example Tool" --only-check 8 --doctor "$apps/doctor-nonefor-cantrun"
+  fails "--doctor, the missing helper's line for one that can't be run" 8 \
+    "with one that isn't executable beside it, doctor didn't say ReleaseKit's line for a helper that can't be run"
+}
+case_2fail_25_update_lines_for_doctor() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/updatelines-for-doctor"
+  fails "update --doctor saying the update's line for no helper" 5 \
+    "with no helper beside it, update --doctor said other than ReleaseKit's doctor line"
+}
+case_2fail_26_cant_run_for_doctor() {
+  forwarder --app "Example Tool" --only-check 5 "$apps/cantrun-for-doctor"
+  fails "update --doctor saying the update's line for a helper that can't be run" 5 \
+    "with one that isn't executable beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run"
+}
+case_2fail_27_compiled_doctor_lines() {
+  forwarder --app "Example Tool" "$apps/forward"
+  rkt_check "...a compiled program, the doctor's two lines copied too: check 5 holds update --doctor to them" \
+    rkt_says "and update --doctor the doctor's line for each"
+}
+case_2fail_28_after_started() {
+  forwarder --app "Example Tool" --only-check 9 --after-removes .example-tool/installing "$apps/after-started"
+  fails "--after-removes, the mark kept when no helper started" 9 \
+    "with no helper beside it, so no helper started, ~/.example-tool/installing is still there once the program has ended"
+}
+case_2fail_29_after_early() {
+  forwarder --app "Example Tool" --only-check 9 --after-removes .example-tool/installing "$apps/after-early"
+  # shellcheck disable=SC2088 # the failure line's own words, never a path to expand
+  fails "--after-removes, the mark removed before the helper ended" 9 "~/.example-tool/installing was gone while the helper ran"
+}
+case_2fail_30_after_absolute() {
+  forwarder --app "Example Tool" --after-removes /tmp/installing "$apps/after-good"
+  rkt_check "--after-removes with an absolute path: exits 2, saying it takes one under the sandbox HOME" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '"'"'/tmp/installing'"'"'"'
+}
+
+case_3words_01_no_app() {
+  forwarder "$apps/good"
+  rkt_check "no --app: exits 2 with its usage" \
+    eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] [--after-removes PATH] PROGRAM"'
+}
+case_3words_02_one_word_command() {
+  forwarder --app "Example Tool" --update-command "--update" "$apps/exec-forward"
+  rkt_check "--update-command of one word: exits 2, saying it takes the command as typed" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --update-command takes the command as the user types it, the app'"'"'s name first, not '"'"'--update'"'"'"'
+}
+case_3words_03_no_program() {
+  forwarder --app "Example Tool" "$apps/nothing-here"
+  rkt_check "no program there: exits 2, saying so" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: no program at $apps/nothing-here"'
+}
+case_3words_04_unknown_option() {
+  forwarder --app "Example Tool" --sideways "$apps/good"
+  rkt_check "an option it doesn't know: exits 2" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: unknown option '"'"'--sideways'"'"'"'
+}
+case_3words_05_only_check_not_a_check() {
+  forwarder --app "Example Tool" --only-check 10 "$apps/good"
+  rkt_check "--only-check of no check: exits 2, saying it takes a number from 1 to 9" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --only-check takes the number of a check, 1 to 9, not '"'"'10'"'"'"'
+}
+case_3words_06_only_check_runs_the_rest() {
+  forwarder --app "Example Tool" --only-check 4 "$apps/good"
+  rkt_check "--only-check 4: runs checks 4 and 5, skips 1 to 3, and says so" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-5] " "$rkt_tmp/out")" = 2 && rkt_says "checks 1 to 3 are not run"'
+}
+
+# A case run by this script again: the stand-in apps are the parent's, the
+# sandbox and the log its own, and how it ended is left for the parent.
+if [ -n "${RKT_FWD_CASE:-}" ] && [ -n "${RKT_FWD_TMP:-}" ]; then
+  rkt_case_dir="$rkt_tmp/cases/$RKT_FWD_CASE"
+  rkt_tmp="$rkt_case_dir"
+  mkdir -p "$rkt_tmp/tmp"
+  exec >"$rkt_case_dir.log" 2>&1
+  trap 'rkt_case_status=$?; printf "%s %s %s\n" "$rkt_passed" "$rkt_failed" "$rkt_case_status" >"$rkt_case_dir.counts"' EXIT
+  "$RKT_FWD_CASE"
+  exit 0
+fi
 
 # Usage: stand_in NAME BODY: a bash program whose update runs BODY, with $h
 # the releasekit-update beside it.
@@ -24,6 +254,7 @@ stand_in() {
     '[ "${1:-}" = update ] || exit 0' 'shift' "$2" >"$apps/$1"
   chmod +x "$apps/$1"
 }
+mkdir -p "$apps" "$rkt_tmp/tmp" "$rkt_tmp/cases"
 stand_in good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; rk_update_forward \"\$0\" \"\$@\""
 stand_in execs 'exec "$h" "$@"'
 stand_in leaves '"$h" "$@" & exit 0'
@@ -112,127 +343,36 @@ printf '%s\n' '#!/bin/bash' "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/script
   'for w in "$@"; do [ "$w" != --version ] || { echo "example-tool 0.0.1"; exit 0; }; done' \
   '[ "${1:-}" = --update ] || exit 0' 'shift' 'rk_update_forward "$0" "$@"' >"$apps/parses-all"
 chmod +x "$apps/parses-all"
-flags=(--update-command "example-tool --update" --doctor-command "example-tool --doctor")
 
-# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
-forwarder() { rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" "$@"; }
-# Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
-fails() {
-  fails_line="FAIL  $2 $3"
-  rkt_check "$1: fails check $2" eval 'test "$rkt_status" = 1 && rkt_says "$fails_line"'
-}
-
-echo "test/forwarder: forwarders that keep rule 13"
-forwarder --app "Example Tool" "$apps/good"
-rkt_check "a bash program through rk_update_forward: passes, each check" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-5] " "$rkt_tmp/out")" = 5 && rkt_says "forwarder: good passes"'
-rkt_check "...no --after-removes: check 9 reported not checked, as the installer test reports its check 6" \
-  rkt_says "ok    9 not checked: no --after-removes, so the app names no step of its own after the update"
-forwarder --app "Example Tool" "$apps/forward"
-rkt_check "a compiled program, its two lines copied from the README: passes" \
-  eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forward passes"'
-rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
-forwarder --app "Example Tool" --doctor "$apps/doctor-good"
-rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
-forwarder --app "Example Tool" "${flags[@]}" "$apps/exec-forward"
-rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 too" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
-rkt_check "...--version after --update reaching the helper, the words after the flag named" \
-  rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"
-rkt_check "...SIGQUIT, SIGHUP and SIGTERM to its process group waited out too" \
-  rkt_says "SIGINT (Ctrl-C), SIGQUIT, SIGHUP and SIGTERM to its process group end it only once the helper has"
-forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-good"
-rkt_check "--after-removes, a mark rk_after_update removes: passes, check 9 too" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
-forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-exit"
-rkt_check "--after-removes, a mark an EXIT trap removes, however the update ends: passes, check 9 too" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-59] " "$rkt_tmp/out")" = 6'
-
-echo "test/forwarder: forwarders that don't"
-forwarder --app "Example Tool" "$apps/execs"
-fails "exec'ing the helper" 1 "the program exec'd the helper"
-rkt_check "a run that fails keeps its sandbox, and says where" rkt_says "the sandbox is kept for inspection: $rkt_tmp/tmp/release-forwarder."
-forwarder --app "Example Tool" "$apps/onpath"
-fails "running the helper PATH finds" 1 "the program ran the releasekit-update PATH finds, not the one beside it"
-forwarder --app "Example Tool" "$apps/fallsback"
-fails "falling back to a helper on PATH when none is beside it" 5 "with no helper beside it, update ran the releasekit-update PATH finds"
-forwarder --app "Example Tool" "$apps/leaves"
-fails "not waiting for the helper" 1 "the program ended before the helper did"
-forwarder --app "Example Tool" "$apps/splits"
-fails "the words split and joined again" 2 "the words after update reached the helper changed"
-forwarder --app "Example Tool" "$apps/nodoctor"
-fails "update --doctor kept from the helper" 2 "update --doctor reached the helper changed"
-forwarder --app "Example Tool" "$apps/zero"
-fails "exiting 0 whatever the helper did" 3 "the helper exited 3, the program 0"
-forwarder --app "Example Tool" "$apps/signal"
-fails "a signal's status turned into 1" 4 "SIGTERM ended the helper and the program exited 1, not 143"
-forwarder --app "Example Tool" "$apps/quits"
-fails "ending at Ctrl-C before the helper has" 4 "Ctrl-C ended the program before the helper had ended"
-forwarder --app "Example Tool" "$apps/intonly"
-fails "waiting out SIGINT and SIGQUIT alone" 4 "SIGHUP to its process group ended the program before the helper had ended"
-forwarder --app "Example Tool" "$apps/pipe-ignored"
-fails "the helper started with SIGPIPE ignored" 2 "the helper started with SIGPIPE ignored: set SIGPIPE back to its default"
-forwarder --app "Example Tool" --doctor "$apps/doctor-pipe-ignored"
-fails "--doctor, the helper started with SIGPIPE ignored" 6 "doctor started the helper with SIGPIPE ignored"
-rkt_status=0
-(trap '' PIPE; exec env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" --app "Example Tool" "$apps/good") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
-fails "the test itself started with SIGPIPE ignored, a forwarder that keeps rule 13" 2 \
-  "test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper"
-forwarder --app "Example Tool" "${flags[@]}" "$apps/parses-all"
-fails "flags, the app's own options read past the update's" 2 "the words after --update reached the helper changed"
-forwarder --app "Example Tool" "$apps/exec-forward"
-fails "flags, run as update without --update-command" 1 "the helper beside the program never ran"
-forwarder --app "Example Tool" "$apps/words"
-fails "its own words for a missing helper" 5 "with no helper beside it, update said other than ReleaseKit's line"
-forwarder --app "Other Tool" "$apps/forward"
-fails "the line naming another app" 5 "with no helper beside it, update said other than ReleaseKit's line"
-forwarder --app "Example Tool" "$apps/nonefornoexec"
-fails "the missing helper's line for one that isn't executable" 5 \
-  "with one that isn't executable beside it, update said other than ReleaseKit's line"
-forwarder --app "Example Tool" "$apps/runsany"
-fails "running a file that isn't a program, as bash does a script" 5 "with one that isn't a program beside it, update ran it anyway"
-forwarder --app "Example Tool" --doctor "$apps/good"
-fails "--doctor, a program without a doctor" 6 "doctor never ran the helper beside the program"
-forwarder --app "Example Tool" --doctor "$apps/doctor-zero"
-fails "--doctor, exiting 0 whatever the helper found" 7 "the helper found something off (exit 1), and doctor exited 0"
-forwarder --app "Example Tool" --doctor "$apps/doctor-words"
-fails "--doctor, its own words for a missing helper" 8 "with no helper beside it, doctor didn't say ReleaseKit's line"
-forwarder --app "Example Tool" "$apps/nostartcheck"
-fails "no start check, so a program built for another architecture is run" 5 \
-  "with a program built for another architecture beside it, which the system won't start, update exits 137, not 1"
-forwarder --app "Example Tool" --doctor "$apps/doctor-nonefor-cantrun"
-fails "--doctor, the missing helper's line for one that can't be run" 8 \
-  "with one that isn't executable beside it, doctor didn't say ReleaseKit's line for a helper that can't be run"
-forwarder --app "Example Tool" "$apps/updatelines-for-doctor"
-fails "update --doctor saying the update's line for no helper" 5 \
-  "with no helper beside it, update --doctor said other than ReleaseKit's doctor line"
-forwarder --app "Example Tool" "$apps/cantrun-for-doctor"
-fails "update --doctor saying the update's line for a helper that can't be run" 5 \
-  "with one that isn't executable beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run"
-forwarder --app "Example Tool" "$apps/forward"
-rkt_check "...a compiled program, the doctor's two lines copied too: check 5 holds update --doctor to them" \
-  rkt_says "and update --doctor the doctor's line for each"
-forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-started"
-fails "--after-removes, the mark kept when no helper started" 9 \
-  "with no helper beside it, so no helper started, ~/.example-tool/installing is still there once the program has ended"
-forwarder --app "Example Tool" --after-removes .example-tool/installing "$apps/after-early"
-# shellcheck disable=SC2088 # the failure line's own words, never a path to expand
-fails "--after-removes, the mark removed before the helper ended" 9 "~/.example-tool/installing was gone while the helper ran"
-forwarder --app "Example Tool" --after-removes /tmp/installing "$apps/after-good"
-rkt_check "--after-removes with an absolute path: exits 2, saying it takes one under the sandbox HOME" \
-  eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '"'"'/tmp/installing'"'"'"'
-
-echo "test/forwarder: words it doesn't take"
-forwarder "$apps/good"
-rkt_check "no --app: exits 2 with its usage" \
-  eval 'test "$rkt_status" = 2 && rkt_says "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] [--after-removes PATH] PROGRAM"'
-forwarder --app "Example Tool" --update-command "--update" "$apps/exec-forward"
-rkt_check "--update-command of one word: exits 2, saying it takes the command as typed" \
-  eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --update-command takes the command as the user types it, the app'"'"'s name first, not '"'"'--update'"'"'"'
-forwarder --app "Example Tool" "$apps/nothing-here"
-rkt_check "no program there: exits 2, saying so" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: no program at $apps/nothing-here"'
-forwarder --app "Example Tool" --sideways "$apps/good"
-rkt_check "an option it doesn't know: exits 2" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: unknown option '"'"'--sideways'"'"'"'
+# Every case, side by side: as many at once as the machine has cores, through
+# xargs, never a bare &, which would leave a job ignoring SIGINT. A case that
+# ended without its counts, or with a status, is a failure of its own.
+rkt_cases=()
+while IFS= read -r rkt_name; do rkt_cases+=("$rkt_name"); done < <(compgen -A function case_)
+printf '%s\n' "${rkt_cases[@]}" \
+  | xargs -P "$(sysctl -n hw.ncpu)" -I{} env RKT_FWD_CASE={} RKT_FWD_TMP="$rkt_tmp" bash "$here/forwarder-spec" || true
+rkt_group=""
+for rkt_name in "${rkt_cases[@]}"; do
+  rkt_next="${rkt_name#case_}"
+  rkt_next="${rkt_next%%_*}"
+  if [ "$rkt_next" != "$rkt_group" ]; then
+    rkt_group="$rkt_next"
+    case "$rkt_group" in
+      1keep) echo "test/forwarder: forwarders that keep rule 13" ;;
+      2fail) echo "test/forwarder: forwarders that don't" ;;
+      *) echo "test/forwarder: words it doesn't take" ;;
+    esac
+  fi
+  cat "$rkt_tmp/cases/$rkt_name.log"
+  rkt_case_passed=0 rkt_case_failed=0 rkt_case_status=-1
+  [ ! -f "$rkt_tmp/cases/$rkt_name.counts" ] \
+    || read -r rkt_case_passed rkt_case_failed rkt_case_status <"$rkt_tmp/cases/$rkt_name.counts"
+  rkt_passed=$((rkt_passed + rkt_case_passed))
+  rkt_failed=$((rkt_failed + rkt_case_failed))
+  if [ "$rkt_case_status" != 0 ]; then
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  $rkt_name ended with status $rkt_case_status, not 0" >&2
+  fi
+done
 
 rkt_done forwarder-spec

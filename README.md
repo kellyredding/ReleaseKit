@@ -23,7 +23,7 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.7.0. Holds what one or more command-line binaries and `.app` bundles
+v0.8.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
@@ -113,11 +113,12 @@ An app moving from 0.7 changes what each of these touches:
 - **An app's `update` waits out SIGHUP and SIGTERM too, beside SIGINT and
   SIGQUIT** (`RULES.md`, rule 13): a hang-up or a `TERM` to its process
   group ends it only once the helper has, with 128 + N, and `make
-  forwarder-test`'s check 4 sends each of the four to the whole group. A
-  bash app on `rk_update_forward` changes nothing; a program with a
-  forwarder of its own adds the two signals to those it ignores around the
-  wait (and gives the helper their defaults), or drops it for ReleaseKit's
-  own, `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, the
+  forwarder-test`'s check 4 sends each of the four to the whole group, so
+  an `update` that waits out only SIGINT and SIGQUIT now fails it. A bash
+  app on `rk_update_forward` changes nothing; a program with a forwarder of
+  its own adds the two signals to those it ignores around the wait (and
+  gives the helper their defaults), or drops it for ReleaseKit's own,
+  `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, the
   vendored `update-forward.sh` embedded when it is built ("A program in
   another language"), which waits out all four for it.
 - **An app whose update and doctor are flags** (`example-tool --update`,

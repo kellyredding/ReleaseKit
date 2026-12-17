@@ -88,9 +88,11 @@
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
 # with no helper beside the program, checks 5 and 8 fail if it does too. Exits 1 at the first failure, keeping the sandbox for
-# inspection; 2 for words it doesn't take. The stand-in judges the program
-# once it has settled, never after a moment, and waits for that only so long
-# (10 seconds), a guard against a hang: should the wait run out, the check is
+# inspection; 2 for words it doesn't take, or with no C compiler (cc) to build
+# the stand-in's reader of the program's system calls, once a run, in a folder
+# of its own under TMPDIR. The stand-in judges the program once it has
+# settled, never after a moment, and waits for that only so long (10
+# seconds), a guard against a hang: should the wait run out, the check is
 # reported not checked, the machine too busy to tell, and the run exits 3.
 set -euo pipefail
 
@@ -182,11 +184,35 @@ fw_here="$(cd "$(dirname "$0")" && pwd)"
 # Under TMPDIR by name: macOS's mktemp alone ignores it.
 fw_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-forwarder.XXXXXX")"
 fw_sandbox="$(cd -P "$fw_sandbox" && pwd -P)"
+# The stand-in's reader of the program's system calls, built for this run in a
+# folder of its own, removed at the end even when the sandbox is kept.
+fw_tools="$(mktemp -d "${TMPDIR:-/tmp}/release-forwarder-calls.XXXXXX")"
 fw_passed=false
 fw_cleanup() {
+  rm -rf "${fw_tools:?}"
   if $fw_passed; then rm -rf "${fw_sandbox:?}"; fi
 }
 trap fw_cleanup EXIT
+# The reader, `calls PID`, prints the count of Unix system calls the process
+# PID has made, as proc_pidinfo's PROC_PIDTASKINFO gives it (pti_syscalls_unix
+# in <sys/proc_info.h>'s struct proc_taskinfo), and exits 1 once it has ended.
+if ! command -v cc >/dev/null 2>&1; then
+  fw_passed=true
+  echo "forwarder: no C compiler (cc), which it needs to build its reader of the program's system calls: install Xcode's command line tools (xcode-select --install)" >&2
+  exit 2
+fi
+cc -O2 -x c -o "$fw_tools/calls" - <<'EOF' || { fw_passed=true; echo "forwarder: cc couldn't build its reader of the program's system calls" >&2; exit 2; }
+#include <libproc.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+  struct proc_taskinfo info;
+  if (argc != 2) return 2;
+  if (proc_pidinfo(atoi(argv[1]), PROC_PIDTASKINFO, 0, &info, sizeof info) != (int)sizeof info) return 1;
+  printf("%d\n", info.pti_syscalls_unix);
+  return 0;
+}
+EOF
 
 fw_ok() { printf 'ok    %s\n' "$*"; }
 fw_fail() {
@@ -278,11 +304,11 @@ done
 # the helper to another.
 [ "$pid" = "$test_pid" ] || program=$PPID chain=" " gone=true
 # The program's count of Unix system calls so far, in calls, empty once it
-# has ended: proc_info's PROC_PIDTASKINFO (SYS_proc_info 336, call 2, flavor
-# 4), pti_syscalls_unix in <sys/proc_info.h>'s struct proc_taskinfo.
+# has ended: proc_pidinfo's PROC_PIDTASKINFO, pti_syscalls_unix in
+# <sys/proc_info.h>'s struct proc_taskinfo, read by the test's own reader.
+read -r calls_reader <"$here/../../calls-reader"
 calls() {
-  /usr/bin/perl -e '$b = "\0" x 96; syscall(336, 2, $ARGV[0] + 0, 4, 0, $b, 96) == 96 or exit 1;
-    print((unpack "Q6 l12", $b)[13], "\n")' "$program" >"$here/../../calls" 2>/dev/null &
+  "$calls_reader" "$program" >"$here/../../calls" 2>/dev/null &
   waited "$!"
   calls=""
   read -r calls <"$here/../../calls" || calls=""
@@ -411,6 +437,7 @@ chmod +x "$fw_sandbox/releasekit-update"
 # This test's own process, the parent of every program it runs, which the
 # stand-in never signals.
 echo "$$" >"$fw_sandbox/forwarder.pid"
+echo "$fw_tools/calls" >"$fw_sandbox/calls-reader"
 # How long the stand-in waits for the program to settle before it gives up, a
 # guard against a hang alone. RKT_FORWARDER_SETTLE_WAIT shortens it for this
 # kit's own spec, and only under its harness's marker, RK_SANDBOX.

@@ -105,7 +105,7 @@ for rkvd_wrapper in "${wrappers[@]}"; do
   chmod 755 "$vendored/bin/$rkvd_wrapper"
 done
 
-(cd "$vendored" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done) \
+(cd "$vendored" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 --) \
   > "$stage/SHA256SUMS"
 mv "$stage/SHA256SUMS" "$vendored/SHA256SUMS"
 

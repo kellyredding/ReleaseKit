@@ -105,14 +105,35 @@ case "$rkv_mode" in
     rkv_listed="$(mktemp "${TMPDIR:-/tmp}/releasekit-listed.XXXXXX")"
     rkv_found="$(mktemp "${TMPDIR:-/tmp}/releasekit-found.XXXXXX")"
     trap 'rm -f "${rkv_listed:?}" "${rkv_found:?}"' EXIT
+    # One shasum over every listed file that is there, its sums in the list's
+    # order in $rkv_found; a process per file is the slow way. When it can't
+    # read one, each file is summed alone below, so the refusal is the same.
+    rkv_present=()
+    while read -r _ rkv_file; do
+      [[ ! -f "$rkv_vendor/$rkv_file" ]] || rkv_present+=("$rkv_file")
+    done < "$rkv_sums"
+    rkv_batched=false
+    if (( ${#rkv_present[@]} > 0 )) \
+      && (cd "$rkv_vendor" && shasum -a 256 -- "${rkv_present[@]}") 2>/dev/null | cut -d' ' -f1 > "$rkv_found"; then
+      rkv_batched=true
+      exec 3< "$rkv_found"
+    fi
     while read -r rkv_sum rkv_file; do
       printf '%s\n' "$rkv_file" >> "$rkv_listed"
       if [[ ! -f "$rkv_vendor/$rkv_file" ]]; then
         rkv_failures+=("vendor/ReleaseKit/$rkv_file is missing")
-      elif [[ "$(shasum -a 256 "$rkv_vendor/$rkv_file" | cut -d' ' -f1)" != "$rkv_sum" ]]; then
+        continue
+      fi
+      if [[ "$rkv_batched" == true ]]; then
+        read -r rkv_got <&3 || rkv_got=""
+      else
+        rkv_got="$(shasum -a 256 "$rkv_vendor/$rkv_file" | cut -d' ' -f1)"
+      fi
+      if [[ "$rkv_got" != "$rkv_sum" ]]; then
         rkv_failures+=("vendor/ReleaseKit/$rkv_file differs from ReleaseKit ${rkv_tag:-?}'s")
       fi
     done < "$rkv_sums"
+    if [[ "$rkv_batched" == true ]]; then exec 3<&-; fi
     # Every path this release vendors, whatever bin/vendor wrote the copy: one
     # from a checkout at another tag took that release's paths. A copy of an
     # untagged commit of main names that commit, as bin/vendor does.

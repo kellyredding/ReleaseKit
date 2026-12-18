@@ -115,7 +115,28 @@ signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SI
 # Nothing was tagged here or at the origin, nothing published, op never asked.
 untouched() {
   [ -z "$(git -C "$app" tag -l)" ] && [ -z "$(git -C "$origin" tag -l)" ] \
-    && ! grep -qs '^release create' "$rkt_tmp/logs/gh" && [ "$(rkt_calls op)" = 0 ]
+    && ! gh_created_release && [ "$(rkt_calls op)" = 0 ]
+}
+
+# Whether a line of the gh fake's log starts with "release create", as
+# grep -qs '^release create' would say: 0 (one does), 1 (none does) or, for a
+# log with a NUL, whatever grep says. The log is read whole under LC_ALL=C
+# (which ends with the function, so grep runs in the caller's locale).
+gh_created_release() {
+  local rc=0
+  gh_log_has_create || rc=$?
+  if [ "$rc" = 2 ]; then
+    grep -qs '^release create' "$rkt_tmp/logs/gh"
+  else
+    return "$rc"
+  fi
+}
+gh_log_has_create() {
+  local LC_ALL=C text rc=0
+  [ -f "$rkt_tmp/logs/gh" ] && [ -r "$rkt_tmp/logs/gh" ] || return 1
+  IFS= read -r -d '' text <"$rkt_tmp/logs/gh" || rc=$?
+  [ "$rc" = 1 ] || return 2
+  [[ $text == "release create"* || $text == *$'\n'"release create"* ]]
 }
 
 # Usage: refuses NAME STATUS WHY COMMAND...

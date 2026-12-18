@@ -88,18 +88,42 @@ rkt_at_terminal() {
   fi
 }
 
+# Whether the last output holds $1, as grep -qF would say, without starting
+# grep: returns 0 (holds it), 1 (does not) or 2 (not sure: ask grep).
+# Only plain cases are answered here: a readable file, a non-empty pattern
+# and a non-empty output, none with a NUL, a newline in the pattern or a
+# byte outside tab through ~. Everything else is grep's to decide, in the
+# caller's own locale (the LC_ALL here ends with this function).
+rkt_out_has() {
+  local LC_ALL=C text rc=0
+  [ -f "$rkt_tmp/out" ] && [ -r "$rkt_tmp/out" ] || return 2
+  case $1 in '' | *$'\n'*) return 2 ;; esac
+  IFS= read -r -d '' text <"$rkt_tmp/out" || rc=$?
+  [ "$rc" = 1 ] && [ -n "$text" ] || return 2
+  case $text$1 in *[!$'\t'-~]*) return 2 ;; esac
+  [[ $text == *"$1"* ]]
+}
+
 # The last output holds TEXT, or is shown.
 rkt_says() {
-  grep -qF -- "$1" "$rkt_tmp/out" || {
-    sed 's/^/        /' "$rkt_tmp/out" >&2
-    return 1
-  }
+  local rkt_rc=0
+  rkt_out_has "$1" || rkt_rc=$?
+  [ "$rkt_rc" = 0 ] && return 0
+  if [ "$rkt_rc" = 2 ]; then
+    ! grep -qF -- "$1" "$rkt_tmp/out" || return 0
+  fi
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
 }
 rkt_not_says() {
-  ! grep -qF -- "$1" "$rkt_tmp/out" || {
-    sed 's/^/        /' "$rkt_tmp/out" >&2
-    return 1
-  }
+  local rkt_rc=0
+  rkt_out_has "$1" || rkt_rc=$?
+  [ "$rkt_rc" = 1 ] && return 0
+  if [ "$rkt_rc" = 2 ]; then
+    ! grep -qF -- "$1" "$rkt_tmp/out" && return 0
+  fi
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
 }
 
 # Usage: rkt_done SPEC-NAME; exits 1 when a check failed, or when this
@@ -510,5 +534,10 @@ rkt_private_folders() {
 
 # The number of lines in a fake's log. Usage: rkt_calls TOOL
 rkt_calls() {
-  if [ -f "$rkt_tmp/logs/$1" ]; then wc -l <"$rkt_tmp/logs/$1" | tr -d ' '; else echo 0; fi
+  # Counts newlines, as wc -l does: a last line without one is left out.
+  local n=0
+  if [ -f "$rkt_tmp/logs/$1" ]; then
+    while IFS= read -r _; do n=$((n + 1)); done <"$rkt_tmp/logs/$1"
+  fi
+  echo "$n"
 }

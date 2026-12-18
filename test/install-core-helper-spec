@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh's preview: its last line names RK_INSTALL_RERUN, the command
+# whatever ran it gives for installing what the preview showed, and says
+# "without --preview" as before when there is none or it holds a control
+# character. Then RK_HELPERS: a helper installed beside the binaries, never
+# linked into ~/.local/bin, a link an older install made to it removed, and
+# the refusals; a release from before releasekit-update refused like any
+# archive without a helper the installer names; several binaries. The
+# installer is a stand-in app's, assembled as bin/vendor assembles one, run on
+# a local archive in a sandboxed HOME, so nothing is fetched. The setup is
+# lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-helper-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+
+# Usage: previews [NAME=VALUE]...: the installer's preview, in an environment
+# of nothing else; its last line in $rkt_tmp/last.
+previews() {
+  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 "$@" \
+    bash "$install_sh" --from "$archive" --preview --no-register
+  tail -n 1 "$rkt_tmp/out" >"$rkt_tmp/last"
+}
+last_is() { test "$(cat "$rkt_tmp/last")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+
+echo "install-core.sh, a preview"
+
+previews
+rkt_check "with nothing naming the command: exits 0" test "$rkt_status" = 0
+rkt_check "with nothing naming the command: says to run it without --preview" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="example-tool update"
+rkt_check "RK_INSTALL_RERUN: names the command" \
+  last_is "Preview only: nothing was changed. Run example-tool update to install."
+previews RK_INSTALL_RERUN="example-tool update --version 1.2.3 force"
+rkt_check "RK_INSTALL_RERUN with options: names them as given" \
+  last_is "Preview only: nothing was changed. Run example-tool update --version 1.2.3 force to install."
+previews RK_INSTALL_RERUN="example-tool update --local '/Users/example/my app'"
+rkt_check "RK_INSTALL_RERUN with a quoted path: as given, quotes and all" \
+  last_is "Preview only: nothing was changed. Run example-tool update --local '/Users/example/my app' to install."
+previews RK_INSTALL_RERUN=""
+rkt_check "RK_INSTALL_RERUN empty: as with nothing" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="$(printf 'example-tool update\nrm -rf ~')"
+rkt_check "RK_INSTALL_RERUN with a newline: ignored" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+previews RK_INSTALL_RERUN="$(printf 'example-tool update\033[2J')"
+rkt_check "RK_INSTALL_RERUN with an escape: ignored" \
+  last_is "Preview only: nothing was changed. Run without --preview to install."
+rkt_check "no preview changed anything under HOME" test -z "$(find "$home" -mindepth 1 | head -1)"
+
+echo "install-core.sh, a helper"
+
+helper_sh="$rkt_tmp/helper.sh"
+assembled "$helper_sh" 'RK_HELPERS="example-helper"'
+linking_sh="$rkt_tmp/linking.sh"
+assembled "$linking_sh" 'RK_BINARIES="example-tool example-helper"'
+archived "$rkt_tmp/helper" example-tool example-helper
+helper_archive="$rkt_tmp/helper/example-tool-darwin-arm64.tar.gz"
+
+installs "$rkt_tmp/home-preview" "$helper_sh" "$helper_archive" --preview
+rkt_check "a preview lists the helper, in the bin folder and not linked" \
+  rkt_says "  Helper:    $rkt_tmp/home-preview/.example-tool/bin/example-helper (not linked)"
+rkt_check "a preview lists the binary as linked, as before" \
+  rkt_says "  Binary:    $rkt_tmp/home-preview/.example-tool/bin/example-tool (linked into $rkt_tmp/home-preview/.local/bin)"
+
+h="$rkt_tmp/home-helper"
+installs "$h" "$helper_sh" "$helper_archive"
+rkt_check "installs: exits 0" test "$rkt_status" = 0
+rkt_check "installs the helper into the bin folder, executable" test -x "$h/.example-tool/bin/example-helper"
+rkt_check "never links the helper into ~/.local/bin" test ! -e "$h/.local/bin/example-helper" -a ! -L "$h/.local/bin/example-helper"
+rkt_check "links the binary, as before" test -L "$h/.local/bin/example-tool"
+rkt_check "says it installed the helper" rkt_says "  Installed example-helper"
+rkt_check "no bundle: no closing line to open or restart one" eval 'rkt_not_says "Open " && rkt_not_says "Restart "'
+
+h="$rkt_tmp/home-older"
+installs "$h" "$linking_sh" "$helper_archive"
+rkt_check "an older install that linked it: the link is there" test -L "$h/.local/bin/example-helper"
+installs "$h" "$helper_sh" "$helper_archive"
+rkt_check "an install with it as a helper: removes the link an older install made to it" \
+  test "$rkt_status" = 0 -a ! -e "$h/.local/bin/example-helper" -a ! -L "$h/.local/bin/example-helper"
+rkt_check "...and keeps the helper in the bin folder" test -x "$h/.example-tool/bin/example-helper"
+rm -f "${h:?}/.local/bin/example-tool"
+ln -s /usr/bin/true "$h/.local/bin/example-helper"
+installs "$h" "$helper_sh" "$helper_archive"
+rkt_check "a link of that name to anything else is the user's own, and stays" \
+  test "$rkt_status/$(readlink "$h/.local/bin/example-helper")" = 0//usr/bin/true
+
+installs "$rkt_tmp/home-missing" "$helper_sh" "$archive"
+rkt_check "an archive without the helper: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no bin/example-helper)"'
+
+# releasekit-update is held like any other helper: a release from before the
+# app shipped it (no helper, no update field in its manifest) is refused as an
+# archive without it is, with or without the field, nothing installed and an
+# installed copy left as it is.
+update_sh="$rkt_tmp/update.sh"
+assembled "$update_sh" 'RK_HELPERS="releasekit-update"'
+RKT_UPDATE_FIELD=1 archived "$rkt_tmp/update" example-tool releasekit-update
+update_archive="$rkt_tmp/update/example-tool-darwin-arm64.tar.gz"
+RKT_UPDATE_FIELD=1 archived "$rkt_tmp/update-no-helper" example-tool
+# shellcheck disable=SC2034 # read in the eval'd checks
+no_helper_line="example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no bin/releasekit-update)"
+installs "$rkt_tmp/home-before-helper" "$update_sh" "$archive"
+rkt_check "a release from before releasekit-update, none installed: refused, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-before-helper/.example-tool" && rkt_says "$no_helper_line"'
+h="$rkt_tmp/home-helper-before"
+installs "$h" "$update_sh" "$update_archive"
+rkt_check "a release that ships it: the helper installed" test -x "$h/.example-tool/bin/releasekit-update"
+installs "$h" "$update_sh" "$archive" --preview
+rkt_check "a preview of a release from before it: refused, the installed helper left" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$no_helper_line" && test -x "$h/.example-tool/bin/releasekit-update"'
+installs "$h" "$update_sh" "$archive"
+rkt_check "installing a release from before it: refused, the installed helper and record left" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$no_helper_line" && test -x "$h/.example-tool/bin/releasekit-update" \
+    && grep -q "\"update\"" "$h/.example-tool/installed-manifest.json"'
+rkt_check "...and nothing said of a release that came before it" rkt_not_says "came before"
+installs "$rkt_tmp/home-update-no-helper" "$update_sh" "$rkt_tmp/update-no-helper/example-tool-darwin-arm64.tar.gz"
+rkt_check "a manifest with the update field but no helper: refused, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-update-no-helper/.example-tool" && rkt_says "$no_helper_line"'
+both_sh="$rkt_tmp/both.sh"
+assembled "$both_sh" 'RK_BINARIES="example-tool example-helper"' 'RK_HELPERS="example-helper"'
+installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"
+rkt_check "a name in RK_HELPERS and RK_BINARIES both: refused before anything is installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-both/.example-tool" && rkt_says "RK_HELPERS and RK_BINARIES both name example-helper"'
+
+echo "install-core.sh, several binaries"
+
+installs "$rkt_tmp/home-several" "$linking_sh" "$helper_archive" --preview
+rkt_check "several binaries: one summary line, counting them" \
+  eval 'rkt_says "  Binaries:  2 in $rkt_tmp/home-several/.example-tool/bin (linked into $rkt_tmp/home-several/.local/bin)" && rkt_not_says "Binary:"'
+installs "$rkt_tmp/home-several" "$linking_sh" "$helper_archive"
+rkt_check "several binaries: one installed line, counting them, each linked" \
+  eval 'rkt_says "  Installed 2 binaries" && rkt_not_says "Installed example-tool" \
+    && test -L "$rkt_tmp/home-several/.local/bin/example-tool" -a -L "$rkt_tmp/home-several/.local/bin/example-helper"'
+installs "$rkt_tmp/home-one" "$helper_sh" "$helper_archive"
+rkt_check "one binary and a helper: the binary's own lines, as before, the helper's beside" \
+  eval 'rkt_says "  Installed example-tool" && rkt_says "  Installed example-helper" && rkt_not_says "binaries"'
+
+rkt_done install-core-helper-spec

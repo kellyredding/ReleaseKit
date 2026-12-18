@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh's refusal of a test's install into this account's own home,
+# the pin an archive's manifest records, who signed it, what the archive says
+# it runs on, and a latest release still being published, through fake gh and
+# curl. The installer is a stand-in app's, assembled as bin/vendor assembles
+# one, run on a local archive in a sandboxed HOME, so nothing is fetched. The
+# setup is lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-harness-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_full_setup
+
+echo "install-core: a test's install, never into this account's own home"
+# RK_REAL_HOME stands in for this account's own home: never the real one.
+root_sh="$rkt_tmp/root.sh"
+assembled "$root_sh" 'RK_ROOT_VAR=EXAMPLE_TOOL_ROOT'
+stand_in_home="$rkt_tmp/stand-in-real-home"
+# Usage: harness_installs HOME [NAME=VALUE]...: an install from root_sh.
+harness_installs() {
+  local run_home="$1"
+  shift
+  rm -rf "${run_home:?}"
+  mkdir -p "$run_home" "$stand_in_home"
+  rkt_run "$rkt_tmp" env -i HOME="$run_home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+    RK_REAL_HOME="$stand_in_home" "$@" bash "$root_sh" --from "$archive" --no-register
+}
+nothing_in() { test -z "$(find "$1" -mindepth 1 | head -1)"; }
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$rkt_tmp/sandboxed-root"
+rkt_check "the app's root sandboxed, HOME this account's own: refused before anything, naming the variable" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home" && test ! -e "$rkt_tmp/sandboxed-root" \
+    && rkt_says "install.sh: EXAMPLE_TOOL_ROOT is set to $rkt_tmp/sandboxed-root, not $stand_in_home/.example-tool, where this installer installs example-tool, as a test that sandboxes the app'"'"'s root and not HOME sets it; nothing was installed."'
+harness_installs "$stand_in_home" RK_SANDBOX=1
+rkt_check "RK_SANDBOX set, HOME this account's own: refused before anything, naming RK_SANDBOX" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home" \
+    && rkt_says "install.sh: RK_SANDBOX is set, so this is a test'"'"'s install, but HOME ($stand_in_home) is this account'"'"'s own home, or it can'"'"'t tell; nothing was installed."'
+harness_installs "$stand_in_home" RK_SANDBOX=1 RK_REAL_HOME="$rkt_tmp/no-such-home"
+rkt_check "RK_SANDBOX set, this account's home not found: refused, as it can't tell" \
+  eval 'test "$rkt_status" = 1 && nothing_in "$stand_in_home"'
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1
+rkt_check "RK_SANDBOX set, HOME a sandbox: installs, as a test means to" \
+  eval 'test "$rkt_status" = 0 && test -x "$rkt_tmp/home-harness/.example-tool/bin/example-tool"'
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1 EXAMPLE_TOOL_ROOT="$rkt_tmp/home-harness/.example-tool"
+rkt_check "...with the app's root at the installer's own, under the sandbox: installs" test "$rkt_status" = 0
+harness_installs "$rkt_tmp/home-harness" RK_SANDBOX=1 EXAMPLE_TOOL_ROOT="$rkt_tmp/elsewhere"
+rkt_check "...with the app's root elsewhere: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "EXAMPLE_TOOL_ROOT is set to $rkt_tmp/elsewhere"'
+harness_installs "$stand_in_home"
+rkt_check "a person's own install, nothing set: installs into this account's home" \
+  eval 'test "$rkt_status" = 0 && test -x "$stand_in_home/.example-tool/bin/example-tool"'
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool/"
+rkt_check "...with the app's root at the installer's own and a trailing /: the same folder, installs" \
+  eval 'test "$rkt_status" = 0 && test -x "$stand_in_home/.example-tool/bin/example-tool"'
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool//"
+rkt_check "...and with two: installs" test "$rkt_status" = 0
+harness_installs "$stand_in_home" EXAMPLE_TOOL_ROOT="$stand_in_home/.example-tool-other/"
+rkt_check "...another folder with a trailing /: still refused, naming it as set" \
+  eval 'test "$rkt_status" = 1 && rkt_says "EXAMPLE_TOOL_ROOT is set to $stand_in_home/.example-tool-other/, not"'
+rm -rf "${stand_in_home:?}"
+
+echo "install-core: the pin the archive's manifest records"
+# A codesign that verifies everything and hands back one stand-in certificate,
+# whose SHA-1 is the pin a release identity's manifest would record.
+pin_bin="$rkt_tmp/pin-bin"
+mkdir -p "$pin_bin"
+cat >"$pin_bin/codesign" <<'EOF'
+#!/bin/bash
+for a in "$@"; do
+  case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
+done
+case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+exit 0
+EOF
+chmod +x "$pin_bin/codesign"
+stand_in_pin="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+# Usage: pinned_archive PIN: the plain archive, its manifest recording PIN.
+pinned_archive() {
+  archived "$rkt_tmp/pinned" example-tool
+  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n  "signing": "op",\n  "certificate_sha1": "%s"\n}\n' "$1" \
+    >"$rkt_tmp/pinned/stage/example-tool/manifest.json"
+  (cd "$rkt_tmp/pinned/stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/pinned/example-tool-darwin-arm64.tar.gz" example-tool)
+}
+# Usage: pin_installs INSTALL-SH [CODESIGN-DIR]
+pin_installs() {
+  rm -rf "${rkt_tmp:?}/home-pin"
+  mkdir -p "$rkt_tmp/home-pin"
+  rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-pin" PATH="${2:+$2:}/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+    LANG=en_US.UTF-8 bash "$1" --from "$rkt_tmp/pinned/example-tool-darwin-arm64.tar.gz" --no-register
+}
+pinned_archive "$stand_in_pin"
+pin_installs "$install_sh" "$pin_bin"
+rkt_check "an unpinned installer, the archive signed with the certificate its manifest records: installs, saying so" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Signed by: Example Release Signing, the certificate its manifest records"'
+pin_installs "$install_sh"
+rkt_check "...signed otherwise (ad hoc): refused before anything is installed, naming the recorded pin" \
+  eval 'test "$rkt_status" = 1 && test ! -e "$rkt_tmp/home-pin/.example-tool" \
+    && rkt_says "bin/example-tool in example-tool-darwin-arm64.tar.gz is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the one its manifest records, $stand_in_pin; nothing was installed"'
+other_pin_sh="$rkt_tmp/other-pin.sh"
+assembled "$other_pin_sh" "RK_RELEASE_SHA1=\"$(printf '%040d' 0)\""
+pin_installs "$other_pin_sh" "$pin_bin"
+rkt_check "a pinned installer, the manifest recording another pin: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz'"'"'s manifest records the certificate $stand_in_pin, not the pinned $(printf "%040d" 0); nothing was installed"'
+
+echo "install-core.sh, who signed it"
+
+# A fake codesign that shows the binaries as signed by an identity and the
+# bundle as ad hoc.
+mixed="$rkt_tmp/mixed"
+mkdir -p "$mixed"
+cat >"$mixed/codesign" <<'EOF'
+#!/bin/bash
+case " $* " in
+  *" -dv "*)
+    shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
+    case "${!#}" in */bin/*) printf '%s\nAuthority=Example Signing\n' "$shown" >&2 ;; *) printf '%s\n' "$shown" >&2 ;; esac ;;
+  *) exec /usr/bin/codesign "$@" ;;
+esac
+EOF
+chmod +x "$mixed/codesign"
+rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-signers" PATH="$mixed:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+  bash "$full_sh" --from "$full" --preview --no-register
+rkt_check "signers that differ: each named with what it signed" \
+  rkt_says "  Signed by: Example Signing (bin/example-tool); ad-hoc (Example.app)"
+installs "$rkt_tmp/home-one-signer" "$full_sh" "$full" --preview
+rkt_check "one signer: one name, as before" \
+  rkt_says "  Signed by: ad-hoc (macOS will announce its background items as new)"
+
+echo "install-core.sh, what the archive says it runs on"
+
+# The plain archive, its manifest saying LINES too. Usage: says_runs DIR LINE...
+says_runs() {
+  local dir="$1"
+  shift
+  archived "$dir" example-tool
+  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n' >"$dir/stage/example-tool/manifest.json"
+  printf '  %s,\n' "$@" >>"$dir/stage/example-tool/manifest.json"
+  printf '  "signing": "adhoc"\n}\n' >>"$dir/stage/example-tool/manifest.json"
+  (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
+}
+this_arch="$(uname -m)"
+other_arch=x86_64
+[ "$this_arch" != x86_64 ] || other_arch=arm64
+# shellcheck disable=SC2034 # read by the eval'd check below
+this_macos="$(sw_vers -productVersion)"
+says_runs "$rkt_tmp/other-arch" "\"archs\": \"$other_arch\"" '"min_macos": "14"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/other-arch/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for another architecture: refused from its own archs, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-runs/.example-tool" \
+    && rkt_says "install.sh: this archive runs on $other_arch only; this machine is $this_arch. Nothing was installed."'
+says_runs "$rkt_tmp/newer-macos" "\"archs\": \"arm64 x86_64\"" '"min_macos": "99"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/newer-macos/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for a newer macOS: refused from its own min_macos, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-runs/.example-tool" \
+    && rkt_says "install.sh: this archive needs macOS 99 or later; this machine runs $this_macos. Nothing was installed."'
+says_runs "$rkt_tmp/runs-here" "\"archs\": \"arm64 x86_64\"" '"min_macos": "14"'
+installs "$rkt_tmp/home-runs" "$install_sh" "$rkt_tmp/runs-here/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive for this machine and an older macOS: installs" test "$rkt_status" = 0
+
+echo "install-core.sh, a release still being published"
+
+# gh finds the latest release without the archive; curl's download URL 404s.
+nofile="$rkt_tmp/nofile"
+mkdir -p "$nofile"
+cat >"$nofile/gh" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "release view") if [ "$3" = v0.0.2 ]; then echo "example-tool-darwin-arm64.tar.gz.part"; else echo v0.0.2; fi ;;
+  *) echo "no assets match the file pattern" >&2; exit 1 ;;
+esac
+EOF
+printf '%s\n' '#!/bin/sh' 'echo "curl: (22) The requested URL returned error: 404" >&2' 'exit 22' >"$nofile/curl"
+chmod +x "$nofile/gh" "$nofile/curl"
+# Usage: fetches INSTALL-SH [OPTION]...
+fetches() {
+  local script="$1"
+  shift
+  rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home-fetch" PATH="$nofile:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+    bash "$script" --no-register "$@"
+}
+mkdir -p "$rkt_tmp/home-fetch"
+published="install.sh: the latest example-tool release has no example-tool-darwin-arm64.tar.gz; if one is being published, try again in a few minutes"
+fetches "$install_sh"
+rkt_check "through gh: the latest release without the archive says it may be being published" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$published"'
+fetches "$install_sh" --version 0.0.1
+rkt_check "through gh, --version: as before" rkt_says "could not download example-tool-darwin-arm64.tar.gz from v0.0.1 (is v0.0.1 a release of example-tool?)"
+curl_sh="$rkt_tmp/curl.sh"
+assembled "$curl_sh"
+sed -i '' 's/^rki_fetch=gh$/rki_fetch=curl/' "$curl_sh"
+fetches "$curl_sh"
+rkt_check "through curl: the latest release without the archive says it may be being published" rkt_says "$published"
+fetches "$curl_sh" --version 0.0.1
+rkt_check "through curl, --version: as before" \
+  rkt_says "could not download https://github.com/example/example-tool/releases/download/v0.0.1/example-tool-darwin-arm64.tar.gz (is v0.0.1 a release of example-tool?)"
+
+rkt_done install-core-harness-spec

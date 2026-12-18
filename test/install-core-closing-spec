@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh's closing lines: the line that opens the app, an older copy
+# still running and restarted through a launch agent, or said plainly to be
+# restarted, rk_next_step after the closing lines and agreeing with them, a
+# launch agent that runs a binary, and the settings it refuses, through fake
+# launchctl, date and sleep. The installer is a stand-in app's, assembled as
+# bin/vendor assembles one, run on a local archive in a sandboxed HOME, so
+# nothing is fetched. The setup is lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-closing-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_full_setup
+
+echo "install-core: the closing lines"
+h="$rkt_tmp/home-closing"
+full_installs "$h" "$full_sh" "$full" --no-register
+rkt_check "a bundle: the last line opens it, by RK_DISPLAY_NAME (RK_TOOL unset) and its path, ~ for HOME" \
+  test "$(tail -1 "$rkt_tmp/out")" = "Open example-tool with: open ~/Applications/Example.app"
+rkt_check "the closing line comes after rk_after_install ran" logged "after first=true previous= record=there"
+open_sh="$rkt_tmp/open.sh"
+assembled "$open_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"'
+full_installs "$h" "$open_sh" "$full" --no-register --force
+rkt_check "RK_OPEN_COMMAND: the line gives it, naming RK_DISPLAY_NAME" \
+  test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
+# An older copy running from the installed bundle, the process check's stand-in:
+# its executable a sleep, its pid recorded to stop it after.
+# Started from a subshell, so it isn't this shell's child: ended, it is gone,
+# never a zombie that kill -0 still finds. Usage: old_copy_runs; then old_copy_stops
+old_copy_runs() {
+  cp /bin/sleep "$h/Applications/Example.app/Contents/MacOS/Example"
+  codesign --force --sign - "$h/Applications/Example.app" 2>/dev/null
+  ("$h/Applications/Example.app/Contents/MacOS/Example" 60 </dev/null >/dev/null 2>&1 & echo $! >"$rkt_tmp/old.pid")
+  running_pid="$(cat "$rkt_tmp/old.pid")"
+}
+old_copy_stops() {
+  local tries=0
+  kill "$running_pid" 2>/dev/null || true
+  while kill -0 "$running_pid" 2>/dev/null && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+}
+# launchctl's stand-in: logs, ends the pid in $HOME/launchctl.ends when there
+# is one, as a launch agent running the bundle would on a kickstart, and exits
+# as $HOME/launchctl.status says (0).
+printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$HOME/launchctl.log"' \
+  '[ ! -f "$HOME/launchctl.ends" ] || kill "$(cat "$HOME/launchctl.ends")"' \
+  'exit "$(cat "$HOME/launchctl.status" 2>/dev/null || echo 0)"' >"$fakes/launchctl"
+chmod +x "$fakes/launchctl"
+mismatched="Example Tool is still running the build from before this install, while its command is the one just installed"
+old_copy_runs
+full_installs "$h" "$open_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "an older copy running, no launch agent: the last line says plainly to restart it now, and none to open it" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched." && rkt_not_says "Open "'
+agent_sh="$rkt_tmp/agent.sh"
+assembled "$agent_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' 'RK_LAUNCH_AGENT="com.example.example-tool"'
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+old_copy_runs
+echo "$running_pid" >"$h/launchctl.ends"
+full_installs "$h" "$agent_sh" "$full" --force
+rkt_check "an older copy running, its launch agent named, the copy ending on the kickstart: restarted through launchctl, and said" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restarted Example Tool, so it runs the version just installed." \
+    && test "$(cat "$h/launchctl.log")" = "kickstart -k gui/$(id -u)/com.example.example-tool"'
+rkt_check "...and the old copy is gone" eval '! kill -0 "$running_pid" 2>/dev/null'
+old_copy_stops
+rm -f "$h/launchctl.log" "$h/launchctl.ends"
+# A launch agent that runs something else, or a copy the person opened: the
+# kickstart succeeds and the old copy keeps running. The wait is by the
+# clock, on a made-up one: date +%s reads $HOME/clock, and each sleep moves it
+# a second on and is logged.
+printf '%s\n' '#!/bin/sh' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
+printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
+chmod +x "$fakes/date" "$fakes/sleep"
+echo 1000 >"$h/clock"
+: >"$h/sleeps"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --force
+rm -f "$fakes/date" "$fakes/sleep"
+rkt_check "...a copy the kickstart doesn't end: never said restarted, and the line says plainly to restart it now" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched." \
+    && rkt_not_says "Restarted" && test "$(cat "$h/launchctl.log")" = "kickstart -k gui/$(id -u)/com.example.example-tool"'
+rkt_check "...after waiting 10 seconds by the clock for it to end" \
+  eval 'test "$(cat "$h/clock")/$(sort -u "$h/sleeps")" = 1010/0.2 && kill -0 "$running_pid"'
+old_copy_stops
+rm -f "$h/launchctl.log" "$h/clock" "$h/sleeps"
+echo 5 >"$h/launchctl.status"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --force
+old_copy_stops
+rkt_check "...launchctl refusing: says plainly it couldn't, and to restart it now" \
+  test "$(tail -1 "$rkt_tmp/out")" = "$mismatched, and launchctl couldn't restart it: restart Example Tool now, or the two stay mismatched."
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+old_copy_runs
+full_installs "$h" "$agent_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "...under --no-register: launchctl never called, and the line says to restart it now" \
+  eval 'test ! -e "$h/launchctl.log" && test "$(tail -1 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched."'
+# The app's own next step, rk_next_step: after the kit's closing lines, never
+# before them, agreeing with them through RK_RESTART_NEEDED.
+next_sh="$rkt_tmp/next.sh"
+assembled "$next_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'rk_after_install() { rk_say "the line after the install"; }' \
+  'rk_next_step() {' \
+  '  if $RK_RESTART_NEEDED; then rk_say "Once Example Tool restarts, there'"'"'s nothing more to do."; else rk_say "There'"'"'s nothing more to do."; fi' \
+  '  [ ! -e "$HOME/fail-next" ] || { false; rk_say "never said"; }' \
+  '}'
+# Usage: last_two: the output's last two lines, joined by |.
+last_two() { tail -2 "$rkt_tmp/out" | tr '\n' '|'; }
+# Usage: line_of_out TEXT: the number of the output's first line holding TEXT.
+line_of_out() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+old_copy_runs
+full_installs "$h" "$next_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "rk_next_step, an older copy running: the restart line, then the app's own, last" \
+  test "$(last_two)" = "$mismatched: restart Example Tool now, or the two stay mismatched.|Once Example Tool restarts, there's nothing more to do.|"
+rkt_check "...rk_after_install's line before the closing lines, as ever" \
+  test "$(line_of_out "the line after the install")" -lt "$(line_of_out "$mismatched")"
+full_installs "$h" "$next_sh" "$full" --no-register --force
+rkt_check "rk_next_step, nothing running from before: the open line, then the app's own, RK_RESTART_NEEDED false" \
+  test "$(last_two)" = "Open Example Tool with: example-tool open|There's nothing more to do.|"
+: >"$h/fail-next"
+full_installs "$h" "$next_sh" "$full" --no-register --force
+rm -f "$h/fail-next"
+rkt_check "rk_next_step failing: ended there under set -e, its status ignored, the install done" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "never said" && test "$(last_two)" = "Open Example Tool with: example-tool open|There'"'"'s nothing more to do.|"'
+# A hook that restarts it itself, as an app's own step may: the old copy gone.
+quits_sh="$rkt_tmp/quits.sh"
+assembled "$quits_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'rk_after_install() { local n=0; kill "$(cat "$HOME/old.pid")"; while kill -0 "$(cat "$HOME/old.pid")" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done; }'
+old_copy_runs
+echo "$running_pid" >"$h/old.pid"
+full_installs "$h" "$quits_sh" "$full" --no-register --force
+old_copy_stops
+rkt_check "an older copy a hook ended: no mismatch, opened as any other" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open" && rkt_not_says "still running"'
+full_installs "$h" "$open_sh" "$full" --no-register --force
+rkt_check "...not running: opened again" test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
+# A path that needs quotes: quoted whole, and pasted into a shell it opens
+# the bundle's own path, as one word.
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$#:$1"' >"$fakes/open"
+chmod +x "$fakes/open"
+# Usage: pastes APPS-DIR (under HOME): installs with RK_APPS_DIR there, then
+# runs the closing line's command as typed; closing and pasted hold each.
+pastes() {
+  local apps_sh="$rkt_tmp/apps.sh" quoted
+  quoted="$(printf '%q' "$1")"
+  assembled "$apps_sh" "RK_APPS_DIR=\"\$HOME\"/$quoted"
+  full_installs "$rkt_tmp/home-apps" "$apps_sh" "$full" --no-register
+  closing="$(tail -1 "$rkt_tmp/out")"
+  pasted="$(env -i HOME="$rkt_tmp/home-apps" PATH="$fakes:/usr/bin:/bin" bash -c "${closing#*with: }")"
+}
+pastes "My Apps"
+rkt_check "a path with a space: quoted whole, \$HOME inside the quotes" \
+  test "$closing" = 'Open example-tool with: open "$HOME/My Apps/Example.app"'
+rkt_check "...and pasted, it opens the bundle's path as one word" test "$pasted" = "1:$rkt_tmp/home-apps/My Apps/Example.app"
+pastes 'Odd $"`\ Apps'
+rkt_check "a path with \$, a double quote, a backquote and a backslash: pasted, the path as it is" \
+  test "$pasted" = "1:$rkt_tmp/home-apps/Odd \$\"\`\\ Apps/Example.app"
+
+echo "install-core: a launch agent that runs a binary"
+# The same stand-ins, for an app whose launch agent runs its installed binary
+# rather than a bundle, and names the command that restarts it.
+binary_agent_sh="$rkt_tmp/binary-agent.sh"
+assembled "$binary_agent_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_LAUNCH_AGENT="com.example.example-tool"' \
+  'RK_LAUNCH_AGENT_BINARY="example-tool"' 'RK_RESTART_COMMAND="example-tool service restart"'
+h="$rkt_tmp/home-binary-agent"
+full_installs "$h" "$binary_agent_sh" "$archive" --no-register
+rkt_check "nothing of it running: installs, saying nothing of a restart, launchctl never called" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Restart" && rkt_not_says "still running" && test ! -e "$h/launchctl.log"'
+# An older copy of the binary, as launchd runs it: a sleep at the installed
+# binary's path, started from a subshell so launchd is its parent, its pid
+# recorded to stop it after. Usage: agent_copy_runs; then old_copy_stops
+agent_copy_runs() {
+  cp /bin/sleep "$h/.example-tool/bin/example-tool"
+  codesign --force --sign - "$h/.example-tool/bin/example-tool" 2>/dev/null
+  ("$h/.example-tool/bin/example-tool" 60 </dev/null >/dev/null 2>&1 & echo $! >"$rkt_tmp/old.pid")
+  running_pid="$(cat "$rkt_tmp/old.pid")"
+}
+binary_mismatched="Example Tool is still running the build from before this install, while its command is the one just installed"
+# shellcheck disable=SC2034 # read in the eval'd checks
+restart_line="Restart Example Tool with: example-tool service restart"
+agent_copy_runs
+echo "$running_pid" >"$h/launchctl.ends"
+full_installs "$h" "$binary_agent_sh" "$archive"
+rkt_check "its older copy running, the copy ending on the kickstart: restarted through launchctl, and said" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Restarted Example Tool, so it runs the version just installed." \
+    && test "$(cat "$h/launchctl.log")" = "kickstart -k gui/$(id -u)/com.example.example-tool" && rkt_not_says "Restart Example Tool with"'
+rkt_check "...and the old copy is gone" eval '! kill -0 "$running_pid" 2>/dev/null'
+old_copy_stops
+rm -f "$h/launchctl.log" "$h/launchctl.ends"
+printf '%s\n' '#!/bin/sh' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
+printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
+chmod +x "$fakes/date" "$fakes/sleep"
+echo 1000 >"$h/clock"
+: >"$h/sleeps"
+agent_copy_runs
+full_installs "$h" "$binary_agent_sh" "$archive"
+rm -f "$fakes/date" "$fakes/sleep"
+rkt_check "...a copy the kickstart doesn't end, after 10 seconds by the clock: never said restarted; says to restart it now, then the command that does" \
+  eval 'test "$(tail -2 "$rkt_tmp/out")" = "$binary_mismatched: restart Example Tool now, or the two stay mismatched."$'"'"'\n'"'"'"$restart_line" \
+    && rkt_not_says "Restarted" && test "$(cat "$h/clock")" = 1010 && kill -0 "$running_pid"'
+old_copy_stops
+rm -f "$h/launchctl.log" "$h/clock" "$h/sleeps"
+echo 5 >"$h/launchctl.status"
+agent_copy_runs
+full_installs "$h" "$binary_agent_sh" "$archive"
+old_copy_stops
+rkt_check "...launchctl refusing: says it couldn't and to restart it now, then the command that does" \
+  test "$(tail -2 "$rkt_tmp/out")" = "$binary_mismatched, and launchctl couldn't restart it: restart Example Tool now, or the two stay mismatched."$'\n'"$restart_line"
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+agent_copy_runs
+full_installs "$h" "$binary_agent_sh" "$archive" --no-register
+old_copy_stops
+rkt_check "...under --no-register: launchctl never called; says to restart it now, then the command that does" \
+  eval 'test ! -e "$h/launchctl.log" \
+    && test "$(tail -2 "$rkt_tmp/out")" = "$binary_mismatched: restart Example Tool now, or the two stay mismatched."$'"'"'\n'"'"'"$restart_line"'
+# A copy a person or a command started, not launchd: this shell's own child,
+# as the caller of an update is the install's.
+cp /bin/sleep "$h/.example-tool/bin/example-tool"
+codesign --force --sign - "$h/.example-tool/bin/example-tool" 2>/dev/null
+"$h/.example-tool/bin/example-tool" 60 </dev/null >/dev/null 2>&1 &
+child_pid=$!
+full_installs "$h" "$binary_agent_sh" "$archive"
+kill "$child_pid" 2>/dev/null || true
+wait "$child_pid" 2>/dev/null || true
+rkt_check "...a copy launchd didn't start: neither restarted nor named, launchctl never called" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$h/launchctl.log" && rkt_not_says "Restart" && rkt_not_says "still running"'
+# The agent runs the binary, so an older copy of the bundle has none: said to
+# need a restart, never kickstarted, and the command named once.
+h="$rkt_tmp/home-closing"
+binary_bundle_sh="$rkt_tmp/binary-bundle.sh"
+assembled "$binary_bundle_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'RK_LAUNCH_AGENT="com.example.example-tool"' 'RK_LAUNCH_AGENT_BINARY="example-tool"' 'RK_RESTART_COMMAND="example-tool service restart"'
+rm -f "$h/launchctl.log" "$h/launchctl.status" "$h/launchctl.ends"
+old_copy_runs
+full_installs "$h" "$binary_bundle_sh" "$full" --force
+old_copy_stops
+rkt_check "...the bundle's older copy, with the agent running the binary: never kickstarted; says to restart it now, then the command, once" \
+  eval 'test ! -e "$h/launchctl.log" \
+    && test "$(tail -2 "$rkt_tmp/out")" = "$mismatched: restart Example Tool now, or the two stay mismatched."$'"'"'\n'"'"'"$restart_line" \
+    && test "$(grep -c "^Restart " "$rkt_tmp/out")" = 1'
+restart_bundle_sh="$rkt_tmp/restart-bundle.sh"
+assembled "$restart_bundle_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_OPEN_COMMAND="example-tool open"' \
+  'RK_RESTART_COMMAND="example-tool service restart"'
+full_installs "$h" "$restart_bundle_sh" "$full" --no-register --force
+rkt_check "RK_RESTART_COMMAND, nothing running from before: opened as ever, no restart line" \
+  eval 'test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open" && rkt_not_says "Restart "'
+for bad in 'RK_LAUNCH_AGENT_BINARY="example-tool"' 'RK_LAUNCH_AGENT="com.example.example-tool" RK_LAUNCH_AGENT_BINARY="example-other"'; do
+  bad_sh="$rkt_tmp/bad-agent.sh"
+  assembled "$bad_sh" "$bad"
+  installs "$rkt_tmp/home-bad-agent" "$bad_sh" "$archive"
+  rkt_check "$bad: refused before anything" eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad-agent/.example-tool"'
+done
+rkt_check "...naming what it takes" \
+  rkt_says "RK_LAUNCH_AGENT_BINARY takes a binary RK_BINARIES or RK_HELPERS names, not example-other"
+assembled "$bad_sh" 'RK_LAUNCH_AGENT_BINARY="example-tool"'
+installs "$rkt_tmp/home-bad-agent" "$bad_sh" "$archive"
+rkt_check "...and without a launch agent, saying to set it" \
+  rkt_says "RK_LAUNCH_AGENT_BINARY names the binary RK_LAUNCH_AGENT's launch agent runs; set RK_LAUNCH_AGENT too"
+
+h="$rkt_tmp/home-no-register"
+full_installs "$h" "$full_sh" "$full" --no-register
+rkt_check "--no-register: Launch Services never called" test ! -e "$h/lsregister.log"
+rkt_check "--no-register: rk_before_record still runs, and reads it" logged "before first=true previous= register=false lib=in app=in record="
+h="$rkt_tmp/home-no-ls"
+plain_ls_sh="$rkt_tmp/plain-ls.sh"
+assembled "$plain_ls_sh" 'RK_INSTALLED_PATHS="skills"'
+full_installs "$h" "$plain_ls_sh" "$full"
+rkt_check "RK_LAUNCH_SERVICES unset: nothing registered, as before" eval 'test "$rkt_status" = 0 -a ! -e "$h/lsregister.log"'
+for bad in '../escape' '/etc/hosts' 'bin/example-tool' 'Example.app/Contents' 'installed-manifest.json'; do
+  bad_sh="$rkt_tmp/bad-path.sh"
+  assembled "$bad_sh" "RK_INSTALLED_PATHS=\"$bad\""
+  full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
+  rkt_check "RK_INSTALLED_PATHS $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad/.example-tool" && rkt_says "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR"'
+done
+assembled "$bad_sh" 'RK_LAUNCH_SERVICES=yes'
+full_installs "$rkt_tmp/home-bad" "$bad_sh" "$full"
+rkt_check "RK_LAUNCH_SERVICES yes: refused, naming what it takes" rkt_says "RK_LAUNCH_SERVICES takes true or false, not yes"
+
+rkt_done install-core-closing-spec

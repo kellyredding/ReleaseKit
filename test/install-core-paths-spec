@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh's RK_INSTALLED_PATHS, RK_RETIRED_PATHS and RK_LAUNCH_SERVICES
+# with a fake lsregister, rk_before_record and rk_after_install with what they
+# read, the paths an app no longer installs, and a bundle the manifest lists.
+# The installer is a stand-in app's, assembled as bin/vendor assembles one, run
+# on a local archive in a sandboxed HOME, so nothing is fetched. The setup is
+# lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-paths-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_full_setup
+
+echo "install-core.sh, the app's paths, Launch Services and its two hooks"
+
+h="$rkt_tmp/home-full"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "a first install: exits 0" test "$rkt_status" = 0
+rkt_check "a first install: rk_before_record sees it first, nothing before it, everything in place and no record yet" \
+  logged "before first=true previous= register=true lib=in app=in record="
+rkt_check "a first install: rk_after_install after the record, the same answers" logged "after first=true previous= record=there"
+rkt_check "rk_before_record's lines print as steps" rkt_says "  the app set itself up"
+rkt_check "an installed folder: in place under RK_ROOT_DIR, said once" \
+  eval 'test -f "$h/.example-tool/skills/two/SKILL.md" && test "$(grep -c "^  Installed skills$" "$rkt_tmp/out")" = 1'
+rkt_check "an installed file: in place, said" eval 'test -f "$h/.example-tool/lib/source.sh" && rkt_says "  Installed lib/source.sh"'
+rkt_check "a 664 file installs without group write" test "$(mode_of "$h/.example-tool/lib/source.sh")" = 644
+rkt_check "a group-writable folder installs without group write, inside too" \
+  test "$(mode_of "$h/.example-tool/skills")/$(mode_of "$h/.example-tool/skills/one/SKILL.md")" = 755/644
+umask_home="$rkt_tmp/home-umask"
+umask_was="$(umask)"
+umask 002
+full_installs "$umask_home" "$full_sh" "$full"
+umask "$umask_was"
+rkt_check "under umask 002: the app's own folders holding an installed path, without group write" \
+  test "$(mode_of "$umask_home/.example-tool")/$(mode_of "$umask_home/.example-tool/lib")" = 755/755
+rkt_check "under umask 002: HOME and the folder holding ~/.local/bin, as they were" \
+  test "$(mode_of "$umask_home")/$(mode_of "$umask_home/.local")" = 775/775
+rkt_check "Launch Services: the installed bundle registered" grep -qxF -- "-f $h/Applications/Example.app" "$h/lsregister.log"
+rkt_check "Launch Services: each build folder's copy unregistered, and said" \
+  eval 'grep -qxF -- "-u /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app" "$h/lsregister.log" \
+    && rkt_says "  Unregistered /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Release/Example.app"'
+rkt_check "Launch Services: nothing else unregistered" eval '! grep -q "^-u .*Other.app" "$h/lsregister.log"'
+rkt_check "Launch Services: no other copy on disk, none named" rkt_not_says "Another Example.app"
+mkdir -p "$h/Elsewhere/Example.app"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "Launch Services: another copy by its name, on disk, named, as the doctor would, and left alone" \
+  eval 'rkt_says "  Another Example.app is registered at $h/Elsewhere/Example.app and may open in its place; remove it, or run lsregister -u on it" \
+    && ! grep -q "^-u .*Elsewhere" "$h/lsregister.log"'
+rkt_check "...never the installed copy, nor one gone from disk" \
+  eval 'test "$(grep -c "^  Another " "$rkt_tmp/out")" = 1 && rkt_not_says "/Volumes/Gone"'
+rm -rf "${h:?}/Elsewhere"
+rkt_check "the order: paths, Launch Services, the last step, then the record" \
+  test "$(grep -n -e '^  Installed lib/source.sh$' -e '^  Unregistered ' -e '^  the app set itself up$' -e ' is installed\.' "$rkt_tmp/out" | cut -d: -f2- | sed 's/ \/.*//' | uniq | tr '\n' '|')" \
+  = "  Installed lib/source.sh|  Unregistered|  the app set itself up|example-tool 0.0.2 (0123456789ac) is installed.|"
+
+mkdir -p "$h/.example-tool/lib"
+echo "another app's" >"$h/.example-tool/lib/unlisted.sh"
+full_archive "$rkt_tmp/full2" one
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "an update: neither hook sees a first install, both see the version before" \
+  eval 'logged "before first=false previous=0.0.2 register=true lib=in app=in record=there" && logged "after first=false previous=0.0.2 record=there"'
+rkt_check "an update: a folder replaced whole, what the archive dropped gone" \
+  test -f "$h/.example-tool/skills/one/SKILL.md" -a ! -e "$h/.example-tool/skills/two"
+rkt_check "an update: a file under RK_ROOT_DIR no setting names stays" test -f "$h/.example-tool/lib/unlisted.sh"
+rkt_check "an update: nothing left beside what it replaced" \
+  test -z "$(find "$h/.example-tool" -name '*.new' -o -name '*.old' | head -1)"
+echo "kept" >"$h/.example-tool/lib/source.sh"
+RKT_NO_LIB=1 full_archive "$rkt_tmp/no-lib" one
+full_installs "$h" "$full_sh" "$rkt_tmp/no-lib/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive without a listed path: the installed copy stays, unsaid" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$h/.example-tool/lib/source.sh")" = kept && rkt_not_says "Installed lib/source.sh"'
+rm -f "${h:?}/.example-tool/installed-manifest.json"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "its programs there but no record: not a first install, no version before" \
+  logged "before first=false previous= register=true lib=in app=in record="
+
+: >"$h/fail-before"
+cp "$h/.example-tool/installed-manifest.json" "$rkt_tmp/record-before"
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "rk_before_record failing: exits 1, stopped at its failing command" \
+  eval 'test "$rkt_status" = 1 && ! grep -q "never reached" "$h/hooks.log"'
+rkt_check "rk_before_record failing: says so, in plain words" \
+  rkt_says "install.sh: the install's last step failed (above), so it wasn't recorded; run the install again, with --force if it says it's up to date."
+rkt_check "rk_before_record failing: the record is as it was, and rk_after_install never ran" \
+  eval 'cmp -s "$rkt_tmp/record-before" "$h/.example-tool/installed-manifest.json" && ! grep -q "^after" "$h/hooks.log"'
+rm -f "${h:?}/fail-before"
+full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz"
+rkt_check "...the next run installs, and records it" \
+  eval 'test "$rkt_status" = 0 && grep -q "0123456789ac" "$h/.example-tool/installed-manifest.json" && logged "after first=false previous=0.0.2 record=there"'
+: >"$h/fail-after"
+full_installs "$h" "$full_sh" "$full"
+rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
+rm -f "${h:?}/fail-after"
+
+echo "install-core.sh, the paths the app no longer installs"
+
+# RK_RETIRED_PATHS: a file, a folder and a binary an older install left, and
+# a path never there; a hook before the record sees whether each is gone.
+retired_sh="$rkt_tmp/retired.sh"
+# shellcheck disable=SC2016 # expanded when the installer runs
+assembled "$retired_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' \
+  'RK_RETIRED_PATHS="lib/old-helper.sh share/old bin/example-old never-there linked/old.sh"' \
+  'rk_before_record() { echo "before old=$([ -e "$RK_ROOT_DIR/lib/old-helper.sh" ] || [ -L "$RK_ROOT_DIR/lib/old-helper.sh" ] && echo there)" >>"$HOME/hooks.log"; }'
+h="$rkt_tmp/home-retired"
+mkdir -p "$h/.example-tool/lib" "$h/.example-tool/share/old/deep" "$h/.example-tool/bin" "$h/elsewhere"
+echo "old" >"$h/.example-tool/lib/old-helper.sh"
+echo "old" >"$h/.example-tool/share/old/deep/file"
+cp /usr/bin/true "$h/.example-tool/bin/example-old"
+# A folder below the root that is a link: what it reaches is never touched.
+echo "outside" >"$h/elsewhere/old.sh"
+ln -s "$h/elsewhere" "$h/.example-tool/linked"
+full_installs "$h" "$retired_sh" "$full"
+rkt_check "RK_RETIRED_PATHS: installs, exits 0" test "$rkt_status" = 0
+rkt_check "RK_RETIRED_PATHS: a file, a folder whole and a binary the app dropped, each gone" \
+  test ! -e "$h/.example-tool/lib/old-helper.sh" -a ! -e "$h/.example-tool/share/old" -a ! -e "$h/.example-tool/bin/example-old"
+rkt_check "RK_RETIRED_PATHS: each said, one a line, a path never there unsaid" \
+  eval 'rkt_says "  Removed lib/old-helper.sh, which example-tool no longer installs" && rkt_says "  Removed share/old, which example-tool no longer installs" \
+    && rkt_says "  Removed bin/example-old, which example-tool no longer installs" && rkt_not_says "never-there"'
+rkt_check "RK_RETIRED_PATHS: gone before rk_before_record runs" logged "before old="
+rkt_check "RK_RETIRED_PATHS: never through a linked folder, the file it reaches kept, and said" \
+  eval 'test "$(cat "$h/elsewhere/old.sh")" = outside && test -L "$h/.example-tool/linked" \
+    && rkt_says "  Left linked/old.sh, which example-tool no longer installs: a folder above it is a link"'
+rkt_check "RK_RETIRED_PATHS: what the archive installs, installed as ever" \
+  test -f "$h/.example-tool/lib/source.sh" -a -x "$h/.example-tool/bin/example-tool"
+rm -f "${h:?}/.example-tool/linked"
+ln -s "$rkt_tmp/nothing-here" "$h/.example-tool/lib/old-helper.sh"
+full_installs "$h" "$retired_sh" "$full" --force
+rkt_check "RK_RETIRED_PATHS: a link to nothing, removed as a link" \
+  eval 'test "$rkt_status" = 0 && test ! -L "$h/.example-tool/lib/old-helper.sh" && rkt_says "  Removed lib/old-helper.sh"'
+full_installs "$h" "$retired_sh" "$full" --force
+rkt_check "RK_RETIRED_PATHS: nothing left to remove, nothing said" rkt_not_says "  Removed "
+mkdir -p "$rkt_tmp/home-retired-preview/.example-tool/lib"
+echo "old" >"$rkt_tmp/home-retired-preview/.example-tool/lib/old-helper.sh"
+installs "$rkt_tmp/home-retired-preview" "$retired_sh" "$full" --preview
+rkt_check "RK_RETIRED_PATHS: a preview removes nothing and says nothing of them" \
+  eval 'test -f "$rkt_tmp/home-retired-preview/.example-tool/lib/old-helper.sh" && rkt_not_says "Removed "'
+for bad in '/etc/hosts' '../escape' 'lib//old.sh' './old.sh' 'lib/' 'bin' 'bin/example-tool' 'installed-manifest.json' \
+           'skills' 'skills/one' 'lib'; do
+  bad_sh="$rkt_tmp/bad-retired.sh"
+  assembled "$bad_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' "RK_RETIRED_PATHS=\"$bad\""
+  full_installs "$rkt_tmp/home-bad-retired" "$bad_sh" "$full"
+  rkt_check "RK_RETIRED_PATHS $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad-retired/.example-tool" && rkt_says "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn'"'"'t install"'
+done
+
+echo "install-core.sh, a bundle the manifest lists"
+
+no_app="$rkt_tmp/no-app"
+archived "$no_app" example-tool
+printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false,\n  "bundles": [\n    %s\n  ]\n}\n' \
+  '{"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.1", "sha256": "0"}' \
+  >"$no_app/stage/example-tool/manifest.json"
+(cd "$no_app/stage" && COPYFILE_DISABLE=1 tar -czf "$no_app/example-tool-darwin-arm64.tar.gz" example-tool)
+installs "$rkt_tmp/home-no-app" "$install_sh" "$no_app/example-tool-darwin-arm64.tar.gz"
+rkt_check "an archive missing a bundle its manifest lists: refused, naming it, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" \
+    && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no Example.app, which its manifest lists)"'
+rkt_check "an archive holding the bundle its manifest lists: installs (above, every full install)" \
+  test -d "$rkt_tmp/home-full/Applications/Example.app"
+
+rkt_done install-core-paths-spec

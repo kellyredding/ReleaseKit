@@ -109,17 +109,20 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are eighteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
-  spec three and the vendor spec three, `test/package-*-spec`,
-  `test/release-core-*-spec`, `test/sign-{key,keychain,settings}-spec`,
-  `test/compat-*-spec`, `test/forwarder-{compiled,bash,fails}-spec` and
-  `test/vendor-{assembled,update,own}-spec`, so they run side by side. Each has
+  spec three, the vendor spec three and the install-core spec four,
+  `test/package-*-spec`, `test/release-core-*-spec`,
+  `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
+  `test/forwarder-{compiled,bash,fails}-spec`,
+  `test/vendor-{assembled,update,own}-spec` and
+  `test/install-core-{closing,paths,harness,helper}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
   `test/lib/package-gates-setup.sh`, the jobs' parts
   `test/lib/package-jobs-setup.sh` instead), `test/lib/release-core-setup.sh`,
   `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
-  `test/lib/forwarder-setup.sh` or `test/lib/vendor-setup.sh`; a case goes in
+  `test/lib/forwarder-setup.sh`, `test/lib/vendor-setup.sh` or
+  `test/lib/install-core-setup.sh`; a case goes in
   the part whose subject it is, with nothing of an earlier case's left for it
   to find.
 - **Both bashes side by side:** a spec that runs its cases under `/bin/bash`

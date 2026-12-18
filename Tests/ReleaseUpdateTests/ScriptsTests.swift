@@ -383,9 +383,23 @@ final class ScriptsTests: XCTestCase {
         status=$?
         echo "$status $SECONDS" >"$log.status"
         """#
+        var environment = ["RKT_PART_JOBS": String(partJobs)]
+        // What every spec would otherwise make again: the stand-in tools once, in
+        // a folder of the run's (removed with it) that each spec's rkt_fakes
+        // hard-links from, and the snapshot key, worked out by the specs' own
+        // function. Left out, each spec makes its own.
+        if scripts.contains(where: { $0.hasPrefix("test/") }) {
+            let fakes = folder.appendingPathComponent("shared-fakes").path
+            if bash(#". test/lib/helpers.sh && rkt_write_fakes "$1""#, fakes) != nil {
+                environment["RKT_SHARED_FAKES"] = fakes
+            }
+            if let key = bash(#". test/lib/helpers.sh && rkt_snapshot_key && printf %s "$RKT_SNAPSHOT_KEY""#), !key.isEmpty {
+                environment["RKT_SNAPSHOT_KEY"] = key
+            }
+        }
         _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}"],
                       input: slowestFirst(scripts), output: FileHandle.nullDevice,
-                      environment: ["RKT_PART_JOBS": String(partJobs)])
+                      environment: environment)
         return scripts.map { job in
             let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path
             let ended = ((try? String(contentsOfFile: base + ".status", encoding: .utf8)) ?? "")
@@ -394,6 +408,23 @@ final class ScriptsTests: XCTestCase {
             guard ended.count == 2 else { return (job, -1, 0, output + "\n(it never ended)") }
             return (job, Int32(ended[0]), ended[1], output)
         }
+    }
+
+    /// What bash prints running `script` from the package root with `arguments`
+    /// as $1…, or nil when it fails.
+    private static func bash(_ script: String, _ arguments: String...) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", script, "_"] + arguments
+        process.currentDirectoryURL = packageRoot
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? text : nil
     }
 
     /// xargs from the package root, one argument a line on its input.

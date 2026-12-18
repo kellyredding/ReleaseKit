@@ -281,11 +281,55 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
 # leaves GATE.waiting and signs once GATE exists; given RKT_CODESIGN_REMOVES,
 # it removes each file it names, one a line, as it signs, so they are gone
-# before the signing's cleanup. Usage: rkt_fakes DIR
+# before the signing's cleanup. Each is the same text in every spec, told what to
+# do by the RKT_* variables alone, so a runner can write them once, in
+# RKT_SHARED_FAKES (rkt_write_fakes), and each spec's DIR hard-links them: the
+# same file, which macOS checks at its first start only. Nothing may write to
+# or chmod one; a case that must changes a copy of its own. Without
+# RKT_SHARED_FAKES, as when a spec runs alone, they are written into DIR.
+# Usage: rkt_fakes DIR
 rkt_fakes() {
   local dir="$1"
   mkdir -p "$dir" "$rkt_tmp/logs"
   export RKT_LOGS="$rkt_tmp/logs"
+  rkt_link_fakes "$dir" || rkt_write_fakes "$dir"
+  export RKT_IDENTITY="Sample Tool Release Signing"
+  export RKT_CERT="sample-tool's stand-in certificate"
+  RKT_PIN="$(printf '%s' "$RKT_CERT" | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+  export RKT_PIN
+  export RKT_ASSET="sample-tool-darwin-arm64.tar.gz"
+  export RKT_STATE="$rkt_tmp/state"
+  mkdir -p "$RKT_STATE" "$rkt_tmp/keychains"
+  : >"$rkt_tmp/keychains/login.keychain-db"
+  export RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/list"
+  rkt_keychains_reset
+}
+
+# DIR's gh, op, security and codesign as hard links to RKT_SHARED_FAKES's; 1,
+# leaving none in DIR, when there are none to link or the volume can't.
+# Usage: rkt_link_fakes DIR
+rkt_link_fakes() {
+  local dir="$1" tool
+  [ -d "${RKT_SHARED_FAKES:-}" ] || return 1
+  for tool in gh op security codesign; do
+    [ -x "$RKT_SHARED_FAKES/$tool" ] || return 1
+  done
+  for tool in gh op security codesign; do
+    rm -f "${dir:?}/${tool:?}"
+    ln "$RKT_SHARED_FAKES/$tool" "$dir/$tool" 2>/dev/null || {
+      rm -f "${dir:?}/gh" "${dir:?}/op" "${dir:?}/security" "${dir:?}/codesign"
+      return 1
+    }
+  done
+}
+
+# gh, op, security and codesign, written in DIR as files of their own, read
+# only: each removed first, so one that is a link is never written through.
+# Usage: rkt_write_fakes DIR
+rkt_write_fakes() {
+  local dir="$1"
+  mkdir -p "$dir"
+  rm -f "${dir:?}/gh" "${dir:?}/op" "${dir:?}/security" "${dir:?}/codesign"
   cat >"$dir/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/gh"
@@ -368,17 +412,7 @@ case " $* " in
   *) exec /usr/bin/codesign "$@" ;;
 esac
 EOF
-  chmod +x "$dir/gh" "$dir/op" "$dir/security" "$dir/codesign"
-  export RKT_IDENTITY="Sample Tool Release Signing"
-  export RKT_CERT="sample-tool's stand-in certificate"
-  RKT_PIN="$(printf '%s' "$RKT_CERT" | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
-  export RKT_PIN
-  export RKT_ASSET="sample-tool-darwin-arm64.tar.gz"
-  export RKT_STATE="$rkt_tmp/state"
-  mkdir -p "$RKT_STATE" "$rkt_tmp/keychains"
-  : >"$rkt_tmp/keychains/login.keychain-db"
-  export RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/list"
-  rkt_keychains_reset
+  chmod 555 "$dir/gh" "$dir/op" "$dir/security" "$dir/codesign"
 }
 
 # A stand-in installed key source at FILE, as another app would install one,

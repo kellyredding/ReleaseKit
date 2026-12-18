@@ -677,8 +677,10 @@ rm -f "${rkt_tmp:?}/logs/op"
 identity show
 rkt_check "signing-identity refuses an unset account" test "$rkt_status" = 2
 rkt_check "signing-identity refuses an unset account: names it" rkt_says "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set"
-identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault
+identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item/rkt-item-secret-7c41e9
 rkt_check "signing-identity refuses a malformed item" rkt_says "must be a 1Password item"
+rkt_check "signing-identity refuses a malformed item: never echoes it, on stdout, stderr or a log" \
+  eval 'rkt_not_says "rkt-item-secret-7c41e9" && ! grep -rqF "rkt-item-secret-7c41e9" "$rkt_tmp/logs"'
 identity other
 rkt_check "signing-identity refuses a verb it doesn't know" test "$rkt_status" = 2
 rkt_check "signing-identity: no refusal reached 1Password" test "$(rkt_calls op)" = 0

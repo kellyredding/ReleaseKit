@@ -4,12 +4,12 @@
 # key source's or 1Password's, in what a signing prints, whether it signs or
 # its password fails; a codesign failure after a remote key reported to the
 # key source as failed, the throwaway keychain deleted and the search list put
-# back; a key source that refuses leaving no keychain made and nothing
-# signed; and each malformed 1Password item refused before 1Password or a
-# keychain is reached. op, security and codesign are fakes (codesign signs ad
-# hoc), the keychains are files the fake security names, PATH holds nothing
-# else but the system's, and HOME is a sandbox, so no case reaches 1Password,
-# a real identity or this machine's keychains.
+# back; a key source that refuses leaving no keychain made, nothing signed
+# and no report sent back to it; and each malformed 1Password item refused
+# before 1Password or a keychain is reached. op, security and codesign are
+# fakes (codesign signs ad hoc), the keychains are files the fake security
+# names, PATH holds nothing else but the system's, and HOME is a sandbox, so no
+# case reaches 1Password, a real identity or this machine's keychains.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
@@ -111,6 +111,7 @@ rkt_check "a key source refusing with 3: the signing ends 3" test "$rkt_status" 
 rkt_check "...the key source asked once" test "$(grep -c '^key source asked' "$RKT_HOOKS")" = 1
 rkt_check "...no keychain made, the search list as it was" eval 'no_keychain_made && test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"'
 rkt_check "...nothing signed, 1Password never asked" eval 'nothing_signed && test "$(rkt_calls op)" = 0'
+rkt_check "...rk_key_done never called" eval '! grep -q -e "^key done" -e "^at report" "$RKT_HOOKS"'
 
 echo "sign.sh: a malformed 1Password item"
 

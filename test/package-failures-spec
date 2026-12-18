@@ -16,7 +16,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
-rkt_snapshot "$rkt_tmp/snapshot"
+rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"

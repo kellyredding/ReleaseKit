@@ -6,7 +6,7 @@
 # the system's, and HOME a sandbox. The spec sets rkt_tmp, and sources
 # helpers.sh, before this.
 
-rkt_snapshot "$rkt_tmp/snapshot"
+rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"

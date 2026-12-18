@@ -39,7 +39,7 @@ expected="$here/fixtures/compat"
 mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/seen"
 export TMPDIR="$rkt_tmp/tmp"
 
-rkt_snapshot "$rkt_tmp/snapshot"
+rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"

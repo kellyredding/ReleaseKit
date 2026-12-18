@@ -225,6 +225,21 @@ rkt_snapshot_key() {
   export RKT_SNAPSHOT_KEY
 }
 
+# Keeps the two commits of the snapshot DEST (v0.0.0's and HEAD, a line each)
+# as NAME.commits beside the entry NAME, by rename, when the cache holds that
+# entry: what rkt_snapshot_for_app reads in place of the snapshot itself.
+# Usage: rkt_cache_keep_commits NAME DEST
+rkt_cache_keep_commits() {
+  local rkt_entry
+  rkt_cache_ready && [ -f "$rkt_cache/$1.tar" ] || return 0
+  rkt_entry="$(mktemp "$rkt_cache/.$1.commits.XXXXXX")" || return 0
+  if git -C "$2" rev-parse 'v0.0.0^{commit}' HEAD >"$rkt_entry" 2>/dev/null; then
+    mv -f "$rkt_entry" "$rkt_cache/$1.commits"
+  else
+    rm -f "${rkt_entry:?}"
+  fi
+}
+
 # This working tree, committed and tagged v0.0.0 in DEST, so bin/vendor can
 # vendor what is here now: from the cache when the tree's files, each one's
 # bytes and mode, are those of an entry. Usage: rkt_snapshot DEST
@@ -232,7 +247,11 @@ rkt_snapshot() {
   local dest="$1" key
   rkt_snapshot_key
   key="snapshot-$RKT_SNAPSHOT_KEY"
-  rkt_cache_take "$key" "$dest" && return 0
+  if rkt_cache_take "$key" "$dest"; then
+    # An entry kept before its commits were, or whose commits were dropped.
+    [ -f "$rkt_cache/$key.commits" ] || rkt_cache_keep_commits "$key" "$dest"
+    return 0
+  fi
   mkdir -p "$dest"
   (cd "$rkt_root" && git ls-files -co --exclude-standard -z | xargs -0 tar -cf -) | tar -xf - -C "$dest"
   rkt_git -C "$dest" init -q
@@ -240,6 +259,30 @@ rkt_snapshot() {
   rkt_git -C "$dest" commit -qm "snapshot"
   rkt_git -C "$dest" tag v0.0.0
   rkt_cache_keep "$key" "$dest"
+  rkt_cache_keep_commits "$key" "$dest"
+}
+
+# rkt_snapshot for a spec that only vendors a sample app from the snapshot
+# (rkt_sample_app) and never reads it: when the cache holds the entry and its
+# commits, DEST is not made, only noted with the two commit lines, and
+# rkt_sample_app makes the snapshot there itself if the app is not cached
+# either. Otherwise this is rkt_snapshot. A spec that reads DEST, commits into
+# it or shares it (rkt_share_snapshot) keeps rkt_snapshot.
+# Usage: rkt_snapshot_for_app DEST
+rkt_snapshot_for_app() {
+  local dest="$1" key first="" second=""
+  rkt_snapshot_key
+  key="snapshot-$RKT_SNAPSHOT_KEY"
+  if rkt_cache_ready && [ -f "$rkt_cache/$key.tar" ] && [ -f "$rkt_cache/$key.commits" ]; then
+    { IFS= read -r first && IFS= read -r second; } <"$rkt_cache/$key.commits" || true
+    if [ -n "$first" ] && [ -n "$second" ]; then
+      rkt_noted_snapshot="$dest"
+      rkt_noted_commits="$first"$'\n'"$second"
+      touch "$rkt_cache/$key.tar" "$rkt_cache/$key.commits" 2>/dev/null || true
+      return 0
+    fi
+  fi
+  rkt_snapshot "$dest"
 }
 
 # The snapshot, made once here in DEST for the parts rkt_parts runs next, which
@@ -271,12 +314,26 @@ rkt_clone() {
 
 # The sample app in DEST, with releasekit.conf holding CONF's lines when given,
 # vendored from SNAPSHOT and committed on main: from the cache when SNAPSHOT's
-# v0.0.0 and checkout, and CONF, are an entry's. Usage: rkt_sample_app
-# SNAPSHOT DEST [CONF]
+# v0.0.0 and checkout, and CONF, are an entry's. A SNAPSHOT that
+# rkt_snapshot_for_app noted and that is not made takes its two commits from
+# the note, and is made here only if the app is not cached either.
+# Usage: rkt_sample_app SNAPSHOT DEST [CONF]
 rkt_sample_app() {
-  local snapshot="$1" dest="$2" conf="${3:-}" key
-  key="app-$({ git -C "$snapshot" rev-parse 'v0.0.0^{commit}' HEAD; printf '%s' "$conf"; } | shasum -a 256 | cut -c 1-24)"
+  local snapshot="$1" dest="$2" conf="${3:-}" key commits=""
+  if [ ! -d "$snapshot" ] && [ "${rkt_noted_snapshot:-}" = "$snapshot" ]; then
+    commits="$rkt_noted_commits"
+  else
+    commits="$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}' HEAD)"
+  fi
+  key="app-$({ printf '%s\n' "$commits"; printf '%s' "$conf"; } | shasum -a 256 | cut -c 1-24)"
   rkt_cache_take "$key" "$dest" && return 0
+  if [ ! -d "$snapshot" ]; then
+    # The note's commits may not be the made snapshot's (an entry another run
+    # replaced), so the app is keyed by the commits it is vendored from.
+    rkt_snapshot "$snapshot"
+    commits="$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}' HEAD)"
+    key="app-$({ printf '%s\n' "$commits"; printf '%s' "$conf"; } | shasum -a 256 | cut -c 1-24)"
+  fi
   mkdir -p "$dest"
   (cd "$rkt_root/test/sample-app" && tar -cf - .) | tar -xf - -C "$dest"
   [ -z "$conf" ] || printf '%s\n' "$conf" >"$dest/releasekit.conf"

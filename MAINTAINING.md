@@ -604,7 +604,11 @@ says how in its README commit.
   files, bytes and modes; the snapshot's tag and checkout, and the
   `releasekit.conf` lines), written by rename so specs side by side never
   read half of one, dropped a day after it was last read, and used only while
-  the folder is this user's alone. A spec that commits to its snapshot before
+  the folder is this user's alone. A snapshot entry has a `.commits` file
+  beside it holding its two commits; a spec whose snapshot feeds only
+  `rkt_sample_app` uses `rkt_snapshot_for_app`, which leaves the snapshot
+  unmade when the app is cached, and a spec that reads, commits into or
+  shares its snapshot keeps `rkt_snapshot`. A spec that commits to its snapshot before
   vendoring from it commits at a fixed time, as `test/lib/vendor-setup.sh` does, or its
   sample app is made again every run.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build

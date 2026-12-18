@@ -295,14 +295,14 @@ final class ScriptsTests: XCTestCase {
     /// How many parts, halves or cases one spec runs at once (`RKT_PART_JOBS`,
     /// which the specs read), and how many specs run at once (`RKT_SPEC_JOBS`).
     /// By default a spec runs an eighth of the cores, two at least, and the
-    /// specs three quarters of the cores over that, so the whole stays under
-    /// the core count: every part starts processes of its own, and at the full
-    /// count the starts contend (sys time above user, load past the cores).
+    /// specs the cores over that, so the whole stays near the core count: a
+    /// smaller pool bounds the run by its slots (the jobs' summed time over
+    /// the slots), which cost more than the contention of the full count.
     private static var partJobs: Int {
         positive("RKT_PART_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / 8)
     }
     private static var specJobs: Int {
-        positive("RKT_SPEC_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount * 3 / 4 / partJobs)
+        positive("RKT_SPEC_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / partJobs)
     }
 
     private static func positive(_ name: String) -> Int? {

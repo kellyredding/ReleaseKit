@@ -34,16 +34,24 @@ esac
 echo "Toolchain Identifier: example"
 EOF
 chmod +x "$fakebin/xcodebuild"
+# A stand-in Xcode, so a pass is stamped for it whatever Xcode this machine has
+# (test/xcode-components-spec holds the stamp itself).
+mkdir -p "$rkt_tmp/Xcode.app/Contents/Developer"
+echo "version 1" >"$rkt_tmp/Xcode.app/Contents/version.plist"
+xcode=(DEVELOPER_DIR="$rkt_tmp/Xcode.app/Contents/Developer")
 : >"$rkt_tmp/logs/xcodebuild"
-rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
+rkt_run "$app" env "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
 rkt_check "an installed component: the preflight passes, having asked for it" \
   eval 'test "$rkt_status" = 0 && grep -qx "\-showComponent MetalToolchain" "$rkt_tmp/logs/xcodebuild"'
-rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
+rkt_check "an installed component: the preflight stamps the pass, for bin/package --xcode-components" \
+  eval 'test -f "$(printf "%s\n" "$HOME/Library/Caches/ReleaseKit/xcode-components"/*/MetalToolchain)"'
+rkt_run "$app" env "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain" bin/package --preflight
 rkt_check "a component that isn't installed: refused, naming it and how to get it, the last line" \
   eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "bin/package: this machine can'"'"'t build sample-tool: Xcode'"'"'s OtherKit component isn'"'"'t installed. Run: xcodebuild -downloadComponent OtherKit."'
-rkt_run "$app" env RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_FAILS=1 bin/package --preflight
-rkt_check "xcodebuild refusing to answer: refused as not installed" \
-  eval 'test "$rkt_status" = 1 && rkt_says "Xcode'"'"'s MetalToolchain component isn'"'"'t installed"'
+: >"$rkt_tmp/logs/xcodebuild"
+rkt_run "$app" env "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_FAILS=1 bin/package --preflight
+rkt_check "xcodebuild refusing to answer, a pass stamped: the preflight asks again, refused as not installed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Xcode'"'"'s MetalToolchain component isn'"'"'t installed" && test -s "$rkt_tmp/logs/xcodebuild"'
 rkt_run "$app" env RK_XCODE_COMPONENTS="Metal;Toolchain" bin/package --preflight
 rkt_check "a word that is no component's name: exits 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "RK_XCODE_COMPONENTS takes the names of Xcode'"'"'s components"'

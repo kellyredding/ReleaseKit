@@ -692,6 +692,18 @@ check: lint releasekit-check
   (`RK_FULL_CHECK_INSTALL`) once they all passed, then one line for each
   check, its time and how it ended ("Every check at once", below). No app
   keeps a full check of its own.
+- **`make releasekit-xcode-components`** runs the app's `bin/package
+  --xcode-components`: whether this machine's Xcode has each component the
+  app's build needs (`RK_XCODE_COMPONENTS`), refused in the preflight's
+  words, exit 1. A build target that needs them depends on it (`build:
+  releasekit-xcode-components`), and an app keeps no check of its own. A pass
+  is stamped for the Xcode it passed on, its folder (`DEVELOPER_DIR`, else
+  `xcode-select -p`) and its `version.plist`'s checksum, under
+  `~/Library/Caches/ReleaseKit/xcode-components/`, so a build asks
+  `xcodebuild` once an Xcode, not once a build, and another Xcode, or this
+  one updated, asks again; the preflight asks every time, and stamps a pass
+  too. Under `RK_SANDBOX`, nothing is stamped or trusted unless `HOME` is a
+  sandbox. An app that sets no components has no use for it.
 - **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
   targets it ran: on a clean tree it records the gate as passed on that
   commit, so the release and its package step don't run it, or what it
@@ -1089,8 +1101,9 @@ archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `op` or a key source, never falling back to ad hoc (`local_sign=op`, the
 default), unless `local_sign=auto` lets it sign ad hoc without either;
 `--sign op|adhoc` picks the signing, `--preflight` checks only the
-machine and tools, and `--toolchain` prints what a gate's record holds of
-them. `test/sample-app` is a whole
+machine and tools, `--toolchain` prints what a gate's record holds of
+them, and `--xcode-components` checks only Xcode's components
+(`RK_XCODE_COMPONENTS`, "In every app"). `test/sample-app` is a whole
 app built this way, with a bundle.
 
 **The checks, the build and the helper run side by side** through the kit's
@@ -2602,7 +2615,7 @@ reaches ReleaseKit.
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
-| `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." |
+| `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |

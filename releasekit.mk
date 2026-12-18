@@ -1,6 +1,8 @@
 # ReleaseKit's four targets, under the same names in every app (README.md,
-# "In every app"), the line that ends each of the app's gates, and the target
-# the cores ask before they run one (releasekit-gate-why). The app's
+# "In every app"), the check a build target that needs Xcode's components
+# depends on (releasekit-xcode-components), the line that ends each of the
+# app's gates, and the target the cores ask before they run one
+# (releasekit-gate-why). The app's
 # Makefile includes it, wherever it likes, and sets what its installer test
 # expects, what its forwarder test runs, and what its full check runs:
 #
@@ -47,6 +49,18 @@ forwarder-test:
 full-check:
 	@env -u MAKEFLAGS -u MFLAGS $(RK_MK_DIR)/bin/keychain-list-guard $(RK_MK_DIR)/bin/full-check \
 	  --unit "$(RK_FULL_CHECK_UNIT)" --app "$(RK_FULL_CHECK_APP)" --install "$(RK_FULL_CHECK_INSTALL)"
+
+# Whether this machine's Xcode has the components the app's build needs, as
+# its bin/package names them (RK_XCODE_COMPONENTS), refused in bin/package's
+# preflight words: a build target that needs them depends on it,
+#
+#   build: releasekit-xcode-components
+#
+# and a pass stamped for this Xcode isn't asked again, so a build pays for
+# xcodebuild's start-up once an Xcode.
+.PHONY: releasekit-xcode-components
+releasekit-xcode-components:
+	@$(RK_MK_DIR)/../../bin/package --xcode-components
 
 # The tree as the first make here found it, read once, as it reads this file:
 # its commit when clean. Exported, so the makes a gate starts in this folder

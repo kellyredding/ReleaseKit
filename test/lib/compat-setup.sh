@@ -27,7 +27,8 @@
 # run against v0.9.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
-# The files run side by side, each with an app of its own, and between them
+# Lines meant for every app, added to a golden by hand since: bin/package's
+# help's --xcode-components. The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
 # installed key source, compat-release-spec the release and an installed

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh through the sample app, signing ad hoc, covers
+# releasekit-update built for an app on arm64 and macOS 14 through a stand-in
+# swift, and its build folder kept from one packaging to the next. Its own
+# sample app and scratch folder; the setup is lib/package-setup.sh. gh, op,
+# security and codesign are fakes (codesign signs ad hoc for real), PATH holds
+# nothing else but the system's, and HOME is a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-helper-kept-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-setup.sh
+. "$here/lib/package-setup.sh"
+
+# Built through the stand-in swift: for the app's platforms, never the package's.
+echo "package-core: releasekit-update for the app's architectures and macOS"
+
+: >"$rkt_tmp/logs/swift"
+package "${update[@]}"
+rkt_check "an app on arm64 and macOS 14: packages, its helper for arm64 alone" \
+  eval 'test "$rkt_status" = 0 && test "$(lipo -archs "$pkg/bin/releasekit-update")" = arm64'
+rkt_check "...for macOS 14, the app's" test "$(minos_of "$pkg/bin/releasekit-update")" = 14.0
+rkt_check "...swift given the app's triple" grep -q -- "--triple arm64-apple-macosx14.0" "$rkt_tmp/logs/swift"
+
+echo "package-core: releasekit-update's build folder, kept from one packaging to the next"
+
+# Usage: kept: the kept build folders, one a line.
+kept() { find "$helper_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*'; }
+# Usage: compiles: how many times the stand-in swift compiled the helper.
+compiles() { grep -c . "$rkt_tmp/logs/swift-compiled" || true; }
+kept_14="$(kept)"
+rkt_check "one folder, under TMPDIR, this user's alone" \
+  eval 'test "$(kept | grep -c .)" = 1 && test -O "$kept_14" && test "$(stat -f %Lp "$kept_14")" = 700'
+rkt_check "...where the helper was built, once" \
+  eval 'test "$(compiles)" = 1 && grep -qxF "$kept_14/arm64" "$rkt_tmp/logs/swift-compiled"'
+package "${update[@]}"
+rkt_check "packaged again: the same folder, nothing compiled anew" \
+  eval 'test "$rkt_status/$(kept)/$(compiles)" = "0/$kept_14/1" && test "$(lipo -archs "$pkg/bin/releasekit-update")" = arm64'
+package "${update[@]}" RKT_SWIFT_VERSION=9.9
+rkt_check "another swift: a folder of its own" test "$rkt_status/$(kept | grep -c .)/$(compiles)" = 0/2/2
+cp "$app/vendor/ReleaseKit/VERSION" "$rkt_tmp/VERSION"
+printf 'v9.9.9\n' >"$app/vendor/ReleaseKit/VERSION"
+package "${update[@]}"
+cp "$rkt_tmp/VERSION" "$app/vendor/ReleaseKit/VERSION"
+rkt_check "another ReleaseKit version: a folder of its own" test "$rkt_status/$(kept | grep -c .)/$(compiles)" = 0/3/3
+printf '#!/bin/sh\n' >"$kept_14/arm64/out/Products/Release/releasekit-update"
+chmod +x "$kept_14/arm64/out/Products/Release/releasekit-update"
+package "${update[@]}"
+rkt_check "a folder whose helper is no longer one: built again from scratch, the helper as it should be" \
+  eval 'test "$rkt_status/$(compiles)" = 0/4 && test "$(lipo -archs "$pkg/bin/releasekit-update")/$(minos_of "$pkg/bin/releasekit-update")" = arm64/14.0'
+: >"$kept_14/arm64/broken"
+package "${update[@]}"
+rkt_check "a folder where swift's build fails: removed, and built again from scratch" \
+  eval 'test "$rkt_status/$(compiles)" = 0/5 && test ! -e "$kept_14/arm64/broken" && test "$(stat -f %Lp "$kept_14")" = 700'
+chmod 755 "$kept_14"
+package "${update[@]}"
+rkt_check "a folder others may read: never used, the helper built in the run's own" \
+  eval 'test "$rkt_status/$(compiles)" = 0/6 && ! tail -1 "$rkt_tmp/logs/swift-compiled" | grep -qF "$kept_14"'
+chmod 700 "$kept_14"
+mv "$kept_14" "$rkt_tmp/elsewhere"
+ln -s "$rkt_tmp/elsewhere" "$kept_14"
+package "${update[@]}"
+rkt_check "a link in the folder's place: never followed, the helper built in the run's own" \
+  eval 'test "$rkt_status/$(compiles)" = 0/7 && test -L "$kept_14" && ! tail -1 "$rkt_tmp/logs/swift-compiled" | grep -qF "$kept_14"'
+
+rkt_done package-helper-kept-spec

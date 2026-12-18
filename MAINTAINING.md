@@ -497,7 +497,7 @@ says how in its README commit.
   is called in a subshell under `set -e`, its status read with `set +e`
   around it and handed on as the packaging's own, and it learns of the
   helper only through `RK_UPDATE_BUILT`, exported, never the core's own
-  names. `test/package-helper-spec` proves the two builds still overlap without a
+  names. `test/package-helper-after-spec` proves the two builds still overlap without a
   clock: each waits to see the other start.
 - `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
   looked up in a gate's record and never asked `releasekit-gate-why`: they

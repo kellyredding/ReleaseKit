@@ -12,6 +12,8 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-hooks-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# No case here is about a gate: packaged without the sample's syntax gate.
+rkt_default_gates=""
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
 

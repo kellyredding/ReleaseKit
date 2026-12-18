@@ -43,7 +43,7 @@ app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 printf '%s\n' \
   'RK_MIN_MACOS=14' \
-  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-syntax}"' \
+  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-}"' \
   'RK_HELPERS="${RKT_HELPERS:-}"' \
   'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' \
   'RK_RELEASE_SHA1="$RKT_PIN"' \

@@ -74,6 +74,7 @@ app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 printf '%s\n' \
   'RK_MIN_MACOS=15' \
+  'RK_PACKAGE_GATES=""' \
   'RK_ARCHS="${RKT_ARCHS:-arm64 x86_64}"' \
   'RK_HELPERS="releasekit-update"' \
   'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' \

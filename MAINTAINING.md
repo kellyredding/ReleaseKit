@@ -124,7 +124,10 @@ cases would fail every time.
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
   `test/lib/package-gates-setup.sh`, the jobs' parts
-  `test/lib/package-jobs-setup.sh` instead), `test/lib/release-core-setup.sh`,
+  `test/lib/package-jobs-setup.sh` instead; a package part whose cases aren't
+  about gates sets `rkt_default_gates=""` before the setup, so its packagings
+  run without the sample's syntax gate, and the gates' parts keep it),
+  `test/lib/release-core-setup.sh`,
   `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
   `test/lib/forwarder-setup.sh`, `test/lib/vendor-setup.sh` or
   `test/lib/install-core-setup.sh`; a case goes in

@@ -4,7 +4,10 @@
 # case drives through RKT_* variables, packaged ad hoc through package(), with
 # gh, op, security, codesign and swift as fakes, PATH holding nothing else but
 # the system's, and HOME a sandbox. The spec sets rkt_tmp, and sources
-# helpers.sh, before this.
+# helpers.sh, before this. The gates a packaging runs when a case names none
+# (RKT_PACKAGE_GATES) are rkt_default_gates, the sample's syntax gate unless the
+# spec sets it before this: a spec whose cases aren't about gates sets it empty.
+rkt_default_gates="${rkt_default_gates-syntax}"
 
 rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
@@ -151,7 +154,7 @@ printf '%s\n' \
   '  echo "lint, straight to the terminal" >&3' \
   '  [ -z "${RKT_LINT_FAILS:-}" ]' \
   '}' \
-  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-syntax}"' \
+  'RK_PACKAGE_GATES="${RKT_PACKAGE_GATES-'"$rkt_default_gates"'}"' \
   '[ -z "${RKT_OLD_CHECKS:-}" ] || rk_checks() { rk_say "an old check"; }' \
   '[ -z "${RKT_APP_JOB:-}" ] || rk_job() { echo "the app'"'"'s own job $1" >>"$RKT_HOOKS"; }' \
   'RK_BINARY_COPIES="${RKT_COPIES:-}"' \

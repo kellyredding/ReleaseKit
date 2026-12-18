@@ -15,9 +15,15 @@
 
 apps="$rkt_tmp/apps"
 flags=(--update-command "example-tool --update" --doctor-command "example-tool --doctor")
+# The folder in which test/forwarder keeps its reader and stand-in helper for
+# every run of the spec (RKT_FORWARDER_TOOLS), set here while rkt_tmp is still
+# the spec's own folder: fwd_case_child points it at the case's.
+fwd_tools="$rkt_tmp/fw-tools"
 
 # Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
-forwarder() { rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" "$@"; }
+forwarder() {
+  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_TOOLS="$fwd_tools" "$rkt_root/test/forwarder" "$@"
+}
 # Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
 fails() {
   fails_line="FAIL  $2 $3"
@@ -38,8 +44,12 @@ fwd_case_child() {
   exit 0
 }
 
-# The folders the stand-in apps and the cases' own sandboxes are made in.
-fwd_prepare() { mkdir -p "$apps" "$rkt_tmp/tmp" "$rkt_tmp/cases"; }
+# The folders the stand-in apps and the cases' own sandboxes are made in, and
+# test/forwarder's kept reader and helper, this user's alone.
+fwd_prepare() {
+  mkdir -p "$apps" "$rkt_tmp/tmp" "$rkt_tmp/cases"
+  mkdir -m 700 "$fwd_tools"
+}
 
 # Usage: stand_in NAME BODY: a bash program whose update runs BODY, with $h
 # the releasekit-update beside it.

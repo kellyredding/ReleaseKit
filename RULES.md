@@ -179,7 +179,9 @@ is not checked there.
     the file's. One that runs it, and finds `/bin/bash`
     itself can't be started (its update's exec, or its doctor's, fails), runs
     nothing and exits 1, saying only this line, word for word, for its update
-    and its doctor alike, never the system's words for why:
+    and its doctor alike, never the system's words for why (the line is
+    `scripts/update-forward-no-bash.txt`'s, embedded when it is built, never
+    typed):
     `Error: /bin/bash can't be started, so this copy of APP can't update itself or check its install.`
     Its `doctor`, when it has one, hands to the helper the same way, through
     ReleaseKit's forwarder, `--doctor` its first word: it waits out SIGINT,

@@ -19,8 +19,9 @@
 
 #include "forward-text.h"
 
-// The kit's line when /bin/bash itself can't be started, copied from the
-// README, for the update's exec and the doctor's alike.
+// The kit's line when /bin/bash itself can't be started, for the update's exec
+// and the doctor's alike: scripts/update-forward-no-bash.txt's format, which
+// test/update-forward-spec holds this to word for word.
 static int no_bash(void) {
     fprintf(stderr, "Error: /bin/bash can't be started, so this copy of %s can't update itself or check its install.\n",
             "Example Tool");

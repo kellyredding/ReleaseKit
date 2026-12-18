@@ -275,7 +275,8 @@ final class ScriptsTests: XCTestCase {
     }
 
     private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
-        let scripts = try files(in: "scripts") + files(in: "bin")
+        // scripts/ holds a data file or two beside the scripts (.txt): no shell.
+        let scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") } + files(in: "bin")
             + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
             "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",

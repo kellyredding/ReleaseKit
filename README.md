@@ -3458,7 +3458,11 @@ Error: /bin/bash can't be started, so this copy of APP can't update itself or ch
 
 It offers no remedy: installing the app again doesn't mend the system's own
 shell. `make forwarder-test` can't hold a program to it, as `/bin/bash`
-always starts where the test runs.
+always starts where the test runs. The words are data, so a program never
+types them: the vendored `scripts/update-forward-no-bash.txt` is that line
+as a printf format, one line ending in its newline, its one `%s` the app's
+name, which the program embeds when it is built and says as it is, once for
+the update's failed exec and once for the doctor's.
 
 - **Crystal** embeds it at compile time, `RK_FORWARD =
   {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward.sh") }}`
@@ -3466,7 +3470,12 @@ always starts where the test runs.
   `Process.exec("/bin/bash", ["-c", RK_FORWARD, "releasekit-forward",
   "update", "Example Tool", Process.executable_path.not_nil!] + words)`; its
   doctor execs the same after the same reset, `"doctor", "--own-checks",
-  "doctor-own-checks"` in place of `"update"`, and traps nothing. Its `main`
+  "doctor-own-checks"` in place of `"update"`, and traps nothing. When
+  `Process.exec` raises (bash can't be started), it says the kit's line from
+  the file embedded the same way, `RK_NO_BASH =
+  {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward-no-bash.txt") }}`,
+  `STDERR.print(RK_NO_BASH % "Example Tool")`, and exits 1, for the update
+  and the doctor alike. Its `main`
   takes `doctor-own-checks STATUS` first of all, `when "doctor-own-checks"
   then exit own_checks(ARGV[1].to_i)`, where `own_checks(status)` runs the
   checks and returns `status` when it isn't 0, else 1 when one is off, else
@@ -3504,7 +3513,12 @@ always starts where the test runs.
   a `TERM` the helper sends itself, or its process group gets, never ends
   it: the forwarder test's check 4 fails. Any program that execs bash for
   `releasekit-forward`, its update or its doctor, whatever its language,
-  does the same.
+  does the same. When an `execv` returns (bash can't be started), it says
+  the kit's line from `scripts/update-forward-no-bash.txt`, written into its
+  source the same way (`let rkNoBash = #"""` … `"""#`, which holds the line
+  without its newline), `fputs(rkNoBash.replacingOccurrences(of: "%s",
+  with: "Example Tool") + "\n", stderr)`, and exits 1, for its update and its
+  doctor alike.
 
 The program finds nothing on `PATH` for it. Every app, bash included, holds
 its built program to all of the above, each line word for word, with

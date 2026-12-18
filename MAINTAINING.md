@@ -80,8 +80,11 @@ cases would fail every time.
 - **How many at once:** the whole stays near the core count (`sysctl -n
   hw.ncpu`), not a multiple of it. A spec's own parts, halves and cases run at
   most `RKT_PART_JOBS` at once (a spec run alone uses the cores), by default an
-  eighth of the cores, two at least; the specs run `RKT_SPEC_JOBS` at once, by
-  default the cores over that. Both are read from the environment of `swift
+  eighth of the cores, two at least; the specs run `RKT_SPEC_JOBS` at once (a
+  pool: `xargs -P`, the next job starting as one ends), by default three
+  quarters of the cores over that, two at least, so the whole stays under the
+  core count (every part starts processes of its own). The run prints the
+  pool's size before it starts. Both are read from the environment of `swift
   test`, and `swift test` hands the first to every spec it starts.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift`: every job that took 25 s

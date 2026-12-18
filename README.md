@@ -52,6 +52,20 @@ An app moving from 0.9 changes what each of these touches:
   named in the Makefile's new `RK_GATE_BY_COMMIT`, or its record vouches for
   a commit it never ran on; with none, the app changes nothing. Records an
   older kit wrote are never read, so each gate runs once after the move.
+- **The "bash can't be started" line moved out of `scripts/update-forward.sh`'s
+  `printf`, into `scripts/update-forward-no-bash.txt`** ("A program in
+  another language"), a printf format that `rk_update_forward_no_bash_line`
+  now reads; the words don't change. A program that reads the line out of
+  `update-forward.sh` when it is built (a macro that searches the file for
+  it, say), or that copies it, finds it gone from there: its build stops, or
+  it keeps a copy that goes stale. It embeds the new file instead, as that
+  section's examples do: Crystal, `RK_NO_BASH =
+  {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward-no-bash.txt") }}`
+  and `STDERR.print(RK_NO_BASH % "Example Tool")`, `print` and never `puts`,
+  as the file ends in its newline; Swift, the file written into a source of
+  its own as a raw string literal, said with
+  `rkNoBash.replacingOccurrences(of: "%s", with: "Example Tool")`. A bash
+  app changes nothing but its vendored copy.
 
 ### What 0.9.0 breaks
 

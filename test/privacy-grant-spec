@@ -70,7 +70,7 @@ two="$rkt_tmp/two/example-tool-darwin-arm64.tar.gz"
 fakes="$rkt_tmp/fakes"
 mkdir -p "$fakes"
 cat >"$fakes/log" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$HOME/log.calls"
 [ "${RKT_LOG_STATUS:-0}" = 0 ] || { echo "log: Cannot run while sandboxed" >&2; exit "$RKT_LOG_STATUS"; }
 echo "Timestamp               Ty Process[PID:TID]"

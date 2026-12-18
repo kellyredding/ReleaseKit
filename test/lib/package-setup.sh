@@ -24,7 +24,7 @@ rkt_fakes "$fakebin"
 # "helper built" to RKT_HOOKS as it ends. With RKT_BUILD_LAST a folder, it also
 # says there that it ended, for the app's build to wait on.
 cat >"$fakebin/swift" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/swift"
 case "${1:-}" in
   --version) echo "Swift version ${RKT_SWIFT_VERSION:-6.4.4} (stand-in)"; exit 0 ;;

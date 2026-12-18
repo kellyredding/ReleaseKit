@@ -21,7 +21,7 @@ rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 # A swift that fails every build, as a broken toolchain would.
-printf '%s\n' '#!/usr/bin/env bash' \
+printf '%s\n' '#!/bin/bash' \
   'case "${1:-}" in --version) echo "Swift version 6.4.4 (stand-in)" ;; *) echo "error: a stand-in build failure" >&2; exit 1 ;; esac' \
   >"$fakebin/swift"
 # A uname that says this machine is Intel.

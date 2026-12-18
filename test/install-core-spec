@@ -235,7 +235,7 @@ assembled "$full_sh" 'RK_INSTALLED_PATHS="skills lib/source.sh"' 'RK_LAUNCH_SERV
 fakes="$rkt_tmp/fakes"
 mkdir -p "$fakes"
 cat >"$fakes/lsregister" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$HOME/lsregister.log"
 [ "$1" = -dump ] || exit 0
 printf '%s\n' "path:          /Users/example/Library/Developer/Xcode/DerivedData/Example-abc/Build/Products/Debug/Example.app (0x1a2)" \
@@ -390,7 +390,7 @@ echo "install-core: the pin the archive's manifest records"
 pin_bin="$rkt_tmp/pin-bin"
 mkdir -p "$pin_bin"
 cat >"$pin_bin/codesign" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 for a in "$@"; do
   case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
 done
@@ -765,7 +765,7 @@ echo "install-core.sh, who signed it"
 mixed="$rkt_tmp/mixed"
 mkdir -p "$mixed"
 cat >"$mixed/codesign" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 case " $* " in
   *" -dv "*)
     shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
@@ -820,7 +820,7 @@ echo "install-core.sh, a release still being published"
 nofile="$rkt_tmp/nofile"
 mkdir -p "$nofile"
 cat >"$nofile/gh" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 case "$1 $2" in
   "auth status") exit 0 ;;
   "release view") if [ "$3" = v0.0.2 ]; then echo "example-tool-darwin-arm64.tar.gz.part"; else echo v0.0.2; fi ;;

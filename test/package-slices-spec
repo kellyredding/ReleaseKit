@@ -26,7 +26,7 @@ rkt_fakes "$fakebin"
 # overlap needs it, the rest set 0). It fails for each architecture
 # RKT_SWIFT_FAILS lists, and builds for macOS 14 for each RKT_SWIFT_OLD lists.
 cat >"$fakebin/swift" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/swift"
 case "${1:-}" in
   --version) echo "Swift version 6.4.4 (stand-in)"; exit 0 ;;

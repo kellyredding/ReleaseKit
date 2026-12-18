@@ -49,7 +49,7 @@ ln -s "$rkt_jq" "$fakebin/jq"
 # A swift that builds releasekit-update as a stand-in, a C program for the
 # triple it is given, where Swift's build puts it under the scratch path.
 cat >"$fakebin/swift" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 case "${1:-}" in
   --version) echo "Swift version 6.4.4 (stand-in)"; exit 0 ;;
   build) ;;
@@ -73,7 +73,7 @@ EOF
 chmod +x "$fakebin/swift"
 # An xcodebuild that has every component the app's build needs.
 cat >"$fakebin/xcodebuild" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 [ "${1:-}" = -showComponent ] || { echo "fake xcodebuild: no answer for: xcodebuild $*" >&2; exit 1; }
 printf 'Asset Path: /stand-in/%s\nStatus: installed\n' "$2"
 EOF

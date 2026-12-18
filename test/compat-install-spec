@@ -35,7 +35,7 @@ rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
 # fake codesign shows every signature as the pinned identity's.
 mkdir -p "$rkt_tmp/inst-bin" "$rkt_tmp/inst-gh-only"
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-gh" "$rkt_tmp/dist/$RKT_ASSET"
   cat <<'FAKE'
 printf '%s\n' "$*" >>"$fake_log"
@@ -57,7 +57,7 @@ exit 1
 FAKE
 } >"$rkt_tmp/inst-bin/gh"
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_log=%q\nfake_archive=%q\n' "$rkt_tmp/logs/inst-curl" "$rkt_tmp/dist/$RKT_ASSET"
   cat <<'FAKE'
 printf '%s\n' "$*" >>"$fake_log"
@@ -81,7 +81,7 @@ exit 22
 FAKE
 } >"$rkt_tmp/inst-bin/curl"
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_cert=%q\nfake_authority=%q\n' "$RKT_CERT" "$RKT_IDENTITY"
   cat <<'FAKE'
 case " $* " in

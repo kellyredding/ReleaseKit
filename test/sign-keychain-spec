@@ -26,7 +26,7 @@ echo "sign.sh, the keychain search list"
 vanishing="$rkt_tmp/vanishing" tripwire="$rkt_tmp/tripwire"
 mkdir -p "$vanishing" "$tripwire"
 cp "$fakebin/security" "$vanishing/security"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$tripwire/security"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$tripwire/security"
 chmod +x "$tripwire/security"
 rm -f "${rkt_tmp:?}/logs/tripwire"
 signs "the fake security gone before the trap" remote -- \

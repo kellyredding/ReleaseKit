@@ -287,7 +287,7 @@ rkt_fakes() {
   mkdir -p "$dir" "$rkt_tmp/logs"
   export RKT_LOGS="$rkt_tmp/logs"
   cat >"$dir/gh" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/gh"
 case "${1:-} ${2:-}" in
   "auth status") [ -z "${RKT_GH_SIGNED_OUT:-}" ] ;;
@@ -300,7 +300,7 @@ case "${1:-} ${2:-}" in
 esac
 EOF
   cat >"$dir/op" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/op"
 n="$(wc -l <"$RKT_LOGS/op" | tr -d ' ')"
 if [ -n "${RKT_OP_SLEEP:-}" ]; then sleep "$RKT_OP_SLEEP"; echo "$n" >>"$RKT_LOGS/op-ended"; fi
@@ -313,7 +313,7 @@ esac
 exit 1
 EOF
   cat >"$dir/security" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/security"
 case "$1" in
   list-keychains)
@@ -339,7 +339,7 @@ case "$1" in
 esac
 EOF
   cat >"$dir/codesign" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/codesign"
 case " $* " in
   *" --sign "*)

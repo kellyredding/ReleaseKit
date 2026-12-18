@@ -20,7 +20,7 @@ echo "package-core: Xcode's components"
 # A fake xcodebuild: each component RKT_XCODE_HAS names is installed, and
 # with RKT_XCODE_FAILS it answers nothing but an error.
 cat >"$fakebin/xcodebuild" <<'EOF'
-#!/usr/bin/env bash
+#!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/xcodebuild"
 [ -z "${RKT_XCODE_FAILS:-}" ] || { echo "xcodebuild: error: no answer" >&2; exit 70; }
 [ "$1" = -showComponent ] || exit 64

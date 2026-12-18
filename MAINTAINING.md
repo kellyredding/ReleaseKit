@@ -91,7 +91,11 @@ cases would fail every time.
   or more in a whole run, the longest first, the rest after them by name, so a
   long job never starts last. A new spec that is slow goes in the list at the
   place its time earns. A spec that is slow in a part of its own starts that
-  part first (`rkt_halves`' slow job).
+  part first (`rkt_halves`' slow job). To refresh the list, take the per-job
+  lines a whole `swift test` prints after "ScriptsTests: N jobs" (`ok  56 s
+  test/installer-selftest`), keep the jobs of 25 s or more, in the order
+  printed (the longest first), and replace `slowOrder` with them. Nothing is
+  kept between runs, so the order is the same on every machine.
 
 - **One spec alone:** `bash test/sign-key-spec`, or through the gate with
   `RKT_ONLY_SPEC=sign-key-spec swift test --filter

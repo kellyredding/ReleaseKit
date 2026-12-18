@@ -6,7 +6,7 @@
 # grace, an interrupt that leaves nothing behind (checked by the pids each job
 # records), a stop that reaches what a job runs after a nested run of its own,
 # a nested run stopped mid-run ending once and at once, a grace kept by the
-# clock on a busy machine,
+# clock on a busy machine, the last job waited for with its own status kept,
 # bash's own lines from a job's fork kept off stderr while real
 # errors still reach it, the refusals, and the script run from an app's
 # vendor/ReleaseKit/.
@@ -228,6 +228,16 @@ echo "slow ran to its end"'
     grep -qx '    slow passed in [0-9]* s' "$rkt_tmp/out"
   rkt_check "$v, without --stop-on-failure: RK_STOPPED empty" result_is "status=1 failed=bad stopped="
 
+  # The last job running is waited for, not polled: its line gives its own
+  # status, one above 128 too, the status an interrupted wait would give.
+  sbs_case last-fails
+  job quick 'true'
+  job last 'rkt_await "the quick one'\''s line" grep -q "quick passed" "$RKT_OUT"
+exit 143'
+  sbs_run "$RKT_CASE/logs" last quick
+  rkt_check "$v, the last job failing: its own status in its line" \
+    eval 'grep -qx "    last FAILED in [0-9]* s (exit 143)" "$rkt_tmp/out" && result_is "status=1 failed=last stopped="'
+
   # --- The runner's stderr ------------------------------------------------------
   # Under heavy load bash may write a line of its own from a job's fork, before
   # the job's redirections, when the child can't set its process group; nothing
@@ -434,6 +444,23 @@ false'
     rkt_check "$v, $sig: no process left, the jobs' or their children's" none_alive
     rkt_check "$v, $sig: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
   done
+
+  # TERM to the caller while it waits for its one job: the wait ends at once,
+  # and the interrupt stops the job and ends the caller as it does any other.
+  sbs_case interrupt-one
+  job a "$rkt_records"
+  rkt_status=0
+  set -m
+  TMPDIR="$RKT_CASE/tmp" "$shell" "$rkt_tmp/driver" "$RKT_CASE/logs" a >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+  driver=$!
+  set +m
+  rkt_check "$v, TERM with one job left: the job started before it" wait_for_lines "$RKT_CASE/pids" 2
+  kill -TERM "$driver"
+  echo "$driver" >>"$RKT_CASE/pids"
+  wait "$driver" || rkt_status=$?
+  rkt_check "$v, TERM with one job left: the caller ends by it (143), saying what it stopped" \
+    eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a. Logs: $RKT_CASE/logs"'
+  rkt_check "$v, TERM with one job left: no process left" none_alive
 
   sbs_case interrupt-trap
   job a "$rkt_records"

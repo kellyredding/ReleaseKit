@@ -107,7 +107,8 @@ rkt_check "a link in the folder's place: never followed, the helper built in the
 rm -f "${kept_14:?}"
 mv "$rkt_tmp/elsewhere" "$kept_14"
 : >"$rkt_tmp/logs/swift"
-package "${update[@]}" RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15
+# The universal build compiles for real (RKT_REAL_BUILD).
+package "${update[@]}" RKT_ARCHS="arm64 x86_64" RKT_MIN_MACOS=15 RKT_REAL_BUILD=1
 rkt_check "an app on arm64 and x86_64 and macOS 15: packages, its helper one universal binary" \
   eval 'test "$rkt_status" = 0 && lipo "$pkg/bin/releasekit-update" -verify_arch arm64 && lipo "$pkg/bin/releasekit-update" -verify_arch x86_64'
 rkt_check "...each slice for macOS 15, the app's" test "$(minos_of "$pkg/bin/releasekit-update")" = "15.0 15.0"

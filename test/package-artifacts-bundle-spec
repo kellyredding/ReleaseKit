@@ -19,7 +19,8 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
 echo "package-core: artifacts"
 
-package
+# The canary: the one plain build through bin/package that really compiles.
+package RKT_REAL_BUILD=1
 rkt_check "a binary and a bundle: packages" test "$rkt_status" = 0
 rkt_check "the bundle at the archive folder's top" test -x "$viewer/Contents/MacOS/Sample Viewer"
 rkt_check "the bundle verifies, nested code and all" codesign --verify --deep --strict "$viewer"

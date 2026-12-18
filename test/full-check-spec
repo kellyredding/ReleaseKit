@@ -5,8 +5,9 @@
 # then the install test once every one of them passed and recorded; a line
 # for each check with its time; a failing unit or app check stopping the
 # install test, a failing install test, each exiting non-zero; a clean
-# commit's records trusted (gate-record-spec holds what a record is trusted
-# for); make's options to full-check reaching no check; the keychain guard
+# tree's records trusted, an amended commit's too, never a tree with changes
+# (gate-record-spec holds what a record is trusted for); make's options to
+# full-check reaching no check; the keychain guard
 # around it; and
 # the refusals, in plain words. Nothing signs, and HOME is a sandbox, where
 # the records go.
@@ -45,6 +46,7 @@ rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "a stand-in app"
 head_commit="$(git -C "$app" rev-parse HEAD)"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
+tree_records="$store/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')"
 
 # A unit or app check: notes it started, fails at once when RKT_FAILS names
 # it, else waits until every check of RKT_TOGETHER has started (so they pass
@@ -117,7 +119,7 @@ rkt_check "the unit and app checks ran side by side, each waiting on the others'
   eval 'ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended" && not_ran "timed out"'
 rkt_check "says what it runs side by side" rkt_says "==> The unit and app checks, side by side: make unit-a unit-b app-a"
 rkt_check "each gate it ran recorded on the clean commit, by the gate's own last line" \
-  test -f "$store/$head_commit/unit-a" -a -f "$store/$head_commit/unit-b" -a -f "$store/$head_commit/app-a"
+  test -f "$tree_records/unit-a" -a -f "$tree_records/unit-b" -a -f "$tree_records/app-a"
 rkt_check "the install test once, after all three had ended" \
   eval 'test "$(grep -c "^install-a started" "$RKT_RUNS")" = 1 && ran "install-a started after 3 ended"'
 rkt_check "the install test after their records, so it trusts what they covered" ran "install-a found unit-a's record"
@@ -140,8 +142,22 @@ rkt_check "...trusting each gate's record, saying so" \
   rkt_says "==> Already passed on this commit, so not run again: make unit-a, make unit-b, make app-a"
 rkt_check "...running none of them" eval 'not_ran "unit-a started" && not_ran "unit-b started" && not_ran "app-a started"'
 rkt_check "...the install test, which keeps no record, run again" ran "install-a started after 0 ended"
-rkt_check "...the summary saying which were trusted" \
-  eval 'summary_says unit-a "passed before, on this commit: not run again" && summary_says install-a "passed in [0-9]+ s"'
+rkt_check "...the summary saying which were trusted, and the commit they passed on" \
+  eval 'summary_says unit-a "passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again" \
+    && summary_says install-a "passed in [0-9]+ s"'
+rkt_git -C "$app" commit -q --amend -m "a stand-in app, amended"
+full_check
+rkt_check "the commit amended, the same tree: passes, trusting each gate's record" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make unit-a, make unit-b, make app-a" \
+    && not_ran "unit-a started"'
+rkt_check "...the summary naming the commit they passed on, not this one" \
+  summary_says unit-b "passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again"
+rkt_git -C "$app" reset -q --hard "$head_commit"
+: >"$app/untracked"
+full_check
+rkt_check "a tree with changes: no record trusted, every check run" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Already passed" && ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended"'
+rm -f "${app:?}/untracked"
 
 echo "make full-check: the keychain guard"
 
@@ -169,7 +185,7 @@ logs="$(last_line | sed -n 's/.*Logs: //p')"
 rkt_check "...its last line names it and keeps its log" \
   eval 'last_line | grep -qx "1 of 4 checks failed in [0-9]* s: unit-b. Logs: $rkt_tmp/tmp/releasekit-full-check\..*" \
     && grep -qx "unit-b'"'"'s own words as it fails" "$logs/unit-b.log"'
-rkt_check "...no record of it" test ! -e "$store/$head_commit/unit-b"
+rkt_check "...no record of it" test ! -e "$tree_records/unit-b"
 rkt_check "...the summary in plain words" eval 'test "$(summary | grep -c exit)" = 0'
 rm -rf "${store:?}"
 full_check RKT_FAILS=app-a

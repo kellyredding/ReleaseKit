@@ -72,7 +72,7 @@
 #                        assembled installer's install.app.sh's)
 #   RK_PACKAGE_GATES     the app's checks before signing, make targets, run
 #                        beside the build; one a gate's record says passed on
-#                        this very commit isn't run again (gates.sh) (optional)
+#                        this very tree isn't run again (gates.sh) (optional)
 #   RK_PACKAGE_JOBS      make targets run beside the build every time, which no
 #                        gate's record skips: a build of the app's own that
 #                        rk_after_build then runs, its smoke test's say
@@ -403,19 +403,20 @@ rkp_dirty=false
 if ! $rkp_local && $rkp_dirty; then
   rk_die "the working tree has changes. Commit them, or use --local."
 fi
-# Which package gates passed on this very commit, by a gate's record (gates.sh),
+# Which package gates passed on this very tree, by a gate's record (gates.sh),
 # read before anything is loaded that could change what the toolchain reads.
-# A tree with changes trusts none. The commit, kit and toolchain serve
-# rk_gate_check too.
+# A tree with changes trusts none. The commit and tree, kit and toolchain
+# serve rk_gate_check too.
 rkp_gates_run=()
 rkp_gates_trusted=()
 rkp_head=""
 if ! $rkp_dirty; then
-  rkp_head="$(git rev-parse HEAD)"
+  rkp_head="$(rk_gate_head "$RK_ROOT")"
+  rk_gate_is_head "$rkp_head" || rkp_head=""
   rkp_kit="$(rk_gate_kit "$rkp_dir")"
   rkp_toolchain="$(rk_gate_toolchain)"
 fi
-if (( ${#rkp_gates[@]} > 0 )) && ! $rkp_dirty; then
+if (( ${#rkp_gates[@]} > 0 )) && [[ -n "$rkp_head" ]]; then
   for rkp_word in "${rkp_gates[@]}"; do
     if rk_gate_trusted "$rkp_word" "$rkp_head" "$rkp_kit" "$rkp_toolchain" "$rkp_since"; then
       rkp_gates_trusted+=("make $rkp_word")
@@ -427,11 +428,13 @@ else
   rkp_gates_run=(${rkp_gates[@]+"${rkp_gates[@]}"})
 fi
 # A check of the app's own that rk_build runs, held to a gate's record as a
-# package gate is: on a clean tree, a record of NAME for this commit, kit and
+# package gate is: on a clean tree, a record of NAME for this tree, kit and
 # toolchain (and, in a release's --fresh run, written since it began) stands
 # in for it, said in one line; otherwise COMMAND runs, bare, so a failure
-# fails the build, and once it passes on the clean commit the package began
+# fails the build, and once it passes on the clean tree the package began
 # on, NAME's record is written, which a gate or a later package then trusts.
+# It is trusted by commit, never by the tree alone: the app's Makefile, which
+# names what reads more than the tree (RK_GATE_BY_COMMIT), isn't read here.
 # Usage: rk_gate_check NAME COMMAND...
 # shellcheck disable=SC2329 # called by the app's rk_build
 rk_gate_check() {
@@ -444,9 +447,8 @@ rk_gate_check() {
     return 0
   fi
   "$@"
-  [[ -n "$rkp_head" && -z "$(git -C "$RK_ROOT" status --porcelain)" && "$(git -C "$RK_ROOT" rev-parse HEAD)" == "$rkp_head" ]] \
-    || return 0
-  if rk_gate_write "$rkp_check" "$rkp_head" "$rkp_kit" "$rkp_toolchain" 2>/dev/null; then
+  [[ -n "$rkp_head" && "$(rk_gate_head "$RK_ROOT")" == "$rkp_head" ]] || return 0
+  if rk_gate_write "$rkp_check" "$rkp_head" commit "$rkp_kit" "$rkp_toolchain" 2>/dev/null; then
     rk_say "$rkp_check passed on ${rkp_head:0:12}: recorded"
   fi
 }

@@ -12,9 +12,10 @@
 # with what to change (rk_gate_why); its contents and
 # its store, this user's alone; the start read
 # once a checkout, by the makes a gate starts too; and gates.sh's trust of it,
-# for its gate and the targets it covers, by commit, kit, toolchain and time;
-# and bin/install-test trusting the real home's record for this commit, and
-# only that. PATH holds nothing but the system's, and HOME is a sandbox.
+# for its gate and the targets it covers, by tree (by commit too for a gate
+# RK_GATE_BY_COMMIT names), kit, toolchain and time, never for a tree with
+# changes; and bin/install-test trusting the real home's record for this tree,
+# and only that. PATH holds nothing but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-gate-record-spec.XXXXXX")"
@@ -44,9 +45,13 @@ rkt_sample_app "$snapshot" "$app"
 # run make again here, a make that runs that one, one whose last line make
 # runs even when told not to run its commands, and one that reads variables
 # the Makefile names in RK_GATE_VARIABLES, set by the Makefile in each way or
-# not at all, with a make that runs it.
+# not at all, with a make that runs it; and one RK_GATE_BY_COMMIT names, as
+# one that reads the commit's history would be, with a gate that covers it.
 printf '%s\n' '' \
-  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus listed listed-outer skippable' \
+  '.PHONY: failing prerequisite-failing broken writing nested inner outer plus listed listed-outer skippable historic covering' \
+  'RK_GATE_BY_COMMIT = historic' \
+  'historic:' '	@$(RK_GATE_PASSED)' \
+  'covering:' '	@$(RK_GATE_PASSED) historic' \
   'RK_GATE_VARIABLES = RKT_LISTED RKT_DEFAULTED RKT_OVERRIDDEN RKT_ASSIGNED RKT_EXPORTED' \
   'RKT_DEFAULTED ?= all' 'override RKT_OVERRIDDEN = all' 'RKT_ASSIGNED = all' 'export RKT_EXPORTED ?= all' \
   'listed:' \
@@ -66,7 +71,9 @@ rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "the spec's gates"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
 head_commit="$(git -C "$app" rev-parse HEAD)"
-record="$store/$head_commit/check"
+head_tree="$(git -C "$app" rev-parse 'HEAD^{tree}')"
+trees="$store/trees"
+record="$trees/$head_tree/check"
 export RKT_STARTS="$rkt_tmp/starts" RKT_SEEN="$rkt_tmp/seen"
 
 # Usage: unrecorded GATE WHY STATUS COMMAND...: COMMAND, run in the app,
@@ -77,7 +84,7 @@ unrecorded() {
   rm -rf "${store:?}"
   rkt_run "$app" "$@"
   rkt_check "$*: exits $ur_status, records no $ur_gate, saying $ur_why" \
-    eval 'test "$rkt_status" = "$ur_status" && test ! -e "$store/$head_commit/$ur_gate" \
+    eval 'test "$rkt_status" = "$ur_status" && test ! -e "$trees/$head_tree/$ur_gate" \
       && rkt_says "$ur_gate ran, but $ur_why, so it wasn'"'"'t recorded" && test "$(grep -c "wasn'"'"'t recorded" "$rkt_tmp/out")" = 1'
 }
 # Usage: recorded GATE COMMAND...: COMMAND, run in the app, passes and records GATE.
@@ -87,7 +94,7 @@ recorded() {
   rm -rf "${store:?}"
   rkt_run "$app" "$@"
   rkt_check "$*: passes, and records $rd_gate" \
-    eval 'test "$rkt_status" = 0 && test -f "$store/$head_commit/$rd_gate" && rkt_says "$rd_gate passed on ${head_commit:0:12}: recorded"'
+    eval 'test "$rkt_status" = 0 && test -f "$trees/$head_tree/$rd_gate" && rkt_says "$rd_gate passed on ${head_commit:0:12}: recorded"'
 }
 ignoring="make was told to ignore failing commands"
 environment="make was told to let the environment override the Makefile"
@@ -102,20 +109,33 @@ echo "gate-record: written by a gate's last line"
 rkt_run "$app" make check
 rkt_check "make check on a clean tree: passes, saying it recorded" \
   eval 'test "$rkt_status" = 0 && rkt_says "check passed on ${head_commit:0:12}: recorded, so its release won'"'"'t run it again"'
-rkt_check "the record: its format, gate, commit, clean tree, the kit and what it covers" \
-  test "$(sed -n 1,6p "$record" | tr '\n' '|')" \
-  = "ReleaseKit gate record 1|gate check|commit $head_commit|tree clean|kit v0.0.0 $(git -C "$snapshot" rev-parse v0.0.0)|covers syntax|"
-rkt_check "the record: when it passed" eval 'sed -n 7p "$record" | grep -qE "^passed [0-9]+$"'
+rkt_check "the record: its format, gate, tree, commit, trusted by tree, the kit and what it covers" \
+  test "$(sed -n 1,7p "$record" | tr '\n' '|')" \
+  = "ReleaseKit gate record 2|gate check|tree $head_tree|commit $head_commit|trusted by tree|kit v0.0.0 $(git -C "$snapshot" rev-parse v0.0.0)|covers syntax|"
+rkt_check "the record: when it passed" eval 'sed -n 8p "$record" | grep -qE "^passed [0-9]+$"'
 rkt_check "the record: the toolchain, as the app's bin/package --toolchain prints it" \
-  eval 'test "$(sed -n "8,\$p" "$record")" = "toolchain"$'"'"'\n'"'"'"$(cd "$app" && bin/package --toolchain)"'
-rkt_check "the store and the commit's folder: 700; the record: 600" \
-  test "$(stat -f %Lp "$store")/$(stat -f %Lp "$store/$head_commit")/$(stat -f %Lp "$record")" = 700/700/600
+  eval 'test "$(sed -n "9,\$p" "$record")" = "toolchain"$'"'"'\n'"'"'"$(cd "$app" && bin/package --toolchain)"'
+rkt_check "the store, its trees and the tree's folder: 700; the record: 600" \
+  test "$(stat -f %Lp "$store")/$(stat -f %Lp "$trees")/$(stat -f %Lp "$trees/$head_tree")/$(stat -f %Lp "$record")" = 700/700/700/600
 rkt_check "nothing of it in the tree" test -z "$(git -C "$app" status --porcelain)"
+rkt_run "$app" make historic
+rkt_check "a gate RK_GATE_BY_COMMIT names: recorded, trusted by commit" \
+  eval 'test "$rkt_status" = 0 && test "$(sed -n 5p "$trees/$head_tree/historic")" = "trusted by commit"'
+rkt_run "$app" make covering
+rkt_check "a gate covering one RK_GATE_BY_COMMIT names: trusted by commit too" \
+  test "$(sed -n 5p "$trees/$head_tree/covering")" = "trusted by commit"
+rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --start
+rkt_check "--start on a clean tree: the commit and the tree's id" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "$head_commit $head_tree"'
+: >"$app/untracked"
+rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --start
+rkt_check "--start on a tree with changes: -" eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = -'
+rm -f "${app:?}/untracked"
 
 rm -rf "${store:?}"
 rkt_run "$app" make failing
 rkt_check "a gate failing before its last line: fails, and records nothing" \
-  eval 'test "$rkt_status" != 0 && test ! -e "$store/$head_commit/failing"'
+  eval 'test "$rkt_status" != 0 && test ! -e "$trees/$head_tree/failing"'
 : >"$app/untracked"
 rkt_run "$app" make check
 rkt_check "a tree with changes from the start: passes, records nothing, says nothing of it" \
@@ -123,14 +143,14 @@ rkt_check "a tree with changes from the start: passes, records nothing, says not
 rm -f "${app:?}/untracked"
 rkt_run "$app" make writing
 rkt_check "a tree changed while the gate ran: passes, records nothing, says so" \
-  eval 'test "$rkt_status" = 0 && test ! -e "$store/$head_commit/writing" && rkt_says "writing passed, but the tree changed while it ran, so it wasn'"'"'t recorded for ${head_commit:0:12}"'
+  eval 'test "$rkt_status" = 0 && test ! -e "$trees/$head_tree/writing" && rkt_says "writing passed, but the tree changed while it ran, so it wasn'"'"'t recorded for the tree it started on (commit ${head_commit:0:12})"'
 rm -f "${app:?}/written-by-the-gate"
 rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --passed check syntax
 rkt_check "run by hand, outside make: refused, exit 2, nothing recorded" \
   eval 'test "$rkt_status" = 2 && test ! -e "$record" && rkt_says "records a gate only as its make target'"'"'s last line"'
-rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" vendor/ReleaseKit/scripts/gate-record --passed "a/b"
+rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit $head_tree" vendor/ReleaseKit/scripts/gate-record --passed "a/b"
 rkt_check "a gate's name that can't be a target: refused, exit 2" eval 'test "$rkt_status" = 2 && rkt_says "'"'"'a/b'"'"' can'"'"'t name a make target"'
-rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" vendor/ReleaseKit/scripts/gate-record --passed check syntax
+rkt_run "$app" env MAKELEVEL=1 RK_GATE_ROOT="$app" RK_GATE_START="$head_commit $head_tree" vendor/ReleaseKit/scripts/gate-record --passed check syntax
 rkt_check "by hand with make's variables, under no make: records nothing, saying no make was found" \
   eval 'test "$rkt_status" = 0 && test ! -e "$record" && rkt_says "check ran, but the make that ran it couldn'"'"'t be found, so it wasn'"'"'t recorded"'
 
@@ -178,10 +198,10 @@ recorded nested make outer
 rm -rf "${store:?}"
 rkt_run "$app" make -k failing
 rkt_check "make -k, a failing line: fails, records nothing" \
-  eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/failing" && rkt_not_says "recorded"'
+  eval 'test "$rkt_status" = 2 && test ! -e "$trees/$head_tree/failing" && rkt_not_says "recorded"'
 rkt_run "$app" make -k prerequisite-failing
 rkt_check "make -k, a failing prerequisite: fails, never runs the gate's last line, records nothing" \
-  eval 'test "$rkt_status" = 2 && test ! -e "$store/$head_commit/prerequisite-failing" && rkt_not_says "recorded"'
+  eval 'test "$rkt_status" = 2 && test ! -e "$trees/$head_tree/prerequisite-failing" && rkt_not_says "recorded"'
 }
 
 part_environment() {
@@ -199,7 +219,7 @@ unrecorded listed "$listed_one" 0 env RKT_LISTED=one make listed-outer
 unrecorded listed "RKT_EXPORTED was set in its environment" 0 env RKT_EXPORTED=one make listed-outer
 unrecorded listed "$listed_one" 0 env RKT_LISTED=one RK_GATE_ENVIRONMENT= make listed
 unrecorded listed "$listed_one" 0 \
-  env RKT_LISTED=one RK_GATE_ROOT="$app" RK_GATE_START="$head_commit" RK_GATE_ENVIRONMENT= make listed
+  env RKT_LISTED=one RK_GATE_ROOT="$app" RK_GATE_START="$head_commit $head_tree" RK_GATE_ENVIRONMENT= make listed
 unrecorded listed "$environment" 0 env RKT_LISTED=one make -e listed
 unrecorded listed "$environment" 0 env RKT_LISTED=one MAKEFLAGS=e make listed
 unrecorded listed "$environment" 0 env RKT_OVERRIDDEN=one make -e listed
@@ -256,30 +276,41 @@ part_tree() {
 echo "gate-record: the tree as make found it"
 
 : >"$RKT_STARTS"
-rkt_run "$app" env RK_GATE_ROOT="$rkt_tmp/elsewhere" RK_GATE_START=0000000000000000000000000000000000000000 make nested
+rkt_run "$app" env RK_GATE_ROOT="$rkt_tmp/elsewhere" \
+  RK_GATE_START="0000000000000000000000000000000000000000 0000000000000000000000000000000000000000" make nested
 rkt_check "a start inherited from another folder's make: read again here, and recorded" \
-  eval 'test "$rkt_status" = 0 && test -f "$store/$head_commit/nested"'
+  eval 'test "$rkt_status" = 0 && test -f "$trees/$head_tree/nested"'
 rkt_check "the make a gate starts here inherits the start rather than read it again" \
-  grep -qx "inner start: $head_commit" "$RKT_STARTS"
-rkt_check "the gate's record covers what it names" grep -qx "covers inner" "$store/$head_commit/nested"
+  grep -qx "inner start: $head_commit $head_tree" "$RKT_STARTS"
+rkt_check "the gate's record covers what it names" grep -qx "covers inner" "$trees/$head_tree/nested"
 }
 
 part_store() {
 echo "gate-record: the store"
 
 rm -rf "${store:?}"
-mkdir -p "$store" "$rkt_tmp/other-store"
-chmod 700 "$store"
-ln -s "$rkt_tmp/other-store" "$store/$head_commit"
+mkdir -p "$trees" "$rkt_tmp/other-store"
+chmod 700 "$store" "$trees"
+ln -s "$rkt_tmp/other-store" "$trees/$head_tree"
 rkt_run "$app" make check
-rkt_check "a link in the commit's folder's place: passes, records nothing through it, says why" \
-  eval 'test "$rkt_status" = 0 && test -z "$(ls "$rkt_tmp/other-store")" && rkt_says "check passed, but it wasn'"'"'t recorded: $store/$head_commit isn'"'"'t this user'"'"'s alone"'
-rm -f "${store:?}/$head_commit"
-mkdir -m 700 "$store/0123456789012345678901234567890123456789"
-touch -t 202001010000 "$store/0123456789012345678901234567890123456789"
+rkt_check "a link in the tree's folder's place: passes, records nothing through it, says why" \
+  eval 'test "$rkt_status" = 0 && test -z "$(ls "$rkt_tmp/other-store")" && rkt_says "check passed, but it wasn'"'"'t recorded: $trees/$head_tree isn'"'"'t this user'"'"'s alone"'
+rm -f "${trees:?}/$head_tree"
 rkt_run "$app" make check
-rkt_check "a record written: a commit's folder untouched for 30 days goes" \
-  eval 'test -f "$record" && test ! -e "$store/0123456789012345678901234567890123456789"'
+# A commit's folder, as a kit before tree records wrote, untouched for 30
+# days, and the folder of trees too, whose time a record in a tree's folder
+# already there leaves as it was; then a tree's folder untouched as long.
+old_commit="$store/0123456789012345678901234567890123456789"
+mkdir -m 700 "$old_commit"
+touch -t 202001010000 "$old_commit" "$trees"
+rkt_run "$app" make check
+rkt_check "a record written: a commit's folder untouched for 30 days goes, the folder of trees stays" \
+  eval 'test -f "$record" && test ! -e "$old_commit"'
+mkdir -m 700 "$trees/0123456789012345678901234567890123456789"
+touch -t 202001010000 "$trees/0123456789012345678901234567890123456789"
+rkt_run "$app" make check
+rkt_check "a record written: a tree's folder untouched for 30 days goes" \
+  eval 'test -f "$record" && test ! -e "$trees/0123456789012345678901234567890123456789"'
 mv "$app/bin/package" "$rkt_tmp/package"
 printf '#!/bin/sh\nexit 1\n' >"$app/bin/package"
 chmod +x "$app/bin/package"
@@ -295,18 +326,28 @@ echo "gates.sh: trusting a record"
 
 rm -rf "${store:?}"
 rkt_run "$app" make check
+rkt_run "$app" make historic
 kit="$(sed -n 's/^kit //p' "$record")"
 toolchain="$(cd "$app" && bin/package --toolchain)"
-# Usage: trusted TARGET [COMMIT] [KIT] [TOOLCHAIN] [SINCE]
+other=0123456789012345678901234567890123456789
+# Usage: trusted TARGET [HEAD] [KIT] [TOOLCHAIN] [SINCE]
 # shellcheck disable=SC2329 # run by rkt_check
 trusted() {
   bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_trusted "$2" "$3" "$4" "$5" "$6"' _ \
-    "$app" "$1" "${2:-$head_commit}" "${3:-$kit}" "${4:-$toolchain}" "${5:-0}"
+    "$app" "$1" "${2:-$head_commit $head_tree}" "${3:-$kit}" "${4:-$toolchain}" "${5:-0}"
 }
 rkt_check "the gate itself" trusted check
 rkt_check "a target it covers" trusted syntax
 rkt_check "a target it doesn't cover: no" eval '! trusted spec-other'
-rkt_check "another commit: no" eval '! trusted check 0123456789012345678901234567890123456789'
+rkt_check "another commit with the same tree: yes" trusted check "$other $head_tree"
+rkt_check "another tree: no" eval '! trusted check "$head_commit $other"'
+rkt_check "a gate RK_GATE_BY_COMMIT names, on its own commit: yes" trusted historic
+rkt_check "...on another commit with the same tree: no" eval '! trusted historic "$other $head_tree"'
+rkt_check "a commit alone, as before tree records: no" eval '! trusted check "$head_commit"'
+rkt_check "-, a tree with changes: no" eval '! trusted check -'
+rkt_check "the commit the trusted record passed on: left for the caller" \
+  test "$(bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_trusted check "$2 $3" "$4" "$5"; echo "$rk_gate_trusted_commit"' _ \
+    "$app" "$other" "$head_tree" "$kit" "$toolchain")" = "$head_commit"
 rkt_check "another kit: no" eval '! trusted check "" "v9.9.9 0000000"'
 rkt_check "another toolchain: no" eval '! trusted check "" "" "swift 0.0"'
 rkt_check "written before the time asked for: no" eval '! trusted check "" "" "" 9999999999'
@@ -314,7 +355,15 @@ rkt_check "written at or after it: yes" trusted check "" "" "" "$(sed -n 's/^pas
 chmod g+w "$record"
 rkt_check "a record its group may write: no" eval '! trusted check'
 chmod 600 "$record"
-printf 'not a record\n' >"$store/$head_commit/check"
+cp -p "$record" "$rkt_tmp/record"
+sed -i '' 's/^trusted by tree$/trusted by anything/' "$record"
+rkt_check "a record trusted by neither tree nor commit: no" eval '! trusted check'
+cp -p "$rkt_tmp/record" "$record"
+mkdir -m 700 "$store/$head_commit"
+mv "$trees/$head_tree/check" "$store/$head_commit/check"
+rkt_check "a record in a commit's folder, as before tree records: no" eval '! trusted check'
+mv "$store/$head_commit/check" "$trees/$head_tree/check"
+printf 'not a record\n' >"$trees/$head_tree/check"
 rkt_check "a file that isn't a record: no" eval '! trusted check'
 }
 
@@ -344,30 +393,49 @@ rkt_check "...RK_GATE_HAS in a recipe, the work a record covers skipped" \
   eval 'test "$rkt_status" = 0 && rkt_not_says "skippable ran its work"'
 : >"$app/untracked"
 has check
-rkt_check "a tree with changes: 1" test "$rkt_status" = 1
+rkt_check "a tree with changes, a file added: 1" test "$rkt_status" = 1
 rm -f "${app:?}/untracked"
+echo "# a change" >>"$app/Makefile"
+has check
+rkt_check "a tree with changes, a file changed: 1" test "$rkt_status" = 1
+rkt_git -C "$app" checkout -q -- Makefile
 chmod g+w "$record"
 has check
 rkt_check "a record its group may write: 1" test "$rkt_status" = 1
 chmod 600 "$record"
 has check RK_TOOLS=tar
 rkt_check "another toolchain than the record's: 1" test "$rkt_status" = 1
+rkt_run "$app" make historic
+rkt_git -C "$app" commit -q --amend -m "the spec's gates, amended"
+has check
+rkt_check "the commit amended, the same tree: 0, the record trusted" test "$rkt_status" = 0
+has historic
+rkt_check "...but for a gate RK_GATE_BY_COMMIT names: 1" test "$rkt_status" = 1
+rkt_git -C "$app" reset -q --hard "$head_commit"
+has historic
+rkt_check "...which its own commit still trusts: 0" test "$rkt_status" = 0
 rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
 has check
-rkt_check "a later commit: 1" test "$rkt_status" = 1
+rkt_check "a later commit with the same tree: 0" test "$rkt_status" = 0
+rkt_git -C "$app" reset -q --hard "$head_commit"
+echo "# a change" >>"$app/Makefile"
+rkt_git -C "$app" commit -qam "a later commit, one file changed"
+has check
+rkt_check "a later commit, one file changed: 1" test "$rkt_status" = 1
 rkt_git -C "$app" reset -q --hard "$head_commit"
 has "a/b"
 rkt_check "a word that can't name a target: refused, exit 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: gate-record"'
 }
 
 part_install_test() {
-echo "bin/install-test: the real home's record for this commit"
+echo "bin/install-test: the real home's record for this tree"
 
 # The spec's HOME stands for the real home bin/install-test packages beside
 # (RK_REAL_HOME): make check records there. Each run packages in a sandbox of
 # its own, side by side, with gh a fake that is signed in: the app as
-# recorded, a copy with changes, a copy at a later commit, the app with a
-# real home that has no record, and one whose record its group may write.
+# recorded, a copy with changes, a copy at a later commit with a file changed,
+# a copy whose commit is amended with the same tree, the app with a real home
+# that has no record, and one whose record its group may write.
 rm -rf "${store:?}"
 rkt_run "$app" make check
 it="$rkt_tmp/it"
@@ -377,10 +445,13 @@ chmod +x "$it/bin/gh"
 cp -R "$app" "$it/dirty-app"
 : >"$it/dirty-app/untracked"
 cp -R "$app" "$it/later-app"
-rkt_git -C "$it/later-app" commit -q --allow-empty -m "a later commit"
+echo "# a change" >>"$it/later-app/Makefile"
+rkt_git -C "$it/later-app" commit -qam "a later commit, one file changed"
+cp -R "$app" "$it/amended-app"
+rkt_git -C "$it/amended-app" commit -q --amend -m "the spec's gates, amended"
 mkdir -p "$it/loose-home/Library/Caches"
 cp -Rp "$HOME/Library/Caches/ReleaseKit" "$it/loose-home/Library/Caches/"
-chmod g+w "$it/loose-home/Library/Caches/ReleaseKit/gate-records/$head_commit/check"
+chmod g+w "$it/loose-home/Library/Caches/ReleaseKit/gate-records/trees/$head_tree/check"
 real_store_before="$(find "$store" -print0 | xargs -0 stat -f '%N %p %m %z')"
 cat >"$it/run" <<'EOF'
 #!/usr/bin/env bash
@@ -395,7 +466,8 @@ echo "$status" >"$RKT_IT/$1.status"
 EOF
 chmod +x "$it/run"
 printf '%s\n' "recorded $app $HOME" "dirty $it/dirty-app $HOME" "later $it/later-app $HOME" \
-  "no-record $app $it/no-record-home" "loose $app $it/loose-home" | RKT_IT="$it" xargs -P 5 -n 3 "$it/run"
+  "amended $it/amended-app $HOME" "no-record $app $it/no-record-home" "loose $app $it/loose-home" \
+  | RKT_IT="$it" xargs -P 6 -n 3 "$it/run"
 # Usage: it_ran NAME: the run passed the installer test, running the gate
 # rather than trusting a record.
 # shellcheck disable=SC2329 # run by rkt_check
@@ -403,11 +475,19 @@ it_ran() {
   cp "$it/$1.out" "$rkt_tmp/out"
   test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "Already passed"
 }
-cp "$it/recorded.out" "$rkt_tmp/out"
-rkt_check "a record for this commit at the real home: the gate it covers not run again, the installer test passing" \
-  eval 'test "$(cat "$it/recorded.status")" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "Checking beside the build"'
+# Usage: it_trusted NAME: the run passed the installer test, trusting the
+# record rather than running the gate.
+# shellcheck disable=SC2329 # run by rkt_check
+it_trusted() {
+  cp "$it/$1.out" "$rkt_tmp/out"
+  test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" \
+    && rkt_not_says "Checking beside the build"
+}
+rkt_check "a record for this tree at the real home: the gate it covers not run again, the installer test passing" \
+  it_trusted recorded
+rkt_check "the commit amended, the same tree: the record trusted" it_trusted amended
 rkt_check "a tree with changes: the gate run" it_ran dirty
-rkt_check "another commit than the record's: the gate run" it_ran later
+rkt_check "a later commit, one file changed: the gate run" it_ran later
 rkt_check "no record at the real home: the gate run" it_ran no-record
 rkt_check "a record at the real home its group may write: never trusted through the copy, the gate run" it_ran loose
 rkt_check "the real home's store as it was: nothing written there" \

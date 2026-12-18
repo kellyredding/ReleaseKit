@@ -45,6 +45,13 @@ An app moving from 0.9 changes what each of these touches:
   changes nothing unless it calls the hook itself, and a key source's own
   check that reads `scripts/key-source-api.sh` finds the name gone from
   `RK_KEY_SOURCE_API_CALLS`.
+- **A gate's record is trusted by the clean tree, not the commit** ("A
+  gate's record"), so a commit amended or rebased without changing a file
+  runs none of the gates its first commit passed. A gate whose result reads
+  more than the tree (commit subjects, tags, `git describe`, `git log`) is
+  named in the Makefile's new `RK_GATE_BY_COMMIT`, or its record vouches for
+  a commit it never ran on; with none, the app changes nothing. Records an
+  older kit wrote are never read, so each gate runs once after the move.
 
 ### What 0.9.0 breaks
 
@@ -1110,7 +1117,7 @@ app built this way, with a bundle.
 runner ("Running checks side by side"), once the preflight, the tree, the
 signing settings and gh's sign-in have passed: a job for each of
 `RK_PACKAGE_GATES` (`make --no-print-directory TARGET` at the app's root)
-that no gate's record says passed on this very commit ("A gate's record"),
+that no gate's record says passed on this very tree ("A gate's record"),
 each of `RK_PACKAGE_JOBS` (below), `build`, which runs `rk_build`, and
 `releasekit-update` when the app ships it.
 The first failure stops the rest, each job keeps a log of its own, and
@@ -1307,7 +1314,7 @@ tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
 exist, `gh` is signed in, the tag is free, this machine can build it
 (`bin/package --preflight`, the one preflight of the release) and the
 signing settings are set. Then it runs every gate no gate's record says
-passed on this very commit ("A gate's record"), side by side, each `make
+passed on this very tree ("A gate's record"), side by side, each `make
 --no-print-directory TARGET` with a log of its own shown only when it fails,
 and packages; `--fresh` trusts no record. A gate that writes into the tree
 stops it, naming the files, and one that wouldn't run as its Makefile says
@@ -1504,19 +1511,21 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
   targets one at a time, in the order given, the first to fail stopping the
   rest. After a failure it never runs, and the summary says so.
 - **One summary at the end:** a line for each check in the order the app
-  named them, `passed in N s`, `FAILED in N s`, `passed before, on this
-  commit: not run again`, or `not run, since a check before it failed`, then
+  named them, `passed in N s`, `FAILED in N s`, `passed before, on this same
+  tree (commit 1a2b3c4d5e6f): not run again`, naming the commit its record
+  passed on, or `not run, since a check before it failed`, then
   one for the whole run: `3 checks passed in 181 s`, or `1 of 3 checks failed
   in 95 s: check. Logs: /tmp/…`. A failed check fails `make full-check`.
 - **A gate's record holds here as at a release** ("A gate's record"). A
   check that ends with `$(RK_GATE_PASSED)` records itself as it passes, so
   the install test after it trusts the package gates that check covered
   (`==> Already passed on this commit, so not run again: make check`, in its
-  log). A check a record says passed on this clean commit, one `bin/package`
+  log). A check a record says passed on this clean tree, one `bin/package`
   would trust, isn't run again: `==> Already passed on this commit, so not
   run again: make check, make app-check`. So a second `make full-check` on the same
-  clean commit runs only what keeps no record, the install test. Run a check
-  by its own target to run it again.
+  clean tree, after an amend or a rebase that changed no file too, runs only
+  what keeps no record, the install test. Run a check by its own target to
+  run it again.
 - **Each check runs as its Makefile says, as from a shell:** make's options
   to `make full-check` (`-j`'s job server, `-i`, `-k`) reach none of them,
   and the whole run is inside the keychain guard
@@ -1528,9 +1537,10 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
 
 ### A gate's record
 
-A check that passed on a commit isn't run again by that commit's release. The
-proof is a record the gate itself writes, for that exact commit, in its
-make target's last line:
+A check that passed on a clean tree isn't run again by the release of a
+commit with that same tree: the commit itself, or one amended or rebased
+without changing a file. The proof is a record the gate itself writes, for
+that exact tree, in its make target's last line:
 
 ```make
 check: check-prepare
@@ -1575,22 +1585,32 @@ server-test:
   so a make a gate starts in the app's folder doesn't take a default the
   Makefile exported for set from outside. An app that names none records as
   before: the kit can't know what a Makefile, or a script it runs, reads.
-- **Only for the clean commit make started on.** `releasekit.mk` reads the
+- **Only for the clean tree make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
-  commit when the tree is clean (`git status --porcelain` empty, untracked
-  files included), exported (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a
-  gate starts there inherit it. The last line reads the tree again. Clean
-  and the same commit: recorded, saying `check passed on 0123456789ab:
-  recorded, so its release won't run it again`. A tree that had changes from
-  the start records nothing and says nothing; one that changed while the gate
-  ran records nothing and says `check passed, but the tree changed while it
-  ran, so it wasn't recorded for 0123456789ab`. Either way the gate passed,
+  commit and its tree's id (`git rev-parse 'HEAD^{tree}'`) when the tree is
+  clean (`git status --porcelain` empty, untracked files included), exported
+  (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a gate starts there inherit
+  it. The last line reads the tree again. Clean and the same tree: recorded,
+  saying `check passed on 0123456789ab: recorded, so its release won't run it
+  again`. A tree that had changes from the start records nothing and says
+  nothing; one that changed while the gate ran records nothing and says
+  `check passed, but the tree changed while it ran, so it wasn't recorded for
+  the tree it started on (commit 0123456789ab)`. Either way the gate passed,
   so its status stands.
+- **By commit, for a gate that reads more than the tree.** A gate whose
+  result can change with the commit while every file stays the same (it
+  reads commit subjects, tags, `git describe` or `git log`) is named in the
+  Makefile, `RK_GATE_BY_COMMIT = changelog-check`, as is a target a gate
+  covers that does. Its record, and that of a gate covering it, is trusted
+  only on the commit it passed on as well as its tree. A check inside the
+  build (below) is always held by commit too.
 - **Per user, outside the tree, never committed:**
-  `~/Library/Caches/ReleaseKit/gate-records/COMMIT/GATE`, the folders `700`
-  and the record `600`, written by rename. A folder of a commit no record has
-  touched for 30 days is removed when one is written.
-- **What it holds:** the gate, the full commit, `clean`, the kit
+  `~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE`, the folders
+  `700` and the record `600`, written by rename. A folder of a tree no record
+  has touched for 30 days is removed when one is written, as is a folder of a
+  commit, where a kit before 0.10.0 kept its records, which no kit now reads.
+- **What it holds:** the gate, the tree's id, the full commit it ran on,
+  whether it is trusted by tree or by commit, the kit
   (`vendor/ReleaseKit/VERSION`'s tag, or `main`, and commit), the targets it covers, when
   it passed, and the toolchain as the app's `bin/package --toolchain` prints
   it: macOS's version and build, Xcode's folder (`DEVELOPER_DIR`, else
@@ -1600,41 +1620,44 @@ server-test:
   links followed, with that file's size and time (`none` when it isn't
   there); a tool named twice is held once. So no app names `make` in
   `RK_TOOLS` for its records' sake.
-- **Trusted only for its commit, as it is now.** `bin/release` trusts a gate
+- **Trusted only for its tree, as it is now.** `bin/release` trusts a gate
   of `RK_RELEASE_GATES`, and `bin/package` a gate of `RK_PACKAGE_GATES`, when
-  a record for `HEAD` on a clean tree is of that target or covers it, and its
-  kit and toolchain are this machine's now; any other runs as before. A
-  record, its commit's folder or the store that another user could change, or
-  that is a link, is never trusted, nor written through. `bin/release
-  --fresh` trusts none; the package step it starts then trusts only records
-  written since the release began, its own gates' own.
-- **A check inside the build keeps a record the same way.** A check
-  `rk_build` runs itself, a spec of the optimized build say, goes through
-  `rk_gate_check NAME COMMAND...`, called bare: on a clean tree, a record of
-  `NAME` for this commit, kit and toolchain stands in for it (`==> Already
-  passed on this commit, so not run again: NAME`); otherwise `COMMAND` runs,
-  a failure failing the build, and once it passes with the tree still the
-  clean commit the package began on, `NAME`'s record is written (`==> NAME
-  passed on 0123456789ab: recorded`). A tree with changes runs it and records
-  nothing, and a release's `--fresh` trusts only what it wrote itself.
+  a record for `HEAD`'s tree, the tree clean, is of that target or covers it
+  (and is for `HEAD` itself, when trusted by commit), and its kit and
+  toolchain are this machine's now; any other runs as before. A record, its
+  tree's folder or the store that another user could change, or that is a
+  link, is never trusted, nor written through. `bin/release --fresh` trusts
+  none; the package step it starts then trusts only records written since
+  the release began, its own gates' own.
+- **A check inside the build keeps a record the same way, by commit.** A
+  check `rk_build` runs itself, a spec of the optimized build say, goes
+  through `rk_gate_check NAME COMMAND...`, called bare: on a clean tree, a
+  record of `NAME` for this tree, kit and toolchain stands in for it, the
+  check's own record only on this commit as well, since the Makefile's
+  `RK_GATE_BY_COMMIT` isn't read there (`==> Already passed on this commit,
+  so not run again: NAME`); otherwise `COMMAND` runs, a failure failing the build, and once it
+  passes with the tree still the clean commit the package began on, `NAME`'s
+  record is written (`==> NAME passed on 0123456789ab: recorded`). A tree
+  with changes runs it and records nothing, and a release's `--fresh` trusts
+  only what it wrote itself.
 - **A Makefile asks a record too:** `vendor/ReleaseKit/scripts/gate-record
   --has TARGET`, `$(RK_GATE_HAS) TARGET` in a recipe, exits 0 when a record
-  `bin/package` would trust says `TARGET` passed on this clean commit (its
+  `bin/package` would trust says `TARGET` passed on this clean tree (its
   own or one covering it), and 1 otherwise, saying nothing, so a recipe
   skips work a record covers: `@$(RK_GATE_HAS) specs || swift test`. It only
   reads.
 - **Trusted by `make install-test` too, from the real home.** Its package
   runs with `HOME` a sandbox, whose store is empty, so `bin/install-test`
-  copies the real home's records for `HEAD` into it first, only where the
-  store would be trusted there: every folder of it and each record this
+  copies the real home's records for `HEAD`'s tree into it first, only where
+  the store would be trusted there: every folder of it and each record this
   user's alone, no link. The real home is found from the password database,
   never from `HOME`, as gh's sign-in is ("Fetching private packages"). The
-  package then holds each copy to the same commit, clean tree, kit and
-  toolchain, so `make check` then `make install-test` on a clean commit runs
-  the package gates `make check` covers once. Nothing is written to the real
-  home's store.
+  package then holds each copy to the same clean tree, commit when trusted
+  by commit, kit and toolchain, so `make check` then `make install-test` on
+  a clean tree runs the package gates `make check` covers once. Nothing is
+  written to the real home's store.
 - **Trusted by `make full-check` too,** for each check it names, read as
-  `--has` reads it, so a check that passed on this clean commit isn't run
+  `--has` reads it, so a check that passed on this clean tree isn't run
   again ("Every check at once"). It writes no record itself: each check's own
   last line does.
 - **Nor run narrowed by a release or a package.** A gate `bin/release` or
@@ -1652,7 +1675,7 @@ server-test:
   record line is held to it as well, since the run is the release's own.
 - **A guard against accident, not against forgery.** No option, setting or
   variable of ReleaseKit's skips a check without a record, and only the
-  commit, the tree, the kit and the toolchain decide whether a record holds.
+  tree, the commit, the kit and the toolchain decide whether a record holds.
   The guard covers a make run with the wrong options, given a variable on
   its command line or in `MAKEFLAGS`, or run with a variable the app names in
   `RK_GATE_VARIABLES` set in its environment, whether a person's make runs
@@ -2609,11 +2632,11 @@ reaches ReleaseKit.
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
-| `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very commit ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
+| `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very tree ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | builds of its own beside the build that `rk_after_build` then runs (a smoke test's, say), make targets in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the build, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
-| `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very commit; `--fresh` trusts none ("Releasing") |
+| `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very tree; `--fresh` trusts none ("Releasing") |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
@@ -2667,10 +2690,11 @@ reaches ReleaseKit.
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`), and every release's run of it | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
-| `RK_FULL_CHECK_UNIT` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's unit checks, make targets, run side by side with `RK_FULL_CHECK_APP`'s, each unless a gate's record says it passed on this clean commit ("Every check at once") |
+| `RK_FULL_CHECK_UNIT` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's unit checks, make targets, run side by side with `RK_FULL_CHECK_APP`'s, each unless a gate's record says it passed on this clean tree ("Every check at once") |
 | `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
+| `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_DISPLAY_NAME` | `device-push.sh` | no (`RK_DISPLAY_NAME`, else `RK_TOOL`, else `RK_DEVICE_PACKAGE`) | the build's name in the push's "building …" and "opened … on …" lines, set in the client's own settings; a push never sets `RK_DISPLAY_NAME`, the app's own name |

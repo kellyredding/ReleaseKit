@@ -29,7 +29,7 @@ refuses "a variable the gates read, set in the environment" 1 \
   "${signing[@]}" RKT_NARROW=one bin/release --dry-run
 rkt_check "...refused before any check ran or anything was packaged" \
   eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
-rkt_check "...nothing recorded" test ! -e "$records/$(git -C "$app" rev-parse HEAD)/check"
+rkt_check "...nothing recorded" test ! -e "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 refuses "a variable the gates read, set empty in the environment" 1 \
   "RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
   "${signing[@]}" RKT_NARROW= bin/release --dry-run
@@ -42,7 +42,7 @@ rkt_check "a variable the Makefile doesn't name, set: the release goes on, every
 rm -rf "${records:?}" "${app:?}/dist"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "the variable unset: the release goes on, every gate run and make check recorded" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/$(git -C "$app" rev-parse HEAD)/check"'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/trees/$(git -C "$app" rev-parse "HEAD^{tree}")/check"'
 rm -rf "${app:?}/dist"
 refuses "set, with every gate already recorded on the commit" 1 \
   "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \

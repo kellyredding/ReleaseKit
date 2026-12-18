@@ -17,13 +17,15 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
 echo "package-core: a check inside rk_build, held to a gate's record (rk_gate_check)"
 
-build_record="$HOME/Library/Caches/ReleaseKit/gate-records/$(git -C "$app" rev-parse HEAD)/build-specs"
+build_record="$HOME/Library/Caches/ReleaseKit/gate-records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/build-specs"
 # Usage: check_runs: how many times the check inside the build ran.
 check_runs() { grep -c '^build-specs ran' "$RKT_HOOKS" || true; }
 package RKT_BUILD_CHECK=1
 rkt_check "no record: the check run, then recorded for the commit, saying so" \
   eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 1 && test -f "$build_record" \
     && rkt_says "==> build-specs passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"'
+rkt_check "...trusted by commit, as the app's Makefile isn't read for it" \
+  test "$(sed -n 5p "$build_record")" = "trusted by commit"
 package RKT_BUILD_CHECK=1
 rkt_check "its record: the check not run again, said in one line" \
   eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 0 && rkt_says "==> Already passed on this commit, so not run again: build-specs"'
@@ -40,7 +42,7 @@ rkt_check "a failing check: the package fails with the build, nothing recorded o
 package RKT_BUILD_CHECK=1
 rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
 package RKT_BUILD_CHECK=1
-rkt_check "a later commit: the earlier one's record never trusted, the check run" \
+rkt_check "a later commit, with the same tree: the earlier one's record never trusted, the check run" \
   eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 1'
 rkt_git -C "$app" reset -q --hard HEAD~1
 

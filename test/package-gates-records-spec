@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check is expanded when it runs
 # package-core.sh through the sample app, signing ad hoc, covers a gate's record
-# trusted for its exact commit: what make check writes, the gate it covers
+# trusted for its exact tree: what make check writes, the gate it covers
 # trusted and never run, and what since the record, a tree with changes, another
 # swift, tool or make, leaves nothing trusted. The record's own file and store,
 # a kit's and a later commit's, are package-gates-store-spec's. Its own sample
@@ -20,15 +20,16 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/package-gates-setup.sh
 . "$here/lib/package-gates-setup.sh"
 
-echo "package-core: a gate's record, trusted for its exact commit"
+echo "package-core: a gate's record, trusted for its exact tree"
 
 rkt_run "$app" make check
 rkt_check "make check on a clean tree: passes, and says it recorded" \
   eval 'test "$rkt_status" = 0 && rkt_says "check passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"'
 # shellcheck disable=SC2034 # read by the eval'd check
-head_commit="$(git -C "$app" rev-parse HEAD)"
+head_tree="$(git -C "$app" rev-parse 'HEAD^{tree}')"
 rkt_check "...one record, under the sandbox's home, this user's alone" \
-  eval 'test -f "$records/$head_commit/check" && test "$(stat -f %Lp "$records/$head_commit/check")" = 600 && test "$(stat -f %Lp "$records/$head_commit")" = 700 && test "$(stat -f %Lp "$records")" = 700'
+  eval 'test -f "$records/trees/$head_tree/check" && test "$(stat -f %Lp "$records/trees/$head_tree/check")" = 600 \
+    && test "$(stat -f %Lp "$records/trees/$head_tree")/$(stat -f %Lp "$records/trees")/$(stat -f %Lp "$records")" = 700/700/700'
 package "${gating[@]}"
 rkt_check "the gate make check covers: trusted, said, never run" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "    syntax passed"'

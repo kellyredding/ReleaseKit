@@ -14,7 +14,7 @@
 #   RK_FULL_CHECK_INSTALL = install-test
 #
 # A gate its release runs ends with RK_GATE_PASSED, naming what it ran, so a
-# release of the commit it passed on trusts it ("A gate's record"):
+# release of the same clean tree it passed on trusts it ("A gate's record"):
 #
 #   check: lint specs
 #   	@$(RK_GATE_PASSED) lint specs
@@ -24,6 +24,12 @@
 # records nothing, and bin/release and bin/package refuse to run then:
 #
 #   RK_GATE_VARIABLES = TOOLS SPEC_FILTER
+#
+# and any gate, or target a gate covers, that reads more than the tree (the
+# commit, its history or tags), so its record is trusted only on the commit it
+# passed on:
+#
+#   RK_GATE_BY_COMMIT = changelog-check
 #
 # Including it leaves the app's default goal its own, at the top of the
 # Makefile too. Written for macOS's make 3.81.
@@ -63,8 +69,9 @@ releasekit-xcode-components:
 	@$(RK_MK_DIR)/../../bin/package --xcode-components
 
 # The tree as the first make here found it, read once, as it reads this file:
-# its commit when clean. Exported, so the makes a gate starts in this folder
-# inherit it rather than read it again; a make in another folder reads its own.
+# its commit and the tree's id when clean ("COMMIT TREE"). Exported, so the
+# makes a gate starts in this folder inherit it rather than read it again; a
+# make in another folder reads its own.
 RK_MK_GATE_FIRST :=
 ifneq ($(RK_GATE_ROOT),$(CURDIR))
 RK_GATE_ROOT := $(CURDIR)
@@ -86,10 +93,12 @@ RK_GATE_ENVIRONMENT = $(strip $(foreach rk_mk_var,$(RK_GATE_VARIABLES),$(if $(fi
 endif
 export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names
-# after it, as passed on that commit.
+# after it, as passed on that clean tree, trusted by commit when one of them
+# is in RK_GATE_BY_COMMIT, which is exported for it.
 RK_GATE_PASSED = $(RK_MK_DIR)/scripts/gate-record --passed $@
+export RK_GATE_BY_COMMIT
 # Whether a record bin/package would trust says TARGET passed on this clean
-# commit, by its status alone, so a recipe skips work a record covers:
+# tree, by its status alone, so a recipe skips work a record covers:
 #   @$(RK_GATE_HAS) specs || swift test
 RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 

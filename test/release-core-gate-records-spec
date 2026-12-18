@@ -35,7 +35,7 @@ rm -rf "${records:?}" "${app:?}/dist"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "no record: every gate runs, side by side" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
-rkt_check "...make check's last line recorded it" test -f "$records/$(git -C "$app" rev-parse HEAD)/check"
+rkt_check "...make check's last line recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 rkt_check "...the package step trusted the record make check had just written" \
   rkt_says "==> Already passed on this commit, so not run again: make syntax"
 rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
@@ -55,7 +55,7 @@ rkt_run "$app" "${signing[@]}" bin/release --fresh --dry-run
 rkt_check "--fresh: every gate runs, the record aside" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
 rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
-record="$records/$(git -C "$app" rev-parse HEAD)/check"
+record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 cp "$record" "$rkt_tmp/record"
 sed -i '' 's/^passed .*/passed 1/' "$record"
 chmod 600 "$record"

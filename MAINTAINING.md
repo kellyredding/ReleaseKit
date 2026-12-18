@@ -513,7 +513,16 @@ says how in its README commit.
   make in the app's folder reads `releasekit.mk` (`$(shell …)` at parse time, before
   any recipe runs, exported so the makes a gate starts inherit it, and read
   again when `RK_GATE_ROOT` is another folder's), and again by the last line.
-  A record holds only for the clean commit read at both ends. Its toolchain
+  A record holds only for the clean tree read at both ends, keyed by the
+  tree's id (`HEAD^{tree}`), never the commit, so an amend or a rebase that
+  changed no file keeps it; `git status --porcelain` alone says the tree is
+  clean, since the id is the commit's and never sees a change on disk. A
+  record keeps the commit it ran on, and is trusted by commit as well when
+  the Makefile's `RK_GATE_BY_COMMIT`, which `releasekit.mk` exports to the
+  last line, names its gate or a target it covers: the writer decides, and
+  the record says so, so every reader, `--has` outside make included, holds
+  it the same way without reading the Makefile. `rk_gate_check` can't read
+  the Makefile, so its records are always trusted by commit. Its toolchain
   is the app's `bin/package --toolchain`, so the writer, which runs from make
   and can't read the app's bash settings, and the readers, `bin/package` in
   process and `bin/release` through it, read `RK_TOOLS` the same way. Beside
@@ -525,7 +534,7 @@ says how in its README commit.
   records. A record, its folder and the store are trusted and written only when they are
   this user's alone and no link, as `releasekit-update`'s build folder is.
   `bin/install-test` packages under a sandboxed `HOME`, so it copies the
-  real home's records for `HEAD` into the sandbox's store, checking the real
+  real home's records for `HEAD`'s tree into the sandbox's store, checking the real
   store as `rk_gate_trusted` would before it copies, since a copy is this
   user's whatever its source was; the package's own trust check then decides,
   unchanged, and no variable points the core at another store. The real home
@@ -538,7 +547,7 @@ says how in its README commit.
   run. `bin/release` does the same around its gates' run.
 - `bin/full-check` writes no record and skips nothing a record doesn't
   cover: it trusts a check's record as `gate-record --has` does, the kit and
-  the toolchain read once and the tree read again before each stage, and
+  the toolchain read once and the commit and tree read again before each stage, and
   each check it runs records itself through its own last line, under the
   top-level make's `RK_GATE_START`. `releasekit.mk` runs it with `MAKEFLAGS`
   and `MFLAGS` unset: MEASURED (GNU Make 3.81), a make a recipe starts

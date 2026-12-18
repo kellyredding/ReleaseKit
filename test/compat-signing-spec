@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# An app on 0.9's names, choices and hooks sees what it saw on 0.9, byte for
 # byte, when it signs with 1Password at this machine: failing and never
 # provided, signed out, waited for by a bad setting, a key source's identity
 # refused, missing before the build, and a toolchain it can't build with.

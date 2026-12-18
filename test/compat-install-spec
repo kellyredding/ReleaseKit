@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# An app on 0.9's names, choices and hooks sees what it saw on 0.9, byte for
 # byte, when its installer installs: the assembled installer run as a release
 # installs it, from the archive, through a fake gh, forced, previewed and asked
 # for help, through a fake curl, and refusing the ad hoc archive as it is; then

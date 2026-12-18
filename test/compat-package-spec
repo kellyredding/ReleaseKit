@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An app on 0.8's names, choices and hooks sees what it saw on 0.8, byte for
+# An app on 0.9's names, choices and hooks sees what it saw on 0.9, byte for
 # byte: the sample app's package and release helps, its ad hoc package, the
 # codesign calls it made and its manifest. Compared with fixtures/compat
 # (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh.

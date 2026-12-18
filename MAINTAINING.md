@@ -611,6 +611,17 @@ says how in its README commit.
   shares its snapshot keeps `rkt_snapshot`. A spec that commits to its snapshot before
   vendoring from it commits at a fixed time, as `test/lib/vendor-setup.sh` does, or its
   sample app is made again every run.
+- `vendor-update-spec` keeps `releasekit-update`'s build between runs: the
+  folder `bin/package` already keeps under `TMPDIR`, named by the same
+  checksum, in each part's own place in that cache (`update-build.<part>`).
+  The folder and the build in it hold the package's path and the `TMPDIR` it
+  was built under, so the part's app and `TMPDIR` sit there too, at the same
+  path every run, and the place is held by one run at a time through a
+  `claim` link to its pid: a run that finds it held builds in its own scratch
+  folder, cold. The checksum holds the vendored `VERSION`, whose second line
+  is the snapshot's commit, so any change to the working tree builds cold,
+  and the old folder is removed. `vendor-assembled-spec`'s build of the same
+  source is never kept: it builds cold offline every run.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is

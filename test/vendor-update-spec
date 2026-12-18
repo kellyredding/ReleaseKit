@@ -26,10 +26,58 @@ fi
 # shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
 . "$here/lib/vendor-setup.sh"
 
+# Where this part's app and TMPDIR for bin/package live, so that the one build
+# folder bin/package keeps, named for all its build depends on, is there for the
+# next run too. The folder's name and the build in it hold the package's path
+# and the TMPDIR it was built under, so both are the same every run: the
+# part's own place in the suite's cache, held by one run at a time. A run that
+# finds it held (a pid that still runs) builds in rkt_tmp, cold, as every run
+# did. Sets uv_keep (empty when not held), uv_base, helper_app and uv_tmp.
+# Usage: uv_keep_claim PART
+uv_keep_claim() {
+  local root="$rkt_cache/update-build.$1" holder="" got=false
+  uv_keep=""
+  uv_base="$rkt_tmp"
+  if rkt_cache_ready && mkdir -p "$root" && [ -O "$root" ]; then
+    # The claim is a link to its holder's pid, made in one step, so no run
+    # reads one that is half written.
+    if ln -s "$$" "$root/claim" 2>/dev/null; then
+      got=true
+    else
+      holder="$(readlink "$root/claim" 2>/dev/null || true)"
+      if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+        rm -f "${root:?}/claim"
+        ln -s "$$" "$root/claim" 2>/dev/null && got=true
+      fi
+    fi
+    if $got; then
+      uv_keep="$root"
+      uv_base="$root"
+    fi
+  fi
+  helper_app="$uv_base/helper-app"
+  uv_tmp="$uv_base/uv-tmp"
+}
+# What swift leaves in TMPDIR besides the build folder: locks and temporary
+# folders, gone with rkt_tmp when uv_tmp is there, removed from a kept one.
+# Usage: uv_tmp_tidy
+uv_tmp_tidy() {
+  if [ -n "$uv_keep" ] && [ -d "$uv_tmp" ]; then
+    find "$uv_tmp" -mindepth 1 -maxdepth 1 ! -name 'releasekit-update-build.*' -exec rm -rf {} +
+  fi
+}
+# Gives the part's place back, its app removed, only the build folder kept.
+# Usage: uv_keep_release
+uv_keep_release() {
+  [ -z "$uv_keep" ] || { uv_tmp_tidy; rm -rf "${uv_keep:?}/helper-app"; rm -f "${uv_keep:?}/claim"; }
+}
+uv_keep_claim "$RKT_PART"
+trap 'rm -rf "${rkt_tmp:?}"; uv_keep_release; rkt_exit_guard' EXIT
+
 # The sample app shipping releasekit-update, and uv, which runs a command as
 # the specs of it do. Usage: helper_setup
 helper_setup() {
-helper_app="$rkt_tmp/helper-app"
+rm -rf "${helper_app:?}"
 rkt_sample_app "$snapshot" "$helper_app"
 cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
 RK_HELPERS="releasekit-update"
@@ -41,14 +89,14 @@ printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
 rkt_git -C "$helper_app" commit -qam "sample-tool ships releasekit-update"
 uv_fakes="$rkt_tmp/uv-fakes"
 uv_home="$rkt_tmp/uv-home"
-mkdir -p "$uv_fakes" "$uv_home" "$rkt_tmp/uv-tmp"
+mkdir -p "$uv_fakes" "$uv_home" "$uv_tmp"
 printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
 printf '#!/bin/sh\nexit 1\n' >"$uv_fakes/launchctl"
 chmod +x "$uv_fakes/gh" "$uv_fakes/launchctl"
 # COMMAND with a sandboxed HOME, gh signed in, no op, and the network out of
 # reach, in an environment of nothing else. Usage: uv COMMAND...
 uv() {
-  env -i HOME="$uv_home" PATH="$uv_fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/uv-tmp" LANG=en_US.UTF-8 \
+  env -i HOME="$uv_home" PATH="$uv_fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$uv_tmp" LANG=en_US.UTF-8 \
     "${offline_env[@]}" "$@"
 }
 uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
@@ -62,20 +110,48 @@ fi
 }
 # Usage: minos_of FILE: each slice's minimum macOS, space-separated.
 minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+# Usage: uv_folders: the build folders kept in uv_tmp, one a line.
+uv_folders() { find "$uv_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*'; }
 # Usage: uv_kept: how many build folders releasekit-update's builds kept.
-uv_kept() { find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' | grep -c . || true; }
+uv_kept() { uv_folders | grep -c . || true; }
 # Leaves the names of the build folders kept for the run to compare.
 # Usage: uv_kept_names PART
 uv_kept_names() {
-  find "$rkt_tmp/uv-tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' -exec basename {} \; \
+  find "$uv_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' -exec basename {} \; \
     >"$RKT_PARTS_DIR/$1.kept"
+}
+# A kept uv_tmp holds the folder the last run's build used, and that run's
+# builds have changed what the folder is named for if anything it depends on
+# did. Before a part's first packaging: the folders there now, and only one of
+# them is kept. Usage: uv_kept_before
+uv_kept_before() {
+  local rkt_f
+  uv_tmp_tidy
+  uv_before="$(uv_folders)"
+  if [ "$(printf '%s\n' "$uv_before" | grep -c .)" -gt 1 ]; then
+    while IFS= read -r rkt_f; do rm -rf "${rkt_f:?}"; done <<<"$uv_before"
+    uv_before=""
+  fi
+}
+# After it: a build that was cold, in a folder of its own, leaves the one it
+# was named for, so the folder the last run kept goes. A build that reused the
+# folder leaves it as it is. Usage: uv_kept_after
+uv_kept_after() {
+  local rkt_f rkt_new=false
+  while IFS= read -r rkt_f; do
+    [ -n "$rkt_f" ] || continue
+    printf '%s\n' "$uv_before" | grep -qxF "$rkt_f" || rkt_new=true
+  done < <(uv_folders)
+  if $rkt_new && [ -n "$uv_before" ]; then rm -rf "${uv_before:?}"; fi
 }
 
 part_helper() {
 echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
 
 helper_setup
+uv_kept_before
 rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
+uv_kept_after
 rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
 mkdir -p "$rkt_tmp/uv-unpacked"
@@ -126,7 +202,9 @@ echo "releasekit-update: built for both architectures and a newer macOS"
 # its macOS set once, in install.app.sh, where bin/package reads it.
 helper_setup
 sed -i '' 's/^RK_MIN_MACOS=14$/RK_MIN_MACOS=15/' "$helper_app/install.app.sh"
+uv_kept_before
 rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
+uv_kept_after
 rkt_git -C "$helper_app" checkout -q install.app.sh
 mkdir -p "$rkt_tmp/uv-unpacked-15"
 tar -xzf "$rkt_tmp/uv-dist-15/sample-tool-darwin-arm64.tar.gz" -C "$rkt_tmp/uv-unpacked-15"

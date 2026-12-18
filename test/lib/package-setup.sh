@@ -172,44 +172,10 @@ printf '%s\n' \
   'RK_UPDATE_COMMAND="${RKT_UPDATE_COMMAND:-}"' \
   '[ -z "${RKT_NO_REPO:-}" ] || RK_REPO=""' \
   >>"$app/bin/lib/app.sh"
-# The build each case's rk_build runs: a clone of the build made for the same
-# setting, in a folder of the spec's own that nothing outlives. The first case
-# to need a setting compiles it, through bin/package, and keeps a clone. The key
-# is all clang's output depends on: the sources, the architectures, the macOS it
-# aims at, the SDK and the compiler, and the build's own text (its flags). A case
-# whose subject is the compile (RKT_REAL_BUILD), or brings extra programs in
-# (RKT_FOREIGN, RKT_FAT_FOREIGN), compiles for itself and keeps nothing.
-export RKT_PREBUILT="$rkt_tmp/prebuilt"
-RKT_SDK_ID="$(xcrun --show-sdk-path; xcrun --show-sdk-build-version; xcrun clang --version)"
-export RKT_SDK_ID
-cat >>"$app/bin/lib/app.sh" <<'EOF'
-rkt_build_once() {
-  local out="$RK_LOG_DIR/build" key store tmp
-  if [ -n "${RKT_REAL_BUILD:-}${RKT_FOREIGN:-}${RKT_FAT_FOREIGN:-}" ]; then rkt_sample_rk_build; return; fi
-  key="$({
-    printf '%s\n' "archs=${RK_ARCHS:-}" "min=${RK_MIN_MACOS:-}" "target=${MACOSX_DEPLOYMENT_TARGET:-}" "sdkroot=${SDKROOT:-}" "$RKT_SDK_ID"
-    declare -f rkt_sample_rk_build
-    find src -type f ! -name Info.plist -exec shasum -a 256 {} + | LC_ALL=C sort -k 2
-  } | shasum -a 256 | cut -c 1-24)"
-  store="$RKT_PREBUILT/$key"
-  if [ -d "$store" ]; then
-    rk_say "Building sample-tool and Sample Viewer.app, optimized"
-    mkdir -p "$out"
-    cp -c "$store/sample-tool" "$out/sample-tool"
-    ditto "$store/Sample Viewer.app" "$out/Sample Viewer.app"
-    cp src/viewer/Info.plist "$out/Sample Viewer.app/Contents/Info.plist"
-    echo "$out/sample-tool"
-    echo "$out/Sample Viewer.app"
-    return
-  fi
-  rkt_sample_rk_build
-  tmp="$RKT_PREBUILT/.$key.$$"
-  mkdir -p "$tmp"
-  cp -c "$out/sample-tool" "$tmp/sample-tool"
-  ditto "$out/Sample Viewer.app" "$tmp/Sample Viewer.app"
-  if [ -d "$store" ]; then rm -rf "${tmp:?}"; else mv "$tmp" "$store"; fi
-}
-EOF
+# The build each case's rk_build runs is a clone of one made for its setting.
+# shellcheck source=SCRIPTDIR/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 # A gate of the spec's own beside the sample's: its words, then it fails when
 # RKT_GATE_FAILS is set, logging each run; and the sample's check, recording.
 # The gates read RKT_NARROW, which the Makefile names.

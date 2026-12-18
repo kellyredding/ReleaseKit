@@ -133,7 +133,13 @@ printf '%s\n' \
   'rk_fetch_failed() { echo "Unlock the stand-in vault, then package again (op said: $1)."; }' \
   '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_source_way rk_key_done' \
   '[ -z "${RKT_NO_APPROVAL_HOOKS:-}" ] || unset -f rk_app_option rk_approve' \
+  'eval "rkt_sample_$(declare -f rk_build)"' \
+  'rk_build() { rkt_build_once; }' \
   >>"$app/bin/lib/app.sh"
+# The build each case's rk_build runs is a clone of one made for its setting.
+# shellcheck source=SCRIPTDIR/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 # shellcheck disable=SC2016 # expanded when the installer runs
 installer_lines=(
   'RK_ARCHS="arm64 x86_64"' "RK_IDENTITY=\"$RKT_IDENTITY\"" "RK_RELEASE_SHA1=\"$RKT_PIN\"" 'RK_HELPERS="releasekit-update"'

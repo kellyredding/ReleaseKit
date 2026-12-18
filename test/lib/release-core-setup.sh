@@ -79,7 +79,7 @@ printf '%s\n' \
   'RK_ARCHS="${RKT_ARCHS:-}"' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
-  '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_sample_rk_build; else rkt_sample_rk_build; fi' \
+  '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_build_once; else rkt_build_once; fi' \
   '  [ -z "${RKT_TOOL_SAYS:-}" ] || rkt_tool_saying "$RKT_TOOL_SAYS" "$RK_LOG_DIR/build/sample-tool"' \
   '}' \
   'rk_binary_version() { [ -z "${RKT_BINARY_VERSION:-}" ] || echo "$RKT_BINARY_VERSION"; }' \
@@ -87,6 +87,11 @@ printf '%s\n' \
   '  printf "#include <stdio.h>\nint main(void) { puts(\"%s\"); return 0; }\n" "$1" | xcrun clang -x c -o "$2" - >&2' \
   '}' \
   >>"$app/bin/lib/app.sh"
+# The build each case's rk_build runs is a clone of one made for its setting;
+# a case whose subject is the compile keeps a real build (RKT_REAL_BUILD).
+# shellcheck source=SCRIPTDIR/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 # A gate of the spec's own beside the sample's make check, which records: it
 # logs each run, its noise kept in its log, and follows RKT_CHECKS, failing on
 # its first line that fails or writing into the tree. It records nothing, so

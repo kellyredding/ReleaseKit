@@ -21,7 +21,7 @@ echo "release-core: RK_ARCHS"
 
 # One universal build serves the description and the slices: the next run
 # replaces its archive, so what reads the slices is read before it.
-dry_run RKT_ARCHS="arm64 x86_64"
+dry_run RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64"
 rkt_check "fetch=gh, RK_ARCHS: needs gh, then the architectures" \
   rkt_says 'Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.'
 # Every Mach-O file holds a slice for each architecture RK_ARCHS lists, when
@@ -31,7 +31,7 @@ for rkt_file in "sample-tool/bin/sample-tool" "sample-tool/Sample Viewer.app/Con
   rkt_check "RK_ARCHS, both: ${rkt_file##*/} holds both slices" \
     eval "tar -xzOf '$app/dist/sample-tool-darwin-arm64.tar.gz' '$rkt_file' >'$rkt_tmp/slices' && test \"\$(lipo -archs '$rkt_tmp/slices')\" = 'x86_64 arm64'"
 done
-dry_run RKT_ARCHS="x86_64"
+dry_run RKT_REAL_BUILD=1 RKT_ARCHS="x86_64"
 rkt_check "RK_ARCHS=x86_64: Intel alone" rkt_says "sample-tool. Intel, macOS 14 or later."
 refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes arm64 and x86_64, not ppc" \
   "${signing[@]}" RKT_ARCHS="arm64 ppc" bin/release --dry-run
@@ -40,7 +40,7 @@ refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes ar
 
 refuses "RK_ARCHS, both, packaging a thin build" 1 \
   "bin/package: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
-  "${signing[@]}" RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --fresh --dry-run
+  "${signing[@]}" RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --fresh --dry-run
 rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" test "$(rkt_calls op)" = 0
 dry_run RKT_THIN=1
 rkt_check "RK_ARCHS unset: a thin build verifies, as before" test "$rkt_status" = 0

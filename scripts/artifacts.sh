@@ -11,13 +11,17 @@ rk_is_bundle() { [[ -d "$1" && ! -L "$1" && "$1" == *.app ]]; }
 # Whether FILE is Mach-O, thin or universal, by its first four bytes in the
 # file's order, the six update-forward.sh's rk_update_forward_runnable takes
 # (which says why): thin cffaedfe, cefaedfe, feedfacf and feedface; universal
-# cafebabe and cafebabf, always big-endian on disk.
+# cafebabe and cafebabf, always big-endian on disk. Read in bash, with no
+# process: in the C locale -n counts bytes, and -d '' stops at a NUL, which
+# bash 5 would otherwise drop, so a short file or one with a NUL in its first
+# four bytes never matches, as with od.
 rk_is_macho() {
-  local magic
+  local LC_ALL=C magic=
   [[ -f "$1" && ! -L "$1" ]] || return 1
-  magic="$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')"
+  IFS= read -r -n 4 -d '' magic 2>/dev/null <"$1" || true
   case "$magic" in
-    cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|cafebabf) return 0 ;;
+    $'\xcf\xfa\xed\xfe'|$'\xce\xfa\xed\xfe'|$'\xfe\xed\xfa\xcf'|$'\xfe\xed\xfa\xce') return 0 ;;
+    $'\xca\xfe\xba\xbe'|$'\xca\xfe\xba\xbf') return 0 ;;
   esac
   return 1
 }

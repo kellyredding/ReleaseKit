@@ -522,5 +522,26 @@ done
 cp /usr/bin/true "$magic_dir/true"
 rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program to both" \
   eval 'runnable "$magic_dir/true" && is_macho "$magic_dir/true"'
+# rk_is_macho reads the bytes in bash, so each file is asked of /bin/bash and
+# this bash alike: a NUL first (which bash 5's read would drop), too few bytes
+# or a space in the name change nothing.
+printf '\000\317\372\355\376\000\000\002' >"$magic_dir/nul first"
+: >"$magic_dir/empty"
+printf '\317\372\355' >"$magic_dir/three bytes"
+printf '\317\372\355\376\000\000\000\002' >"$magic_dir/a name with spaces"
+# Usage: macho_in_both FILE: rk_is_macho's status for FILE under /bin/bash,
+# then under this bash.
+macho_in_both() {
+  local sh said=
+  for sh in /bin/bash "$BASH"; do
+    "$sh" -c '. "$1" && rk_is_macho "$2"' _ "$rkt_root/scripts/artifacts.sh" "$1" && said+="0" || said+="1"
+  done
+  echo "$said"
+}
+for file in cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:1 \
+  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0"; do
+  rkt_check "packaging, under /bin/bash and this bash, $([ "${file##*:}" = 0 ] || printf 'no ')Mach-O: ${file%:*}" \
+    test "$(macho_in_both "$magic_dir/${file%:*}")" = "${file##*:}${file##*:}"
+done
 
 rkt_done update-forward-spec

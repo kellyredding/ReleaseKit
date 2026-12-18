@@ -107,7 +107,7 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are sixteen files, the release
+- **A spec in parts:** the package specs are eighteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
   spec three and the vendor spec three, `test/package-*-spec`,
   `test/release-core-*-spec`, `test/sign-{key,keychain,settings}-spec`,

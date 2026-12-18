@@ -28,7 +28,7 @@ rkt_check "...trusted by commit, as the app's Makefile isn't read for it" \
   test "$(sed -n 5p "$build_record")" = "trusted by commit"
 package RKT_BUILD_CHECK=1
 rkt_check "its record: the check not run again, said in one line" \
-  eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 0 && rkt_says "==> Already passed on this commit, so not run again: build-specs"'
+  eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 0 && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: build-specs"'
 rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --has build-specs
 rkt_check "...and gate-record --has finds it" test "$rkt_status" = 0
 : >"$app/untracked"

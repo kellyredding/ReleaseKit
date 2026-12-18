@@ -37,13 +37,14 @@ rkt_check "no record: every gate runs, side by side" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
 rkt_check "...make check's last line recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 rkt_check "...the package step trusted the record make check had just written" \
-  rkt_says "==> Already passed on this commit, so not run again: make syntax"
+  eval 'rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax"'
 rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
 rm -rf "${app:?}/dist"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "a record for the commit: that gate isn't run again" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make check"'
+  eval 'test "$rkt_status" = 0 \
+    && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make check"'
 rkt_check "...the other still runs" rkt_says "==> Running every other check side by side: make spec-check"
 rkt_check "...and so does the package step's, trusted" rkt_says "so not run again: make syntax"
 rm -rf "${app:?}/dist"

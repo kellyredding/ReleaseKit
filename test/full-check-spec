@@ -139,7 +139,7 @@ echo "make full-check: a clean commit's records"
 full_check
 rkt_check "again on the same clean commit: passes" test "$rkt_status" = 0
 rkt_check "...trusting each gate's record, saying so" \
-  rkt_says "==> Already passed on this commit, so not run again: make unit-a, make unit-b, make app-a"
+  rkt_says "==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make unit-a, make unit-b, make app-a"
 rkt_check "...running none of them" eval 'not_ran "unit-a started" && not_ran "unit-b started" && not_ran "app-a started"'
 rkt_check "...the install test, which keeps no record, run again" ran "install-a started after 0 ended"
 rkt_check "...the summary saying which were trusted, and the commit they passed on" \
@@ -148,7 +148,7 @@ rkt_check "...the summary saying which were trusted, and the commit they passed 
 rkt_git -C "$app" commit -q --amend -m "a stand-in app, amended"
 full_check
 rkt_check "the commit amended, the same tree: passes, trusting each gate's record" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make unit-a, make unit-b, make app-a" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make unit-a, make unit-b, make app-a" \
     && not_ran "unit-a started"'
 rkt_check "...the summary naming the commit they passed on, not this one" \
   summary_says unit-b "passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again"
@@ -156,7 +156,7 @@ rkt_git -C "$app" reset -q --hard "$head_commit"
 : >"$app/untracked"
 full_check
 rkt_check "a tree with changes: no record trusted, every check run" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "Already passed" && ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended"'
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Passed before" && ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended"'
 rm -f "${app:?}/untracked"
 
 echo "make full-check: the keychain guard"

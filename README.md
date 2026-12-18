@@ -52,6 +52,10 @@ An app moving from 0.9 changes what each of these touches:
   named in the Makefile's new `RK_GATE_BY_COMMIT`, or its record vouches for
   a commit it never ran on; with none, the app changes nothing. Records an
   older kit wrote are never read, so each gate runs once after the move.
+  What a record spared is said `==> Passed before, on this same tree (commit
+  COMMIT), so not run again: TARGETS`, a line for each commit, in place of
+  `Already passed on this commit`, so a test of the app's own that looks for
+  the old words looks for these.
 - **A landing script's line for the gates a record spared it is the kit's,
   `rk_gate_say_land_trusted`** ("A gate's record"). An app whose landing
   script says `land: already passed on this same tree (ReleaseKit's record),
@@ -1153,7 +1157,7 @@ nothing is staged or signed unless every one passed:
 
 ```text
 ==> Packaging example-tool 1.2.0 (0123456789ab), signing: op
-==> Already passed on this commit, so not run again: make sweep
+==> Passed before, on this same tree (commit 0123456789ab), so not run again: make sweep
 ==> Checking beside the build: make specs-optimized
 ==> Building ReleaseKit's releasekit-update
     releasekit-update passed in 6 s
@@ -1213,7 +1217,7 @@ rk_after_build() {
 ```
 
 ```text
-==> Already passed on this commit, so not run again: make sweep, make specs-optimized
+==> Passed before, on this same tree (commit 0123456789ab), so not run again: make sweep, make specs-optimized
 ==> Running beside the build: make smoke-build
 ```
 
@@ -1351,7 +1355,7 @@ stops it, naming the files, and one that wouldn't run as its Makefile says
 
 ```text
 ==> Releasing example-tool 1.2.0
-==> Already passed on this commit, so not run again: make check
+==> Passed before, on this same tree (commit 0123456789ab), so not run again: make check
 ==> Running every other check side by side: make server-test
     server-test passed in 21 s
 1 job passed side by side in 21 s
@@ -1547,10 +1551,12 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
 - **A gate's record holds here as at a release** ("A gate's record"). A
   check that ends with `$(RK_GATE_PASSED)` records itself as it passes, so
   the install test after it trusts the package gates that check covered
-  (`==> Already passed on this commit, so not run again: make check`, in its
-  log). A check a record says passed on this clean tree, one `bin/package`
-  would trust, isn't run again: `==> Already passed on this commit, so not
-  run again: make check, make app-check`. So a second `make full-check` on the same
+  (`==> Passed before, on this same tree (commit 1a2b3c4d5e6f), so not run
+  again: make check`, in its log). A check a record says passed on this clean
+  tree, one `bin/package` would trust, isn't run again: `==> Passed before,
+  on this same tree (commit 1a2b3c4d5e6f), so not run again: make check,
+  make app-check`, a line for each commit the records passed on, their
+  targets in the order the app named them. So a second `make full-check` on the same
   clean tree, after an amend or a rebase that changed no file too, runs only
   what keeps no record, the install test. Run a check by its own target to
   run it again.
@@ -1662,8 +1668,8 @@ server-test:
   through `rk_gate_check NAME COMMAND...`, called bare: on a clean tree, a
   record of `NAME` for this tree, kit and toolchain stands in for it, the
   check's own record only on this commit as well, since the Makefile's
-  `RK_GATE_BY_COMMIT` isn't read there (`==> Already passed on this commit,
-  so not run again: NAME`); otherwise `COMMAND` runs, a failure failing the build, and once it
+  `RK_GATE_BY_COMMIT` isn't read there (`==> Passed before, on this same
+  tree (commit 0123456789ab), so not run again: NAME`); otherwise `COMMAND` runs, a failure failing the build, and once it
   passes with the tree still the clean commit the package began on, `NAME`'s
   record is written (`==> NAME passed on 0123456789ab: recorded`). A tree
   with changes runs it and records nothing, and a release's `--fresh` trusts

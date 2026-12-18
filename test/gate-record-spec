@@ -473,14 +473,15 @@ printf '%s\n' "recorded $app $HOME" "dirty $it/dirty-app $HOME" "later $it/later
 # shellcheck disable=SC2329 # run by rkt_check
 it_ran() {
   cp "$it/$1.out" "$rkt_tmp/out"
-  test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "Already passed"
+  test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "Passed before"
 }
 # Usage: it_trusted NAME: the run passed the installer test, trusting the
 # record rather than running the gate.
 # shellcheck disable=SC2329 # run by rkt_check
 it_trusted() {
   cp "$it/$1.out" "$rkt_tmp/out"
-  test "$(cat "$it/$1.status")" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" \
+  test "$(cat "$it/$1.status")" = 0 \
+    && rkt_says "==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make syntax" \
     && rkt_not_says "Checking beside the build"
 }
 rkt_check "a record for this tree at the real home: the gate it covers not run again, the installer test passing" \

@@ -140,6 +140,35 @@ rk_gate_trusted() {
   return 1
 }
 
+# Usage: rk_gate_said_trusted "COMMIT TARGET"...
+# What a core says for the targets a record spared, each passed on this same
+# tree at COMMIT (rk_gate_trusted_commit): one line for each commit, in the
+# order given, its targets comma-separated in theirs, "Passed before, on this
+# same tree (commit COMMIT), so not run again: TARGET, TARGET", COMMIT cut to
+# 12 characters; nothing for none. The caller prefixes each line as its own.
+rk_gate_said_trusted() {
+  local rkg_pair rkg_commit rkg_i rkg_n=0 rkg_commits=() rkg_targets=()
+  for rkg_pair in "$@"; do
+    rkg_commit="${rkg_pair%% *}"
+    rkg_commit="${rkg_commit:0:12}"
+    rkg_i=0
+    while (( rkg_i < rkg_n )) && [[ "${rkg_commits[rkg_i]}" != "$rkg_commit" ]]; do rkg_i=$((rkg_i + 1)); done
+    if (( rkg_i == rkg_n )); then
+      rkg_commits[rkg_n]="$rkg_commit"
+      rkg_targets[rkg_n]="${rkg_pair#* }"
+      rkg_n=$((rkg_n + 1))
+    else
+      rkg_targets[rkg_i]="${rkg_targets[rkg_i]}, ${rkg_pair#* }"
+    fi
+  done
+  rkg_i=0
+  while (( rkg_i < rkg_n )); do
+    printf 'Passed before, on this same tree (commit %s), so not run again: %s\n' \
+      "${rkg_commits[rkg_i]}" "${rkg_targets[rkg_i]}"
+    rkg_i=$((rkg_i + 1))
+  done
+}
+
 # Usage: rkg_holds FILE TARGET HEAD KIT TOOLCHAIN SINCE
 rkg_holds() {
   local rkg_gate="${1##*/}" rkg_lines=() rkg_line rkg_covers rkg_passed rkg_commit

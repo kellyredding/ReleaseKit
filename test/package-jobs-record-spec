@@ -21,7 +21,8 @@ rkt_run "$app" make check
 rkt_check "make check on a clean tree: records" rkt_says "check passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"
 package
 rkt_check "the gate the record covers: not run again" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "Checking beside the build"'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax" \
+    && rkt_not_says "Checking beside the build"'
 rkt_check "...the job run all the same, and what it built run after" \
   eval 'rkt_says "    smoke-build passed in" && test -n "$(hook_line "smoke-build ran")" && test -n "$(hook_line "smoke ran")"'
 package RKT_PACKAGE_GATES=""

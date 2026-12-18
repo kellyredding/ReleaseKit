@@ -5,7 +5,8 @@
 # word for word, on stderr alone, the targets joined with "and"; nothing at
 # all for none, an empty word naming none; and the script going on after it
 # under set -euo pipefail either way. The words are every app's, so they are
-# held here rather than in a copy an app's own test keeps.
+# held here rather than in a copy an app's own test keeps. And the cores'
+# rk_gate_said_trusted: a line for each commit the records passed on.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-land-trusted-spec.XXXXXX")"
@@ -74,6 +75,27 @@ for said_shell in "${rkt_shells[@]}"; do
   said "$said_shell" ""
   rkt_check "only an empty word: says nothing at all, and the script goes on" \
     eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stderr" "" && holds "$rkt_tmp/stdout" "went on"'
+
+  echo "rk_gate_said_trusted, under $said_shell"
+
+  a=1a2b3c4d5e6f1a2b3c4d5e6f1a2b3c4d5e6f1a2b
+  b=0123456789ab0123456789ab0123456789ab0123
+  trusted_said() {
+    rkt_status=0
+    "$said_shell" -c 'set -euo pipefail; . "$1"; shift; rk_gate_said_trusted "$@"' \
+      _ "$gates" "$@" >"$rkt_tmp/stdout" 2>"$rkt_tmp/stderr" || rkt_status=$?
+  }
+  trusted_said "$a make check" "$a make app-check"
+  rkt_check "one commit: one line, its commit cut to 12, the targets in order" \
+    eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stderr" "" \
+      && holds "$rkt_tmp/stdout" "Passed before, on this same tree (commit 1a2b3c4d5e6f), so not run again: make check, make app-check"'
+  trusted_said "$a make check" "$b make app-check" "$a make contracts"
+  rkt_check "two commits: a line for each, in the order first given, each with its targets" \
+    eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stdout" "$(printf "%s\n" \
+      "Passed before, on this same tree (commit 1a2b3c4d5e6f), so not run again: make check, make contracts" \
+      "Passed before, on this same tree (commit 0123456789ab), so not run again: make app-check")"'
+  trusted_said
+  rkt_check "none: says nothing" eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stdout" ""'
 done
 
 rkt_done land-trusted-spec

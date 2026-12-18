@@ -32,19 +32,20 @@ rkt_check "...one record, under the sandbox's home, this user's alone" \
     && test "$(stat -f %Lp "$records/trees/$head_tree")/$(stat -f %Lp "$records/trees")/$(stat -f %Lp "$records")" = 700/700/700'
 package "${gating[@]}"
 rkt_check "the gate make check covers: trusted, said, never run" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "    syntax passed"'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax" \
+    && rkt_not_says "    syntax passed"'
 rkt_check "a gate no record covers: still run" eval 'test "$(gate_runs)" = 1 && rkt_says "==> Checking beside the build: make spec-gate"'
 : >"$app/untracked"
 package "${gating[@]}"
-rkt_check "a tree with changes: nothing trusted" eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "a tree with changes: nothing trusted" eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 rm -f "${app:?}/untracked"
 package "${gating[@]}" RKT_SWIFT_VERSION=9.9
-rkt_check "another swift since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "another swift since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 package "${gating[@]}" RK_TOOLS=tar
-rkt_check "another tool among RK_TOOLS since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "another tool among RK_TOOLS since the record: nothing trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 package "${gating[@]}" RK_TOOLS=make
 rkt_check "make named in RK_TOOLS as well as the kit's: the same record, trusted" \
-  rkt_says "Already passed on this commit, so not run again: make syntax"
+  eval 'rkt_says "Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax"'
 # Another make than the one the record was written with, first on PATH, the
 # app's RK_TOOLS without it: a make upgraded since.
 mkdir -p "$rkt_tmp/other-make"
@@ -52,6 +53,6 @@ printf '#!/bin/sh\nexec /usr/bin/make "$@"\n' >"$rkt_tmp/other-make/make"
 chmod +x "$rkt_tmp/other-make/make"
 package "${gating[@]}" PATH="$rkt_tmp/other-make:$PATH"
 rkt_check "another make since the record, RK_TOOLS lacking it: nothing trusted" \
-  eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+  eval 'test "$rkt_status" = 0 && rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 
 rkt_done package-gates-records-spec

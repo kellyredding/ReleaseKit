@@ -28,7 +28,8 @@
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
 # Lines meant for every app, added to a golden by hand since: bin/package's
-# help's --xcode-components. The files run side by side, each with an app of its own, and between them
+# help's --xcode-components, and the release's line for a gate a record spared
+# ("Passed before, on this same tree"). The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
 # installed key source, compat-release-spec the release and an installed
@@ -192,7 +193,7 @@ compat_mask() {
         n = 0
       }
       /^==> Packaging .*, signing: / { print; holding = 1; next }
-      holding && n == 0 && /^==> (Already passed on this commit|Checking beside the build)/ { print; next }
+      holding && n == 0 && /^==> (Passed before, on this same tree|Checking beside the build)/ { print; next }
       holding && / passed side by side in / { flush(); print; holding = 0; next }
       holding { held[++n] = $0; next }
       { print }

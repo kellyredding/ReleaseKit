@@ -35,24 +35,25 @@ if [ "$rkt_status" != 0 ] || [ ! -f "$record" ]; then
 fi
 chmod g+w "$record"
 package "${gating[@]}"
-rkt_check "a record others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "a record others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 chmod g-w "$record"
 chmod 775 "$records"
 package "${gating[@]}"
-rkt_check "a store others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "a store others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 chmod 700 "$records"
 chmod 775 "$records/trees"
 package "${gating[@]}"
-rkt_check "its folder of trees others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "its folder of trees others may change: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 chmod 700 "$records/trees"
 cp "$record" "$rkt_tmp/record"
 sed -i '' 's/^kit .*/kit v9.9.9 0000000/' "$record"
 chmod 600 "$record"
 package "${gating[@]}"
-rkt_check "a record from another kit: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+rkt_check "a record from another kit: never trusted" eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 cp "$rkt_tmp/record" "$record"
 package "${gating[@]}"
-rkt_check "the record as written: trusted again" rkt_says "Already passed on this commit, so not run again: make syntax"
+rkt_check "the record as written: trusted again" \
+  rkt_says "Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make syntax"
 package RKT_PACKAGE_GATES=syntax RKT_NARROW=one
 rkt_check "set, with the gate already recorded on the commit: refused all the same" \
   eval 'test "$rkt_status" = 1 && rkt_says "Unset RKT_NARROW, then package again."'
@@ -70,14 +71,15 @@ package "${gating[@]}" RKT_NARROW=one
 rkt_check "set, with one gate recorded and one to run: refused" eval 'test "$rkt_status" = 1 && rkt_says "Unset RKT_NARROW, then package again."'
 rkt_git -C "$app" commit -q --amend -m "the commit, amended"
 package "${gating[@]}"
-rkt_check "the commit amended, the same tree: the record trusted" \
-  eval 'test "$rkt_status" = 0 && rkt_says "Already passed on this commit, so not run again: make syntax" && rkt_not_says "    syntax passed"'
+rkt_check "the commit amended, the same tree: the record trusted, naming the commit it passed on" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make syntax" \
+    && rkt_not_says "    syntax passed"'
 rkt_git -C "$app" reset -q --hard "$head_commit"
 echo "# a change" >>"$app/Makefile"
 rkt_git -C "$app" commit -qam "a later commit, one file changed"
 package "${gating[@]}"
 rkt_check "a later commit, one file changed: the earlier one's record never trusted" \
-  eval 'rkt_says "    syntax passed" && rkt_not_says "Already passed"'
+  eval 'rkt_says "    syntax passed" && rkt_not_says "Passed before"'
 rkt_git -C "$app" reset -q --hard "$head_commit"
 
 rkt_done package-gates-store-spec

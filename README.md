@@ -72,6 +72,14 @@ An app moving from 0.9 changes what each of these touches:
   its own as a raw string literal, said with
   `rkNoBash.replacingOccurrences(of: "%s", with: "Example Tool")`. A bash
   app changes nothing but its vendored copy.
+- **A build that needs Xcode's components depends on the kit's check,
+  `make releasekit-xcode-components`** ("In every app"), which runs the new
+  `bin/package --xcode-components` in the preflight's words and asks
+  `xcodebuild` once an Xcode. An app whose build keeps a check of its own in
+  front of it (its own `xcodebuild -showComponent`, stamp and words) drops
+  it, and its build target depends on the kit's (`build:
+  releasekit-xcode-components`). An app that sets no `RK_XCODE_COMPONENTS`
+  changes nothing.
 
 ### What 0.9.0 breaks
 

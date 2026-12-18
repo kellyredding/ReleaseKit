@@ -300,10 +300,30 @@ rkt_check "an ask running past the wait: no line says it waits on" rkt_not_says 
 rkt_check "an ask running past the wait: gives up as before" \
   rkt_says "1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet"
 
-waits "a pause longer than the wait" none -- RKT_OP_FAILS=99 RK_SIGNING_PAUSE=30 RK_SIGNING_WAIT=2
+# On a made-up clock, as sign-settings-spec's, so the case reads the pause the
+# wait took, not how long a busy machine took: date prints RKT_CLOCK, and sleep
+# writes "sleep N" to RKT_TIMELINE and moves the clock on by its whole seconds.
+ticker="$rkt_tmp/ticker"
+mkdir -p "$ticker"
+cat >"$ticker/date" <<'EOF'
+#!/bin/bash
+cat "$RKT_CLOCK"
+EOF
+cat >"$ticker/sleep" <<'EOF'
+#!/bin/bash
+echo "sleep $1" >>"$RKT_TIMELINE"
+whole="${1%%.*}"
+echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
+EOF
+chmod +x "$ticker/date" "$ticker/sleep"
+echo 0 >"$rkt_tmp/clock"
+: >"$rkt_tmp/timeline"
+waits "a pause longer than the wait" none -- RKT_OP_FAILS=99 RK_SIGNING_PAUSE=30 RK_SIGNING_WAIT=2 \
+  PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
 rkt_check "a pause longer than the wait: sleeps only what is left, then asks once more" \
   test "$(rkt_calls op)/$rkt_status" = 2/1
-rkt_check "a pause longer than the wait: stops by the bound, not the pause" test "$waited" -le 4
+rkt_check "a pause longer than the wait: stops by the bound, not the pause" \
+  test "$(tr '\n' ' ' <"$rkt_tmp/timeline")/$(cat "$rkt_tmp/clock")" = "sleep 2 /2"
 
 waits "RK_SIGNING_TRIES with a long wait" none -- RKT_OP_FAILS=99 RK_SIGNING_WAIT=60 RK_SIGNING_TRIES=3
 rkt_check "RK_SIGNING_TRIES, when set, still caps the asks" test "$(rkt_calls op)/$rkt_status" = 3/1

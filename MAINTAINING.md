@@ -48,12 +48,13 @@ only one app takes, and never an app's name.
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
-  `bin/install-test`, `releasekit.mk`, `Package.swift` and `Sources/` into
+  `bin/install-test`, `bin/full-check`, `releasekit.mk`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
-  `vendor/ReleaseKit/bin/install-test`, and its `make forwarder-test` runs
-  `vendor/ReleaseKit/test/forwarder` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
+  `vendor/ReleaseKit/bin/install-test`, its `make forwarder-test` runs
+  `vendor/ReleaseKit/test/forwarder`, and its `make full-check` runs
+  `vendor/ReleaseKit/bin/full-check` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
   `install.sh` says `installer=own` in its `releasekit.conf`.
 - **`releasekit-update`**, every app's `update` command, which the app's
@@ -503,6 +504,21 @@ says how in its README commit.
   app may define at the top of `bin/package` for a run inside `rk_build`, is
   saved first and put back inside the `build` job and after the
   run. `bin/release` does the same around its gates' run.
+- `bin/full-check` writes no record and skips nothing a record doesn't
+  cover: it trusts a check's record as `gate-record --has` does, the kit and
+  the toolchain read once and the tree read again before each stage, and
+  each check it runs records itself through its own last line, under the
+  top-level make's `RK_GATE_START`. `releasekit.mk` runs it with `MAKEFLAGS`
+  and `MFLAGS` unset: MEASURED (GNU Make 3.81), a make a recipe starts
+  without `$(MAKE)`, as the runner does, still inherits `-i`, and `-j`'s job
+  server and an unlimited `-j`, through them, so `make -i full-check` would
+  pass a failing check. `-i` and the rest on that top-level make's own
+  command line still keep each check from recording (`gate-record`'s read of
+  it). The install test runs only after `rk_side_by_side` returned with every
+  unit and app check passed, never as a job beside them: its package builds
+  where they build. `test/full-check-spec` proves the order without a clock:
+  its checks wait to see each other start, and its install test notes how
+  many had ended when it began.
 - `rk_after_build` runs once `rk_side_by_side` has returned with every job
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and

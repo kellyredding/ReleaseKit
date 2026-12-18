@@ -2,7 +2,7 @@
 # Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: that
 # tag's or commit's scripts/, test/installer,
 # test/forwarder, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
-# releasekit.mk (the app's Makefile's three targets), Package.swift and
+# bin/full-check, releasekit.mk (the app's Makefile's four targets), Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
 # releasekit-update from) into
 # APP/vendor/ReleaseKit/, with VERSION holding the

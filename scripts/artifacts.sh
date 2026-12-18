@@ -37,6 +37,11 @@ RK_BUILD_COMMIT_KEY=RKBuildCommit
 # Usage: rk_stamp_bundle BUNDLE VERSION COMMIT
 rk_stamp_bundle() {
   local plist="$1/Contents/Info.plist" key value
+  # A build's usual Info.plist, both versions and no commit, in one
+  # PlistBuddy: it fails if any command does, and then each key is stamped
+  # again, Set then Add, as before.
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $2" -c "Set :CFBundleVersion $2" \
+    -c "Add :$RK_BUILD_COMMIT_KEY string $3" "$plist" >/dev/null 2>&1 && return 0
   for key in CFBundleShortVersionString CFBundleVersion "$RK_BUILD_COMMIT_KEY"; do
     value="$2"
     [[ "$key" != "$RK_BUILD_COMMIT_KEY" ]] || value="$3"
@@ -50,6 +55,14 @@ rk_stamp_bundle() {
 # for VERSION and COMMIT. Usage: rk_check_bundle_stamp BUNDLE VERSION COMMIT
 rk_check_bundle_stamp() {
   local plist="$1/Contents/Info.plist" have
+  # The stamp read in one PlistBuddy: it fails if any Print does, and each
+  # Print ends in a newline, so with none in VERSION or COMMIT these lines
+  # are the stamp. Anything else is read a key at a time, as before.
+  if [[ "$2$3" != *$'\n'* ]]; then
+    have="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
+      -c "Print :$RK_BUILD_COMMIT_KEY" "$plist" 2>/dev/null && printf x)" || true
+    [[ "$have" != "$2"$'\n'"$2"$'\n'"$3"$'\nx' ]] || return 0
+  fi
   have="$(rk_plist_value "$plist" CFBundleShortVersionString) $(rk_plist_value "$plist" CFBundleVersion) $(rk_plist_value "$plist" "$RK_BUILD_COMMIT_KEY")"
   [[ "$have" == "$2 $2 $3" ]] \
     || rk_die "${1##*/} is stamped '$have' (CFBundleShortVersionString, CFBundleVersion, $RK_BUILD_COMMIT_KEY), not '$2 $2 $3'"
@@ -309,6 +322,13 @@ rk_entitlements_for() {
   done
 }
 
+# Whether TEXT is printable ASCII, spaces, tabs and newlines alone, byte by
+# byte in the C locale. Usage: rk_plain_ascii TEXT
+rk_plain_ascii() {
+  local LC_ALL=C
+  [[ "$1" != *[![:print:][:space:]]* ]]
+}
+
 # Refuses PATH unless it is signed as HOW says: adhoc (any signature),
 # identity (by some identity) or pinned (by RK_IDENTITY, whose certificate is
 # RK_RELEASE_SHA1); as ID, unless ID is empty; and with the hardened runtime
@@ -316,7 +336,8 @@ rk_entitlements_for() {
 # verified with its nested code. PATH is absolute; LABEL names it in messages.
 # Usage: rk_check_signed HOW PATH KIND ID LABEL
 rk_check_signed() {
-  local how="$1" path="$2" kind="$3" id="$4" label="$5" sig flags has=false certs sha1
+  local how="$1" path="$2" kind="$3" id="$4" label="$5" sig flags="" has=false certs sha1 line
+  local re='^CodeDirectory .*flags=0x[0-9a-f]*\(([^)]*)\).*'
   if [[ "$kind" == bundle && -d "$path" ]]; then
     codesign --verify --deep --strict "$path" >/dev/null 2>&1 || rk_die "$label does not verify"
   else
@@ -330,7 +351,18 @@ rk_check_signed() {
     pinned) [[ "$sig" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] || rk_die "$label is not signed by $RK_IDENTITY" ;;
   esac
   [[ -z "$id" || "$sig" == *$'\n'"Identifier=$id"$'\n'* ]] || rk_die "$label is not signed as $id"
-  flags="$(sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p' <<<"$sig")"
+  # The names in each CodeDirectory line's flags=0x...(...), one a line:
+  # matched in bash, with no process, when codesign said plain ASCII, where
+  # this gives sed's answer; anything else goes to sed as before, which may
+  # refuse a byte that isn't UTF-8.
+  if rk_plain_ascii "$sig"; then
+    while IFS= read -r line; do
+      if [[ "$line" =~ $re ]]; then flags+="${BASH_REMATCH[1]}"$'\n'; fi
+    done <<<"$sig"
+    while [[ "$flags" == *$'\n' ]]; do flags="${flags%$'\n'}"; done
+  else
+    flags="$(sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p' <<<"$sig")"
+  fi
   [[ ",$flags," == *",runtime,"* ]] && has=true
   if rk_runtime_wanted "$kind"; then
     $has || rk_die "$label is signed without the hardened runtime, which hardened_runtime=$(rk_setting hardened_runtime "$(rk_settings_app_root)") asks for"

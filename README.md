@@ -52,6 +52,12 @@ An app moving from 0.9 changes what each of these touches:
   named in the Makefile's new `RK_GATE_BY_COMMIT`, or its record vouches for
   a commit it never ran on; with none, the app changes nothing. Records an
   older kit wrote are never read, so each gate runs once after the move.
+- **A landing script's line for the gates a record spared it is the kit's,
+  `rk_gate_say_land_trusted`** ("A gate's record"). An app whose landing
+  script says `land: already passed on this same tree (ReleaseKit's record),
+  so not run again: …` itself drops its copy of the line, sources
+  `vendor/ReleaseKit/scripts/gates.sh` and calls the kit's with the targets
+  it trusted. An app without one changes nothing.
 - **The "bash can't be started" line moved out of `scripts/update-forward.sh`'s
   `printf`, into `scripts/update-forward-no-bash.txt`** ("A program in
   another language"), a printf format that `rk_update_forward_no_bash_line`
@@ -1660,6 +1666,15 @@ server-test:
   own or one covering it), and 1 otherwise, saying nothing, so a recipe
   skips work a record covers: `@$(RK_GATE_HAS) specs || swift test`. It only
   reads.
+- **A landing script says ReleaseKit's line for what a record spared it.** A
+  script of the app's own that lands a branch (`scripts/land`, say) and
+  skips a gate `gate-record --has` vouches for sources
+  `vendor/ReleaseKit/scripts/gates.sh` and calls
+  `rk_gate_say_land_trusted TARGET...` with the targets it isn't running
+  again, which says on stderr `land: already passed on this same tree
+  (ReleaseKit's record), so not run again: make check and make app-check`,
+  and nothing for none. The script asks the record itself; the words are the
+  kit's, and the app keeps no copy of them.
 - **Trusted by `make install-test` too, from the real home.** Its package
   runs with `HOME` a sandbox, whose store is empty, so `bin/install-test`
   copies the real home's records for `HEAD`'s tree into it first, only where

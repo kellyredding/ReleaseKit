@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script is as written
+# gates.sh's rk_gate_say_land_trusted, under /bin/bash and this bash: an app's
+# landing script's one line for the make targets a gate's record spared it,
+# word for word, on stderr alone, the targets joined with "and"; nothing at
+# all for none, an empty word naming none; and the script going on after it
+# under set -euo pipefail either way. The words are every app's, so they are
+# held here rather than in a copy an app's own test keeps.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-land-trusted-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+gates="$rkt_root/scripts/gates.sh"
+
+# rk_gate_say_land_trusted TARGET... under SHELL and set -euo pipefail, as a
+# landing script sources gates.sh: its status in rkt_status, its stdout, then
+# "went on" once it returned, in $rkt_tmp/stdout, its stderr in
+# $rkt_tmp/stderr. Usage: said SHELL TARGET...
+said() {
+  local said_shell="$1"
+  shift
+  rkt_status=0
+  "$said_shell" -c 'set -euo pipefail; . "$1"; shift; rk_gate_say_land_trusted "$@"; echo "went on"' \
+    _ "$gates" "$@" >"$rkt_tmp/stdout" 2>"$rkt_tmp/stderr" || rkt_status=$?
+}
+
+# FILE holds exactly TEXT and its newline, or nothing at all when TEXT is
+# empty; else it is shown. Usage: holds FILE TEXT
+holds() {
+  if [ -z "$2" ]; then
+    [ ! -s "$1" ] && return 0
+  else
+    printf '%s\n' "$2" | cmp -s - "$1" && return 0
+  fi
+  sed 's/^/        /' "$1" >&2
+  return 1
+}
+
+# Usage: says_line NAME LINE TARGET...: run with TARGET..., it says LINE alone
+# on stderr, prints nothing on stdout, and the script goes on.
+says_line() {
+  local says_name="$1" says_text="$2"
+  shift 2
+  said "$said_shell" "$@"
+  rkt_check "$says_name: says the line on stderr, word for word" holds "$rkt_tmp/stderr" "$says_text"
+  rkt_check "$says_name: nothing on stdout, and the script goes on" \
+    eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stdout" "went on"'
+}
+
+rkt_shells=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || rkt_shells+=("$BASH")
+for said_shell in "${rkt_shells[@]}"; do
+  echo "rk_gate_say_land_trusted, under $said_shell"
+
+  says_line "one target" \
+    "land: already passed on this same tree (ReleaseKit's record), so not run again: make check" \
+    check
+  says_line "two targets" \
+    "land: already passed on this same tree (ReleaseKit's record), so not run again: make check and make app-check" \
+    check app-check
+  says_line "three targets" \
+    "land: already passed on this same tree (ReleaseKit's record), so not run again: make check and make app-check and make contracts" \
+    check app-check contracts
+  says_line "an empty word among them" \
+    "land: already passed on this same tree (ReleaseKit's record), so not run again: make check and make app-check" \
+    "" check "" app-check
+
+  said "$said_shell"
+  rkt_check "no target: says nothing at all, and the script goes on" \
+    eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stderr" "" && holds "$rkt_tmp/stdout" "went on"'
+  said "$said_shell" ""
+  rkt_check "only an empty word: says nothing at all, and the script goes on" \
+    eval 'test "$rkt_status" = 0 && holds "$rkt_tmp/stderr" "" && holds "$rkt_tmp/stdout" "went on"'
+done
+
+rkt_done land-trusted-spec

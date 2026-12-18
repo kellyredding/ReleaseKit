@@ -250,7 +250,8 @@ chmod +x "$fw_copy"
 # settled, a SIGTERM and then a SIGINT to the program alone, noting either if
 # it reaches the helper, then exit N. Before it ends, each waits for the
 # program to end or settle, never for a moment, and notes whether it was still
-# there.
+# there; an exit or a signal of its own goes on at once when the behaviour
+# file's second line is waits-unread, its check never reading that note.
 cat >"$fw_sandbox/releasekit-update" <<'EOF'
 #!/bin/bash
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -269,7 +270,7 @@ fi
   printf 'sigpipe %s\n' "$(yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")"
   if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
 } >>"$log"
-how="$(cat "$here/behaviour")"
+{ read -r how; read -r waits || waits=""; } <"$here/behaviour"
 read -r test_pid <"$here/../../forwarder.pid"
 read -r settle_wait <"$here/../../settle-wait"
 # Waits for a command of its own started in the background, by wait alone:
@@ -396,8 +397,12 @@ case "$how" in
     kill -s "$sig" 0
     # Short sleeps, not one of 5 seconds, so the signal is acted on within a
     # moment; and the helper ends of it outside the trap, where bash lets it.
+    # A program that has ended leaves nothing to wait for: the helper never
+    # says it ended, so the test reads it as not waited for, as it would after
+    # the 5 seconds.
     for _ in $(seq 100); do
       $got && break
+      there || break
       sleep 0.05
     done
     $got || exit 99
@@ -426,7 +431,7 @@ case "$how" in
     ends
     exit "${how#ALONE-}" ;;
 esac
-settle
+[ "$waits" = waits-unread ] || settle
 ends
 case "$how" in
   [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
@@ -463,15 +468,19 @@ chmod +x "$fw_decoy/releasekit-update"
 # Usage: fw_decoy_ran: the decoy on PATH ran in the last run.
 fw_decoy_ran() { [ -s "$fw_decoy_log" ]; }
 
-# Usage: fw_run BEHAVIOUR [WORD]...: the copy's update with WORDS, stdin "the
+# Usage: fw_run [--waits-unread] BEHAVIOUR [WORD]...: the copy's update with WORDS, stdin "the
 # input", the helper doing BEHAVIOUR (none: no helper; unexecutable: the
 # stand-in, not executable; not-a-program: an executable line of shell with no
 # #!, which logs if a shell runs it; foreign: fw_foreign_program; no-nul: a
 # Mach-O magic number, then lines of shell and no NUL byte, which log if a
 # shell runs them and exit 0), the decoy first on PATH; with --after-removes,
-# its path put in place; sets fw_status and fw_pid, stdout and stderr in the
-# sandbox.
+# its path put in place; sets fw_status, fw_pid and fw_waited, stdout and
+# stderr in the sandbox. --waits-unread, for a check that never reads
+# fw_waited: the stand-in exits or kills itself without waiting for the
+# program to settle, so fw_waited tells nothing.
 fw_run() {
+  local waits=""
+  if [ "$1" = --waits-unread ]; then waits="waits-unread"; shift; fi
   local how="$1"
   shift
   rm -f "$fw_bin/releasekit-update" "$fw_bin/behaviour" "$fw_bin/after-path"
@@ -501,7 +510,7 @@ fw_run() {
       chmod 755 "$fw_bin/releasekit-update" ;;
     *)
       cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
-      printf '%s\n' "$how" >"$fw_bin/behaviour" ;;
+      printf '%s\n' "$how" "$waits" >"$fw_bin/behaviour" ;;
   esac
   fw_status=0
   local fw_words=("${fw_update_words[@]}")
@@ -562,7 +571,7 @@ fw_through() {
 
 fw_check_2() {
   # shellcheck disable=SC2016 # a word that must reach the helper unexpanded
-  fw_run 0 --version 1.2.3 "two words" "" "*" '$HOME' -- --force
+  fw_run --waits-unread 0 --version 1.2.3 "two words" "" "*" '$HOME' -- --force
   [ "$(grep '^word ' "$fw_log")" = "word <--version>
 word <1.2.3>
 word <two words>
@@ -580,7 +589,7 @@ word <--force>" ] || fw_fail "2 the words after ${fw_update_words[*]} reached th
     || fw_fail "2 the helper started with SIGPIPE ignored: set SIGPIPE back to its default before starting the helper, or bash for ReleaseKit's forwarder (a runtime may ignore it as it starts)"
   # update --doctor is the kit's doctor through the update: the words reach the
   # helper as they are, --doctor first.
-  fw_run 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
+  fw_run --waits-unread 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
   [ "$(grep '^word ' "$fw_log")" = "word <--doctor>
 word <--apps-dir>
 word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 ${fw_update_words[*]} --doctor reached the helper changed, so it can't run the doctor: $fw_log"
@@ -589,7 +598,7 @@ word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 ${fw_update_words[*]} --doctor r
 
 fw_check_3() {
   for fw_want in 0 3; do
-    fw_run "$fw_want"
+    fw_run --waits-unread "$fw_want"
     [ "$fw_status" = "$fw_want" ] || fw_fail "3 the helper exited $fw_want, the program $fw_status"
   done
   fw_ok "3 the program exits with the helper's status (0, 3)"
@@ -623,7 +632,7 @@ fw_check_4() {
     fw_also="; and the same running ${fw_doctor_words[*]}, exiting with the helper's status"
   fi
   for fw_signal in TERM:15 KILL:9; do
-    fw_run "${fw_signal%%:*}"
+    fw_run --waits-unread "${fw_signal%%:*}"
     [ "$fw_status" = $((128 + ${fw_signal#*:})) ] \
       || fw_fail "4 SIG${fw_signal%%:*} ended the helper and the program exited $fw_status, not $((128 + ${fw_signal#*:}))"
   done
@@ -703,7 +712,7 @@ fw_check_5() {
 
 fw_check_6() {
   fw_sub=doctor
-  fw_run 0
+  fw_run --waits-unread 0
   ! fw_decoy_ran || fw_fail "6 doctor ran the releasekit-update PATH finds, not the one beside the program"
   fw_line="$(grep '^pid ' "$fw_log" || true)"
   [ -n "$fw_line" ] || fw_fail "6 doctor never ran the helper beside the program: it exits $fw_status, $fw_sandbox/stderr"
@@ -719,7 +728,7 @@ fw_check_6() {
 
 fw_check_7() {
   fw_sub=doctor
-  fw_run 1
+  fw_run --waits-unread 1
   [ "$fw_status" != 0 ] || fw_fail "7 the helper found something off (exit 1), and doctor exited 0"
   fw_ok "7 doctor exits non-zero when the helper finds something off"
 }
@@ -754,7 +763,7 @@ fw_check_9() {
   fw_sub=update
   fw_gone="$fw_sandbox/home/$fw_after"
   for fw_how in "0:exits 0" "3:exits 3" "TERM:is ended by SIGTERM" "GROUP-INT:ends at Ctrl-C to the process group"; do
-    fw_run "${fw_how%%:*}"
+    fw_run --waits-unread "${fw_how%%:*}"
     grep -qx "after-path in place" "$fw_log" \
       || fw_fail "9 ~/$fw_after was gone while the helper ran: remove it in rk_after_update, once the helper has ended"
     [ ! -e "$fw_gone" ] || fw_fail "9 the helper ${fw_how#*:} and ~/$fw_after is still there once the program has ended"

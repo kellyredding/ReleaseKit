@@ -94,6 +94,10 @@ cases would fail every time.
   `RKT_ONLY_SPEC=sign-key-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
   side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec`).
+- **A quick check, never a release:** `RKT_QUICK=1 swift test` skips the specs
+  that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
+  many it skipped and that it is not a whole run; only the spec runner reads it,
+  and a release (`bin/release`, `bin/package`, the app's gate) never sets or uses it.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are fourteen files, the release

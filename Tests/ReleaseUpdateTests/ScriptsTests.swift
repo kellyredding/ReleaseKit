@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
@@ -30,6 +31,7 @@ final class ScriptsTests: XCTestCase {
         Self.shellcheck.start()
         var jobs = try Self.files(in: "test", endingWith: "-spec")
             + ["test/installer-selftest", "bin/test-check-boundary", "bin/check-boundary"]
+        let every = jobs
         if let only = ProcessInfo.processInfo.environment["RKT_ONLY_SPEC"], !only.isEmpty {
             let names = only.split(separator: ",").map { name in
                 name.hasPrefix("test/") || name.hasPrefix("bin/") ? String(name) : "test/\(name)"
@@ -40,7 +42,15 @@ final class ScriptsTests: XCTestCase {
             }
             jobs = names
         }
-        let results = try Self.runEachSideBySide(jobs)
+        // RKT_QUICK=1 only: leave out the specs that passed on these same inputs.
+        // Unset, `quick` is nil and nothing below it differs from a whole run.
+        let quick = try QuickCheck.begin(jobs, among: every)
+        if let quick {
+            jobs = quick.toRun
+            print(quick.line)
+        }
+        let results = jobs.isEmpty ? [] : try Self.runEachSideBySide(jobs)
+        quick?.record(results.map { ($0.job, $0.status) })
         for result in results.sorted(by: { $0.seconds > $1.seconds }) {
             print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")        }
         for result in results where result.status != 0 {
@@ -54,6 +64,117 @@ final class ScriptsTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// The opt-in quick check (`RKT_QUICK=1`, read here and nowhere else; a
+    /// release never sets it). A spec that passed is recorded under
+    /// `.build/rkt-quick/` against a hash of everything that could change its
+    /// result: the spec's own file, every other file of the package but the
+    /// other specs' (so `test/lib/`, `test/fixtures/`, `test/sample-app/`,
+    /// `scripts/`, `bin/`, the forwarder, the installer, `releasekit.mk`, the
+    /// sources and the docs) and the versions of bash, shellcheck and swift.
+    /// A spec whose hash matches its record is skipped; a failing spec loses
+    /// its record. Shellcheck and `bin/` jobs (the boundary checks) always run.
+    /// Unset, none of this runs, and a run is the whole.
+    private struct QuickCheck {
+        let toRun: [String]
+        let skipped: [String]
+        let total: Int
+        private let keys: [String: String]
+
+        var line: String {
+            "RKT_QUICK: skipped \(skipped.count) of \(total) specs that passed on unchanged inputs. "
+                + "This is not a whole run; a release runs a plain `swift test`."
+        }
+
+        private static var folder: URL { packageRoot.appendingPathComponent(".build/rkt-quick") }
+
+        private static func recordFile(_ job: String) -> URL {
+            folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_"))
+        }
+
+        /// Nil unless `RKT_QUICK=1`.
+        static func begin(_ jobs: [String], among every: [String]) throws -> QuickCheck? {
+            guard ProcessInfo.processInfo.environment["RKT_QUICK"] == "1" else { return nil }
+            let shared = try sharedHash(excluding: Set(every.filter { $0.hasPrefix("test/") }))
+            var keys: [String: String] = [:]
+            var toRun: [String] = []
+            var skipped: [String] = []
+            for job in jobs {
+                guard job.hasPrefix("test/") else { toRun.append(job); continue }
+                var hasher = SHA256()
+                hasher.update(data: Data("\(shared)\0\(job)\0".utf8))
+                hasher.update(data: try Data(contentsOf: packageRoot.appendingPathComponent(job)))
+                let key = hex(hasher.finalize())
+                keys[job] = key
+                let record = try? String(contentsOf: recordFile(job), encoding: .utf8)
+                if record?.trimmingCharacters(in: .whitespacesAndNewlines) == key {
+                    skipped.append(job)
+                } else {
+                    toRun.append(job)
+                }
+            }
+            return QuickCheck(toRun: toRun, skipped: skipped, total: jobs.count, keys: keys)
+        }
+
+        /// A record only after a pass; a spec that ran and failed has none.
+        func record(_ results: [(job: String, status: Int32)]) {
+            try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+            for (job, status) in results {
+                guard let key = keys[job] else { continue }
+                if status == 0 {
+                    try? Data(key.utf8).write(to: Self.recordFile(job))
+                } else {
+                    try? FileManager.default.removeItem(at: Self.recordFile(job))
+                }
+            }
+        }
+
+        private static func hex(_ digest: SHA256.Digest) -> String {
+            digest.map { String(format: "%02x", $0) }.joined()
+        }
+
+        /// The versions and every file of the package but the build folders and
+        /// the script specs themselves, by path and content.
+        private static func sharedHash(excluding specs: Set<String>) throws -> String {
+            let fileManager = FileManager.default
+            let root = packageRoot.path
+            var hasher = SHA256()
+            for tool in [["/bin/bash", "--version"], ["bash", "--version"],
+                         ["shellcheck", "--version"], ["swift", "--version"]] {
+                hasher.update(data: Data("\(tool[0]): \(version(of: tool))\0".utf8))
+            }
+            let found = fileManager.enumerator(atPath: root)
+            var paths: [String] = []
+            while let path = found?.nextObject() as? String {
+                if [".build", ".git", ".swiftpm"].contains(path) { found?.skipDescendants(); continue }
+                if specs.contains(path) { continue }
+                let type = try? fileManager.attributesOfItem(atPath: "\(root)/\(path)")[.type] as? FileAttributeType
+                if type != .typeDirectory { paths.append(path) }
+            }
+            for path in paths.sorted() {
+                let full = "\(root)/\(path)"
+                let content = (try? Data(contentsOf: URL(fileURLWithPath: full)))
+                    ?? Data(((try? fileManager.destinationOfSymbolicLink(atPath: full)) ?? "?").utf8)
+                hasher.update(data: Data("\(path)\0\(content.count)\0".utf8))
+                hasher.update(data: content)
+            }
+            return hex(hasher.finalize())
+        }
+
+        private static func version(of command: [String]) -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = command
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            process.standardInput = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { return "absent" }
+            let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            return process.terminationStatus == 0 ? text : "absent"
+        }
+    }
 
     /// The one `shellcheck -x` pass over every script, started in the
     /// background (at nice 10) by whichever test needs it first.

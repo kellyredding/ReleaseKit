@@ -34,7 +34,10 @@
 # prints it, read from the app's settings. Exit 2 for words it doesn't take,
 # or when run outside make.
 set -euo pipefail
-rkgr_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# The folder as dirname finds it, in bash: "." for a bare name.
+rkgr_here="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || rkgr_here=.
+rkgr_here="$(cd "${rkgr_here:-/}" && pwd -P)"
 # shellcheck source=SCRIPTDIR/gates.sh
 . "$rkgr_here/gates.sh"
 rkgr_root="$(cd "$rkgr_here/../../.." && pwd -P)"

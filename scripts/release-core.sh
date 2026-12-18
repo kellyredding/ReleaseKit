@@ -82,8 +82,13 @@
 # a command may write there itself (>&3). Each gate's output is kept in a log
 # of its own, shown only when it fails.
 
-RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-rkr_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Each folder as dirname finds it, in bash: "." for a bare name.
+rkr_bin="${0%/*}"
+[[ "$0" == */* ]] || rkr_bin=.
+RK_ROOT="${RK_ROOT:-$(cd "$rkr_bin/.." && pwd)}"
+rkr_dir="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || rkr_dir=.
+rkr_dir="$(cd "${rkr_dir:-/}" && pwd)"
 rkr_began="$(date +%s)"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rkr_dir/settings.sh"

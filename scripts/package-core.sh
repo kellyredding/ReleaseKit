@@ -123,8 +123,13 @@
 # bin/package; VERSION there holds X.Y.Z, and releasekit.conf its choices
 # (settings.sh).
 
-rkp_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+# Each folder as dirname finds it, in bash: "." for a bare name.
+rkp_dir="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || rkp_dir=.
+rkp_dir="$(cd "${rkp_dir:-/}" && pwd)"
+rkp_bin="${0%/*}"
+[[ "$0" == */* ]] || rkp_bin=.
+RK_ROOT="${RK_ROOT:-$(cd "$rkp_bin/.." && pwd)}"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rkp_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
@@ -728,7 +733,7 @@ fi
 
 # A bundle's name, version and identifier, refused before anything is staged.
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
-  rkp_name="$(basename "$rkp_bundle")"
+  rkp_name="${rkp_bundle##*/}"
   [[ "$rkp_name" != *[\"\\]* ]] || rk_die "the bundle $rkp_name has a quote or a backslash in its name"
   rkp_plist="$rkp_bundle/Contents/Info.plist"
   [[ -f "$rkp_plist" ]] || rk_die "$rkp_name has no Contents/Info.plist"
@@ -756,13 +761,13 @@ rkp_stage="$rkp_work/$RK_TOOL"
 mkdir -p "$rkp_stage/bin"
 rkp_staged=()
 for rkp_binary in ${rkp_binaries[@]+"${rkp_binaries[@]}"}; do
-  rkp_name="$(basename "$rkp_binary")"
+  rkp_name="${rkp_binary##*/}"
   [[ ! -e "$rkp_stage/bin/$rkp_name" ]] || rk_die "the app's build made two binaries named $rkp_name"
   cp "$rkp_binary" "$rkp_stage/bin/$rkp_name"
   rkp_staged+=("$rkp_stage/bin/$rkp_name")
 done
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
-  rkp_name="$(basename "$rkp_bundle")"
+  rkp_name="${rkp_bundle##*/}"
   [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "the app's build made two bundles named $rkp_name"
   ditto "$rkp_bundle" "$rkp_stage/$rkp_name"
   # The staged copy is stamped, never the build's own, before it is signed.
@@ -828,7 +833,7 @@ rkp_sums=()
 rkp_versions=()
 for rkp_binary in "$rkp_stage"/bin/*; do
   [[ -f "$rkp_binary" ]] || continue
-  rkp_name="$(basename "$rkp_binary")"
+  rkp_name="${rkp_binary##*/}"
   rkp_id_name="$rkp_name"
   for rkp_copy in ${rkp_copies[@]+"${rkp_copies[@]}"}; do
     [[ "${rkp_copy%%=*}" != "$rkp_name" ]] || rkp_id_name="${rkp_copy#*=}"
@@ -853,7 +858,7 @@ for rkp_binary in "$rkp_stage"/bin/*; do
 done
 rkp_bundle_lines=()
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
-  rkp_name="$(basename "$rkp_bundle")"
+  rkp_name="${rkp_bundle##*/}"
   rkp_bundle_id="$(rk_plist_value "$rkp_stage/$rkp_name/Contents/Info.plist" CFBundleIdentifier)"
   rk_check_bundle_signed "$rkp_how" "$rkp_stage/$rkp_name" "$rkp_bundle_id"
   rk_check_bundle_stamp "$rkp_stage/$rkp_name" "$rkp_version" "$rkp_commit"

@@ -95,20 +95,30 @@ rk_bundle_macho_any() {
 # The checksum of a folder: SHA-256 over one line for each file and link in it,
 # sorted by path, "<file's SHA-256> ./<path>" or "link ./<path> -> <target>".
 # Usage: rk_tree_sha256 DIR
+# Each sum is the first word shasum printed, with its status, as cut gave it:
+# printed even when shasum or a stage before it failed.
 rk_tree_sha256() (
+  local sum status=0
   cd "$1" || exit 1
-  find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
+  sum="$(find . \( -type f -o -type l \) -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' p; do
     if [[ -L "$p" ]]; then
       printf 'link %s -> %s\n' "$p" "$(readlink "$p")"
     else
-      printf '%s %s\n' "$(shasum -a 256 < "$p" | cut -d' ' -f1)" "$p"
+      file_sum="$(shasum -a 256 < "$p")" || true
+      printf '%s %s\n' "${file_sum%% *}" "$p"
     fi
-  done | shasum -a 256 | cut -d' ' -f1
+  done | shasum -a 256)" || status=$?
+  [[ -z "$sum" ]] || printf '%s\n' "${sum%% *}"
+  exit "$status"
 )
 
 # An artifact's checksum: a binary's own SHA-256, a bundle's rk_tree_sha256.
 rk_artifact_sha256() {
-  if [[ -d "$1" ]]; then rk_tree_sha256 "$1"; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+  local sum status=0
+  if [[ -d "$1" ]]; then rk_tree_sha256 "$1"; return; fi
+  sum="$(shasum -a 256 "$1")" || status=$?
+  [[ -z "$sum" ]] || printf '%s\n' "${sum%% *}"
+  return "$status"
 }
 
 # The libraries FILE loads from Homebrew or /usr/local, one a line, but those

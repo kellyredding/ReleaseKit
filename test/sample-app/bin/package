@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC1091 # vendor/ReleaseKit is written by bin/vendor
-. "$(dirname "$0")/lib/app.sh" && . "$(dirname "$0")/../vendor/ReleaseKit/scripts/package-core.sh" "$@"
+sample_bin="${0%/*}"; [[ "$0" == */* ]] || sample_bin=.
+. "$sample_bin/lib/app.sh" && . "$sample_bin/../vendor/ReleaseKit/scripts/package-core.sh" "$@"

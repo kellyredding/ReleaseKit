@@ -34,7 +34,10 @@
 # RK_KEY_SOURCE_NAME (default "the key source"), which an installed key
 # source's file sets itself.
 
-rks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The folder as dirname finds it, in bash: "." for a bare name.
+rks_dir="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || rks_dir=.
+rks_dir="$(cd "${rks_dir:-/}" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rks_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
@@ -102,12 +105,12 @@ rk_sign() (
       if rk_is_bundle "$path"; then
         while IFS= read -r nested; do
           id=""
-          [[ -d "$nested" ]] || id="$RK_BINARY_ID_PREFIX.$(basename "$nested")"
+          [[ -d "$nested" ]] || id="$RK_BINARY_ID_PREFIX.${nested##*/}"
           rks_sign_one "$identity" "$nested" bundle "$id" "$@"
         done < <(rk_bundle_code "$path")
         rks_sign_one "$identity" "$path" bundle "" "$@"
       else
-        rks_sign_one "$identity" "$path" binary "$RK_BINARY_ID_PREFIX.$(basename "$path")" "$@"
+        rks_sign_one "$identity" "$path" binary "$RK_BINARY_ID_PREFIX.${path##*/}" "$@"
       fi
     done
   }

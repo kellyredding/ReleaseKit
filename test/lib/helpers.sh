@@ -363,7 +363,8 @@ case " $* " in
   *" --extract-certificates"*) printf '%s' "$RKT_CERT" >cert0 ;;
   *" -dv "*)
     out="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
-    printf '%s\n' "$out" | awk -v a="Authority=$RKT_IDENTITY" 'NR == 1 { print; print a; next } { print }' >&2 ;;
+    printf '%s\nAuthority=%s\n' "${out%%$'\n'*}" "$RKT_IDENTITY" >&2
+    case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" >&2 ;; esac ;;
   *) exec /usr/bin/codesign "$@" ;;
 esac
 EOF

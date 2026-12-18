@@ -16,7 +16,7 @@
 #
 # and the app names, once, every variable its gates read that the environment
 # could set to change what they run, so a run with one of them set there
-# records nothing, and bin/release and bin/package refuse to run a gate then:
+# records nothing, and bin/release and bin/package refuse to run then:
 #
 #   RK_GATE_VARIABLES = TOOLS SPEC_FILTER
 #
@@ -69,8 +69,9 @@ RK_GATE_PASSED = $(RK_MK_DIR)/scripts/gate-record --passed $@
 RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 
 # Why a gate run here and now wouldn't run as the Makefile says, and what to
-# change, or nothing: bin/release and bin/package run it before any gate of
-# theirs, into RK_GATE_WHY, and refuse on anything it says.
+# change, or nothing: bin/release and bin/package run it before every package
+# or release, a trusted record or not, into RK_GATE_WHY, and refuse on
+# anything it says.
 .PHONY: releasekit-gate-why
 releasekit-gate-why:
 	@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"

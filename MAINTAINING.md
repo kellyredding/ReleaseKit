@@ -458,16 +458,22 @@ says how in its README commit.
   every gate it records. An app that names none records as 0.7.0 did: the
   kit can't know what a Makefile reads, and refusing it would change every
   such app's release. A gate `bin/release` or `bin/package` runs itself is
-  trusted as a record is, so before running any, each calls `rk_gate_why`
-  (`gates.sh`), which runs `releasekit-gate-why` under a make of its own, in
-  the same environment the gates get, and refuses on any answer: that
-  target's `gate-record --why` gives the reasons the last line would, from
-  the same functions, so the two never disagree. It asks make rather than
-  require each run gate's record afterwards, since a gate without the record
-  line, or a package of a tree with changes, writes none and must still
-  pass; and it asks only when a gate is left to run, so a gate trusted from
-  its record is never refused. No option, setting or variable of the kit's
-  may skip a check without a record; `--fresh` only ever trusts less. It
+  trusted as a record is, so before running anything, each calls
+  `rk_gate_why` (`gates.sh`), which runs `releasekit-gate-why` under a make
+  of its own, in the same environment the gates get, and refuses on any
+  answer: that target's `gate-record --why` gives the reasons the last line
+  would, from the same functions, so the two never disagree. It asks make
+  rather than require each run gate's record afterwards, since a gate
+  without the record line, or a package of a tree with changes, writes none
+  and must still pass; and it asks every time, a gate left to run or none,
+  since `rk_build`'s own make may read a variable the app names, and a
+  record trusted for its gate never vouches for the build: asked only when a
+  gate ran, a variable that moved the build's output folder passed whenever
+  every gate was recorded, and packaging signed an older build under this
+  commit's manifest. Only a release reusing the archive its dry run checked
+  and built, which builds nothing, isn't asked again. No option, setting or
+  variable of the kit's may skip a check without a record; `--fresh` only
+  ever trusts less. It
   guards against accident, not forgery: `gate-record` run by hand from a
   make of one's own, with `RK_GATE_START` and `RK_GATE_ENVIRONMENT` of one's
   choosing, still writes a record. The tree is read twice: once as the first
@@ -507,11 +513,11 @@ says how in its README commit.
   names. `test/package-helper-after-spec` proves the two builds still overlap without a
   clock: each waits to see the other start.
 - `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
-  looked up in a gate's record and never asked `releasekit-gate-why`: they
-  are builds, not checks, so nothing vouches for one and nothing narrows one
-  a record would trust. A job may not be a gate too, so no target runs twice
-  in one run. `test/package-jobs-run-spec` holds it, the job and the build
-  overlapping as the two builds do.
+  looked up in a gate's record: they are builds, not checks, so nothing
+  vouches for one, and `releasekit-gate-why`, asked of every package, asks
+  nothing of its own about them. A job may not be a gate too, so no target
+  runs twice in one run. `test/package-jobs-run-spec` holds it, the job and
+  the build overlapping as the two builds do.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
   its own process id, and that run skips the preflight only when the id is its

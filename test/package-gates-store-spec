@@ -48,8 +48,18 @@ cp "$rkt_tmp/record" "$records/$head_commit/check"
 package "${gating[@]}"
 rkt_check "the record as written: trusted again" rkt_says "Already passed on this commit, so not run again: make syntax"
 package RKT_PACKAGE_GATES=syntax RKT_NARROW=one
-rkt_check "set, with the gate already recorded on the commit: trusted, packages" \
-  eval 'test "$rkt_status" = 0 && rkt_says "Already passed on this commit, so not run again: make syntax" && rkt_not_says "Unset RKT_NARROW"'
+rkt_check "set, with the gate already recorded on the commit: refused all the same" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Unset RKT_NARROW, then package again."'
+# A variable the build reads too: rk_build's own make would build elsewhere,
+# and packaging sign what the fixed folder held.
+package RKT_PACKAGE_GATES=syntax BUILDDIR="$rkt_tmp/elsewhere"
+rkt_check "BUILDDIR, which the Makefile names, exported with every gate recorded on the clean commit: refused, exit 1, saying what to unset" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the checks wouldn'"'"'t run as their Makefile says: BUILDDIR is set in the environment. Unset BUILDDIR, then package again."'
+rkt_check "...before rk_build ran, nothing signed or written" \
+  eval 'test "$(builds)" = 0 && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package RKT_PACKAGE_GATES=syntax MAKEFLAGS=i
+rkt_check "make told to ignore failing commands, in MAKEFLAGS, with every gate recorded: refused before rk_build ran" \
+  eval 'test "$rkt_status/$(builds)" = 1/0 && rkt_says "bin/package: the checks wouldn'"'"'t run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then package again."'
 package "${gating[@]}" RKT_NARROW=one
 rkt_check "set, with one gate recorded and one to run: refused" eval 'test "$rkt_status" = 1 && rkt_says "Unset RKT_NARROW, then package again."'
 rkt_git -C "$app" commit -q --allow-empty -m "a later commit"

@@ -73,7 +73,8 @@ package RKT_PACKAGE_GATES="syntax spec-gate"
 rkt_check "the variable unset: packages, every gate run" \
   eval 'test "$rkt_status" = 0 && test "$(gate_runs)" = 1'
 package RKT_PACKAGE_GATES="" RKT_NARROW=one
-rkt_check "set, with no gate to run: packages" eval 'test "$rkt_status" = 0 && rkt_not_says "$narrowed"'
+rkt_check "set, with no gate to run: refused all the same, before rk_build ran" \
+  eval 'test "$rkt_status/$(builds)" = 1/0 && rkt_says "$narrowed"'
 
 echo "package-core: --toolchain"
 

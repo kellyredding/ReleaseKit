@@ -178,9 +178,9 @@ printf '%s\n' \
 rkt_prebuilt_install "$app/bin/lib/app.sh"
 # A gate of the spec's own beside the sample's: its words, then it fails when
 # RKT_GATE_FAILS is set, logging each run; and the sample's check, recording.
-# The gates read RKT_NARROW, which the Makefile names.
+# The gates read RKT_NARROW, and the build BUILDDIR, which the Makefile names.
 # shellcheck disable=SC2016 # make's own words
-printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-gate:' \
+printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW BUILDDIR' 'spec-gate:' \
   '	@echo "spec-gate ran" >>"$$RKT_HOOKS"' \
   '	@echo "the gate'"'"'s own words"' \
   '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"

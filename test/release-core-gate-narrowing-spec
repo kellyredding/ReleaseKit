@@ -44,8 +44,12 @@ rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "the variable unset: the release goes on, every gate run and make check recorded" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/$(git -C "$app" rev-parse HEAD)/check"'
 rm -rf "${app:?}/dist"
-rkt_run "$app" "${signing[@]}" RKT_NARROW=one RKT_RELEASE_GATES=check bin/release --dry-run
-rkt_check "set, with every gate already recorded on the commit: the release goes on, running none" \
-  eval 'test "$rkt_status" = 0 && rkt_says "so not run again: make check" && rkt_says "so not run again: make syntax" && rkt_not_says "Running every"'
+refuses "set, with every gate already recorded on the commit" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
+  "${signing[@]}" RKT_NARROW=one RKT_RELEASE_GATES=check bin/release --dry-run
+rkt_check "...refused before anything was packaged" eval 'rkt_not_says "==> Packaging" && test ! -e "$app/dist/$RKT_ASSET"'
+refuses "make told to ignore failing commands, in MAKEFLAGS, with every gate already recorded" 1 \
+  "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
+  "${signing[@]}" MAKEFLAGS=i RKT_RELEASE_GATES=check bin/release --dry-run
 
 rkt_done release-core-gate-narrowing-spec

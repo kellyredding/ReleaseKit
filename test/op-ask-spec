@@ -24,13 +24,15 @@ mkdir -p "$fakes"
 cat >"$fakes/date" <<'EOF'
 #!/bin/bash
 [ -z "${RKT_DATE_FAILS:-}" ] || exit 1
-cat "$RKT_CLOCK"
+IFS= read -r now <"$RKT_CLOCK"
+printf '%s\n' "$now"
 EOF
 cat >"$fakes/sleep" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$1" >>"$RKT_SLEEPS"
 whole="${1%%.*}"
-echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
+IFS= read -r now <"$RKT_CLOCK"
+echo $(( now + 10#0$whole )) >"$RKT_CLOCK"
 EOF
 chmod +x "$fakes/date" "$fakes/sleep"
 
@@ -54,12 +56,17 @@ for rkt_input in WAIT TRIES PAUSE; do
   rkt_from="RKT_SET_$rkt_input"
   [ -z "${!rkt_from+set}" ] || printf -v "${RKT_VAR}_OP_$rkt_input" '%s' "${!rkt_from}"
 done
+rkt_answers=() rkt_nanswers=0 rkt_asked=0
+while IFS= read -r rkt_line || [ -n "$rkt_line" ]; do
+  rkt_answers[rkt_nanswers]=$rkt_line
+  rkt_nanswers=$(( rkt_nanswers + 1 ))
+done <"$RKT_ANSWERS"
 rkt_fetch() {
-  local n line
-  n=$(( $(wc -l <"$RKT_ASKS") + 1 ))
-  echo "ask $n, TMPDIR holds: $(cd "$TMPDIR" && echo *)" >>"$RKT_ASKS"
-  line="$(sed -n "${n}p" "$RKT_ANSWERS")"
-  [ -n "$line" ] || line="$(tail -n 1 "$RKT_ANSWERS")"
+  local line=""
+  rkt_asked=$(( rkt_asked + 1 ))
+  echo "ask $rkt_asked, TMPDIR holds: $(cd "$TMPDIR" && echo *)" >>"$RKT_ASKS"
+  if [ "$rkt_asked" -le "$rkt_nanswers" ]; then line="${rkt_answers[rkt_asked-1]}"; fi
+  if [ -z "$line" ] && [ "$rkt_nanswers" -gt 0 ]; then line="${rkt_answers[rkt_nanswers-1]}"; fi
   [ "$line" != ok ] || return 0
   if [ "$line" = missing ]; then rkt-no-such-op read op://Vault/Item || return; fi
   echo "op's earlier line" >&2
@@ -115,12 +122,29 @@ each() {
   rkt_in_shells=
 }
 
-result() { cat "$rkt_tmp/result" 2>/dev/null; }
-asks() { grep -c '^ask ' "$rkt_tmp/asks" || true; }
-sleeps() { tr '\n' ' ' <"$rkt_tmp/sleeps"; }
-said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+result() { [ ! -f "$rkt_tmp/result" ] || printf '%s\n' "$(<"$rkt_tmp/result")"; }
+asks() {
+  local n=0 l
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in 'ask '*) n=$(( n + 1 )) ;; esac
+  done <"$rkt_tmp/asks"
+  echo "$n"
+}
+sleeps() {
+  local s="" l
+  while IFS= read -r l || [ -n "$l" ]; do s="$s$l "; done <"$rkt_tmp/sleeps"
+  printf '%s' "$s"
+}
+said() { test "$(<"$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 quiet() { test ! -s "$rkt_tmp/stdout"; }
-left_in_tmp() { find "$run_tmp" -mindepth 1 | wc -l | tr -d ' '; }
+# Usage: bytes_of FILE: its size in bytes, newlines counted, read in a shell.
+bytes_of() {
+  local LC_ALL=C text=""
+  IFS= read -r -d '' text <"$1" || true
+  echo "${#text}"
+}
+# The entries in the run's TMPDIR, dot-files too; only ever compared with 0.
+left_in_tmp() { ( shopt -s nullglob dotglob; set -- "$run_tmp"/*; echo "$#" ); }
 
 approve="Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)"
 waiting="Waiting up to 2 minutes for it; Ctrl-C stops."
@@ -130,7 +154,7 @@ echo "op-ask.sh: asks"
 printf 'ok\n' >"$answers"
 first_ok() {
   rkt_check "$1: returns 0, ERROR and ENDED empty" test "$(result)" = "status=0 ended= error="
-  rkt_check "$1: one ask, nothing said" test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 1/0
+  rkt_check "$1: one ask, nothing said" test "$(asks)/$(bytes_of "$rkt_tmp/out")" = 1/0
   rkt_check "$1: nothing on stdout, nothing left in TMPDIR" test "$(quiet && left_in_tmp)" = 0
 }
 each "success at the first ask" first_ok
@@ -172,7 +196,7 @@ for signed_out in \
   signedout() {
     rkt_check "$1: returns 1, signedout, op's line" test "$(result)" = "status=1 ended=signedout error=$signed_out"
     rkt_check "$1: one ask, nothing said, STOP never asked" \
-      test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0/not
+      test "$(asks)/$(bytes_of "$rkt_tmp/out")/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0/not
   }
   each "signed out (${signed_out:28:30})" signedout RKT_STOP=yes
 done
@@ -189,7 +213,7 @@ for no_such in \
   no_such_ends() {
     rkt_check "$1: returns 1, $no_such_ended, op's line" test "$(result)" = "status=1 ended=$no_such_ended error=$no_such_error"
     rkt_check "$1: one ask, nothing said or slept, STOP never asked" \
-      test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$(sleeps)/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0//not
+      test "$(asks)/$(bytes_of "$rkt_tmp/out")/$(sleeps)/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0//not
   }
   each "$no_such_ended (${no_such_error:28:30})" no_such_ends RKT_STOP=no
 done
@@ -215,7 +239,7 @@ op_missing() {
   rkt_check "$1: returns 1, missing, the shell's line" \
     eval '[[ "$(result)" == "status=1 ended=missing error="*"rkt-no-such-op: command not found" ]]'
   rkt_check "$1: one ask, nothing said, STOP never asked, nothing slept" \
-    test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)/$(sleeps)" = 1/0/not/
+    test "$(asks)/$(bytes_of "$rkt_tmp/out")/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)/$(sleeps)" = 1/0/not/
   rkt_check "$1: nothing left in TMPDIR" test "$(left_in_tmp)" = 0
 }
 each "op not installed (FETCH returning 127)" op_missing RKT_STOP=yes
@@ -224,8 +248,8 @@ each "op not installed, under set -euo pipefail" op_missing RKT_STOP=no RKT_STRI
 printf '%s\n' "[ERROR] prompt timed out" >"$answers"
 stopped() {
   rkt_check "$1: returns 1, stopped" test "$(result)" = "status=1 ended=stopped error=[ERROR] prompt timed out"
-  rkt_check "$1: one ask, nothing said" test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 1/0
-  rkt_check "$1: STOP given op's last line" test "$(cat "$rkt_tmp/asks.stop")" = "stop: [ERROR] prompt timed out"
+  rkt_check "$1: one ask, nothing said" test "$(asks)/$(bytes_of "$rkt_tmp/out")" = 1/0
+  rkt_check "$1: STOP given op's last line" test "$(<"$rkt_tmp/asks.stop")" = "stop: [ERROR] prompt timed out"
 }
 each "STOP succeeding" stopped RKT_STOP=yes
 printf '%s\n' "[ERROR] not yet" >"$answers"
@@ -337,23 +361,23 @@ each_shell "say_ended, missing: the one line" ended_missing \
 ended_never() { rkt_check "$1" said "1Password never provided what sample-tool needs. Last error from op: [ERROR] out"; }
 each_shell "say_ended, never: the one line" ended_never \
   'printf -v "${V}_OP_ENDED" never; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'
-ended_quiet() { rkt_check "$1" test "$rkt_status/$(wc -c <"$rkt_tmp/out" | tr -d ' ')" = 0/0; }
+ended_quiet() { rkt_check "$1" test "$rkt_status/$(bytes_of "$rkt_tmp/out")" = 0/0; }
 each_shell "say_ended, stopped: nothing" ended_quiet \
   'set -u; printf -v "${V}_OP_ENDED" stopped; "${P}_op_say_ended" sample-tool'
 each_shell "say_ended, nothing asked yet: nothing" ended_quiet 'set -u; "${P}_op_say_ended" sample-tool'
 advice() {
-  rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
+  rkt_check "$1" test "$(<"$rkt_tmp/stdout")" = "Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
 }
 each_shell "the sign-in advice, a constant" advice 'n="${V}_OP_SIGN_IN_ADVICE"; echo "${!n}"'
 
 # The hook runner runs nothing since 0.7.0 took away the one hook
 # it ran: a key source that still calls it goes on as one that doesn't.
-hook_undefined() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")$(cat "$rkt_tmp/out")" = "0/after"; }
+hook_undefined() { rkt_check "$1" test "$rkt_status/$(<"$rkt_tmp/stdout")$(<"$rkt_tmp/out")" = "0/after"; }
 each_shell "the hook runner, no such hook: does nothing" hook_undefined \
   'set -euo pipefail; "${P}_op_hook" an_undefined_hook x; echo after'
 hook_runs_nothing() {
   rkt_check "$1: runs nothing, says nothing, returns 0" \
-    test "$rkt_status/$(cat "$rkt_tmp/out")/$(cat "$rkt_tmp/stdout")" = "0//status 0, errexit on"
+    test "$rkt_status/$(<"$rkt_tmp/out")/$(<"$rkt_tmp/stdout")" = "0//status 0, errexit on"
 }
 each_shell "the hook runner, a hook the caller defines" hook_runs_nothing \
   'set -euo pipefail; app_hook() { echo "hook $*"; echo advice >&2; return 3; }
@@ -361,7 +385,7 @@ each_shell "the hook runner, a hook the caller defines" hook_runs_nothing \
 each_shell "the hook runner, the app's advice once 1Password gave up" hook_runs_nothing \
   'set -euo pipefail; rk_fetch_failed() { echo "relaunch the app"; echo advice >&2; return 3; }
    "${P}_op_hook" rk_fetch_failed "[ERROR] not yet"; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
-hook_off() { rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "errexit off"; }
+hook_off() { rkt_check "$1" test "$(<"$rkt_tmp/stdout")" = "errexit off"; }
 each_shell "the hook runner, the caller's set -e off: left off" hook_off \
   'app_hook() { return 3; }; "${P}_op_hook" app_hook; e=off; [[ $- != *e* ]] || e=on; echo "errexit $e"'
 
@@ -384,11 +408,11 @@ alone='
     done
   done
   echo checked'
-leaves_alone() { rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = checked; }
+leaves_alone() { rkt_check "$1" test "$(<"$rkt_tmp/stdout")" = checked; }
 each_shell "every public function leaves the options and traps as they were" leaves_alone "$alone"
 
 # Sourced in a shell of nothing else, every name it adds is its own.
-names_alone() { rkt_check "$1" test "$rkt_status/$(cat "$rkt_tmp/stdout")" = "0/"; }
+names_alone() { rkt_check "$1" test "$rkt_status/$(<"$rkt_tmp/stdout")" = "0/"; }
 rkt_in_shells=1
 for shell in "${rkt_shells[@]}"; do
   for variant in "${variants[@]}"; do
@@ -413,7 +437,7 @@ shadow='
   rkt_fetch() { echo "$label $fetch $stop $errors $start $asks $cap $remaining $bounded $reading $count $unit $errexit"; return 0; }
   "${P}_op_ask" x rkt_fetch >/dev/null; rkt_fetch'
 unshadowed() {
-  rkt_check "$1" test "$(cat "$rkt_tmp/stdout")" = "caller caller caller caller caller caller caller caller caller caller caller caller caller"
+  rkt_check "$1" test "$(<"$rkt_tmp/stdout")" = "caller caller caller caller caller caller caller caller caller caller caller caller caller"
 }
 each_shell "no local of the wait's hides a caller's variable from FETCH" unshadowed "$shadow"
 

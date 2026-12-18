@@ -509,7 +509,12 @@ fw_run() {
       printf '\317\372\355\376\necho "run as a script: $*" >>%q\nexit 0\n' "$fw_log" >"$fw_bin/releasekit-update"
       chmod 755 "$fw_bin/releasekit-update" ;;
     *)
-      cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
+      # A hard link to the one stand-in made above, never a copy: macOS checks
+      # each new file the first time it starts, and a link is no new file. No
+      # run writes to it or changes its mode; one that does (unexecutable)
+      # copies. A copy where a link can't be made.
+      ln "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update" 2>/dev/null \
+        || cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
       printf '%s\n' "$how" "$waits" >"$fw_bin/behaviour" ;;
   esac
   fw_status=0

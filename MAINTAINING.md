@@ -102,6 +102,13 @@ cases would fail every time.
   `RKT_ONLY_SPEC=sign-key-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
   side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec`).
+- **No setting from the shell:** each spec starts by unsetting every `RK_`
+  variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
+  but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`: the cores
+  read each as an app's setting, and a profile or a gate may export one, such
+  as `RK_KEY_SOURCE_PATH`, which would load an installed key source into a
+  case's signing. A case sets what it needs itself. `test/spec-environment-spec`
+  holds the specs to it.
 - **A quick check, never a release:** `RKT_QUICK=1 swift test` skips the specs
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,

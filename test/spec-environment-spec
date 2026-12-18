@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the eval'd check is expanded when it runs
+# The specs' environment: what a shell exports of ReleaseKit's settings, as a
+# profile or an app's gate may, never reaches a case (lib/helpers.sh). The
+# spec starts itself again with an installed key source and approval source
+# planted where they would load, a signing wait and a gate's marker exported,
+# and the harness's own markers too; that run holds none of the settings and
+# both markers, and a signing at this machine through sign.sh says what it
+# says from a clean shell, the planted key source never sourced. op, security
+# and codesign are fakes, PATH holds nothing else but the system's, and HOME
+# is a sandbox (lib/sign-setup.sh).
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-spec-environment-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+# The planting run: the stand-ins, then this spec again with them exported,
+# its status this one's.
+if [ -z "${RKT_PLANTED:-}" ]; then
+  planted="$rkt_tmp/planted"
+  rkt_key_source_file "$planted/key-source.sh" plain
+  printf '%s\n' 'echo "approval source sourced" >&2' >"$planted/approval-source.sh"
+  chmod go-w "$planted/approval-source.sh"
+  status=0
+  env RKT_PLANTED="$planted" RK_KEY_SOURCE_PATH="$planted/key-source.sh" \
+    RK_APPROVAL_SOURCE_PATH="$planted/approval-source.sh" RK_SIGNING_WAIT=abc RK_SIGNING_TRIES=1 \
+    RK_GATE_ROOT="$planted" RK_SANDBOX=1 RK_REAL_HOME="$planted/real home" \
+    "$here/spec-environment-spec" || status=$?
+  exit "$status"
+fi
+
+# The RK_ names this run holds once helpers.sh is sourced, before the spec sets any.
+handed="$(compgen -e | grep '^RK_' | sort | paste -sd ' ' - || true)"
+handed_real_home="${RK_REAL_HOME:-}"
+rkt_sandbox_home
+# shellcheck source=SCRIPTDIR/lib/sign-setup.sh
+. "$here/lib/sign-setup.sh"
+
+echo "the specs' environment"
+
+rkt_check "a shell's RK_ settings: none left once helpers.sh is sourced, but the harness's markers" \
+  test "$handed" = "RK_REAL_HOME RK_SANDBOX"
+rkt_check "the harness's markers: RK_REAL_HOME handed on as it was" \
+  test "$handed_real_home" = "$RKT_PLANTED/real home"
+
+signs "1Password giving up, in a shell exporting a key source and a wait" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3
+rkt_check "a shell's key source and wait: a signing at this machine fails 1, after every try" \
+  test "$rkt_status/$(rkt_calls op)" = 1/3
+rkt_check "a shell's key source and wait: the signing's lines are a clean shell's" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+rkt_check "a shell's key source: never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS"'
+
+rkt_done spec-environment-spec

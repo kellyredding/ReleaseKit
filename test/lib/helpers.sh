@@ -10,6 +10,25 @@
 rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
 . "$rkt_root/scripts/sandbox-home.sh"
+
+# Every RK_ variable the spec was started with, unset, so no case sees a
+# setting it didn't make: the cores read each one as an app's, and a shell
+# profile or an app's gate may export them (RK_KEY_SOURCE_PATH loading an
+# installed key source into a signing, RK_SIGNING_WAIT, RK_GATE_*). Kept: the
+# harness's own markers, which a spec hands the parts and halves it starts,
+# RK_SANDBOX (and RK_SANDBOX_*) and RK_REAL_HOME. RKT_ names are the
+# harness's alone and stay. Usage: rkt_clear_settings
+rkt_clear_settings() {
+  local rkt_name
+  for rkt_name in $(compgen -e); do
+    case "$rkt_name" in
+      RK_SANDBOX | RK_SANDBOX_* | RK_REAL_HOME) ;;
+      RK_*) unset "$rkt_name" ;;
+    esac
+  done
+}
+rkt_clear_settings
+
 rkt_passed=0
 rkt_failed=0
 

@@ -50,12 +50,16 @@ printf '%s\n' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
   '  [ -z "${RKT_BUILD_FAILS:-}" ] || { echo "a stand-in build failure" >&2; return 1; }' \
-  '  rkt_sample_rk_build' \
+  '  rkt_build_once' \
   '}' \
   'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; }' \
   'if [ -n "${RKT_KEY_SOURCE:-}" ]; then' \
   '  rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
   'fi' >>"$app/bin/lib/app.sh"
+# The build each case's rk_build runs is a clone of one made for its setting.
+# shellcheck source=SCRIPTDIR/lib/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 printf '%s\n' '' '.PHONY: failing-gate' 'failing-gate:' '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
 printf 'installer=own\n' >>"$app/releasekit.conf"
 rkt_git -C "$app" commit -qam "sample-tool's failures for the spec"

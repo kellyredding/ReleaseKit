@@ -76,7 +76,13 @@ printf '%s\n' \
   'RK_MIN_MACOS=15' \
   'RK_ARCHS="${RKT_ARCHS:-arm64 x86_64}"' \
   'RK_HELPERS="releasekit-update"' \
-  'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' >>"$app/bin/lib/app.sh"
+  'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' \
+  'eval "rkt_sample_$(declare -f rk_build)"' \
+  'rk_build() { rkt_build_once; }' >>"$app/bin/lib/app.sh"
+# The build each case's rk_build runs is a clone of one made for its setting.
+# shellcheck source=SCRIPTDIR/lib/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 printf 'installer=own\n' >>"$app/releasekit.conf"
 rkt_git -C "$app" commit -qam "sample-tool's helper on both architectures for the spec"
 

@@ -40,7 +40,7 @@ printf '%s\n' \
   '  fi' \
   '  echo "build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
   '  [ -z "${RKT_BUILD_CHECK:-}" ] || rk_gate_check build-specs rkt_build_specs' \
-  '  rkt_sample_rk_build' \
+  '  rkt_build_once' \
   '  [ -z "${RKT_GATE_GO:-}" ] || echo "build ended" >>"$RKT_HOOKS"' \
   '}' \
   'rkt_build_specs() { echo "build-specs ran" >>"$RKT_HOOKS"; [ "$RKT_BUILD_CHECK" != fail ]; }' \
@@ -49,6 +49,10 @@ printf '%s\n' \
   '  echo "after build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
   '  [ -z "$RK_PACKAGE_JOBS" ] || "$RKT_SMOKE_DIR/smoke" >>"$RKT_HOOKS"' \
   '}' >>"$app/bin/lib/app.sh"
+# The build each case's rk_build runs is a clone of one made for its setting.
+# shellcheck source=SCRIPTDIR/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+rkt_prebuilt_install "$app/bin/lib/app.sh"
 printf '%s\n' '' '.PHONY: smoke-build' 'smoke-build:' \
   '	@echo "smoke-build ran" >>"$$RKT_HOOKS"' \
   '	@echo "smoke-build: install test $$RK_INSTALL_TEST" >>"$$RKT_HOOKS"' \

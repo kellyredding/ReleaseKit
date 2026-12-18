@@ -15,9 +15,25 @@
 # `rkt_prebuilt_install "$app/bin/lib/app.sh"`, and has its rk_build call
 # rkt_build_once where it called rkt_sample_rk_build.
 
-export RKT_PREBUILT="$rkt_tmp/prebuilt"
-RKT_SDK_ID="$(xcrun --show-sdk-path; xcrun --show-sdk-build-version; xcrun clang --version)"
-export RKT_SDK_ID
+# The store is the spec's own, unless the runner made one for the whole run
+# (RKT_PREBUILT_SHARED, a folder of this user's and no link): the key holds all
+# the build depends on, so every spec that needs a setting takes it from the one
+# first made. A spec run alone keeps its own.
+if [ -d "${RKT_PREBUILT_SHARED:-}" ] && [ ! -L "$RKT_PREBUILT_SHARED" ] && [ -O "$RKT_PREBUILT_SHARED" ]; then
+  export RKT_PREBUILT="$RKT_PREBUILT_SHARED"
+else
+  export RKT_PREBUILT="$rkt_tmp/prebuilt"
+fi
+
+# RKT_SDK_ID, exported: the SDK and compiler a build depends on. Worked out once,
+# here, by the first spec to need it; the runner sets it before it starts the
+# specs, as it does RKT_SNAPSHOT_KEY.
+rkt_sdk_id() {
+  [ -z "${RKT_SDK_ID:-}" ] || return 0
+  RKT_SDK_ID="$(xcrun --show-sdk-path; xcrun --show-sdk-build-version; xcrun clang --version)"
+  export RKT_SDK_ID
+}
+rkt_sdk_id
 
 # Usage: rkt_prebuilt_install APP_SH
 rkt_prebuilt_install() {
@@ -46,7 +62,10 @@ rkt_build_once() {
   mkdir -p "$tmp"
   cp -c "$out/sample-tool" "$tmp/sample-tool"
   ditto "$out/Sample Viewer.app" "$tmp/Sample Viewer.app"
-  if [ -d "$store" ]; then rm -rf "${tmp:?}"; else mv "$tmp" "$store"; fi
+  # Published by a link, which fails harmlessly when another spec's came first
+  # (a second mv onto a folder would nest inside it); the folder stays, and goes
+  # with the store.
+  ln -s ".$key.$$" "$store" 2>/dev/null || true
 }
 EOF
 }

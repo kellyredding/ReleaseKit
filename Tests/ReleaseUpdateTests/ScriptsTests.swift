@@ -381,8 +381,9 @@ final class ScriptsTests: XCTestCase {
         var environment = ["RKT_PART_JOBS": String(partJobs)]
         // What every spec would otherwise make again: the stand-in tools once, in
         // a folder of the run's (removed with it) that each spec's rkt_fakes
-        // hard-links from, and the snapshot key, worked out by the specs' own
-        // function. Left out, each spec makes its own.
+        // hard-links from, the snapshot key, worked out by the specs' own
+        // function, and the store of sample builds the specs clone. Left out,
+        // each spec makes its own.
         if scripts.contains(where: { $0.hasPrefix("test/") }) {
             let fakes = folder.appendingPathComponent("shared-fakes").path
             if bash(#". test/lib/helpers.sh && rkt_write_fakes "$1""#, fakes) != nil {
@@ -390,6 +391,18 @@ final class ScriptsTests: XCTestCase {
             }
             if let key = bash(#". test/lib/helpers.sh && rkt_snapshot_key && printf %s "$RKT_SNAPSHOT_KEY""#), !key.isEmpty {
                 environment["RKT_SNAPSHOT_KEY"] = key
+            }
+            // One store of cloned sample builds for the run, in the same folder
+            // (mode 700), and the SDK and compiler id its keys hold, worked out
+            // once by prebuilt-setup.sh's own function.
+            let prebuilt = folder.appendingPathComponent("shared-prebuilt").path
+            if (try? FileManager.default.createDirectory(
+                atPath: prebuilt, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])) != nil {
+                environment["RKT_PREBUILT_SHARED"] = prebuilt
+            }
+            if let id = bash(#". test/lib/prebuilt-setup.sh && printf %s "$RKT_SDK_ID""#), !id.isEmpty {
+                environment["RKT_SDK_ID"] = id
             }
         }
         print("ScriptsTests: \(scripts.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")

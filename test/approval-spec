@@ -160,6 +160,42 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
     test "$(cat "$rkt_tmp/out")" = "bin/release: message m-0001 doesn't name Sample Viewer as a word of its own, so it approves no release of Sample Viewer: ask again for approval in words that name Sample Viewer."
   rkt_display=""
 
+  # An app whose name holds a symbol, set as its releasekit.conf and
+  # install.app.sh set it: RK_DISPLAY_NAME="X+" and RK_TOOL="x-plus", with no
+  # RK_APPROVAL_NAMES, so both count; then RK_APPROVAL_NAMES as a comma list.
+  rkt_tool="x-plus"
+  rkt_display="X+"
+  rkt_names=""
+  rkt_names_it "a display name with a +, as written" "release X+ 1.2.3"
+  rkt_names_it "a display name with a +, spelled out" "release X Plus 1.2.3"
+  rkt_names_it "a display name with a +, spelled out, in any case" "release x PLUS"
+  rkt_names_it "a display name with a +, squashed" "release XPlus now"
+  rkt_names_it "a display name with a +, squashed, in any case" "release xplus"
+  rkt_names_it "a display name with a +, inside a sentence" "Notes look good, so go ahead and release X+ today, thanks."
+  rkt_names_it "RK_TOOL, with the display name's + spelled out" "release x-plus"
+  rkt_doesnt "a display name with a +, with another + after it" "release X++"
+  rkt_doesnt "a display name with a +, with a number after it" "release X+1"
+  rkt_doesnt "RK_TOOL, inside a longer name" "release my-x-plus"
+  rkt_doesnt "a display name with a +, squashed, inside a longer word" "release boxplus"
+  rkt_named x-plus "" "release X++" "release X++" "message m-0001"
+  rkt_check "${rkt_jq_label}a display name with a +, refused: the message's line names X+, the first" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name X+ as a word of its own, so it approves no release of X+: ask again for approval in words that name X+."
+  rkt_named x-plus "" "Notes look good, release X+" "release X++" "message m-0001"
+  rkt_check "${rkt_jq_label}a display name with a +, a quote cut short: the quote's line names X+, with the message's words to quote" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: the quoted words don't name X+ as a word of its own, though message m-0001 does: quote the words that name X+, e.g. \"good, release X+\", with no need to ask again."
+  rkt_display="Example Tool"
+  rkt_names="X+, Example Tool"
+  rkt_names_it "RK_APPROVAL_NAMES, its first name with a +, spelled out" "release X Plus"
+  rkt_names_it "RK_APPROVAL_NAMES, its first name with a +, squashed" "release xplus 1.2.3."
+  rkt_names_it "RK_APPROVAL_NAMES, its second name" "release Example Tool"
+  rkt_doesnt "RK_APPROVAL_NAMES, its first name with a +, with another + after it" "release X++"
+  rkt_named x-plus "$rkt_names" "Go ahead" "Go ahead" "message m-0001"
+  rkt_check "${rkt_jq_label}RK_APPROVAL_NAMES, refused: the line names its first, X+, not RK_DISPLAY_NAME" \
+    test "$rkt_status:$(cat "$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name X+ as a word of its own, so it approves no release of X+: ask again for approval in words that name X+."
+  rkt_tool="sample-tool"
+  rkt_display=""
+  rkt_names=""
+
   # A symbol spoken: every form from the one name, none listed by the app.
   rkt_names="Q+"
   rkt_names_it "a + spoken, with a space" "release q plus"

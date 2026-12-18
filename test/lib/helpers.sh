@@ -13,10 +13,13 @@ rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 rkt_passed=0
 rkt_failed=0
 
-# git with no hooks, signing or identity from the user's own configuration.
+# git with no hooks, signing or identity from the user's own configuration, and
+# no automatic maintenance or gc: a detached one, started by a commit, repacks
+# the objects while rkt_cache_keep tars the repository, which then fails.
 rkt_git() {
   git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c tag.gpgsign=false \
-    -c user.name=Example -c user.email=example@example.com -c init.defaultBranch=main "$@"
+    -c user.name=Example -c user.email=example@example.com -c init.defaultBranch=main \
+    -c maintenance.auto=false -c gc.auto=0 "$@"
 }
 
 # Usage: rkt_check NAME COMMAND...

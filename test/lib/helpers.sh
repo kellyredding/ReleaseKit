@@ -548,7 +548,7 @@ EOF
 # RKT_POSSIBLE: yes (the default), no, prints (says so, then 0) or partway (a
 # failing command, then 0). Usage: rkt_key_source_file FILE KIND
 rkt_key_source_file() {
-  local file="$1" kind="$2" guard="rk_op_ask rk_op_say_ended rk_op_hook"
+  local file="$1" kind="$2" guard="rk_op_ask rk_op_say_ended"
   mkdir -p "$(dirname "$file")"
   rkt_private_folders "$(dirname "$file")"
   [ "$kind" != guarded ] || guard="$guard rk_op_from_a_later_release"

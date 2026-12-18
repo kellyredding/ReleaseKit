@@ -30,7 +30,7 @@ stand_in_key_source() {
   # shellcheck disable=SC2016 # expanded when the file is sourced
   {
     printf '%s\n' \
-      'declare -F rk_op_ask rk_op_say_ended rk_op_hook >/dev/null || return 0' \
+      'declare -F rk_op_ask rk_op_say_ended >/dev/null || return 0' \
       'RK_KEY_SOURCE_COMMAND=stand-in-signer' \
       'RK_KEY_SOURCE_NAME="the stand-in signer"' \
       'rk_key_source_way() { echo "$2'"'"'s key comes from the stand-in signer"; }' \

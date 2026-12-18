@@ -28,6 +28,24 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What 0.10.0 breaks
+
+An app moving from 0.9 changes what each of these touches:
+
+- **`rk_op_hook` is gone from what a key source may call** ("The 1Password
+  wait, for a key source"). It has run nothing since 0.7.0 took away the one
+  app hook it ran, `rk_fetch_failed`. A key source that still calls it, or
+  guards on it, defines nothing in an app on 0.10.0, so it loads as `old`:
+  the app says "Signing at this machine: the key source at FILE doesn't
+  define what APP's signing needs; install it again", and the key comes from
+  1Password at this machine, as with no key source. Nothing is refused and
+  nothing goes unsigned. A key source drops its calls and the name from its
+  guard, and its new file is installed before the apps that load it move to
+  0.10.0, or they sign at this machine until it is. An app's own code
+  changes nothing unless it calls the hook itself, and a key source's own
+  check that reads `scripts/key-source-api.sh` finds the name gone from
+  `RK_KEY_SOURCE_API_CALLS`.
+
 ### What 0.9.0 breaks
 
 An app moving from 0.8 changes what each of these touches:
@@ -2013,11 +2031,6 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
   1Password's CLI (op) isn't installed at this machine, so nothing can
   provide what LABEL needs."; for `never`, "1Password never provided what
   LABEL needs. Last error from op: ERROR"; for `stopped`, nothing.
-- **`rk_op_hook HOOK [ARG]...`** runs nothing and returns 0, whatever `HOOK`
-  names, defined or not. It ran the app's advice once 1Password at this
-  machine gave up, a hook the release after 0.6.0 took away ("What the next
-  release breaks"), and stays so a key source that still calls it, or guards
-  on it, loads and signs as one that doesn't.
 - **`RK_OP_SIGN_IN_ADVICE`**: "Check that the 1Password app is running and
   unlocked, with its command-line integration on, then run it again."
 - **The pieces:** `rk_op_signed_out ERROR` (succeeds on `op`'s words for a
@@ -2248,12 +2261,13 @@ the one it was built against, older and newer, so what it may use of the
 wait is a fixed list, kept from 0.4.0 on: a later release may add names, but
 never changes what one of these means, and a new behaviour gets a new name.
 One is taken away only as a break its README's "What X breaks" records, as
-0.7.0 took away the app's hook a key source ran ("What 0.7.0 breaks"). A
-key source guards on each function it calls (its first line), so in an app
-whose ReleaseKit lacks one it reads as too old. The list is also
-`scripts/key-source-api.sh`, vendored with the scripts, which a key source's
-own check may source from an app's `vendor/ReleaseKit/scripts/` to hold its
-file to these names.
+0.7.0 took away the app's hook a key source ran ("What 0.7.0 breaks") and
+0.10.0 the function it ran it through ("What 0.10.0 breaks"). A key source
+guards on each function it calls (its first line), so in an app whose
+ReleaseKit lacks one, a name taken away included, it reads as too old. The
+list is also `scripts/key-source-api.sh`, vendored with the scripts, which a
+key source's own check may source from an app's `vendor/ReleaseKit/scripts/`
+to hold its file to these names.
 
 What ReleaseKit asks of a key source is kept the same way: each function's
 name and arguments (`rk_key_source SIGNING LABEL WHAT FETCH FILE`,
@@ -2267,7 +2281,7 @@ is a function of a new name, which the loader then requires, so an older
 file reads as too old rather than being called the old way.
 
 - **Functions:** `rk_op_ask LABEL FETCH [STOP]`, `rk_op_say_ended LABEL`,
-  `rk_op_hook HOOK [ARG]...`, `rk_op_signed_out ERROR`,
+  `rk_op_signed_out ERROR`,
   `rk_signing_at_machine LABEL FETCH`, and the clock's: `rk_op_now`,
   `rk_op_sleep SECONDS`, `rk_op_left START BOUND`, `rk_op_pause START BOUND`,
   `rk_op_bound`, `rk_op_wait_words SECONDS` and `rk_op_say_waiting BOUND`,

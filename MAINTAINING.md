@@ -224,14 +224,15 @@ says how in its README commit.
   the old way (the loader's `declare -F` catches a missing slot, never a
   changed one). A name is taken away only as a break, allowed in a minor
   while the major version is zero and recorded in the README's "What X
-  breaks", never given another meaning, and a key source that still uses it
-  must sign and fail as one that doesn't: the release after 0.6.0 took away
-  the one app hook a key source ran, `rk_fetch_failed`, since the kit gives
-  no app's advice, leaving the list of such hooks empty and `rk_op_hook`
-  running nothing, kept so a key source that calls it or guards on it still
-  loads. The list is `scripts/key-source-api.sh`, vendored so a key
-  source's own check can read it, and `test/key-source-spec` fails when a
-  listed name is gone or the README's section lists other names.
+  breaks", never given another meaning. A key source that still guards on
+  it then defines nothing and loads as `old`, as one too old does: the kit
+  says its one line and the key comes from 1Password at this machine, never
+  a refusal. 0.7.0 took away the one app hook a key source ran,
+  `rk_fetch_failed`, since the kit gives no app's advice, leaving the list
+  of such hooks empty, and 0.10.0 took away `rk_op_hook`, which ran it.
+  The list is `scripts/key-source-api.sh`, vendored so a key source's own
+  check can read it, and `test/key-source-spec` fails when a listed name is
+  gone or the README's section lists other names.
 - An installed approval source is held the same way, in both directions:
   what it may call, what `bin/release` asks of its `rk_app_option`,
   `rk_approve` and `rk_approval_help` (their arguments, what their status and

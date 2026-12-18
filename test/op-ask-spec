@@ -314,7 +314,7 @@ no_clock() {
 }
 each "a clock that can't be read" no_clock RKT_DATE_FAILS=1
 
-echo "op-ask.sh: its last lines, its hook runner, and what it leaves alone"
+echo "op-ask.sh: its last lines, and what it leaves alone"
 
 # Usage: in_shell FILE FN VAR BASH SCRIPT: SCRIPT run in env -i after
 # sourcing FILE, with P (the function prefix) and V (the variable prefix).
@@ -370,38 +370,18 @@ advice() {
 }
 each_shell "the sign-in advice, a constant" advice 'n="${V}_OP_SIGN_IN_ADVICE"; echo "${!n}"'
 
-# The hook runner runs nothing since 0.7.0 took away the one hook
-# it ran: a key source that still calls it goes on as one that doesn't.
-hook_undefined() { rkt_check "$1" test "$rkt_status/$(<"$rkt_tmp/stdout")$(<"$rkt_tmp/out")" = "0/after"; }
-each_shell "the hook runner, no such hook: does nothing" hook_undefined \
-  'set -euo pipefail; "${P}_op_hook" an_undefined_hook x; echo after'
-hook_runs_nothing() {
-  rkt_check "$1: runs nothing, says nothing, returns 0" \
-    test "$rkt_status/$(<"$rkt_tmp/out")/$(<"$rkt_tmp/stdout")" = "0//status 0, errexit on"
-}
-each_shell "the hook runner, a hook the caller defines" hook_runs_nothing \
-  'set -euo pipefail; app_hook() { echo "hook $*"; echo advice >&2; return 3; }
-   "${P}_op_hook" app_hook a b; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
-each_shell "the hook runner, the app's advice once 1Password gave up" hook_runs_nothing \
-  'set -euo pipefail; rk_fetch_failed() { echo "relaunch the app"; echo advice >&2; return 3; }
-   "${P}_op_hook" rk_fetch_failed "[ERROR] not yet"; s=$?; e=off; [[ $- != *e* ]] || e=on; echo "status $s, errexit $e"'
-hook_off() { rkt_check "$1" test "$(<"$rkt_tmp/stdout")" = "errexit off"; }
-each_shell "the hook runner, the caller's set -e off: left off" hook_off \
-  'app_hook() { return 3; }; "${P}_op_hook" app_hook; e=off; [[ $- != *e* ]] || e=on; echo "errexit $e"'
-
 # $- and trap -p, the same after every public function, and nothing defined
 # but the file's own names, with and without set -euo pipefail.
 alone='
   rkt_state() { printf "%s|%s" "$-" "$(trap -p)"; }
   rkt_fetch() { return 1; }
-  rkt_hook() { false; }
   for strict in no yes; do
     [ "$strict" = no ] || set -euo pipefail
     trap "echo usr1" USR1
     echo 0 >"$RKT_CLOCK"
     before="$(rkt_state)"
     for call in "${P}_op_bound" "${P}_op_now" "${P}_op_left 0 120" "${P}_op_pause 0 1" "${P}_op_wait_words 90" \
-      "${P}_op_say_waiting 120" "${P}_op_say_bad_wait x" "${P}_op_say_ended x" "${P}_op_hook rkt_hook" \
+      "${P}_op_say_waiting 120" "${P}_op_say_bad_wait x" "${P}_op_say_ended x" \
       "${P}_op_sleep 0" "${P}_op_signed_out x" "${P}_op_ended_by x" "${P}_op_ask x rkt_fetch"; do
       $call >/dev/null 2>&1 || true
       [ "$(rkt_state)" = "$before" ] || echo "changed by $call ($strict): $(rkt_state)"

@@ -516,8 +516,8 @@ ks_api() {
     _ "$@"
 }
 if rkt_runs_unlooped; then
-  rkt_check "the frozen list: vendored with the scripts (12 calls, 6 of the wait's names, 5 slots)" \
-    test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 12/6/5
+  rkt_check "the frozen list: vendored with the scripts (11 calls, 6 of the wait's names, 5 slots)" \
+    test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 11/6/5
   gone=""
   for name in $(ks_api CALLS); do
     env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
@@ -538,12 +538,12 @@ fi
 
 # A stand-in key source that waits on ReleaseKit's rk_op_ask as the README
 # says: signing's settings mapped onto it, and the one rule when it could take
-# the signing (RKT_POSSIBLE=yes). Built for 0.6.0, it still calls
-# rk_op_hook rk_fetch_failed from rk_key_source's body once 1Password gave up,
-# as 0.6.0's README showed; waits-new.sh is the same file without that call or
-# rk_op_hook in its guard, as one built for 0.7.0 is.
-cat >"$sources/waits.sh" <<'EOF'
-declare -F rk_op_ask rk_op_say_ended rk_op_hook >/dev/null || return 0
+# the signing (RKT_POSSIBLE=yes): waits.sh. waits-hook.sh is the same file
+# built before 0.7.0: it guards on rk_op_hook, a guard of a key source in use
+# word for word, and calls rk_op_hook rk_fetch_failed from rk_key_source's
+# body once 1Password gave up, as 0.6.0's README showed; waits.sh has neither.
+cat >"$sources/waits-hook.sh" <<'EOF'
+declare -F rk_op_ask rk_op_say_ended rk_op_hook rk_op_now rk_op_bound >/dev/null || return 0
 RK_KEY_SOURCE_NAME="the other device"
 ks_waits_stop() { return 0; }
 ks_waits_obtain() {
@@ -569,8 +569,8 @@ rk_key_source() {
 rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }
 rk_key_source_possible() { [ "${RKT_POSSIBLE:-no}" = yes ]; }
 EOF
-sed -e '/rk_op_hook rk_fetch_failed/d' -e 's/ rk_op_hook / /' "$sources/waits.sh" >"$sources/waits-new.sh"
-chmod go-w "$sources/waits.sh" "$sources/waits-new.sh"
+sed -e '/rk_op_hook rk_fetch_failed/d' -e 's/ rk_op_hook / /' "$sources/waits-hook.sh" >"$sources/waits.sh"
+chmod go-w "$sources/waits-hook.sh" "$sources/waits.sh"
 # op asks counted, failing with RKT_OP_ERROR until RKT_OP_FAILS asks have;
 # sleep logs its pause and returns at once.
 waitbin="$rkt_tmp/waitbin"
@@ -638,42 +638,57 @@ status 0"'; }
 each "the key source couldn't take it, 1Password approving on the second ask" approved "$signs_through" \
   "${nowait[@]}" RKT_OP_FAILS=1
 
-# rk_op_hook runs nothing, so a key source that still calls rk_op_hook
-# rk_fetch_failed signs and fails exactly as one that doesn't, the app's own
-# rk_fetch_failed never called: the same status, lines and asks, case by case,
-# under each bash. Usage: ks_alike NAME [NAME=VALUE]...
+# 0.10.0 took away rk_op_hook, so a key source still guarding on it defines
+# nothing: it loads as old, saying the kit's one line, and the key comes from
+# 1Password at this machine, never a refusal.
+rkt_check "the two stand-ins: only the one built before 0.7.0 names rk_op_hook" \
+  eval 'grep -q "rk_op_hook rk_fetch_failed" "$sources/waits-hook.sh" && ! grep -q "rk_op_hook" "$sources/waits.sh"'
+hook_old() {
+  rkt_check "$1: old, nothing of the file's defined" printed "load 1 old
+slots
+name <unset>, command <unset>"
+  rkt_check "$1: the kit's one line, naming the file" said "${too_old_line//old.sh/waits-hook.sh}"
+}
+each "a key source guarding on rk_op_hook loads as old, saying the kit's line" hook_old \
+  'ks_load; ks_slots; ks_vars' RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
+
+# Its signing, case by case under each bash, is then one with no key source
+# at all after that line: the same status, the same lines, the same asks of
+# op, the app's own rk_fetch_failed never called. Usage: ks_as_none NAME
+# [NAME=VALUE]...
 ks_seen() {
   printf 'status %s\n--- stdout\n' "$rkt_status"
   cat "$rkt_tmp/stdout"
   printf -- '--- stderr\n'
+  [ -z "${1:-}" ] || printf '%s\n' "$1"
   cat "$rkt_tmp/out"
   printf -- '--- log\n'
   cat "$RKT_HOOKS"
 }
-ks_alike() {
+ks_as_none() {
   local name="$1" shell
   shift
   rkt_in_shells=1
   for shell in "${rkt_shells[@]}"; do
-    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits.sh"
-    ks_seen >"$rkt_tmp/seen-calls"
-    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-new.sh"
-    ks_seen >"$rkt_tmp/seen-new"
-    rkt_check "$name, a key source still calling rk_op_hook rk_fetch_failed: as one that doesn't ($(rkt_bash_of "$shell"))" \
-      diff -u "$rkt_tmp/seen-new" "$rkt_tmp/seen-calls"
+    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
+    ks_seen >"$rkt_tmp/seen-hook"
+    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH=
+    ks_seen "${too_old_line//old.sh/waits-hook.sh}" >"$rkt_tmp/seen-none"
+    rkt_check "$name, a key source guarding on rk_op_hook: the kit's line, then signs as with none ($(rkt_bash_of "$shell"))" \
+      diff -u "$rkt_tmp/seen-none" "$rkt_tmp/seen-hook"
     rkt_check "$name: the app's rk_fetch_failed never called, no advice ($(rkt_bash_of "$shell"))" \
-      eval '! grep -qE "fetch failed|advises" "$rkt_tmp/seen-calls"'
+      eval '! grep -qE "fetch failed|advises" "$rkt_tmp/seen-hook"'
   done
   rkt_in_shells=
 }
-rkt_check "the two stand-ins: only the one built for 0.6.0 calls rk_op_hook" \
-  eval 'grep -q "rk_op_hook rk_fetch_failed" "$sources/waits.sh" && ! grep -q "rk_op_hook" "$sources/waits-new.sh"'
-ks_alike "1Password never approving" "${nowait[@]}" RK_SIGNING_TRIES=3 RK_SIGNING_WAIT=90
-ks_alike "op signed out" "${nowait[@]}" RKT_OP_ERROR="[ERROR] You are not currently signed in."
-ks_alike "1Password approving on the second ask" "${nowait[@]}" RKT_OP_FAILS=1
-ks_alike "the key source taking it" "${nowait[@]}" RKT_POSSIBLE=yes
+ks_as_none "1Password never approving" "${nowait[@]}" RK_SIGNING_TRIES=3 RK_SIGNING_WAIT=90
+ks_as_none "op signed out" "${nowait[@]}" RKT_OP_ERROR="[ERROR] You are not currently signed in."
+ks_as_none "1Password approving on the second ask" "${nowait[@]}" RKT_OP_FAILS=1
+each "a key source guarding on rk_op_hook, 1Password approving on the second ask" approved "$signs_through" \
+  "${nowait[@]}" RKT_OP_FAILS=1 RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
+ks_as_none "its own rule saying it could take it" "${nowait[@]}" RKT_POSSIBLE=yes RK_SIGNING_TRIES=3
 rm -f "${bare:?}/op"
-ks_alike "no op installed" PATH="$bare:/usr/bin:/bin"
+ks_as_none "no op installed" PATH="$bare:/usr/bin:/bin"
 ln -s "$fakes/op" "$bare/op"
 
 rkt_done key-source-spec

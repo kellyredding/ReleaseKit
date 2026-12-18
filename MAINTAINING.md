@@ -107,8 +107,14 @@ cases would fail every time.
   but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`: the cores
   read each as an app's setting, and a profile or a gate may export one, such
   as `RK_KEY_SOURCE_PATH`, which would load an installed key source into a
-  case's signing. A case sets what it needs itself. `test/spec-environment-spec`
-  holds the specs to it.
+  case's signing. A case sets what it needs itself. The two that point at
+  another app's installed files, `RK_KEY_SOURCE_PATH` and
+  `RK_APPROVAL_SOURCE_PATH`, are listed once, in `scripts/sandbox-home.sh`
+  (`rk_sandbox_machine_settings`), whose `rk_sandbox_home` unsets them for an
+  app's own tests and which `rkt_clear_settings` clears first, so the two
+  can't part; the sandbox leaves every other `RK_` name, an app's own
+  settings. `test/spec-environment-spec` holds the specs, and an app's test
+  in the vendored sandbox, to it.
 - **A quick check, never a release:** `RKT_QUICK=1 swift test` skips the specs
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,

@@ -313,6 +313,19 @@ An app moving from 0.8 changes what each of these touches:
   to sign under this commit's manifest. A run
   that set one of them, `APP update --local` from a shell that exports it
   say, unsets it first. An app changes nothing.
+- **A test's sandbox no longer hands on this machine's installed key and
+  approval sources** ("Signing"): `rk_sandbox_home` unsets
+  `RK_KEY_SOURCE_PATH` and `RK_APPROVAL_SOURCE_PATH`, so a signing an app's
+  own test runs after it never loads the key source a shell profile exports,
+  another app's installed file, which could send a real signing request: it
+  loads only what the app's settings name, its default path under the
+  sandboxed `HOME` say, as on a machine with no profile setting.
+  `bin/install-test` takes the same sandbox. A test that set either path
+  before `rk_sandbox_home`, to a stand-in of its own or a file that isn't
+  there, now loses it, and sets it after the call instead; one that unset
+  them after the call may drop that line. `wiring-check --sandbox` still
+  reads the two paths its caller set. An app whose tests set neither path
+  changes nothing.
 
 ### What 0.8.0 breaks
 
@@ -725,7 +738,9 @@ fails the check. It runs with the caller's environment, so a profile's
 test that wants the same answer on every machine unsets them, or sets them
 to a file of its own. `--sandbox` runs it in a sandboxed `HOME`
 (`rk_sandbox_home`), failing if this machine's keychain search list changed,
-so a source the app finds under `HOME` reads as `missing` there. `--root`,
+so a source the app finds under `HOME` reads as `missing` there; the two
+paths the caller set, which `rk_sandbox_home` unsets for a test, still count
+with it. `--root`,
 `--package` and `--release` name another root or other scripts. The app's
 own files its scripts source, `bin/lib/app.sh` say, are sourced through a
 function, so, as an installed source does, they use no `declare` or `local`
@@ -1695,7 +1710,19 @@ rk_sandbox_home "$tmp/home"
   home with `Library/Preferences` and an empty
   `Library/Keychains/login.keychain-db` (signing wants the list to name a
   keychain that exists), and exports `HOME` as `DIR`. `RK_SANDBOX_REAL_HOME`
-  is `HOME` as it was.
+  is `HOME` as it was. It also unsets this machine's installed key source
+  and approval source, `RK_KEY_SOURCE_PATH` and `RK_APPROVAL_SOURCE_PATH`,
+  which a shell profile exports for every app and which point at another
+  app's installed files: a signing the test runs would otherwise load that
+  key source and could send a real signing request. These two
+  (`rk_sandbox_machine_settings` lists them) are all it unsets; the app's own
+  settings, set before or after, stay. A test that signs through a stand-in
+  key source or approval source of its own sets it after `rk_sandbox_home`:
+
+  ```bash
+  rk_sandbox_home "$tmp/home"
+  export RK_KEY_SOURCE_PATH="$tmp/key-source.sh"   # the test's stand-in, never the profile's
+  ```
 - **`rk_sandbox_list_same`** returns 0 when this machine's list is as it was
   read and still names its login keychain (or there is no sandbox), 1
   otherwise, saying nothing.

@@ -5,7 +5,7 @@
 # wired right, its key source and approval source in each state an app may
 # expect or meet, its names and the messages held to them, its settings
 # refused, a script that ends first or sources another copy, and a sandboxed
-# HOME. A stand-in op on PATH fails, logging, if anything ever calls it.
+# HOME, which keeps the caller's sources. A stand-in op on PATH fails, logging, if anything ever calls it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 real_home="$HOME"
@@ -219,6 +219,11 @@ for shell in "${bashes[@]}"; do
   rkt_check "$sh_name: --sandbox: the app's scripts see a sandboxed HOME under TMPDIR, RK_SANDBOX set" \
     eval 'status_is 0 && grep -qE "^home=$rkt_tmp/releasekit-wiring-check\.[^/]+/home sandbox=1$" "$rkt_tmp/seen"'
   rkt_check "$sh_name: --sandbox: the sandbox is gone after" eval '! ls -d "$rkt_tmp"/releasekit-wiring-check.* 2>/dev/null'
+  rkt_run "$app" env -i HOME="$real_home" PATH="$fakebin:$jq_dir:/usr/bin:/bin" TMPDIR="$rkt_tmp" \
+    RKT_HOOKS="$RKT_HOOKS" RK_KEY_SOURCE_PATH="$keys/plain.sh" RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" \
+    "$shell" "$app/vendor/ReleaseKit/scripts/wiring-check" --sandbox --key-source ready --approval-source old
+  rkt_check "$sh_name: --sandbox: the caller's key and approval sources still count, as at a release" \
+    eval 'status_is 0 && rkt_says "ok    the key source: ready" && rkt_says "ok    the approval source: old"'
 
   wired "$shell" -- --key-source maybe
   rkt_check "$sh_name: a state no loader leaves: exit 2, naming those it takes" \

@@ -6,7 +6,10 @@
 # planted where they would load, a signing wait and a gate's marker exported,
 # and the harness's own markers too; that run holds none of the settings and
 # both markers, and a signing at this machine through sign.sh says what it
-# says from a clean shell, the planted key source never sourced. op, security
+# says from a clean shell, the planted key source never sourced. So does an
+# app's own test that signs in the vendored sandbox (scripts/sandbox-home.sh)
+# in a shell exporting both sources, and one that sets a stand-in key source
+# after its sandbox signs through it. op, security
 # and codesign are fakes, PATH holds nothing else but the system's, and HOME
 # is a sandbox (lib/sign-setup.sh).
 set -euo pipefail
@@ -54,5 +57,43 @@ Waiting up to 2 minutes for it; Ctrl-C stops.
 1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
 To build without it: bin/package --local --sign adhoc"
 rkt_check "a shell's key source: never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS"'
+
+echo "an app's own test, in the vendored sandbox"
+
+# An app's own test that signs, as the README gives it: scripts/sandbox-home.sh
+# sourced, rk_sandbox_home, then the signing (the driver above), in a shell
+# exporting this machine's installed key and approval sources, the planted
+# ones. RKT_KEY_SOURCE_AFTER, when set, is the stand-in key source the test
+# exports once its sandbox is made. Its guard is left out: its real HOME is
+# this spec's sandbox, which rkt_done and rkt_exit_guard check already.
+app_test="$rkt_tmp/app-test.sh"
+printf '%s\n' 'set -euo pipefail' '. "$RKT_SCRIPTS/sandbox-home.sh"' \
+  'rk_sandbox_home "$RKT_APP_HOME"' \
+  '[ -z "${RKT_KEY_SOURCE_AFTER:-}" ] || export RK_KEY_SOURCE_PATH="$RKT_KEY_SOURCE_AFTER"' \
+  'echo "approval source path: ${RK_APPROVAL_SOURCE_PATH-unset}" >>"$RKT_HOOKS"' \
+  'bash "$RKT_DRIVER" "$@"' >"$app_test"
+export RKT_DRIVER="$driver" RKT_APP_HOME="$rkt_tmp/app-home"
+# Usage: app_signs NAME HOOK [ARG] -- ENV...: signs, through the app's test.
+app_signs() {
+  local driver="$app_test"
+  signs "$@" RK_KEY_SOURCE_PATH="$RKT_PLANTED/key-source.sh" RK_APPROVAL_SOURCE_PATH="$RKT_PLANTED/approval-source.sh"
+}
+
+app_signs "1Password giving up, an app's test in a shell exporting both sources" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3
+rkt_check "an app's test: a signing at this machine fails 1, after every try" \
+  test "$rkt_status/$(rkt_calls op)" = 1/3
+rkt_check "an app's test: the signing's lines are a clean shell's" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 2 minutes for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+rkt_check "an app's test: this machine's key source never sourced" eval '! grep -q "^sourced" "$RKT_HOOKS"'
+rkt_check "an app's test: this machine's approval source unset in the sandbox" \
+  grep -qx "approval source path: unset" "$RKT_HOOKS"
+
+app_signs "a stand-in key source the app's test sets after its sandbox" none -- \
+  RKT_KEY_SOURCE_AFTER="$RKT_PLANTED/key-source.sh" RKT_OP_FAILS=99
+rkt_check "a stand-in set after the sandbox: loaded, and the signing takes its key, op never asked" \
+  eval 'test "$rkt_status/$(rkt_calls op)" = 0/0 && grep -qx "sourced plain" "$RKT_HOOKS" && grep -q "^key source " "$RKT_HOOKS"'
 
 rkt_done spec-environment-spec

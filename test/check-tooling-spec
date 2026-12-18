@@ -3,7 +3,8 @@
 # What an app's own checks share: bin/keychain-list-guard around a command,
 # with a fake security standing in for the real one; scripts/sandbox-home.sh,
 # a test's sandbox HOME and its guard, under set -e and without, reading this
-# machine's list and nothing more; bin/install-test on the sample app, packaged
+# machine's list and nothing more, and clearing its installed key and
+# approval sources but no setting of the app's; bin/install-test on the sample app, packaged
 # by it or handed a ready archive (RK_INSTALL_TEST_ARCHIVE); and
 # releasekit.mk's three targets under macOS's make.
 set -euo pipefail
@@ -103,6 +104,12 @@ rkt_check "errexit: a test dying early, the list not as it was: the guard still 
   eval 'test "$rkt_status" = 1 && rkt_says FAIL'
 rkt_run "$rkt_tmp" bash -c '. "$1"; rk_sandbox_list_same && rk_sandbox_guard && echo "no sandbox, nothing checked"' _ "$rkt_root/scripts/sandbox-home.sh"
 rkt_check "before any sandbox: the guard checks nothing" eval 'test "$rkt_status" = 0 && rkt_says "no sandbox, nothing checked"'
+# What a command the sandboxed test starts is handed of three settings.
+rkt_run "$rkt_tmp" env RK_KEY_SOURCE_PATH=/elsewhere/key-source.sh RK_APPROVAL_SOURCE_PATH=/elsewhere/approval-source.sh \
+  RK_SIGNING_WAIT=5 bash -c '. "$1"; rk_sandbox_home "$2"; bash -c "$3"' _ "$rkt_root/scripts/sandbox-home.sh" \
+  "$rkt_tmp/settings-home" 'echo "${RK_KEY_SOURCE_PATH-unset} ${RK_APPROVAL_SOURCE_PATH-unset} ${RK_SIGNING_WAIT-unset}"'
+rkt_check "the sandbox: this machine's key and approval sources unset, an app's own setting kept" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "unset unset 5"'
 
 echo "bin/install-test"
 

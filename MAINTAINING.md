@@ -107,7 +107,7 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are fourteen files, the release
+- **A spec in parts:** the package specs are sixteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
   spec three and the vendor spec three, `test/package-*-spec`,
   `test/release-core-*-spec`, `test/sign-{key,keychain,settings}-spec`,
@@ -116,7 +116,8 @@ cases would fail every time.
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
-  `test/lib/package-gates-setup.sh`), `test/lib/release-core-setup.sh`,
+  `test/lib/package-gates-setup.sh`, the jobs' parts
+  `test/lib/package-jobs-setup.sh` instead), `test/lib/release-core-setup.sh`,
   `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
   `test/lib/forwarder-setup.sh` or `test/lib/vendor-setup.sh`; a case goes in
   the part whose subject it is, with nothing of an earlier case's left for it
@@ -502,7 +503,7 @@ says how in its README commit.
   looked up in a gate's record and never asked `releasekit-gate-why`: they
   are builds, not checks, so nothing vouches for one and nothing narrows one
   a record would trust. A job may not be a gate too, so no target runs twice
-  in one run. `test/package-jobs-spec` holds it, the job and the build
+  in one run. `test/package-jobs-run-spec` holds it, the job and the build
   overlapping as the two builds do.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming

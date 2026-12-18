@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh's package jobs (RK_PACKAGE_JOBS) through the sample app,
+# signing ad hoc: a gate's record that spares the gates sparing none of them,
+# and the RK_INSTALL_TEST the app's hooks and jobs are told. Its own sample app
+# and scratch folder; the setup is lib/package-jobs-setup.sh. gh, op, security
+# and codesign are fakes (codesign signs ad hoc for real), PATH holds nothing
+# else but the system's, and HOME is a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-record-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-jobs-setup.sh
+. "$here/lib/package-jobs-setup.sh"
+
+echo "package-core: a gate's record spares no package job"
+
+rkt_run "$app" make check
+rkt_check "make check on a clean tree: records" rkt_says "check passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"
+package
+rkt_check "the gate the record covers: not run again" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Already passed on this commit, so not run again: make syntax" && rkt_not_says "Checking beside the build"'
+rkt_check "...the job run all the same, and what it built run after" \
+  eval 'rkt_says "    smoke-build passed in" && test -n "$(hook_line "smoke-build ran")" && test -n "$(hook_line "smoke ran")"'
+package RKT_PACKAGE_GATES=""
+rkt_check "no gate, the job alone beside the build" \
+  eval 'test "$rkt_status" = 0 && grep -qx "2 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
+
+echo "package-core: RK_INSTALL_TEST, for the app's hooks and jobs"
+
+# Usage: told WORD: rk_build, the job and rk_after_build each saw
+# RK_INSTALL_TEST=WORD.
+told() {
+  grep -qx "build: install test $1" "$RKT_HOOKS" && grep -qx "smoke-build: install test $1" "$RKT_HOOKS" \
+    && grep -qx "after build: install test $1" "$RKT_HOOKS"
+}
+package
+rkt_check "a package of its own: false, in rk_build, the job and rk_after_build" eval 'test "$rkt_status" = 0 && told false'
+package RK_INSTALL_TEST=true
+rkt_check "...true in its environment: false all the same" eval 'test "$rkt_status" = 0 && told false'
+package RK_INSTALL_TEST_RUN=1
+rkt_check "...another process named as bin/install-test's run: false" eval 'test "$rkt_status" = 0 && told false'
+: >"$RKT_HOOKS"
+rm -rf "${RKT_SMOKE_DIR:?}"
+mkdir -p "$rkt_tmp/it-tmp"
+# As an app's Makefile runs it, with this machine's own HOME, whose list its
+# guard reads; it packages in a sandbox of its own.
+rkt_run "$app" env HOME="$rkt_real_home" TMPDIR="$rkt_tmp/it-tmp" vendor/ReleaseKit/bin/install-test \
+  --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool
+rkt_check "under bin/install-test: true, in rk_build, the job and rk_after_build" \
+  eval 'test "$rkt_status" = 0 && told true || { sed "s/^/        /" "$rkt_tmp/out" "$RKT_HOOKS" >&2; false; }'
+
+rkt_done package-jobs-record-spec

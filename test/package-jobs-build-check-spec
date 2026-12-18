@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# package-core.sh's package jobs (RK_PACKAGE_JOBS) through the sample app,
+# signing ad hoc: a check inside rk_build, held to a gate's record
+# (rk_gate_check). Its own sample app and scratch folder; the setup is
+# lib/package-jobs-setup.sh. gh, op, security and codesign are fakes (codesign
+# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is
+# a sandbox.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-build-check-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/package-jobs-setup.sh
+. "$here/lib/package-jobs-setup.sh"
+
+echo "package-core: a check inside rk_build, held to a gate's record (rk_gate_check)"
+
+build_record="$HOME/Library/Caches/ReleaseKit/gate-records/$(git -C "$app" rev-parse HEAD)/build-specs"
+# Usage: check_runs: how many times the check inside the build ran.
+check_runs() { grep -c '^build-specs ran' "$RKT_HOOKS" || true; }
+package RKT_BUILD_CHECK=1
+rkt_check "no record: the check run, then recorded for the commit, saying so" \
+  eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 1 && test -f "$build_record" \
+    && rkt_says "==> build-specs passed on $(git -C "$app" rev-parse --short=12 HEAD): recorded"'
+package RKT_BUILD_CHECK=1
+rkt_check "its record: the check not run again, said in one line" \
+  eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 0 && rkt_says "==> Already passed on this commit, so not run again: build-specs"'
+rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --has build-specs
+rkt_check "...and gate-record --has finds it" test "$rkt_status" = 0
+: >"$app/untracked"
+rm -f "${build_record:?}"
+package RKT_BUILD_CHECK=1
+rkt_check "a tree with changes: run, nothing recorded" eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 1 && test ! -e "$build_record"'
+rm -f "${app:?}/untracked"
+package RKT_BUILD_CHECK=fail
+rkt_check "a failing check: the package fails with the build, nothing recorded or written" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && test ! -e "$build_record" && test ! -e "$out/$RKT_ASSET"'
+package RKT_BUILD_CHECK=1
+rkt_git -C "$app" commit -q --allow-empty -m "a later commit"
+package RKT_BUILD_CHECK=1
+rkt_check "a later commit: the earlier one's record never trusted, the check run" \
+  eval 'test "$rkt_status" = 0 && test "$(check_runs)" = 1'
+rkt_git -C "$app" reset -q --hard HEAD~1
+
+rkt_done package-jobs-build-check-spec

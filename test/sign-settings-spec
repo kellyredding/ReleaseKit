@@ -148,6 +148,25 @@ sign_bundle RK_ROOT="$rkt_tmp/root"
 rkt_check "a hardened_runtime it doesn't know: exits 2" test "$rkt_status" = 2
 rkt_check "a hardened_runtime it doesn't know: names the line" rkt_says "releasekit.conf: not a setting: hardened_runtime=always"
 
+# settings.sh's own reading of TEXT as the conf: rk_settings_check's refusal
+# and status, then rk_setting's hardened_runtime, in out. Usage: settings_of TEXT
+settings_of() {
+  printf '%b' "$1" >"$rkt_tmp/root/releasekit.conf"
+  env PATH="$system_path" RKT_SCRIPTS="$scripts" bash -c '. "$RKT_SCRIPTS/settings.sh"
+    rk_settings_check spec "$0" || echo "status $?"; echo "hardened_runtime=$(rk_setting hardened_runtime "$0")"' \
+    "$rkt_tmp/root" >"$rkt_tmp/out" 2>&1
+}
+settings_of 'hardened_runtime=all=x\n'
+rkt_check "a value holding =: refused, naming the line" grep -qxF "spec: releasekit.conf: not a setting: hardened_runtime=all=x" "$rkt_tmp/out"
+rkt_check "a refusal names every setting and the values it takes" \
+  grep -qxF "spec: it takes installer=assembled|own, wrapped=true|false, hardened_runtime=none|bundles|all, fetch=gh|curl, local_sign=op|auto" "$rkt_tmp/out"
+settings_of 'hardened_runtime=all \n'
+rkt_check "a value with a trailing space: refused, naming the line" grep -qxF "spec: releasekit.conf: not a setting: hardened_runtime=all " "$rkt_tmp/out"
+settings_of 'hardened_runtime=all\r\n'
+rkt_check "a CRLF line: refused, naming the line" grep -qxF $'spec: releasekit.conf: not a setting: hardened_runtime=all\r' "$rkt_tmp/out"
+settings_of 'hardened_runtime=bundles\nhardened_runtime=all\n'
+rkt_check "a setting twice: both taken, the last wins" eval 'rkt_not_says status && grep -qxF hardened_runtime=all "$rkt_tmp/out"'
+
 mkdir -p "$rkt_tmp/Not A Bundle"
 rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/Not A Bundle"
 rkt_check "sign.sh refuses a folder that isn't a .app" rkt_says "sign.sh: not a binary or a .app bundle"

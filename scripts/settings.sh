@@ -202,21 +202,23 @@ rk_settings_file() { [[ -z "$1" ]] || printf '%s/releasekit.conf' "$1"; }
 # Prints the setting's value from ROOT's releasekit.conf, or its default.
 # Usage: rk_setting KEY ROOT
 rk_setting() {
-  local key="$1" conf value="" line default
+  local key="$1" conf value="" line default="" rks_known=()
   conf="$(rk_settings_file "$2")"
   if [[ -f "$conf" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$line" == "$key="* ]] && value="${line#*=}"
     done < "$conf"
   fi
-  default="$(rk_settings_known | awk -v k="$key" '$1 == k { print $2 }')"
+  while IFS=$' \t\n' read -r -a rks_known; do
+    if [[ "${rks_known[0]-}" == "$key" ]]; then default="${rks_known[1]-}"; fi
+  done < <(rk_settings_known)
   printf '%s' "${value:-$default}"
 }
 
 # Returns 2, naming each line of ROOT's releasekit.conf that isn't a setting
 # and a value it takes. Usage: rk_settings_check WHO ROOT
 rk_settings_check() {
-  local who="$1" conf line key value bad=() known
+  local who="$1" conf line key value bad=() known rksc_known=() rksc_i rksc_hit rksc_takes=""
   conf="$(rk_settings_file "$2")"
   [[ -f "$conf" ]] || return 0
   known="$(rk_settings_known)"
@@ -224,14 +226,25 @@ rk_settings_check() {
     case "$line" in ''|'#'*) continue ;; esac
     key="${line%%=*}"
     value="${line#*=}"
-    if [[ "$line" != *=* ]] \
-       || ! awk -v k="$key" -v v="$value" '$1 == k { for (i = 2; i <= NF; i++) if ($i == v) hit = 1 } END { exit !hit }' <<<"$known"; then
-      bad+=("$line")
+    rksc_hit=false
+    if [[ "$line" == *=* ]]; then
+      while IFS=$' \t\n' read -r -a rksc_known; do
+        [[ "${rksc_known[0]-}" == "$key" ]] || continue
+        for ((rksc_i = 1; rksc_i < ${#rksc_known[@]}; rksc_i++)); do
+          if [[ "${rksc_known[rksc_i]}" == "$value" ]]; then rksc_hit=true; fi
+        done
+      done <<<"$known"
     fi
+    $rksc_hit || bad+=("$line")
   done < "$conf"
   (( ${#bad[@]} == 0 )) && return 0
   printf '%s: releasekit.conf: not a setting: %s\n' "$who" "${bad[@]}" >&2
-  printf '%s: it takes %s\n' "$who" \
-    "$(awk '{ printf "%s%s=", (NR > 1 ? ", " : ""), $1; for (i = 2; i <= NF; i++) printf "%s%s", (i > 2 ? "|" : ""), $i }' <<<"$known")" >&2
+  while IFS=$' \t\n' read -r -a rksc_known; do
+    rksc_takes+="${rksc_takes:+, }${rksc_known[0]}="
+    for ((rksc_i = 1; rksc_i < ${#rksc_known[@]}; rksc_i++)); do
+      rksc_takes+="${rksc_known[rksc_i]}${rksc_known[rksc_i + 1]+|}"
+    done
+  done <<<"$known"
+  printf '%s: it takes %s\n' "$who" "$rksc_takes" >&2
   return 2
 }

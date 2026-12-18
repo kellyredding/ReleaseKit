@@ -28,6 +28,10 @@ final class ScriptsTests: XCTestCase {
     func testEveryScriptSpecAndCheckRunsSideBySide() throws {
         // Shellcheck is pure CPU, so it runs niced beside the pool and
         // testShellcheckPassesEveryScript collects its result.
+        if ProcessInfo.processInfo.environment["RKT_QUICK"] == "1", let refusal = QuickCheck.refusal() {
+            XCTFail(refusal)
+            return
+        }
         Self.shellcheck.start()
         var jobs = try Self.files(in: "test", endingWith: "-spec")
             + ["test/installer-selftest", "bin/test-check-boundary", "bin/check-boundary"]
@@ -90,6 +94,43 @@ final class ScriptsTests: XCTestCase {
 
         private static func recordFile(_ job: String) -> URL {
             folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_"))
+        }
+
+        /// Why a quick check must not stand in for this run, or nil. A release
+        /// always runs every spec, so the quick check refuses when the release
+        /// scripts' markers are in the environment (`RK_GATE_*`, which
+        /// releasekit.mk exports to every gate; `RK_RELEASE_RUN`, which
+        /// bin/release hands bin/package; `RK_INSTALL_TEST[_RUN]`, which
+        /// bin/install-test and bin/package set) or when HEAD is tagged `vX.Y.Z`
+        /// or is the README commit for a version not yet tagged. ReleaseKit's own
+        /// `swift test` before that commit leaves no mark, so it stays a plain run.
+        static func refusal() -> String? {
+            func line(_ because: String) -> String {
+                "RKT_QUICK: refused: this run is part of a release (\(because)), which always runs every spec; unset RKT_QUICK."
+            }
+            let environment = ProcessInfo.processInfo.environment
+            let exact: Set<String> = ["RK_RELEASE_RUN", "RK_INSTALL_TEST", "RK_INSTALL_TEST_RUN"]
+            for name in environment.keys.sorted() where exact.contains(name) || name.hasPrefix("RK_GATE_") {
+                if environment[name]?.isEmpty == false { return line("\(name) is set") }
+            }
+            let root = packageRoot.path
+            let semver = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+            let tags = version(of: ["git", "-C", root, "tag", "--points-at", "HEAD"])
+            for tag in tags.split(separator: "\n") where tag.range(of: semver, options: .regularExpression) != nil {
+                return line("HEAD is tagged \(tag)")
+            }
+            let subject = version(of: ["git", "-C", root, "log", "-1", "--format=%s"])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let bump = "docs(readme): point the installation example at "
+            if subject.hasPrefix(bump) {
+                let number = String(subject.dropFirst(bump.count))
+                let tagged = version(of: ["git", "-C", root, "tag", "--list", "v\(number)"])
+                if "v\(number)".range(of: semver, options: .regularExpression) != nil,
+                   tagged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return line("HEAD is the README commit for \(number), not yet tagged")
+                }
+            }
+            return nil
         }
 
         /// Nil unless `RKT_QUICK=1`.

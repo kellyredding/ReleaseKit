@@ -98,6 +98,10 @@ cases would fail every time.
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,
   and a release (`bin/release`, `bin/package`, the app's gate) never sets or uses it.
+  It refuses, failing with one line, when `RK_GATE_*`, `RK_RELEASE_RUN` or
+  `RK_INSTALL_TEST[_RUN]` is set, or HEAD is tagged `vX.Y.Z` or is the README
+  commit for a version not yet tagged; the `swift test` before that commit is
+  yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are fourteen files, the release

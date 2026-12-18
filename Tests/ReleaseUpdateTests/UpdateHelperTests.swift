@@ -113,6 +113,155 @@ final class UpdateHelperTests: XCTestCase {
         XCTAssertEqual(after.out, "")
     }
 
+    // MARK: - A test's update never replaces the installed app
+
+    /// A stand-in for this account's own home, never the real one, with the
+    /// app installed in it as an installer leaves it: its root's bin folder,
+    /// the record beside it, and the command linked into .local/bin.
+    private func installedHome() throws -> (home: String, root: URL) {
+        let home = scratch.appendingPathComponent("stand-in-real-home")
+        let root = home.appendingPathComponent(".example-tool")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".local/bin"), withIntermediateDirectories: true)
+        try record(full).write(to: root.appendingPathComponent("installed-manifest.json"))
+        try Data("the installed build".utf8).write(to: root.appendingPathComponent("bin/example-tool"))
+        try Data().write(to: root.appendingPathComponent("bin/releasekit-update"))
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".local/bin/example-tool"),
+                                                   withDestinationURL: root.appendingPathComponent("bin/example-tool"))
+        return (home.path, root)
+    }
+
+    /// A test's copy of a build: a helper with a record of its own beside it,
+    /// as a spec lays one out to run the app's update.
+    private func testsCopy() throws -> URL {
+        let bin = scratch.appendingPathComponent("spec-copy/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try record(full).write(to: scratch.appendingPathComponent("spec-copy/installed-manifest.json"))
+        let helper = bin.appendingPathComponent("releasekit-update")
+        try Data().write(to: helper)
+        return helper
+    }
+
+    /// A runner that would fetch and install, recording each call.
+    private func installingRunner() -> FakeRunner {
+        FakeRunner(onPath: ["curl", "bash"], replies: [
+            (["curl"], FakeReply(stdout: Data("echo installing\n".utf8))),
+            (["bash"], FakeReply()),
+        ])
+    }
+
+    private func copyRefusal(_ installed: URL) -> String {
+        "Error: this copy of Example Tool, at \(scratch.path)/spec-copy, isn't the install at \(installed.path)"
+            + " its update would replace, and HOME is this account's own, as when a test runs a build's update;"
+            + " nothing was updated. A test updates only in a sandboxed HOME; to update Example Tool, run"
+            + " example-tool update."
+    }
+
+    func testATestsCopyUpdatingWithThisAccountsHomeAndNoMarkerIsRefusedBeforeAnything() async throws {
+        let (home, root) = try installedHome()
+        let helper = try testsCopy()
+        let before = try Data(contentsOf: root.appendingPathComponent("installed-manifest.json"))
+        for words in [[], ["--force"], ["--version", "0.0.1"], ["preview"], ["--local", scratch.path]] {
+            let runner = installingRunner()
+            let lines = ConsoleLines()
+            let status = await UpdateHelper.run(executable: helper, arguments: words, runner: runner,
+                                                console: lines.console, home: home, accountHome: home,
+                                                testMarker: false)
+            XCTAssertEqual(status, 1, "\(words)")
+            XCTAssertEqual(lines.err, copyRefusal(root), "\(words)")
+            XCTAssertEqual(lines.out, "", "\(words)")
+            XCTAssertEqual(runner.calls, [], "nothing fetched, packaged or installed for \(words)")
+        }
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("installed-manifest.json")), before)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("bin/example-tool")),
+                       Data("the installed build".utf8))
+    }
+
+    func testTheInstalledCopysOwnUpdateGoesOnAsAPersonsOrAnAgentsDoes() async throws {
+        let (home, root) = try installedHome()
+        let link = scratch.appendingPathComponent("linked-helper")
+        try FileManager.default.createSymbolicLink(at: link,
+                                                   withDestinationURL: root.appendingPathComponent("bin/releasekit-update"))
+        for helper in [root.appendingPathComponent("bin/releasekit-update"), link] {
+            let runner = installingRunner()
+            let lines = ConsoleLines()
+            let status = await UpdateHelper.run(executable: helper, arguments: [], runner: runner,
+                                                console: lines.console, home: home, accountHome: home,
+                                                testMarker: false)
+            XCTAssertEqual(status, 0, lines.err)
+            XCTAssertEqual(lines.err, "")
+            XCTAssertEqual(runner.calls.map { $0.argv.first }, ["curl", "bash"], "fetched and installed")
+        }
+    }
+
+    func testATestsCopyPointedAtASandboxedHomeGoesOnMarkerOrNot() async throws {
+        let (realHome, _) = try installedHome()
+        let helper = try testsCopy()
+        let sandbox = scratch.appendingPathComponent("sandbox-home").path
+        for marker in [false, true] {
+            let runner = installingRunner()
+            let lines = ConsoleLines()
+            let status = await UpdateHelper.run(executable: helper, arguments: [], runner: runner,
+                                                console: lines.console, home: sandbox, accountHome: realHome,
+                                                testMarker: marker)
+            XCTAssertEqual(status, 0, lines.err)
+            XCTAssertEqual(runner.calls.map { $0.argv.first }, ["curl", "bash"])
+        }
+    }
+
+    func testTheMarkerWithThisAccountsHomeIsRefusedEvenForTheInstalledCopy() async throws {
+        let (home, root) = try installedHome()
+        let helper = root.appendingPathComponent("bin/releasekit-update")
+        for (accountHome, said) in [(Optional(home), home), (nil, home)] {
+            let runner = installingRunner()
+            let lines = ConsoleLines()
+            let status = await UpdateHelper.run(executable: helper, arguments: [], runner: runner,
+                                                console: lines.console, home: home, accountHome: accountHome,
+                                                testMarker: true)
+            XCTAssertEqual(status, 1)
+            XCTAssertEqual(lines.err, "Error: RK_SANDBOX is set, so this is a test's update, but HOME (\(said)) is"
+                + " this account's own home, or it can't tell; nothing was updated. A test updates only in a"
+                + " sandboxed HOME.")
+            XCTAssertEqual(runner.calls, [])
+        }
+    }
+
+    func testWhatChangesNothingOrHasNothingToReplaceGoesOn() async throws {
+        let (home, _) = try installedHome()
+        let helper = try testsCopy()
+
+        let help = ConsoleLines()
+        let helped = await UpdateHelper.run(executable: helper, arguments: ["help"], runner: installingRunner(),
+                                            console: help.console, home: home, accountHome: home, testMarker: false)
+        XCTAssertEqual(helped, 0, "help changes nothing")
+        XCTAssertTrue(help.out.hasPrefix("example-tool update - "), help.out)
+
+        let usage = ConsoleLines()
+        let misused = await UpdateHelper.run(executable: helper, arguments: ["now"], runner: installingRunner(),
+                                             console: usage.console, home: home, accountHome: home, testMarker: false)
+        XCTAssertEqual(misused, 2, "words it doesn't take are the updater's usage error")
+
+        let bare = scratch.appendingPathComponent("bare-home").path
+        let runner = installingRunner()
+        let uninstalled = await UpdateHelper.run(executable: helper, arguments: [], runner: runner,
+                                                 console: ConsoleLines().console, home: bare, accountHome: bare,
+                                                 testMarker: false)
+        XCTAssertEqual(uninstalled, 0, "the app isn't installed in this home, so there is nothing to replace")
+        XCTAssertEqual(runner.calls.map { $0.argv.first }, ["curl", "bash"])
+
+        let unknown = installingRunner()
+        let cantTell = await UpdateHelper.run(executable: helper, arguments: [], runner: unknown,
+                                              console: ConsoleLines().console, home: home, accountHome: nil,
+                                              testMarker: false)
+        XCTAssertEqual(cantTell, 0, "with no account home to tell by and no marker, it goes on")
+    }
+
+    func testThisAccountsHomeComesFromThePasswordDatabase() {
+        let home = TestUpdateGuard.accountHome()
+        XCTAssertNotNil(home)
+        XCTAssertEqual(home.map { $0.hasPrefix("/") }, true)
+    }
+
     func testWithNoRecordItRefusesInOneLineAndRunsNothing() async {
         let helper = scratch.appendingPathComponent("build/releasekit-update")
         let runner = FakeRunner()

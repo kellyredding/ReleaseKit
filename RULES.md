@@ -90,6 +90,14 @@ is not checked there.
      `install.sh` keeps the same rule. Not checked by `test/installer`, which
      always runs sandboxed: `test/install-core-spec` holds the assembled
      installer to it.
+   - And a test's update never replaces the installed app, its marker set or
+     not: with `HOME` this account's own, `releasekit-update` refuses an
+     update before anything is fetched when `RK_SANDBOX` is set, or when it
+     isn't the installed copy's (a test's copy of a build) while the app is
+     installed there. Not checked by `test/installer` or `test/forwarder`:
+     the helper is the kit's, built from the vendored source that
+     `bin/check` holds to the tag, and `ReleaseUpdate`'s specs hold it to
+     this.
 
 9. **Nothing the app keeps across installs (its state, its keychain items) is
    touched.**

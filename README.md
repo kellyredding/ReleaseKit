@@ -288,6 +288,18 @@ An app moving from 0.8 changes what each of these touches:
   `?=` for builds outside it. An app whose Makefile sets the target with `=`
   keeps its own value, since a Makefile's `=` beats the environment, and
   changes nothing until it makes that `?=`.
+- **A test's update never replaces the installed app**
+  ("`releasekit-update`, every app's `update`"): with `HOME` this account's
+  own, `releasekit-update` refuses an update, exit 1, before anything is
+  fetched or run, when `RK_SANDBOX` is set, or when it isn't the installed
+  copy's (a test's copy of a build, with a record of its own beside it)
+  while the app is installed in that home. Before, a spec that ran its
+  build's update with the real `HOME` and no stand-in `gh` or `curl` on
+  `PATH` replaced the installed app with the latest release. A test of the
+  app's own that ran an update from a copy with the real `HOME`, against a
+  stand-in `gh` or `curl`, now gets the line, and gives the run a sandboxed
+  `HOME` (`rk_sandbox_home`, or a scratch folder of its own). A person's or
+  an agent's `APP update` runs the installed copy and changes nothing.
 - **`RK_OP_ENDED` can now be `noaccount` or `noitem`** ("The 1Password wait,
   for a script of the app's own"); a key source that reads it by name treats
   any value it doesn't know as an error.
@@ -886,7 +898,9 @@ is the same), as a test that sandboxed the app's root and
 not `HOME` sets it, the install is refused, naming the variable. So a spec
 that runs a stale update, which fetches and runs `install.sh`, can't replace
 the live app with an old release. An install with neither, a person's own,
-goes on as ever. `RK_ROOT_DIR` is the app's default, under `HOME`, never read
+goes on as ever. A test that sets neither and runs its build's update with
+the real `HOME` is refused before the installer, by `releasekit-update`
+itself ("`releasekit-update`, every app's `update`"). `RK_ROOT_DIR` is the app's default, under `HOME`, never read
 from that variable.
 
 **No app runs its doctor after an install;** the doctor is on demand only,
@@ -3202,6 +3216,30 @@ the installer test's `--helper` holds it there).
   and 12), an
   app's own included as long as it keeps that layout. With no record there, or
   one without the field, it refuses in one line, exit 1.
+- **A test's update never replaces the installed app** (`RULES.md`, rule 8).
+  With `HOME` this account's own home, read from the password database,
+  never from `HOME`, an update (anything but `help`) is refused, exit 1,
+  before anything is fetched, packaged or installed, in two cases that need
+  nothing more of a test than it does already. One: `RK_SANDBOX` is set, the
+  kit's test marker (or this account's home can't be found), as the
+  installer refuses it. Two: the helper isn't the installed copy's, while
+  the app is installed there: the command's first word, linked in
+  `~/.local/bin`, reaches a bin folder with an install record above it, and
+  that folder isn't the helper's own, links resolved. A person's or an
+  agent's `APP update` runs the installed copy, so only a copy a test laid
+  out, a build's helper with a record of its own, is refused, with this
+  line, `ROOT` the copy's folder and `INSTALLED` the installed one's:
+
+  ```text
+  Error: this copy of APP, at ROOT, isn't the install at INSTALLED its update would replace, and HOME is this account's own, as when a test runs a build's update; nothing was updated. A test updates only in a sandboxed HOME; to update APP, run COMMAND.
+  ```
+
+  and under the marker with `Error: RK_SANDBOX is set, so this is a test's
+  update, but HOME (HOME) is this account's own home, or it can't tell;
+  nothing was updated. A test updates only in a sandboxed HOME.` A test
+  with `HOME` a sandbox goes on, marker or not, and so does a copy whose app
+  isn't installed in this home, having nothing there to replace. It costs
+  a lookup of the account and a few paths, once an update.
 - **`--doctor` checks the install,** the same in every app
   ("`releasekit-update --doctor`", below).
 - **It is never on `PATH` and has no `--version`:** `--version` alone is a

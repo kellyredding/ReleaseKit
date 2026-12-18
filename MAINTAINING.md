@@ -324,6 +324,21 @@ says how in its README commit.
   or given a new meaning. Every installer keeps the record beside its bin
   folder (an own installer's too), and that layout is the helper's to rely on:
   `RULES.md`'s rule 12, which `test/installer --helper` holds an installer to.
+- `releasekit-update`'s guard on a test's update (`TestUpdateGuard`) knows a
+  test without the test's help, since the update that once replaced an
+  installed app ran from a spec with the real `HOME` and no marker: it takes
+  a helper that isn't the installed copy's for a test's, as only a test lays
+  one out with a record of its own, while `APP update` always runs the
+  installed copy. It never reads a test runner's environment or the
+  process's parents: neither covers every language's runner, and a list of
+  runners would let the next one through. It goes on wherever it can't find
+  the installed copy (the command's first word not linked in
+  `~/.local/bin`, no record above the folder the link reaches), or can't
+  find this account's home without the marker, so a person's update is
+  never refused for a layout it doesn't know. It lives in the helper rather
+  than the forwarder or the installer: an update fetches the `install.sh`
+  published on the default branch, which may be older than the app's tree,
+  while the helper a test runs is built from the vendored source it tests.
 - Whether the system starts the helper is asked of the helper itself, never
   read from the file: the forwarder runs it once with `--start-check` alone
   and takes nothing but `releasekit-update starts`, exit 0. MEASURED

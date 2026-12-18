@@ -1,13 +1,13 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154,SC2034 # here, rkt_tmp and rkt_status are the spec's, the rest are its to read
-# What the compat-*-spec files share: an app on 0.9's names, choices and hooks,
-# its fakes (gh, op, security, codesign, swift, xcodebuild; PATH holds nothing
-# else but the system's and jq), its sandboxed HOME, and same(), which
+# What the compat-*-spec files share: an app on 0.10's names, choices and
+# hooks, its fakes (gh, op, security, codesign, swift, xcodebuild; PATH holds
+# nothing else but the system's and jq), its sandboxed HOME, and same(), which
 # compares what a run showed with its golden. The spec sets rkt_tmp, its EXIT
 # trap and sources helpers.sh before this.
 #
-# Each compat-*-spec file holds an app on 0.9's names, choices and hooks to
-# what it saw on 0.9, byte for byte: the sample app's help, packaging with
+# Each compat-*-spec file holds an app on 0.10's names, choices and hooks to
+# what it saw on 0.10, byte for byte: the sample app's help, packaging with
 # releasekit-update as its helper, a path it stages and installs, its Xcode
 # component and its privacy grant, codesign calls, manifest, 1Password at this
 # machine failing, signed out and waited for by a bad setting, a key source's
@@ -24,12 +24,10 @@
 # what a gate's record spares a release. It still defines rk_fetch_failed,
 # which 0.7.0 took away (README.md, "What 0.7.0 breaks"), and nothing calls it
 # or refuses it. Each is compared with fixtures/compat, written by these specs
-# run against v0.9.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
+# run against v0.10.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
-# Lines meant for every app, added to a golden by hand since: bin/package's
-# help's --xcode-components, and the release's line for a gate a record spared
-# ("Passed before, on this same tree"). The files run side by side, each with an app of its own, and between them
+# The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
 # installed key source, compat-release-spec the release and an installed

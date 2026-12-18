@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An app on 0.9's names, choices and hooks sees what it saw on 0.9, byte for
+# An app on 0.10's names, choices and hooks sees what it saw on 0.10, byte for
 # byte, with a key source another app installed: signing, standing in for op
 # where local_sign=op finds none, and too old, so 1Password at this machine
 # signs. Compared with fixtures/compat (RKT_WRITE_GOLDEN=DIR writes there

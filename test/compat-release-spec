@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# An app on 0.9's names, choices and hooks sees what it saw on 0.9, byte for
+# An app on 0.10's names, choices and hooks sees what it saw on 0.10, byte for
 # byte, when it releases: a dry run and its codesign calls, its approval
 # refused, and an approval source another app installed, its help, its refusal
 # and, too old, the refusal of a real release. Compared with fixtures/compat

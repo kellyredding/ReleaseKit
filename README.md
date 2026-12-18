@@ -678,7 +678,7 @@ one pin.
 
 ### In every app
 
-The same four commands, under the same names, wherever an app is checked,
+The same five commands, under the same names, wherever an app is checked,
 from `vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
 
 ```make

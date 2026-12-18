@@ -122,8 +122,9 @@ rk_signing_account() {
 # apart), and no more than RK_OP_WAIT_TRIES, a whole number above 0, when set.
 # Refuses at once, with rk_require_signing_account's lines, when there is no
 # account to ask for; stops at once, with rk_op_say_ended's lines, when op
-# isn't on PATH (status 127) or says its CLI isn't signed in
-# (rk_op_signed_out), at the first ask or any later one, as rk_op_ask does.
+# isn't on PATH (status 127) or says what no approval changes, its CLI not
+# signed in, or no such account or item (rk_op_ended_by), at the first ask or
+# any later one, as rk_op_ask does.
 # Usage: rk_wait_for_op <the caller's name>
 rk_wait_for_op() {
   local who="$1" tries="" bound start attempt=0 status
@@ -143,8 +144,8 @@ rk_wait_for_op() {
     RK_OP_ERROR="${RK_OP_ERROR##*$'\n'}"
     if (( status == 127 )); then
       RK_OP_ENDED=missing
-    elif rk_op_signed_out "$RK_OP_ERROR"; then
-      RK_OP_ENDED=signedout
+    else
+      RK_OP_ENDED="$(rk_op_ended_by "$RK_OP_ERROR")" || true
     fi
     if [[ -n "$RK_OP_ENDED" ]]; then
       rk_op_say_ended "$who"

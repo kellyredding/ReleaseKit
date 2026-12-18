@@ -177,6 +177,23 @@ for signed_out in \
   each "signed out (${signed_out:28:30})" signedout RKT_STOP=yes
 done
 
+# No such account, or no such item in a vault or in any: no approval changes
+# either, so each ends the wait at the first ask as a sign-out does, with a
+# STOP that would let it wait never asked. ENDED|ERROR.
+for no_such in \
+  "noaccount|[ERROR] 2026/12/11 17:56:01 no account found for filter example.1password.com" \
+  "noitem|[ERROR] 2026/01/02 03:04:05 could not read secret 'op://Vault/Item': \"Item\" isn't an item in the \"Vault\" vault." \
+  "noitem|[ERROR] 2026/01/02 03:04:05 \"Item\" isn't an item in any vault."; do
+  no_such_ended="${no_such%%|*}" no_such_error="${no_such#*|}"
+  printf '%s\n' "$no_such_error" >"$answers"
+  no_such_ends() {
+    rkt_check "$1: returns 1, $no_such_ended, op's line" test "$(result)" = "status=1 ended=$no_such_ended error=$no_such_error"
+    rkt_check "$1: one ask, nothing said or slept, STOP never asked" \
+      test "$(asks)/$(wc -c <"$rkt_tmp/out" | tr -d ' ')/$(sleeps)/$([ -e "$rkt_tmp/asks.stop" ] && echo asked || echo not)" = 1/0//not
+  }
+  each "$no_such_ended (${no_such_error:28:30})" no_such_ends RKT_STOP=no
+done
+
 # Signed out partway through the wait, after two asks still waiting on an
 # approval: the third ask's sign-out ends the wait there, as one at the first
 # ask does, with nothing more asked, slept or said, and STOP not asked of it.
@@ -302,6 +319,16 @@ Check that the 1Password app is running and unlocked, with its command-line inte
 }
 each_shell "say_ended, signedout: the two lines" ended_signedout \
   'printf -v "${V}_OP_ENDED" signedout; printf -v "${V}_OP_ERROR" "[ERROR] out"; "${P}_op_say_ended" sample-tool'
+ended_noaccount() {
+  rkt_check "$1" said "Nothing was signed: the 1Password account this app names isn't on this machine, so no approval can provide what sample-tool needs. op said: [ERROR] no account found for filter example.1password.com"
+}
+each_shell "say_ended, noaccount: the one line" ended_noaccount \
+  'printf -v "${V}_OP_ENDED" noaccount; printf -v "${V}_OP_ERROR" "[ERROR] no account found for filter example.1password.com"; "${P}_op_say_ended" sample-tool'
+ended_noitem() {
+  rkt_check "$1" said "Nothing was signed: the item this app names isn't in 1Password, so no approval can provide what sample-tool needs. op said: [ERROR] \"Item\" isn't an item in any vault."
+}
+each_shell "say_ended, noitem: the one line" ended_noitem \
+  'printf -v "${V}_OP_ENDED" noitem; printf -v "${V}_OP_ERROR" "%s" "[ERROR] \"Item\" isn'"'"'t an item in any vault."; "${P}_op_say_ended" sample-tool'
 ended_missing() {
   rkt_check "$1" said "Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what sample-tool needs."
 }
@@ -351,7 +378,7 @@ alone='
     before="$(rkt_state)"
     for call in "${P}_op_bound" "${P}_op_now" "${P}_op_left 0 120" "${P}_op_pause 0 1" "${P}_op_wait_words 90" \
       "${P}_op_say_waiting 120" "${P}_op_say_bad_wait x" "${P}_op_say_ended x" "${P}_op_hook rkt_hook" \
-      "${P}_op_sleep 0" "${P}_op_signed_out x" "${P}_op_ask x rkt_fetch"; do
+      "${P}_op_sleep 0" "${P}_op_signed_out x" "${P}_op_ended_by x" "${P}_op_ask x rkt_fetch"; do
       $call >/dev/null 2>&1 || true
       [ "$(rkt_state)" = "$before" ] || echo "changed by $call ($strict): $(rkt_state)"
     done

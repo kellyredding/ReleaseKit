@@ -288,6 +288,9 @@ An app moving from 0.8 changes what each of these touches:
   `?=` for builds outside it. An app whose Makefile sets the target with `=`
   keeps its own value, since a Makefile's `=` beats the environment, and
   changes nothing until it makes that `?=`.
+- **`RK_OP_ENDED` can now be `noaccount` or `noitem`** ("The 1Password wait,
+  for a script of the app's own"); a key source that reads it by name treats
+  any value it doesn't know as an error.
 
 ### What 0.8.0 breaks
 
@@ -1825,7 +1828,8 @@ script in its lines.
   lines for it: "Nothing was signed: 1Password's CLI isn't signed in at this
   machine, so no approval can provide what WHO needs. op said: ERROR" and "Check
   that the 1Password app is running and unlocked, with its command-line
-  integration on, then run it again."
+  integration on, then run it again." It stops so too, with signing's line
+  for it, when `op` finds no such account (`noaccount`, below).
 - **It returns 0 or 1 and calls no hook,** so `rk_wait_for_op WHO || exit 1`
   is safe, and the script says anything only it knows itself.
 
@@ -1854,11 +1858,15 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 
 - **`rk_op_ask LABEL FETCH [STOP]`** asks until `FETCH` succeeds (0), or
   returns 1 with `RK_OP_ERROR`, the last line `op` printed, and `RK_OP_ENDED`:
-  `signedout` (asked once, nothing said), `missing` (`FETCH` returned 127, a
-  command not found, so no `op` on `PATH`: asked once, nothing said),
-  `stopped` (`STOP ERROR`, called inside an `if` after any failure but a
-  signed-out or missing one, succeeded; nothing said of that failure) or
-  `never` (the wait or the tries ran out). It says
+  `signedout` (asked once, nothing said), `noaccount` (`op` said "no account
+  found for filter", the account named isn't on this machine: asked once,
+  nothing said), `noitem` (`op` said "isn't an item in", in a vault or in
+  any, the item named isn't in 1Password: asked once, nothing said),
+  `missing` (`FETCH` returned 127, a command not found, so no `op` on `PATH`:
+  asked once, nothing said), `stopped` (`STOP ERROR`, called inside an `if`
+  after any failure but a signed-out, no-account, no-item or missing one,
+  succeeded; nothing said of that failure) or `never` (the wait or the tries
+  ran out). It says
   each of these at most once: the bad wait before the first ask, "Approve the
   1Password prompt to sign LABEL (op said: ERROR)" after the first failure,
   and "Waiting up to 2 minutes for it; Ctrl-C stops." before the first pause.
@@ -1867,7 +1875,11 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 - **`rk_op_say_ended LABEL`** prints signing's last lines for how it ended:
   for `signedout`, "Nothing was signed: 1Password's CLI isn't signed in at
   this machine, so no approval can provide what LABEL needs. op said: ERROR"
-  and `RK_OP_SIGN_IN_ADVICE`; for `missing`, "Nothing was signed:
+  and `RK_OP_SIGN_IN_ADVICE`; for `noaccount`, "Nothing was signed: the
+  1Password account this app names isn't on this machine, so no approval can
+  provide what LABEL needs. op said: ERROR"; for `noitem`, "Nothing was
+  signed: the item this app names isn't in 1Password, so no approval can
+  provide what LABEL needs. op said: ERROR"; for `missing`, "Nothing was signed:
   1Password's CLI (op) isn't installed at this machine, so nothing can
   provide what LABEL needs."; for `never`, "1Password never provided what
   LABEL needs. Last error from op: ERROR"; for `stopped`, nothing.
@@ -1879,7 +1891,9 @@ itself (`local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`), never as a bare
 - **`RK_OP_SIGN_IN_ADVICE`**: "Check that the 1Password app is running and
   unlocked, with its command-line integration on, then run it again."
 - **The pieces:** `rk_op_signed_out ERROR` (succeeds on `op`'s words for a
-  CLI that isn't signed in), `rk_op_now` (`date +%s`), `rk_op_sleep SECONDS`,
+  CLI that isn't signed in), `rk_op_ended_by ERROR` (prints `signedout`,
+  `noaccount` or `noitem` for an error no approval changes, failing for any
+  other), `rk_op_now` (`date +%s`), `rk_op_sleep SECONDS`,
   `rk_op_bound` (prints the wait, returning 1 for a bad `RK_OP_WAIT`),
   `rk_op_left START BOUND` (0 when the clock can't be read),
   `rk_op_pause START BOUND`, `rk_op_wait_words SECONDS` ("2 minutes",
@@ -2131,7 +2145,8 @@ file reads as too old rather than being called the old way.
 - **Inputs:** `RK_OP_WAIT`, `RK_OP_TRIES` and `RK_OP_PAUSE`, read as its table
   says (unset, empty or a bad value alike), and `TMPDIR`.
 - **Outputs:** `RK_OP_ERROR`, and `RK_OP_ENDED`: empty, `signedout`,
-  `missing`, `stopped` or `never`.
+  `noaccount` (from 0.9.0), `noitem` (from 0.9.0), `missing`, `stopped` or
+  `never`.
 - **Contracts:** `FETCH`'s and `STOP`'s, and `rk_op_say_ended`'s lines for each
   ending, as given there.
 - **Constant:** `RK_OP_SIGN_IN_ADVICE`.
@@ -2148,8 +2163,8 @@ local RK_OP_WAIT="${RK_SIGNING_WAIT-120}" RK_OP_TRIES="${RK_SIGNING_TRIES-}" RK_
 **One rule for every signing.** When its `rk_key_source_possible` says it
 could take the signing, it asks 1Password at this machine with a `STOP` that
 always succeeds, so any failure there, an unapproved prompt included, goes to
-it at once, as does a signed-out or missing `op`, which ends the ask before
-`STOP`; it says so in a line of its own. When it couldn't, it waits as
+it at once, as does a signed-out or missing `op`, no such account or no such
+item, which end the ask before `STOP`; it says so in a line of its own. When it couldn't, it waits as
 signing does and ends with `rk_op_say_ended`, whose lines say in plain words
 what went wrong; no app's advice follows them.
 

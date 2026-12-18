@@ -630,6 +630,11 @@ for wait_shell in "${wait_shells[@]}"; do
   rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): signing's two lines for a sign-out alone, with op's last line" \
     test "$(cat "$rkt_tmp/out")" = "$signed_out_lines"
   rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): the README quotes its lines" readme_quotes_it "$signed_out"
+  no_account="[ERROR] 2026/12/11 17:56:01 no account found for filter example.1password.com"
+  printf '%s\n' "$no_account" >"$rkt_tmp/answers"
+  waits_on_clock "$wait_shell"
+  rkt_check "rk_wait_for_op, no such account at the first ask ($wait_bash): stops at once, 1, after one ask, with signing's line for it" \
+    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)/$(cat "$rkt_tmp/out")" = "0/status 1 ended [unset] error [unset]/ask /Nothing was signed: the 1Password account this app names isn't on this machine, so no approval can provide what new-key needs. op said: $no_account"
   printf '%s\n' "[ERROR] not yet" "[ERROR] not yet" "$signed_out" "[ERROR] not yet" >"$rkt_tmp/answers"
   waits_on_clock "$wait_shell"
   rkt_check "rk_wait_for_op, signed out mid-wait ($wait_bash): stops at the sign-out, 1, with no ask or pause after it" \

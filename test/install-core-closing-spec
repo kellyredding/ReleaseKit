@@ -3,7 +3,8 @@
 # install-core.sh's closing lines: the line that opens the app, an older copy
 # still running and restarted through a launch agent, or said plainly to be
 # restarted, rk_next_step after the closing lines and agreeing with them, a
-# launch agent that runs a binary, and the settings it refuses, through fake
+# launch agent that runs a binary, the app's other launch agents, each by its
+# own name and command, and the settings it refuses, through fake
 # launchctl, date and sleep. The installer is a stand-in app's, assembled as
 # bin/vendor assembles one, run on a local archive in a sandboxed HOME, so
 # nothing is fetched. The setup is lib/install-core-setup.sh.
@@ -261,6 +262,92 @@ assembled "$bad_sh" 'RK_LAUNCH_AGENT_BINARY="example-tool"'
 installs "$rkt_tmp/home-bad-agent" "$bad_sh" "$archive"
 rkt_check "...and without a launch agent, saying to set it" \
   rkt_says "RK_LAUNCH_AGENT_BINARY names the binary RK_LAUNCH_AGENT's launch agent runs; set RK_LAUNCH_AGENT too"
+
+echo "install-core: the app's other launch agents"
+# A helper with a launch agent of its own beside the app's, each restarted and
+# said by its own name and command. An app setting only RK_LAUNCH_AGENT and
+# RK_RESTART_COMMAND is held to its lines above, word for word.
+archived "$rkt_tmp/helper" example-tool example-helper
+helper_archive="$rkt_tmp/helper/example-tool-darwin-arm64.tar.gz"
+extra_sh="$rkt_tmp/extra-agents.sh"
+assembled "$extra_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_HELPERS="example-helper"' 'RK_LAUNCH_AGENT="com.example.example-tool"' \
+  'RK_LAUNCH_AGENT_BINARY="example-tool"' 'RK_RESTART_COMMAND="example-tool service restart"' \
+  'RK_EXTRA_LAUNCH_AGENTS=("example-helper|com.example.example-helper|Example Helper|example-tool helper restart")' \
+  'rk_next_step() { rk_say "restart needed: $RK_RESTART_NEEDED"; }'
+h="$rkt_tmp/home-extra-agents"
+full_installs "$h" "$extra_sh" "$helper_archive" --no-register
+rkt_check "nothing of either running: installs, saying nothing of a restart" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Restart" && rkt_not_says "still running" && test "$(tail -1 "$rkt_tmp/out")" = "restart needed: false"'
+# A copy of BINARY as launchd runs it, as agent_copy_runs makes one, its pid
+# in $rkt_tmp/BINARY.pid. Usage: launchd_copy_runs BINARY; then launchd_copies_stop
+launchd_copy_runs() {
+  cp /bin/sleep "$h/.example-tool/bin/$1"
+  codesign --force --sign - "$h/.example-tool/bin/$1" 2>/dev/null
+  ("$h/.example-tool/bin/$1" 60 </dev/null >/dev/null 2>&1 & echo $! >"$rkt_tmp/$1.pid")
+}
+launchd_copies_stop() {
+  local f
+  for f in "$rkt_tmp"/*.pid; do
+    [ -f "$f" ] || continue
+    running_pid="$(cat "$f")"
+    old_copy_stops
+    rm -f "${f:?}"
+  done
+}
+helper_now="Example Helper is still running the build from before this install, while its command is the one just installed: restart Example Helper now, or the two stay mismatched."
+helper_lines="$helper_now"$'\n'"Restart Example Helper with: example-tool helper restart"
+app_lines="$binary_mismatched: restart Example Tool now, or the two stay mismatched."$'\n'"$restart_line"
+# Usage: ends_with TEXT: whether the output's last lines are TEXT's.
+ends_with() {
+  local n
+  n="$(printf '%s\n' "$1" | wc -l)"
+  test "$(tail -n $((n)) "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+}
+launchd_copy_runs example-tool
+launchd_copy_runs example-helper
+full_installs "$h" "$extra_sh" "$helper_archive" --no-register
+launchd_copies_stop
+rkt_check "both running, under --no-register: the app's lines, then the helper's, each by its own name and command" \
+  ends_with "$app_lines"$'\n'"$helper_lines"$'\n'"restart needed: true"
+launchd_copy_runs example-tool
+full_installs "$h" "$extra_sh" "$helper_archive" --no-register
+launchd_copies_stop
+want="$app_lines"$'\n'"restart needed: true"
+rkt_check "...only the app's running: the app's lines alone, as without another agent" \
+  eval 'ends_with "$want" && rkt_not_says "Example Helper"'
+launchd_copy_runs example-helper
+full_installs "$h" "$extra_sh" "$helper_archive" --no-register
+launchd_copies_stop
+want="$helper_lines"$'\n'"restart needed: true"
+rkt_check "...only the helper's running: its lines alone, the app's command never named" \
+  eval 'ends_with "$want" && rkt_not_says "restart Example Tool" && rkt_not_says "Restart Example Tool"'
+rm -f "$h/launchctl.log" "$h/launchctl.status"
+launchd_copy_runs example-helper
+cp "$rkt_tmp/example-helper.pid" "$h/launchctl.ends"
+full_installs "$h" "$extra_sh" "$helper_archive"
+launchd_copies_stop
+# shellcheck disable=SC2034 # read in the eval'd check
+want="Restarted Example Helper, so it runs the version just installed."$'\n'"restart needed: false"
+rkt_check "...the helper's ending on the kickstart: restarted through its own launch agent, and said by its name" \
+  eval 'ends_with "$want" && test "$(cat "$h/launchctl.log")" = "kickstart -k gui/$(id -u)/com.example.example-helper" && rkt_not_says "Restart "'
+rm -f "$h/launchctl.log" "$h/launchctl.ends"
+quiet_sh="$rkt_tmp/extra-quiet.sh"
+assembled "$quiet_sh" 'RK_HELPERS="example-helper"' 'RK_EXTRA_LAUNCH_AGENTS="example-helper|com.example.example-helper|Example Helper"'
+launchd_copy_runs example-helper
+full_installs "$h" "$quiet_sh" "$helper_archive" --no-register
+launchd_copies_stop
+rkt_check "one agent, no command, set as a plain string: says to restart it now, and no command" \
+  eval 'ends_with "$helper_now" && rkt_not_says "Restart "'
+for bad in '"example-other|com.example.example-helper|Example Helper|x"' '"example-helper|com example|Example Helper|x"' \
+  '"example-helper|com.example.example-helper||x"' '"example-helper|com.example.a|A|x" "example-helper|com.example.b|B|x"' \
+  '"example-tool|com.example.example-helper|Example Helper|x"'; do
+  bad_sh="$rkt_tmp/bad-extra.sh"
+  assembled "$bad_sh" 'RK_HELPERS="example-helper"' 'RK_LAUNCH_AGENT="com.example.example-tool"' 'RK_LAUNCH_AGENT_BINARY="example-tool"' \
+    "RK_EXTRA_LAUNCH_AGENTS=($bad)"
+  installs "$rkt_tmp/home-bad-extra" "$bad_sh" "$helper_archive"
+  rkt_check "RK_EXTRA_LAUNCH_AGENTS $bad: refused before anything, naming what it takes" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad-extra/.example-tool" && rkt_says "RK_EXTRA_LAUNCH_AGENTS takes BINARY|LABEL|NAME|COMMAND for each launch agent"'
+done
 
 h="$rkt_tmp/home-no-register"
 full_installs "$h" "$full_sh" "$full" --no-register

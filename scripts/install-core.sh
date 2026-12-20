@@ -64,6 +64,13 @@
 #   RK_RESTART_COMMAND  what restarts the app, for a closing "Restart APP
 #                  with: …" line after one saying it must be restarted now
 #                  (default: none, and no such line)
+#   RK_EXTRA_LAUNCH_AGENTS  other launch agents, each running a binary of
+#                  RK_BINARIES or RK_HELPERS no other agent runs: a bash array,
+#                  an element each, BINARY|LABEL|NAME|COMMAND. A copy launchd
+#                  started still running BINARY from before the install is
+#                  restarted through LABEL, or said to need it, as the app's
+#                  is, by NAME, then "Restart NAME with: COMMAND" when one is
+#                  given (default: none)
 #   RK_ROOT_VAR    the name of the variable the app's own commands read its
 #                  root from (A_TOOL_ROOT, say): set to anything but
 #                  RK_ROOT_DIR (a trailing / aside), as a test sandboxing the
@@ -86,8 +93,8 @@
 #   rk_next_step      last of all, after the kit's closing lines (restarted,
 #                     restart now, open with): the app's own last line, what
 #                     to do next, reading RK_RESTART_NEEDED too (true once a
-#                     closing line said the app must be restarted now); its
-#                     status is ignored
+#                     closing line said the app, or another of its launch
+#                     agents, must be restarted now); its status is ignored
 #
 # Options (after `bash -s --` when piped):
 #
@@ -216,6 +223,14 @@ if [[ -n "${RK_LAUNCH_AGENT_BINARY:-}" ]]; then
      && " $RK_BINARIES ${RK_HELPERS:-} " == *" $RK_LAUNCH_AGENT_BINARY "* ]] \
     || rk_die "RK_LAUNCH_AGENT_BINARY takes a binary RK_BINARIES or RK_HELPERS names, not $RK_LAUNCH_AGENT_BINARY"
 fi
+rki_agent_binaries=" ${RK_LAUNCH_AGENT_BINARY:-} "
+for rki_x in ${RK_EXTRA_LAUNCH_AGENTS[@]+"${RK_EXTRA_LAUNCH_AGENTS[@]}"}; do
+  IFS='|' read -r rki_xb rki_xl rki_xn rki_xc <<<"$rki_x"
+  [[ "$rki_x" != *[[:cntrl:]]* && "$rki_xb" =~ ^[A-Za-z0-9._+-]+$ && " $RK_BINARIES ${RK_HELPERS:-} " == *" $rki_xb "* \
+     && "$rki_agent_binaries" != *" $rki_xb "* && "$rki_xl" =~ ^[A-Za-z0-9._-]+$ && -n "$rki_xn" ]] \
+    || rk_die "RK_EXTRA_LAUNCH_AGENTS takes BINARY|LABEL|NAME|COMMAND for each launch agent: a binary RK_BINARIES or RK_HELPERS names that no other agent runs, the agent's label, its name in messages and what restarts it (or nothing), not $rki_x"
+  rki_agent_binaries+="$rki_xb "
+done
 
 # --- A test's install, never into this account's own home ---------------------
 
@@ -508,16 +523,24 @@ rk_say ""
 # --- Install -----------------------------------------------------------------
 
 mkdir -p "$RK_BIN_DIR" "$RK_LOCAL_BIN"
-# The binary the launch agent runs, as a copy launchd started (its parent pid
+# Each binary a launch agent runs, as a copy launchd started (its parent pid
 # 1) runs it from before the install: those pids, for the closing lines. A
 # copy a person or a command started, this install's own caller among them,
 # has another parent, and is never restarted or waited for.
+# Usage: rki_launchd_pids BINARY
+rki_launchd_pids() {
+  ps -axo pid=,ppid=,command= 2>/dev/null \
+    | awk -v p="$RK_BIN_DIR/$1" '{ pid = $1; ppid = $2; sub(/^ *[0-9]+ +[0-9]+ /, "") }
+        ppid == 1 && ($0 == p || index($0, p " ") == 1) { printf "%s ", pid }' || true
+}
 rki_agent_pids=""
 if [[ -n "${RK_LAUNCH_AGENT_BINARY:-}" ]]; then
-  rki_agent_pids="$(ps -axo pid=,ppid=,command= 2>/dev/null \
-    | awk -v p="$RK_BIN_DIR/$RK_LAUNCH_AGENT_BINARY" '{ pid = $1; ppid = $2; sub(/^ *[0-9]+ +[0-9]+ /, "") }
-        ppid == 1 && ($0 == p || index($0, p " ") == 1) { printf "%s ", pid }' || true)"
+  rki_agent_pids="$(rki_launchd_pids "$RK_LAUNCH_AGENT_BINARY")"
 fi
+rki_extra_pids=()
+for rki_x in ${RK_EXTRA_LAUNCH_AGENTS[@]+"${RK_EXTRA_LAUNCH_AGENTS[@]}"}; do
+  rki_extra_pids+=("$(rki_launchd_pids "${rki_x%%|*}")")
+done
 # A new file moved over the old one, rather than copied onto it, so a running
 # copy keeps its pages and macOS sees a fresh signature.
 for rki_b in "${rki_binaries[@]}"; do
@@ -773,7 +796,8 @@ fi
 # when the app names one, by the command that restarts it (RK_RESTART_COMMAND).
 # One whose old processes have all ended (a hook restarted it, or it quit) is
 # opened as any other. A launch agent that runs a binary (RK_LAUNCH_AGENT_BINARY)
-# is restarted the same way, after the bundles.
+# is restarted the same way, after the bundles, and then each of the app's
+# other launch agents (RK_EXTRA_LAUNCH_AGENTS), by its own name and command.
 # Usage: rki_any_runs PIDS: whether any of PIDS still runs.
 rki_any_runs() {
   local rki_p
@@ -810,8 +834,10 @@ rki_ends_within() {
 }
 # Usage: rki_restart NAME PIDS AGENT: restarts NAME, whose old processes are
 # PIDS, through the launch agent AGENT (none when empty), and says how it went;
-# rki_mismatched is true once a line has said one must be restarted now.
+# rki_mismatched is true once a line has said one must be restarted now, and
+# rki_restart_needed stays so.
 rki_mismatched=false
+rki_restart_needed=false
 rki_restart() {
   local rki_kicked=no
   if [[ -n "$3" ]] && $RK_REGISTER; then
@@ -821,7 +847,7 @@ rki_restart() {
       if rki_ends_within 10 "$2"; then rki_kicked=yes; fi
     fi
   fi
-  [[ "$rki_kicked" == yes ]] || rki_mismatched=true
+  if [[ "$rki_kicked" != yes ]]; then rki_mismatched=true; rki_restart_needed=true; fi
   case "$rki_kicked" in
     yes) rk_say "Restarted $1, so it runs the version just installed." ;;
     failed) rk_say "$1 is still running the build from before this install, while its command is the one just installed, and launchctl couldn't restart it: restart $1 now, or the two stay mismatched." ;;
@@ -857,6 +883,14 @@ fi
 if $rki_mismatched && [[ -n "${RK_RESTART_COMMAND:-}" ]]; then
   rk_say "Restart $RK_DISPLAY_NAME with: $RK_RESTART_COMMAND"
 fi
+rki_i=0
+for rki_x in ${RK_EXTRA_LAUNCH_AGENTS[@]+"${RK_EXTRA_LAUNCH_AGENTS[@]}"}; do
+  IFS='|' read -r rki_xb rki_xl rki_xn rki_xc <<<"$rki_x"
+  rki_mismatched=false
+  if rki_any_runs "${rki_extra_pids[$rki_i]}"; then rki_restart "$rki_xn" "${rki_extra_pids[$rki_i]}" "$rki_xl"; fi
+  if $rki_mismatched && [[ -n "$rki_xc" ]]; then rk_say "Restart $rki_xn with: $rki_xc"; fi
+  rki_i=$((rki_i + 1))
+done
 # The app's own next step, last of all, after the kit's closing lines, so it
 # never reads before a line saying the app must be restarted now; it reads
 # RK_RESTART_NEEDED (true once one has) to agree with them. In a subshell
@@ -864,7 +898,7 @@ fi
 if declare -F rk_next_step >/dev/null; then
   set +e
   # shellcheck disable=SC2031 # the hook's alone, never the installer's own
-  (set -e; export RK_INSTALL_OWNS_PRIVACY=true RK_RESTART_NEEDED="$rki_mismatched"; rk_next_step)
+  (set -e; export RK_INSTALL_OWNS_PRIVACY=true RK_RESTART_NEEDED="$rki_restart_needed"; rk_next_step)
   set -e
 fi
 exit 0

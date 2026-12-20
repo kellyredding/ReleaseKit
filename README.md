@@ -28,6 +28,18 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What the next release breaks
+
+Nothing so far: an app moving from 0.10 changes nothing. What it adds, each
+additive:
+
+- **An app's other launch agents are restarted and said by their own name
+  and command** (`RK_EXTRA_LAUNCH_AGENTS`, "The installer"). An app that
+  sets only `RK_LAUNCH_AGENT`, `RK_LAUNCH_AGENT_BINARY` and
+  `RK_RESTART_COMMAND` gets the closing lines it did, word for word. One
+  that left `RK_RESTART_COMMAND` unset because a helper's launch agent needed
+  a command of its own may set both now.
+
 ### What 0.10.0 breaks
 
 An app moving from 0.9 changes what each of these touches:
@@ -839,6 +851,9 @@ RK_MIN_MACOS=14
 # RK_LAUNCH_AGENT="com.example.example-tool"       # restarts a copy running from before
 # RK_LAUNCH_AGENT_BINARY="example-tool"            # the agent runs this binary, not a bundle
 # RK_RESTART_COMMAND="example-tool service restart"   # named when a restart is left to do
+# RK_EXTRA_LAUNCH_AGENTS=(                         # other agents: BINARY|LABEL|NAME|COMMAND
+#   "example-helper|com.example.example-helper|Example Helper|example-tool helper restart"
+# )
 
 # Called once everything is in place, before the record; a failure fails the
 # install. RK_REGISTER is false under --no-register, the sandbox flag;
@@ -894,13 +909,28 @@ one whose old processes have all ended says nothing, as there is nothing to
 open. A bundle then has no launch agent of its own. Whenever a line says the
 app must be restarted now, an app that names what restarts it,
 `RK_RESTART_COMMAND="example-tool service restart"`, gets one more line,
-once, last: "Restart APP with: example-tool service restart". Without it,
-there is no such line. Otherwise the line is "Open APP with: open
+once, after the app's own: "Restart APP with: example-tool service restart".
+Without it, there is no such line. Otherwise the line is "Open APP with: open
 ~/Applications/APP.app" (a path that needs quotes is quoted whole, `open
 "$HOME/Applications/A Name.app"`, so it pastes into a shell as one word), or
 with `RK_OPEN_COMMAND` when the app sets it (once,
 for the app). `APP` is `RK_DISPLAY_NAME` (else `RK_TOOL`), or each bundle's
 own name when there are several. An archive without a bundle has neither.
+
+An app may run more under launch agents of their own, each restarted by a
+command of its own (a helper, say). It names each in
+`RK_EXTRA_LAUNCH_AGENTS`, a bash array, an element each,
+`BINARY|LABEL|NAME|COMMAND`: one of `RK_BINARIES` or `RK_HELPERS` that no
+other agent runs, its launch agent's label, its name in the lines, and what
+restarts it, which may be left off (`BINARY|LABEL|NAME`). After the app's
+lines, a copy launchd started still running each from before the install is
+restarted through its own agent, waited for and said as the app's binary
+is, by its own name ("Restarted Example Helper, …", "… restart Example
+Helper now, …"), then, when it must be restarted now and names a command,
+"Restart Example Helper with: example-tool helper restart". An element that
+breaks those rules is refused before anything. An app that sets none gets
+the lines above, word for word.
+
 An archive without a binary or helper the installer names, or without a
 bundle its manifest's `bundles` lists, is refused, nothing installed: a
 release from before the app shipped `releasekit-update` included, so an
@@ -1013,7 +1043,9 @@ before this install …: restart APP now, or the two stay mismatched."), then
 "Restart APP with: COMMAND" when the app sets `RK_RESTART_COMMAND`; any
 other is "Open APP with: …". The binary a launch agent runs
 (`RK_LAUNCH_AGENT_BINARY`) is restarted and said the same way, so an app
-whose agent runs a binary drops its own restart and its own words about it.
+whose agent runs a binary drops its own restart and its own words about it,
+and so is each of its other launch agents (`RK_EXTRA_LAUNCH_AGENTS`), by its
+own name and command.
 
 **The app's own last line goes in `rk_next_step`,** which runs after the
 closing lines, last of all, in a subshell under `set -e`, its status
@@ -1021,7 +1053,8 @@ ignored. So a line saying what to do next ("This machine is set up; there's
 nothing more to do.") never reads before one saying the app must be
 restarted now, which it would contradict. It reads what the other two hooks
 do, and `RK_RESTART_NEEDED`, `true` once a closing line said the app (or a
-bundle of it) must be restarted now, else `false`, so its words can agree:
+bundle of it, or another of its launch agents) must be restarted now, else
+`false`, so its words can agree:
 "Once APP restarts, …". Every app gets the same order, one with no bundle
 too. A line printed from `rk_after_install` still comes before the closing
 lines, so an app's next step moves out of it.
@@ -2551,7 +2584,8 @@ a build tool's daemon.
      agent runs the app (and `RK_LAUNCH_AGENT_BINARY` when it runs a binary
      rather than the bundle) in place of a restart of its own,
      `RK_RESTART_COMMAND` when the app has a command that restarts it,
-     `RK_MIN_MACOS` and `RK_ARCHS`, set
+     `RK_EXTRA_LAUNCH_AGENTS` when another launch agent runs a binary of
+     its own, `RK_MIN_MACOS` and `RK_ARCHS`, set
      here alone as in step 3, and `RK_CERTIFICATE` (or
      `RK_RELEASE_SHA1`) and `RK_IDENTITY` if it must refuse anything not
      signed with the pinned certificate), then run
@@ -2725,7 +2759,8 @@ reaches ReleaseKit.
 | `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |
-| `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, last, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
+| `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, after the app's own, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
+| `RK_EXTRA_LAUNCH_AGENTS` | installer | no (none) | the app's other launch agents, each restarted by its own name and command (a helper's, say): a bash array, an element each, `BINARY\|LABEL\|NAME\|COMMAND`, `BINARY` one of `RK_BINARIES` or `RK_HELPERS` that no other agent runs, `LABEL` its agent's, `NAME` its name in the lines and `COMMAND`, which may be left off, what restarts it. After the app's closing lines, a copy launchd started still running `BINARY` from before an install is restarted through `LABEL`, or said to need it now, as `RK_LAUNCH_AGENT_BINARY`'s is, by `NAME`, then "Restart NAME with: COMMAND" when it must be and names one. An element that breaks those rules is refused before anything ("The installer") |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR` (a trailing `/` aside: `/x/` is `/x`), as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
@@ -2837,7 +2872,7 @@ alone.
 | `rk_key_done SIGNING signed\|failed [MESSAGE]` | signing | once, after a `remote` key, last of all, once the throwaway keychain is deleted and off the search list, with the caller's `TMPDIR` back, however the key source ended; it must end on its own, and Ctrl-C still stops it | ignored |
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
 | `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them, nor the app's next step | ignored: it never fails an install that is done |
-| `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
+| `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app, or another of its launch agents, must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
 | `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |

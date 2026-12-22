@@ -48,7 +48,7 @@ only one app takes, and never an app's name.
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
-  `bin/install-test`, `bin/full-check`, `releasekit.mk`, `Package.swift` and `Sources/` into
+  `bin/install-test`, `bin/full-check`, `bin/spec-split`, `releasekit.mk`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
@@ -560,6 +560,23 @@ says how in its README commit.
   where they build. `test/full-check-spec` proves the order without a clock:
   its checks wait to see each other start, and its install test notes how
   many had ended when it began.
+- `bin/spec-split` runs Crystal's tools, and only an app that runs it needs
+  them: nothing the kit installs, vendors or tests asks for Crystal, so an
+  app with none, and the kit's own `swift test`, never do. `test/spec-split-spec`
+  drives it with a stand-in `crystal` on `PATH` and a stand-in spec binary
+  that takes Crystal's `--dry-run`, `--junit_output` and `--location` and
+  writes its report as Crystal does, so a change to what the splitter reads
+  of Crystal (its flags, its JUnit report's attributes, its summary line)
+  changes the stand-in in the same commit. It reads each attribute of a
+  report's `testcase` on its own, never in an order, and takes a file's
+  path as Crystal writes it, from the folder's real path. Its builds and its
+  processes run through `rk_side_by_side`, so an interrupt stops every one
+  of them, and its processes' own lines go to a file rather than the
+  terminal, its report saying each one's. It holds a run to every listed
+  example exactly once by place and name, never by the count alone: a
+  process that ran one example twice and missed another matches the count.
+  The kept times are an app's, in its build folder, never under `TMPDIR` or
+  the kit's caches, and are rewritten by rename, from a clean run alone.
 - `rk_after_build` runs once `rk_side_by_side` has returned with every job
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and

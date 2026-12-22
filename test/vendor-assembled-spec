@@ -76,9 +76,10 @@ rkt_check "vendors: the keychain guard, which runs from vendor/ReleaseKit/bin" \
 rkt_check "vendors: bin/install-test and releasekit.mk, which check-tooling-spec runs from there" \
   test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
 rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/full-check"
+rkt_check "vendors: bin/spec-split, which spec-split-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/spec-split"
 rkt_check "...each listed in SHA256SUMS" \
   eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS" \
-    && grep -q "  bin/full-check$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+    && grep -q "  bin/full-check$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  bin/spec-split$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
   bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \

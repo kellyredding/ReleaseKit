@@ -39,6 +39,14 @@ additive:
   `RK_RESTART_COMMAND` gets the closing lines it did, word for word. One
   that left `RK_RESTART_COMMAND` unset because a helper's launch agent needed
   a command of its own may set both now.
+- **A Crystal app's specs run as several processes side by side through
+  the kit's `bin/spec-split`,** vendored with the rest ("Splitting a Crystal
+  app's specs"): built beside the app's own build, dealt by their past times,
+  each process in a short `TMPDIR` of its own, the run failing unless every
+  listed example ran exactly once. An app with a splitter of its own moves
+  onto it and drops its copy, its specs reading the run's shared folder as
+  `RK_SPEC_SHARED_DIR`; an app that runs none, or has no Crystal, changes
+  nothing.
 
 ### What 0.10.0 breaks
 
@@ -639,6 +647,8 @@ An app moving from 0.4 changes what each of these touches:
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
+- Crystal only where an app's Makefile runs `bin/spec-split`: nothing else
+  of the kit's, its own checks included, asks for it
 
 ## How an app uses it
 
@@ -678,7 +688,7 @@ hold is refused. Every app words its commit of the copy the same way:
 
 `bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
 `test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
-`bin/install-test`, `bin/full-check`, `releasekit.mk`, `Package.swift` and `Sources/`
+`bin/install-test`, `bin/full-check`, `bin/spec-split`, `releasekit.mk`, `Package.swift` and `Sources/`
 (`ReleaseUpdate`'s source, without its specs) into the app's
 `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`) and, on its
 second line, the commit, and `SHA256SUMS` each file's checksum, and writes
@@ -1601,6 +1611,14 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
 - **Refused before anything runs,** saying why: no check named at all, a
   check named twice, or a word that can't name a make target. A group may be
   left empty, an app with no app checks of its own, say.
+
+### A Crystal app's specs, side by side
+
+An app whose program is written in Crystal runs its specs through
+`vendor/ReleaseKit/bin/spec-split`, from its Makefile's `test` target, as
+several processes side by side, dealt by the time each example took before,
+and keeps no splitter of its own. "Splitting a Crystal app's specs", under
+"Settings and hooks", has its words and all it does.
 
 ### A gate's record
 
@@ -2614,7 +2632,9 @@ a build tool's daemon.
     app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
     `releasekit-check` alongside the app's own checks, side by side through
     `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
-    there are several, never a runner of its own, and end it, and every
+    there are several, never a runner of its own (a Crystal app's specs
+    through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
+    specs", never a splitter of its own), and end it, and every
     other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
     targets it ran, naming in `RK_GATE_VARIABLES` every variable those gates
     read that the environment could set ("A gate's record"). Name its unit
@@ -2773,6 +2793,7 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
+| `RK_SPEC_SHARED_DIR` | the app's specs; set by `bin/spec-split` | — | in a split run, one folder every process of the run shares, the dry run's too, empty at its start and removed at its end: where a spec keeps what every process may reuse (a stand-in program written once and linked from each process, so the machine checks it at its first start alone). Unset in a run of one process, where a spec keeps its own. No app sets it ("Splitting a Crystal app's specs") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_DISPLAY_NAME` | `device-push.sh` | no (`RK_DISPLAY_NAME`, else `RK_TOOL`, else `RK_DEVICE_PACKAGE`) | the build's name in the push's "building …" and "opened … on …" lines, set in the client's own settings; a push never sets `RK_DISPLAY_NAME`, the app's own name |
@@ -3085,6 +3106,121 @@ for an install that writes under it) at scratch folders. Scratch
 destinations, under a sandboxed `HOME` or not, go on, exit 0. It installs
 nothing itself. `RK_REAL_HOME` stands in for this account's own home in
 ReleaseKit's own tests alone; no app sets it.
+
+### Splitting a Crystal app's specs
+
+An app whose program is written in Crystal runs its specs as several
+processes side by side through one runner, the same in every app, and keeps
+none of its own: `vendor/ReleaseKit/bin/spec-split`, from the Makefile of the
+folder that holds `spec/`, the app's own build of what its specs run beside
+it:
+
+```make
+# tools/example-tool/Makefile
+SPEC_PROCESSES ?= 8
+
+test: deps
+	../../vendor/ReleaseKit/bin/spec-split --processes $(SPEC_PROCESSES) --beside dev
+
+test-serial: dev                 # one process, for a single file or a debugger
+	crystal spec
+```
+
+`spec-split [--processes N] [--beside TARGET]... [--together FILE]...
+[--build-dir DIR] [--tmpdir DIR]`:
+
+| Word | What it is |
+|---|---|
+| `--processes N` | how many processes, a whole number above 0; the machine's cores (`sysctl -n hw.ncpu`) when not given. `1` is a plain run of the spec binary. An app sets its own count, as the example does, rather than take the cores: `make full-check` and a side-by-side `make check` run other checks beside its specs, which the cores' count would leave no room for. A run fails unless every listed example ran once, however many processes, so the Makefile variable that gives it needn't be in `RK_GATE_VARIABLES` |
+| `--beside TARGET` | a make target of this folder's Makefile built beside the specs, once for each (`dev`, the build of the program the specs run, say): letters, digits, `.`, `_` and `-`, never `spec-binary`, the spec build's own name |
+| `--together FILE` | a spec file, `spec/…_spec.cr` as it lies under the folder, once for each, whose examples all run in one process, dealt as one: a file whose examples share what one of them builds once a process (a store, a fixture) |
+| `--build-dir DIR` | where the spec binary, the logs and the kept times go, `DIR/spec-all` and `DIR/spec-split/`; `build` when not given, the app's own build folder |
+| `--tmpdir DIR` | the folder each process's `TMPDIR` is made under, its real path; `TMPDIR`, else `/tmp`, when not given. An app whose specs' sockets need a shorter path than the system's temp folder gives `/tmp`. One where a process's `TMPDIR` alone would reach a socket path's cap, 104 bytes, is refused before anything builds, saying so; a socket's own name is the specs', so one that only its name takes past the cap fails in the spec |
+
+In order:
+
+1. **The builds, side by side:** `crystal build -o DIR/spec-all` over every
+   `spec/**/*_spec.cr`, in order by name, and `make --no-print-directory
+   TARGET` for each `--beside`, through the kit's runner ("Running checks
+   side by side"), each with a log of its own in `DIR/spec-split/`, the
+   first failure stopping the rest and its log shown. No spec runs until
+   every one has passed, so a spec that runs the app's own program never
+   runs one older than the sources.
+2. **One process** (`--processes 1`) runs the spec binary once, plainly, as
+   `crystal spec` would, with the caller's environment, and exits with its
+   status: nothing below happens, and no time is kept.
+3. **The listing:** a dry run, `DIR/spec-all --dry-run --junit_output
+   DIR/spec-split/examples.xml`, lists every example, its place `FILE:LINE`
+   and its name, and runs none. One that fails, or lists none, fails the run.
+4. **The deal:** a place's figure is the lower median of its last 5 clean
+   runs' seconds, kept in `DIR/spec-split/durations.tsv`, so one run on a
+   loaded machine moves it little. The places with a figure go longest
+   first, each to the process with least so far, then those with none, round
+   the processes in turn. A loop's examples at one line are one place, timed
+   as their sum, and a `--together` file's places one unit, timed as the sum
+   of theirs.
+5. **The run:** every process at once, through the kit's runner, each
+   `DIR/spec-all --junit_output DIR/spec-split/shardI.xml --location
+   FILE:LINE…` for its places, its input `/dev/null` and its output in
+   `DIR/spec-split/shardI.log`, with:
+   - `TMPDIR` a folder of its own, `ROOT/rks.XXXX/I/`, `ROOT` the real path of
+     `--tmpdir`: short, since a Unix socket's path is capped at 104 bytes, and
+     its own real path, with no link or doubled slash in it, since specs
+     compare paths as written;
+   - `RK_SPEC_SHARED_DIR` one folder the run's every process shares, the dry
+     run's too ("Names");
+   - `SPEC_SPLIT`, Crystal's own slicing, unset, so each runs all it was
+     dealt. A plain run is the binary's own, `SPEC_SPLIT` and all, so an app
+     whose gates run it names `SPEC_SPLIT` in `RK_GATE_VARIABLES`.
+6. **The report:** a line for each process, then each failed one's
+   failures, then one for the run:
+
+   ```text
+   shard 0: 70 examples, 0 failures, 41 s
+   shard 1: 68 examples, 2 failures, 44 s
+   …
+
+   == shard 1 failed (exit 1); build/spec-split/shard1.log has its whole output
+   Failures:
+   …
+   crystal spec spec/example_spec.cr:12 # an example that failed
+   1081 examples in 16 processes, 46 s
+   ```
+
+7. **Exactly once:** the run fails unless the processes ran every example
+   the dry run listed, and no other, exactly once, by place and name as
+   their reports say, never by the count alone: one example run twice and
+   another never fail it though the count matches. The line says how many
+   of each, then names them, ten of each at most:
+
+   ```text
+   spec-split: the processes didn't run every listed example exactly once: 1 of the 1081 listed didn't run, and 1 ran more than once or weren't listed
+       didn't run: spec/example_spec.cr:30  an example
+       ran again: spec/example_spec.cr:12  another
+   ```
+
+8. **The times:** only a clean run, every process passed and every listed
+   example run once, adds its seconds to `durations.tsv`, a place's newest
+   first, 5 at most, written by rename; a place no longer listed is dropped.
+   Any other run says `spec-split: this run's times aren't kept; the next run
+   deals by the last clean runs'`. The file stays in the app's build folder,
+   so a checkout's next run deals by it, and a checkout with none deals
+   round the processes until it has some.
+
+It exits 0 when every process passed and every listed example ran once; 1
+when a build or a process failed, or the processes ran other than every
+listed example once, or the dry run failed or listed none; 2 for words it
+doesn't take, or when it can't run them (no `crystal` on `PATH`, no `spec/`
+or spec file there, a `--together` file that isn't one, a `--tmpdir` that
+isn't there or too long for a socket under it), refused before anything is
+built; with one process, the spec
+binary's own status. An interrupt stops every build and process, each in a
+process group of its own, and ends it by that signal (130 for Ctrl-C).
+
+It needs Crystal only where it runs. The kit's own test drives it with a
+stand-in `crystal` and a stand-in spec binary that takes Crystal's
+`--dry-run`, `--junit_output` and `--location`, so nothing the kit installs,
+vendors or checks asks for Crystal.
 
 ## The installer test
 

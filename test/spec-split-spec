@@ -12,15 +12,22 @@
 # no process; the times kept from a clean run alone, five at most; a failing
 # example, a process that dies, and a run that ran other than every listed
 # example once, each failing the run though the count matches; one process a
-# plain run; the build folder moved; and the refusals, before anything builds.
-# Every case runs under /bin/bash and this spec's bash.
+# plain run once its dry run listed an example, and failing when none is; a
+# TERM or a HUP to the splitter alone, mid-run or mid-dry-run, and a Ctrl-C,
+# each stopping every process, removing the run's folder, saying what it
+# stopped and ending the splitter by that signal; the build folder moved; and
+# the refusals, before anything builds, a --tmpdir that leaves a spec under
+# 64 bytes of a socket's path among them. Every case runs under /bin/bash and
+# this spec's bash.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-# Short, unlike other specs' folders: each process's TMPDIR is made under it,
-# and under macOS's own temp folder the spec's usual name took one past the
-# 104 bytes the splitter refuses.
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/rkss.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-spec-split-spec.XXXXXX")"
+# The folder each process's TMPDIR is made under, in /tmp, as an app's is:
+# under macOS's own temp folder, no process's TMPDIR leaves a spec the 64
+# bytes of a socket's path the splitter keeps for it. /tmp is a link there,
+# so the splitter is given it as written and takes its real path.
+rkt_short="$(mktemp -d /tmp/rkss.XXXXXX)"
+trap 'rm -rf "${rkt_tmp:?}" "${rkt_short:?}"; rkt_exit_guard' EXIT
 # As the splitter's own pwd says it: macOS's TMPDIR ends in a slash, which
 # mktemp doubles.
 rkt_tmp="$(cd "$rkt_tmp" && pwd)"
@@ -34,7 +41,7 @@ rkt_half_setup
 unset SPEC_SPLIT MAKELEVEL MAKEFLAGS MFLAGS
 system_path="/usr/bin:/bin:/usr/sbin:/sbin"
 export PATH="$rkt_tmp/bin:$system_path"
-mkdir -p "$rkt_tmp/bin" "$rkt_tmp/tmp"
+mkdir -p "$rkt_tmp/bin"
 
 # The stand-in app: the splitter and the runner where bin/vendor puts them,
 # and a tool folder holding spec/ and a Makefile with a build to run beside
@@ -114,6 +121,9 @@ EOF
 # It notes how it was run in RKT_STANDIN_LOGS/PID.run. RKT_FAILS fails the
 # examples at that place, RKT_SKIP runs none there, RKT_TWICE runs them twice,
 # RKT_CRASH dies there with no report, and RKT_DRY_FAILS fails the dry run.
+# RKT_HOLD holds every run but a dry one, and RKT_DRY_HOLD the dry run, each
+# noting "held" first, until RKT_RELEASE is there or RKT_RUNS has gone with
+# the spec's folder (60 s at most, against a hang): only a stop ends it sooner.
 cat >"$rkt_tmp/standin" <<'EOF'
 #!/bin/bash
 set -u
@@ -137,6 +147,11 @@ program=no
 printf 'dry=%s\ntmpdir=%s\nshared=%s\nsplit=%s\nprogram=%s\nlocations=%s\n' "$dry" "${TMPDIR:-}" \
   "${RK_SPEC_SHARED_DIR:-}" "${SPEC_SPLIT:-}" "$program" "$locations" >"$RKT_STANDIN_LOGS/$$.run"
 echo "spec ran" >>"$RKT_RUNS"
+if { $dry && [ -n "${RKT_DRY_HOLD:-}" ]; } || { ! $dry && [ -n "${RKT_HOLD:-}" ]; }; then
+  echo held >>"$RKT_RUNS"
+  deadline=$((SECONDS + 60))
+  while [ ! -e "$RKT_RELEASE" ] && [ -e "$RKT_RUNS" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+fi
 [ "$dry" = true ] || [ -z "${RK_SPEC_SHARED_DIR:-}" ] || : >"$RK_SPEC_SHARED_DIR/seen.$$"
 if $dry && [ -n "${RKT_DRY_FAILS:-}" ]; then
   echo "the stand-in's dry run failed"
@@ -240,10 +255,18 @@ fi
 EOF
 chmod +x "$rkt_tmp/bin/crystal" "$rkt_tmp/beside" "$rkt_tmp/standin"
 export RKT_RUNS="$rkt_tmp/runs" RKT_CALLS="$rkt_tmp/calls" RKT_STANDIN="$rkt_tmp/standin" \
-  RKT_STANDIN_LOGS="$rkt_tmp/standin-logs" RKT_BESIDE="$rkt_tmp/beside" TMPDIR="$rkt_tmp/tmp"
-# TMPDIR as written, through the link macOS's own temp folder is under, and
-# its real path, which each process's TMPDIR is made under.
+  RKT_STANDIN_LOGS="$rkt_tmp/standin-logs" RKT_BESIDE="$rkt_tmp/beside" RKT_RELEASE="$rkt_tmp/release" \
+  TMPDIR="$rkt_short"
+# TMPDIR as written, through the link /tmp is, and its real path, which each
+# process's TMPDIR is made under.
 real_tmp="$(cd "$TMPDIR" && pwd -P)"
+# Folders whose real path takes the longest TMPDIR of two processes,
+# ROOT/rks.XXXX/1/, 12 bytes past ROOT, to 39 bytes, leaving a spec 64 of
+# the 103 a socket's path may take, and to 40, leaving it 63.
+edge_pad=$((27 - ${#real_tmp} - 1))
+edge_fits="$TMPDIR/$(printf "%${edge_pad}s" "" | tr ' ' x)"
+edge_over="${edge_fits}x"
+mkdir -p "$edge_fits" "$edge_over"
 
 # Usage: split_at DIR [VAR=VALUE]... [-- WORD...]: the vendored splitter, run
 # in DIR by this half's bash with VAR=VALUE in its environment, what the
@@ -307,8 +330,63 @@ own_tmpdirs() {
     i=$((i + 1))
   done
 }
-no_run_left() { test -z "$(find "$rkt_tmp/tmp" -maxdepth 1 -name 'rks.*' | head -1)"; }
+no_run_left() { test -z "$(find "$TMPDIR" -maxdepth 1 -name 'rks.*' | head -1)"; }
 nothing_built() { test ! -s "$RKT_CALLS" && test "$(runs)" = 0; }
+# The pids of the stand-in spec binaries still running, each after a space:
+# each noted its run in a file named for its pid.
+standins_running() {
+  local file pid
+  for file in "$RKT_STANDIN_LOGS"/*.run; do
+    [ -f "$file" ] || continue
+    pid="${file##*/}"
+    pid="${pid%.run}"
+    ! kill -0 "$pid" 2>/dev/null || printf ' %s' "$pid"
+  done
+}
+
+# Usage: split_signalled SIGNAL HOLDS [VAR=VALUE]... [-- WORD...]: the
+# splitter, run as split runs it but in the background, in a process group
+# of its own, sent SIGNAL once HOLDS stand-ins hold, then waited for; sets
+# rkt_status, and left_running to the stand-ins still running once it ended.
+# INT goes to its group, as Ctrl-C sends it; TERM and HUP to the splitter
+# alone, as kill sends them, which a dry run in its group would never hear.
+# Every stand-in is let go after, and killed by its pid should it outlast 5 s.
+split_signalled() {
+  local sig="$1" holds="$2" vars=() pid deadline left
+  shift 2
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  [ $# -eq 0 ] || shift
+  : >"$RKT_RUNS"
+  : >"$RKT_CALLS"
+  rm -rf "${RKT_STANDIN_LOGS:?}" "${RKT_RELEASE:?}"
+  mkdir -p "$RKT_STANDIN_LOGS"
+  rm -f "$tool/build/program"
+  rkt_status=0
+  set -m
+  (cd "$tool" && exec env ${vars[@]+"${vars[@]}"} "$shell" "$splitter" "$@") >"$rkt_tmp/out" 2>&1 &
+  pid=$!
+  set +m
+  deadline=$((SECONDS + 60))
+  until [ "$(grep -cx held "$RKT_RUNS")" -ge "$holds" ]; do
+    if [ "$SECONDS" -ge "$deadline" ] || ! kill -0 "$pid" 2>/dev/null; then
+      echo "        $holds stand-ins never held: the signal comes now" >&2
+      break
+    fi
+    sleep 0.1
+  done
+  if [ "$sig" = INT ]; then kill -INT -- "-$pid" 2>/dev/null || true; else kill -s "$sig" "$pid" 2>/dev/null || true; fi
+  { wait "$pid" || rkt_status=$?; } 2>/dev/null
+  left_running="$(standins_running)"
+  : >"$RKT_RELEASE"
+  for left in $left_running; do
+    deadline=$((SECONDS + 5))
+    while kill -0 "$left" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+    kill -KILL "$left" 2>/dev/null || true
+  done
+}
 
 for shell in "${rkt_shells[@]}"; do
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
@@ -444,13 +522,45 @@ for shell in "${rkt_shells[@]}"; do
   split SPEC_SPLIT=1%3 -- --processes 1 --beside dev
   rkt_check "$v: passes, saying so" \
     eval 'test "$rkt_status" = 0 && rkt_says "==> Running the specs as one process: build/spec-all"'
-  rkt_check "$v: a plain run of the spec binary, after both builds: no dry run, no place, the caller's TMPDIR and SPEC_SPLIT" \
-    eval 'test "$(runs)/$(dry_runs)" = 1/0 && test "$(noted locations)" = " " && test "$(noted program)" = yes \
+  rkt_check "$v: a dry run, then a plain run of the spec binary, after both builds: no place, the caller's TMPDIR and SPEC_SPLIT for both" \
+    eval 'test "$(runs)/$(dry_runs)" = 2/1 && test "$(noted locations)" = " " && test "$(noted program)" = yes \
       && test "$(noted tmpdir)" = "$TMPDIR" && test "$(noted split)" = 1%3 && test -z "$(noted shared)"'
   rkt_check "$v: its own output" rkt_says "8 examples, 0 failures, 0 errors, 0 pending"
   rkt_check "$v: no times kept" test ! -e "$durations"
   split RKT_FAILS=spec/a_spec.cr:2 -- --processes 1
   rkt_check "$v: a failure: the spec binary's own status" test "$rkt_status" = 1
+  split_at "$app/empty" -- --processes 1
+  rkt_check "$v: one process, a dry run that lists nothing: fails, 1, the spec binary never run plainly" \
+    eval 'test "$rkt_status" = 1 && rkt_says "spec-split: the dry run listed no examples (build/spec-split/examples.xml)" \
+      && test "$(runs)/$(dry_runs)" = 1/1 && rkt_not_says "==> Running the specs as one process"'
+  split RKT_DRY_FAILS=1 -- --processes 1
+  rkt_check "$v: one process, a dry run that fails: fails, 1, showing its words" \
+    eval 'test "$rkt_status" = 1 && rkt_says "spec-split: the dry run listing the examples exited 1" \
+      && rkt_says "the stand-in'"'"'s dry run failed" && test "$(runs)" = 1'
+
+  echo "spec-split ($v): an interrupt"
+  # Every process holds until the signal, so each is stopped by it.
+  for sig in TERM HUP INT; do
+    case "$sig" in TERM) want=143 ;; HUP) want=129 ;; INT) want=130 ;; esac
+    split_signalled "$sig" 2 RKT_HOLD=1 -- --processes 2
+    rkt_check "$v: $sig mid-run: the splitter ends by it ($want)" test "$rkt_status" = "$want"
+    rkt_check "$v: $sig mid-run: ...no process left running" test -z "$left_running"
+    rkt_check "$v: $sig mid-run: ...no run folder left" no_run_left
+    rkt_check "$v: $sig mid-run: ...saying what it stopped" \
+      rkt_says "Interrupted: stopped shard0, shard1. Logs: build/spec-split"
+  done
+  for sig in TERM HUP; do
+    case "$sig" in TERM) want=143 ;; HUP) want=129 ;; esac
+    split_signalled "$sig" 1 RKT_DRY_HOLD=1 -- --processes 2
+    rkt_check "$v: $sig mid-dry-run: the splitter ends by it ($want), the dry run stopped, no process run" \
+      eval 'test "$rkt_status" = "$want" && test -z "$left_running" && test "$(runs)" = 1'
+    rkt_check "$v: $sig mid-dry-run: ...no run folder left, saying what it stopped" \
+      eval 'no_run_left && rkt_says "Interrupted: stopped dry-run. Logs: build/spec-split"'
+  done
+  split_signalled TERM 1 RKT_DRY_HOLD=1 -- --processes 1
+  rkt_check "$v: TERM mid-dry-run of one process: ends by it (143), the dry run stopped, no plain run" \
+    eval 'test "$rkt_status" = 143 && test -z "$left_running" && test "$(runs)" = 1 \
+      && rkt_says "Interrupted: stopped dry-run. Logs: build/spec-split"'
 
   echo "spec-split ($v): the build folder and the number of processes"
   split -- --processes 2 --build-dir out
@@ -488,7 +598,13 @@ for shell in "${rkt_shells[@]}"; do
   mkdir -p "$deep"
   split -- --processes 2 --tmpdir "$deep"
   rkt_check "$v: --tmpdir too long for any socket under a process's TMPDIR" \
-    refused "and a Unix socket's path is capped at 104, so no spec could make one there; give a shorter --tmpdir, such as /tmp"
+    refused "and a Unix socket's path is capped at 103, which leaves less than the 64 a spec is given for the folder and socket it makes there; give a shorter --tmpdir, such as /tmp"
+  split -- --processes 2 --tmpdir "$edge_over"
+  rkt_check "$v: --tmpdir leaving a spec 63 bytes under a process's TMPDIR" \
+    eval 'test "$edge_pad" -ge 1 && refused "spec-split: each process'"'"'s TMPDIR under $real_tmp/${edge_over##*/} would be 40 bytes long"'
+  split -- --processes 2 --tmpdir "$edge_fits"
+  rkt_check "$v: ...and one leaving it 64: passes" \
+    eval 'test "$edge_pad" -ge 1 && test "$rkt_status" = 0 && test -z "$(find "$edge_fits" -mindepth 1 | head -1)"'
   split PATH="$system_path" -- --processes 2
   rkt_check "$v: no crystal on PATH" refused "spec-split: crystal isn't on PATH, so the specs can't be built"
   split_at "$app/nospecfolder" -- --processes 2

@@ -7,23 +7,26 @@
 # them out by the time each took, longest first, each to the process with
 # least so far, an example with no time yet going round the processes in turn;
 # and runs each process's own with Crystal's --location FILE:LINE, in a TMPDIR
-# of its own, kept short, since a Unix socket's path is capped at 104 bytes.
-# It fails the run unless every listed example ran exactly once. An example's
-# time is the lower median of its last 5 clean runs, kept in the app's build
-# folder: only a run whose every process passed and ran every listed example
-# once keeps its times. One process is a plain run of the spec binary.
-# bin/vendor copies it into an app, whose Makefile runs it from the folder
-# that holds spec/:
+# of its own, kept short, since Crystal caps a Unix socket's path at 103 bytes
+# and a spec takes up to 64 of them under it. It fails the run unless every
+# listed example ran exactly once. An example's time is the lower median of
+# its last 5 clean runs, kept in the app's build folder: only a run whose
+# every process passed and ran every listed example once keeps its times. One
+# process is a plain run of the spec binary, once a dry run has listed an
+# example. bin/vendor copies it into an app, whose Makefile runs it from the
+# folder that holds spec/:
 #
 #   vendor/ReleaseKit/bin/spec-split [--processes N] [--beside TARGET]...
 #       [--together FILE]... [--build-dir DIR] [--tmpdir DIR]
 #
-# Builds and processes run through scripts/side-by-side.sh, each in a process
-# group of its own. Exit 0 every process passed and every listed example ran
-# once; 1 a build or a process failed, the processes ran other than every
-# listed example once, or the dry run listed none; 2 it couldn't run them; one
-# process, the spec binary's own status; an interrupt stops every build and
-# process and ends it by that signal (130 for Ctrl-C).
+# Builds, the dry run and processes run through scripts/side-by-side.sh, each
+# in a process group of its own. Exit 0 every process passed and every listed
+# example ran once; 1 a build or a process failed, the processes ran other
+# than every listed example once, or the dry run failed or listed none; 2 it
+# couldn't run them; one process, the spec binary's own status; an interrupt
+# (INT, TERM or HUP) stops every build, the dry run and every process,
+# removes the run's folder and ends it by that signal (130 for Ctrl-C, 143
+# for TERM, 129 for HUP).
 set -euo pipefail
 
 rksp_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -92,17 +95,64 @@ if [ "$rksp_n" != 1 ]; then
   # then its own real path, with no link and no doubled slash in it.
   rksp_root="$(cd "$rksp_tmp" 2>/dev/null && pwd -P)" \
     || rksp_refuse "the folder for each process's TMPDIR, $rksp_tmp, isn't there"
-  # The longest TMPDIR a process gets: at the cap, no socket under it can be made.
+  # The longest TMPDIR a process gets, with room under it for a spec's socket:
+  # Crystal refuses a path past 103 bytes (a socket address's 104, less its
+  # closing NUL), and a spec makes its socket in a folder of its own there,
+  # the longest seen 54 bytes past the TMPDIR (a folder named for its tool and
+  # a number, two folders below it, then the socket). 64 leaves it some more.
   rksp_longest="${rksp_root%/}/rks.XXXX/$((rksp_n - 1))/"
-  [ "${#rksp_longest}" -lt 104 ] \
-    || rksp_refuse "each process's TMPDIR under $rksp_root would be ${#rksp_longest} bytes long, and a Unix socket's path is capped at 104, so no spec could make one there; give a shorter --tmpdir, such as /tmp"
+  [ $((${#rksp_longest} + 64)) -le 103 ] \
+    || rksp_refuse "each process's TMPDIR under $rksp_root would be ${#rksp_longest} bytes long, and a Unix socket's path is capped at 103, which leaves less than the 64 a spec is given for the folder and socket it makes there; give a shorter --tmpdir, such as /tmp"
 fi
 
 rksp_binary="$rksp_build/spec-all"
 rksp_logs="$rksp_build/spec-split"
 rksp_durations="$rksp_logs/durations.tsv"
 mkdir -p "$rksp_logs"
-rm -f "${rksp_logs:?}"/shard* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/examples.log"
+rm -f "${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out"
+
+# The run's folder, once made, goes however the run ends: at its exit, and on
+# an interrupt (INT, TERM or HUP), which then ends it by that same signal.
+# MEASURED (bash 3.2 and 5.3): with no trap of its caller's, the runner ends
+# its caller by sending a TERM or a HUP again with the default put back, and
+# the shell then ends without running its EXIT trap, so the folder stayed;
+# and a dry run in the foreground outlived a TERM or a HUP sent to this
+# script alone.
+rksp_run=""
+rksp_quiet=""
+# shellcheck disable=SC2329 # run by the traps below
+rksp_clean() {
+  [ -z "$rksp_run" ] || rm -rf "${rksp_run:?}"
+  rksp_run=""
+}
+# Usage: rksp_interrupt SIGNAL: the runner's line for the interrupt shown, as
+# its lines went to a file; the run's folder removed; then SIGNAL again, with
+# no trap for it, so whoever ran this sees it end by SIGNAL. The runner runs
+# it, once every job has stopped, for one that comes during a run of its.
+# shellcheck disable=SC2329 # run by the traps below
+rksp_interrupt() {
+  trap '' INT TERM HUP
+  if [ -n "$rksp_quiet" ]; then sed -n '/^Interrupted/p' "$rksp_quiet" >&2 || true; fi
+  rksp_clean
+  trap - "$1"
+  kill -s "$1" "$$"
+}
+trap rksp_clean EXIT
+trap 'rksp_interrupt INT' INT
+trap 'rksp_interrupt TERM' TERM
+trap 'rksp_interrupt HUP' HUP
+
+# Usage: rksp_quietly NAME...: the jobs NAME... through the runner, its own
+# lines in a file rather than shown, since what follows reports on each job;
+# an interrupt's line is shown all the same. Sets rksp_status to the runner's.
+rksp_quietly() {
+  rksp_quiet="$rksp_logs/runner.out"
+  set +e
+  rk_side_by_side "$rksp_logs" "$@" >"$rksp_quiet"
+  rksp_status=$?
+  set -e
+  rksp_quiet=""
+}
 
 # The builds, side by side: the spec binary, and each --beside target. A spec
 # binary only names the program it runs, so no spec starts until both are
@@ -122,14 +172,6 @@ rk_side_by_side --stop-on-failure "$rksp_logs" spec-binary ${rksp_beside[@]+"${r
 rksp_status=$?
 set -e
 [ "$rksp_status" = 0 ] || exit "$rksp_status"
-
-if [ "$rksp_n" = 1 ]; then
-  echo "==> Running the specs as one process: $rksp_binary"
-  exec "$rksp_binary"
-fi
-
-rksp_run="$(mktemp -d "${rksp_root%/}/rks.XXXX")"
-trap 'rm -rf "${rksp_run:?}"' EXIT
 
 # A JUnit report's examples, a line each: FILE:LINE, a tab, its seconds (none
 # in a dry run's), a tab, its name as the report writes it. FILE is relative
@@ -218,25 +260,51 @@ rksp_keep() {
   '
 }
 
-# Every example, without running one. The run's shared folder is the dry
-# run's too, and SPEC_SPLIT, Crystal's own slicing, is no process's: each runs
-# exactly what it is dealt.
-mkdir -p "$rksp_run/list" "$rksp_run/shared"
-export RK_SPEC_SHARED_DIR="$rksp_run/shared"
-unset SPEC_SPLIT
-rksp_status=0
-TMPDIR="$rksp_run/list/" "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml" \
-  >"$rksp_logs/examples.log" 2>&1 </dev/null || rksp_status=$?
+# Every example, without running one: a dry run, through the runner, so an
+# interrupt stops it as it stops a process. Split, it runs in the run's
+# folder, whose shared folder is the dry run's too, and SPEC_SPLIT, Crystal's
+# own slicing, is no process's: each runs exactly what it is dealt. One
+# process lists with the caller's own environment, as its plain run then runs,
+# so a run of none fails as a split one does.
+if [ "$rksp_n" != 1 ]; then
+  rksp_run="$(mktemp -d "${rksp_root%/}/rks.XXXX")"
+  mkdir -p "$rksp_run/list" "$rksp_run/shared"
+  export RK_SPEC_SHARED_DIR="$rksp_run/shared"
+  unset SPEC_SPLIT
+fi
+rk_job() {
+  if [ -n "$rksp_run" ]; then
+    TMPDIR="$rksp_run/list/" "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml"
+  else
+    "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml"
+  fi
+}
+rksp_quietly dry-run
+if [ "$rksp_status" -gt 1 ]; then
+  cat "$rksp_logs/runner.out"
+  exit "$rksp_status"
+fi
 if [ "$rksp_status" != 0 ]; then
-  echo "spec-split: the dry run listing the examples exited $rksp_status; the end of its output ($rksp_logs/examples.log):" >&2
-  tail -n 40 "$rksp_logs/examples.log" >&2
+  rksp_code="?"
+  read -r rksp_code _ <"$rksp_logs/dry-run.status" || true
+  echo "spec-split: the dry run listing the examples exited ${rksp_code:-?}; the end of its output ($rksp_logs/dry-run.log):" >&2
+  tail -n 40 "$rksp_logs/dry-run.log" >&2
   exit 1
 fi
-rksp_examples "$rksp_logs/examples.xml" >"$rksp_run/listed"
-rksp_listed="$(awk 'END { print NR }' "$rksp_run/listed")"
+if [ -n "$rksp_run" ]; then
+  rksp_examples "$rksp_logs/examples.xml" >"$rksp_run/listed"
+  rksp_listed="$(awk 'END { print NR }' "$rksp_run/listed")"
+else
+  rksp_listed="$(rksp_examples "$rksp_logs/examples.xml" | awk 'END { print NR }')"
+fi
 if [ "$rksp_listed" = 0 ]; then
   echo "spec-split: the dry run listed no examples ($rksp_logs/examples.xml)" >&2
   exit 1
+fi
+
+if [ "$rksp_n" = 1 ]; then
+  echo "==> Running the specs as one process: $rksp_binary"
+  exec "$rksp_binary"
 fi
 cut -f1 "$rksp_run/listed" >"$rksp_run/places"
 
@@ -310,13 +378,9 @@ while [ "$rksp_i" -lt "$rksp_n" ]; do
 done
 echo "==> Running $rksp_listed examples as $rksp_n processes side by side"
 rksp_started=$SECONDS
-# The runner's own lines go to a file: the report below says each process's.
-set +e
-rk_side_by_side "$rksp_logs" "${rksp_names[@]}" >"$rksp_run/side-by-side.out"
-rksp_status=$?
-set -e
+rksp_quietly "${rksp_names[@]}"
 if [ "$rksp_status" -gt 1 ]; then
-  cat "$rksp_run/side-by-side.out"
+  cat "$rksp_logs/runner.out"
   exit "$rksp_status"
 fi
 

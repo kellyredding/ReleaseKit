@@ -569,10 +569,23 @@ says how in its README commit.
   of Crystal (its flags, its JUnit report's attributes, its summary line)
   changes the stand-in in the same commit. It reads each attribute of a
   report's `testcase` on its own, never in an order, and takes a file's
-  path as Crystal writes it, from the folder's real path. Its builds and its
-  processes run through `rk_side_by_side`, so an interrupt stops every one
-  of them, and its processes' own lines go to a file rather than the
-  terminal, its report saying each one's. It holds a run to every listed
+  path as Crystal writes it, from the folder's real path. Its builds, its dry
+  run and its processes run through `rk_side_by_side`, so an interrupt stops
+  every one of them: a dry run in the foreground outlived a TERM or a HUP sent
+  to the splitter alone (MEASURED, `/bin/bash` 3.2 and bash 5.3, with the
+  stand-in and with Crystal). The runner's own lines for the dry run and the
+  processes go to a file rather than the terminal, its report saying each
+  one's, so its trap for INT, TERM and HUP shows the runner's line for an
+  interrupt from there, on stderr. That trap is the splitter's own, which the
+  runner runs once every job has stopped: it removes the run's folder, then
+  sends the signal again with no trap for it. MEASURED (both bashes, both
+  again): without it, the runner sent a TERM or a HUP again with the default
+  back, and the shell ended without its EXIT trap, leaving the folder. A
+  process's `TMPDIR` must leave a spec 64 of the 103 bytes Crystal takes for
+  a socket's path (MEASURED, Crystal 1.18: 104 refused), since a spec makes
+  its socket in a folder of its own under it, the longest seen 54 bytes past
+  it; under macOS's own temp folder none does, so the spec's processes'
+  folders are under `/tmp`, as an app's are. It holds a run to every listed
   example exactly once by place and name, never by the count alone: a
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or

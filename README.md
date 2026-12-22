@@ -3120,7 +3120,7 @@ it:
 SPEC_PROCESSES ?= 8
 
 test: deps
-	../../vendor/ReleaseKit/bin/spec-split --processes $(SPEC_PROCESSES) --beside dev
+	../../vendor/ReleaseKit/bin/spec-split --processes $(SPEC_PROCESSES) --beside dev --tmpdir /tmp
 
 test-serial: dev                 # one process, for a single file or a debugger
 	crystal spec
@@ -3131,11 +3131,11 @@ test-serial: dev                 # one process, for a single file or a debugger
 
 | Word | What it is |
 |---|---|
-| `--processes N` | how many processes, a whole number above 0; the machine's cores (`sysctl -n hw.ncpu`) when not given. `1` is a plain run of the spec binary. An app sets its own count, as the example does, rather than take the cores: `make full-check` and a side-by-side `make check` run other checks beside its specs, which the cores' count would leave no room for. A run fails unless every listed example ran once, however many processes, so the Makefile variable that gives it needn't be in `RK_GATE_VARIABLES` |
+| `--processes N` | how many processes, a whole number above 0; the machine's cores (`sysctl -n hw.ncpu`) when not given. `1` is a plain run of the spec binary, once a dry run has listed an example. An app sets its own count, as the example does, rather than take the cores: `make full-check` and a side-by-side `make check` run other checks beside its specs, which the cores' count would leave no room for. A run fails unless every listed example ran once, however many processes, so the Makefile variable that gives it needn't be in `RK_GATE_VARIABLES` |
 | `--beside TARGET` | a make target of this folder's Makefile built beside the specs, once for each (`dev`, the build of the program the specs run, say): letters, digits, `.`, `_` and `-`, never `spec-binary`, the spec build's own name |
 | `--together FILE` | a spec file, `spec/…_spec.cr` as it lies under the folder, once for each, whose examples all run in one process, dealt as one: a file whose examples share what one of them builds once a process (a store, a fixture) |
 | `--build-dir DIR` | where the spec binary, the logs and the kept times go, `DIR/spec-all` and `DIR/spec-split/`; `build` when not given, the app's own build folder |
-| `--tmpdir DIR` | the folder each process's `TMPDIR` is made under, its real path; `TMPDIR`, else `/tmp`, when not given. An app whose specs' sockets need a shorter path than the system's temp folder gives `/tmp`. One where a process's `TMPDIR` alone would reach a socket path's cap, 104 bytes, is refused before anything builds, saying so; a socket's own name is the specs', so one that only its name takes past the cap fails in the spec |
+| `--tmpdir DIR` | the folder each process's `TMPDIR` is made under, its real path; `TMPDIR`, else `/tmp`, when not given. Crystal caps a Unix socket's path at 103 bytes, and a spec makes its socket under its process's `TMPDIR`, in a folder of its own, so the longest `TMPDIR` a process gets must leave a spec 64 of them: one that leaves fewer is refused before anything builds, saying so. macOS's own temp folder always leaves fewer, so an app gives `/tmp`, as the example does; a socket whose own name takes more than 64 bytes fails in the spec |
 
 In order:
 
@@ -3146,12 +3146,15 @@ In order:
    first failure stopping the rest and its log shown. No spec runs until
    every one has passed, so a spec that runs the app's own program never
    runs one older than the sources.
-2. **One process** (`--processes 1`) runs the spec binary once, plainly, as
-   `crystal spec` would, with the caller's environment, and exits with its
-   status: nothing below happens, and no time is kept.
-3. **The listing:** a dry run, `DIR/spec-all --dry-run --junit_output
-   DIR/spec-split/examples.xml`, lists every example, its place `FILE:LINE`
+2. **The listing:** a dry run, `DIR/spec-all --dry-run --junit_output
+   DIR/spec-split/examples.xml`, through the kit's runner, its output in
+   `DIR/spec-split/dry-run.log`, lists every example, its place `FILE:LINE`
    and its name, and runs none. One that fails, or lists none, fails the run.
+3. **One process** (`--processes 1`) lists with the caller's environment, as
+   its plain run will run, so a run of no examples fails as a split one
+   does; then it runs the spec binary once, plainly, as `crystal spec` would,
+   with the caller's environment, and exits with its status: nothing below
+   happens, and no time is kept.
 4. **The deal:** a place's figure is the lower median of its last 5 clean
    runs' seconds, kept in `DIR/spec-split/durations.tsv`, so one run on a
    loaded machine moves it little. The places with a figure go longest
@@ -3164,9 +3167,9 @@ In order:
    FILE:LINE…` for its places, its input `/dev/null` and its output in
    `DIR/spec-split/shardI.log`, with:
    - `TMPDIR` a folder of its own, `ROOT/rks.XXXX/I/`, `ROOT` the real path of
-     `--tmpdir`: short, since a Unix socket's path is capped at 104 bytes, and
+     `--tmpdir`: short, since a Unix socket's path is capped at 103 bytes, and
      its own real path, with no link or doubled slash in it, since specs
-     compare paths as written;
+     compare paths as written; the dry run's is `ROOT/rks.XXXX/list/`;
    - `RK_SPEC_SHARED_DIR` one folder the run's every process shares, the dry
      run's too ("Names");
    - `SPEC_SPLIT`, Crystal's own slicing, unset, so each runs all it was
@@ -3209,13 +3212,17 @@ In order:
 
 It exits 0 when every process passed and every listed example ran once; 1
 when a build or a process failed, or the processes ran other than every
-listed example once, or the dry run failed or listed none; 2 for words it
-doesn't take, or when it can't run them (no `crystal` on `PATH`, no `spec/`
-or spec file there, a `--together` file that isn't one, a `--tmpdir` that
-isn't there or too long for a socket under it), refused before anything is
-built; with one process, the spec
-binary's own status. An interrupt stops every build and process, each in a
-process group of its own, and ends it by that signal (130 for Ctrl-C).
+listed example once, or the dry run failed or listed none, with one process
+too; 2 for words it doesn't take, or when it can't run them (no `crystal` on
+`PATH`, no `spec/` or spec file there, a `--together` file that isn't one, a
+`--tmpdir` that isn't there or leaves a spec fewer than 64 bytes for a
+socket under it), refused before anything is built; with one process, once
+its dry run has listed an example, the spec binary's own status. An
+interrupt, INT, TERM or HUP, whether it reaches the whole process group, as
+Ctrl-C does, or this script alone, as `kill` does, stops every build, the
+dry run and every process, each in a process group of its own, says what it
+stopped, removes the run's folder, and ends it by that signal
+(130 for Ctrl-C, 143 for TERM, 129 for HUP).
 
 It needs Crystal only where it runs. The kit's own test drives it with a
 stand-in `crystal` and a stand-in spec binary that takes Crystal's

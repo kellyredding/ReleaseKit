@@ -457,19 +457,57 @@ RK_PREVIOUS_VERSION="$rki_previous" RK_FIRST_INSTALL="$rki_first"
 
 rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
 
-# A release is up to date when it is the same commit with no local edits.
+# Usage: rki_unusable PATH: whether PATH isn't there or can't be run, saying which.
+rki_unusable() {
+  if [[ -x "$1" ]]; then return 1; fi
+  if [[ -e "$1" ]]; then printf "%s (can't be run)" "$1"; else printf '%s (missing)' "$1"; fi
+}
+# Says the first file missing or not runnable of just what installing this
+# archive puts in place, so an install mends it and the next run is up to date.
+rki_needs_repair() {
+  local rki_b rki_a rki_p rki_f rki_to
+  for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+    if rki_unusable "$RK_BIN_DIR/$rki_b"; then return 0; fi
+  done
+  # A link of the person's own to something that runs is left as it is.
+  for rki_b in "${rki_binaries[@]}"; do
+    if rki_unusable "$RK_LOCAL_BIN/$rki_b"; then return 0; fi
+  done
+  for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
+    if rki_unusable "$RK_APPS_DIR/$rki_a"; then return 0; fi
+    rki_f="$rki_a/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$rki_pkg/$rki_a/Contents/Info.plist" </dev/null 2>/dev/null || true)"
+    if [[ -x "$rki_pkg/$rki_f" ]] && rki_unusable "$RK_APPS_DIR/$rki_f"; then return 0; fi
+  done
+  for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
+    [[ -e "$rki_pkg/$rki_p" ]] || continue
+    while IFS= read -r -d '' rki_f; do
+      rki_to="$RK_ROOT_DIR/${rki_f#"$rki_pkg/"}"
+      # One the archive holds as a link, or not to be run, need only be there.
+      if [[ -e "$rki_to" || -L "$rki_to" ]] && [[ -L "$rki_f" || ! -x "$rki_f" ]]; then continue; fi
+      if rki_unusable "$rki_to"; then return 0; fi
+    done < <(find "$rki_pkg/$rki_p" ! -type d -print0)
+  done
+}
+
+# A release is up to date when it is the same commit with no local edits, and
+# all it installs is in place and can be run.
 # --from always installs, because a local archive is installed on purpose.
-if [[ -z "$rki_from" ]] && ! $rki_force && ! $rki_preview \
+rki_repairs=""
+if [[ -z "$rki_from" ]] && ! $rki_force \
    && [[ "$rki_cur_commit" == "$rki_new_commit" && "$rki_cur_dirty" != "true" ]]; then
-  rk_say "${rki_green}$RK_DISPLAY_NAME is up to date: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")${rki_nc}"
-  rki_installed=true
-  exit 0
+  rki_repairs="$(rki_needs_repair)"
+  if [[ -z "$rki_repairs" ]] && ! $rki_preview; then
+    rk_say "${rki_green}$RK_DISPLAY_NAME is up to date: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")${rki_nc}"
+    rki_installed=true
+    exit 0
+  fi
 fi
 
 rk_say "${rki_bold}$([[ "$rki_cur_version" == "not installed" ]] && echo Installing || echo Updating) $RK_DISPLAY_NAME${rki_nc}"
 rk_step "From:      $rki_source"
 rk_step "Installed: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")"
 rk_step "New:       $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_new_dirty")"
+[[ -z "$rki_repairs" ]] || rk_step "Repairs:   $rki_repairs"
 # Several binaries in one line, as they differ only in their last word.
 if (( ${#rki_binaries[@]} > 1 )); then
   rk_step "Binaries:  ${#rki_binaries[@]} in $RK_BIN_DIR (linked into $RK_LOCAL_BIN)"

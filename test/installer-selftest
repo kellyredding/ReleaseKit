@@ -8,7 +8,8 @@
 # assembled installer installs both and passes. A helper (RK_HELPERS) is
 # installed and held absent from .local/bin, and to RULES.md's rule 12 by
 # --helper; installers that keep the record in the bin folder, put the helper
-# outside it, copy it over the old one or link it fail. A file the app
+# outside it, copy it over the old one or link it fail, as do installers that
+# call a release up to date with a file gone or unable to run. A file the app
 # retires (--retired), removed by its hook before the record or named in
 # RK_RETIRED_PATHS, passes; left, or
 # removed only as a file and not as a link, it fails; and a retired path
@@ -202,6 +203,32 @@ if ! grep -q '^ok    2 --from installs: 1 expected path(s), 1 helper(s) unlinked
   cat "$scratch/out" >&2
   st_fail "checks 2 and 4 did not hold the helper to rule 12"
 fi
+grep -q '^ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), Applications/Sample Viewer.app (deleted)$' "$scratch/out" \
+  || { cat "$scratch/out" >&2; st_fail "check 3 did not break and see put back each of what the sample installs"; }
+# Installers that judge up to date wrongly, one way each: by the record alone,
+# by whether a file is there and never whether it runs, and with no look at the
+# bundles or the links; and one whose repair leaves the file gone.
+# shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
+{
+  sed 's|^  rki_repairs="\$(rki_needs_repair)"$|  rki_repairs=""|' "$helper_app/install.sh" >"$scratch/by-record.sh"
+  sed 's|^  if \[\[ -x "\$1" \]\]; then return 1; fi$|  if [[ -e "$1" ]]; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-presence.sh"
+  sed 's|^    if rki_unusable "\$RK_APPS_DIR/\$rki_a"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-bundles.sh"
+  sed 's|^    if rki_unusable "\$RK_LOCAL_BIN/\$rki_b"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-links.sh"
+  sed 's|^cp "\$rki_pkg/manifest.json" "\$rki_record"$|&; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi|' \
+    "$helper_app/install.sh" >"$scratch/never-mended.sh"
+}
+# Usage: st_misjudges NAME WHAT SAYS
+st_misjudges() {
+  echo "installer-selftest: an installer $2"
+  ! cmp -s "$helper_app/install.sh" "$scratch/$1.sh" || st_fail "the $1 installer is the assembled one"
+  st_helper "$scratch/$1.sh" --helper .sample-tool/bin/sample-update
+  st_helper_fails "3 the release run left $3"
+}
+st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (deleted)"
+st_misjudges by-presence "up to date with a helper that can't be run" ".sample-tool/bin/sample-update broken (no execute bit)"
+st_misjudges no-bundles "up to date with its bundle gone" "Applications/Sample Viewer.app broken (deleted)"
+st_misjudges no-links "up to date with its command's link gone" ".local/bin/sample-tool broken (deleted)"
+st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (deleted)"
 # Installers of the app's own that break rule 12 one way each, made from the
 # assembled one.
 # shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
@@ -210,7 +237,7 @@ fi
   sed -e 's|"\$RK_BIN_DIR/\.\$rki_h\.new"|"$RK_ROOT_DIR/.$rki_h.new"|g' \
     -e 's|^\(  mv -f "\$RK_ROOT_DIR/\.\$rki_h\.new"\) "\$RK_BIN_DIR/\$rki_h"$|\1 "$RK_ROOT_DIR/$rki_h"|' \
     "$helper_app/install.sh" >"$scratch/helper-outside-bin.sh"
-  sed 's|^  mv -f "\$RK_BIN_DIR/\.\$rki_h\.new" "\$RK_BIN_DIR/\$rki_h"$|  cp "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"|' \
+  sed 's|^  mv -f "\$RK_BIN_DIR/\.\$rki_h\.new" "\$RK_BIN_DIR/\$rki_h"$|  cp "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"; chmod 755 "$RK_BIN_DIR/$rki_h"|' \
     "$helper_app/install.sh" >"$scratch/helper-copied.sh"
 }
 for st_variant in record-in-bin helper-outside-bin helper-copied; do

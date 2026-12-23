@@ -30,8 +30,23 @@ breaking changes in minor versions while the major version is zero.
 
 ### What the next release breaks
 
-Nothing so far: an app moving from 0.10 changes nothing. What it adds, each
-additive:
+An app moving from 0.10 changes what this touches:
+
+- **A release is up to date only with all it installs there and able to run**
+  (`RULES.md`, rule 6; "The installer"): an update of an install missing a
+  binary, a helper, a bundle, a command's link or an installed path, or
+  holding one that can't be run, now installs the same release again, where
+  0.10 said it was up to date and left it. Its summary has one line more then,
+  `Repairs:   PATH (missing)` or `(can't be run)`. `make install-test`'s check
+  3 holds every app's installer to it, and prints a second line. An app with
+  an assembled installer changes nothing but its vendored copy and the
+  `install.sh` assembled from it. One that keeps its own `install.sh`
+  (`installer=own`) and judges by its record alone now fails that check: it
+  looks at what it installs too before it says "up to date". An
+  `rk_before_record` that removes something the installer installs would have
+  every update install again, so such an app stops shipping the file instead.
+
+What it adds, each additive:
 
 - **An app's other launch agents are restarted and said by their own name
   and command** (`RK_EXTRA_LAUNCH_AGENTS`, "The installer"). An app that
@@ -940,6 +955,22 @@ Helper now, …"), then, when it must be restarted now and names a command,
 "Restart Example Helper with: example-tool helper restart". An element that
 breaks those rules is refused before anything. An app that sets none gets
 the lines above, word for word.
+
+A release run (no `--from`, no `--force`) of the commit the record names, with
+no local edits, says "APP is up to date" and installs nothing, but only once it
+has looked at what installing that archive puts in place: each binary and
+helper there and executable, each command's link in `~/.local/bin` reaching
+something that runs, each bundle there with its main executable, and each file
+of `RK_INSTALLED_PATHS` the archive holds. When one is missing or can't be run
+it goes on and installs, exactly as `--force` does, a running copy restarted
+or named as above, and its summary says why in one line, the first it found:
+`Repairs:   PATH (missing)`, or `(can't be run)`. A preview shows the same
+line. The next run is up to date. It looks at no signature and no contents,
+which are the doctor's to check, and never takes for missing a retired path, a
+binary the installer no longer names or a path the archive doesn't hold. A link
+of the person's own there, to something else that runs, is left as it is; a
+link or bundle the person removed or moved is put back, as every update puts it
+back.
 
 An archive without a binary or helper the installer names, or without a
 bundle its manifest's `bundles` lists, is refused, nothing installed: a
@@ -3266,7 +3297,10 @@ fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
 (which only shows and verifies). `gh` and `curl` serve the archive as the
 latest release, `curl` at the release's download URLs alone, so nothing
 reaches the network either way; check 3 requires the release run to fetch
-the way `--fetch` says. `--certificate` makes every signature the fake
+the way `--fetch` says, then deletes in turn the binary `--version-cmd` runs,
+its link, each helper and each of the archive's bundles, and takes each
+helper's execute bit away, and requires the release run to put each back and
+the one after to be up to date (`RULES.md`, rule 6). `--certificate` makes every signature the fake
 `codesign` shows have that certificate (DER, as
 `codesign --extract-certificates` writes it), and `--authority` shows each as
 signed by that name, `--verify` staying the real one's: an installer that
@@ -3427,7 +3461,7 @@ the same in every app:
   does: every app's checkout holds the default markers, so another app's is
   refused in one line before anything runs, "Error: PATH is not a checkout of
   APP: its install.sh doesn't name both OWNER/NAME and ASSET." **`preview`** changes nothing, **`force`** reinstalls
-  when up to date, and **`help`** prints the help. Each takes the bare or the
+  when up to date (an install missing a file isn't: "The installer"), and **`help`** prints the help. Each takes the bare or the
   `--` spelling alike (`local`, `--force`), and `help` takes `-h` as well.
 - **The exit status** is the installer's, or the package script's when that
   fails; 0 for help; 1 for a refusal of its own (no `gh` or `curl` on `PATH`,

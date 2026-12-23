@@ -127,12 +127,12 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are eighteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
-  spec three, the vendor spec three and the install-core spec four,
+  spec three, the vendor spec three and the install-core spec five,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
   `test/vendor-{assembled,update,own}-spec` and
-  `test/install-core-{closing,paths,harness,helper}-spec`, so they run side by side. Each has
+  `test/install-core-{closing,paths,harness,helper,repair}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
@@ -416,6 +416,14 @@ says how in its README commit.
   reads it from the `update-forward.sh` beside it, which `bin/check` holds to
   the same tag, and `test/update-forward-spec` holds it to the README's status
   line, so pointing the README at a new version changes it too.
+- What the installer checks before it says "up to date" (`rki_needs_repair`)
+  is exactly what its install step writes from the archive it has just read,
+  which is the recorded commit's: anything it can name that an install
+  wouldn't put right would install again on every update. So neither list
+  alone will do. `install.sh` comes from the default branch, so its own names
+  may be newer than the release, and the record's may hold a binary the app
+  has since retired; a record from an older kit lists less. A new kind of
+  file the core installs is added to both, and to `test/install-core-repair-spec`.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

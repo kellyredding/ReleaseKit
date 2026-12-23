@@ -77,8 +77,10 @@ if [[ -f "$INSTALLED_MANIFEST" ]]; then
   cur_dirty="$(field dirty "$INSTALLED_MANIFEST")"
 fi
 
+# Up to date only with the command there to run, and its link reaching it.
 if [[ -z "$from" ]] && ! $force && ! $preview \
-   && [[ "$cur_commit" == "$new_commit" && "$cur_dirty" != "true" ]]; then
+   && [[ "$cur_commit" == "$new_commit" && "$cur_dirty" != "true" ]] \
+   && [[ -x "$BIN_DIR/example-tool" && -x "$LOCAL_BIN/example-tool" ]]; then
   say "example-tool is up to date: $cur_version ($cur_commit)"
   exit 0
 fi

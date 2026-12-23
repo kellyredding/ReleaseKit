@@ -67,9 +67,21 @@ is not checked there.
      install partway.
 
 6. **`--from` always installs. A release is up to date when it is the same
-   commit with no local edits,** and the installer says it "is up to date".
+   commit with no local edits and everything the install puts in place is
+   there and can be run,** and the installer says it "is up to date". With a
+   file gone, or a program without its execute bit, it installs again as
+   `--force` would, so a person told to run the app's `update` for a missing
+   file needs no other word; once it has, the release is up to date. It judges
+   by what installing that release puts in place, never by a file the release
+   doesn't hold or the app has retired, which would install again on every
+   update.
    - Check 2 installs with `--from`; check 3 runs the same release again and
-     expects "up to date", with no expected path's inode or time moved.
+     expects "up to date", with no expected path's inode or time moved. Then
+     it breaks the install one way at a time and runs the release again, which
+     must put each back: the binary `--version-cmd` runs deleted, its link
+     deleted, each `--helper` deleted, then left with no execute bit, and
+     each bundle the archive holds deleted. A last run must say "up to date"
+     and move none of them.
 
 7. **`--preview` changes nothing, and `--force` reinstalls.** A preview says
    "nothing was changed".

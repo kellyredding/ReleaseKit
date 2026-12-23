@@ -424,6 +424,25 @@ says how in its README commit.
   may be newer than the release, and the record's may hold a binary the app
   has since retired; a record from an older kit lists less. A new kind of
   file the core installs is added to both, and to `test/install-core-repair-spec`.
+  Each is judged by its kind as well as its execute bit, since `-x` is true of
+  a folder, and `mv` and `ln` put the new file inside one, or inside what a
+  link to one reaches, and report success (MEASURED, macOS 26.6). In the bin
+  folder a link is never good enough, even one to a program that runs: the
+  app's `update` looks for its helper, and the helper for the install record,
+  beside what the link reaches. In `~/.local/bin`, which is the person's, a
+  link of theirs to something that runs is.
+- A folder where a program or a command's link belongs is never removed with
+  what it holds. In the bin folder it goes, by `rmdir`, only when empty or
+  holding nothing but the file an older `--force` moved into it (`.NAME.new`,
+  or `NAME`), once the new file is ready beside it; any other, and any at all
+  in `~/.local/bin`, refuses the install before anything changes.
+- What the installer checks leaves out whether an installed program's bytes
+  are the release's: the archive has them to compare, cheaply and running
+  nothing, but an app's developer install copies its own build over the
+  installed one and leaves the record the release's (README, "The guard on an
+  agent's developer install"). So a file cut short and a build put there on
+  purpose look alike, and an update would replace both. The doctor reports
+  either as changed, and `--force` replaces it.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

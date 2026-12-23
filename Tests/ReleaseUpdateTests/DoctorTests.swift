@@ -389,6 +389,38 @@ final class DoctorTests: XCTestCase {
             + " its place: /Applications/Example.app; remove each, or unregister it with lsregister -u"), lines.out)
     }
 
+    /// What an update installs again, the doctor never calls ok: a link, even
+    /// to the very build the record names, a folder and a pipe. None is handed
+    /// to codesign, which never returns from a pipe.
+    func testSomethingElseWhereAProgramBelongsIsOffAndItsSignatureUnasked() async throws {
+        let tool = bin.appendingPathComponent("example-tool"), kept = scratch.appendingPathComponent("kept")
+        try FileManager.default.moveItem(at: tool, to: kept)
+        let shapes: [(String, () throws -> Void)] = [
+            ("a link", { try FileManager.default.createSymbolicLink(at: tool, withDestinationURL: kept) }),
+            ("a folder", { try FileManager.default.createDirectory(at: tool, withIntermediateDirectories: false) }),
+            ("a pipe", { XCTAssertEqual(mkfifo(tool.path, 0o755), 0) }),
+        ]
+        for (what, make) in shapes {
+            try make()
+            let fake = runner()
+            let (status, lines) = await doctor(runner: fake)
+            XCTAssertEqual(status, 1, "\(what):\n\(lines.out)")
+            XCTAssertTrue(lines.out.contains("off  bin/example-tool: something else is at \(tool.path), not the file"
+                + " installed there; install the app again\n"), "\(what):\n\(lines.out)")
+            XCTAssertFalse(fake.calls.contains { $0.argv.first == "codesign" && $0.argv.last == tool.path }, what)
+            try FileManager.default.removeItem(at: tool)
+        }
+    }
+
+    func testAHelperWithoutItsExecutePermissionIsOff() async throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: helper.path)
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  bin/releasekit-update: can't be run, as it has lost its execute permission;"
+            + " install the app again\n"), lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("1 of 10 checks are off."), lines.out)
+    }
+
     private let xcodeCopies = """
     --------------------------------------------------------------------------------
     bundle id:                  Example (0x3c1)

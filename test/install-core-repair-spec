@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check is expanded when it runs
 # install-core.sh's up-to-date judgement: a release run of the installed commit
-# mends an install missing a file, or holding one that can't be run, says which
-# in one line, and is up to date the next time; what isn't missing, a retired
-# binary or a link of the person's own say, never makes it install. The
+# mends an install missing a file, or holding one that can't be run or something
+# else in its place, says which in one line, and is up to date the next time;
+# what isn't missing, a retired binary or a link of the person's own say, never
+# makes it install; and a folder that may be the person's, where a program or a
+# command's link goes, is refused by every install, with nothing changed. The
 # installer is a stand-in app's, assembled as bin/vendor assembles one, run
 # through a fake gh in a sandboxed HOME, so nothing is fetched. The setup is
 # lib/install-core-setup.sh.
@@ -55,10 +57,13 @@ releases() {
   local script="$1"
   shift
   mkdir -p "$h"
-  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="$rkt_tmp/gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="${first_on_path:-}$rkt_tmp/gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
     bash "$script" --no-register "$@"
 }
 stamps() { (cd "$h" && find . -exec stat -f '%N %i %Fm %Lp' {} +) | LC_ALL=C sort; }
+# Each path, what it is, its mode and what a link names, so nothing is left
+# over and nothing is of another kind. Usage: shapes FOLDER
+shapes() { (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y' {} +) | LC_ALL=C sort; }
 # The next release run says up to date and moves nothing. Usage: settled INSTALL-SH
 settled() {
   local before
@@ -74,6 +79,8 @@ h="$rkt_tmp/home"
 releases "$sh"
 rkt_check "a first install: nothing said of a repair" eval 'test "$rkt_status" = 0 && rkt_not_says "Repairs:"'
 rkt_check "whole, one installed path never in the archive: up to date, nothing moved" settled "$sh"
+# shellcheck disable=SC2034 # read by the eval'd checks below
+whole="$(shapes "$h")"
 
 # Usage: previewed PATH SAID: a preview says "Repairs:   PATH (SAID)" and changes nothing.
 previewed() {
@@ -85,15 +92,16 @@ previewed() {
     eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_says "Preview only: nothing was changed." && test "$(stamps)" = "$before"'
 }
 # Usage: mends WHAT PATH SAID: with PATH broken already, a release run says
-# "Repairs:   PATH (SAID)" once and puts it back, and the next is up to date.
+# "Repairs:   PATH (SAID)" once and leaves all as the first install did, and the
+# next is up to date.
 mends() {
   # shellcheck disable=SC2034 # read by the eval'd checks below
-  local path="$h/$2" line="  Repairs:   $h/$2 ($3)"
+  local line="  Repairs:   $h/$2 ($3)"
   releases "$sh"
   rkt_check "$1: a release run says so in one line, and installs" \
     eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && test "$(grep -c "Repairs:" "$rkt_tmp/out")" = 1 \
       && rkt_says "example-tool 0.0.2 (0123456789ac) is installed."'
-  rkt_check "$1: put back, and then up to date with nothing moved" eval 'test -e "$path" && settled "$sh"'
+  rkt_check "$1: put back, and then up to date with nothing moved" eval 'test "$(shapes "$h")" = "$whole" && settled "$sh"'
 }
 helper=.example-tool/bin/example-helper
 chmod a-x "$h/$helper"
@@ -133,6 +141,130 @@ cp "$h/.example-tool/installed-manifest.json" "$rkt_tmp/record"
 releases "$failing_sh"
 rkt_check "a repair whose last step fails: fails as any install does, the record as it was" \
   eval 'test "$rkt_status" = 1 && rkt_says "the install'"'"'s last step failed (above)" && cmp -s "$rkt_tmp/record" "$h/.example-tool/installed-manifest.json"'
+
+echo "install-core.sh, something else where an install's file, link or bundle belongs"
+
+releases "$sh" --force
+theirs="$rkt_tmp/theirs"
+mkdir -p "$theirs/folder"
+echo "a file of theirs" >"$theirs/folder/kept"
+cp /usr/bin/true "$theirs/runs"
+theirs_before="$(shapes "$theirs")"
+# Usage: instead WHAT PATH SAID COMMAND...: PATH removed and COMMAND PATH run to
+# put WHAT there, a release run mends it, saying SAID.
+instead() {
+  local what="$1" path="$2" said="$3"
+  shift 3
+  rm -rf "${h:?}/${path:?}"
+  "$@" "$h/$path"
+  mends "$what at $path" "$path" "$said"
+}
+else_there="something else is there"
+# What an install before this one left, moving each new file into the folder.
+older_force() { mkdir "$1" && cp /usr/bin/true "$1/.${1##*/}.new" && cp /usr/bin/true "$1/${1##*/}"; }
+runnable_file() { cp /usr/bin/true "$1"; }
+instead "an empty folder" "$helper" "$else_there" mkdir
+instead "a folder an older --force moved the new file into" .example-tool/bin/example-tool "$else_there" older_force
+instead "a link to a folder" "$helper" "$else_there" ln -s "$theirs/folder"
+instead "a link to something that runs" .example-tool/bin/example-other "$else_there" ln -s "$theirs/runs"
+instead "a link to nothing" "$helper" missing ln -s "$theirs/nothing"
+instead "a pipe" "$helper" "$else_there" mkfifo -m 755
+instead "a link to a folder" .local/bin/example-tool "$else_there" ln -s "$theirs/folder"
+instead "a file that runs" "$app" "$else_there" runnable_file
+instead "a folder" "$app/Contents/MacOS/Example" "$else_there" mkdir
+instead "a folder" .example-tool/skills/one/run.sh "$else_there" mkdir
+instead "a link to a folder" .example-tool/lib/source.sh "$else_there" ln -s "$theirs/folder"
+instead "a link to nothing" .example-tool/lib/source.sh missing ln -s "$theirs/nothing"
+rkt_check "what each link reached is as it was" test "$(shapes "$theirs")" = "$theirs_before"
+
+# The same, met by an install that never judges whether the release is up to date.
+break_each() {
+  rm -rf "${h:?}/.example-tool/bin/example-tool" "${h:?}/.example-tool/bin/example-helper" "${h:?}/.example-tool/skills" "${h:?}/.local/bin/example-tool"
+  mkdir -p "$h/.example-tool/bin/example-tool" "$h/.local/bin"
+  ln -s "$theirs/folder" "$h/.example-tool/bin/example-helper"
+  ln -s "$theirs/folder" "$h/.local/bin/example-tool"
+  echo "a file" >"$h/.example-tool/skills"
+}
+full="$rkt_tmp/full/example-tool-darwin-arm64.tar.gz"
+break_each
+releases "$sh" --force
+rkt_check "--force: each replaced, with no word of a repair" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Repairs:" && test "$(shapes "$h")" = "$whole"'
+break_each
+releases "$sh" --from "$full"
+rkt_check "--from: each replaced" eval 'test "$rkt_status" = 0 && test "$(shapes "$h")" = "$whole"'
+installed="$h"
+h="$rkt_tmp/home-first"
+break_each
+releases "$sh"
+rkt_check "a first install: each replaced, then up to date" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Installed: not installed" && test "$(shapes "$h" | sed "s|$h|$installed|")" = "$whole" && settled "$sh"'
+h="$installed"
+rkt_check "what each link reached is as it was, again" test "$(shapes "$theirs")" = "$theirs_before"
+
+# An install that fails making the new file ready leaves the folder there.
+mkdir -p "$rkt_tmp/failing"
+printf '#!/bin/sh\ncase "$*" in *example-helper*) exit 1 ;; esac\nexec /usr/bin/install "$@"\n' >"$rkt_tmp/failing/install"
+chmod +x "$rkt_tmp/failing/install"
+rm -f "${h:?}/${helper:?}"
+older_force "$h/$helper"
+before="$(shapes "$h/$helper")"
+first_on_path="$rkt_tmp/failing:"
+releases "$sh"
+first_on_path=""
+rkt_check "a repair whose new file can't be made: fails, and the folder is still there" \
+  eval 'test "$rkt_status" != 0 && test "$(shapes "$h/$helper")" = "$before"'
+releases "$sh" --force
+
+echo "install-core.sh, a folder that may be the person's where a program or a link belongs"
+
+# Usage: refuses WHAT PATH NAME [OPTION]...: an install refuses for the folder at
+# PATH, in one line, having changed nothing.
+refuses() {
+  # shellcheck disable=SC2034 # read by the eval'd check below
+  local what="$1" before line="install.sh: $h/$2 is a folder where $3 belongs. It may be yours, so it was left as it is and nothing was installed: move it away, then run the install again."
+  shift 3
+  before="$(stamps)"
+  releases "$sh" "$@"
+  rkt_check "$what, ${1:-a release run}: refused, nothing changed" \
+    eval 'test "$rkt_status" = 1 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_not_says "Installed " && test "$(stamps)" = "$before"'
+}
+rm -f "${h:?}/${helper:?}"
+mkdir "$h/$helper"
+echo "notes" >"$h/$helper/notes"
+refuses "a folder holding a file of another name at $helper" "$helper" example-helper
+refuses "a folder holding a file of another name at $helper" "$helper" example-helper --preview
+refuses "a folder holding a file of another name at $helper" "$helper" example-helper --force
+refuses "a folder holding a file of another name at $helper" "$helper" example-helper --from "$full"
+rm -f "${h:?}/${helper:?}/notes"
+mkdir "$h/$helper/example-helper"
+refuses "a folder holding a folder of the program's name at $helper" "$helper" example-helper
+chmod 000 "$h/$helper"
+releases "$sh"
+rkt_check "a folder that can't be read at $helper: refused, still there" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$h/$helper is a folder where example-helper belongs." && test -d "$h/$helper"'
+chmod 755 "$h/$helper"
+mv "$h/$helper" "$rkt_tmp/moved-away"
+mends "that folder moved away" "$helper" missing
+
+link=.local/bin/example-tool
+rm -f "${h:?}/${link:?}"
+mkdir "$h/$link"
+refuses "an empty folder at $link" "$link" example-tool
+refuses "an empty folder at $link" "$link" example-tool --force
+rmdir "${h:?}/${link:?}"
+mends "that folder moved away" "$link" missing
+h="$rkt_tmp/home-refused"
+mkdir -p "$h/$link"
+refuses "a first install, an empty folder at $link" "$link" example-tool
+h="$installed"
+
+# A name that is the bin folder itself never has it cleared.
+dot_sh="$rkt_tmp/dot.sh"
+assembled "$dot_sh" 'RK_HELPERS="."'
+before="$(stamps)"
+releases "$dot_sh" --force
+rkt_check "a helper named .: fails, the bin folder as it was" eval 'test "$rkt_status" = 1 && test "$(stamps)" = "$before"'
 
 echo "install-core.sh, an install missing nothing it put in place"
 

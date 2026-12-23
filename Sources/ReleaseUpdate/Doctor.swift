@@ -144,7 +144,8 @@ public enum Doctor {
             findings.append(finding)
             if finding.ok { installedBundles.append((name, identifier, url)) }
         }
-        for (name, _) in sums where FileManager.default.fileExists(atPath: bin.appendingPathComponent(name).path) {
+        // Only a file has a signature to read: codesign never returns from a pipe.
+        for (name, _) in sums where isFile(bin.appendingPathComponent(name)) {
             findings.append(await signerFinding(name: "bin/\(name)", at: bin.appendingPathComponent(name),
                                                 bundle: false, pin: pin, runner: runner))
         }
@@ -235,7 +236,21 @@ public enum Doctor {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Whether what is at URL is a file itself, not a link, a folder or a pipe.
+    static func isFile(_ url: URL) -> Bool {
+        let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+        return type == .typeRegular
+    }
+
     static func binaryFinding(name: String, sum: String, at url: URL) -> DoctorFinding {
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard isFile(url) else {
+                return .off("bin/\(name): something else is at \(url.path), not the file installed there; install the app again")
+            }
+            guard FileManager.default.isExecutableFile(atPath: url.path) else {
+                return .off("bin/\(name): can't be run, as it has lost its execute permission; install the app again")
+            }
+        }
         guard let have = sha256(of: url) else {
             return .off("bin/\(name): not installed at \(url.path); install the app again")
         }

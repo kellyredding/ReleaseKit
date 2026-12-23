@@ -440,10 +440,10 @@ broken=()
 if [ -n "$version_cmd" ]; then
   binary="$(readlink -f "$home/$version_cmd")"
   binary="${binary#"$(cd "$home" && pwd -P)/"}"
-  broken+=("deleted|$binary")
+  broken+=("deleted|$binary" "a folder in its place|$binary")
   [ "$binary" = "$version_cmd" ] || broken+=("deleted|$version_cmd")
 fi
-for h in ${helpers[@]+"${helpers[@]}"}; do broken+=("deleted|$h" "no execute bit|$h"); done
+for h in ${helpers[@]+"${helpers[@]}"}; do broken+=("deleted|$h" "no execute bit|$h" "a folder in its place|$h"); done
 for b in "$(dirname "$archive_manifest")"/*.app; do
   [ -d "$b" ] || continue
   b="$(find "$home" -type d -name "$(basename "$b")" -prune | head -1)"
@@ -461,10 +461,17 @@ else
   for b in "${broken[@]}"; do
     how="${b%%|*}"
     b="${b#*|}"
-    if [ "$how" = deleted ]; then rm -rf "${home:?}/${b:?}"; else chmod a-x "$home/$b"; fi
+    # Only a bundle is a folder, and -x is true of any.
+    kind=-f
+    [ ! -d "$home/$b" ] || kind=-d
+    case "$how" in
+      "no execute bit") chmod a-x "$home/$b" ;;
+      *) rm -rf "${home:?}/${b:?}" ;;
+    esac
+    [ "$how" != "a folder in its place" ] || mkdir "$home/$b"
     it_run "$home" "$sandbox/out/repair.log"
     [ "$it_status" = 0 ] || it_fail "3 the release run with $b broken ($how) exits $it_status: $sandbox/out/repair.log"
-    [ -x "$home/$b" ] \
+    { test "$kind" "$home/$b" && [ -x "$home/$b" ]; } \
       || it_fail "3 the release run left $b broken ($how): a release is up to date only with all it installs there and able to run: $sandbox/out/repair.log"
     broken_words="$broken_words${broken_words:+, }$b ($how)"
   done

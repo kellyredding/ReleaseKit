@@ -35,16 +35,29 @@ An app moving from 0.10 changes what this touches:
 - **A release is up to date only with all it installs there and able to run**
   (`RULES.md`, rule 6; "The installer"): an update of an install missing a
   binary, a helper, a bundle, a command's link or an installed path, or
-  holding one that can't be run, now installs the same release again, where
-  0.10 said it was up to date and left it. Its summary has one line more then,
-  `Repairs:   PATH (missing)` or `(can't be run)`. `make install-test`'s check
-  3 holds every app's installer to it, and prints a second line. An app with
+  holding one that can't be run or something else in its place, now installs
+  the same release again, where 0.10 said it was up to date and left it. Its
+  summary has one line more then, `Repairs:   PATH (missing)`, `(can't be
+  run)` or `(something else is there)`. `make install-test`'s check 3 holds
+  every app's installer to it, an empty folder where a program belongs
+  included, and prints a second line. An app with
   an assembled installer changes nothing but its vendored copy and the
   `install.sh` assembled from it. One that keeps its own `install.sh`
   (`installer=own`) and judges by its record alone now fails that check: it
   looks at what it installs too before it says "up to date". An
   `rk_before_record` that removes something the installer installs would have
   every update install again, so such an app stops shipping the file instead.
+- **Every install puts each file where it belongs, or refuses** ("The
+  installer"): with a folder in a program's place, 0.10 moved the new file
+  into it and said it was installed. An empty one is now replaced, and one
+  holding something else, or any folder where a command's link goes, refuses
+  the install, nothing changed, naming the folder to move away. An app with
+  an assembled installer changes nothing. One that keeps its own
+  `install.sh` replaces an empty folder too, or fails check 3.
+- **The doctor's line for a program that isn't a file, or can't be run, is
+  off** ("`releasekit-update --doctor`"), where 0.10 said `ok` for a link to
+  the same build and for a helper without its execute permission. An app
+  changes nothing.
 
 What it adds, each additive:
 
@@ -959,18 +972,32 @@ the lines above, word for word.
 A release run (no `--from`, no `--force`) of the commit the record names, with
 no local edits, says "APP is up to date" and installs nothing, but only once it
 has looked at what installing that archive puts in place: each binary and
-helper there and executable, each command's link in `~/.local/bin` reaching
-something that runs, each bundle there with its main executable, and each file
-of `RK_INSTALLED_PATHS` the archive holds. When one is missing or can't be run
-it goes on and installs, exactly as `--force` does, a running copy restarted
-or named as above, and its summary says why in one line, the first it found:
-`Repairs:   PATH (missing)`, or `(can't be run)`. A preview shows the same
-line. The next run is up to date. It looks at no signature and no contents,
-which are the doctor's to check, and never takes for missing a retired path, a
-binary the installer no longer names or a path the archive doesn't hold. A link
-of the person's own there, to something else that runs, is left as it is; a
-link or bundle the person removed or moved is put back, as every update puts it
-back.
+helper there, a file itself and executable, each command's link in
+`~/.local/bin` reaching a file that runs, each bundle there, a folder, with its
+main executable, and each file of `RK_INSTALLED_PATHS` the archive holds. When
+one is missing, can't be run or has something else in its place (a folder, a
+pipe, or in the bin folder a link, which the app's `update` would look past for
+its helper), it goes on and installs, exactly as `--force` does, a running copy
+restarted or named as above, and its summary says why in one line, the first it
+found: `Repairs:   PATH (missing)`, `(can't be run)` or `(something else is
+there)`. A preview shows the same line. The next run is up to date. It looks at
+no signature and no contents, which are the doctor's to check: an app's own
+developer install leaves a build of its own under the release's record, and an
+update of that release leaves it there, `--force` replacing it. It never takes
+for missing a retired path, a binary the installer no longer names or a path
+the archive doesn't hold. A link of the person's own in `~/.local/bin`, to
+something else that runs, is left as it is; a link or bundle the person removed
+or moved is put back, as every update puts it back.
+
+Every install replaces what it finds in a file's place, a link as a link and
+never what it reaches. A folder in a program's place in the bin folder goes
+only when it is empty, or holds nothing but the file an older `--force` moved
+into it. One that holds anything else, and any folder where a command's link
+goes, may be the person's, so the install is refused before anything changes, a
+preview too: "PATH is a folder where NAME belongs. It may be yours, so it was
+left as it is and nothing was installed: move it away, then run the install
+again." A bundle, or a path of `RK_INSTALLED_PATHS`, is replaced whole,
+whatever is in its place.
 
 An archive without a binary or helper the installer names, or without a
 bundle its manifest's `bundles` lists, is refused, nothing installed: a
@@ -3298,8 +3325,9 @@ fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
 latest release, `curl` at the release's download URLs alone, so nothing
 reaches the network either way; check 3 requires the release run to fetch
 the way `--fetch` says, then deletes in turn the binary `--version-cmd` runs,
-its link, each helper and each of the archive's bundles, and takes each
-helper's execute bit away, and requires the release run to put each back and
+its link, each helper and each of the archive's bundles, takes each helper's
+execute bit away, and puts an empty folder in that binary's place and each
+helper's, and requires the release run to put each back and
 the one after to be up to date (`RULES.md`, rule 6). `--certificate` makes every signature the fake
 `codesign` shows have that certificate (DER, as
 `codesign --extract-certificates` writes it), and `--authority` shows each as
@@ -3922,7 +3950,8 @@ or "M of N checks are off.". The findings, in order:
 
 1. **The record:** its path, version and commit. With none there, or one
    ReleaseKit didn't write, that is the only line.
-2. **Each binary** against the record's SHA-256 for it.
+2. **Each binary:** a file itself, not a link, a folder or a pipe, that can
+   be run, and its SHA-256 the record's.
 3. **Each binary's `--version`** against the record's `binary_versions`.
 4. **Each bundle's stamp** (`CFBundleShortVersionString`, `CFBundleVersion`,
    `RKBuildCommit`) and identifier against the record; a bundle not

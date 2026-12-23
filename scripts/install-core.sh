@@ -436,7 +436,7 @@ if [[ -f "$rki_record" ]]; then
   rki_cur_version="$(rki_manifest_field version "$rki_record")"
   rki_cur_commit="$(rki_manifest_field commit "$rki_record")"
   rki_cur_dirty="$(rki_manifest_field dirty "$rki_record")"
-elif [[ -x "$RK_BIN_DIR/$rki_main" ]]; then
+elif [[ -f "$RK_BIN_DIR/$rki_main" && -x "$RK_BIN_DIR/$rki_main" ]]; then
   rki_cur_version="unknown (installed from source)"; rki_cur_commit=""; rki_cur_dirty=""
 else
   rki_cur_version="not installed"; rki_cur_commit=""; rki_cur_dirty=""
@@ -457,24 +457,31 @@ RK_PREVIOUS_VERSION="$rki_previous" RK_FIRST_INSTALL="$rki_first"
 
 rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
 
-# Usage: rki_unusable PATH: whether PATH isn't there or can't be run, saying which.
+# Usage: rki_unusable PATH [-d]: whether PATH, links followed, isn't a file (with
+# -d, a folder) that can be run, saying how. A folder passes -x, so -x alone won't do.
 rki_unusable() {
-  if [[ -x "$1" ]]; then return 1; fi
-  if [[ -e "$1" ]]; then printf "%s (can't be run)" "$1"; else printf '%s (missing)' "$1"; fi
+  if test "${2:--f}" "$1" && [[ -x "$1" ]]; then return 1; fi
+  if test "${2:--f}" "$1"; then printf "%s (can't be run)" "$1"
+  elif [[ -e "$1" ]]; then printf '%s (something else is there)' "$1"
+  else printf '%s (missing)' "$1"; fi
 }
 # Says the first file missing or not runnable of just what installing this
 # archive puts in place, so an install mends it and the next run is up to date.
 rki_needs_repair() {
   local rki_b rki_a rki_p rki_f rki_to
   for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
-    if rki_unusable "$RK_BIN_DIR/$rki_b"; then return 0; fi
+    rki_to="$RK_BIN_DIR/$rki_b"
+    # A program looks for its helper, and the helper for the record, beside
+    # what a link reaches, so a link here breaks the app's update.
+    if [[ -L "$rki_to" && -e "$rki_to" ]]; then printf '%s (something else is there)' "$rki_to"; return 0; fi
+    if rki_unusable "$rki_to"; then return 0; fi
   done
   # A link of the person's own to something that runs is left as it is.
   for rki_b in "${rki_binaries[@]}"; do
     if rki_unusable "$RK_LOCAL_BIN/$rki_b"; then return 0; fi
   done
   for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
-    if rki_unusable "$RK_APPS_DIR/$rki_a"; then return 0; fi
+    if rki_unusable "$RK_APPS_DIR/$rki_a" -d; then return 0; fi
     rki_f="$rki_a/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$rki_pkg/$rki_a/Contents/Info.plist" </dev/null 2>/dev/null || true)"
     if [[ -x "$rki_pkg/$rki_f" ]] && rki_unusable "$RK_APPS_DIR/$rki_f"; then return 0; fi
   done
@@ -482,8 +489,11 @@ rki_needs_repair() {
     [[ -e "$rki_pkg/$rki_p" ]] || continue
     while IFS= read -r -d '' rki_f; do
       rki_to="$RK_ROOT_DIR/${rki_f#"$rki_pkg/"}"
-      # One the archive holds as a link, or not to be run, need only be there.
-      if [[ -e "$rki_to" || -L "$rki_to" ]] && [[ -L "$rki_f" || ! -x "$rki_f" ]]; then continue; fi
+      # One the archive holds as a link need only be there, and one not to be
+      # run need only be a file.
+      if [[ -L "$rki_f" ]]; then
+        if [[ -e "$rki_to" || -L "$rki_to" ]]; then continue; fi
+      elif [[ ! -x "$rki_f" && -f "$rki_to" ]]; then continue; fi
       if rki_unusable "$rki_to"; then return 0; fi
     done < <(find "$rki_pkg/$rki_p" ! -type d -print0)
   done
@@ -502,6 +512,25 @@ if [[ -z "$rki_from" ]] && ! $rki_force \
     exit 0
   fi
 fi
+
+# A folder where a file or a link goes may be the person's, and mv and ln would
+# put the new one inside it, so it is refused before anything changes.
+# Usage: rki_refuse_folder PATH NAME
+rki_refuse_folder() {
+  rk_die "$1 is a folder where $2 belongs. It may be yours, so it was left as it is and nothing was installed: move it away, then run the install again."
+}
+for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  rki_dest="$RK_BIN_DIR/$rki_b"
+  if [[ ! -d "$rki_dest" || -L "$rki_dest" ]]; then continue; fi
+  # Empty, or holding only what an older installer's mv left in it, it is the
+  # app's own to replace; one find can't read isn't known to be.
+  rki_held="$(find "$rki_dest" -mindepth 1 ! \( ! -type d \( -name "$rki_b" -o -name ".$rki_b.new" \) \) 2>&1 || true)"
+  [[ -z "$rki_held" ]] || rki_refuse_folder "$rki_dest" "$rki_b"
+done
+for rki_b in "${rki_binaries[@]}"; do
+  rki_dest="$RK_LOCAL_BIN/$rki_b"
+  [[ ! -d "$rki_dest" || -L "$rki_dest" ]] || rki_refuse_folder "$rki_dest" "$rki_b"
+done
 
 rk_say "${rki_bold}$([[ "$rki_cur_version" == "not installed" ]] && echo Installing || echo Updating) $RK_DISPLAY_NAME${rki_nc}"
 rk_step "From:      $rki_source"
@@ -579,10 +608,22 @@ rki_extra_pids=()
 for rki_x in ${RK_EXTRA_LAUNCH_AGENTS[@]+"${RK_EXTRA_LAUNCH_AGENTS[@]}"}; do
   rki_extra_pids+=("$(rki_launchd_pids "${rki_x%%|*}")")
 done
+# Clears NAME's place in the bin folder of a folder, or of a link to one, which
+# mv would move the new file into; rmdir takes only an empty one.
+# Usage: rki_make_way NAME
+rki_make_way() {
+  local rki_to="${RK_BIN_DIR:?}/${1:?}"
+  if [[ ! -d "$rki_to" ]]; then return 0; fi
+  if [[ -L "$rki_to" ]]; then rm -f "${rki_to:?}"; return 0; fi
+  rm -f "${rki_to:?}/${1:?}" "${rki_to:?}/.${1:?}.new"
+  rmdir "${rki_to:?}"
+}
 # A new file moved over the old one, rather than copied onto it, so a running
 # copy keeps its pages and macOS sees a fresh signature.
 for rki_b in "${rki_binaries[@]}"; do
+  rm -rf "${RK_BIN_DIR:?}/.${rki_b:?}.new"
   install -m 755 "$rki_pkg/bin/$rki_b" "$RK_BIN_DIR/.$rki_b.new"
+  rki_make_way "$rki_b"
   mv -f "$RK_BIN_DIR/.$rki_b.new" "$RK_BIN_DIR/$rki_b"
   ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"
   (( ${#rki_binaries[@]} > 1 )) || rk_step "Installed $rki_b"
@@ -591,7 +632,9 @@ done
 # A helper is run by the app's own commands alone, so it stays off PATH: a link
 # an older install made to it goes.
 for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
+  rm -rf "${RK_BIN_DIR:?}/.${rki_h:?}.new"
   install -m 755 "$rki_pkg/bin/$rki_h" "$RK_BIN_DIR/.$rki_h.new"
+  rki_make_way "$rki_h"
   mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"
   if [[ -L "$RK_LOCAL_BIN/$rki_h" && "$(readlink "$RK_LOCAL_BIN/$rki_h")" == "$RK_BIN_DIR/$rki_h" ]]; then
     rm -f "${RK_LOCAL_BIN:?}/${rki_h:?}"
@@ -649,7 +692,11 @@ for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
   ditto "$rki_pkg/$rki_p" "$rki_dest.new"
   chmod -R go-w "$rki_dest.new"
-  if [[ -d "$rki_dest" && ! -L "$rki_dest" ]]; then mv "$rki_dest" "$rki_dest.old"; fi
+  # mv renames a file over a file, but never a folder over one, nor over a folder
+  # or a link to one, which it moves into.
+  if [[ -d "$rki_dest" || -d "$rki_dest.new" ]] && [[ -e "$rki_dest" || -L "$rki_dest" ]]; then
+    mv "$rki_dest" "$rki_dest.old"
+  fi
   mv -f "$rki_dest.new" "$rki_dest"
   rm -rf "${rki_dest:?}.old"
   rk_step "Installed $rki_p"

@@ -80,7 +80,7 @@ fi
 # Up to date only with the command there to run, and its link reaching it.
 if [[ -z "$from" ]] && ! $force && ! $preview \
    && [[ "$cur_commit" == "$new_commit" && "$cur_dirty" != "true" ]] \
-   && [[ -x "$BIN_DIR/example-tool" && -x "$LOCAL_BIN/example-tool" ]]; then
+   && [[ -f "$BIN_DIR/example-tool" && -x "$BIN_DIR/example-tool" && -x "$LOCAL_BIN/example-tool" ]]; then
   say "example-tool is up to date: $cur_version ($cur_commit)"
   exit 0
 fi
@@ -95,6 +95,8 @@ fi
 
 mkdir -p "$BIN_DIR" "$LOCAL_BIN"
 install -m 755 "$pkg/bin/example-tool" "$BIN_DIR/.example-tool.new"
+# mv would move the new file into a folder there; rmdir takes only an empty one.
+if [[ -d "$BIN_DIR/example-tool" ]]; then rmdir "${BIN_DIR:?}/example-tool"; fi
 mv -f "$BIN_DIR/.example-tool.new" "$BIN_DIR/example-tool"
 ln -sfn "$BIN_DIR/example-tool" "$LOCAL_BIN/.example-tool.new"
 mv -f "$LOCAL_BIN/.example-tool.new" "$LOCAL_BIN/example-tool"

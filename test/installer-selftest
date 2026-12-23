@@ -203,16 +203,19 @@ if ! grep -q '^ok    2 --from installs: 1 expected path(s), 1 helper(s) unlinked
   cat "$scratch/out" >&2
   st_fail "checks 2 and 4 did not hold the helper to rule 12"
 fi
-grep -q '^ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), Applications/Sample Viewer.app (deleted)$' "$scratch/out" \
+grep -q '^ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .sample-tool/bin/sample-tool (a folder in its place), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), .sample-tool/bin/sample-update (a folder in its place), Applications/Sample Viewer.app (deleted)$' "$scratch/out" \
   || { cat "$scratch/out" >&2; st_fail "check 3 did not break and see put back each of what the sample installs"; }
 # Installers that judge up to date wrongly, one way each: by the record alone,
-# by whether a file is there and never whether it runs, and with no look at the
-# bundles or the links; and one whose repair leaves the file gone.
+# by whether a file is there and never whether it runs, by the execute bit,
+# which a folder has too, and with no look at the bundles or the links; and two
+# whose repair mends nothing, the file left gone or moved into a folder there.
 # shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
 {
   sed 's|^  rki_repairs="\$(rki_needs_repair)"$|  rki_repairs=""|' "$helper_app/install.sh" >"$scratch/by-record.sh"
-  sed 's|^  if \[\[ -x "\$1" \]\]; then return 1; fi$|  if [[ -e "$1" ]]; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-presence.sh"
-  sed 's|^    if rki_unusable "\$RK_APPS_DIR/\$rki_a"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-bundles.sh"
+  sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if test "${2:--f}" "$1"; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-presence.sh"
+  sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if [[ -x "$1" ]]; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-execute-bit.sh"
+  sed '/^  rki_make_way "\$rki_h"$/d' "$helper_app/install.sh" >"$scratch/moved-inside.sh"
+  sed 's|^    if rki_unusable "\$RK_APPS_DIR/\$rki_a" -d; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-bundles.sh"
   sed 's|^    if rki_unusable "\$RK_LOCAL_BIN/\$rki_b"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-links.sh"
   sed 's|^cp "\$rki_pkg/manifest.json" "\$rki_record"$|&; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi|' \
     "$helper_app/install.sh" >"$scratch/never-mended.sh"
@@ -226,6 +229,8 @@ st_misjudges() {
 }
 st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (deleted)"
 st_misjudges by-presence "up to date with a helper that can't be run" ".sample-tool/bin/sample-update broken (no execute bit)"
+st_misjudges by-execute-bit "up to date with a folder where its binary belongs" ".sample-tool/bin/sample-tool broken (a folder in its place)"
+st_misjudges moved-inside "that moves a helper into a folder in its place" ".sample-tool/bin/sample-update broken (a folder in its place)"
 st_misjudges no-bundles "up to date with its bundle gone" "Applications/Sample Viewer.app broken (deleted)"
 st_misjudges no-links "up to date with its command's link gone" ".local/bin/sample-tool broken (deleted)"
 st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (deleted)"

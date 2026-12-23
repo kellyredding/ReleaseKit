@@ -142,7 +142,7 @@ env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}"
   RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/pipe-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db" \
   bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$pipe" &
 pipe_pid=$!
-for _ in $(seq 100); do [ ! -e "$pipe_gate.waiting" ] || break; sleep 0.1; done
+rkt_await test -e "$pipe_gate.waiting" || true
 pipe_kc="$(kc_of_run)"
 kill "$pipe_reader"
 wait "$pipe_reader" 2>/dev/null || true
@@ -168,7 +168,7 @@ rm -f "${gate:?}" "${gate:?}.waiting"
 env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
   bash "$driver" op "$rkt_tmp/stand-in-first" >"$rkt_tmp/first.out" 2>&1 &
 first_pid=$!
-for _ in $(seq 100); do [ ! -e "$gate.waiting" ] || break; sleep 0.1; done
+rkt_await test -e "$gate.waiting" || true
 first_kc="$(kc_of_run)"
 rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
   bash "$driver" op "$rkt_tmp/stand-in-second"
@@ -195,10 +195,10 @@ env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}"
   RKT_SLOW_SET=2 bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
 twice_pid=$!
 set +m
-for _ in $(seq 100); do [ ! -e "$gate.waiting" ] || break; sleep 0.1; done
+rkt_await test -e "$gate.waiting" || true
 twice_kc="$(kc_of_run)"
 kill -INT -- "-$twice_pid"
-for _ in $(seq 100); do [ ! -e "$rkt_tmp/logs/set-begun" ] || break; sleep 0.1; done
+rkt_await test -e "$rkt_tmp/logs/set-begun" || true
 twice_began="$(test -e "$rkt_tmp/logs/set-begun" && echo yes || echo no)"
 kill -INT -- "-$twice_pid" 2>/dev/null || true
 twice_status=0
@@ -230,10 +230,10 @@ for report_bash in "${report_bashes[@]}"; do
     RKT_DONE_GATE="$done_gate" "$report_bash" "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
   report_pid=$!
   set +m
-  for _ in $(seq 100); do [ ! -e "$gate.waiting" ] || break; sleep 0.1; done
+  rkt_await test -e "$gate.waiting" || true
   report_kc="$(kc_of_run)"
   kill -INT -- "-$report_pid"
-  for _ in $(seq 100); do [ ! -e "$done_gate.waiting" ] || break; sleep 0.1; done
+  rkt_await test -e "$done_gate.waiting" || true
   report_began="$(test -e "$done_gate.waiting" && echo yes || echo no)"
   # What the cleanup had done when the report began.
   report_kc_before="$(test -e "$report_kc" && echo "on disk" || echo gone)"

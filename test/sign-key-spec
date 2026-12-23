@@ -276,33 +276,10 @@ waits() {
 }
 left_in_tmp() { find "$run_tmp" -mindepth 1 | wc -l | tr -d ' '; }
 
-# op takes a second to fail each time; the wait is 3.
-waits "op failing slowly, never approved" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 RKT_FETCH_HINT=1
-rkt_check "RK_SIGNING_WAIT: stops by time, after 2 or 3 asks, not 20" \
-  eval 'test "$(rkt_calls op)" -ge 2 -a "$(rkt_calls op)" -le 3'
-rkt_check "RK_SIGNING_WAIT: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"
-rkt_check "RK_SIGNING_WAIT: stopped in the bound plus one ask" eval 'test "$waited" -ge 2 -a "$waited" -le 5'
-rkt_check "RK_SIGNING_WAIT: says how long it waits, once, from the setting" \
-  test "$(grep -cxF "Waiting up to 3 seconds for it; Ctrl-C stops." "$rkt_tmp/out")" = 1
-rkt_check "RK_SIGNING_WAIT: the lines and their order are 0.2.0's, the new line after the first failure" \
-  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
-Waiting up to 3 seconds for it; Ctrl-C stops.
-1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
-To build without it: bin/package --local --sign adhoc"
-rkt_check "RK_SIGNING_WAIT: the signing fails 1, rk_fetch_failed never called" \
-  test "$rkt_status/$(fetch_hook_calls)" = 1/0
-rkt_check "RK_SIGNING_WAIT: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
-
-waits "an ask running past the wait" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=2 RK_SIGNING_WAIT=1
-rkt_check "an ask running past the wait: never cut short" test "$(rkt_calls op)/$(ended)" = 1/1
-rkt_check "an ask running past the wait: waited for it" test "$waited" -ge 2
-rkt_check "an ask running past the wait: no line says it waits on" rkt_not_says "Waiting up to"
-rkt_check "an ask running past the wait: gives up as before" \
-  rkt_says "1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet"
-
-# On a made-up clock, as sign-settings-spec's, so the case reads the pause the
-# wait took, not how long a busy machine took: date prints RKT_CLOCK, and sleep
-# writes "sleep N" to RKT_TIMELINE and moves the clock on by its whole seconds.
+# A made-up clock, as sign-settings-spec's, so a case reads what the wait did,
+# not how long a busy machine took: date prints RKT_CLOCK, and sleep, the fake
+# op's too, writes "sleep N" to RKT_TIMELINE and moves the clock on by its
+# whole seconds.
 ticker="$rkt_tmp/ticker"
 mkdir -p "$ticker"
 cat >"$ticker/date" <<'EOF'
@@ -316,14 +293,48 @@ whole="${1%%.*}"
 echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
 EOF
 chmod +x "$ticker/date" "$ticker/sleep"
-echo 0 >"$rkt_tmp/clock"
-: >"$rkt_tmp/timeline"
-waits "a pause longer than the wait" none -- RKT_OP_FAILS=99 RK_SIGNING_PAUSE=30 RK_SIGNING_WAIT=2 \
-  PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
+# As waits, on that clock, from 0. Usage: waits_on_clock NAME HOOK -- ENV...
+waits_on_clock() {
+  echo 0 >"$rkt_tmp/clock"
+  : >"$rkt_tmp/timeline"
+  waits "$@" PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
+}
+# Every sleep the last run took, op's and the pauses', then where it left the
+# clock: "sleep 1 sleep 0 /1".
+timeline() { echo "$(tr '\n' ' ' <"$rkt_tmp/timeline")/$(cat "$rkt_tmp/clock")"; }
+
+# op takes a second to fail each time, by the clock; the wait is 3, with no
+# pause. A wait that never stopped would end too, the fake op providing after
+# its 99 failures.
+waits_on_clock "op failing slowly, never approved" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 RKT_FETCH_HINT=1
+rkt_check "RK_SIGNING_WAIT: stops by time, after 3 asks, not 20" test "$(rkt_calls op)" = 3
+rkt_check "RK_SIGNING_WAIT: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"
+rkt_check "RK_SIGNING_WAIT: stopped as its 3 seconds were up, no pause or ask after them" \
+  test "$(timeline)" = "sleep 1 sleep 0 sleep 1 sleep 0 sleep 1 /3"
+rkt_check "RK_SIGNING_WAIT: says how long it waits, once, from the setting" \
+  test "$(grep -cxF "Waiting up to 3 seconds for it; Ctrl-C stops." "$rkt_tmp/out")" = 1
+rkt_check "RK_SIGNING_WAIT: the lines and their order are 0.2.0's, the new line after the first failure" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign sample-tool (op said: [ERROR] not yet)
+Waiting up to 3 seconds for it; Ctrl-C stops.
+1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet
+To build without it: bin/package --local --sign adhoc"
+rkt_check "RK_SIGNING_WAIT: the signing fails 1, rk_fetch_failed never called" \
+  test "$rkt_status/$(fetch_hook_calls)" = 1/0
+rkt_check "RK_SIGNING_WAIT: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
+
+# By the real clock: an ask cut short would show only when op really takes its
+# time, and a busy machine only lengthens it.
+waits "an ask running past the wait" none -- RKT_OP_FAILS=99 RKT_OP_SLEEP=2 RK_SIGNING_WAIT=1
+rkt_check "an ask running past the wait: never cut short" test "$(rkt_calls op)/$(ended)" = 1/1
+rkt_check "an ask running past the wait: waited for it" test "$waited" -ge 2
+rkt_check "an ask running past the wait: no line says it waits on" rkt_not_says "Waiting up to"
+rkt_check "an ask running past the wait: gives up as before" \
+  rkt_says "1Password never provided what sample-tool needs. Last error from op: [ERROR] not yet"
+
+waits_on_clock "a pause longer than the wait" none -- RKT_OP_FAILS=99 RK_SIGNING_PAUSE=30 RK_SIGNING_WAIT=2
 rkt_check "a pause longer than the wait: sleeps only what is left, then asks once more" \
   test "$(rkt_calls op)/$rkt_status" = 2/1
-rkt_check "a pause longer than the wait: stops by the bound, not the pause" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/timeline")/$(cat "$rkt_tmp/clock")" = "sleep 2 /2"
+rkt_check "a pause longer than the wait: stops by the bound, not the pause" test "$(timeline)" = "sleep 2 /2"
 
 waits "RK_SIGNING_TRIES with a long wait" none -- RKT_OP_FAILS=99 RK_SIGNING_WAIT=60 RK_SIGNING_TRIES=3
 rkt_check "RK_SIGNING_TRIES, when set, still caps the asks" test "$(rkt_calls op)/$rkt_status" = 3/1
@@ -361,7 +372,7 @@ env PATH="$fakebin:$system_path" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" R
   RKT_EMPTY_FROM=2 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
 ctrlc_pid=$!
 set +m
-for _ in $(seq 100); do [ ! -s "$rkt_tmp/logs/op" ] || break; sleep 0.1; done
+rkt_await test -s "$rkt_tmp/logs/op" || true
 ctrlc_errors="$(find "$run_tmp" -path "$run_tmp/releasekit-sign.*/releasekit-op.*" | wc -l | tr -d ' ')"
 kill -INT -- "-$ctrlc_pid"
 ctrlc_status=0

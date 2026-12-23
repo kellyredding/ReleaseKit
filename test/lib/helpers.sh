@@ -66,6 +66,20 @@ rkt_run() {
   (cd "$dir" && "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
+# Waits for COMMAND to succeed, asking it again every 0.1 s, a minute at least:
+# a guard against a hang alone, since how long another process takes to get
+# there is the machine's load's to say. Run out, it says so and returns 1.
+# Usage: rkt_await COMMAND...
+rkt_await() {
+  local rkt_n
+  for rkt_n in $(seq 600); do
+    ! "$@" || return 0
+    sleep 0.1
+  done
+  echo "        timed out after $rkt_n looks, 0.1 s apart, waiting for: $*" >&2
+  return 1
+}
+
 # Runs COMMAND... in DIR at a terminal of its own, script(1)'s, typing ANSWER
 # and a return once it asks ("Type yes") or refuses ("bin/release: "): typed
 # sooner, the terminal's setup could drop it, and how long it takes to ask is
@@ -390,8 +404,8 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
 # RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
 # leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
-# leaves GATE.waiting and signs once GATE exists; given RKT_CODESIGN_REMOVES,
-# it removes each file it names, one a line, as it signs, so they are gone
+# leaves GATE.waiting and signs once GATE exists, or after a minute at least,
+# against a hang; given RKT_CODESIGN_REMOVES, it removes each file it names, one a line, as it signs, so they are gone
 # before the signing's cleanup. Each is the same text in every spec, told what to
 # do by the RKT_* variables alone, so a runner can write them once, in
 # RKT_SHARED_FAKES (rkt_write_fakes), and each spec's DIR hard-links them: the
@@ -500,7 +514,7 @@ case " $* " in
   *" --sign "*)
     if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
       : >"$RKT_CODESIGN_GATE.waiting"
-      for _ in $(seq 200); do [ ! -e "$RKT_CODESIGN_GATE" ] || break; sleep 0.1; done
+      for _ in $(seq 600); do [ ! -e "$RKT_CODESIGN_GATE" ] || break; sleep 0.1; done
     fi
     if [ -n "${RKT_CODESIGN_REMOVES:-}" ]; then
       while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_CODESIGN_REMOVES"

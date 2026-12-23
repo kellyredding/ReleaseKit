@@ -403,14 +403,14 @@ says how in its README commit.
   measured). The wait is a guard against a hang alone, 10 seconds: run out,
   the check is reported not checked, the machine too busy to tell, and the
   run exits 3, never passing, so a busy machine neither passes a broken
-  forwarder nor fails a correct one. `RKT_FORWARDER_SETTLE_WAIT` shortens it
-  for the kit's own spec, honoured only under `RK_SANDBOX=1`, as
-  `RKT_SKIP_INSTALL_TEST` is; no app sets it. The stand-in's other waits are
-  counted in its own polls, each of which runs any trap pending, so a busy
-  machine only makes them longer; and the test waits for a helper the
-  program left running until it says it ended or nothing run from the
-  copy's folder is left, a minute at most against a hang, never for a fixed
-  time.
+  forwarder nor fails a correct one. `RKT_FORWARDER_SETTLE_WAIT` sets it for
+  the kit's own specs (a minute, since one not checked fails them), honoured
+  only under `RK_SANDBOX=1`, as `RKT_SKIP_INSTALL_TEST` is; no app sets it.
+  The stand-in's other waits are counted in its own polls, each of which runs
+  any trap pending, so a busy machine only makes them longer; and the test
+  waits for a helper the program left running until it says it ended or
+  nothing run from the copy's folder is left, a minute at most against a
+  hang, never for a fixed time.
 - The release the forwarder names to the helper, `RK_FORWARD_RELEASE`, lives
   once, as `rkuf_release` in `scripts/update-forward.sh`: `test/forwarder`
   reads it from the `update-forward.sh` beside it, which `bin/check` holds to

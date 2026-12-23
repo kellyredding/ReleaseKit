@@ -20,9 +20,12 @@ flags=(--update-command "example-tool --update" --doctor-command "example-tool -
 # the spec's own folder: fwd_case_child points it at the case's.
 fwd_tools="$rkt_tmp/fw-tools"
 
-# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
+# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out. Its
+# stand-in waits a minute for a program to settle, not an app's 10 seconds: a
+# case here fails should the wait run out, and a busy machine may take that long.
 forwarder() {
-  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_TOOLS="$fwd_tools" "$rkt_root/test/forwarder" "$@"
+  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 \
+    RKT_FORWARDER_TOOLS="$fwd_tools" "$rkt_root/test/forwarder" "$@"
 }
 # Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
 fails() {

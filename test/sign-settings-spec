@@ -561,37 +561,51 @@ readme_quotes_it() {
 }
 rkt_check "rk_wait_for_op, never approved: the README quotes its three lines" \
   eval 'test "$(grep -c . "$rkt_tmp/out")" = 3 && readme_quotes_it'
-# No op on PATH, no cap on the asks and the default 2-minute wait: it stops at
-# once with the line signing gives a missing op, rather than waiting it out.
-rkt_status=0
-rkt_started="$(date +%s)"
-env -i PATH="$system_path" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
-  SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com \
-  /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}]"' \
-  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
-rkt_check "rk_wait_for_op, no op on PATH: stops at once, 1, with the missing-op line alone, RK_OP_ENDED left as found" \
-  test "$(( $(date +%s) - rkt_started < 10 ))/$(cat "$rkt_tmp/stdout")/$(cat "$rkt_tmp/out")" = "1/status 1 ended [unset]/Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what new-key needs."
-rkt_check "rk_wait_for_op, no op on PATH: the README quotes its line" readme_quotes_it
-
-# Signed out, at the first ask or partway through the wait: it stops at the
-# sign-out with signing's lines for it, asking and pausing no more, as
-# rk_op_ask does. On op-ask-spec's made-up clock, so no case waits: date
-# prints RKT_CLOCK and sleep moves it on by its whole seconds, while op
-# answers each ask with the next line of RKT_ANSWERS ("ok" succeeds; anything
-# else is its last line of error), each ask and pause written in turn to
-# RKT_TIMELINE. No cap on the asks, and signing's default wait and pause.
-clockbin="$rkt_tmp/clockbin"
-mkdir -p "$clockbin"
-cat >"$clockbin/date" <<'EOF'
+# op-ask-spec's made-up clock, so no case below waits, or reads how long a busy
+# machine took: date prints RKT_CLOCK, and sleep writes "sleep N" to
+# RKT_TIMELINE and moves the clock on by its whole seconds.
+ticker="$rkt_tmp/ticker"
+mkdir -p "$ticker"
+cat >"$ticker/date" <<'EOF'
 #!/bin/bash
 cat "$RKT_CLOCK"
 EOF
-cat >"$clockbin/sleep" <<'EOF'
+cat >"$ticker/sleep" <<'EOF'
 #!/bin/bash
 echo "sleep $1" >>"$RKT_TIMELINE"
 whole="${1%%.*}"
 echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
 EOF
+chmod +x "$ticker/date" "$ticker/sleep"
+# Usage: clock_reset: the clock back at 0, with nothing on the timeline.
+clock_reset() {
+  echo 0 >"$rkt_tmp/clock"
+  : >"$rkt_tmp/timeline"
+}
+timeline() { tr '\n' ' ' <"$rkt_tmp/timeline"; }
+
+# No op on PATH, no cap on the asks and the default 2-minute wait: it stops at
+# once, with no pause, with the line signing gives a missing op, rather than
+# waiting it out.
+rkt_status=0
+clock_reset
+env -i PATH="$ticker:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
+  RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
+  SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com \
+  /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}]"' \
+  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+rkt_check "rk_wait_for_op, no op on PATH: stops at once, 1, with the missing-op line alone, RK_OP_ENDED left as found" \
+  test "$(timeline)/$(cat "$rkt_tmp/stdout")/$(cat "$rkt_tmp/out")" = "/status 1 ended [unset]/Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what new-key needs."
+rkt_check "rk_wait_for_op, no op on PATH: the README quotes its line" readme_quotes_it
+
+# Signed out, at the first ask or partway through the wait: it stops at the
+# sign-out with signing's lines for it, asking and pausing no more, as
+# rk_op_ask does. On the made-up clock, op answering each ask with the next
+# line of RKT_ANSWERS ("ok" succeeds; anything else is its last line of
+# error), each ask and pause written in turn to RKT_TIMELINE. No cap on the
+# asks, and signing's default wait and pause.
+clockbin="$rkt_tmp/clockbin"
+mkdir -p "$clockbin"
 cat >"$clockbin/op" <<'EOF'
 #!/bin/bash
 echo ask >>"$RKT_TIMELINE"
@@ -603,19 +617,17 @@ echo "op's earlier line" >&2
 echo "$line" >&2
 exit 1
 EOF
-chmod +x "$clockbin/date" "$clockbin/sleep" "$clockbin/op"
+chmod +x "$clockbin/op"
 # Usage: waits_on_clock BASH: rk_wait_for_op under BASH, the clock at 0.
 waits_on_clock() {
-  echo 0 >"$rkt_tmp/clock"
-  : >"$rkt_tmp/timeline"
+  clock_reset
   rkt_status=0
-  env -i PATH="$clockbin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
+  env -i PATH="$clockbin:$ticker:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
     RKT_ANSWERS="$rkt_tmp/answers" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
     SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com "$1" -c '. "$RKT_SCRIPTS/signing-env.sh"
       rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}] error [${RK_OP_ERROR-unset}]"' \
     >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
 }
-timeline() { tr '\n' ' ' <"$rkt_tmp/timeline"; }
 signed_out="[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions"
 signed_out_lines="Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what new-key needs. op said: $signed_out
 Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
@@ -713,14 +725,10 @@ identity_shared pin RK_IDENTITY="Other Signing" RK_RELEASE_SHA1="$der_sha1"
 rkt_check "signing-identity, RK_IDENTITY one name in the app's settings, another in install.app.sh: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "bin/signing-identity: RK_IDENTITY is '"'"'Other Signing'"'"' in the app'"'"'s settings but '"'"'Sample Tool Release Signing'"'"' in install.app.sh"'
 
-# On the made-up clock again, only date and sleep of it: the fake op's second
-# is the clock's, so the wait runs out without anyone waiting.
+# On the made-up clock again: the fake op's second is the clock's, so the wait
+# runs out without anyone waiting.
 rm -f "${rkt_tmp:?}/logs/op-ended"
-ticker="$rkt_tmp/ticker"
-mkdir -p "$ticker"
-cp "$clockbin/date" "$clockbin/sleep" "$ticker"
-echo 0 >"$rkt_tmp/clock"
-: >"$rkt_tmp/timeline"
+clock_reset
 identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 \
   PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
 # shellcheck disable=SC2034 # read by the eval'd check below

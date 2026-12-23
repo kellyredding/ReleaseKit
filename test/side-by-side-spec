@@ -325,7 +325,8 @@ exit 4'
   # A nested run stopped while its jobs run: the outer stop's TERM reaches the
   # job's own run, which takes none of the outer run's traps for the caller's
   # (bash 5.3's trap -p shows them in a subshell), so it stops its jobs, says
-  # so once, and ends by the signal, well inside the kit's 10 s grace.
+  # so once, and ends by the signal, not by the KILL at the end of the grace,
+  # a minute here so no busy machine's run takes as long.
   sbs_case nested-stop
   job x "$rkt_records"
   job y "$rkt_records"
@@ -336,7 +337,7 @@ echo "the nested run returned $?" >>"$RKT_CASE/inner-out"'
   job bad 'rkt_await "the nested run'"'"'s jobs to start" rkt_has_lines "$RKT_CASE/pids" 4
 exit 4'
   : >"$RKT_CASE/inner-out"
-  sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
+  RK_SIDE_BY_SIDE_GRACE=60 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
   rkt_check "$v, a nested run stopped: the outer stop stops the job" \
     eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
   rkt_check "$v, a nested run stopped: the nested run says so once, naming its jobs" \
@@ -344,7 +345,7 @@ exit 4'
       && grep -qxF "Interrupted: stopped x, y. Logs: $RKT_CASE/inner-logs" "$RKT_CASE/inner-out" \
       || { head -5 "$RKT_CASE/inner-out" | sed "s/^/        /" >&2; false; }'
   rkt_check "$v, a nested run stopped: the outer run says Interrupted not at all" rkt_not_says "Interrupted"
-  rkt_check "$v, a nested run stopped: inside the kit's 10 s grace" test "$rkt_took" -lt 10
+  rkt_check "$v, a nested run stopped: at once, not at the end of a 60 s grace" test "$rkt_took" -lt 60
   rkt_check "$v, a nested run stopped: nothing of its jobs left" none_alive
 
   # --- A long log ---------------------------------------------------------------
@@ -405,17 +406,23 @@ false'
   rkt_check "$v, a job that ignores TERM: no note from bash of the job it killed" test ! -s "$rkt_tmp/err"
   # The same on a busy machine, where each of the stop's 0.2 s polls takes a
   # second (a sleep on PATH that stretches them): killed once the grace is up
-  # by the clock, not after its count of polls, 10 s for this grace.
+  # by the clock, not after its count of polls, 10 for this grace. The sleep
+  # notes each poll of the stop's, those once the failure's line is out: a
+  # grace of 2 has room for 3 a second long, and a slower machine for fewer.
   sbs_case stubborn-busy
   job stubborn "$(cat "$rkt_tmp/$label/stubborn/jobs/stubborn")"
   job bad 'rkt_await "the stubborn job to start" rkt_has_lines "$RKT_CASE/pids" 2
 false'
   mkdir -p "$RKT_CASE/busy-bin"
-  printf '%s\n' '#!/bin/sh' '[ "$1" != 0.2 ] || exec /bin/sleep 1' 'exec /bin/sleep "$@"' >"$RKT_CASE/busy-bin/sleep"
+  printf '%s\n' '#!/bin/sh' '[ "$1" = 0.2 ] || exec /bin/sleep "$@"' \
+    '! grep -q "bad FAILED" "$RKT_OUT" || echo poll >>"$RKT_CASE/polls"' 'exec /bin/sleep 1' >"$RKT_CASE/busy-bin/sleep"
   chmod +x "$RKT_CASE/busy-bin/sleep"
+  : >"$RKT_CASE/polls"
   PATH="$RKT_CASE/busy-bin:$PATH" RK_SIDE_BY_SIDE_GRACE=2 sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
   rkt_check "$v, a stop on a busy machine: killed only once its 2 s grace was up" test "$rkt_took" -ge 2
-  rkt_check "$v, a stop on a busy machine: by the clock, not after 10 polls of a second each" test "$rkt_took" -lt 7
+  polls="$(grep -c . "$RKT_CASE/polls" || true)"
+  rkt_check "$v, a stop on a busy machine: by the clock, not after 10 polls of a second each" \
+    test "$polls" -ge 1 -a "$polls" -le 3
   rkt_check "$v, a stop on a busy machine: every process of its is gone" none_alive
 
   # --- An interrupt -------------------------------------------------------------

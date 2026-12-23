@@ -70,6 +70,8 @@ printf 'int main(void) { return 0; }\n' | xcrun clang -target "$target" -x c -o 
 printf '%s\n' "$scratch" >>"$RKT_LOGS/swift-compiled"
 EOF
 chmod +x "$fakebin/swift"
+# What it reads, which clean-env, in front of the helper's build, would drop.
+export RK_CLEAN_KEEP="RKT_LOGS RKT_SWIFT_MEETS RKT_SWIFT_FAILS RKT_SWIFT_OLD"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT MAKEFLAGS MAKELEVEL
 unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT

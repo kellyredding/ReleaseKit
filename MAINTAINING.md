@@ -47,8 +47,9 @@ only one app takes, and never an app's name.
 ## What an app takes
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/`, `test/installer`, `test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
-  `bin/install-test`, `bin/full-check`, `bin/spec-split`, `releasekit.mk`, `Package.swift` and `Sources/` into
+  `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
+  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/spec-split`,
+  `bin/clean-env`, `releasekit.mk`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
@@ -71,6 +72,11 @@ Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
 
 ## Running the checks
+
+Run it as `bin/clean-env swift test`, and any `swift build` here the same way:
+SwiftPM saves the environment it is given in `.build` (`README.md`, "What a
+build is given"). A setting for the specs goes between the two, as below,
+since clean-env leaves out one set before it.
 
 `swift test` runs every script spec side by side, one job per script through
 `xargs -P`, and shows a failing script's whole log. It finds the specs by the
@@ -99,7 +105,7 @@ cases would fail every time.
   kept between runs, so the order is the same on every machine.
 
 - **One spec alone:** `bash test/sign-key-spec`, or through the gate with
-  `RKT_ONLY_SPEC=sign-key-spec swift test --filter
+  `bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
   side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec`).
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
@@ -115,7 +121,7 @@ cases would fail every time.
   can't part; the sandbox leaves every other `RK_` name, an app's own
   settings. `test/spec-environment-spec` holds the specs, and an app's test
   in the vendored sandbox, to it.
-- **A quick check, never a release:** `RKT_QUICK=1 swift test` skips the specs
+- **A quick check, never a release:** `bin/clean-env RKT_QUICK=1 swift test` skips the specs
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,
   and a release (`bin/release`, `bin/package`, the app's gate) never sets or uses it.
@@ -172,7 +178,7 @@ cases would fail every time.
 
 Releases are tags only; there are no GitHub releases.
 
-1. `swift test` passes from the repository root.
+1. `bin/clean-env swift test` passes from the repository root.
 2. Commit to `main` and push.
 3. Point the README at the new version in a commit of its own,
    `docs(readme): point the installation example at X.Y.Z`: the status line,
@@ -723,6 +729,20 @@ says how in its README commit.
   is the snapshot's commit, so any change to the working tree builds cold,
   and the old folder is removed. `vendor-assembled-spec`'s build of the same
   source is never kept: it builds cold offline every run.
+- `bin/clean-env` starts with `#!/bin/bash -p`, and refuses to run without
+  it: MEASURED (`/bin/bash` 3.2), a bash script loads `BASH_ENV`'s file before
+  its first line, so one that changes `PATH` would change what the build is
+  given, and `-p` skips it, and functions handed down in the environment too.
+  It keeps by name, never leaves out by name: a list of what to leave out
+  misses the next credential, silently.
+- `test/saved-env-spec` builds for real, with clean-env and without, every
+  run: about 25 s of CPU, MEASURED (Xcode 27.3, Swift 6.4.4), as much as
+  many another spec, and no record of a pass spares it, so none can go stale. The half without
+  clean-env is the check of the check: a new Xcode or Swift that saves the
+  environment in a form `test/saved-env` can't read, or no longer saves it,
+  fails there, and someone looks at how. That half is still built under
+  clean-env, told to keep the made-up values, so a spec never saves this
+  machine's credentials.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is

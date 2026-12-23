@@ -77,6 +77,9 @@ rkt_check "vendors: bin/install-test and releasekit.mk, which check-tooling-spec
   test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
 rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/full-check"
 rkt_check "vendors: bin/spec-split, which spec-split-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/spec-split"
+rkt_run "$app" vendor/ReleaseKit/test/saved-env vendor -- vendor/ReleaseKit/bin/clean-env touch vendor/ReleaseKit/VERSION
+rkt_check "vendors: bin/clean-env and test/saved-env, which run from vendor/ReleaseKit" \
+  eval 'test "$rkt_status" = 0 && rkt_says "saved-env: none holds the environment"'
 rkt_check "...each listed in SHA256SUMS" \
   eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS" \
     && grep -q "  bin/full-check$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  bin/spec-split$" "$app/vendor/ReleaseKit/SHA256SUMS"'
@@ -280,7 +283,10 @@ let settings = UpdateSettings(command: "sample-tool update", repository: "exampl
 exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
 EOF
 update_build="$rkt_tmp/update-build"
-rkt_run "$app" offline swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
+rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/sh -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
+rkt_check "the network is out of reach behind clean-env too" \
+  test "$(cat "$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
+rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
 rkt_check "a package depending on vendor/ReleaseKit by path builds with the network out of reach" test "$rkt_status" = 0
 rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
   test -z "$(find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null | head -1)"

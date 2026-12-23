@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# test/saved-env, which looks for a made-up value in what a build wrote: what
+# it finds, what it refuses to call a pass, and that it never shows the value.
+# Then bin/clean-env under it, over real builds of a small Swift package with a
+# plugin and an Xcode project with a bash phase: without clean-env the value
+# must be found, so a new Xcode that saves the environment where this can't
+# see it fails here, and with it, not. The builds without it are given its
+# short list and the made-up values alone, so they save nothing of this
+# machine's.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-saved-env-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+saved_env="$rkt_root/test/saved-env"
+clean_env="$rkt_root/bin/clean-env"
+planted=RELEASEKIT_PLANTED_VALUE
+
+echo "saved-env: what it finds"
+
+# Usage: looks SCRIPT: saved-env over a stand-in build, sh running SCRIPT in a
+# new folder, build, with the planted value as $V.
+looks() {
+  rm -rf "${rkt_tmp:?}/stand-in"
+  mkdir -p "$rkt_tmp/stand-in/build"
+  echo old >"$rkt_tmp/stand-in/build/old"
+  rkt_run "$rkt_tmp/stand-in" "$saved_env" build -- /bin/sh -c "V=\"\$$planted\"; printf '%s' \"\$V\" >value; $1"
+}
+never_shown() { ! grep -qaF -f "$rkt_tmp/stand-in/value" "$rkt_tmp/out"; }
+found() { test "$rkt_status" = 1 && rkt_says "holds the environment it was built in: build/$1" && never_shown; }
+
+looks 'echo "a=$V;" >build/text; echo clean >build/clean'
+rkt_check "as text: fails, naming the file alone" eval 'found text && rkt_not_says "build/clean" && rkt_not_says "build/old"'
+for order in UTF-16LE UTF-16BE; do
+  looks "printf 'a=%s;' \"\$V\" | iconv -f UTF-8 -t $order >build/wide"
+  rkt_check "in $order: found" found wide
+done
+looks 'printf "\000\001%s\000\377" "$V" >build/binary'
+rkt_check "inside a binary file: found" found binary
+looks 'echo "a=$V" | gzip >"build/a log.xcactivitylog"'
+rkt_check "in a gzip file, as an Xcode log is: found" found "a log.xcactivitylog"
+looks 'i=0; while [ $i -lt 450 ]; do echo $i >build/f$i; i=$((i + 1)); done; echo "$V" >build/f449; echo "$V" | gzip >build/f3'
+rkt_check "among many files: each found" eval 'found f449 && found f3 && rkt_says "looked at 450 files"'
+looks 'echo "$V" >made; touch -t 202001010000 made; mv made build/moved'
+rkt_check "in a file moved into place with an older date: found" found moved
+
+echo "saved-env: what is no pass"
+
+looks 'echo clean >build/clean'
+rkt_check "none holding it: passes, saying how many it looked at" \
+  eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files written in build" && rkt_says "none holds the environment"'
+looks 'true'
+rkt_check "nothing written since: fails, since nothing was looked at" \
+  eval 'test "$rkt_status" = 1 && rkt_says "build has nothing written since"'
+looks 'rm -r build'
+rkt_check "the folder gone: fails" eval 'test "$rkt_status" = 1 && rkt_says "build isn'"'"'t there"'
+looks 'echo clean >build/shut; chmod 000 build/shut'
+rkt_check "a file it can't read: fails" eval 'test "$rkt_status" = 1 && rkt_says "couldn'"'"'t read build/shut"'
+looks 'echo "$V" >build/text; exit 7'
+rkt_check "the build failing: its own status" test "$rkt_status" = 7
+rkt_run "$rkt_tmp" "$saved_env" build
+rkt_check "no command: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: saved-env FOLDER"'
+
+echo "clean-env: real builds"
+
+pkg="$rkt_tmp/pkg"
+mkdir -p "$pkg/Sources/Sample" "$pkg/Plugins/Script" "$rkt_tmp/home" "$rkt_tmp/build-tmp"
+cat >"$pkg/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "Sample",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .plugin(name: "Script", capability: .buildTool()),
+        .target(name: "Sample", plugins: ["Script"]),
+    ]
+)
+EOF
+cat >"$pkg/Plugins/Script/Script.swift" <<'EOF'
+import PackagePlugin
+
+@main struct Script: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        let script = context.package.directoryURL.appending(path: "script")
+        let made = context.pluginWorkDirectoryURL.appending(path: "Made.swift")
+        return [.buildCommand(displayName: "Script", executable: script, arguments: [made.path()],
+                              inputFiles: [script], outputFiles: [made])]
+    }
+}
+EOF
+cat >"$pkg/script" <<'EOF'
+#!/bin/bash
+echo "let made = 1" >"$1"
+EOF
+chmod +x "$pkg/script"
+echo "public let sample = made" >"$pkg/Sources/Sample/Sample.swift"
+
+# A bundle with an Info.plist and a bash phase, and nothing to compile.
+mkdir -p "$rkt_tmp/project/Sample.xcodeproj"
+cat >"$rkt_tmp/project/Sample.xcodeproj/project.pbxproj" <<'EOF'
+// !$*UTF8*$!
+{
+  archiveVersion = 1; objectVersion = 56; rootObject = A0;
+  objects = {
+    A0 = { isa = PBXProject; buildConfigurationList = A1; mainGroup = A2; targets = (A3); };
+    A1 = { isa = XCConfigurationList; buildConfigurations = (A4); };
+    A2 = { isa = PBXGroup; children = (A5); sourceTree = "<group>"; };
+    A3 = { isa = PBXNativeTarget; name = Sample; productName = Sample; productReference = A5;
+      productType = "com.apple.product-type.bundle"; buildConfigurationList = A6; buildPhases = (A7); };
+    A4 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = macosx; }; };
+    A5 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = Sample.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
+    A6 = { isa = XCConfigurationList; buildConfigurations = (A8); };
+    A7 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; shellPath = /bin/bash;
+      shellScript = "echo \"${RKT_STARTUP_SECRET:-nothing}\" >\"$TARGET_TEMP_DIR/phase-saw\"\n"; };
+    A8 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = Sample;
+      PRODUCT_BUNDLE_IDENTIFIER = com.example.sample; GENERATE_INFOPLIST_FILE = YES; CODE_SIGNING_ALLOWED = NO; }; };
+  };
+}
+EOF
+
+# What bash loads before a script, exporting a secret made up for the run.
+printf 'made-up-%s\n' "$(uuidgen)" >"$rkt_tmp/startup-value"
+printf 'export RKT_STARTUP_SECRET=%s\n' "$(cat "$rkt_tmp/startup-value")" >"$rkt_tmp/startup"
+
+# saved-env over a real build of each, started by a bash script that loads the
+# startup file, as an agent's shell has every one do. KEPT is what clean-env is
+# told to keep. The second is built over the first, so it costs little.
+# Usage: builds [KEPT]
+build="$rkt_tmp/build-folder"
+mkdir -p "$build"
+printf '%s\n' '#!/bin/bash' 'set -e' 'clean_env="$1"' 'cd "$RKT_BUILD_TMP/pkg"' \
+  '"$clean_env" swift build --scratch-path "$2/spm" --cache-path "$2/cache" --config-path "$2/config" --security-path "$2/security"' \
+  'cd ../project' '"$clean_env" xcodebuild -target Sample SYMROOT="$2/xcode" OBJROOT="$2/xcode" build' >"$rkt_tmp/build"
+chmod +x "$rkt_tmp/build"
+builds() {
+  rkt_run "$rkt_tmp" env BASH_ENV="$rkt_tmp/startup" HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/build-tmp" RK_CLEAN_KEEP="${1:-}" \
+    RKT_BUILD_TMP="$rkt_tmp" "$saved_env" "$build" -- "$rkt_tmp/build" "$clean_env" "$build"
+}
+# Whether saved-env named a file whose path matches. Usage: named PATTERN
+named() { grep -qE "built in: .*$1\$" "$rkt_tmp/out"; }
+startup_saved() { test -n "$(grep -rlaF -f "$rkt_tmp/startup-value" "$build" | grep -v '/phase-saw$')"; }
+phase_saw() { test "$(find "$build" -name phase-saw -exec cat {} +)" = "$1"; }
+
+builds
+rkt_check "with it: both build, and no file holds the value" \
+  eval 'test "$rkt_status" = 0 && rkt_says "none holds the environment" || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...the plugin's state file and the attachments among those looked at" \
+  eval 'test -n "$(find "$build" -path "*/plugins/cache/*-state.json")" && test -n "$(find "$build" -path "*/attachments/*" -type f)"'
+rkt_check "...the bash script given no secret, the startup file never loaded" phase_saw nothing
+rkt_check "...and none saved" eval '! startup_saved'
+builds "$planted BASH_ENV RKT_STARTUP_SECRET"
+rkt_check "without it: the value is found" \
+  eval 'test "$rkt_status" = 1 || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...in the state file of a package's plugin" named '/plugins/cache/[^/]+-state\.json'
+rkt_check "...and in the attachments of Xcode's build description" named '/attachments/[^/]+'
+rkt_check "...the startup file's secret reaches a bash script the build runs" phase_saw "$(cat "$rkt_tmp/startup-value")"
+rkt_check "...and is saved with the rest" startup_saved
+
+rkt_done saved-env-spec

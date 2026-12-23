@@ -12,7 +12,7 @@
 #
 #   GH_GIT = . vendor/ReleaseKit/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
 #   build:
-#   	$(GH_GIT) swift build -c release
+#   	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
 
 # Once gh says it is signed in, exports after any entries GIT_CONFIG_COUNT
 # already holds, which stay, its own two, in this order:

@@ -31,11 +31,20 @@
 #
 #   RK_GATE_BY_COMMIT = changelog-check
 #
+# Each xcodebuild or swift build starts behind RK_CLEAN_ENV, right in front of
+# the tool and after GH_GIT, since a build saves the environment it is given,
+# credentials included ("What a build is given"):
+#
+#   build:
+#   	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
+#
 # Including it leaves the app's default goal its own, at the top of the
 # Makefile too. Written for macOS's make 3.81.
 
 RK_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 RK_MK_DEFAULT_GOAL := $(.DEFAULT_GOAL)
+# := so a variable of the same name in the environment never replaces it.
+RK_CLEAN_ENV := $(RK_MK_DIR)/bin/clean-env
 
 .PHONY: releasekit-check install-test forwarder-test full-check
 

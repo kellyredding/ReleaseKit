@@ -63,6 +63,16 @@ An app moving from 0.10 changes what this touches:
   but changed, or a damaged record, ended "install the app again" in 0.10, and
   the app's `update` then said it was up to date. An app changes nothing,
   unless a test or a page of its own quotes the old ending.
+- **`releasekit-update` is built with a short list of variables**, and an
+  app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
+  save the environment they are given in their build folders, credentials
+  included. An app puts `$(RK_CLEAN_ENV)` in front of every `xcodebuild` and
+  `swift build` in its Makefile, after `$(GH_GIT)`, and
+  `vendor/ReleaseKit/bin/clean-env` in front of one in a script. A test of
+  its own whose stand-in `swift` or `xcodebuild` reads variables names them in
+  `RK_CLEAN_KEEP`, or the stand-in finds them unset. A `gh` signed in only by
+  a token in a variable fetches nothing for such a build: sign it in with `gh
+  auth login`.
 
 What it adds, each additive:
 
@@ -80,6 +90,8 @@ What it adds, each additive:
   onto it and drops its copy, its specs reading the run's shared folder as
   `RK_SPEC_SHARED_DIR`; an app that runs none, or has no Crystal, changes
   nothing.
+- **An app's check of its build looks for saved credentials,**
+  `vendor/ReleaseKit/test/saved-env` ("What a build is given").
 
 ### What 0.10.0 breaks
 
@@ -720,8 +732,9 @@ hold is refused. Every app words its commit of the copy the same way:
 `COMMIT` its first 12 characters, as `bin/vendor`'s last line says it.
 
 `bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
-`test/forwarder`, `bin/side-by-side`, `bin/keychain-list-guard`,
-`bin/install-test`, `bin/full-check`, `bin/spec-split`, `releasekit.mk`, `Package.swift` and `Sources/`
+`test/forwarder`, `test/saved-env`, `bin/side-by-side`,
+`bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
+`bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Package.swift` and `Sources/`
 (`ReleaseUpdate`'s source, without its specs) into the app's
 `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`) and, on its
 second line, the commit, and `SHA256SUMS` each file's checksum, and writes
@@ -802,6 +815,9 @@ check: lint releasekit-check
   targets it ran: on a clean tree it records the gate as passed on that
   commit, so the release and its package step don't run it, or what it
   covers, again ("A gate's record", below).
+- **`$(RK_CLEAN_ENV)`** goes in front of every `xcodebuild` and `swift build`,
+  so no credential in the environment is saved in a build folder ("What a
+  build is given", below).
 - **`RK_GATE_VARIABLES`** names, once, every variable the app's gates read
   that the environment could set to change what they run
   (`RK_GATE_VARIABLES = TOOLS`): a gate run with one set there records
@@ -1226,8 +1242,9 @@ RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name
 RK_TOOLS="swift"                                 # beyond the core's own tools
 RK_PACKAGE_GATES="sweep specs-optimized"         # make targets, run beside the build
 rk_build() {                                     # prints each artifact's path
-  rk_run_logged build swift build -c release --product example-tool
-  echo "$(swift build -c release --show-bin-path)/example-tool"
+  local swift=("$root/vendor/ReleaseKit/bin/clean-env" swift build -c release)
+  rk_run_logged build "${swift[@]}" --product example-tool
+  echo "$("${swift[@]}" --show-bin-path)/example-tool"
 }
 . "$root/bin/lib/signing.sh"                     # the app's signing settings, below
 . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
@@ -1437,8 +1454,89 @@ build command one prefix:
 GH_GIT = . vendor/ReleaseKit/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
 
 build:
-	$(GH_GIT) swift build -c release
+	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
 ```
+
+### What a build is given
+
+`xcodebuild`, `swift build` and `swift test` save the environment they are
+given in their build folders: `xcodebuild` in its build description's
+attachments, SwiftPM in a file for each plugin it compiles
+(`plugins/cache/NAME-state.json`). A credential a shell exports is saved with
+the rest, and stays until the folder is deleted. So each of those commands
+starts behind `bin/clean-env`, which gives it a short list of variables and
+nothing else:
+
+```make
+build:
+	$(GH_GIT) $(RK_CLEAN_ENV) xcodebuild -scheme Example build
+```
+
+`RK_CLEAN_ENV` is `releasekit.mk`'s; a script, or a Makefile that doesn't
+include it, names `vendor/ReleaseKit/bin/clean-env` itself. It goes right in
+front of the tool, after `GH_GIT`, whose sign-in it passes on, and never
+earlier: every bash script started on the way loads `BASH_ENV`'s file, which
+may export the credentials again. It is started as a command of its own, never
+as `bash clean-env`, which it refuses for the same reason. `bin/package`
+builds `releasekit-update` behind it. Signing, installing and releasing run
+outside it and keep their variables.
+
+It keeps, each as given:
+
+- `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TMPDIR`, `LANG`, `LC_ALL` and
+  `LC_CTYPE`;
+- `DEVELOPER_DIR`, `TOOLCHAINS`, `SDKROOT` and `MACOSX_DEPLOYMENT_TARGET`,
+  since a build without them quietly makes something else;
+- `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_TERMINAL_PROMPT` and the entries of
+  `GIT_CONFIG_COUNT` that lend `gh`'s sign-in ("Fetching private packages"),
+  which hold a command, never a token. Any other entry may hold one (a
+  header, a URL), so it is left out, and one line says how many were.
+  `GIT_CONFIG_COUNT` in `RK_CLEAN_KEEP` keeps them all;
+- `RK_SANDBOX`, the marker that keeps a test's install out of this account's
+  own home;
+- `CLAUDECODE`, which Claude Code sets in every shell it runs, so what a build
+  starts is still known as an agent's, and refused a live install or a release
+  no person approved;
+- each variable `RK_CLEAN_KEEP` names.
+
+Anything else that steers a build is left out too: `XCODE_XCCONFIG_FILE`,
+`SWIFT_EXEC`, or a tool manager's own settings, say. A build that needs one
+names it in `RK_CLEAN_KEEP`, or is given it in the command's own line,
+`$(RK_CLEAN_ENV) NAME=VALUE xcodebuild …`. **Neither is ever for a secret:**
+what is kept is saved to disk, and shows in `ps`. A proxy (`HTTPS_PROXY`)
+isn't kept, since its URL may hold a password: name it in `RK_CLEAN_KEEP`
+where it holds none, and give one that does to git's own `http.proxy`, which
+`HOME` still reaches.
+
+**Specs run by `swift test` get the short list too.** One that reads a
+variable finds it unset, and a spec that skips itself without its variable
+then skips, passing. So a variable set on the command moves after the wrapper
+(`$(RK_CLEAN_ENV) EXAMPLE_LIVE_TESTS=1 swift test`), and those a program in
+front of it exports (a test server's address, say) are named in
+`RK_CLEAN_KEEP`.
+
+A script the build runs partway through (an Xcode phase, a package's plugin)
+gets the same short list, with no `BASH_ENV`, `ENV` or `ZDOTDIR` to load
+anything from. A zsh script still loads `~/.zshenv`, which `HOME` leads it to,
+so a credential doesn't belong there. `crystal build`, `swiftc` and a script
+run by `swift FILE.swift` keep no build folder of this kind and need no
+wrapper.
+
+**The app's check of its build proves it,** through
+`vendor/ReleaseKit/test/saved-env FOLDER... -- COMMAND`:
+
+```make
+app-check:
+	@vendor/ReleaseKit/test/saved-env ExampleApp/build -- $(MAKE) -C ExampleApp check
+```
+
+It runs the command with a value made up for the run in one more variable,
+then looks for that value in every file written in each folder since, as text,
+in UTF-16 and in gzip files. It passes when none holds it, and otherwise
+exits 1, naming each file and never what it holds. A folder nothing was
+written in, or a file it can't read, fails too, since it proves nothing. The
+command's own failure is passed on as it is. Files an earlier build left are
+never read: what they hold stays until they are deleted.
 
 ### Releasing
 
@@ -2690,7 +2788,13 @@ a build tool's daemon.
    of the app's own"). Never a loop of its own.
 9. Give every build command in the Makefile the `GH_GIT` prefix, so it
    borrows gh's sign-in. `bin/package` already does this for its own checks
-   and build.
+   and build. Put `$(RK_CLEAN_ENV)` after it, right in front of every
+   `xcodebuild`, `swift build` and `swift test`, and
+   `vendor/ReleaseKit/bin/clean-env` in front of one in a script,
+   `rk_build`'s included; run the app's check of its build under
+   `vendor/ReleaseKit/test/saved-env`; and name in `RK_CLEAN_KEEP`, in the
+   app's own tests, what a stand-in for either tool reads ("What a build is
+   given").
 10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
     app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
     `releasekit-check` alongside the app's own checks, side by side through
@@ -2856,6 +2960,7 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
+| `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |
 | `RK_SPEC_SHARED_DIR` | the app's specs; set by `bin/spec-split` | — | in a split run, one folder every process of the run shares, the dry run's too, empty at its start and removed at its end: where a spec keeps what every process may reuse (a stand-in program written once and linked from each process, so the machine checks it at its first start alone). Unset in a run of one process, where a spec keeps its own. No app sets it ("Splitting a Crystal app's specs") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |

@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and each command's own words, are expanded when they run
+# bin/clean-env: what it keeps and what it leaves out, on made-up variables;
+# BASH_ENV's file, never loaded; RK_CLEAN_KEEP, NAME=VALUE words and git's
+# settings given as variables; the status and the process its command's own;
+# and every build line of this repository behind it. test/saved-env-spec holds
+# it to real builds.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-clean-env-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+clean_env="$rkt_root/bin/clean-env"
+# Usage: given VARIABLE... -- [WORD]...: clean-env WORD... with those alone.
+given() {
+  local vars=()
+  while [ "$1" != -- ]; do vars+=("$1"); shift; done
+  shift
+  rkt_run "$rkt_tmp" /usr/bin/env -i ${vars[@]+"${vars[@]}"} "$clean_env" "$@"
+}
+said() { test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$1"; }
+refused() { test "$rkt_status" = 2 && rkt_says "clean-env: $1"; }
+
+echo "clean-env: what it keeps"
+
+listed=(HOME=/h USER=u LOGNAME=l SHELL=/s PATH=/usr/bin:/bin TMPDIR=/t LANG=a LC_ALL=C LC_CTYPE=C DEVELOPER_DIR=/d TOOLCHAINS=t
+  SDKROOT=/k MACOSX_DEPLOYMENT_TARGET=15.0 GH_CONFIG_DIR=/g XDG_CONFIG_HOME=/x GIT_TERMINAL_PROMPT=0 RK_SANDBOX=1 CLAUDECODE=1)
+given "${listed[@]}" MADE_UP_TOKEN=hush CLAUDE_CODE_MESSAGING_TOKEN=hush a.b=hush ENV=/e ZDOTDIR=/z GH_TOKEN=hush HTTPS_PROXY=hush 'BASH_FUNC_exec%%=() { :; }' \
+  -- /usr/bin/env
+rkt_check "the short list, each as given, and nothing else" \
+  test "$(LC_ALL=C sort "$rkt_tmp/out")" = "$(printf '%s\n' "${listed[@]}" | LC_ALL=C sort)"
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" CLAUDECODE=1 -- RK_REAL_HOME="$rkt_tmp" "$rkt_root/scripts/install-guard" example-tool "$rkt_tmp/.local/bin"
+rkt_check "...so install-guard, run behind it by an agent, still refuses the live install" \
+  eval 'test "$rkt_status" = 1 && rkt_says "install-guard: an agent can'"'"'t install example-tool"'
+given PATH=/bin RK_CLEAN_KEEP=" MADE_UP  NOT_SET " MADE_UP=$'two  words\nand *' -- /bin/sh -c 'echo "$MADE_UP|${NOT_SET-unset}|${RK_CLEAN_KEEP-unset}"'
+rkt_check "RK_CLEAN_KEEP's names too, whole; one that isn't set stays unset" said $'two  words\nand *|unset|unset'
+for words in A-B 1A 'A=hush' '*' 'a[$(touch ran)]'; do
+  given PATH=/bin RK_CLEAN_KEEP="HOME $words" -- /usr/bin/true
+  rkt_check "RK_CLEAN_KEEP holding '$words': refused, the word never shown" \
+    eval 'refused "RK_CLEAN_KEEP takes variables'"'"' names" && rkt_not_says "$words" && test ! -e "$rkt_tmp/ran"'
+done
+given PATH=/bin A=before RK_CLEAN_KEEP=A -- A="x = y" B= /bin/sh -c 'echo "$A|${B-unset}|$1"' _ C=3
+rkt_check "NAME=VALUE words before the command, over what is kept; the command's own words left alone" said "x = y||C=3"
+given -- /bin/sh -c 'echo ran'
+rkt_check "nothing set at all: runs" said ran
+for words in "" "A=1" "-A=1 /usr/bin/true"; do
+  # shellcheck disable=SC2086 # words
+  given PATH=/bin SHELL=/quiet -- $words
+  rkt_check "given '$words', no command: refused, printing no variable" eval 'test "$rkt_status" = 2 && rkt_not_says /quiet'
+done
+
+echo "clean-env: BASH_ENV"
+
+printf '%s\n' 'echo loaded >>"$RKT_LOADED"' 'export PATH="/startup:$PATH" MADE_UP_TOKEN=hush' >"$rkt_tmp/startup"
+startup=(PATH=/usr/bin:/bin BASH_ENV="$rkt_tmp/startup" RKT_LOADED="$rkt_tmp/loaded")
+given "${startup[@]}" -- /bin/bash -c 'echo "$PATH|${MADE_UP_TOKEN-unset}|${BASH_ENV-unset}"'
+rkt_check "its file never loaded, by it or a bash it runs: PATH as given" \
+  eval 'said "/usr/bin:/bin|unset|unset" && test ! -e "$rkt_tmp/loaded"'
+rkt_run "$rkt_tmp" /usr/bin/env -i "${startup[@]}" /bin/bash "$clean_env" /usr/bin/true
+rkt_check "started as 'bash clean-env', which has loaded it: refused" refused "run it as a command of its own"
+
+echo "clean-env: git's settings given as variables"
+
+key=credential.https://github.com.helper
+helper="!HOME='/a b' gh auth git-credential"
+lent=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0=hush
+  GIT_CONFIG_KEY_1="$key" GIT_CONFIG_VALUE_1= GIT_CONFIG_KEY_2="$key" GIT_CONFIG_VALUE_2="$helper")
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" "${lent[@]}" -- git config --get-all "$key"
+rkt_check "gh's sign-in, as git-credentials.sh lends it: git reads it" \
+  eval 'test "$rkt_status" = 0 && test "$(tail -2 "$rkt_tmp/out")" = "$(printf "\n%s" "$helper")"'
+rkt_check "...another setting, which could hold a token, left out, saying so and not what it holds" \
+  eval 'rkt_says "clean-env: left out 1 of GIT_CONFIG_COUNT" && rkt_not_says hush && rkt_not_says extraheader'
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" RK_CLEAN_KEEP=GIT_CONFIG_COUNT "${lent[@]}" -- git config http.https://github.com/.extraheader
+rkt_check "...and kept with GIT_CONFIG_COUNT in RK_CLEAN_KEEP" said hush
+given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0='!echo password=hush' -- /bin/sh -c 'echo "${GIT_CONFIG_COUNT-unset}"'
+rkt_check "a helper that isn't gh's: left out" eval 'test "$(tail -1 "$rkt_tmp/out")" = unset && rkt_not_says hush'
+given PATH=/bin GIT_CONFIG_COUNT=many -- /usr/bin/true
+rkt_check "a GIT_CONFIG_COUNT that isn't a count: refused" refused "GIT_CONFIG_COUNT isn't a count"
+# As a Makefile's build line has it, gh signed in.
+rkt_fakes "$rkt_tmp/fakebin"
+mkdir -p "$rkt_tmp/real home"
+printf '%s\n' "GH_GIT = . $rkt_root/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&" \
+  "include $rkt_root/releasekit.mk" 'build:' '	@$(GH_GIT) $(RK_CLEAN_ENV) git config --get-all '"$key" >"$rkt_tmp/Makefile"
+rkt_run "$rkt_tmp" /usr/bin/env -i PATH="$rkt_tmp/fakebin:/usr/bin:/bin" HOME="$rkt_tmp" RKT_LOGS="$RKT_LOGS" \
+  RK_REAL_HOME="$rkt_tmp/real home" RK_CLEAN_ENV=/usr/bin/false make build
+rkt_check "after a Makefile's GH_GIT, by releasekit.mk's RK_CLEAN_ENV, which the environment can't replace" \
+  said "$(printf '\n%s' "!HOME='$rkt_tmp/real home' gh auth git-credential")"
+
+echo "clean-env: its command"
+
+given PATH=/bin -- /bin/sh -c 'exit 37'
+rkt_check "its status is the command's" test "$rkt_status" = 37
+given PATH=/bin -- no-such-command
+rkt_check "...127 for one that isn't there" test "$rkt_status" = 127
+rkt_run "$rkt_tmp" /bin/sh -c 'echo "$$"; exec "$0" /bin/sh -c "echo \$\$"' "$clean_env"
+rkt_check "its process becomes the command, so a signal reaches it" test "$(sort -u "$rkt_tmp/out" | grep -c .)" = 1
+
+echo "this repository's own build lines"
+
+# Each line that starts a real build: swift build or test, or xcodebuild but
+# to ask it something. The specs that stand in for swift only name it.
+cd "$rkt_root"
+# shellcheck disable=SC2034 # read by the eval'd check
+bare="$(git ls-files -co --exclude-standard bin scripts test releasekit.mk | grep -v -e '^test/fixtures/' | tr '\n' '\0' \
+  | xargs -0 grep -nE '(^|[[:space:](&|;])(swift (build|test|run)|xcodebuild -[a-z]) ' \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#|clean[-_]env|xcodebuild -(showComponent|downloadComponent)|fake swift' || true)"
+rkt_check "each behind clean-env" eval 'test -z "$bare" || { printf "%s\n" "$bare" >&2; false; }'
+
+rkt_done clean-env-spec

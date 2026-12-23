@@ -78,6 +78,8 @@ printf 'int main(void) { return 0; }\n' | xcrun clang -target "${RKT_SWIFT_TRIPL
 printf '%s\n' "$scratch" >>"$RKT_LOGS/swift-compiled"
 EOF
 chmod +x "$fakebin/swift"
+# What it reads, which clean-env, in front of the helper's build, would drop.
+export RK_CLEAN_KEEP="RKT_LOGS RKT_HOOKS RKT_SWIFT_TRIPLE RKT_SWIFT_NO_BIN_PATH RKT_SWIFT_MEETS RKT_SWIFT_LAST RKT_SWIFT_SAYS RKT_BUILD_LAST"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"

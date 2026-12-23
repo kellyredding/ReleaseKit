@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: that
 # tag's or commit's scripts/, test/installer,
-# test/forwarder, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
-# bin/full-check, bin/spec-split, releasekit.mk (the app's Makefile's five targets,
-# releasekit-xcode-components among them), Package.swift and
+# test/forwarder, test/saved-env, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
+# bin/full-check, bin/spec-split, bin/clean-env, releasekit.mk (the app's
+# Makefile's five targets, releasekit-xcode-components among them), Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
 # releasekit-update from) into
 # APP/vendor/ReleaseKit/, with VERSION holding the

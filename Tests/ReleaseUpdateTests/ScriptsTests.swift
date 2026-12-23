@@ -324,7 +324,7 @@ final class ScriptsTests: XCTestCase {
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
         "test/release-core-release-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
-        "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/package-hooks-spec",
+        "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",
         "test/release-core-archive-verify-spec", "test/wiring-check-spec",
     ]

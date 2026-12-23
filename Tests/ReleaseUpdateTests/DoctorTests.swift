@@ -45,10 +45,13 @@ final class DoctorTests: XCTestCase {
     /// is the record's signing, op with a pin and adhoc without one unless
     /// given; "none" leaves it out, as no bin/package record does.
     /// DISPLAYNAME is the update settings' display_name, RK_DISPLAY_NAME as
-    /// bin/package writes it; nil leaves the settings out.
+    /// bin/package writes it, and COMMAND their command, RK_UPDATE_COMMAND;
+    /// both nil leaves the settings out. DIRTY is a checkout's with changes.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
                          signing: String? = nil, grants: String? = nil, viewer: Bool = false,
-                         displayName: String? = nil) throws {
+                         displayName: String? = nil, command: String? = nil, dirty: Bool = false) throws {
+        let settings = [command.map { "\"command\": \"\($0)\"" }, displayName.map { "\"display_name\": \"\($0)\"" }]
+            .compactMap { $0 }.joined(separator: ", ")
         let signing = signing ?? (recordedPin == nil ? "adhoc" : "op")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
@@ -62,11 +65,11 @@ final class DoctorTests: XCTestCase {
         {
           "version": "0.0.2",
           "commit": "0123456789ab",
-          "dirty": false,\(signing == "none" ? "" : "\n  \"signing\": \"\(signing)\",")\
+          "dirty": \(dirty),\(signing == "none" ? "" : "\n  \"signing\": \"\(signing)\",")\
         \(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
           "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
           "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")\
-        \(displayName.map { "\n  \"update\": {\"display_name\": \"\($0)\"}," } ?? "")
+        \(settings.isEmpty ? "" : "\n  \"update\": {\(settings)},")
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}\
         \(viewer ? ",\n    {\"name\": \"Viewer.app\", \"identifier\": \"com.example.viewer\", \"version\": \"0.0.2\", \"sha256\": \"0\"}" : "")
@@ -387,6 +390,77 @@ final class DoctorTests: XCTestCase {
         XCTAssertEqual(status, 1)
         XCTAssertTrue(lines.out.contains("off  Launch Services knows other copies of com.example.example-tool, which open in"
             + " its place: /Applications/Example.app; remove each, or unregister it with lsregister -u"), lines.out)
+    }
+
+    /// The ending of a line whose damage a plain update calls up to date, for a
+    /// record that may be a release's or a clean, signed checkout's.
+    private func mended(_ command: String = "example-tool update") -> String {
+        "run \(command) --force to install the app again (\(command) --local in the checkout, if it was installed from one)"
+    }
+
+    /// One off line naming the command that mends it, in the app's own words
+    /// for its update, a flag included.
+    func testChangedBytesNameTheCommandThatMendsThem() async throws {
+        let changed = "changed since it was installed (its SHA-256 isn't the record's)"
+        for command in ["example-tool update", "example-tool --update"] {
+            for name in ["example-tool", "releasekit-update"] {
+                try install(pin: pin, command: command)
+                try Data("another build".utf8).write(to: bin.appendingPathComponent(name))
+                let (status, lines) = await doctor()
+                XCTAssertEqual(status, 1, lines.out)
+                XCTAssertTrue(lines.out.contains("off  bin/\(name): \(changed); \(mended(command))\n"), lines.out)
+                XCTAssertTrue(lines.out.hasSuffix("1 of 10 checks are off."), lines.out)
+            }
+        }
+    }
+
+    /// No release has uncommitted changes or an ad hoc signature, so such an
+    /// install is a checkout's, which --force would replace with a release.
+    func testACheckoutsInstallNamesTheCheckoutsCommandAlone() async throws {
+        for (signing, dirty) in [("op", true), ("adhoc", false), ("adhoc", true)] {
+            try install(pin: signing == "op" ? pin : nil, signing: signing, command: "example-tool update", dirty: dirty)
+            try Data("another build".utf8).write(to: bin.appendingPathComponent("example-tool"))
+            let (_, lines) = await doctor()
+            XCTAssertTrue(lines.out.contains("off  bin/example-tool: changed since it was installed (its SHA-256 isn't the"
+                + " record's); run example-tool update --local in the checkout it was installed from to install the app"
+                + " again\n"), "\(signing), dirty \(dirty):\n\(lines.out)")
+            XCTAssertFalse(lines.out.contains("--force"), lines.out)
+        }
+    }
+
+    /// Everything else an update never looks at ends the same way, and what it
+    /// does put back keeps the plain words.
+    func testOnlyWhatAnUpdateCallsUpToDateNamesTheForcedOne() async throws {
+        let app = apps.appendingPathComponent("Example.app"), plist = app.appendingPathComponent("Contents/Info.plist")
+        let tool = bin.appendingPathComponent("example-tool")
+        func said(_ line: String, runner: FakeRunner? = nil) async {
+            let (_, lines) = await doctor(runner: runner)
+            XCTAssertTrue(lines.out.contains("off  \(line)\n"), "\(line)\nin:\n\(lines.out)")
+        }
+        let command = "example-tool update"
+        try install(pin: pin, command: command)
+        await said("bin/example-tool: its signature doesn't verify; \(mended())", runner: runner(verifies: 1))
+        await said("Example.app: its signature doesn't verify; \(mended())", runner: runner(verifies: 1))
+        try FileManager.default.removeItem(at: plist)
+        await said("Example.app: not installed at \(app.path); \(mended())")
+        try FileManager.default.removeItem(at: app)
+        await said("Example.app: not installed at \(app.path); install the app again")
+        try install(stamp: ["CFBundleIdentifier": "com.example.other"], pin: pin, command: command)
+        await said("Example.app at \(app.path) isn't the record's com.example.example-tool; \(mended())")
+        try install(stamp: ["CFBundleIdentifier": "com.example.example-tool"], pin: pin, command: command)
+        await said("Example.app is stamped none, none (none), not the record's 0.0.2 (0123456789ab); \(mended())")
+        try install(pin: pin, grants: "a-new-grant", command: command)
+        await said("the install record names a privacy grant ReleaseKit doesn't know, a-new-grant; \(mended())")
+        try install(pin: "not a certificate", command: command)
+        await said("the install record's certificate_sha1 isn't a certificate's SHA-1, so no signer can be held to it; \(mended())")
+
+        try install(pin: pin, command: command)
+        try FileManager.default.setAttributes([.posixPermissions: 0o111], ofItemAtPath: tool.path)
+        await said("bin/example-tool: not installed at \(tool.path); \(mended())")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tool.path)
+        await said("bin/example-tool: can't be run, as it has lost its execute permission; install the app again")
+        try FileManager.default.removeItem(at: tool)
+        await said("bin/example-tool: not installed at \(tool.path); install the app again")
     }
 
     /// What an update installs again, the doctor never calls ok: a link, even

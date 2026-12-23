@@ -58,6 +58,11 @@ An app moving from 0.10 changes what this touches:
   off** ("`releasekit-update --doctor`"), where 0.10 said `ok` for a link to
   the same build and for a helper without its execute permission. An app
   changes nothing.
+- **The doctor names the command that mends what an update calls up to
+  date** ("`releasekit-update --doctor`"): a program, helper or bundle there
+  but changed, or a damaged record, ended "install the app again" in 0.10, and
+  the app's `update` then said it was up to date. An app changes nothing,
+  unless a test or a page of its own quotes the old ending.
 
 What it adds, each additive:
 
@@ -2830,7 +2835,7 @@ reaches ReleaseKit.
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
-| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line): a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
+| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's): a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
@@ -3508,7 +3513,7 @@ programs it runs and the lines it prints, so an app's specs run nothing.
 
 | Setting | Default | What |
 |---|---|---|
-| `command` | required | what the user types: in help, the usage error and the preview's last line |
+| `command` | required | what the user types: in help, the usage error, the preview's last line and the doctor's |
 | `repository` | required | `OWNER/NAME` on GitHub |
 | `assetName` | required | the archive the package script writes and a release carries |
 | `checkoutMarkers` | required | files whose presence makes a checkout the app's |
@@ -3946,7 +3951,34 @@ only: no app runs it after an install, whose own checks cover that moment
 
 It reads the install record beside its bin folder and prints one line a
 finding, `ok   …` or `off  …` with what to do, then "All N checks are ok."
-or "M of N checks are off.". The findings, in order:
+or "M of N checks are off.".
+
+What the app's `update` puts back (a file gone, one that can't be run,
+something else in its place: "The installer") ends "install the app again", and
+so does a record that isn't there or isn't ReleaseKit's, which takes the app's
+`install.sh`, since its `update` reads its settings from that record.
+What an `update` of the same release doesn't look at, and so calls up to date,
+names the command that does mend it, with the app's own `RK_UPDATE_COMMAND`:
+changed bytes, a signature that doesn't verify, a bundle with another stamp or
+identifier or no `Info.plist` to read, a pin or a privacy grant in the record
+the doctor can't read.
+
+```text
+off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); run example-tool update --force to install the app again (example-tool update --local in the checkout, if it was installed from one)
+```
+
+`--force` installs the latest release, whichever one was there. Over a build
+from a checkout that is a different build, so the line names `--local` too: the
+record of a clean checkout's signed build is the same as a release's. One with
+uncommitted changes or an ad hoc signature can only be a checkout's, and its
+line names that command alone:
+
+```text
+off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); run example-tool update --local in the checkout it was installed from to install the app again
+```
+
+A record with no `update` settings gives no command to name, so its lines end
+"install the app again". The findings, in order:
 
 1. **The record:** its path, version and commit. With none there, or one
    ReleaseKit didn't write, that is the only line.

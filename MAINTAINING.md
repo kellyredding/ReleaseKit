@@ -442,7 +442,10 @@ says how in its README commit.
   installed one and leaves the record the release's (README, "The guard on an
   agent's developer install"). So a file cut short and a build put there on
   purpose look alike, and an update would replace both. The doctor reports
-  either as changed, and `--force` replaces it.
+  either as changed, and `--force` replaces it. So the doctor's lines end two
+  ways (`Doctor.installAgain`): what `rki_needs_repair` finds says "install
+  the app again", which a plain update does, and what it doesn't names the
+  command that will. A check added to or taken from one changes the other.
 - `test/installer`, every vendored `bin/` file and everything under
   `scripts/` reach apps by vendoring, so each must run from
   `APP/vendor/ReleaseKit/` as well as from here. `bin/vendor` asks for each

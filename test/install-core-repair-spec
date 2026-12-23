@@ -274,6 +274,32 @@ rkt_check "a command's link the person pointed at something else that runs: up t
   eval 'settled "$sh" && test "$(readlink "$h/.local/bin/example-other")" = /usr/bin/true'
 releases "$sh" --force
 
+# What the doctor sends a person to --force for (Doctor.swift's installAgain).
+# Usage: only_forced WHAT PATH COMMAND...: COMMAND run to damage PATH, an update
+# says up to date and leaves it, and --force puts back all the archive holds.
+as_shipped() {
+  diff -r "$stage/bin" "$h/.example-tool/bin" && diff -r "$stage/Example.app" "$h/Applications/Example.app" \
+    && diff "$stage/manifest.json" "$h/.example-tool/installed-manifest.json"
+}
+only_forced() {
+  local what="$1" path="$2"
+  shift 2
+  "$@" "$h/$path"
+  rkt_check "$what: up to date, and left as it is" eval 'settled "$sh" && ! as_shipped >/dev/null'
+  releases "$sh" --force
+  rkt_check "$what: --force puts it back" eval 'test "$rkt_status" = 0 && as_shipped && test "$(shapes "$h")" = "$whole"'
+}
+other_bytes() { printf 'more' >>"$1"; }
+bad_pin() {
+  awk '{ print } NR == 1 { print "  \"certificate_sha1\": \"not one\"," }' "$1" >"$1.new"
+  mv "$1.new" "$1"
+}
+only_forced "a program's bytes changed" .example-tool/bin/example-tool other_bytes
+only_forced "a helper's bytes changed" "$helper" other_bytes
+only_forced "a bundle's Info.plist gone" "$app/Contents/Info.plist" rm -f
+only_forced "a bundle's signature broken" "$app/Contents/MacOS/Example" other_bytes
+only_forced "the record's pin not a certificate's SHA-1" .example-tool/installed-manifest.json bad_pin
+
 # The record and the archive still hold the binary this newer installer dropped.
 retired_sh="$rkt_tmp/retired.sh"
 assembled "$retired_sh" 'RK_HELPERS="example-helper"' 'RK_INSTALLED_PATHS="skills lib/source.sh"' \

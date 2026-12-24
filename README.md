@@ -1890,8 +1890,8 @@ server-test:
   --has TARGET`, `$(RK_GATE_HAS) TARGET` in a recipe, exits 0 when a record
   `bin/package` would trust says `TARGET` passed on this clean tree (its
   own or one covering it), and 1 otherwise, saying nothing, so a recipe
-  skips work a record covers: `@$(RK_GATE_HAS) specs || swift test`. It only
-  reads.
+  skips work a record covers:
+  `@$(RK_GATE_HAS) specs || $(RK_CLEAN_ENV) swift test`. It only reads.
 - **A landing script says ReleaseKit's line for what a record spared it.** A
   script of the app's own that lands a branch (`scripts/land`, say) and
   skips a gate `gate-record --has` vouches for sources
@@ -3663,7 +3663,8 @@ in its bin folder without linking it into `~/.local/bin` (`RULES.md`, rule 12;
 the installer test's `--helper` holds it there).
 
 - **Built by `bin/package`,** a job beside the app's build, from
-  `vendor/ReleaseKit` (`swift build -c release --product releasekit-update`),
+  `vendor/ReleaseKit`
+  (`bin/clean-env swift build -c release --product releasekit-update`),
   fetching nothing, never in `vendor/ReleaseKit`. Its build folder is kept
   under `TMPDIR` from one packaging to the next, named for all the build
   depends on (the package's path, its source and `VERSION`, the Swift
@@ -4131,8 +4132,8 @@ registrations, and never touches a privacy grant.
 
 ## The gate
 
-`swift test` from the repository root runs everything: the specs, the
-optimizer sweep (`ast-grep` over every Swift file with the rules in
+`bin/clean-env swift test` from the repository root runs everything: the specs,
+the optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
 `test/` (every one that signs does so in a sandboxed `HOME`, and fails if this
 machine's keychain search list changed; one signs and verifies the sample

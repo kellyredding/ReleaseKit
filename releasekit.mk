@@ -108,7 +108,7 @@ RK_GATE_PASSED = $(RK_MK_DIR)/scripts/gate-record --passed $@
 export RK_GATE_BY_COMMIT
 # Whether a record bin/package would trust says TARGET passed on this clean
 # tree, by its status alone, so a recipe skips work a record covers:
-#   @$(RK_GATE_HAS) specs || swift test
+#   @$(RK_GATE_HAS) specs || $(RK_CLEAN_ENV) swift test
 RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 
 # Why a gate run here and now wouldn't run as the Makefile says, and what to

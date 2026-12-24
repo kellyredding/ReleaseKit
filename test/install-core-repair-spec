@@ -274,6 +274,14 @@ rkt_check "a command's link the person pointed at something else that runs: up t
   eval 'settled "$sh" && test "$(readlink "$h/.local/bin/example-other")" = /usr/bin/true'
 releases "$sh" --force
 
+# A bundle whose program can't be read from its Info.plist has none to look for.
+mkdir -p "$rkt_tmp/no-plutil"
+printf '#!/bin/sh\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
+chmod +x "$rkt_tmp/no-plutil/plutil"
+first_on_path="$rkt_tmp/no-plutil:"
+rkt_check "a bundle whose program plutil can't name: up to date, not installed again" settled "$sh"
+first_on_path=""
+
 # What the doctor sends a person to --force for (Doctor.swift's installAgain).
 # Usage: only_forced WHAT PATH COMMAND...: COMMAND run to damage PATH, an update
 # says up to date and leaves it, and --force puts back all the archive holds.

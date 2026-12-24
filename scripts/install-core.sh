@@ -483,7 +483,7 @@ rki_needs_repair() {
   for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
     if rki_unusable "$RK_APPS_DIR/$rki_a" -d; then return 0; fi
     rki_f="$rki_a/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$rki_pkg/$rki_a/Contents/Info.plist" </dev/null 2>/dev/null || true)"
-    if [[ -x "$rki_pkg/$rki_f" ]] && rki_unusable "$RK_APPS_DIR/$rki_f"; then return 0; fi
+    if [[ -f "$rki_pkg/$rki_f" && -x "$rki_pkg/$rki_f" ]] && rki_unusable "$RK_APPS_DIR/$rki_f"; then return 0; fi
   done
   for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
     [[ -e "$rki_pkg/$rki_p" ]] || continue

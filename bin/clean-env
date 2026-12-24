@@ -11,6 +11,8 @@
 # Started as itself, never `bash clean-env`: -p keeps bash from loading
 # BASH_ENV's file first, which could change PATH, or a function it was handed.
 set -euf -o pipefail
+# A trace would print every value it looks at, a token in git's settings too.
+set +x
 
 rkc_refuse() { echo "clean-env: $1" >&2; exit 2; }
 [[ -o privileged ]] || rkc_refuse "run it as a command of its own, not through bash, which loads BASH_ENV's file first"

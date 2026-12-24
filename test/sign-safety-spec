@@ -2,14 +2,16 @@
 # shellcheck disable=SC2016 # each eval'd check, and the driver, are expanded when they run
 # sign.sh's safety where an app once kept checks of its own: no password, a
 # key source's or 1Password's, in what a signing prints, whether it signs or
-# its password fails; a codesign failure after a remote key reported to the
-# key source as failed, the throwaway keychain deleted and the search list put
-# back; a key source that refuses leaving no keychain made, nothing signed
-# and no report sent back to it; and each malformed 1Password item refused
-# before 1Password or a keychain is reached. op, security and codesign are
-# fakes (codesign signs ad hoc), the keychains are files the fake security
-# names, PATH holds nothing else but the system's, and HOME is a sandbox, so no
-# case reaches 1Password, a real identity or this machine's keychains.
+# its password fails, nor with shell tracing on, there, in an app's own
+# signing script and in signing-identity; a codesign failure after a remote key
+# reported to the key source as failed, the throwaway keychain deleted and the
+# search list put back; a key source that refuses leaving no keychain made,
+# nothing signed and no report sent back to it; and each malformed 1Password
+# item refused before 1Password or a keychain is reached. op, security and
+# codesign are fakes (codesign signs ad hoc), the keychains are files the fake
+# security names, PATH holds nothing else but the system's, and HOME is a
+# sandbox, so no case reaches 1Password, a real identity or this machine's
+# keychains.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
@@ -72,7 +74,7 @@ signs() {
   rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
   rkt_keychains_reset
   rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" \
-    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+    "${account[@]}" "$@" "${RKT_SHELL:-bash}" "$driver" op "$rkt_tmp/stand-in"
 }
 login="$rkt_tmp/keychains/login.keychain-db"
 nothing_signed() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign"; }
@@ -92,6 +94,70 @@ rkt_check "...the password 1Password gave nowhere in what it printed" rkt_not_sa
 signs none RKT_IMPORT_FAILS=1
 rkt_check "1Password's password failing: refused, the password nowhere in what it printed" \
   eval 'test "$rkt_status" != 0 && rkt_not_says "stand-in-password"'
+
+echo "shell tracing on, as bash -x or SHELLOPTS in the environment turns it on"
+
+rkt_check "off, as above: nothing said of it" rkt_not_says "Shell tracing"
+# Traced up to the first password, then saying once why it stopped.
+traced_until() { rkt_says "+ rk_no_trace" && test "$(grep -c '^Shell tracing is off from here' "$rkt_tmp/out")" = 1; }
+keychain_password() { sed -n 's/^create-keychain -p \([^ ]*\) .*/\1/p' "$rkt_tmp/logs/security"; }
+# An app's script that takes the key without sign.sh, and holds its password after.
+own='. "$RKT_SCRIPTS/signing-env.sh"
+own_fetch() { own_password="$(op read --account x op://Vault/Item/password)" || return; }
+if [ "$RKT_HOOK" = remote ]; then rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; }; fi
+if [ "$RKT_HOOK" = machine ]; then rk_signing_at_machine "the other build" own_fetch
+else rk_signing_obtain own "the other build" what own_fetch "$PWD/key"; fi
+[ "${RK_KEY_VIA:-local}" = local ] || own_password="$RK_KEY_PASSWORD"
+[ -n "$own_password" ] && echo "held"'
+# op for signing-identity create, whose reply holds the password, as op's does.
+mkdir -p "$rkt_tmp/identity-bin"
+ln -s "$(command -v jq)" "$rkt_tmp/identity-bin/jq"
+cat >"$rkt_tmp/identity-bin/op" <<'EOF'
+#!/bin/bash
+case "$1 $2" in
+  "vault list") ;;
+  "item get") cat "$RKT_STATE/sha1" 2>/dev/null ;;
+  "item create")
+    for word in "$@"; do
+      case "$word" in
+        password=*) printf '%s' "${word#*=}" >"$RKT_STATE/password" ;;
+        "sha1[text]="*) printf '%s' "${word#*=}" >"$RKT_STATE/sha1" ;;
+      esac
+    done
+    printf '{"vault": {"id": "v1", "name": "Vault"}, "fields": [{"value": "%s"}]}\n' "$(cat "$RKT_STATE/password")" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$rkt_tmp/identity-bin/op"
+trace_shells=(/bin/bash)
+[ "$BASH" -ef /bin/bash ] || trace_shells+=("$BASH")
+for shell in "${trace_shells[@]}"; do
+  ver="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}"')"
+  for hook in remote none; do
+    RKT_SHELL="$shell" signs "$hook" SHELLOPTS=xtrace
+    rkt_check "$ver, sign.sh, key source $hook: signs, traced until the first password" eval 'test "$rkt_status" = 0 && traced_until'
+    rkt_check "...neither the key's password nor the keychain's in what it printed" \
+      eval 'rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password" && rkt_not_says "$(keychain_password)"'
+  done
+  RKT_SHELL="$shell" signs remote SHELLOPTS=xtrace RKT_IMPORT_FAILS=1
+  rkt_check "$ver, sign.sh, the password failing: neither in what it printed, through the cleanup" \
+    eval 'test "$rkt_status" = 1 && traced_until && rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "$(keychain_password)"'
+  for hook in remote none machine; do
+    rm -f "${rkt_tmp:?}/logs/op"
+    rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" SHELLOPTS=xtrace "$shell" -c "$own"
+    rkt_check "$ver, an app's own script, $hook: holds the password, never printed, though it guards nothing" \
+      eval 'test "$rkt_status" = 0 && rkt_says held && traced_until && rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password"'
+  done
+  rm -f "${RKT_STATE:?}/password" "${RKT_STATE:?}/sha1"
+  rkt_run "$rkt_tmp" env PATH="$rkt_tmp/identity-bin:$system_path" SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SHELLOPTS=xtrace "$shell" -c \
+    'RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" create'
+  rkt_check "$ver, signing-identity create: stores it, traced until the first password" \
+    eval 'test "$rkt_status" = 0 && rkt_says "Stored \"Sample Tool Release Signing\"" && traced_until'
+  rkt_check "...the new password nowhere in what it printed" rkt_not_says "$(cat "$RKT_STATE/password")"
+done
+rkt_check "every script that makes or reads a password turns tracing off first" test -z "$(awk 'FNR == 1 { off = 0 }
+  /^[[:space:]]*rk_no_trace$/ { off = 1 }
+  !/^[[:space:]]*#/ && /openssl rand|op read / && !off { print FILENAME ":" FNR }' "$scripts"/* | tee /dev/stderr)"
 
 echo "sign.sh: codesign failing after a remote key"
 

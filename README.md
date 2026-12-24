@@ -2106,6 +2106,10 @@ it got some other way.
   `rk_key_done` in a subshell under `set -e`, ignores its status and leaves
   the script's `set -e` as it found it. After a `local` key there is nothing
   to report.
+- **Shell tracing (`bash -x`) is off from this call on,** and from
+  `rk_signing_at_machine`'s, since the script then holds the password; a
+  script that holds one before them or without them (from an `op read` of its
+  own, or `rk_op_ask`) turns it off itself first, with `set +x`.
 - **The key is the script's to check.** `sign.sh` holds a key to the pin; a
   script signing something else checks its own, and names a `remote` key's
   source as `RK_KEY_SOURCE_NAME` says (`the key source` when unset).

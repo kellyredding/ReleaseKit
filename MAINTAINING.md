@@ -326,6 +326,10 @@ says how in its README commit.
   nothing, nothing is shown there. A line about the key source in that help
   or refusal is the key source's own, never ReleaseKit's: the kit adds no
   words to it, so it holds none of an app's or a device's.
+- A script calls `rk_no_trace` before it first makes or reads a password, and
+  never turns tracing back on in that shell, so no hook, trap or later line can
+  print it under `bash -x`; `rk_signing_obtain` and `rk_signing_at_machine`
+  leave it off in their caller, which then holds the password.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.

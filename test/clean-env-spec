@@ -72,6 +72,8 @@ rkt_check "gh's sign-in, as git-credentials.sh lends it: git reads it" \
   eval 'test "$rkt_status" = 0 && test "$(tail -2 "$rkt_tmp/out")" = "$(printf "\n%s" "$helper")"'
 rkt_check "...another setting, which could hold a token, left out, saying so and not what it holds" \
   eval 'rkt_says "clean-env: left out 1 of GIT_CONFIG_COUNT" && rkt_not_says hush && rkt_not_says extraheader'
+rkt_run "$rkt_tmp" /usr/bin/env -i PATH=/usr/bin:/bin "${lent[@]}" /bin/bash -px "$clean_env" /usr/bin/true
+rkt_check "...nor with shell tracing on" eval 'test "$rkt_status" = 0 && rkt_says "+ set +x" && rkt_not_says hush'
 given PATH=/usr/bin:/bin HOME="$rkt_tmp" RK_CLEAN_KEEP=GIT_CONFIG_COUNT "${lent[@]}" -- git config http.https://github.com/.extraheader
 rkt_check "...and kept with GIT_CONFIG_COUNT in RK_CLEAN_KEEP" said hush
 given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0='!echo password=hush' -- /bin/sh -c 'echo "${GIT_CONFIG_COUNT-unset}"'

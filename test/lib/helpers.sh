@@ -397,13 +397,20 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # Fakes in DIR for gh, op, security and codesign, logging to $rkt_tmp/logs.
 # Their answers follow RKT_* variables: RKT_IDENTITY and RKT_CERT (the
 # signature codesign reports, and its certificate's bytes), RKT_FOUND_SHA1 (the
-# identity security finds), RKT_IMPORT_FAILS, RKT_OP_FAILS (op's failures
-# before it answers) and RKT_OP_ERROR (what it says), RKT_OP_SLEEP (seconds each
-# op call takes, logged as op-ended when it has), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps what it
-# published). security keeps its search list in RKT_KEYCHAIN_LIST; its first
+# identity security finds), RKT_IMPORT_FAILS (a password that doesn't open the
+# key), RKT_SECURITY_FAILS ("COMMAND STATUS": the security command that fails,
+# and its status), RKT_OP_FAILS (op's failures before it answers) and
+# RKT_OP_ERROR (what it says), RKT_OP_SLEEP (seconds each op call takes, logged
+# as op-ended when it has), RKT_GH_SIGNED_OUT and RKT_STATE (where gh keeps
+# what it published). security keeps its search list in RKT_KEYCHAIN_LIST; its first
 # RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
 # RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
-# leaves logs/set-begun, then takes a second. codesign, given RKT_CODESIGN_GATE,
+# leaves logs/set-begun, then takes a second. It takes one command as its
+# arguments or, given -i, one a line on its standard input, read as the real
+# one reads them (test/sign-safety-spec holds the two to each other). It logs
+# each command, however it came, in logs/security, and the arguments it was
+# started with, all the process list shows of it, in logs/security-args.
+# codesign, given RKT_CODESIGN_GATE,
 # leaves GATE.waiting and signs once GATE exists, or after a minute at least,
 # against a hang; given RKT_CODESIGN_REMOVES, it removes each file it names, one a line, as it signs, so they are gone
 # before the signing's cleanup. Each is the same text in every spec, told what to
@@ -483,7 +490,63 @@ exit 1
 EOF
   cat >"$dir/security" <<'EOF'
 #!/bin/bash
+[ -n "${RKT_FROM_STDIN:-}" ] || printf '%s\n' "$*" >>"$RKT_LOGS/security-args"
+if [ "$1" = -i ]; then
+  # One line's words into words: a quote that starts a word ends it too, a
+  # backslash takes the next byte as it is, and blanks part the rest.
+  split() {
+    local LC_ALL=C text="$1" byte quote="" word="" in="" i
+    words=()
+    for ((i = 0; i < ${#text}; i++)); do
+      byte="${text:i:1}"
+      if [ -z "$in" ]; then
+        case "$byte" in
+          [[:space:]]) continue ;;
+          \" | \') quote="$byte" in=1; continue ;;
+        esac
+        in=1
+      fi
+      if [ "$byte" = \\ ]; then i=$((i + 1)); word="$word${text:i:1}"
+      elif [ "$byte" = "$quote" ] || { [ -z "$quote" ] && [[ "$byte" == [[:space:]] ]]; }; then
+        words+=("$word")
+        word="" quote="" in=""
+      else word="$word$byte"
+      fi
+    done
+    [ -z "$in" ] || words+=("$word")
+  }
+  # The first 4095 bytes of LINE and its line break into part, the rest in line.
+  cut_line() {
+    local LC_ALL=C
+    part="${line:0:4095}" line="${line:4095}"
+  }
+  # A longer line's rest is the next command, a last line with no line break is
+  # never run, and the status is the last line's, 0 for an empty one.
+  status=0
+  while IFS= read -r line; do
+    line="$line"$'\n'
+    while [ -n "$line" ]; do
+      cut_line
+      split "${part%$'\n'}"
+      status=0
+      [ "${#words[@]}" -gt 0 ] || continue
+      RKT_FROM_STDIN=1 "$0" "${words[@]}" || status=$?
+      [ "$status" = 0 ] || printf '%s: returned %s\n' "${words[0]}" "$status" >&2
+    done
+  done
+  exit "$status"
+fi
 printf '%s\n' "$*" >>"$RKT_LOGS/security"
+# A command given no password fails: the real one would ask a person for it.
+case "$1" in
+  create-keychain | unlock-keychain) [ "$2" = -p ] && [ $# = 4 ] ;;
+  import) [[ "$*" == *" -P "* ]] ;;
+  set-key-partition-list) [[ "$*" == *" -k "* ]] ;;
+esac || { echo "fake security: $1 was given no password" >&2; exit 1; }
+if [ "$1" = "${RKT_SECURITY_FAILS% *}" ]; then
+  echo "security: $1: a stand-in failure" >&2
+  exit "${RKT_SECURITY_FAILS#* }"
+fi
 case "$1" in
   list-keychains)
     if [ $# -eq 3 ]; then
@@ -502,9 +565,14 @@ case "$1" in
     exit 0 ;;
   create-keychain) : >"${!#}" ;;
   delete-keychain) rm -f "${2:?}" ;;
-  import) [ -z "${RKT_IMPORT_FAILS:-}" ] ;;
+  import)
+    [ -z "${RKT_IMPORT_FAILS:-}" ] || {
+      echo "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)" >&2
+      exit 1
+    } ;;
   find-identity) printf '  1) %s "%s"\n     1 identities found\n' "${RKT_FOUND_SHA1:-$RKT_PIN}" "$RKT_IDENTITY" ;;
-  *) exit 0 ;;
+  set-keychain-settings | unlock-keychain | set-key-partition-list) exit 0 ;;
+  *) printf 'security: unknown command "%s"\n' "$1" >&2; exit 1 ;;
 esac
 EOF
   cat >"$dir/codesign" <<'EOF'

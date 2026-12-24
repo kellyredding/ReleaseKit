@@ -333,6 +333,20 @@ says how in its README commit.
 - A key source's status is never remapped on its way out of `sign.sh`,
   `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
   inside `rk_sign`'s subshell, so its status ends the signing as it is.
+- No password is an argument of a program the kit runs: the process list
+  shows arguments to every program on the machine. `keytool` and `jq` read
+  one from their environment, `openssl` and `op` from their standard input,
+  and `security`, which offers nothing else, a whole command there
+  (`rks_security_stdin`). MEASURED (macOS 26.6), `security -i`: it exits with
+  its last line's status, the same as by argument, but 0 after an empty line,
+  so each run is given one line; it adds "COMMAND: returned N" to a failure,
+  which is left out; it takes a word in `"…"` with only `\` and `"` to escape;
+  and it reads 4,095 bytes at once, the line break among them, taking the rest
+  for another command, which it prints as unknown or runs, a command's name
+  being free to be cut short, and at one length reports 0 for a failure. So
+  `rks_quote` refuses a line break or a longer line before `security` starts.
+  `test/sign-safety-spec` holds the stand-in `security` to the real one's
+  reading, with unknown names alone, and `test/bundle-spec` signs with it.
 - Every temporary file or folder is made under `TMPDIR` by name,
   `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
   `TMPDIR`, and a sandboxed run's files would land outside the sandbox. The

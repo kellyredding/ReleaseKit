@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # each bash -c script and eval'd check is expanded when it runs
 # The sample app, packaged, signed and verified with a real identity: a
 # throwaway self-signed certificate made here, handed to the signing by the
 # key source hook, in a sandboxed HOME with a login keychain of its own, so the
 # keychain search list it changes is the sandbox's and never this machine's.
 # bin/release --dry-run then checks the bundle, its nested code and the binary
 # against that pin, with the real security and codesign; gh and op are fakes,
-# and op is never asked.
+# and op is never asked. Then sign.sh alone, where the real security refuses
+# the key. No password here is an argument of a program's, as in the scripts.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-bundle-spec.XXXXXX")"
@@ -19,7 +21,7 @@ home="$HOME"
 # Signing refuses a search list with no keychain on it that exists: a real one,
 # in place of the sandbox's empty stand-in.
 rm -f "${home:?}/Library/Keychains/login.keychain-db"
-/usr/bin/security create-keychain -p "throwaway-$$" "$home/Library/Keychains/login.keychain-db"
+printf 'create-keychain -p "throwaway-%s" "%s"\n' "$$" "$home/Library/Keychains/login.keychain-db" | /usr/bin/security -i
 sandbox_list="$(/usr/bin/security list-keychains -d user)"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
@@ -34,9 +36,10 @@ mkdir -p "$identity"
   -keyout "$identity/key.pem" -out "$identity/cert.pem" -subj "/CN=$RKT_IDENTITY" \
   -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
   -addext "basicConstraints=critical,CA:false" 2>/dev/null
-export RKT_P12="$identity/signing.p12" RKT_P12_PASSWORD="throwaway-$$"
+# A password of what sign.sh must quote for security -i.
+export RKT_P12="$identity/signing.p12" RKT_P12_PASSWORD="throwaway-$$ \"a\" b\\\"c' \$HOME #é€\\"
 /usr/bin/openssl pkcs12 -export -inkey "$identity/key.pem" -in "$identity/cert.pem" \
-  -out "$RKT_P12" -passout "pass:$RKT_P12_PASSWORD" -name "$RKT_IDENTITY"
+  -out "$RKT_P12" -passout env:RKT_P12_PASSWORD -name "$RKT_IDENTITY"
 pin="$(/usr/bin/openssl x509 -in "$identity/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
 
 app="$rkt_tmp/app"
@@ -84,5 +87,47 @@ rkt_check "Sample Viewer.app: verifies with its nested code" codesign --verify -
 signature "$unpacked/sample-tool/bin/sample-tool" >"$rkt_tmp/out"
 rkt_check "bin/sample-tool: signed by the throwaway identity" rkt_says "Authority=$RKT_IDENTITY"
 rkt_check "bin/sample-tool: without the hardened runtime" rkt_not_says "runtime"
+
+echo "sign.sh, the real security refusing the key"
+
+# Usage: signs_alone FILE PASSWORD: sign.sh on a copy of a system binary, with
+# the key FILE (none: the hook writes no file) and PASSWORD.
+signs_alone() {
+  cp /usr/bin/true "$rkt_tmp/alone"
+  : >"$RKT_HOOKS"
+  rkt_run "$rkt_tmp" env -i PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" TMPDIR="$rkt_tmp" RK_SANDBOX=1 \
+    RKT_LOGS="$RKT_LOGS" RKT_HOOKS="$RKT_HOOKS" RKT_FILE="$1" RKT_PASSWORD="$2" RKT_PINNED="$pin" RKT_SCRIPTS="$here/../scripts" \
+    ACCOUNT=example.1password.com ITEM=op://Vault/Item /bin/bash -c '
+      set -euo pipefail
+      RK_TOOL=sample-tool RK_BINARY_ID_PREFIX=com.example.sample-tool RK_RELEASE_SHA1="$RKT_PINNED"
+      RK_SIGNING_OP_ACCOUNT_VAR=ACCOUNT RK_SIGNING_OP_ITEM_VAR=ITEM
+      rk_key_source() { [ "$RKT_FILE" = none ] || cp "$RKT_FILE" "$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; }
+      rk_key_done() { echo "key done $2" >>"$RKT_HOOKS"; }
+      . "$RKT_SCRIPTS/sign.sh"
+      rk_sign op "$0"' "$rkt_tmp/alone"
+}
+signed_alone() { codesign -dv --verbose=2 "$rkt_tmp/alone" >"$rkt_tmp/shown" 2>&1; grep -qx "Authority=$RKT_IDENTITY" "$rkt_tmp/shown"; }
+# Refused: 1, nothing signed, the list as it was, told once, and WORDS alone.
+refused_alone() {
+  test "$rkt_status" = 1 && ! signed_alone && test "$(/usr/bin/security list-keychains -d user)" = "$sandbox_list" \
+    && test "$(cat "$RKT_HOOKS")" = "key done failed" && test "$(cat "$rkt_tmp/out")" = "$1"
+}
+signs_alone "$RKT_P12" "$RKT_P12_PASSWORD"
+rkt_check "the key and its password: signs, saying nothing" eval 'test "$rkt_status" = 0 && signed_alone && test ! -s "$rkt_tmp/out"'
+signs_alone "$RKT_P12" "not-the-password"
+rkt_check "a wrong password: security's own line, then the refusal, and no more" \
+  refused_alone "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)
+Nothing was signed: the password from the key source didn't open its identity file."
+printf 'no key at all' >"$identity/damaged.p12"
+signs_alone "$identity/damaged.p12" "$RKT_P12_PASSWORD"
+rkt_check "a damaged key file: the same, security's line its own" \
+  refused_alone "security: SecKeychainItemImport: Unknown format in import.
+Nothing was signed: the password from the key source didn't open its identity file."
+signs_alone none "$RKT_P12_PASSWORD"
+rkt_check "no key file: refused before a keychain is made" \
+  refused_alone "Nothing was signed: the key source returned no identity file or no password."
+signs_alone "$RKT_P12" "$RKT_P12_PASSWORD"$'\nhelp'
+rkt_check "a password with a line break: refused, no part of it run as a command" \
+  refused_alone "Nothing was signed: The key source's password holds a line break or is too long, so macOS's security command can't be given it safely."
 
 rkt_done bundle-spec

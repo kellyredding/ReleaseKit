@@ -318,7 +318,7 @@ final class ScriptsTests: XCTestCase {
         "test/release-core-refusals-spec",
         "test/release-core-archive-reuse-spec", "test/gate-record-spec", "test/package-programs-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
-        "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-key-spec",
+        "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
         "test/compat-install-spec", "test/release-core-gate-records-spec", "test/release-core-install-test-spec",
         "test/sign-settings-spec", "test/release-core-archs-spec", "test/vendor-own-spec",
         "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/package-helper-kept-spec",

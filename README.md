@@ -94,6 +94,16 @@ An app moving from 0.10 changes what this touches:
   `releasekit.mk` nor sets it is empty, so its line fails too. A line that must
   go without says why, at its end or in a comment right above:
   `# RK_NO_CLEAN_ENV: REASON`.
+- **Signing hands `security` its passwords on standard input** ("Signing"),
+  so four of its commands now arrive as one line to `security -i`, where 0.10
+  gave them as arguments: `create-keychain`, `unlock-keychain`, `import` and
+  `set-key-partition-list`. An app changes nothing in how it signs. A test of
+  its own that signs through a stand-in `security` teaches it to read them, as
+  its first line, or the stand-in refuses `-i` and the test fails:
+  `if [ "$1" = -i ]; then IFS= read -r line; eval "set -- $line"; fi`, which
+  is enough for a made-up password with no `$` or backquote in it. A stand-in
+  `op` that answers `bin/signing-identity create` answers `item template get
+  Password` too, and reads the new item from its standard input.
 
 What it adds, each additive:
 
@@ -2070,13 +2080,24 @@ signing that can't happen, and again, on the list as it is then, before the
 keychain is added. A list whose other keychains are gone by the end is put
 back without them, or left as it is, with one line saying so.
 
+No password is an argument of a program signing runs, since every program on
+the machine can read another's arguments in the process list: `security` reads
+the identity's password and the throwaway keychain's on its standard input
+(`security -i`), and `bin/signing-identity create` gives `openssl` and `op` the
+new one the same way. One such line holds 4,094 bytes and no line break, so a
+password with a line break, or longer than about 3,500 characters, refuses the
+signing before a keychain is made: "Nothing was signed: 1Password's password
+holds a line break or is too long, so macOS's security command can't be given
+it safely." Any other character is passed as it is.
+
 **An app that signs on its own,** outside `sign.sh`, and changes the keychain
 search list should do the same: find `security` once, as an absolute path, and
 make every call through it, so a call can never reach another `security` than
 the one that read the list; add and remove only its own keychain, on the list
 as read at that moment, never a copy read earlier; never set an empty list or
 one naming a keychain that doesn't exist; ignore Ctrl-C through its cleanup
-until its keychain is deleted, reporting anything only after that; and run its
+until its keychain is deleted, reporting anything only after that; give
+`security` a password on its standard input, never as an argument; and run its
 tests with `HOME` set to a sandbox, since `security` keeps the user search
 list under `HOME`.
 

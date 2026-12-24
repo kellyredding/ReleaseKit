@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC1003 # each case's own text, and each eval'd check, is expanded when it runs, or never
+# scripts/build-lines: what is a build line and what only looks like one, in a
+# script, a Makefile and a CI file; clean-env seen through variables; which
+# files are read; the mark that leaves a line out; and what each refusal says.
+# Then this repository held to it. Nothing here builds: every case is text, run
+# under macOS's /bin/bash. test/vendor-own-spec holds bin/check to running it.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-build-lines-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+app="$rkt_tmp/app"
+# Usage: fresh: an app with no files.
+fresh() { rm -rf "${app:?}"; mkdir -p "$app"; rkt_git -C "$app" init -q; }
+# Usage: put PATH LINE...
+put() { mkdir -p "$(dirname "$app/$1")"; printf '%s\n' "${@:2}" >"$app/$1"; }
+# Usage: look [--list]: build-lines over the app's files, every one tracked.
+look() {
+  rkt_git -C "$app" add -A
+  rkt_run "$rkt_tmp" /bin/bash "$rkt_root/scripts/build-lines" "$@" "$app"
+}
+# Usage: listed PATH:LINE...: --list names those lines and no other.
+listed() { test "$rkt_status" = 0 && test "$(cut -d: -f1,2 "$rkt_tmp/out" | tr '\n' ' ')" = "${*:+$* }" || { cat "$rkt_tmp/out" >&2; return 1; }; }
+bare_at() { rkt_says "$1: $2, with no clean-env"; }
+passes() { test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out" || { cat "$rkt_tmp/out" >&2; return 1; }; }
+
+# Each case is a line of the one file from FIRST on, "KIND|TEXT": bare or behind, a
+# build line seen as that; none, not one.
+# Usage: each_line WHAT FIRST CASE...
+each_line() {
+  local what="$1" at="$2" case kind text got line seen=()
+  shift 2
+  while IFS=: read -r _ line got; do seen[line]="$got"; done <"$rkt_tmp/out"
+  for case in "$@"; do
+    kind="${case%%|*}" text="${case#*|}"
+    case "${seen[at]-}" in *', with no clean-env') got=bare ;; *', behind clean-env') got=behind ;; '') got=none ;; *) got=other ;; esac
+    rkt_check "$what, $kind: ${text#$'\t'}" test "$got" = "$kind"
+    at=$((at + 1))
+  done
+}
+
+echo "build-lines: a script's lines"
+
+cases=(
+  'bare|xcodebuild -scheme Example build'
+  'bare|xcodebuild'
+  'bare|xcodebuild test -scheme Example'
+  'bare|xcodebuild clean build'
+  'bare|xcodebuild archive -scheme Example'
+  'bare|xcodebuild "$@"'
+  'bare|swift build -c release'
+  'bare|swift test --filter Example'
+  'bare|swift run example'
+  'bare|xcrun swift build'
+  'bare|xcrun --sdk macosx xcodebuild -scheme Example'
+  'bare|/usr/bin/swift build'
+  'bare|"$toolchain/usr/bin/swift" test'
+  'bare|swift -v build'
+  'bare|swift --package-path tools build'
+  'bare|if ! swift build; then exit 1; fi'
+  'bare|(cd tools && swift build) || exit 1'
+  'bare|out="$(swift test 2>&1)"'
+  'bare|out=`swift test`'
+  'bare|EXAMPLE=1 swift test'
+  'bare|timeout 60 swift test'
+  'bare|vendor/ReleaseKit/test/saved-env .build -- swift build'
+  'bare|bash -c "cd tools; swift build"'
+  'bare|eval "swift build"'
+  'bare|echo clean-env; swift build'
+  'bare|bin/clean-env true && swift build'
+  'bare|cat <(swift build)'
+  'bare|swift 2>/dev/null build'
+  'bare|case "$1" in build) swift build ;; esac'
+  'behind|vendor/ReleaseKit/bin/clean-env swift build'
+  'behind|"$root/vendor/ReleaseKit/bin/clean-env" xcodebuild -scheme Example build'
+  'behind|bin/clean-env EXAMPLE=1 swift test'
+  'behind|bin/clean-env timeout 60 swift test'
+  'behind|vendor/ReleaseKit/test/saved-env .build -- bin/clean-env swift build'
+  'behind|bin/clean-env bash -c "cd tools && swift build"'
+  'behind|"$clean_env" swift test'
+  'none|xcodebuild -version'
+  'none|xcodebuild -showsdks'
+  'none|xcodebuild -showComponent MetalToolchain'
+  'none|xcodebuild -list -project Example.xcodeproj'
+  'none|xcodebuild -downloadComponent MetalToolchain'
+  'none|xcodebuild -scheme Example -showBuildSettings'
+  'none|xcodebuild -resolvePackageDependencies'
+  'none|xcodebuild -scheme Example -derivedDataPath build clean'
+  'none|swift build --show-bin-path'
+  'none|swift package --package-path tools resolve'
+  'none|swift package show-dependencies'
+  'none|swift -v package --scratch-path build resolve'
+  'none|swift tools/icon.swift build'
+  'none|swift -O tools/icon.swift build'
+  'none|swiftc -O -o build main.swift'
+  'none|# swift build'
+  'none|true # then swift build'
+  'none|echo "swift build"'
+  'none|echo swift build'
+  'none|printf "%s\n" xcodebuild -scheme'
+  'none|grep -rn xcodebuild -- Makefile'
+  'none|git grep xcodebuild -- Makefile'
+  'none|rg xcodebuild -l'
+  'none|: swift build'
+  'none|make xcodebuild -j4'
+  'none|command -v xcodebuild -scheme'
+  'none|for tool in git xcodebuild -x; do :; done'
+  'none|select step in swift build; do :; done'
+  'none|RK_TOOLS="xcodebuild -scheme"'
+  'none|die "swift build failed"'
+  'none|stand_in xcodebuild '"'"'echo "$*" >>calls'"'"
+  'none|stand_in xcodebuild "-version) exit 0"'
+  'none|bin/helper SWIFT=/usr/bin/swift test'
+  'none|need git xcodebuild jq'
+  'none|swift() { echo "stand-in"; }'
+  'none|xcodebuild () { echo "stand-in"; }'
+  'none|case "$tool" in xcodebuild) : ;; swift|xcodebuild) : ;; esac'
+  'none|[[ "$said" =~ (xcodebuild -x|swift build) ]]'
+  'none|log=xcodebuild'
+  'none|cat <<<"swift build"'
+  'none|notes="${1:-swift build}"'
+)
+# Each word of the lists the rule keeps.
+for word in version showsdks showComponent list downloadComponent downloadPlatform showBuildSettings showdestinations \
+  resolvePackageDependencies license runFirstLaunch checkFirstLaunchStatus help usage; do cases+=("none|xcodebuild -$word"); done
+for word in project workspace target scheme configuration sdk arch destination derivedDataPath archivePath resultBundlePath xcconfig testPlan; do
+  cases+=("none|xcodebuild -$word build clean")
+done
+for word in build build-for-testing test test-without-building archive analyze install installsrc docbuild; do cases+=("bare|xcodebuild clean $word"); done
+for word in 'if' 'then' 'elif' 'else' 'while' 'until' 'do' '!' '{' '}' 'time' exec env nohup command xcrun; do cases+=("bare|$word xcodebuild"); done
+fresh
+put t.sh '#!/bin/bash' "${cases[@]#*|}"
+look --list
+each_line "a script" 2 "${cases[@]}"
+
+fresh
+put t.sh '#!/bin/bash' 'cat >stand-in <<EOF' "it's a stand-in" 'swift build' 'EOF' 'swift build one' \
+  'cat <<-'"'"'END'"'" 'xcodebuild -scheme Example' $'\tEND' 'swift build two' \
+  "echo 'a message" 'swift build' "over lines'" 'swift build three' \
+  'echo $((1 << EOF)) "$((2 << 1))"; let n=1<<n' 'swift build four' 'echo it\'"'"'s' 'swift build five' \
+  'case "$1" in' '  xcodebuild) : ;;' '  swift|xcodebuild|other) : ;;' 'esac' 'echo a don"t end' 'swift build six'
+look --list
+rkt_check "a here-document, a message over lines, a case's patterns, a stray quote: passed over, the line after each read" \
+  listed t.sh:6 t.sh:10 t.sh:14 t.sh:16 t.sh:18 t.sh:24
+
+put t.sh '#!/bin/bash' 'xcodebuild \' '  -scheme Example \' '  build' 'bin/clean-env \' '  EXAMPLE=1 \' '  swift test' \
+  'bin/helper --quiet \' '  swift test' 'xcodebuild \' '  -version'
+look --list
+rkt_check "a command over lines ending in \\: one command, named by the tool's line" \
+  eval 'listed t.sh:2 t.sh:7 t.sh:9 && bare_at t.sh:2 xcodebuild && bare_at t.sh:9 "swift test" && rkt_says "t.sh:7: swift test, behind"'
+printf 'swift \\\r\n  build\r\n' >"$app/t.sh"
+look --list
+rkt_check "...and with Windows line ends" listed t.sh:1
+
+echo "build-lines: a script's variables"
+
+cases=(
+  'behind|"${covered[@]}" --product example'
+  'behind|"$wrapper" swift build'
+  'behind|"$wrapper" "${plain[@]}"'
+  'behind|"$given" swift build -c release'
+  'behind|"$clean_env" swift build'
+  'bare|"${plain[@]}" --product example'
+  'bare|$words --product example'
+  'bare|eval "$words"'
+  'bare|bash -c "$words"'
+  'bare|"$other_clean_env" swift build'
+  'bare|"${tool:-swift}" build'
+  'bare|"$program" build'
+  'bare|"${grown[@]}"'
+  'bare|"${either[@]}"'
+  'bare|$later test'
+  'none|xcodebuild "${query[@]}"'
+  'none|say "$words"'
+  'none|"$words"'
+)
+fresh
+put t.sh '#!/bin/bash' 'clean_env="$1" other_clean_env="$2/bin/env" given="$2/bin/clean-env" wrapper=vendor/ReleaseKit/bin/clean-env' \
+  'covered=("$wrapper" swift build -c release) plain=(swift' '  build)' 'words="swift build"' 'program="${PROGRAM:-swift}"' \
+  'grown=(swift)' 'grown+=(test)' 'query=(-version)' \
+  'if true; then either=("$wrapper" swift build); else either=(swift build); fi' \
+  "${cases[@]#*|}" 'later=swift'
+look --list
+each_line "a script's variable" 11 "${cases[@]}"
+
+fresh
+put lib/tools.sh 'swift_build=(swift build)' 'clean=../vendor/ReleaseKit/bin/clean-env'
+put bin/one '#!/bin/bash' '. "$(dirname "$0")/../lib/tools.sh"' '"${swift_build[@]}"' '"$clean" "${swift_build[@]}"'
+put bin/two '#!/bin/bash' '"${swift_build[@]}"'
+look --list
+rkt_check "a variable another file sets: followed only from a script that sources it" \
+  eval 'listed bin/one:3 bin/one:4 && bare_at bin/one:3 "swift build"'
+fresh
+put t.sh '#!/bin/bash' 'unused=(swift build)' 'message="swift build"'
+look --list
+rkt_check "an array nothing uses: judged where it is set, a string of a script's not" listed t.sh:2
+
+echo "build-lines: a Makefile's lines"
+
+cases=(
+  $'bare|\txcodebuild -scheme Example build'
+  $'bare|\t@swift build'
+  $'bare|\t-xcodebuild -scheme Example'
+  $'bare|\t$(GH_GIT) xcodebuild -scheme Example'
+  $'bare|\t$(XCODE) -scheme Example'
+  $'bare|\t${XCODE} -scheme Example'
+  $'bare|\t$(call BUILDS,Debug)'
+  $'bare|\t$(SWIFT) build'
+  $'bare|\t$(ADDED)'
+  $'bare|\t$(EARLY) swift build'
+  $'bare|\t$(MADE_UP) swift build'
+  $'bare|\tcp "$$(swift test)/example" .'
+  $'bare|\tcp $(shell swift test) .'
+  $'bare|\t@for c in one; do swift build --product $$c || exit 1; done'
+  $'behind|\t$(RK_CLEAN_ENV) xcodebuild -scheme Example build'
+  $'behind|\t$(GH_GIT) $(RK_CLEAN_ENV) swift build'
+  $'behind|\t$(GH_GIT) $(WRAPPED) -scheme Example'
+  $'behind|\t$(QUIET_BUILDS) $(XCODE) -scheme Example'
+  $'behind|\t$(QUIET_BUILDS) EXAMPLE=1 $(SWIFT) test'
+  $'behind|\t$(QUIET_BUILDS) $(call BUILDS,Debug)'
+  $'behind|\tbin/with-server $(RK_CLEAN_ENV) KEEP=1 swift test'
+  $'behind|\t$(if $(CI),$(RK_CLEAN_ENV) CI=1,$(RK_CLEAN_ENV)) swift build'
+  $'none|\t$(XCODE) -version'
+  $'none|\t$(MAKE) xcodebuild -j4'
+  $'none|\t@echo "$(XCODE) -scheme"'
+  $'none|\t# swift build'
+  'none|# swift build'
+  'none|xcodebuild: swift'
+  'bare|test: ; swift test'
+  'bare|BIN := $(shell swift test)'
+  'none|TOOLS = git xcodebuild swift'
+)
+fresh
+put Makefile 'include vendor/ReleaseKit/releasekit.mk' 'GH_GIT = . lend.sh && lend make &&' 'XCODE = xcodebuild' \
+  'BUILDS = xcodebuild -configuration $(1)' 'SWIFT ?= xcrun swift' 'EARLY = $(RK_CLEAN_ENV) $(GH_GIT)' 'ADDED = swift' 'ADDED += test' \
+  'WRAPPED = $(RK_CLEAN_ENV) xcodebuild -project Example.xcodeproj \' '  VERSION=1' \
+  'QUIET_BUILDS := ../vendor/ReleaseKit/bin/clean-env' 'build:' "${cases[@]#*|}"
+look --list
+each_line "a Makefile" 13 "${cases[@]}"
+
+fresh
+put Makefile 'define build_app' $'\ttrap "true" EXIT; \\' $'\txcodebuild -scheme Example $(1) build' 'endef' 'ifdef CI' 'TOOL = bin/clean-env swift' \
+  'else' 'TOOL = swift' 'endif' 'FLAGS = -c' 'FLAGS += release' 'CLEAN = bin/clean-env' 'CLEAN += KEEP=1' 'build:' $'\t$(call build_app,Debug)' $'\t$(TOOL) build' \
+  $'\t$(GH_GIT) \\' $'\t  $(CLEAN) \\' $'\t  swift test $(FLAGS)' 'release: ARGS = swift build' 'release:' $'\t$(ARGS)'
+look --list
+rkt_check "a define's lines, a value set two ways, one added to, one of a target's own, a recipe over lines" \
+  eval 'listed Makefile:3 Makefile:16 Makefile:19 Makefile:22 && bare_at Makefile:3 xcodebuild && bare_at Makefile:16 "swift build" \
+    && rkt_says "Makefile:19: swift test, behind" && bare_at Makefile:22 "swift build"'
+
+fresh
+put Makefile 'UNUSED = swift build' 'USED = swift build' 'build:' $'\tbin/clean-env $(USED)'
+look --list
+rkt_check "a variable nothing uses: judged where it is set, one used only behind clean-env not" \
+  eval 'listed Makefile:1 Makefile:4 && bare_at Makefile:1 "swift build"'
+
+fresh
+put Makefile 'include common.mk' 'build:' $'\t$(TOOL)' $'\t$(WRAPPER) $(TOOL)' $'\t$(RK_CLEAN_ENV) $(TOOL)'
+put common.mk 'include vendor/ReleaseKit/releasekit.mk' 'TOOL = swift build' 'WRAPPER = bin/clean-env' 'other:' $'\t$(WRAPPER) $(TOOL)'
+put sub/Makefile 'build:' $'\t$(RK_CLEAN_ENV) swift build' $'\t$(WRAPPER) swift build' $'\t$(LENT) swift build' $'\t$(LATER) swift build'
+put other/Makefile 'export LENT = ../bin/clean-env' 'LATER = ../bin/clean-env' 'export LATER'
+look --list
+rkt_check "a variable from an included file, or exported by another Makefile, is followed" \
+  eval 'bare_at Makefile:3 "swift build" && rkt_says "Makefile:4: swift build, behind" && rkt_says "Makefile:5: swift build, behind" \
+    && rkt_says "common.mk:5: swift build, behind" && rkt_says "sub/Makefile:4: swift build, behind" && rkt_says "sub/Makefile:5: swift build, behind"'
+rkt_check "...and one this Makefile never gets, RK_CLEAN_ENV included, is empty, so its line is bare" \
+  eval 'bare_at sub/Makefile:2 "swift build" && bare_at sub/Makefile:3 "swift build"'
+
+echo "build-lines: a CI file's lines"
+
+fresh
+put .github/workflows/check.yml 'jobs:' '  check:' '    steps:' '      - name: swift build' '      - run: swift build' '      - name: tests' \
+  '        run: |' '          echo "swift test"' '          swift test' '' '          bin/clean-env \' '            swift test' \
+  '        env:' '          NOTE: swift run' '      - run: "xcodebuild -scheme Example"' '      # swift build' \
+  '      - run: xcodebuild -version' '      - uses: example/swift build'
+put .gitlab-ci.yml 'before_script:' '  - swift build' 'after_script: swift test' 'check:' '  script:' '    - swift build' '    - bin/clean-env swift test' '  tags:' '    - swift build'
+put .circleci/config.yml 'steps:' '  - run:' '      command: swift test'
+put docs/check.yml 'run: swift build'
+look --list
+rkt_check "run and script keys, on their line, in a block and in a list, and no other key" \
+  listed .circleci/config.yml:3 .github/workflows/check.yml:5 .github/workflows/check.yml:9 .github/workflows/check.yml:12 \
+  .github/workflows/check.yml:15 .gitlab-ci.yml:2 .gitlab-ci.yml:3 .gitlab-ci.yml:6 .gitlab-ci.yml:7
+
+echo "build-lines: which files it reads"
+
+fresh
+for file in Makefile lower/makefile gnu/GNUmakefile build/rules.mk; do put "$file" 'build:' $'\tswift build'; done
+for file in a.sh a.bash a.zsh a.command; do put "bin/$file" 'swift build'; done
+put bin/env-bash '#!/usr/bin/env bash' 'swift build'
+put bin/plain-sh '#!/bin/sh -e' 'swift build'
+put bin/zsh '#!/bin/zsh' 'swift build'
+put bin/python '#!/usr/bin/env python3' 'swift build'
+put bin/none 'swift build'
+put README.md 'swift build'
+put Sources/main.swift '// swift build'
+look --list
+rkt_check "Makefiles and scripts by name, a script by its first line, and no other" \
+  listed Makefile:2 bin/a.bash:1 bin/a.command:1 bin/a.sh:1 bin/a.zsh:1 bin/env-bash:2 bin/plain-sh:2 bin/zsh:2 \
+  build/rules.mk:2 gnu/GNUmakefile:2 lower/makefile:2
+
+fresh
+for folder in vendor/ReleaseKit/bin tools/vendor/other vendored; do put "$folder/build.sh" 'swift build'; done
+look --list
+rkt_check "nothing in a folder named vendor, however deep; one named otherwise is the app's" listed vendored/build.sh:1
+
+fresh
+odd=$'bin/a \'b" $(c)\n*.sh'
+put "$odd" 'swift build'
+put -n.sh 'swift build'
+put unread.sh 'swift build'
+put gone.sh 'swift build'
+ln -s "$rkt_tmp/elsewhere.sh" "$app/link.sh"
+echo 'swift build' >"$rkt_tmp/elsewhere.sh"
+rkt_git -C "$app" add -A
+chmod 000 "$app/unread.sh"
+rm -f "${app:?}/gone.sh"
+put untracked.sh 'swift build'
+rkt_run "$rkt_tmp" /bin/bash "$rkt_root/scripts/build-lines" "$app"
+rkt_check "a name with a space, quotes, a newline or a leading dash: read, a newline shown as ?" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/a '"'"'b\" \$(c)?*.sh:1: swift build starts" && rkt_says "-n.sh:1: swift build starts"'
+rkt_check "...a file that can't be read refused, one deleted, untracked or a link passed over" \
+  eval 'rkt_says "unread.sh:1: can'"'"'t be read" && rkt_not_says gone.sh && rkt_not_says link.sh && rkt_not_says untracked'
+
+echo "build-lines: a line left out"
+
+fresh
+put t.sh '#!/bin/bash' 'swift build # RK_NO_CLEAN_ENV: the runner has no credentials' '' '# RK_NO_CLEAN_ENV: a reason' '# over two lines' 'xcodebuild \' '  -scheme Example' \
+  'xcodebuild \' '  -scheme Example # RK_NO_CLEAN_ENV: at its end' 'stand_in=(swift build) # RK_NO_CLEAN_ENV: a stand-in on PATH' '"${stand_in[@]}"' '"${stand_in[@]}" --again'
+put Makefile '# RK_NO_CLEAN_ENV: a stand-in' 'SWIFT_BUILD = swift build' 'build:' $'\t$(SWIFT_BUILD)' '# RK_NO_CLEAN_ENV: another' $'\t@swift test' $'\t# RK_NO_CLEAN_ENV: in the recipe' $'\t@swift run x'
+put .github/workflows/c.yml 'steps:' '  # RK_NO_CLEAN_ENV: a runner made for the run' '  - run: swift build' '  - run: |' '      # RK_NO_CLEAN_ENV: the same' '      swift test'
+look
+rkt_check "a reason at a line's end or in the comment right above: left out" passes
+look --list
+rkt_check "...the mark on a variable for every line that uses it, --list saying each reason" \
+  eval 'listed .github/workflows/c.yml:3 .github/workflows/c.yml:6 Makefile:4 Makefile:6 Makefile:8 t.sh:2 t.sh:6 t.sh:8 t.sh:11 t.sh:12 \
+    && rkt_says "t.sh:2: swift build, left out: the runner has no credentials" && rkt_says "t.sh:12: swift build, left out: a stand-in on PATH"'
+
+fresh
+put t.sh 'swift build # RK_NO_CLEAN_ENV' '# RK_NO_CLEAN_ENV:' 'swift test' '# RK_NO_CLEAN_ENV because' 'swift run x'
+look
+rkt_check "a mark with no reason after its colon: refused, once, saying what to write" \
+  eval 'test "$rkt_status" = 1 && test "$(grep -c "RK_NO_CLEAN_ENV gives no reason: say after it why" "$rkt_tmp/out")" = 3 && test "$(grep -c . "$rkt_tmp/out")" = 3 \
+    && rkt_says "t.sh:2: RK_NO_CLEAN_ENV gives no reason"'
+
+fresh
+put t.sh '# RK_NO_CLEAN_ENV: not right above' '' 'swift build' 'bin/clean-env swift build # RK_NO_CLEAN_ENV: needless' \
+  'xcodebuild -version # RK_NO_CLEAN_ENV: a query' 'echo "# RK_NO_CLEAN_ENV: a message"' '# As RK_NO_CLEAN_ENV: says' 'true'
+look
+rkt_check "a mark that leaves nothing out, by a blank line, a query or a line behind clean-env: refused" \
+  eval 'test "$rkt_status" = 1 && test "$(grep "leaves out no build line" "$rkt_tmp/out" | cut -d: -f2 | tr "\n" " ")" = "1 4 5 " && rkt_says "t.sh:3: swift build starts"'
+
+echo "build-lines: what it says"
+
+fresh
+put Makefile 'include vendor/ReleaseKit/releasekit.mk' 'TOOL = swift' 'build:' $'\tswift build' $'\t$(TOOL) build'
+put App/Makefile 'build:' $'\txcodebuild -scheme Example'
+put Sub/Makefile 'build:' $'\t$(RK_CLEAN_ENV) swift build'
+put bin/build '#!/bin/bash' 'swift build'
+look
+cost="starts with no clean-env in front, so its build folder keeps the environment it is given, credentials included: put"
+rkt_check "a Makefile with releasekit.mk: to put \$(RK_CLEAN_ENV) in front" rkt_says "Makefile:4: swift build $cost \$(RK_CLEAN_ENV) right in front of it"
+rkt_check "...or in front of what the variable holds, naming its line" \
+  rkt_says "Makefile:5: swift build $cost \$(RK_CLEAN_ENV) right in front of it, or of what TOOL holds, set on line 2"
+rkt_check "one without, in a folder: the script's path from there" \
+  rkt_says "App/Makefile:2: xcodebuild $cost ../vendor/ReleaseKit/bin/clean-env right in front of it"
+rkt_check "a script: the script's path" rkt_says "bin/build:2: swift build $cost vendor/ReleaseKit/bin/clean-env right in front of it"
+rkt_check "RK_CLEAN_ENV where nothing sets it: says so, and how to" \
+  rkt_says "Sub/Makefile:2: swift build starts with no clean-env in front, since nothing this Makefile holds or includes sets RK_CLEAN_ENV: set it to ../vendor/ReleaseKit/bin/clean-env, or include ../vendor/ReleaseKit/releasekit.mk"
+rkt_check "exits 1, and says last, once, how to leave a line out" \
+  eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "a build line that must go without clean-env says why, at its end or in a comment right above: # RK_NO_CLEAN_ENV: REASON" && test "$(grep -c REASON "$rkt_tmp/out")" = 1'
+
+mkdir -p "$rkt_tmp/no-checkout"
+rkt_run "$rkt_tmp" env GIT_CEILING_DIRECTORIES="$rkt_tmp" "$rkt_root/scripts/build-lines" "$rkt_tmp/no-checkout"
+rkt_check "a folder git can't list: exit 3, saying nothing" eval 'test "$rkt_status" = 3 && test ! -s "$rkt_tmp/out"'
+rkt_run "$rkt_tmp" "$rkt_root/scripts/build-lines" "$rkt_tmp/not-there"
+rkt_check "no such folder: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: build-lines"'
+
+echo "build-lines: this repository"
+
+rkt_run "$rkt_root" scripts/build-lines .
+rkt_check "each build line of its own behind clean-env" passes
+rkt_run "$rkt_root" scripts/build-lines --list .
+rkt_check "...releasekit-update's among those it sees" rkt_says "scripts/package-core.sh:"
+
+rkt_done build-lines-spec

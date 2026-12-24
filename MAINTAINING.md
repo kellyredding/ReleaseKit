@@ -747,6 +747,20 @@ says how in its README commit.
   fails there, and someone looks at how. That half is still built under
   clean-env, told to keep the made-up values, so a spec never saves this
   machine's credentials.
+- `scripts/build-lines` reads text and never runs a thing: an app's `make
+  check` pays for it every time. A build it can't settle is named, not passed
+  over, since a mark with a reason answers a false alarm and nothing answers a
+  silent miss; a word it can't tell from a message (a quoted string) is passed
+  over, since a check that cries wolf gets marked without reading. It knows no
+  app's name or folder: another repository's files are what a folder named
+  `vendor` holds. What it exempts was MEASURED (Xcode 27.3, Swift 6.4.4), with
+  `test/saved-env` around each on a project using a package with a plugin: a
+  build saves the environment, while `xcodebuild clean`, `-showBuildSettings`,
+  `-resolvePackageDependencies`, `-list`, `-showdestinations` and `swift build
+  --show-bin-path` save none. A form that reads a project is added to those
+  only once measured so; the others it exempts (`-version`, `-license`) open
+  none. `test/build-lines-spec` has a case for each rule, and holds this
+  repository to it.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is

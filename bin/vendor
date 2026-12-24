@@ -13,6 +13,8 @@
 # clean checkout at that very commit, since which paths a release vendors is
 # its own. A commit of main is named by its full sha, and must be on the
 # checkout's origin/main, so the commit VERSION names is one anyone can fetch.
+# Last, it names each line of the app's that bin/check will refuse for starting
+# a build without clean-env: they are the app's to fix, the copy in place.
 #
 # What it does with the installer follows the app's releasekit.conf:
 #
@@ -114,7 +116,11 @@ mkdir -p "$app/vendor"
 rm -rf "${app:?}/vendor/ReleaseKit"
 mv "$vendored" "$app/vendor/ReleaseKit"
 [[ "$installer" != assembled ]] || "$app/vendor/ReleaseKit/bin/assemble"
-"$app/vendor/ReleaseKit/bin/check"
+bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" copy "$app"
 rkvd_said="$tag"
 [[ "$rkvd_on_main" == false ]] || rkvd_said="main at ${tag:0:12}"
 echo "bin/vendor: vendored ReleaseKit $rkvd_said into $app/vendor/ReleaseKit (installer=$installer)"
+if ! bash "$app/vendor/ReleaseKit/scripts/build-lines" "$app" >"$stage/lines" && [[ -s "$stage/lines" ]]; then
+  sed 's/^/bin\/vendor: /' "$stage/lines" >&2
+  echo "bin/vendor: vendor/ReleaseKit/bin/check fails until each line above is fixed." >&2
+fi

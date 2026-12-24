@@ -73,6 +73,16 @@ An app moving from 0.10 changes what this touches:
   `RK_CLEAN_KEEP`, or the stand-in finds them unset. A `gh` signed in only by
   a token in a variable fetches nothing for such a build: sign it in with `gh
   auth login`.
+- **`vendor/ReleaseKit/bin/check`, and so the app's `make check`, fails on a
+  line of the app's own that starts a build without `clean-env`** ("What a
+  build is given"), naming each: `App/Makefile:12: xcodebuild starts with no
+  clean-env in front, …`. `bin/vendor` names the same lines as it vendors the
+  release, and still vendors it. An app puts `$(RK_CLEAN_ENV)` (or the path the
+  line gives) right in front of the tool, or in front of what a variable holds
+  where it is set. `$(RK_CLEAN_ENV)` in a Makefile that neither includes
+  `releasekit.mk` nor sets it is empty, so its line fails too. A line that must
+  go without says why, at its end or in a comment right above:
+  `# RK_NO_CLEAN_ENV: REASON`.
 
 What it adds, each additive:
 
@@ -739,10 +749,11 @@ hold is refused. Every app words its commit of the copy the same way:
 `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`) and, on its
 second line, the commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
-file isn't the tag's (or commit's). The app commits `vendor/ReleaseKit/` as it is
-and never edits it. `bin/package` builds `releasekit-update` from it there,
-so nothing is fetched to build it, offline included, and the vendoring is its
-one pin.
+file isn't the tag's (or commit's), and, naming the line, when one of the
+app's own starts a build without `clean-env` ("What a build is given"). The app
+commits `vendor/ReleaseKit/` as it is and never edits it. `bin/package` builds
+`releasekit-update` from it there, so nothing is fetched to build it, offline
+included, and the vendoring is its one pin.
 
 ### In every app
 
@@ -816,8 +827,9 @@ check: lint releasekit-check
   commit, so the release and its package step don't run it, or what it
   covers, again ("A gate's record", below).
 - **`$(RK_CLEAN_ENV)`** goes in front of every `xcodebuild` and `swift build`,
-  so no credential in the environment is saved in a build folder ("What a
-  build is given", below).
+  so no credential in the environment is saved in a build folder;
+  `make releasekit-check` fails on a line without it ("What a build is given",
+  below).
 - **`RK_GATE_VARIABLES`** names, once, every variable the app's gates read
   that the environment could set to change what they run
   (`RK_GATE_VARIABLES = TOOLS`): a gate run with one set there records
@@ -1521,6 +1533,42 @@ anything from. A zsh script still loads `~/.zshenv`, which `HOME` leads it to,
 so a credential doesn't belong there. `crystal build`, `swiftc` and a script
 run by `swift FILE.swift` keep no build folder of this kind and need no
 wrapper.
+
+**`vendor/ReleaseKit/bin/check` fails on a line that starts a build without
+it,** by reading the app's files alone, through
+`vendor/ReleaseKit/scripts/build-lines`:
+
+- **Which files:** those git tracks that are a Makefile or `*.mk`, a shell
+  script by its name or first line, or a CI file (`.github/`, `.circleci/`,
+  `.gitlab-ci.yml`), but nothing in a folder named `vendor`, whose files are
+  another repository's to fix.
+- **What a build is:** `swift build`, `swift test` and `swift run`, and every
+  `xcodebuild` but one that asks something (`-version`, `-list`,
+  `-showComponent` and the like) or only cleans, which save nothing. A comment,
+  a quoted message, a here-document and the words of an `echo` or a `grep` are
+  none.
+- **What covers it:** `clean-env` earlier in the same command, with anything
+  between. A variable counts as what it holds, where it is used: `$(CLEAN_ENV)
+  $(SWIFT_BUILD)` is covered, whatever their names, and `$(SWIFT_BUILD)` alone
+  isn't.
+
+Where the text can't say, it leans to naming the line: `xcodebuild $(ARGS)` is
+a build, and so is a line that only a `clean-env` in another file covers. A
+line meant to go without it, a test's stand-in or a machine that holds no
+credential, says why, at its end or in a comment right above, and a mark on a
+variable holds for every line that uses it:
+
+```make
+# RK_NO_CLEAN_ENV: a stand-in swift, which saves nothing
+	swift build
+```
+
+A mark with no reason, or that leaves nothing out, is refused. What it can't
+see passes: a command kept in a quoted string that something else runs, one put
+together as it runs (`swift "$1"`), and one in a file of another kind, a Swift
+or a Ruby script's. A variable named `clean_env` whose value a script takes from
+outside is taken at its word. `vendor/ReleaseKit/scripts/build-lines --list .`
+prints every build line it sees, and how each is covered.
 
 **The app's check of its build proves it,** through
 `vendor/ReleaseKit/test/saved-env FOLDER... -- COMMAND`:
@@ -2797,8 +2845,9 @@ a build tool's daemon.
    `vendor/ReleaseKit/bin/clean-env` in front of one in a script,
    `rk_build`'s included; run the app's check of its build under
    `vendor/ReleaseKit/test/saved-env`; and name in `RK_CLEAN_KEEP`, in the
-   app's own tests, what a stand-in for either tool reads ("What a build is
-   given").
+   app's own tests, what a stand-in for either tool reads. `releasekit-check`
+   names each line that goes without, unless `# RK_NO_CLEAN_ENV: REASON` says
+   why ("What a build is given").
 10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
     app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
     `releasekit-check` alongside the app's own checks, side by side through
@@ -2965,6 +3014,7 @@ reaches ReleaseKit.
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |
+| `RK_NO_CLEAN_ENV` | `bin/check`, read from the app's files | no (none) | not a variable but a comment, `# RK_NO_CLEAN_ENV: REASON`, at the end of a line that starts a build or right above it: the line is meant to go without `bin/clean-env`, for that reason ("What a build is given"). One with no reason, or that leaves no build line out, is refused |
 | `RK_SPEC_SHARED_DIR` | the app's specs; set by `bin/spec-split` | — | in a split run, one folder every process of the run shares, the dry run's too, empty at its start and removed at its end: where a spec keeps what every process may reuse (a stand-in program written once and linked from each process, so the machine checks it at its first start alone). Unset in a run of one process, where a spec keeps its own. No app sets it ("Splitting a Crystal app's specs") |
 | `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |

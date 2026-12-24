@@ -3,7 +3,8 @@
 # bin/vendor for an app that keeps its own installer, with the vendored
 # installer test reading the app's wrapped setting; the vendored forwarder
 # test; a tag from before the runner, a checkout at another tag, and an
-# untagged commit of main by its full sha. Its parts run side by side
+# untagged commit of main by its full sha; and an app's own build lines, held
+# by bin/check and named by bin/vendor. Its parts run side by side
 # (rkt_parts), each this spec again with RKT_PART naming it; the setup is
 # lib/vendor-setup.sh.
 set -euo pipefail
@@ -14,7 +15,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/vendor-own-spec" tags forwarder own
+  rkt_parts "$here/vendor-own-spec" tags forwarder own lines
   rkt_done vendor-own-spec
   exit
 fi
@@ -36,6 +37,41 @@ chmod +x "$rkt_tmp/forwarding-tool"
 rkt_run "$app" env TMPDIR="$rkt_tmp" vendor/ReleaseKit/test/forwarder --app sample-tool "$rkt_tmp/forwarding-tool"
 rkt_check "vendors: test/forwarder and update-forward.sh, the vendored test holding a forwarder through the vendored script" \
   eval 'test "$rkt_status" = 0 && rkt_says "forwarder: forwarding-tool passes" && grep -q "  test/forwarder$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+}
+
+# --- An app's own build lines ------------------------------------------------------
+
+part_lines() {
+echo "bin/check: the app's own build lines"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "an app git can't list: passes, saying its lines weren't looked at" \
+  eval 'test "$rkt_status" = 0 && rkt_says "vendor-check: git can'"'"'t list this app'"'"'s files, so its build lines weren'"'"'t looked at"'
+rkt_git -C "$app" init -q
+rkt_git -C "$app" add -A
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "none bare: passes, with no line about them" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/vendor-check: vendor/ReleaseKit is ReleaseKit v0.0.0's, and install.sh is its assembly"
+mkdir -p "$app/tools"
+printf '%s\n' 'build:' '	swift build' >"$app/tools/Makefile"
+rkt_git -C "$app" add -A
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "one bare: fails, naming its file and line, and how to leave one out" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: tools/Makefile:2: swift build starts with no clean-env in front" && rkt_says "vendor-check: a build line that must go without clean-env says why"'
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "bin/vendor over it: vendors, naming the line and that bin/check fails until it is fixed" \
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/vendor: vendored ReleaseKit v0.0.0" && rkt_says "bin/vendor: tools/Makefile:2: swift build starts" && rkt_says "bin/vendor: vendor/ReleaseKit/bin/check fails until each line above is fixed."'
+printf '%s\n' 'build:' '# RK_NO_CLEAN_ENV: a stand-in' '	swift build' >"$app/tools/Makefile"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "marked with a reason: passes" test "$rkt_status" = 0
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "...and bin/vendor says nothing of it" eval 'test "$rkt_status" = 0 && rkt_not_says "bin/check fails"'
+printf 'exit 9\n' >"$app/vendor/ReleaseKit/scripts/build-lines"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "a reader that ends any other way: fails, never passing unread" \
+  eval 'test "$rkt_status" = 1 && rkt_says "vendor-check: the app'"'"'s build lines couldn'"'"'t be read"'
 }
 
 # --- An app that keeps its own installer ----------------------------------------

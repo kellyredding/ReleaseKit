@@ -2,9 +2,9 @@
 # shellcheck disable=SC2016 # each eval'd check, and each command's own words, are expanded when they run
 # bin/clean-env: what it keeps and what it leaves out, on made-up variables;
 # BASH_ENV's file, never loaded; RK_CLEAN_KEEP, NAME=VALUE words and git's
-# settings given as variables; the status and the process its command's own;
-# and every build line of this repository behind it. test/saved-env-spec holds
-# it to real builds.
+# settings given as variables; the status and the process its command's own.
+# test/saved-env-spec holds it to real builds, and test/build-lines-spec every
+# build line of this repository to it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-clean-env-spec.XXXXXX")"
@@ -98,16 +98,5 @@ given PATH=/bin -- no-such-command
 rkt_check "...127 for one that isn't there" test "$rkt_status" = 127
 rkt_run "$rkt_tmp" /bin/sh -c 'echo "$$"; exec "$0" /bin/sh -c "echo \$\$"' "$clean_env"
 rkt_check "its process becomes the command, so a signal reaches it" test "$(sort -u "$rkt_tmp/out" | grep -c .)" = 1
-
-echo "this repository's own build lines"
-
-# Each line that starts a real build: swift build or test, or xcodebuild but
-# to ask it something. The specs that stand in for swift only name it.
-cd "$rkt_root"
-# shellcheck disable=SC2034 # read by the eval'd check
-bare="$(git ls-files -co --exclude-standard bin scripts test releasekit.mk | grep -v -e '^test/fixtures/' | tr '\n' '\0' \
-  | xargs -0 grep -nE '(^|[[:space:](&|;])(swift (build|test|run)|xcodebuild -[a-z]) ' \
-  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#|clean[-_]env|xcodebuild -(showComponent|downloadComponent)|fake swift' || true)"
-rkt_check "each behind clean-env" eval 'test -z "$bare" || { printf "%s\n" "$bare" >&2; false; }'
 
 rkt_done clean-env-spec

@@ -397,9 +397,18 @@ if rkt_runs_unlooped; then
 fi
 
 # The app's name in words, which an approval source passes the two below:
-# approval.sh alone gives it, with nothing but jq on PATH.
+# approval.sh alone gives it, with nothing but jq on PATH. And a long list of
+# names, oddly spaced and each given twice, with names that read as patterns
+# of the one before them and names alike but for their case or their end.
+rkt_odd='ab|a*|a?|[ab]b|a\b|a\\b|\|*|AB|é|two  words|a name of over twenty characters|a name of over twenty characters more'
+rkt_many="$(printf 'name-%04d|' $(seq 1 600))"
+rkt_listed=" ${rkt_odd//|/ ,	},,-, _ - ,${rkt_many//|/,}${rkt_odd//|/,  }, ${rkt_many//|/ , }"
+rkt_once="$rkt_odd|${rkt_many%|}"
 rkt_in_shells=1
 for rkt_shell in "${rkt_shells[@]}"; do
+  rkt_check "a long list of names, $rkt_shell: each trimmed, once, as spelled, in the order given" test "$(
+    env -i PATH="$rkt_jq_dir" RK_APPROVAL_NAMES="$rkt_listed" "$rkt_shell" -c 'set -euo pipefail; . "$1"; rka_names; echo "went on"' \
+      _ "$rkt_approval" 2>&1)" = "${rkt_once//|/$'\n'}"$'\n'"went on"
   rkt_check "rk_app_name, $rkt_shell: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(
     env -i PATH="$rkt_jq_dir" RK_TOOL=sample-tool "$rkt_shell" -c '. "$1"; rk_app_name; echo; RK_DISPLAY_NAME="Sample Tool" rk_app_name; echo; RK_TOOL= rk_app_name' \
       _ "$rkt_approval" 2>&1)" = "sample-tool

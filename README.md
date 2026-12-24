@@ -1575,8 +1575,14 @@ prints every build line it sees, and how each is covered.
 
 ```make
 app-check:
-	@vendor/ReleaseKit/test/saved-env ExampleApp/build -- $(MAKE) -C ExampleApp check
+	@$(GH_GIT) vendor/ReleaseKit/test/saved-env ExampleApp/build -- \
+	  $(RK_CLEAN_ENV) xcodebuild -project ExampleApp/ExampleApp.xcodeproj -scheme ExampleApp \
+	  -derivedDataPath ExampleApp/build build
 ```
+
+It goes around the build itself, never a `$(MAKE)`: make runs a line that holds
+`$(MAKE)` even under `make -n`, where nothing is built, so `saved-env` would
+find nothing written and fail.
 
 It runs the command with a value made up for the run in one more variable,
 then looks for that value in every file written in each folder since, as text,
@@ -1585,6 +1591,11 @@ exits 1, naming each file and never what it holds. A folder nothing was
 written in, or a file it can't read, fails too, since it proves nothing. The
 command's own failure is passed on as it is. Files an earlier build left are
 never read: what they hold stays until they are deleted.
+
+It can't fail on a build that saves nothing either way, a Swift package with no
+plugin, say, which passes with `clean-env` or without. What holds such a build
+to it is `bin/check`'s look at its line, or a test of the app's own that runs
+the recipe with a stand-in `swift` that notes what it was given.
 
 ### Releasing
 

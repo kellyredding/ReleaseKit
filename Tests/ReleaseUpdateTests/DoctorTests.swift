@@ -48,11 +48,13 @@ final class DoctorTests: XCTestCase {
     /// bin/package writes it, and COMMAND their command, RK_UPDATE_COMMAND;
     /// UPDATE is the whole field in their place, "" leaving it out. SHIPS false
     /// is a release's that ships no helper: neither it nor settings recorded.
-    /// DIRTY is a checkout's with changes.
+    /// DIRTY is a checkout's with changes. REGISTERS is the record's
+    /// launch_services, RK_LAUNCH_SERVICES as bin/package writes it; nil, none,
+    /// as in a record from before it did.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
                          signing: String? = nil, grants: String? = nil, viewer: Bool = false,
                          displayName: String? = nil, command: String = "example-tool update", update field: String? = nil,
-                         ships: Bool = true, dirty: Bool = false) throws {
+                         ships: Bool = true, dirty: Bool = false, registers: Bool? = nil) throws {
         let settings = ships ? field ?? """
         {"command": "\(command)", "repository": "example/example-tool", "asset": "a.tar.gz", \
         "checkout_markers": ["x"], "installs": "i"\(displayName.map { ", \"display_name\": \"\($0)\"" } ?? "")}
@@ -74,6 +76,7 @@ final class DoctorTests: XCTestCase {
         \(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
           "binaries_sha256":"example-tool:\(sha256(tool))\(ships ? " releasekit-update:\(sha256(update))" : "")",
           "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")\
+        \(registers.map { "\n  \"launch_services\": \($0)," } ?? "")\
         \(settings.isEmpty ? "" : "\n  \"update\": \(settings),")
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}\
@@ -570,6 +573,41 @@ final class DoctorTests: XCTestCase {
             + " so Spotlight and open -a may not find it, and no other copy is unregistered or named; open it once,"
             + " or run lsregister -f on it"), lines.out)
         XCTAssertFalse(fake.calls.contains { $0.argv.count > 1 && $0.argv[1] == "-u" }, "only an Xcode build's copy goes")
+    }
+
+    /// An app whose installer registers no bundle (RK_LAUNCH_SERVICES false)
+    /// hears nothing of its own registration; one that does, or whose record
+    /// is from before bin/package wrote which, is held to it.
+    func testOnlyAnAppWhoseInstallerRegistersBundlesIsHeldToItsRegistration() async throws {
+        try install(registers: false)
+        let fake = runner(extra: xcodeCopies, registered: false)
+        var (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertFalse(lines.out.contains("Launch Services"), lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("All 8 checks are ok."), lines.out)
+        XCTAssertFalse(fake.calls.contains { $0.argv.count > 1 && $0.argv[1] == "-u" }, "nothing is unregistered")
+
+        for registers in [true, nil] {
+            try install(registers: registers)
+            (status, lines) = await doctor(runner: runner(registered: false))
+            XCTAssertEqual(status, 1, lines.out)
+            XCTAssertTrue(lines.out.contains("off  Launch Services: Example.app isn't registered at"), lines.out)
+            (status, lines) = await doctor()
+            XCTAssertEqual(status, 0, lines.out)
+            XCTAssertTrue(lines.out.contains("ok   Launch Services: Example.app is registered at"), lines.out)
+        }
+    }
+
+    /// macOS registers an app itself once it is opened, whatever its installer
+    /// does, and an Xcode build's copy can then open in its place all the same.
+    func testAnUnregisteringAppMacOSRegisteredStillLosesItsXcodeCopies() async throws {
+        try install(registers: false)
+        let fake = runner(extra: xcodeCopies)
+        let (status, lines) = await doctor(runner: fake)
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertEqual(fake.calls.filter { $0.argv.count > 1 && $0.argv[1] == "-u" }.count, 2, lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Launch Services: no other copy of com.example.example-tool"), lines.out)
+        XCTAssertFalse(lines.out.contains("Example.app is registered at"), lines.out)
     }
 
     /// Launch Services is the user's, not HOME's: a doctor run on an install

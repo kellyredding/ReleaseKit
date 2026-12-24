@@ -19,7 +19,7 @@ rkt_default_gates=""
 
 echo "package-core: the manifest's own fields, refused"
 
-for field in archs min_macos binary_versions certificate_sha1; do
+for field in archs min_macos binary_versions certificate_sha1 launch_services; do
   package RKT_FIELDS="\"$field\": \"x\""
   rkt_check "rk_manifest_fields writing $field: refused, as the manifest's own" \
     rkt_says "the app's manifest fields hold \"$field\", which is the manifest's own field"
@@ -32,6 +32,14 @@ rkt_check "RK_PRIVACY_GRANTS: recorded for the doctor, one line" manifest_has ' 
 package RK_PRIVACY_GRANTS="full-disk-access camera"
 rkt_check "RK_PRIVACY_GRANTS naming a grant it doesn't know: exits 2 before building, naming it" \
   eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_PRIVACY_GRANTS takes full-disk-access, not '"'"'camera'"'"'"'
+package
+rkt_check "an installer of the app's own, RK_LAUNCH_SERVICES unset: whether it registers bundles isn't recorded" \
+  eval 'test "$rkt_status" = 0 && manifest_lacks launch_services'
+package RK_LAUNCH_SERVICES=false
+rkt_check "...and set for bin/package: recorded for the doctor, one line" manifest_has '  "launch_services": false,'
+package RK_LAUNCH_SERVICES=yes
+rkt_check "RK_LAUNCH_SERVICES neither true nor false: exits 2 before building, naming what it takes" \
+  eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_LAUNCH_SERVICES takes true or false, not '"'"'yes'"'"'"'
 package RKT_MIN_MACOS=14.0
 rkt_check "RK_MIN_MACOS not a whole major version: exits 2 before building" \
   eval 'test "$rkt_status/$(grep -c "^build" "$RKT_HOOKS")" = 2/0 && rkt_says "RK_MIN_MACOS takes a whole major version, such as 15, not '"'"'14.0'"'"'"'

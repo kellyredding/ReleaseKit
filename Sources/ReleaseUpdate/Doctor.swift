@@ -65,9 +65,10 @@ public struct DoctorFinding: Equatable, CustomStringConvertible {
 /// against the record's pin (`--certificate-sha1` in its place); each
 /// privacy grant the record says the bundles hold, against the privacy log;
 /// and, for each bundle, its registration with Launch Services at its
-/// installed path, and, only when it is registered there, every other copy
-/// Launch Services knows by its identifier, unregistering each an Xcode
-/// build left. It changes nothing else, and prints ~ for HOME (`said`).
+/// installed path, unless the record says the installer registers none, and,
+/// only when it is registered there, every other copy Launch Services knows
+/// by its identifier, unregistering each an Xcode build left. It changes
+/// nothing else, and prints ~ for HOME (`said`).
 /// Exit 0 when all are ok, 1 when one is off, 2 for words it doesn't take.
 public enum Doctor {
     static let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
@@ -186,6 +187,10 @@ public enum Doctor {
         findings += await privacyFindings(grants: grants, bundles: installedBundles, bundleCount: bundles.count,
                                           displayName: displayName, home: home, installedAt: installedAt,
                                           log: privacyLog, again: again, runner: runner)
+        // Whether the installer registers the bundles (RK_LAUNCH_SERVICES), so
+        // one it doesn't is never off for that; a record from before
+        // bin/package wrote it holds each to being registered, as ever.
+        let registers = (record["launch_services"] as? Bool) != false
         if !installedBundles.isEmpty {
             let tool = runner.which("lsregister") ?? lsregister
             let dump = try? await runner.ask([tool, "-dump"])
@@ -194,7 +199,7 @@ public enum Doctor {
                 for bundle in installedBundles {
                     let registration = registrationFinding(name: bundle.name, installed: bundle.url,
                                                            registered: registered)
-                    findings.append(registration)
+                    if registers { findings.append(registration) }
                     // Launch Services is the user's, not HOME's: an install it
                     // doesn't know at its own path, as in a sandboxed HOME, isn't
                     // the one it opens, so no copy is unregistered or named.

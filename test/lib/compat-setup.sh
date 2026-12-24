@@ -27,8 +27,9 @@
 # run against v0.10.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
-# One line came after 0.10, added by hand: test/installer's second line for
-# check 3, what a release run puts back, which every app's install test prints.
+# Two lines came after 0.10, added by hand: test/installer's second line for
+# check 3, what a release run puts back, which every app's install test prints,
+# and the manifest's launch_services, which every assembled installer's app has.
 # The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an

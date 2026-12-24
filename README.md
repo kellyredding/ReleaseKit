@@ -79,6 +79,15 @@ An app moving from 0.10 changes what this touches:
   app changes nothing, unless a test of its own looks for a full path in the
   doctor's output: it looks for `~/…` where that path is inside the `HOME`
   the doctor ran with.
+- **The doctor says nothing of a bundle's own registration for an app whose
+  installer doesn't register bundles** (`RK_LAUNCH_SERVICES` unset or
+  `false`; "`releasekit-update --doctor`"), where 0.10 said `off` until macOS
+  registered it by itself. `bin/package` records the setting in the manifest
+  (`launch_services`), which the doctor reads from the install record. An app
+  that turned it on only to quiet the doctor turns it off again.
+  One that keeps its own `install.sh` changes nothing, and is still held to
+  being registered unless it sets `RK_LAUNCH_SERVICES=false` where
+  `bin/package` sees it. A field of the app's own by that name is refused.
 - **`releasekit-update` is built with a short list of variables**, and an
   app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
   save the environment they are given in their build folders, credentials
@@ -1129,6 +1138,9 @@ Beyond its binaries, helpers and bundles, in this order:
   build folder (`…/Build/Products/*/NAME.app`), saying `Unregistered PATH`,
   unless `--no-register`. A registration that fails says so in a line and
   never fails the install: the bundle registers when it first opens.
+  `bin/package` records the setting in the manifest, `"launch_services":
+  true` or `false`, for the doctor, which holds a bundle to being registered
+  only when the installer registers it.
 - **`rk_before_record`** runs once all of that is in place and before the
   record is written, in a subshell under `set -e`, its lines through
   `rk_step`. A failure fails the install, nothing new is recorded, and the
@@ -3062,7 +3074,7 @@ reaches ReleaseKit.
 | `RK_EXTRA_LAUNCH_AGENTS` | installer | no (none) | the app's other launch agents, each restarted by its own name and command (a helper's, say): a bash array, an element each, `BINARY\|LABEL\|NAME\|COMMAND`, `BINARY` one of `RK_BINARIES` or `RK_HELPERS` that no other agent runs, `LABEL` its agent's, `NAME` its name in the lines and `COMMAND`, which may be left off, what restarts it. After the app's closing lines, a copy launchd started still running `BINARY` from before an install is restarted through `LABEL`, or said to need it now, as `RK_LAUNCH_AGENT_BINARY`'s is, by `NAME`, then "Restart NAME with: COMMAND" when it must be and names one. An element that breaks those rules is refused before anything ("The installer") |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR` (a trailing `/` aside: `/x/` is `/x`), as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
 | `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
-| `RK_LAUNCH_SERVICES` | installer | no (`false`) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register` |
+| `RK_LAUNCH_SERVICES` | installer, package | no (`false`; in package, an assembled installer's) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register`. `bin/package` records it for the doctor, which says nothing of a bundle's own registration when it is `false`; with `installer=own` it is recorded only when set where `bin/package` sees it. Any other word is refused |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
@@ -3085,13 +3097,13 @@ reaches ReleaseKit.
 | `RK_DEVICE_ADB`, `RK_DEVICE_APKSIGNER` | `device-push.sh` | no (the SDK's under `ANDROID_HOME`, `platform-tools/adb` and the newest `build-tools/*/apksigner`; else `adb` and `apksigner` on `PATH`) | the device bridge, and what reads a build's signature |
 | `RK_DEVICE_SERIAL` | `device-push.sh` | no | which device to install on when several are attached and the app has no `rk_device_connect` |
 
-**Set once, in `install.app.sh`.** With an assembled installer, ten names
+**Set once, in `install.app.sh`.** With an assembled installer, eleven names
 are the installer's as well as the scripts': `RK_TOOL`, `RK_DISPLAY_NAME`,
 `RK_REPO`, `RK_ASSET`, `RK_IDENTITY`, `RK_MIN_MACOS`, `RK_ARCHS`,
-`RK_BINARIES`, `RK_HELPERS` and `RK_PRIVACY_GRANTS`. The app sets each once,
-in `install.app.sh`, and every core that names the app reads all ten from it
-first, in one shell, before anything else (`rk_settings_shared_app`, in
-`scripts/settings.sh`): `bin/package`, `bin/release`, `bin/signing-identity`,
+`RK_BINARIES`, `RK_HELPERS`, `RK_PRIVACY_GRANTS` and `RK_LAUNCH_SERVICES`. The
+app sets each once, in `install.app.sh`, and every core that names the app
+reads all eleven from it first, in one shell, before anything else
+(`rk_settings_shared_app`, in `scripts/settings.sh`): `bin/package`, `bin/release`, `bin/signing-identity`,
 `device-push.sh` and `signing-env.sh`, so `sign.sh`, `keystore-core.sh`,
 `keystore-new.sh` and a script of the app's own that signs as well. Each
 finds the app's `install.app.sh` itself: under `RK_ROOT` when it is set (an
@@ -4271,7 +4283,13 @@ findings, in order:
    gone from disk that `lsregister -u` won't take off the list is `ok` too,
    saying so, since it can't open in its place, so it never reads as off run
    after run); and any other copy with its identifier, which can open in its
-   place, is off.
+   place, is off. When the record says the installer registers no bundle
+   (`"launch_services": false`, `RK_LAUNCH_SERVICES`), the bundle's own
+   registration gets no line, there or not. The copies are still looked for
+   where it is registered, as macOS registers an app itself once it is
+   opened. A record without the field, from an older `bin/package`, holds each
+   bundle to being registered. An app that must never be registered checks
+   that in its own doctor.
 
 It exits 0 when all are ok, 1 when one is off, and 2 for words it doesn't
 take, with its usage. It changes nothing but those Xcode builds'

@@ -28,6 +28,11 @@ printf '%s\n' 'RK_PRIVACY_GRANTS="full-disk-access"' >>"$app/install.app.sh"
 package
 rkt_check "an assembled installer's RK_PRIVACY_GRANTS, unset for bin/package: recorded" \
   manifest_has '  "privacy_grants": "full-disk-access",'
+rkt_check "an assembled installer that sets no RK_LAUNCH_SERVICES: false recorded, its default" \
+  manifest_has '  "launch_services": false,'
+printf '%s\n' 'RK_LAUNCH_SERVICES=true' >>"$app/install.app.sh"
+package
+rkt_check "...and one that sets it true: true recorded" manifest_has '  "launch_services": true,'
 # Every name install.app.sh shares, read there in the same way: the app's name
 # in messages, set there alone, and its archive's, set in both to other words.
 cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"

@@ -74,6 +74,11 @@ An app moving from 0.10 changes what this touches:
   but changed, or a damaged record, ended "install the app again" in 0.10, and
   the app's `update` then said it was up to date. An app changes nothing,
   unless a test or a page of its own quotes the old ending.
+- **The doctor prints `~` for the home folder** ("`releasekit-update
+  --doctor`"), where 0.10 printed its full path, the account's name in it. An
+  app changes nothing, unless a test of its own looks for a full path in the
+  doctor's output: it looks for `~/…` where that path is inside the `HOME`
+  the doctor ran with.
 - **`releasekit-update` is built with a short list of variables**, and an
   app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
   save the environment they are given in their build folders, credentials
@@ -4178,7 +4183,18 @@ only: no app runs it after an install, whose own checks cover that moment
 
 It reads the install record beside its bin folder and prints one line a
 finding, `ok   …` or `off  …` with what to do, then "All N checks are ok."
-or "M of N checks are off.".
+or "M of N checks are off.". A path in the home folder is printed with `~` in
+its place, so the output can be pasted into an issue without the account's
+name:
+
+```text
+ok   the install record: ~/.example-tool/installed-manifest.json, 1.2.3 (0123456789ab)
+ok   Launch Services: Example.app is registered at ~/Applications/Example.app
+```
+
+Only what is printed is shortened. The app's own `RK_UPDATE_COMMAND` is
+printed as the app gives it, since a shell expands no `~` in quotes, and the
+update's own lines keep each path in full.
 
 What the app's `update` puts back (a file gone, one that can't be run,
 something else in its place, a record without its version or commit: "The
@@ -4189,7 +4205,7 @@ record". One sound but for its `update` settings, which a plain `install.sh`
 calls up to date, is off in the words the update refuses with:
 
 ```text
-off  the install record at /Users/example/.example-tool/installed-manifest.json holds update settings releasekit-update can't read: its command is not text; install the app again with its install.sh --force, as its update needs that record
+off  the install record at ~/.example-tool/installed-manifest.json holds update settings releasekit-update can't read: its command is not text; install the app again with its install.sh --force, as its update needs that record
 ```
 
 No update can start on it, so every other line that would say to install

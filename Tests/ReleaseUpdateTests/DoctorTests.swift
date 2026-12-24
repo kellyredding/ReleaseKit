@@ -781,6 +781,154 @@ final class DoctorTests: XCTestCase {
         XCTAssertTrue(lines.out.contains("ok   Example.app: stamped 0.0.2"), lines.out)
     }
 
+    /// The doctor on this install with HOME as given, the scratch folder's own
+    /// path unless said, its bundles in HOME's Applications.
+    private func doctorAtHome(_ home: String? = nil, _ words: [String] = [],
+                              runner: FakeRunner? = nil) async -> (Int32, ConsoleLines) {
+        let lines = ConsoleLines()
+        let status = await UpdateHelper.run(executable: helper, arguments: ["--doctor"] + words,
+                                            runner: runner ?? self.runner(), console: lines.console,
+                                            home: home ?? scratch.path)
+        return (status, lines)
+    }
+
+    /// People paste a doctor's output where anyone reads it: no line shows
+    /// HOME's path, and what the doctor reads and passes on keeps it.
+    func testTheHomeFolderIsPrintedAsTildeAndPassedOnInFull() async throws {
+        let fake = runner()
+        var (status, lines) = await doctorAtHome(runner: fake)
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.hasPrefix("ok   the install record: ~/root/installed-manifest.json, 0.0.2 (0123456789ab)\n"),
+                      lines.out)
+        XCTAssertTrue(lines.out.contains("ok   Launch Services: Example.app is registered at ~/Applications/Example.app\n"),
+                      lines.out)
+        XCTAssertFalse(lines.out.contains(scratch.path), lines.out)
+        for path in ["\(bin.path)/example-tool", "\(bin.path)/releasekit-update", "\(apps.path)/Example.app"] {
+            XCTAssertTrue(fake.calls.contains { $0.argv.starts(with: ["codesign", "--verify"]) && $0.argv.last == path }, path)
+        }
+
+        let kept = scratch.appendingPathComponent("src/example/Build/Products/Release/Example.app")
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        let copies = runner(version: "\(scratch.path)/src/example-tool 0.0.1", extra: """
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3d1)
+        path:                       \(kept.path) (0x3d2)
+        identifier:                 com.example.example-tool
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3e1)
+        path:                       \(scratch.path)/Old/Example.app (0x3e2)
+        identifier:                 com.example.example-tool
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3f1)
+        path:                       \(scratch.path)2/Example.app (0x3f2)
+        identifier:                 com.example.example-tool
+        """, unregisters: 1)
+        try FileManager.default.removeItem(at: bin.appendingPathComponent("releasekit-update"))
+        (status, lines) = await doctorAtHome(runner: copies)
+        XCTAssertEqual(status, 1, lines.out)
+        for line in ["bin/releasekit-update: not installed at ~/root/bin/releasekit-update; install the app again",
+                     "bin/example-tool --version says '~/src/example-tool 0.0.1', not the record's 0.0.2",
+                     "Launch Services: ~/src/example/Build/Products/Release/Example.app, an Xcode build's copy of"
+                        + " com.example.example-tool, couldn't be unregistered; remove it, or run lsregister -u on it",
+                     "Launch Services knows other copies of com.example.example-tool, which open in its place:"
+                        + " ~/Old/Example.app, \(scratch.path)2/Example.app; remove each, or unregister it with lsregister -u"] {
+            XCTAssertTrue(lines.out.contains("off  \(line)\n"), "\(line)\nin:\n\(lines.out)")
+        }
+        XCTAssertTrue(copies.calls.contains { $0.argv == ["/fake/bin/lsregister", "-u", kept.path] })
+
+        (status, lines) = await doctorAtHome(nil, ["\(scratch.path)/Applications"])
+        XCTAssertEqual(status, 2)
+        XCTAssertTrue(lines.err.hasPrefix("releasekit-update: Unknown doctor option '~/Applications'\n"), lines.err)
+    }
+
+    /// The doctor's line for damaged settings is shortened; the update's
+    /// refusal, in the same words, keeps the path in full.
+    func testTheUpdatesOwnRefusalKeepsThePathInFull() async throws {
+        try install(pin: pin, update: "null")
+        let damaged = "installed-manifest.json holds update settings releasekit-update can't read: its update is not an"
+            + " object; \(withForce)"
+        let (_, lines) = await doctorAtHome()
+        XCTAssertTrue(lines.out.contains("off  the install record at ~/root/\(damaged)\n"), lines.out)
+        let refused = ConsoleLines()
+        _ = await UpdateHelper.run(executable: helper, arguments: ["--force"], runner: FakeRunner(),
+                                   console: refused.console, home: scratch.path)
+        XCTAssertEqual(refused.err, "Error: the install record at \(scratch.path)/root/\(damaged).")
+    }
+
+    /// HOME reached through a link, whose real path the record's is, and a
+    /// path Launch Services gives with links the doctor's own leaves out.
+    func testAHomeReachedThroughALinkIsPrintedAsTildeEitherWay() async throws {
+        let link = scratch.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: scratch)
+        let real = try XCTUnwrap(realpath(scratch.path, nil).map { path in
+            defer { free(path) }
+            return String(cString: path)
+        })
+        let (status, lines) = await doctorAtHome(link.path, runner: runner(extra: """
+        --------------------------------------------------------------------------------
+        bundle id:                  Example (0x3e1)
+        path:                       \(real)/Old/Example.app (0x3e2)
+        identifier:                 com.example.example-tool
+        """))
+        XCTAssertEqual(status, 1, lines.out)
+        for said in ["the install record: ~/root/", "is registered at ~/Applications/", "in its place: ~/Old/Example.app;"] {
+            XCTAssertTrue(lines.out.contains(said), "\(said) in:\n\(lines.out)")
+        }
+        XCTAssertFalse(lines.out.contains(scratch.path), lines.out)
+    }
+
+    func testOnlyHomeAndWhatIsInsideItIsShortened() {
+        for (text, said) in [
+            ("/homes/example", "~"),
+            ("/homes/example/a b/c", "~/a b/c"),
+            ("at /homes/example, /homes/example/x; done", "at ~, ~/x; done"),
+            ("'/homes/example/x'", "'~/x'"),
+            ("/homes/example2/x", "/homes/example2/x"),
+            ("/homes/example.old/x", "/homes/example.old/x"),
+            ("/homes/example-old", "/homes/example-old"),
+            ("/homes/example two/x", "/homes/example two/x"),
+            ("/Volumes/Backup/homes/example/x", "/Volumes/Backup/homes/example/x"),
+            ("/Volumes/Backup (1)/homes/example/x", "/Volumes/Backup (1)/homes/example/x"),
+        ] {
+            for home in ["/homes/example", "/homes/example/"] { XCTAssertEqual(Doctor.said(text, home: home), said) }
+        }
+        XCTAssertEqual(Doctor.said("/homes/exampleXold/x", home: "/homes/example.old"), "/homes/exampleXold/x")
+        for home in ["", "/", "homes/example"] {
+            XCTAssertEqual(Doctor.said("/homes/example/x", home: home), "/homes/example/x", home)
+        }
+    }
+
+    /// A command to paste runs as it is printed, whatever way it holds HOME's
+    /// path: a shell expands no ~ in quotes or within a word.
+    func testACommandToPasteStillRunsAsPrinted() async throws {
+        let tool = scratch.appendingPathComponent("My Tools/example-tool")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\nprintf '%s\\n' \"$@\" >\"$HOME/ran\"\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let escaped = tool.path.replacingOccurrences(of: " ", with: "\\ ")
+        for command in ["\"\(tool.path)\" update", "'\(tool.path)' update", "\(escaped) update",
+                        "\"\(tool.path)\" --root=\(scratch.path)/root"] {
+            let quoted = command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            try install(pin: pin, command: quoted)
+            try Data("another build".utf8).write(to: bin.appendingPathComponent("example-tool"))
+            let (_, lines) = await doctorAtHome()
+            XCTAssertTrue(lines.out.hasPrefix("ok   the install record: ~/root/"), lines.out)
+            let line = try XCTUnwrap(lines.out.components(separatedBy: "\n").first { $0.hasPrefix("off  bin/example-tool:") })
+            let start = try XCTUnwrap(line.range(of: "; run ")), end = try XCTUnwrap(line.range(of: " to install the app again"))
+            let ran = scratch.appendingPathComponent("ran")
+            try? FileManager.default.removeItem(at: ran)
+            let shell = Process()
+            shell.executableURL = URL(fileURLWithPath: "/bin/bash")
+            shell.arguments = ["-c", String(line[start.upperBound..<end.lowerBound])]
+            shell.environment = ["HOME": scratch.path, "PATH": "/usr/bin:/bin"]
+            try shell.run()
+            shell.waitUntilExit()
+            XCTAssertEqual(shell.terminationStatus, 0, line)
+            let word = command.hasSuffix("update") ? "update" : "--root=\(scratch.path)/root"
+            XCTAssertEqual(try? String(contentsOf: ran, encoding: .utf8), "\(word)\n--force\n", line)
+        }
+    }
+
     func testLaunchServicesDumpIsReadBundleByBundle() {
         let found = Doctor.registeredBundles(dump + "\n" + """
         --------------------------------------------------------------------------------

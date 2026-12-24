@@ -60,8 +60,11 @@ An app moving from 0.10 changes what this touches:
   again, saying `Repairs:   PATH (damaged)` or `(can't be read)`. The app's
   `update` reads its settings from that record, so with none it can read it
   still can't start: it and the doctor now end "install the app again with its
-  install.sh, as its update needs that record". An app changes nothing, unless
-  a test or a page of its own quotes the old lines.
+  install.sh, as its update needs that record". Where only those settings are
+  damaged, which a plain `install.sh` calls up to date, both say `install.sh
+  --force` in its place: the doctor said `ok` in 0.10, and the update only
+  what it couldn't read. An app changes nothing, unless a test or a page of
+  its own quotes the old lines.
 - **The doctor's line for a program that isn't a file, or can't be run, is
   off** ("`releasekit-update --doctor`"), where 0.10 said `ok` for a link to
   the same build and for a helper without its execute permission. An app
@@ -3766,7 +3769,10 @@ the installer test's `--helper` holds it there).
   app's own included as long as it keeps that layout. With no record there, or
   one it can't read or without the field, it refuses in one line, exit 1,
   `--force` and `help` included: the app's `install.sh` mends that, never its
-  `update`.
+  `update`. Where the settings alone are damaged, or gone from the record of
+  a release that ships the helper, a plain `install.sh` calls the record up
+  to date, so the line ends as the doctor's does, "install the app again with
+  its install.sh --force, as its update needs that record".
 - **A test's update never replaces the installed app** (`RULES.md`, rule 8).
   With `HOME` this account's own home, read from the password database,
   never from `HOME`, an update (anything but `help`) is refused, exit 1,
@@ -4141,8 +4147,17 @@ or "M of N checks are off.".
 What the app's `update` puts back (a file gone, one that can't be run,
 something else in its place, a record without its version or commit: "The
 installer") ends "install the app again". A record that isn't there, can't be
-read or gives the app's `update` no settings ends "install the app again with
-its install.sh, as its update needs that record".
+read, or lacks its version or commit and gives the app's `update` no settings
+ends "install the app again with its install.sh, as its update needs that
+record". One sound but for its `update` settings, which a plain `install.sh`
+calls up to date, is off in the words the update refuses with:
+
+```text
+off  the install record at /Users/example/.example-tool/installed-manifest.json holds update settings releasekit-update can't read: its command is not text; install the app again with its install.sh --force, as its update needs that record
+```
+
+No update can start on it, so every other line that would say to install
+again ends that way too.
 What an `update` of the same release doesn't look at, and so calls up to date,
 names the command that does mend it, with the app's own `RK_UPDATE_COMMAND`:
 changed bytes, a signature that doesn't verify, a bundle with another stamp or
@@ -4163,11 +4178,15 @@ line names that command alone:
 off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); run example-tool update --local in the checkout it was installed from to install the app again
 ```
 
-A record with no `update` settings gives no command to name, so its lines end
-"install the app again". The findings, in order:
+The record of a release that ships no `releasekit-update` holds no `update`
+settings, which is not off, and gives no command to name, so its lines end
+"install the app again". One that lists the helper has lost them: that is off,
+"holds no update settings, though its release ships releasekit-update". The
+findings, in order:
 
 1. **The record:** its path, version and commit. With none there, or one that
-   can't be read or ReleaseKit didn't write, that is the only line.
+   can't be read or ReleaseKit didn't write, that is the only line. Its
+   `update` settings get a line only when the update can't read them.
 2. **Each binary:** a file itself, not a link, a folder or a pipe, that can
    be run, and its SHA-256 the record's.
 3. **Each binary's `--version`** against the record's `binary_versions`.

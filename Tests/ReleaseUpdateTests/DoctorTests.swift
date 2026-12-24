@@ -46,12 +46,17 @@ final class DoctorTests: XCTestCase {
     /// given; "none" leaves it out, as no bin/package record does.
     /// DISPLAYNAME is the update settings' display_name, RK_DISPLAY_NAME as
     /// bin/package writes it, and COMMAND their command, RK_UPDATE_COMMAND;
-    /// both nil leaves the settings out. DIRTY is a checkout's with changes.
+    /// UPDATE is the whole field in their place, "" leaving it out. SHIPS false
+    /// is a release's that ships no helper: neither it nor settings recorded.
+    /// DIRTY is a checkout's with changes.
     private func install(stamp: [String: String]? = nil, pin recordedPin: String? = nil,
                          signing: String? = nil, grants: String? = nil, viewer: Bool = false,
-                         displayName: String? = nil, command: String? = nil, dirty: Bool = false) throws {
-        let settings = [command.map { "\"command\": \"\($0)\"" }, displayName.map { "\"display_name\": \"\($0)\"" }]
-            .compactMap { $0 }.joined(separator: ", ")
+                         displayName: String? = nil, command: String = "example-tool update", update field: String? = nil,
+                         ships: Bool = true, dirty: Bool = false) throws {
+        let settings = ships ? field ?? """
+        {"command": "\(command)", "repository": "example/example-tool", "asset": "a.tar.gz", \
+        "checkout_markers": ["x"], "installs": "i"\(displayName.map { ", \"display_name\": \"\($0)\"" } ?? "")}
+        """ : ""
         let signing = signing ?? (recordedPin == nil ? "adhoc" : "op")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let tool = Data("the program".utf8), update = Data("the helper".utf8)
@@ -67,9 +72,9 @@ final class DoctorTests: XCTestCase {
           "commit": "0123456789ab",
           "dirty": \(dirty),\(signing == "none" ? "" : "\n  \"signing\": \"\(signing)\",")\
         \(recordedPin.map { "\n  \"certificate_sha1\": \"\($0)\"," } ?? "")
-          "binaries_sha256":"example-tool:\(sha256(tool)) releasekit-update:\(sha256(update))",
+          "binaries_sha256":"example-tool:\(sha256(tool))\(ships ? " releasekit-update:\(sha256(update))" : "")",
           "binary_versions": {"example-tool": "0.0.2"},\(grants.map { "\n  \"privacy_grants\": \"\($0)\"," } ?? "")\
-        \(settings.isEmpty ? "" : "\n  \"update\": {\(settings)},")
+        \(settings.isEmpty ? "" : "\n  \"update\": \(settings),")
           "bundles": [
             {"name": "Example.app", "identifier": "com.example.example-tool", "version": "0.0.2", "sha256": "0"}\
         \(viewer ? ",\n    {\"name\": \"Viewer.app\", \"identifier\": \"com.example.viewer\", \"version\": \"0.0.2\", \"sha256\": \"0\"}" : "")
@@ -236,7 +241,7 @@ final class DoctorTests: XCTestCase {
         let (status, lines) = await doctor()
         XCTAssertEqual(status, 1, lines.out)
         XCTAssertTrue(lines.out.contains("off  the install record's certificate_sha1 isn't a certificate's SHA-1,"
-            + " so no signer can be held to it; install the app again"), lines.out)
+            + " so no signer can be held to it; \(mended())"), lines.out)
         XCTAssertTrue(lines.out.contains("ok   Example.app: signed by certificate \(pin); no pinned certificate to hold it to"),
                       lines.out)
     }
@@ -354,7 +359,7 @@ final class DoctorTests: XCTestCase {
         var (status, lines) = await doctor()
         XCTAssertEqual(status, 1)
         XCTAssertTrue(lines.out.contains(
-            "off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); install the app again"),
+            "off  bin/example-tool: changed since it was installed (its SHA-256 isn't the record's); \(fromCheckout)"),
             lines.out)
         XCTAssertTrue(lines.out.hasSuffix("1 of 10 checks are off."), lines.out)
         try install()
@@ -367,7 +372,7 @@ final class DoctorTests: XCTestCase {
         (status, lines) = await doctor()
         XCTAssertEqual(status, 1)
         XCTAssertTrue(lines.out.contains(
-            "off  Example.app is stamped 0.0.1, none (none), not the record's 0.0.2 (0123456789ab); install the app again"),
+            "off  Example.app is stamped 0.0.1, none (none), not the record's 0.0.2 (0123456789ab); \(fromCheckout)"),
             lines.out)
         try install()
 
@@ -379,7 +384,7 @@ final class DoctorTests: XCTestCase {
         XCTAssertTrue(lines.out.contains("off  bin/example-tool: signed ad hoc, not with the pinned certificate \(pin)"),
                       lines.out)
         (status, lines) = await doctor(runner: runner(verifies: 1))
-        XCTAssertTrue(lines.out.contains("off  Example.app: its signature doesn't verify; install the app again"), lines.out)
+        XCTAssertTrue(lines.out.contains("off  Example.app: its signature doesn't verify; \(fromCheckout)"), lines.out)
 
         (status, lines) = await doctor(runner: runner(extra: """
         --------------------------------------------------------------------------------
@@ -397,6 +402,9 @@ final class DoctorTests: XCTestCase {
     private func mended(_ command: String = "example-tool update") -> String {
         "run \(command) --force to install the app again (\(command) --local in the checkout, if it was installed from one)"
     }
+
+    /// The same for a record that can only be a checkout's, as an ad hoc one is.
+    private let fromCheckout = "run example-tool update --local in the checkout it was installed from to install the app again"
 
     /// One off line naming the command that mends it, in the app's own words
     /// for its update, a flag included.
@@ -422,8 +430,7 @@ final class DoctorTests: XCTestCase {
             try Data("another build".utf8).write(to: bin.appendingPathComponent("example-tool"))
             let (_, lines) = await doctor()
             XCTAssertTrue(lines.out.contains("off  bin/example-tool: changed since it was installed (its SHA-256 isn't the"
-                + " record's); run example-tool update --local in the checkout it was installed from to install the app"
-                + " again\n"), "\(signing), dirty \(dirty):\n\(lines.out)")
+                + " record's); \(fromCheckout)\n"), "\(signing), dirty \(dirty):\n\(lines.out)")
             XCTAssertFalse(lines.out.contains("--force"), lines.out)
         }
     }
@@ -634,6 +641,104 @@ final class DoctorTests: XCTestCase {
         off  the install record at \(recordURL.path) isn't one ReleaseKit wrote; install the app again
         1 of 1 checks are off.
         """)
+    }
+
+    /// What mends a record damaged in its update settings alone.
+    private let withForce = "install the app again with its install.sh --force, as its update needs that record"
+
+    /// The update's own reading of its settings is the doctor's, so its refusal
+    /// is the doctor's line, whatever is wrong; every other check still runs.
+    func testDamagedUpdateSettingsAreOffInTheUpdatesOwnWords() async throws {
+        let recordURL = scratch.appendingPathComponent("root/installed-manifest.json")
+        func with(_ changes: [String: Any?]) throws -> String {
+            var settings: [String: Any] = ["command": "example-tool update", "repository": "example/example-tool",
+                                           "asset": "a.tar.gz", "checkout_markers": ["x"], "installs": "i"]
+            for (key, value) in changes { settings[key] = value }
+            return String(decoding: try JSONSerialization.data(withJSONObject: settings), as: UTF8.self)
+        }
+        let cases: [(field: String, what: String)] = [
+            ("", "no update settings, though its release ships releasekit-update"),
+            (#""text""#, "its update is not an object"),
+            ("null", "its update is not an object"),
+            (try with(["command": nil]), "its command is not text"),
+            (try with(["repository": ""]), "its repository is not text"),
+            (try with(["asset": 7]), "its asset is not text"),
+            (try with(["installs": ["i"]]), "its installs is not text"),
+            (try with(["checkout_markers": [String]()]), "its checkout_markers is not a list of text"),
+            (try with(["checkout_markers": "x"]), "its checkout_markers is not a list of text"),
+            (try with(["fetch": "ftp"]), "its fetch is not gh or curl"),
+            (try with(["display_name": ""]), "its display_name is not text"),
+        ]
+        for (field, what) in cases {
+            try install(pin: pin, update: field)
+            let (status, lines) = await doctor()
+            XCTAssertEqual(status, 1, field)
+            let said = lines.out.components(separatedBy: "\n")
+            XCTAssertEqual(said.first, "ok   the install record: \(recordURL.path), 0.0.2 (0123456789ab)", field)
+            let holds = field.isEmpty ? "holds \(what)" : "holds update settings releasekit-update can't read: \(what)"
+            let line = "the install record at \(recordURL.path) \(holds); \(withForce)"
+            XCTAssertEqual(said.dropFirst().first, "off  \(line)", field)
+            XCTAssertEqual(said.last, "1 of 11 checks are off.", field)
+
+            let refused = ConsoleLines()
+            let update = await UpdateHelper.run(executable: helper, arguments: ["--force"], runner: FakeRunner(),
+                                                console: refused.console, home: "/nowhere")
+            XCTAssertEqual(update, 1, field)
+            XCTAssertEqual(refused.err, "Error: \(line).", field)
+        }
+    }
+
+    /// With settings no update can start on, no line sends a person to one,
+    /// though the command itself can still be read.
+    func testNoLineNamesAnUpdateThatCantStart() async throws {
+        let app = apps.appendingPathComponent("Example.app"), tool = bin.appendingPathComponent("example-tool")
+        let broken = #"{"command": "example-tool update"}"#
+        func said(_ line: String, runner: FakeRunner? = nil) async {
+            let (_, lines) = await doctor(runner: runner)
+            XCTAssertTrue(lines.out.contains("off  \(line); \(withForce)\n"), "\(line)\nin:\n\(lines.out)")
+            for text in lines.out.components(separatedBy: "\n") where text.contains("example-tool update")
+                || text.hasSuffix("install the app again") { XCTFail(text) }
+        }
+        for signing in ["op", "adhoc"] {
+            let pin = signing == "op" ? self.pin : nil
+            try install(pin: pin, signing: signing, grants: "a-new-grant", update: broken)
+            await said("the install record names a privacy grant ReleaseKit doesn't know, a-new-grant")
+            await said("bin/example-tool: its signature doesn't verify", runner: runner(verifies: 1))
+            await said("Example.app: its signature doesn't verify", runner: runner(verifies: 1))
+            try Data("another build".utf8).write(to: tool)
+            await said("bin/example-tool: changed since it was installed (its SHA-256 isn't the record's)")
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: tool.path)
+            await said("bin/example-tool: can't be run, as it has lost its execute permission")
+            try FileManager.default.removeItem(at: tool)
+            await said("bin/example-tool: not installed at \(tool.path)")
+            try FileManager.default.createDirectory(at: tool, withIntermediateDirectories: false)
+            await said("bin/example-tool: something else is at \(tool.path), not the file installed there")
+            try FileManager.default.removeItem(at: tool)
+            try install(stamp: ["CFBundleIdentifier": "com.example.other"], pin: pin, signing: signing, update: broken)
+            await said("Example.app at \(app.path) isn't the record's com.example.example-tool")
+            try install(stamp: ["CFBundleIdentifier": "com.example.example-tool"], pin: pin, signing: signing, update: broken)
+            await said("Example.app is stamped none, none (none), not the record's 0.0.2 (0123456789ab)")
+            try FileManager.default.removeItem(at: app.appendingPathComponent("Contents/Info.plist"))
+            await said("Example.app: not installed at \(app.path)")
+            try FileManager.default.removeItem(at: app)
+            await said("Example.app: not installed at \(app.path)")
+        }
+        try install(pin: "not a certificate", update: broken)
+        await said("the install record's certificate_sha1 isn't a certificate's SHA-1, so no signer can be held to it")
+    }
+
+    /// A release that ships no helper records no settings, which is no damage.
+    func testARecordOfAReleaseThatShipsNoHelperIsOkWithoutSettings() async throws {
+        try install(pin: pin, ships: false)
+        var (status, lines) = await doctor()
+        XCTAssertEqual(status, 0, lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("All 8 checks are ok."), lines.out)
+        try Data("another build".utf8).write(to: bin.appendingPathComponent("example-tool"))
+        (status, lines) = await doctor()
+        XCTAssertEqual(status, 1, lines.out)
+        XCTAssertTrue(lines.out.contains("off  bin/example-tool: changed since it was installed (its SHA-256 isn't the"
+            + " record's); install the app again\n"), lines.out)
+        XCTAssertTrue(lines.out.hasSuffix("1 of 8 checks are off."), lines.out)
     }
 
     func testARecordThatCantBeReadIsNotSaidToBeNone() async throws {

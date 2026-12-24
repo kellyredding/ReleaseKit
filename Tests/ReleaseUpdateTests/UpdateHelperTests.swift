@@ -43,17 +43,26 @@ final class UpdateHelperTests: XCTestCase {
     }
 
     private let again = "install the app again with its install.sh, as its update needs that record"
+    private let forced = "install the app again with its install.sh --force, as its update needs that record"
 
+    /// Settings gone from a record that names the helper are damage; from one
+    /// that doesn't, the release never shipped it.
     func testARecordWithoutSettingsOrWithSettingsItCantReadIsRefusedInOneLine() {
+        let unread = "Error: the install record at /r holds update settings releasekit-update can't read:"
         let cases: [(Data, String)] = [
             (Data("not json".utf8), "Error: the install record at /r isn't JSON; \(again)."),
             (record(nil), "Error: the install record at /r holds no update settings; install a release that ships releasekit-update."),
+            (Data(#"{"version": "0.0.1", "binaries_sha256": "example-tool:0 releasekit-update:0"}"#.utf8),
+             "Error: the install record at /r holds no update settings, though its release ships releasekit-update; \(forced)."),
+            (record("[]"), "\(unread) its update is not an object; \(forced)."),
             (record(#"{"repository": "example/example-tool", "asset": "a", "checkout_markers": ["x"], "installs": "i"}"#),
-             "Error: the install record at /r holds update settings releasekit-update can't read: its command is not text."),
+             "\(unread) its command is not text; \(forced)."),
+            (record(#"{"command": "c", "repository": "r", "asset": "", "checkout_markers": ["x"], "installs": "i"}"#),
+             "\(unread) its asset is not text; \(forced)."),
             (record(#"{"command": "c", "repository": "r", "asset": "a", "checkout_markers": [], "installs": "i"}"#),
-             "Error: the install record at /r holds update settings releasekit-update can't read: its checkout_markers is not a list of text."),
+             "\(unread) its checkout_markers is not a list of text; \(forced)."),
             (record(#"{"command": "c", "repository": "r", "asset": "a", "checkout_markers": ["x"], "installs": "i", "fetch": "ftp"}"#),
-             "Error: the install record at /r holds update settings releasekit-update can't read: its fetch is not gh or curl."),
+             "\(unread) its fetch is not gh or curl; \(forced)."),
         ]
         for (data, said) in cases {
             XCTAssertThrowsError(try UpdateHelper.settings(fromRecord: data, at: "/r")) { error in

@@ -23,14 +23,14 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.10.0. Holds what one or more command-line binaries and `.app` bundles
+v0.11.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
-### What the next release breaks
+### What 0.11.0 breaks
 
-An app moving from 0.10 changes what this touches:
+An app moving from 0.10 changes what each of these touches:
 
 - **A release is up to date only with all it installs there and able to run**
   (`RULES.md`, rule 6; "The installer"): an update of an install missing a
@@ -92,9 +92,11 @@ An app moving from 0.10 changes what this touches:
   ReleaseKit's forwarder makes from the lines both parts print, and `make
   forwarder-test`'s check 10, given `--doctor` (or `--doctor-command`), holds
   it to it. An app with a doctor passes `--json` on with the words it gives
-  the forwarder, names it in its help, and prints each check of its own in
-  the line form (`ok`, `info`, `warn` or `off`, spaces, then the text; no
-  columns, and nothing else ahead of the first). A bash program also calls
+  the forwarder, names it in its help, and prints each check of its own, at
+  least one, in the line form (`ok`, `info`, `warn` or `off`, spaces, then
+  the text; no columns, and nothing else ahead of the first). One whose
+  doctor made a JSON of its own drops it, and what reads that reads the
+  kit's instead. A bash program also calls
   `rk_doctor_forward_all "$0" OWN_CHECKS "$@"` in place of
   `rk_doctor_forward` and the lines after it. One in another language
   changes nothing else: its `ENTRY STATUS` is as it was. An app with no
@@ -103,13 +105,17 @@ An app moving from 0.10 changes what this touches:
 - **`releasekit-update` is built with a short list of variables**, and an
   app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
   save the environment they are given in their build folders, credentials
-  included. An app puts `$(RK_CLEAN_ENV)` in front of every `xcodebuild` and
-  `swift build` in its Makefile, after `$(GH_GIT)`, and
-  `vendor/ReleaseKit/bin/clean-env` in front of one in a script. A test of
-  its own whose stand-in `swift` or `xcodebuild` reads variables names them in
-  `RK_CLEAN_KEEP`, or the stand-in finds them unset. A `gh` signed in only by
-  a token in a variable fetches nothing for such a build: sign it in with `gh
-  auth login`.
+  included. An app puts `$(RK_CLEAN_ENV)` in front of every `xcodebuild`,
+  `swift build`, `swift test` and `swift run` in its Makefile, after
+  `$(GH_GIT)`, and `vendor/ReleaseKit/bin/clean-env` in front of one in a
+  script. A test of its own whose stand-in `swift` or `xcodebuild` reads
+  variables names them in `RK_CLEAN_KEEP`, or the stand-in finds them unset.
+  So does a spec that `swift test` runs, and one that skips without its
+  variable then skips, passing: the variable is named there too, or goes
+  after the wrapper, `$(RK_CLEAN_ENV) NAME=VALUE swift test`. A `gh` signed
+  in only by a token in a variable fetches nothing for such a build: sign it
+  in with `gh auth login`. A build folder from before the move keeps what it
+  saved until it is deleted.
 - **`vendor/ReleaseKit/bin/check`, and so the app's `make check`, fails on a
   line of the app's own that starts a build without `clean-env`** ("What a
   build is given"), naming each: `App/Makefile:12: xcodebuild starts with no
@@ -123,13 +129,22 @@ An app moving from 0.10 changes what this touches:
 - **Signing hands `security` its passwords on standard input** ("Signing"),
   so four of its commands now arrive as one line to `security -i`, where 0.10
   gave them as arguments: `create-keychain`, `unlock-keychain`, `import` and
-  `set-key-partition-list`. An app changes nothing in how it signs. A test of
-  its own that signs through a stand-in `security` teaches it to read them, as
-  its first line, or the stand-in refuses `-i` and the test fails:
+  `set-key-partition-list`. An app changes nothing in how it signs, unless its
+  identity's password holds a line break or is longer than about 3,500
+  characters, which now refuses the signing before a keychain is made. A test
+  of its own that signs through a stand-in `security` teaches it to read them,
+  as its first line, or the stand-in refuses `-i` and the test fails:
   `if [ "$1" = -i ]; then IFS= read -r line; eval "set -- $line"; fi`, which
   is enough for a made-up password with no `$` or backquote in it. A stand-in
   `op` that answers `bin/signing-identity create` answers `item template get
   Password` too, and reads the new item from its standard input.
+- **A shell trace (`bash -x`) stops where a script first holds a password**
+  ("A signing key for a script of the app's own"), saying "Shell tracing is
+  off from here: what follows holds a password.", where 0.10 printed the
+  password in the trace. `rk_signing_obtain` and `rk_signing_at_machine` leave
+  it off in the script that calls them, too. An app changes nothing, unless a
+  script of its own holds a password before those calls or without them (from
+  an `op read` of its own, or `rk_op_ask`): it runs `set +x` itself first.
 - **Words that name the app only as an owner approve no release** ("Words
   that name the app"): 0.10 took "release Sample-Tool's diff fix" for words
   naming `sample-tool`. "Approve Sample-Tool's release" and "Sample-Tool's
@@ -153,21 +168,34 @@ An app moving from 0.10 changes what this touches:
   clean. A `--local` package is marked as built with uncommitted changes
   instead. An app changes nothing, unless its own build, gates, package jobs or
   `rk_after_build` write into the checkout: what they write is ignored by git,
-  or the same bytes as what is committed, or no release of it goes on.
+  or the same bytes as what is committed, or no release of it goes on. A new
+  file git doesn't ignore counts whatever the person's git settings show, for
+  a gate's record too ("A gate's record"), where 0.10 missed one under
+  `status.showUntrackedFiles=no`.
 - **A program ships without the folders it was built in** ("Packaging"): 0.10
   shipped the app's folder and the account's home wherever a compiler or the
-  linker had written them, and that account as each file's owner. An app
-  changes nothing, unless a program of its own opens a file by the path it was
-  built at, which only the machine that built it had, or a test of its own
-  looks for such a path in what `bin/package` wrote.
+  linker had written them, and that account as each file's owner. A program's
+  message that names its source now shows underscores where the folder was. The
+  build itself is left as it was, for a debugger. An app changes nothing to get
+  it, unless a program of its own opens a file by the path it was built at,
+  which only the machine that built it had, or a test of its own looks for such
+  a path in what `bin/package` wrote.
 - **A release's archive is checked for private details, and every release needs
   `rg`** ("Private details"), an app without a check of its own included: one
   that holds a listed word, a home folder, a named owner or an extra record is
-  refused before the tag. Install `rg` where releases are made (`brew install
-  ripgrep`), and link it into the `PATH` of a release test of the app's own
-  that holds only stand-ins. Such a test that packs an archive again gives `tar`
-  the owner `bin/package` does: `--uid 0 --gid 0 --uname root --gname wheel
-  --no-xattrs --no-fflags`.
+  refused before the tag, a dry run's too. An app changes nothing in its scripts
+  to get it. Install `rg` where releases are made (`brew install ripgrep`): a
+  release without it is refused before any gate runs. An app that lists private
+  words has each list there too, at the path its half names, or its release is
+  refused, whatever `RK_NO_PRIVATE_LIST` says. So a release 0.10 let through can
+  now be stopped by a word only the build writes; by a home folder in a file
+  that is no program, which `bin/package` leaves alone, or in a library built
+  elsewhere, which the app's half can allow; and by a listed word of three or
+  four letters that turns up in a program by chance, which goes in a list of
+  patterns, asking for text before it. Link `rg` into the `PATH` of a release
+  test of the app's own that holds only stand-ins. Such a test that packs an
+  archive again gives `tar` the owner `bin/package` does: `--uid 0 --gid 0
+  --uname root --gname wheel --no-xattrs --no-fflags`.
 
 What it adds, each additive:
 
@@ -205,8 +233,9 @@ What it adds, each additive:
   what is fine and its lists, vendors, and drops its copy. It takes the variable
   for a machine with no list, and those naming its lists, out of
   `RK_GATE_VARIABLES`: the release runs the check itself with neither. A test
-  that gives it an empty list puts a made-up word in. An app without that file
-  changes nothing.
+  that gives it an empty list puts a made-up word in. In a commit's or a tag's
+  message, a listed name of two words is found with two spaces, a tab or a
+  line's end between them too. An app without that file changes nothing.
 - **An app's check of its build looks for saved credentials,**
   `vendor/ReleaseKit/test/saved-env` ("What a build is given").
 

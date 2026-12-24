@@ -157,7 +157,7 @@ cases would fail every time.
   `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`
   or `RKT_HALF=own` runs one half alone, and the cases that run under no shell
   of their own run in the `own` half.
-- **`test/forwarder --only-check N`** runs checks N to 9 and skips those before
+- **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never
   passes it, and without it every check runs.
@@ -214,7 +214,8 @@ says how in its README commit.
   non-zero status is their answer, not a failure: `rk_app_option`, in
   `release-core.sh`'s `if` ("not mine"), and `rk_key_source_possible`, run by
   `rk_key_source_can_take`, which its callers test in an `if` ("it couldn't";
-  below).
+  below). A bash app's own doctor checks (`rk_doctor_forward_all`) are the
+  same: called in a `||`, their status is their answer.
 - What a key source and ReleaseKit hold each other to never changes meaning,
   in either direction: a key source built against one release runs inside
   apps on others, older and newer. What it may use is the README's "The
@@ -409,6 +410,13 @@ says how in its README commit.
   4's lone run, whose helper exits 4, holds a doctor to it whatever its own
   checks find in the sandbox. Check 4 runs the doctor's lone signals first,
   so a doctor that fails them pays for none of the update's runs.
+- `doctor --json` is made from the lines the plain doctor prints
+  (`rk_doctor_forward_json`), never by the helper or an app, so the two can't
+  disagree. The helper is exec'd inside the `$(…)` that captures it, so it is
+  still the program's own child: MEASURED (`/bin/bash` 3.2 and bash 5.3), its
+  parent is the shell itself, which waits out a lone signal, or one to the
+  group, as it reads. The JSON's shape, and the line form it reads, only ever
+  gain: an app's checks and what reads the JSON are built apart from the kit.
 - `test/forwarder`'s stand-in sends check 4's lone signals to the program,
   the process the test started, found up the helper's parents. A program
   that exec'd the helper leaves it no parent but the test itself, which it

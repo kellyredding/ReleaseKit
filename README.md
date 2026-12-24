@@ -88,6 +88,18 @@ An app moving from 0.10 changes what this touches:
   One that keeps its own `install.sh` changes nothing, and is still held to
   being registered unless it sets `RK_LAUNCH_SERVICES=false` where
   `bin/package` sees it. A field of the app's own by that name is refused.
+- **Every app's `doctor` takes `--json`** ("The doctor as JSON"), which
+  ReleaseKit's forwarder makes from the lines both parts print, and `make
+  forwarder-test`'s check 10, given `--doctor` (or `--doctor-command`), holds
+  it to it. An app with a doctor passes `--json` on with the words it gives
+  the forwarder, names it in its help, and prints each check of its own in
+  the line form (`ok`, `info`, `warn` or `off`, spaces, then the text; no
+  columns, and nothing else ahead of the first). A bash program also calls
+  `rk_doctor_forward_all "$0" OWN_CHECKS "$@"` in place of
+  `rk_doctor_forward` and the lines after it. One in another language
+  changes nothing else: its `ENTRY STATUS` is as it was. An app with no
+  doctor changes nothing: `APP update --doctor --json` comes with the
+  vendored copy.
 - **`releasekit-update` is built with a short list of variables**, and an
   app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
   save the environment they are given in their build folders, credentials
@@ -2969,9 +2981,10 @@ a build tool's daemon.
     doctor, if it has one, runs `releasekit-update --doctor` (with
     `--apps-dir` when it sets `RK_APPS_DIR`; the pin comes from the install
     record, so it passes none) through the same forwarder,
-    `rk_doctor_forward`, or an exec of `releasekit-forward doctor
-    --own-checks ENTRY` ("The app's `doctor`, when it has one"), and adds
-    only its own checks, never
+    `rk_doctor_forward_all`, or an exec of `releasekit-forward doctor
+    --own-checks ENTRY` ("The app's `doctor`, when it has one"), passes
+    `--json` on to it and names it in its help, and adds
+    only its own checks, in the line form, never
     its own of the record, versions, stamps, signer, privacy grants or
     Launch Services. The doctor is on demand only: an app's
     `rk_after_install` never runs its doctor, since the installer's own
@@ -3668,6 +3681,14 @@ given relative to it (`.example-tool/installing`):
    each of check 5's four that can't be run, so nothing the app held
    outlives an update that never started.
 
+With `--doctor` again:
+
+10. `PROGRAM doctor --json` prints one JSON object and nothing else on
+    stdout ("The doctor as JSON"), exiting as `PROGRAM doctor` does, with the
+    helper's check and each of the program's own, all in the line form; and
+    with no helper beside it, or one that isn't executable, says so in an
+    `off` check.
+
 Without `--after-removes`, check 9 is reported not checked (`ok    9 not
 checked: …`), as the installer test reports its check 6 under
 `wrapped=false`, so a run's lines say what it left out.
@@ -4012,7 +4033,9 @@ the helper and the doctor exits 128 + N once its own checks have run. They
 get no word but `STATUS`: what they need of the doctor's words the program
 puts in the environment it gives bash, which the exec keeps. A program with
 no checks of its own leaves out `--own-checks ENTRY`, and bash exits with
-the helper's status. Sourced, the file runs nothing; run any other way, it
+the helper's status. With `--json` among the doctor's words, bash runs
+`PROGRAM ENTRY STATUS` as its child instead, to print both parts as JSON
+("The doctor as JSON"). Sourced, the file runs nothing; run any other way, it
 exits 2 with its usage.
 
 Should `/bin/bash` itself not start, the exec for the update or the doctor
@@ -4124,22 +4147,18 @@ same way:
 Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't check its install; install APP again.
 ```
 
-A bash program calls `rk_doctor_forward "$0" [WORD]...` from the same
-`update-forward.sh`, which runs the helper with `--doctor` and the words,
-waiting out the four signals as `rk_update_forward` does and giving them
-back as the caller had them once the helper has ended, says the lines, and
-returns the helper's status, 1 when it says one, so the doctor goes on to its
-own checks:
+A bash program calls `rk_doctor_forward_all "$0" OWN_CHECKS [WORD]...` from
+the same `update-forward.sh`, `OWN_CHECKS` its function that prints its own
+checks in the line form (below) and returns other than 0 when one is off, or
+`""` with none. It runs the helper with `--doctor` and the words, waiting out
+the four signals as `rk_update_forward` does and giving them back as the
+caller had them once the helper has ended, says the lines, runs `OWN_CHECKS`
+and exits as above, never returning:
 
 ```bash
 case "${1:-}" in
   update) shift; rk_update_forward "$0" "$@" ;;
-  doctor)
-    shift
-    status=0
-    rk_doctor_forward "$0" "$@" || status=$?
-    if ! example_tool_own_checks && [ "$status" = 0 ]; then status=1; fi
-    exit "$status" ;;
+  doctor) shift; rk_doctor_forward_all "$0" example_tool_own_checks "$@" ;;
 esac
 ```
 
@@ -4154,7 +4173,15 @@ starts can for it, and the helper would be bash's child, not the program's,
 which check 6 fails. `make forwarder-test` holds the
 doctor to all of this when the app adds `--doctor` to
 `RK_FORWARDER_TEST_ARGS` (or `--doctor-command`, for a doctor that is a
-flag): check 4's lone `SIGINT` and `SIGTERM`, and checks 6 to 8.
+flag): check 4's lone `SIGINT` and `SIGTERM`, and checks 6 to 8 and 10.
+
+**The line form** is how every check is printed, the helper's and the app's
+own: a level at the start of the line, `ok`, `info`, `warn` or `off`, then
+spaces, then the text. Only `off` makes a doctor exit other than 0. A line
+that starts with no level carries on the check before it, and a blank line,
+or the helper's closing count ("All N checks are ok."), is no check. An app
+prints nothing else on stdout ahead of its first check, and at least one
+check.
 
 **Two ways reach ReleaseKit's doctor, in every app.** The app's `doctor`
 runs the helper with `--doctor` and then its own checks, as above. Its
@@ -4172,8 +4199,41 @@ it does for those. `rk_update_forward` and ReleaseKit's forwarder run as
 four.
 `make forwarder-test` holds the update to passing `--doctor` through (its
 check 2) and to the doctor's lines for it (check 5), and with `--doctor`,
-the doctor to waiting out a lone signal (check 4) and to running it (checks
-6 to 8).
+the doctor to waiting out a lone signal (check 4), to running it (checks
+6 to 8) and to its JSON (check 10).
+
+### The doctor as JSON
+
+`APP doctor --json` prints the same checks as one JSON object, and exits with
+the same status. ReleaseKit's forwarder makes it from what the plain doctor
+prints, so the app only passes the word on, in any place among the others,
+and names it in its help; the forwarder keeps `--json` for itself and gives
+the helper the rest. `APP update --doctor --json` gives the install's part
+alone.
+
+```json
+{"schema": 1, "app": "Example", "ok": false, "checks": [
+  {"part": "install", "level": "ok", "detail": "the install record: ~/.example-tool/installed-manifest.json, 1.2.3 (0123456789ab)"},
+  {"part": "app", "level": "off", "detail": "the config is invalid: it names no folder"}]}
+```
+
+- **`app`** is the app's name, and **`ok`** is true exactly when the exit
+  status is 0.
+- **Each check** has its `part`, `install` for ReleaseKit's or `app` for the
+  app's own; its `level`; and its `detail`, the text as printed, a line that
+  carries it on after a line break.
+- **`"checked": false`**, left out of every other check, marks an `off` check
+  the forwarder adds for what it couldn't learn: no helper beside the program
+  or one that can't be run, in the words of the lines above; a part ended by a
+  signal, one that couldn't be started, one that exited other than 0 with no
+  `off` line, one that printed no checks, or a first line not in the line
+  form. The last two can stand beside `"ok": true`, since the exit status is
+  the plain doctor's.
+
+stdout holds the object alone, whole after a Ctrl-C too: the four signals are
+waited out until it is printed, while the app's own checks run as well. What
+the checks say on stderr stays there. A word the helper doesn't take is
+refused as it is without `--json`, exit 2, with no JSON.
 
 ### `releasekit-update --doctor`
 

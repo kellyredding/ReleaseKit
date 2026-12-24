@@ -27,8 +27,8 @@ fi
 
 case_1keep_04_flags() {
   forwarder --app "Example Tool" "${flags[@]}" "$apps/exec-forward"
-  rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 too" \
-    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+  rkt_check "flags, a compiled program exec'ing bash with update-forward.sh's text: passes, each check, 6 to 8 and 10 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9'
   rkt_check "a run that passes leaves nothing under TMPDIR" test -z "$(ls "$rkt_tmp/tmp")"
   rkt_check "...--version after --update reaching the helper, the words after the flag named" \
     rkt_says "ok    2 the words after --update reach the helper as given, --version, which the app takes too, among them"

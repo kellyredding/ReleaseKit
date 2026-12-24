@@ -211,8 +211,8 @@ is not checked there.
     its own checks. It then exits with the helper's status when that isn't 0
     (1 when a check of the kit's is off, 128 + N after a signal N), else 1
     when one of its own is off, else 0. A bash program calls
-    `rk_doctor_forward "$0" WORDS`, which returns that status for its own
-    checks to follow; a program in another language execs
+    `rk_doctor_forward_all "$0" OWN_CHECKS WORDS`, which runs its function
+    `OWN_CHECKS` after the helper and exits so; a program in another language execs
     `/bin/bash -c TEXT releasekit-forward doctor --own-checks ENTRY APP PROGRAM WORDS`
     and traps nothing itself: bash, in the program's own process, waits the
     four out while the helper runs, then execs `PROGRAM ENTRY STATUS`, the
@@ -223,6 +223,11 @@ is not checked there.
     `Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again.`
     and with one there that can't be run:
     `Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't check its install; install APP again.`
+    It takes `--json` among its words and passes it on, naming it in its
+    help, and prints each check of its own in the line form: `ok`, `info`,
+    `warn` or `off`, spaces, then the text. The forwarder makes the JSON of
+    both parts from those lines, with the plain doctor's exit status, so no
+    app writes any of it.
     So two ways reach ReleaseKit's
     doctor in every app: `APP doctor`, the helper's `--doctor` and then the
     app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
@@ -256,7 +261,10 @@ is not checked there.
       lines included; and given `--after-removes PATH`, 9 holds its step
       after the helper to running once the helper has ended, and when none
       started too, so nothing it held outlives an update that never started;
-      without it, 9 is reported not checked.
+      without it, 9 is reported not checked; given `--doctor`, 10 holds
+      `doctor --json` to one JSON object with both parts and the plain
+      doctor's exit status, saying when there is no helper or one that can't
+      be run.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

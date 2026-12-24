@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     // its own been off, else 0.
     if (argc == 3 && strcmp(argv[1], "--doctor-own-checks") == 0) {
         int helper = atoi(argv[2]);
-        printf("the app's own checks: ok\n");
+        printf("ok   the app's own checks\n");
         return helper;
     }
     for (int i = 1; i < argc; i++) {

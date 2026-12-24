@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016,SC2034,SC2317 # each stand-in program is expanded when it runs; fails_line is read in eval; each case_ function is called by its name
 # test/forwarder against stand-in apps that keep rule 13: a bash program
 # forwarding through update-forward.sh, one with a doctor through
-# rk_doctor_forward, and two with a mark that --after-removes holds, removed by
+# rk_doctor_forward_all, and two with a mark that --after-removes holds, removed by
 # rk_after_update or by an EXIT trap, pass, each check. The forwarders that
 # are compiled are in test/forwarder-compiled-spec, those that break the rule
 # in test/forwarder-fails-spec. The setup, and how the cases run side by side
@@ -30,8 +30,8 @@ case_1keep_01_bash() {
 }
 case_1keep_03_doctor() {
   forwarder --app "Example Tool" --doctor "$apps/doctor-good"
-  rkt_check "--doctor, a doctor through rk_doctor_forward: passes, each check, 6 to 8 too" \
-    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-8] " "$rkt_tmp/out")" = 8'
+  rkt_check "--doctor, a doctor through rk_doctor_forward_all: passes, each check, 6 to 8 and 10 too" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9'
   rkt_check "...check 4 holds the doctor to a lone SIGINT and SIGTERM too, waited out, the helper's status its own" \
     rkt_says "; and the same running doctor, exiting with the helper's status"
 }

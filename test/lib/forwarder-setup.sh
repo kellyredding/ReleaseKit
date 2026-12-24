@@ -94,7 +94,11 @@ fwd_stand_ins() {
   stand_in runsany "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
 [ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
 [ -x "$h" ] || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }; trap : INT QUIT HUP TERM; "$h" "$@"'
-  doctor_in doctor-good 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "the app'"'"'s own checks: ok"; exit "$s"'
+  doctor_in doctor-good 'own() { echo; echo "ok   the config"; echo "warn the cache is large"; }; rk_doctor_forward_all "$0" own "$@"'
+  # Takes no --json: the helper is given it as a word of its own.
+  doctor_in doctor-no-json 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "ok   the config"; exit "$s"'
+  # Its own checks in columns, the level last.
+  doctor_in doctor-columns 'own() { echo "config    ok"; }; rk_doctor_forward_all "$0" own "$@"'
   doctor_in doctor-zero 'rk_doctor_forward "$0" "$@" || true; exit 0'
   doctor_in doctor-words '[ -x "$h" ] || { echo "Error: releasekit-update is missing; reinstall Example Tool." >&2; exit 1; }; "$h" --doctor "$@"'
   # The missing helper's doctor line for one there that can't be run, as 0.8 said.

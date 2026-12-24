@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each stand-in, and each check read in eval, is expanded when it runs
+# An app's `doctor --json`, update-forward.sh's, under /bin/bash and this bash:
+# the JSON made from the same lines the plain doctor prints, with its exit
+# status, for a bash program (rk_doctor_forward_all) and one in another
+# language (releasekit-forward doctor --own-checks). Each case runs both ways
+# and is compared; what a part couldn't check is an off check saying so.
+# Nothing is installed.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-doctor-json-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves doctor-json-spec
+rkt_half_setup
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+forward="$rkt_root/scripts/update-forward.sh"
+forward_text="$(cat "$forward")"
+bin="$rkt_tmp/bin" none="$rkt_tmp/none"
+mkdir -p "$bin" "$none"
+
+# A bash app; and one in another language, its entry alone, as bash execs it.
+# Its own checks print RKT_OWN's file and end as RKT_OWN_EXIT says: a status,
+# or a signal's name, sent to itself.
+cat >"$bin/example-tool" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+. "$RKT_FORWARD"
+RK_DISPLAY_NAME='Example "Tool"'
+rk_after_update() { echo "after $1"; }
+own_checks() { cat "$RKT_OWN"; echo "own stderr" >&2; return "$RKT_OWN_EXIT"; }
+case "$1" in
+  update) shift; rk_update_forward "$0" "$@" ;;
+  doctor) shift; rk_doctor_forward_all "$0" own_checks "$@" ;;
+  bare-doctor) shift; rk_doctor_forward_all "$0" "" "$@" ;;
+esac
+EOF
+cat >"$bin/own-tool" <<'EOF'
+#!/bin/bash
+[ "$#/$1" = 2/own-checks ] || exit 9
+cat "$RKT_OWN"
+echo "own stderr" >&2
+case "$RKT_OWN_EXIT" in
+  [A-Z]*) kill -s "$RKT_OWN_EXIT" $$; sleep 5 ;;
+esac
+[ "$2" = 0 ] || exit "$2"
+exit "$RKT_OWN_EXIT"
+EOF
+# The helper: its words and parent logged, RKT_KIT's file printed, then
+# RKT_KIT_EXIT done: as above, or after GROUP- a signal to its process group,
+# or for ALONE a TERM and an INT to the program alone.
+cat >"$bin/releasekit-update" <<'EOF'
+#!/bin/bash
+if [ "$*" = --start-check ]; then echo "releasekit-update starts"; exit 0; fi
+printf 'words %s\nparent %s\nstdin %s\n' "$*" "$PPID" "$(cat)" >"$RKT_LOG"
+case " $* " in *" --sideways "*) echo "releasekit-update: Unknown doctor option '--sideways'" >&2; exit 2 ;; esac
+cat "$RKT_KIT"
+echo "kit stderr" >&2
+case "$RKT_KIT_EXIT" in
+  ALONE) kill -s TERM "$PPID"; kill -s INT "$PPID"; echo "ok   went on"; exit 0 ;;
+  GROUP-*) kill -s "${RKT_KIT_EXIT#GROUP-}" 0; sleep 5 ;;
+  [A-Z]*) kill -s "$RKT_KIT_EXIT" $$; sleep 5 ;;
+esac
+exit "$RKT_KIT_EXIT"
+EOF
+chmod +x "$bin/example-tool" "$bin/own-tool" "$bin/releasekit-update"
+cp "$bin/example-tool" "$bin/own-tool" "$none/"
+
+# What each part prints and how it ends, set again before each case.
+usual() {
+  folder="$bin" kit_exit=0 own_exit=0
+  printf 'ok   the record: ~/.example-tool, 1.2.3\nAll 1 checks are ok.\n' >"$rkt_tmp/kit"
+  printf '\nok   the config\n' >"$rkt_tmp/own"
+}
+# Usage: runs AS FORM [WORD]...: FORM bash (example-tool's doctor), other (the
+# embedded text, then own-tool's checks), or a command of example-tool's, run
+# in a process group of its own, as at a terminal; its stdout, stderr and
+# status in $rkt_tmp/AS.out, AS.err and AS.status.
+runs() {
+  local as="$1" form="$2" status=0 command
+  shift 2
+  case "$form" in
+    bash) command=("$shell" "$folder/example-tool" doctor "$@") ;;
+    other) command=("$shell" -c "$forward_text" releasekit-forward doctor --own-checks own-checks 'Example "Tool"' "$folder/own-tool" "$@") ;;
+    missing) command=("$shell" -c "$forward_text" releasekit-forward doctor --own-checks own-checks 'Example "Tool"' "$folder/gone" "$@") ;;
+    *) command=("$shell" "$folder/example-tool" "$form" "$@") ;;
+  esac
+  : >"$rkt_tmp/log"
+  set -m
+  env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 TMPDIR="$rkt_tmp" RKT_FORWARD="$forward" RKT_LOG="$rkt_tmp/log" \
+    RKT_KIT="$rkt_tmp/kit" RKT_KIT_EXIT="$kit_exit" RKT_OWN="$rkt_tmp/own" RKT_OWN_EXIT="$own_exit" \
+    "${command[@]}" <<<"the input" >"$rkt_tmp/$as.out" 2>"$rkt_tmp/$as.err" &
+  pid=$!
+  set +m
+  wait "$pid" 2>/dev/null || status=$?
+  echo "$status" >"$rkt_tmp/$as.status"
+}
+check() { printf '{"part": "%s", "level": "%s", "detail": %s%s}' "$1" "$2" "$3" "${4:+, \"checked\": false}"; }
+shows() { sed 's/^/        /' "$@" >&2; return 1; }
+# The JSON is WANT to the byte, and parses.
+is_json() {
+  plutil -convert json -o /dev/null "$rkt_tmp/json.out" >&2 && test "$(cat "$rkt_tmp/json.out")" = "$1" || shows "$rkt_tmp/json.out"
+}
+same_status() { cmp -s "$rkt_tmp/plain.status" "$rkt_tmp/json.status" || shows "$rkt_tmp/plain.status" "$rkt_tmp/json.status"; }
+# But for bash's own line about a child a signal ended ("Terminated: 15"),
+# which it doesn't say of one whose output it captures.
+same_stderr() {
+  test "$(grep -v 'Terminated: ' "$rkt_tmp/plain.err")" = "$(cat "$rkt_tmp/json.err")" || shows "$rkt_tmp/plain.err" "$rkt_tmp/json.err"
+}
+# Usage: holds NAME FORM STATUS CHECK...: FORM's doctor plain and with --json:
+# both exit STATUS, the same stderr, and the JSON holds each CHECK, ok only
+# for 0.
+holds() {
+  local name="$1" form="$2" status="$3" want="" ok=false one
+  shift 3
+  [ "$status" != 0 ] || ok=true
+  for one in "$@"; do want="$want${want:+,}"$'\n'"  $one"; done
+  want='{"schema": 1, "app": "Example \"Tool\"", "ok": '"$ok, \"checks\": [$want]}"
+  runs plain "$form"
+  runs json "$form" --json
+  rkt_check "$sh_name, $form: $name" \
+    eval 'is_json "$want" && same_status && same_stderr && test "$(cat "$rkt_tmp/json.status")" = "$status"'
+}
+kit_ok="$(check install ok '"the record: ~/.example-tool, 1.2.3"')"
+own_ok="$(check app ok '"the config"')"
+kits="ReleaseKit's check of the install"
+owns='Example \"Tool\"'"'s own checks"
+
+for shell in "${rkt_shells[@]}"; do
+  sh_name="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "doctor --json, $sh_name: both parts"
+  for form in bash other; do
+    usual
+    holds "all ok, the closing count and blank lines left out" "$form" 0 "$kit_ok" "$own_ok"
+    rkt_check "$sh_name, $form: the plain doctor prints each part's lines as they are" \
+      test "$(cat "$rkt_tmp/plain.out"; echo .)" = "$(cat "$rkt_tmp/kit" "$rkt_tmp/own"; echo .)"
+    rkt_check "$sh_name, $form: the helper is the program's own child, given --doctor alone and the program's stdin" \
+      test "$(cat "$rkt_tmp/log")" = "words --doctor
+parent $pid
+stdin the input"
+    printf 'off  the config is invalid: no name\n' >"$rkt_tmp/own"
+    own_exit=1
+    holds "one of the app's off" "$form" 1 "$kit_ok" "$(check app off '"the config is invalid: no name"')"
+    usual
+    printf 'ok   the record\noff  bin/example-tool: changed\n1 of 2 checks are off.\n' >"$rkt_tmp/kit"
+    kit_exit=1
+    holds "one of the kit's off, the app's ok" "$form" 1 "$(check install ok '"the record"')" \
+      "$(check install off '"bin/example-tool: changed"')" "$own_ok"
+    usual
+    printf 'info 3 plugins\nwarn  the cache is large\n\n  delete it with example-tool clean\nok     the config' >"$rkt_tmp/own"
+    holds "info and warn, any spaces after the level, a line with none carried on from the one before, no last newline" "$form" 0 "$kit_ok" \
+      "$(check app info '"3 plugins"')" "$(check app warn '"the cache is large\u000a  delete it with example-tool clean"')" "$own_ok"
+    printf 'ok   a "quote", a \\ backslash, a\ttab, \001 and \033[1m, 🚀 & é\n' >"$rkt_tmp/own"
+    holds "a quote, a backslash, a tab, control characters and an emoji" "$form" 0 "$kit_ok" \
+      "$(check app ok '"a \"quote\", a \\ backslash, a\u0009tab, \u0001 and \u001b[1m, 🚀 & é"')"
+    rkt_check "$sh_name, $form: ...the text read back as printed" \
+      test "$(plutil -extract checks.1.detail raw -o - "$rkt_tmp/json.out")" = $'a "quote", a \\ backslash, a\ttab, \001 and \033[1m, 🚀 & é'
+
+    echo "doctor --json, $sh_name, $form: what couldn't be checked"
+    usual
+    folder="$none"
+    for how in none unexecutable script; do
+      rm -f "$none/releasekit-update"
+      line="$none/releasekit-update is there but can't be run, so this copy of Example \\\"Tool\\\" can't check its install; install Example \\\"Tool\\\" again."
+      case "$how" in
+        none) line="there's no releasekit-update in $none, so this copy of Example \\\"Tool\\\" can't check its install; run the installed copy's doctor, or install Example \\\"Tool\\\" again." ;;
+        unexecutable) cp "$bin/releasekit-update" "$none/"; chmod 644 "$none/releasekit-update" ;;
+        script) echo 'echo "run as a script"' >"$none/releasekit-update"; chmod 755 "$none/releasekit-update" ;;
+      esac
+      holds "a helper beside it: $how, in the kit's own words, which stay on stderr too" "$form" 1 \
+        "$(check install off "\"$line\"" unread)" "$own_ok"
+    done
+    usual
+    kit_exit=TERM
+    holds "the helper ended by a signal: 143, what it printed kept" "$form" 143 "$kit_ok" \
+      "$(check install off "\"$kits stopped at a signal, SIGTERM, and may not have made every check\"" unread)" "$own_ok"
+    kit_exit=3
+    holds "the helper exiting 3 with no off line" "$form" 3 "$kit_ok" \
+      "$(check install off "\"$kits exited 3 with no off line to say why\"" unread)" "$own_ok"
+    usual
+    own_exit=1
+    holds "the app's checks exiting 1 with no off line" "$form" 1 "$kit_ok" "$own_ok" \
+      "$(check app off "\"$owns exited 1 with no off line to say why\"" unread)"
+    usual
+    : >"$rkt_tmp/own"
+    holds "the app's checks printing nothing" "$form" 0 "$kit_ok" "$(check app off "\"$owns printed no checks\"" unread)"
+    printf 'CONFIG  fine\n  and more\nok   the config\n' >"$rkt_tmp/own"
+    holds "a line not in the line form, before any that is" "$form" 0 "$kit_ok" \
+      "$(check app off "\"$owns printed a line that starts with no level (ok, info, warn or off), so it can't be read as a check: CONFIG  fine\\u000a  and more\"" unread)" "$own_ok"
+
+    echo "doctor --json, $sh_name, $form: signals"
+    usual
+    kit_exit=ALONE
+    holds "a TERM and an INT to the program alone while the helper runs: waited out" "$form" 0 "$kit_ok" \
+      "$(check install ok '"went on"')" "$own_ok"
+    usual
+    kit_exit=GROUP-INT
+    holds "Ctrl-C while the helper runs: 130, the JSON whole" "$form" 130 "$kit_ok" \
+      "$(check install off "\"$kits stopped at a signal, SIGINT, and may not have made every check\"" unread)" "$own_ok"
+
+    echo "doctor --json, $sh_name, $form: its words"
+    usual
+    for words in "--json --apps-dir /Apps" "--apps-dir /Apps --json"; do
+      # shellcheck disable=SC2086 # the words, split
+      runs json "$form" $words
+      rkt_check "$sh_name, $form: $words: JSON, the helper given the rest" \
+        eval 'test "$(head -n 1 "$rkt_tmp/log")" = "words --doctor --apps-dir /Apps" && test "$(plutil -extract ok raw -o - "$rkt_tmp/json.out")" = true'
+    done
+    runs plain "$form" --sideways
+    runs json "$form" --json --sideways
+    rkt_check "$sh_name, $form: a word the helper doesn't take: refused as it is without --json, exit 2, no JSON" \
+      eval 'same_status && test "$(cat "$rkt_tmp/json.status")" = 2 && test ! -s "$rkt_tmp/json.out" \
+        && test "$(cat "$rkt_tmp/json.err")" = "$(head -n 1 "$rkt_tmp/plain.err")"'
+  done
+
+  echo "doctor --json, $sh_name: a program in another language's own checks, a process of their own"
+  usual
+  own_exit=KILL
+  holds "ended by a signal: 137" other 137 "$kit_ok" "$own_ok" \
+    "$(check app off "\"$owns stopped at a signal, SIGKILL, and may not have made every check\"" unread)"
+  usual
+  runs plain missing
+  runs json missing --json
+  rkt_check "$sh_name: that couldn't be started: the plain doctor's status, an off check saying so" \
+    eval 'same_status && test "$(cat "$rkt_tmp/json.status")" != 0 \
+      && is_json "{\"schema\": 1, \"app\": \"Example \\\"Tool\\\"\", \"ok\": false, \"checks\": [
+  $kit_ok,
+  $(check app off "\"$owns couldn'"'"'t be started\"" unread)]}"'
+
+  echo "doctor --json, $sh_name: the install's part alone"
+  usual
+  holds "a bash program with no checks of its own" bare-doctor 0 "$kit_ok"
+  runs json update --doctor --apps-dir /Apps --json
+  rkt_check "$sh_name: update --doctor --json: the install's part, the helper given the rest, the step after's stdout on stderr" \
+    eval 'is_json "{\"schema\": 1, \"app\": \"Example \\\"Tool\\\"\", \"ok\": true, \"checks\": [
+  $kit_ok]}" && test "$(cat "$rkt_tmp/json.err")" = "kit stderr
+after 0" && test "$(head -n 1 "$rkt_tmp/log")" = "words --doctor --apps-dir /Apps"'
+  rm -f "$none/releasekit-update"
+  folder="$none"
+  runs plain update --doctor
+  runs json update --doctor --json
+  rkt_check "$sh_name: update --doctor --json with no helper: off, exit 1, the step after given not-started" \
+    eval 'same_status && test "$(plutil -extract checks.0.checked raw -o - "$rkt_tmp/json.out")" = false \
+      && test "$(plutil -extract ok raw -o - "$rkt_tmp/json.out")" = false && test "$(tail -n 1 "$rkt_tmp/json.err")" = "after not-started"'
+done
+
+rkt_done doctor-json-spec

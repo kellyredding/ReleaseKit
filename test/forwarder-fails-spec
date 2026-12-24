@@ -181,6 +181,14 @@ case_2fail_39_doctor_trapped_child() {
     rkt_says "; and the same running doctor, exiting with the helper's status"
   fails "...but the helper is bash's child, not the program's" 6 "the helper's parent is"
 }
+case_2fail_40_doctor_no_json() {
+  forwarder --app "Example Tool" --only-check 10 --doctor "$apps/doctor-no-json"
+  fails "--doctor, a doctor that takes no --json" 10 "with a helper beside it that exits 0, doctor --json printed other than ReleaseKit's one JSON object on stdout"
+}
+case_2fail_41_doctor_columns() {
+  forwarder --app "Example Tool" --only-check 10 --doctor "$apps/doctor-columns"
+  fails "--doctor, its own checks in columns" 10 "with a helper beside it that exits 0, doctor --json couldn't read the program's own checks: Example Tool's own checks printed a line that starts with no level"
+}
 
 case_3words_01_no_app() {
   forwarder "$apps/good"
@@ -196,9 +204,9 @@ case_3words_04_unknown_option() {
   rkt_check "an option it doesn't know: exits 2" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: unknown option '"'"'--sideways'"'"'"'
 }
 case_3words_05_only_check_not_a_check() {
-  forwarder --app "Example Tool" --only-check 10 "$apps/good"
-  rkt_check "--only-check of no check: exits 2, saying it takes a number from 1 to 9" \
-    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --only-check takes the number of a check, 1 to 9, not '"'"'10'"'"'"'
+  forwarder --app "Example Tool" --only-check 11 "$apps/good"
+  rkt_check "--only-check of no check: exits 2, saying it takes a number from 1 to 10" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --only-check takes the number of a check, 1 to 10, not '"'"'11'"'"'"'
 }
 case_3words_06_only_check_runs_the_rest() {
   forwarder --app "Example Tool" --only-check 4 "$apps/good"

@@ -98,11 +98,16 @@ public enum Doctor {
         let recordURL = UpdateHelper.record(besideExecutable: executable)
         let bin = executable.resolvingSymlinksInPath().deletingLastPathComponent()
         guard let data = FileManager.default.contents(atPath: recordURL.path) else {
-            return [.off("the install record: there is none at \(recordURL.path); install the app again")]
+            let what = UpdateHelper.unreadable(at: recordURL.path)
+                ? "the install record at \(recordURL.path) can't be read" : "the install record: there is none at \(recordURL.path)"
+            return [.off("\(what); \(UpdateHelper.installAgain)")]
         }
         guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let version = record["version"] as? String, let commit = record["commit"] as? String else {
-            return [.off("the install record at \(recordURL.path) isn't one ReleaseKit wrote; install the app again")]
+            // One that still gives the update its settings, the update mends.
+            let settings = try? UpdateHelper.settings(fromRecord: data, at: recordURL.path)
+            return [.off("the install record at \(recordURL.path) isn't one ReleaseKit wrote;"
+                + " \(settings == nil ? UpdateHelper.installAgain : "install the app again")")]
         }
         let dirty = (record["dirty"] as? Bool) == true
         var findings: [DoctorFinding] = [

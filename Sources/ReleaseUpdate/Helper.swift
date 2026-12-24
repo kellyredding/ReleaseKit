@@ -39,10 +39,21 @@ public enum UpdateHelper {
             .appendingPathComponent(recordName)
     }
 
+    /// What mends a record that gives the update no settings: only the app's
+    /// install.sh knows them without it.
+    static let installAgain = "install the app again with its install.sh, as its update needs that record"
+
+    /// Whether something other than a record that can be read is at `path`, a
+    /// link to nothing included.
+    static func unreadable(at path: String) -> Bool {
+        FileManager.default.contents(atPath: path) == nil
+            && (try? FileManager.default.attributesOfItem(atPath: path)) != nil
+    }
+
     /// The settings in an install record's `update` field.
     public static func settings(fromRecord data: Data, at path: String) throws -> UpdateSettings {
         guard let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw UpdateHelperError("Error: the install record at \(path) isn't JSON.")
+            throw UpdateHelperError("Error: the install record at \(path) isn't JSON; \(installAgain).")
         }
         guard let update = record["update"] as? [String: Any] else {
             throw UpdateHelperError("Error: the install record at \(path) holds no update settings;"
@@ -99,8 +110,11 @@ public enum UpdateHelper {
         let settings: UpdateSettings
         do {
             guard let data = FileManager.default.contents(atPath: record.path) else {
+                if unreadable(at: record.path) {
+                    throw UpdateHelperError("Error: the install record at \(record.path) can't be read; \(installAgain).")
+                }
                 throw UpdateHelperError("Error: there is no install record at \(record.path), where \(name)"
-                    + " reads its settings: it runs from an app's installed bin folder.")
+                    + " reads its settings: it runs from an app's installed bin folder; \(installAgain).")
             }
             settings = try Self.settings(fromRecord: data, at: record.path)
         } catch {

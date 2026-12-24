@@ -598,12 +598,61 @@ final class DoctorTests: XCTestCase {
         XCTAssertFalse(lines.out.contains("Launch Services"), lines.out)
     }
 
+    /// What mends a record the app's own update can't read its settings from.
+    private let withInstallScript = "install the app again with its install.sh, as its update needs that record"
+
+    /// The installer judges a record as the doctor does: each of
+    /// fixtures/install-record is what install-core-record-spec holds the
+    /// installer to finding it.
+    func testEachRecordIsJudgedAsTheInstallerJudgesIt() async throws {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("test/fixtures/install-record")
+        let recordURL = scratch.appendingPathComponent("root/installed-manifest.json")
+        for (kind, sound) in [("sound", true), ("damaged", false)] {
+            let names = try FileManager.default.contentsOfDirectory(atPath: fixtures.appendingPathComponent(kind).path)
+            XCTAssertFalse(names.isEmpty, kind)
+            for name in names {
+                try Data(contentsOf: fixtures.appendingPathComponent("\(kind)/\(name)")).write(to: recordURL)
+                let findings = await Doctor.check(executable: helper, options: DoctorOptions(), home: "/nowhere",
+                                                  runner: runner(), installOwnsPrivacy: false)
+                XCTAssertEqual(findings.first?.ok, sound, "\(kind)/\(name)")
+                guard !sound else { continue }
+                XCTAssertEqual(findings, [.off("the install record at \(recordURL.path) isn't one ReleaseKit wrote;"
+                    + " \(withInstallScript)")], name)
+            }
+        }
+    }
+
+    /// A record whose update settings can still be read is the update's to mend.
+    func testADamagedRecordTheUpdateCanStillReadSaysToInstallAgain() async throws {
+        let recordURL = scratch.appendingPathComponent("root/installed-manifest.json")
+        try Data(#"{"commit": "0123456789ab", "update": {"command": "example-tool update", "repository": "example/example-tool", "asset": "a.tar.gz", "checkout_markers": ["x"], "installs": "i"}}"#.utf8)
+            .write(to: recordURL)
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.out, """
+        off  the install record at \(recordURL.path) isn't one ReleaseKit wrote; install the app again
+        1 of 1 checks are off.
+        """)
+    }
+
+    func testARecordThatCantBeReadIsNotSaidToBeNone() async throws {
+        let recordURL = scratch.appendingPathComponent("root/installed-manifest.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: recordURL.path)
+        let (status, lines) = await doctor()
+        XCTAssertEqual(status, 1)
+        XCTAssertEqual(lines.out, """
+        off  the install record at \(recordURL.path) can't be read; \(withInstallScript)
+        1 of 1 checks are off.
+        """)
+    }
+
     func testNoRecordIsTheOnlyLine() async throws {
         try FileManager.default.removeItem(at: scratch.appendingPathComponent("root/installed-manifest.json"))
         let (status, lines) = await doctor()
         XCTAssertEqual(status, 1)
         XCTAssertEqual(lines.out, """
-        off  the install record: there is none at \(scratch.path)/root/installed-manifest.json; install the app again
+        off  the install record: there is none at \(scratch.path)/root/installed-manifest.json; \(withInstallScript)
         1 of 1 checks are off.
         """)
     }

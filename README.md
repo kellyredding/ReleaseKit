@@ -57,8 +57,11 @@ An app moving from 0.10 changes what this touches:
 - **A damaged install record is mended** ("The installer"): 0.10 called an
   install with one cut short, or edited into something else, up to date, and
   failed, `--force` too, over one it couldn't read. `install.sh` now installs
-  again, saying `Repairs:   PATH (damaged)` or `(can't be read)`. An app
-  changes nothing.
+  again, saying `Repairs:   PATH (damaged)` or `(can't be read)`. The app's
+  `update` reads its settings from that record, so with none it can read it
+  still can't start: it and the doctor now end "install the app again with its
+  install.sh, as its update needs that record". An app changes nothing, unless
+  a test or a page of its own quotes the old lines.
 - **The doctor's line for a program that isn't a file, or can't be run, is
   off** ("`releasekit-update --doctor`"), where 0.10 said `ok` for a link to
   the same build and for a helper without its execute permission. An app
@@ -3761,7 +3764,9 @@ the installer test's `--helper` holds it there).
   neighbour, where every installer writes the record (`RULES.md`, rules 5
   and 12), an
   app's own included as long as it keeps that layout. With no record there, or
-  one without the field, it refuses in one line, exit 1.
+  one it can't read or without the field, it refuses in one line, exit 1,
+  `--force` and `help` included: the app's `install.sh` mends that, never its
+  `update`.
 - **A test's update never replaces the installed app** (`RULES.md`, rule 8).
   With `HOME` this account's own home, read from the password database,
   never from `HOME`, an update (anything but `help`) is refused, exit 1,
@@ -4134,9 +4139,10 @@ finding, `ok   …` or `off  …` with what to do, then "All N checks are ok."
 or "M of N checks are off.".
 
 What the app's `update` puts back (a file gone, one that can't be run,
-something else in its place: "The installer") ends "install the app again", and
-so does a record that isn't there or isn't ReleaseKit's, which takes the app's
-`install.sh`, since its `update` reads its settings from that record.
+something else in its place, a record without its version or commit: "The
+installer") ends "install the app again". A record that isn't there, can't be
+read or gives the app's `update` no settings ends "install the app again with
+its install.sh, as its update needs that record".
 What an `update` of the same release doesn't look at, and so calls up to date,
 names the command that does mend it, with the app's own `RK_UPDATE_COMMAND`:
 changed bytes, a signature that doesn't verify, a bundle with another stamp or
@@ -4160,8 +4166,8 @@ off  bin/example-tool: changed since it was installed (its SHA-256 isn't the rec
 A record with no `update` settings gives no command to name, so its lines end
 "install the app again". The findings, in order:
 
-1. **The record:** its path, version and commit. With none there, or one
-   ReleaseKit didn't write, that is the only line.
+1. **The record:** its path, version and commit. With none there, or one that
+   can't be read or ReleaseKit didn't write, that is the only line.
 2. **Each binary:** a file itself, not a link, a folder or a pipe, that can
    be run, and its SHA-256 the record's.
 3. **Each binary's `--version`** against the record's `binary_versions`.

@@ -42,9 +42,11 @@ final class UpdateHelperTests: XCTestCase {
         XCTAssertNil(settings.displayName)
     }
 
+    private let again = "install the app again with its install.sh, as its update needs that record"
+
     func testARecordWithoutSettingsOrWithSettingsItCantReadIsRefusedInOneLine() {
         let cases: [(Data, String)] = [
-            (Data("not json".utf8), "Error: the install record at /r isn't JSON."),
+            (Data("not json".utf8), "Error: the install record at /r isn't JSON; \(again)."),
             (record(nil), "Error: the install record at /r holds no update settings; install a release that ships releasekit-update."),
             (record(#"{"repository": "example/example-tool", "asset": "a", "checkout_markers": ["x"], "installs": "i"}"#),
              "Error: the install record at /r holds update settings releasekit-update can't read: its command is not text."),
@@ -270,7 +272,34 @@ final class UpdateHelperTests: XCTestCase {
 
         XCTAssertEqual(status, 1)
         XCTAssertEqual(lines.err, "Error: there is no install record at \(scratch.path)/installed-manifest.json,"
-            + " where releasekit-update reads its settings: it runs from an app's installed bin folder.")
+            + " where releasekit-update reads its settings: it runs from an app's installed bin folder; \(again).")
         XCTAssertEqual(runner.calls, [])
+    }
+
+    /// Something there that can't be read is never said to be no record, and
+    /// no word given to the update, a forced one's included, gets past it.
+    func testARecordThatCantBeReadRefusesSayingSoAndRunsNothing() async throws {
+        let helper = scratch.appendingPathComponent("bin/releasekit-update")
+        let record = scratch.appendingPathComponent("installed-manifest.json")
+        let shapes: [(String, () throws -> Void)] = [
+            ("a folder", { try FileManager.default.createDirectory(at: record, withIntermediateDirectories: false) }),
+            ("a link to nothing", { try FileManager.default.createSymbolicLink(
+                at: record, withDestinationURL: self.scratch.appendingPathComponent("nowhere")) }),
+            ("no permission", { FileManager.default.createFile(atPath: record.path, contents: Data("{}".utf8),
+                                                               attributes: [.posixPermissions: 0]) }),
+        ]
+        for (what, make) in shapes {
+            try make()
+            for words in [[], ["--force"], ["preview"]] {
+                let runner = FakeRunner()
+                let lines = ConsoleLines()
+                let status = await UpdateHelper.run(executable: helper, arguments: words, runner: runner,
+                                                    console: lines.console)
+                XCTAssertEqual(status, 1, what)
+                XCTAssertEqual(lines.err, "Error: the install record at \(record.path) can't be read; \(again).", what)
+                XCTAssertEqual(runner.calls, [], what)
+            }
+            try FileManager.default.removeItem(at: record)
+        }
     }
 }

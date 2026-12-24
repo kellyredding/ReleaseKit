@@ -23,14 +23,14 @@ under "Settings and hooks" below, and the same in every app.
 
 ## Status
 
-v0.10.0. Holds what one or more command-line binaries and `.app` bundles
+v0.11.0. Holds what one or more command-line binaries and `.app` bundles
 need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
-### What the next release breaks
+### What 0.11.0 breaks
 
-An app moving from 0.10 changes what this touches:
+An app moving from 0.10 changes what each of these touches:
 
 - **A release is up to date only with all it installs there and able to run**
   (`RULES.md`, rule 6; "The installer"): an update of an install missing a
@@ -92,9 +92,11 @@ An app moving from 0.10 changes what this touches:
   ReleaseKit's forwarder makes from the lines both parts print, and `make
   forwarder-test`'s check 10, given `--doctor` (or `--doctor-command`), holds
   it to it. An app with a doctor passes `--json` on with the words it gives
-  the forwarder, names it in its help, and prints each check of its own in
-  the line form (`ok`, `info`, `warn` or `off`, spaces, then the text; no
-  columns, and nothing else ahead of the first). A bash program also calls
+  the forwarder, names it in its help, and prints each check of its own, at
+  least one, in the line form (`ok`, `info`, `warn` or `off`, spaces, then
+  the text; no columns, and nothing else ahead of the first). One whose
+  doctor made a JSON of its own drops it, and what reads that reads the
+  kit's instead. A bash program also calls
   `rk_doctor_forward_all "$0" OWN_CHECKS "$@"` in place of
   `rk_doctor_forward` and the lines after it. One in another language
   changes nothing else: its `ENTRY STATUS` is as it was. An app with no
@@ -103,13 +105,17 @@ An app moving from 0.10 changes what this touches:
 - **`releasekit-update` is built with a short list of variables**, and an
   app's own builds are to be too ("What a build is given"): Xcode and SwiftPM
   save the environment they are given in their build folders, credentials
-  included. An app puts `$(RK_CLEAN_ENV)` in front of every `xcodebuild` and
-  `swift build` in its Makefile, after `$(GH_GIT)`, and
-  `vendor/ReleaseKit/bin/clean-env` in front of one in a script. A test of
-  its own whose stand-in `swift` or `xcodebuild` reads variables names them in
-  `RK_CLEAN_KEEP`, or the stand-in finds them unset. A `gh` signed in only by
-  a token in a variable fetches nothing for such a build: sign it in with `gh
-  auth login`.
+  included. An app puts `$(RK_CLEAN_ENV)` in front of every `xcodebuild`,
+  `swift build`, `swift test` and `swift run` in its Makefile, after
+  `$(GH_GIT)`, and `vendor/ReleaseKit/bin/clean-env` in front of one in a
+  script. A test of its own whose stand-in `swift` or `xcodebuild` reads
+  variables names them in `RK_CLEAN_KEEP`, or the stand-in finds them unset.
+  So does a spec that `swift test` runs, and one that skips without its
+  variable then skips, passing: the variable is named there too, or goes
+  after the wrapper, `$(RK_CLEAN_ENV) NAME=VALUE swift test`. A `gh` signed
+  in only by a token in a variable fetches nothing for such a build: sign it
+  in with `gh auth login`. A build folder from before the move keeps what it
+  saved until it is deleted.
 - **`vendor/ReleaseKit/bin/check`, and so the app's `make check`, fails on a
   line of the app's own that starts a build without `clean-env`** ("What a
   build is given"), naming each: `App/Makefile:12: xcodebuild starts with no

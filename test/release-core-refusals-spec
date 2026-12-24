@@ -53,7 +53,7 @@ refuses "a malformed VERSION" 1 "VERSION holds 'nope', not a version like 1.2.3.
 # naming the app with approval.sh's check, which the core gives it; a
 # malformed VERSION is the next refusal.
 refuses "a message and words naming the app, as RK_TOOL names it, pass the approval hook" 1 "VERSION holds 'nope'" \
-  env RKT_APPROVE=named RKT_MESSAGE="The notes look good. Release Sample-Tool's notes" RKT_WORDS="Release Sample-Tool's notes" bin/release
+  env RKT_APPROVE=named RKT_MESSAGE="Sample-Tool's notes look good. Release Sample-Tool" RKT_WORDS="Release Sample-Tool" bin/release
 refuses "a message and words naming one of RK_APPROVAL_NAMES pass the approval hook" 1 "VERSION holds 'nope'" \
   env RKT_APPROVE=named RKT_APPROVAL_NAMES="Sample, Sample Viewer" RKT_WORDS="release sample viewer" bin/release
 refuses "a message and words naming the app as speech-to-text spells it pass the approval hook" 1 "VERSION holds 'nope'" \
@@ -64,6 +64,9 @@ refuses "a message not naming the app" 1 \
   "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
   env RKT_APPROVE=named RKT_MESSAGE="release sample-tool-extras's fix" RKT_WORDS="release sample-tool" bin/release
 rkt_check "a message not naming the app: not approved" rkt_says "not approved; nothing was tagged or published"
+refuses "a message naming the app only as an owner" 1 \
+  "bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool." \
+  env RKT_APPROVE=named RKT_WORDS="Release Sample-Tool's notes" bin/release
 refuses "words that don't name the app, from a message that does" 1 \
   "bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"good, release sample-tool\", with no need to ask again." \
   env RKT_APPROVE=named RKT_MESSAGE="Notes look good, release sample-tool" RKT_WORDS="Notes look good" bin/release

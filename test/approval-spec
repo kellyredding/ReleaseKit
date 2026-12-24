@@ -97,9 +97,8 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_names_it "the words quoted from a message" "it's time to release sample-tool"
   rkt_names_it "after a comma, at the end" "sounds good, sample-tool"
   rkt_names_it "a question" "Do you approve the release notes for sample-tool 1.2.3, so the release can go ahead?"
-  rkt_names_it "a question in capitals, with a possessive" \
-    "Do you approve the release notes for (SAMPLE-TOOL's) 1.2.3, so the release can go ahead?"
-  rkt_names_it "with a curly possessive" "sample-tool’s notes look good"
+  rkt_names_it "a question in capitals, in parentheses" \
+    "Do you approve the release notes for (SAMPLE-TOOL) 1.2.3, so the release can go ahead?"
   rkt_names_it "before a full stop" "release sample-tool."
   rkt_names_it "after a line break" $'Looks good.\nsample-tool can go'
   rkt_names_it "only after a longer name holding it" "sample-tool-extras is fixed; release sample-tool"
@@ -110,6 +109,40 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_doesnt "with an underscore after it" "release sample-tool_2"
   rkt_doesnt "with a digit after it" "release sample-tool2"
   rkt_doesnt "no words" ""
+
+  # Named only as an owner, the words are about something of the app's, and
+  # approve no release of it, a plain yes worded so included.
+  rkt_doesnt "only as an owner" "Release sample-tool's diff fix"
+  rkt_doesnt "only as an owner, with a curly apostrophe" "sample-tool’s notes look good"
+  rkt_doesnt "only as an owner, in capitals and parentheses" "the notes for (SAMPLE-TOOL'S) 1.2.3 look good"
+  rkt_doesnt "only as an owner, nothing after it" "release sample-tool's"
+  rkt_doesnt "only as an owner, in backquotes" 'release `sample-tool`'"'s fix"
+  rkt_doesnt "only as an owner, in curly quotation marks" 'release “Sample Tool”'"’s fix"
+  rkt_doesnt "only as the release's owner" "approve sample-tool's release"
+  rkt_doesnt "with 's for is" "sample-tool's ready, ship it"
+  rkt_names_it "as an owner, then of its own" "sample-tool's notes look good, release sample-tool"
+  rkt_names_it "of its own, then as an owner, with a curly apostrophe" "release sample-tool, sample-tool’s notes look good"
+  rkt_names_it "in single quotation marks" "release 'sample-tool' now"
+  rkt_names_it "in curly single quotation marks" "release ‘sample-tool’ now"
+  rkt_names_it "in double quotation marks" 'release "sample-tool" now'
+  rkt_names_it "last in a phrase in single quotation marks" "'release sample-tool' it is"
+  rkt_names_it "before a comma" "release sample-tool, please"
+  rkt_names_it "before an exclamation mark" "release sample-tool!"
+  rkt_names_it "before a colon" "sample-tool: go ahead"
+  rkt_names="Sample Tools"
+  rkt_doesnt "a name ending in s, only as an owner" "release Sample Tools' fix"
+  rkt_doesnt "a name ending in s, only as an owner, with a curly apostrophe" "release SAMPLE TOOLS’ fix"
+  rkt_doesnt "a name ending in s, only as an owner, with another s" "release Sample Tools's fix"
+  rkt_doesnt "a name ending in s, only as an owner, nothing after it" "release sample tools'"
+  rkt_names_it "a name ending in s" "release Sample Tools."
+  rkt_names_it "a name ending in s, in single quotation marks" "release 'Sample Tools' now"
+  rkt_names_it "a name ending in s, in curly single quotation marks" "release ‘Sample Tools’ now"
+  rkt_names_it "a name ending in s, as an owner, then of its own" "Sample Tools' notes look good, release Sample Tools"
+  # Another of the app's names inside the owner's names it no more.
+  rkt_names="Sample, Sample Viewer"
+  rkt_doesnt "a name holding another of the app's, only as an owner" "release Sample Viewer's fix"
+  rkt_names_it "a name holding another of the app's, as an owner, then the other" "Sample Viewer's notes look good, release Sample"
+  rkt_names=""
 
   # However speech-to-text spells it: any case, and any spacing where the name
   # has a hyphen or a boundary between two characters, all from the name.
@@ -122,7 +155,7 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_names_it "with spaces around an underscore" "release sample _ tool now"
   rkt_names_it "with a run of spaces and a line break for its hyphen" $'release sample  \n tool'
   rkt_names_it "split at another boundary between its characters" "release sam ple tool"
-  rkt_names_it "with a space for its hyphen, with a possessive" "Sample Tool's notes look good"
+  rkt_doesnt "with a space for its hyphen, only as an owner" "Sample Tool's notes look good"
   rkt_doesnt "with a space for its hyphen, inside another word" "release mysample tool"
   rkt_doesnt "run together, inside another word" "release sampletools"
   rkt_doesnt "with a space for its hyphen, a longer name after it" "release sample tool-extras"
@@ -132,11 +165,13 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_names="Q+, Q Plus, q-plus"
   rkt_names_it "the first of several names" "release Q+"
   rkt_names_it "a name with a +, in lower case, before a full stop" "go ahead, release q+."
-  rkt_names_it "a name with a +, with a curly possessive" "Q+’s notes look good"
+  rkt_doesnt "a name with a +, only as an owner, with a curly apostrophe" "Q+’s notes look good"
+  rkt_names_it "a name with a +, as an owner, then of its own" "Q+'s notes look good, release Q+"
+  rkt_names_it "a name with a +, in single quotation marks" "release 'Q+' now"
   rkt_names_it "a name with a +, in parentheses" "the notes (Q+) look good"
   rkt_names_it "a name of two words" "Release Q Plus"
   rkt_names_it "a name of two words, with a line break and spaces between" $'release q\n  plus now'
-  rkt_names_it "a hyphenated name, in capitals, with a possessive" "Q-PLUS's notes look good"
+  rkt_doesnt "a hyphenated name, in capitals, only as an owner" "Q-PLUS's notes look good"
   rkt_names_it "a name of two words, run together" "release qplus"
   rkt_doesnt "only a name's first letter" "release Q"
   rkt_doesnt "a name with a +, with another + after it" "release Q++"
@@ -207,14 +242,16 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_names_it "a + spoken, with an underscore" "release q_plus"
   rkt_names_it "a + spoken, with a hyphen, in capitals" "release Q-PLUS"
   rkt_names_it "a + spoken, run together" "release QPlus now"
-  rkt_names_it "a + spoken, with a possessive" "Q plus's notes look good"
+  rkt_doesnt "a + spoken, only as an owner" "Q plus's notes look good"
+  rkt_doesnt "a + spoken, only as an owner, its word ending in s" "release Q plus' fix"
+  rkt_names_it "a + spoken, in single quotation marks" "release 'Q plus' now"
   # Each as speech-to-text has spelled one dictated name with a +.
   rkt_names_it "dictated: its letter and a + spoken" "Release Q plus 0.4.0."
   rkt_names_it "dictated: as it is written" "Release Q+ 0.4.0."
   rkt_names_it "dictated: in lower case" "release q+ 0.4.0"
   rkt_names_it "dictated: a + spoken, run together, in capitals" "Release QPlus 0.4.0."
-  rkt_names_it "dictated: a + spoken, in capitals, with a possessive" "Release Q Plus's fix."
-  rkt_names_it "dictated: as it is written, with a possessive" "Release Q+'s fix."
+  rkt_doesnt "dictated: a + spoken, in capitals, only as an owner" "Release Q Plus's fix."
+  rkt_doesnt "dictated: as it is written, only as an owner" "Release Q+'s fix."
   rkt_doesnt "only its letter, a number after a + beside it" "release Q +1"
   rkt_doesnt "only its letter, a number right after a +" "release Q+1"
   rkt_doesnt "a + spoken, inside a longer word" "release Q plusses"
@@ -263,6 +300,12 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_named sample-tool "" "Release Sample Tool 1.2.3." "Release Sample" "message m-0001"
   rkt_check "${rkt_jq_label}...a quote cut inside it: exits 1, saying how to quote, the message's own words" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"Release Sample Tool 1.2.3.\", with no need to ask again."
+  rkt_named sample-tool "" "Release sample-tool's fix" "Release sample-tool" "message m-0001"
+  rkt_check "${rkt_jq_label}a quote cut before the 's of a message naming it only as an owner: exits 1, saying to ask again" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+  rkt_named sample-tool "" "Sample-tool’s notes look good, release sample-tool" "Sample-tool’s notes look good" "message m-0001"
+  rkt_check "${rkt_jq_label}a quote naming it only as an owner, from a message naming it: exits 1, saying how to quote" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the quoted words don't name sample-tool as a word of its own, though message m-0001 does: quote the words that name sample-tool, e.g. \"good, release sample-tool\", with no need to ask again."
 
   # Another app's name that holds the app's as a word of its own, in
   # RK_APPROVAL_OTHER_APPS: the app's name inside it, however spelled, names
@@ -283,7 +326,11 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_check "${rkt_jq_label}...and beside the other app's, once of its own" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
   rkt_named ab "" "Release Ab's fix" "Release Ab's fix" "message m-0001"
-  rkt_check "${rkt_jq_label}...and with a possessive" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+  rkt_check "${rkt_jq_label}...but not only as an owner: exits 1, naming no other app" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name ab as a word of its own, so it approves no release of ab: ask again for approval in words that name ab."
+  rkt_named ab "" "release ab cd's fix, Ab's can wait" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}...nor as an owner beside the other app's: exits 1, naming the other app" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$other_named"
   rkt_named ab "" "release ab, not ab cd" "release ab cd" "message m-0001"
   rkt_check "${rkt_jq_label}...a quote naming the other app, from a message naming the app: exits 1, saying how to quote, the other app's name whole" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the quoted words name ab-cd, another app, not ab, though message m-0001 names ab: quote the words that name ab, e.g. \"release ab, not ab cd\", with no need to ask again."
@@ -320,12 +367,15 @@ if rkt_runs_unlooped; then
     rkt_named sample-tool "Sample Tool, sample-tool" "$2" "it's ready" "the message"
     rkt_check "the quote refusal's example: $1" \
       test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the quoted words don't name Sample Tool as a word of its own, though the message does: quote the words that name Sample Tool, e.g. \"$3\", with no need to ask again."
+    rkt_named sample-tool "Sample Tool, sample-tool" "$2" "$3"
+    rkt_check "...and those words, quoted, are taken: $1" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
   }
   rkt_offers "the name first" "Sample Tool can go now, thanks" "Sample Tool can go"
   rkt_offers "the name last, with a full stop" "The notes look good, so release sample-tool." "so release sample-tool."
   rkt_offers "a name of two words across a line break" $'Notes are fine.\nRelease   sample\n tool now please' "fine. Release sample tool now please"
   rkt_offers "past a longer name holding it" "sample-tool-extras is fixed; release sample-tool today" "fixed; release sample-tool today"
-  rkt_offers "with a possessive" "go with (Sample-Tool's) notes" "go with (Sample-Tool's) notes"
+  rkt_offers "past the name as an owner" "Sample-Tool's notes look good, release Sample-Tool today" "good, release Sample-Tool today"
+  rkt_offers "in single quotation marks, an owner before it" "Sample Tool’s good: release 'Sample Tool' now please" "good: release 'Sample Tool' now please"
 
   rkt_named sample-tool "" "release sample-tool" "release it"
   rkt_check "no WHAT: the refusal names the approving message" \

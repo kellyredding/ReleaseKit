@@ -104,6 +104,13 @@ An app moving from 0.10 changes what this touches:
   is enough for a made-up password with no `$` or backquote in it. A stand-in
   `op` that answers `bin/signing-identity create` answers `item template get
   Password` too, and reads the new item from its standard input.
+- **Words that name the app only as an owner approve no release** ("Words
+  that name the app"): 0.10 took "release Sample-Tool's diff fix" for words
+  naming `sample-tool`. "Approve Sample-Tool's release" and "Sample-Tool's
+  ready, ship it" are refused with it, and so is a question worded that way,
+  answered. An app changes nothing, unless a question it asks, or a test of
+  its own, names the app only so: it names it of its own too, "Do you approve
+  releasing Sample-Tool?"
 
 What it adds, each additive:
 
@@ -3250,11 +3257,19 @@ lists no spoken forms of its own:
   `+` plus, `&` and, `@` at, `#` sharp or hash, `.` dot, `/` slash. "Q plus",
   "Q +", "Q+", "q_plus" and "Q-PLUS" each name `Q+`.
 
-It must still name the app as a whole: followed by a possessive or
-punctuation, but not beside a letter, a digit, `_`, `-` or any other character
-one of the names holds. "Release Sample-Tool's notes" names `sample-tool`,
-while "sample", "sample-tool-extras", "sample tool-extras" and
-"mysample-tool" don't, and "Q++", "Q+1" and "Q +1" don't name `Q+`.
+It must still name the app as a whole: beside punctuation or in quotation
+marks, but not beside a letter, a digit, `_`, `-` or any other character
+one of the names holds. "sample", "sample-tool-extras", "sample tool-extras"
+and "mysample-tool" don't name `sample-tool`, and "Q++", "Q+1" and "Q +1"
+don't name `Q+`.
+
+**Nor does it name the app as an owner,** with a straight apostrophe or a
+curly one: "release Sample-Tool's diff fix" is about something of the app's,
+and so is "release Sample Tools' fix" for an app named `Sample Tools`. The
+app must be named of its own as well: "Sample-Tool's notes look good, release
+Sample-Tool". The check can't tell an owner from a plain yes worded with one,
+so "approve Sample-Tool's release" and "Sample-Tool's ready, ship it" are
+refused too, which costs only asking again.
 
 **Another app's name may hold the app's as a word of its own,** speech-to-text
 spelling `ab-cd` "ab cd" for an app named `ab`. The app names those other

@@ -54,6 +54,11 @@ An app moving from 0.10 changes what this touches:
   the install, nothing changed, naming the folder to move away. An app with
   an assembled installer changes nothing. One that keeps its own
   `install.sh` replaces an empty folder too, or fails check 3.
+- **A damaged install record is mended** ("The installer"): 0.10 called an
+  install with one cut short, or edited into something else, up to date, and
+  failed, `--force` too, over one it couldn't read. `install.sh` now installs
+  again, saying `Repairs:   PATH (damaged)` or `(can't be read)`. An app
+  changes nothing.
 - **The doctor's line for a program that isn't a file, or can't be run, is
   off** ("`releasekit-update --doctor`"), where 0.10 said `ok` for a link to
   the same build and for a helper without its execute permission. An app
@@ -1018,14 +1023,18 @@ no signature and no contents, which are the doctor's to check: an app's own
 developer install leaves a build of its own under the release's record, and an
 update of that release leaves it there, `--force` replacing it. It never takes
 for missing a retired path, a binary the installer no longer names or a path
-the archive doesn't hold. A link of the person's own in `~/.local/bin`, to
+the archive doesn't hold. A record that isn't one, as the doctor judges it
+(JSON with a version and a commit), is mended the same way, `Repairs:   PATH
+(damaged)`, or `(can't be read)`; its version, for `RK_PREVIOUS_VERSION`, is
+read as far as it still shows. A link of the person's own in `~/.local/bin`, to
 something else that runs, is left as it is; a link or bundle the person removed
 or moved is put back, as every update puts it back.
 
 Every install replaces what it finds in a file's place, a link as a link and
 never what it reaches. A folder in a program's place in the bin folder goes
 only when it is empty, or holds nothing but the file an older `--force` moved
-into it. One that holds anything else, and any folder where a command's link
+into it, and one in the record's place the same way. One that holds anything
+else, and any folder where a command's link
 goes, may be the person's, so the install is refused before anything changes, a
 preview too: "PATH is a folder where NAME belongs. It may be yours, so it was
 left as it is and nothing was installed: move it away, then run the install

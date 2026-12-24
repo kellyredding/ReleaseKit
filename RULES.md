@@ -79,7 +79,8 @@ is not checked there.
    changing nothing and saying so. It judges
    by what installing that release puts in place, never by a file the release
    doesn't hold or the app has retired, which would install again on every
-   update.
+   update. The assembled installer mends a damaged record the same way: one
+   that isn't JSON with a version and a commit, or can't be read.
    - Check 2 installs with `--from`; check 3 runs the same release again and
      expects "up to date", with no expected path's inode or time moved. Then
      it breaks the install one way at a time and runs the release again, which
@@ -88,6 +89,8 @@ is not checked there.
      then left with no execute bit, then an empty folder in its place, and
      each bundle the archive holds deleted. A last run must say "up to date"
      and move none of them.
+   - The record is not checked here: `test/install-core-record-spec` holds the
+     assembled installer to it.
 
 7. **`--preview` changes nothing, and `--force` reinstalls.** A preview says
    "nothing was changed".

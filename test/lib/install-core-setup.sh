@@ -123,3 +123,93 @@ full_installs() {
 }
 logged() { grep -qxF -- "$1" "$h/hooks.log" || { sed 's/^/        /' "$h/hooks.log" "$rkt_tmp/out" >&2; return 1; }; }
 mode_of() { stat -f %Lp "$1"; }
+
+# The latest release of the installed commit, what runs a release install of it
+# into $h through a fake gh, and what a repair spec asks of each run: stage,
+# names, rearchive, releases, stamps, shapes, settled, previewed, mends and
+# refuses. The spec sets sh, its installer; h, the HOME; and whole, the shapes of
+# a whole install. Usage: install_core_release_setup
+install_core_release_setup() {
+  # The full archive with a helper, a second binary and an installed script that runs.
+  full_archive "$rkt_tmp/full" one two
+  stage="$rkt_tmp/full/stage/example-tool"
+  for b in example-helper example-other; do cp "$stage/bin/example-tool" "$stage/bin/$b"; done
+  printf '#!/bin/sh\n' >"$stage/skills/one/run.sh"
+  chmod 755 "$stage/skills/one/run.sh"
+  ln -s SKILL.md "$stage/skills/one/README.md"
+  rearchive
+  mkdir -p "$rkt_tmp/gh"
+  {
+    echo '#!/bin/bash'
+    printf 'from=%q\n' "$rkt_tmp/full"
+    cat <<'FAKE'
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "release view") echo v0.0.2; exit 0 ;;
+  "release download")
+    while [ $# -gt 0 ]; do [ "$1" != --dir ] || cp "$from"/example-tool-darwin-arm64.tar.gz* "$2/"; shift; done
+    exit 0 ;;
+esac
+exit 1
+FAKE
+  } >"$rkt_tmp/gh/gh"
+  chmod +x "$rkt_tmp/gh/gh"
+  names=('RK_BINARIES="example-tool example-other"' 'RK_HELPERS="example-helper"' 'RK_INSTALLED_PATHS="skills lib/source.sh lib/never-staged.sh"')
+}
+# Usage: rearchive: the stage as it is now, as the latest release's archive
+rearchive() {
+  (cd "$rkt_tmp/full/stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/full/example-tool-darwin-arm64.tar.gz" example-tool)
+  (cd "$rkt_tmp/full" && shasum -a 256 example-tool-darwin-arm64.tar.gz >example-tool-darwin-arm64.tar.gz.sha256)
+}
+# Usage: releases INSTALL-SH [OPTION]...: a release run into $h
+releases() {
+  local script="$1"
+  shift
+  mkdir -p "$h"
+  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="${first_on_path:-}$rkt_tmp/gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+    bash "$script" --no-register "$@"
+}
+stamps() { (cd "$h" && find . -exec stat -f '%N %i %Fm %Lp' {} +) | LC_ALL=C sort; }
+# Each path, what it is, its mode and what a link names, so nothing is left
+# over and nothing is of another kind. Usage: shapes FOLDER
+shapes() { (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y' {} +) | LC_ALL=C sort; }
+# The next release run says up to date and moves nothing. Usage: settled INSTALL-SH
+settled() {
+  local before
+  before="$(stamps)"
+  releases "$1"
+  test "$rkt_status" = 0 && rkt_says "example-tool is up to date: 0.0.2 (0123456789ac)" && rkt_not_says "Repairs:" \
+    && test "$(stamps)" = "$before"
+}
+# Usage: previewed PATH SAID: a preview says "Repairs:   PATH (SAID)" and changes nothing.
+previewed() {
+  # shellcheck disable=SC2034 # read by the eval'd check below
+  local before line="  Repairs:   $h/$1 ($2)"
+  before="$(stamps)"
+  releases "$sh" --preview
+  rkt_check "$1 ($2): a preview says so, and changes nothing" \
+    eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_says "Preview only: nothing was changed." && test "$(stamps)" = "$before"'
+}
+# Usage: mends WHAT PATH SAID: with PATH broken already, a release run says
+# "Repairs:   PATH (SAID)" once and leaves all as the first install did, and the
+# next is up to date.
+mends() {
+  # shellcheck disable=SC2034 # read by the eval'd checks below
+  local line="  Repairs:   $h/$2 ($3)"
+  releases "$sh"
+  rkt_check "$1: a release run says so in one line, and installs" \
+    eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && test "$(grep -c "Repairs:" "$rkt_tmp/out")" = 1 \
+      && rkt_says "example-tool 0.0.2 (0123456789ac) is installed."'
+  rkt_check "$1: put back, and then up to date with nothing moved" eval 'test "$(shapes "$h")" = "$whole" && settled "$sh"'
+}
+# Usage: refuses WHAT PATH NAME [OPTION]...: an install refuses for the folder at
+# PATH, in one line, having changed nothing.
+refuses() {
+  # shellcheck disable=SC2034 # read by the eval'd check below
+  local what="$1" before line="install.sh: $h/$2 is a folder where $3 belongs. It may be yours, so it was left as it is and nothing was installed: move it away, then run the install again."
+  shift 3
+  before="$(stamps)"
+  releases "$sh" "$@"
+  rkt_check "$what, ${1:-a release run}: refused, nothing changed" \
+    eval 'test "$rkt_status" = 1 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_not_says "Installed " && test "$(stamps)" = "$before"'
+}

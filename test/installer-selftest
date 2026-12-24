@@ -214,10 +214,10 @@ grep -q '^ok    3 each put back by the release run, which is then up to date: .s
   sed 's|^  rki_repairs="\$(rki_needs_repair)"$|  rki_repairs=""|' "$helper_app/install.sh" >"$scratch/by-record.sh"
   sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if test "${2:--f}" "$1"; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-presence.sh"
   sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if [[ -x "$1" ]]; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-execute-bit.sh"
-  sed '/^  rki_make_way "\$rki_h"$/d' "$helper_app/install.sh" >"$scratch/moved-inside.sh"
+  sed '/^  rki_make_way "\$RK_BIN_DIR\/\$rki_h" /d' "$helper_app/install.sh" >"$scratch/moved-inside.sh"
   sed 's|^    if rki_unusable "\$RK_APPS_DIR/\$rki_a" -d; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-bundles.sh"
   sed 's|^    if rki_unusable "\$RK_LOCAL_BIN/\$rki_b"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-links.sh"
-  sed 's|^cp "\$rki_pkg/manifest.json" "\$rki_record"$|&; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi|' \
+  sed 's|^mv -f "\$rki_record.new" "\$rki_record"$|&; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi|' \
     "$helper_app/install.sh" >"$scratch/never-mended.sh"
 }
 # Usage: st_misjudges NAME WHAT SAYS

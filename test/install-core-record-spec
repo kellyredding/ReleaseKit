@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh over a damaged install record, or something else in its place:
+# a release run mends it, says so in one line, and is up to date the next time;
+# --force and --from mend it too; and a sound record, however it is laid out, is
+# left alone. What is damaged is what the doctor calls so: fixtures/install-record
+# holds both to it (DoctorTests reads it too). The setup is
+# lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-record-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_release_setup
+sh="$rkt_tmp/record.sh"
+assembled "$sh" "${names[@]}"
+full="$rkt_tmp/full/example-tool-darwin-arm64.tar.gz"
+theirs="$rkt_tmp/theirs"
+mkdir -p "$theirs/folder"
+echo "a file of theirs" >"$theirs/folder/kept"
+theirs_before="$(shapes "$theirs")"
+h="$rkt_tmp/home"
+releases "$sh"
+# shellcheck disable=SC2034 # read by the eval'd checks below
+whole="$(shapes "$h")"
+
+echo "install-core.sh, an install record that is damaged, or isn't one"
+
+hooked_sh="$rkt_tmp/hooked.sh"
+assembled "$hooked_sh" "${names[@]}" 'rk_after_install() { rk_say "hook: first=$RK_FIRST_INSTALL previous=$RK_PREVIOUS_VERSION."; }'
+record=.example-tool/installed-manifest.json
+as_released() { cmp "$stage/manifest.json" "$h/$record"; }
+# Usage: record_mends WHAT SAID: with the record broken already, a release run
+# says so, and the release's own record is put back.
+record_mends() {
+  mends "$1" "$record" "$2"
+  rkt_check "$1: the record is the release's" as_released
+}
+for f in "$rkt_root"/test/fixtures/install-record/damaged/*; do
+  cp "$f" "$h/$record"
+  record_mends "a record with ${f##*/}" damaged
+done
+cp "$rkt_root/test/fixtures/install-record/damaged/cut-off-after-the-commit" "$h/$record"
+previewed "$record" damaged
+for f in "$rkt_root"/test/fixtures/install-record/sound/*; do
+  cp "$f" "$h/$record"
+  rkt_check "a sound record, ${f##*/}: up to date, left as it is" eval 'settled "$sh" && cmp "$f" "$h/$record"'
+done
+
+# Where the doctor finds none to read, whatever is there: each put there by a
+# command, then met by a release run and by one that never judges.
+unreadable() { cp "$stage/manifest.json" "$1" && chmod 000 "$1"; }
+older_record() { mkdir "$1" && cp "$stage/manifest.json" "$1/manifest.json"; }
+elsewhere_link() { ln -s "$theirs/folder" "$1"; }
+nothing_link() { ln -s "$theirs/nowhere/record" "$1"; }
+for kind in "unreadable|can't be read" "mkdir|something else is there" "older_record|something else is there" "elsewhere_link|something else is there" \
+            "nothing_link|missing"; do
+  make="${kind%%|*}"
+  for how in "" --force "--from $full"; do
+    rm -rf "${h:?}/${record:?}"
+    "$make" "$h/$record"
+    if [ -z "$how" ]; then previewed "$record" "${kind#*|}"; record_mends "a record's place, $make" "${kind#*|}"; continue; fi
+    # shellcheck disable=SC2086 # an option, and its archive
+    releases "$sh" $how
+    rkt_check "a record's place, $make, ${how%% *}: the release's record put there, with no word of a repair" \
+      eval 'test "$rkt_status" = 0 && rkt_not_says "Repairs:" && as_released && test "$(shapes "$h")" = "$whole"'
+  done
+done
+rkt_check "what a link there reached is as it was" test "$(shapes "$theirs")" = "$theirs_before"
+rm -f "${h:?}/${record:?}"
+mkdir "$h/$record"
+echo "notes" >"$h/$record/notes"
+refuses "a folder of the person's at the record's place" "$record" "the install record"
+refuses "a folder of the person's at the record's place" "$record" "the install record" --force
+rm -rf "${h:?}/${record:?}"
+releases "$sh" --force
+
+# What the hooks read: the version as far as the record still shows it.
+# Usage: hooks_read FIXTURE VERSION
+hooks_read() {
+  # shellcheck disable=SC2034 # read by the eval'd check below
+  local version="$2"
+  cp "$rkt_root/test/fixtures/install-record/$1" "$h/$record"
+  releases "$hooked_sh" --force
+  rkt_check "$1: the hooks read a later install, over ${2:-no version known}" \
+    eval 'test "$rkt_status" = 0 && rkt_says "hook: first=false previous=$version."'
+}
+hooks_read damaged/cut-off-after-the-commit 0.0.2
+hooks_read damaged/bytes-after-it 0.0.2
+hooks_read sound/one-line 0.0.2
+hooks_read damaged/empty ""
+rkt_check "a record with no version to read: said unknown" grep -qxF "  Installed: unknown" "$rkt_tmp/out"
+
+# Where plutil can't answer, no record is judged, so none is mended forever.
+mkdir -p "$rkt_tmp/no-plutil" "$rkt_tmp/failing"
+printf '#!/bin/sh\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
+chmod +x "$rkt_tmp/no-plutil/plutil"
+cp "$rkt_root/test/fixtures/install-record/damaged/cut-off-after-the-commit" "$h/$record"
+first_on_path="$rkt_tmp/no-plutil:"
+rkt_check "plutil can't answer: nothing is installed again for it" settled "$sh"
+first_on_path=""
+releases "$sh" --force
+
+# An install that can't write the record leaves the one before it.
+printf '#!/bin/sh\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/failing/cp"
+chmod +x "$rkt_tmp/failing/cp"
+cp "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"
+first_on_path="$rkt_tmp/failing:"
+releases "$sh" --force
+first_on_path=""
+rkt_check "a record that can't be written: fails, the one before it whole" \
+  eval 'test "$rkt_status" != 0 && cmp "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"'
+
+rkt_done install-core-record-spec

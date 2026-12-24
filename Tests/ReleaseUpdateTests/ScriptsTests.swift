@@ -314,7 +314,8 @@ final class ScriptsTests: XCTestCase {
     /// the longest first; the rest follow by name. A job started last is one
     /// the whole waits on alone.
     private static let slowOrder = [
-        "test/installer-selftest", "test/install-core-repair-spec", "test/op-ask-spec", "test/release-core-refusals-spec",
+        "test/installer-selftest", "test/install-core-repair-spec", "test/install-core-record-spec", "test/op-ask-spec",
+        "test/release-core-refusals-spec",
         "test/release-core-archive-reuse-spec", "test/gate-record-spec", "test/package-programs-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
         "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-key-spec",

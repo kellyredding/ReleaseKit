@@ -1,0 +1,6 @@
+{
+    "version" : "0.0.2",
+    "commit" : "0123456789ac",
+    "note" : "a \"quoted\" // word, it's café \u00e9 \\",
+    "list" : [1, -2.5e+3, null, true, {}]
+}

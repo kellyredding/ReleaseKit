@@ -133,12 +133,12 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are eighteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
-  spec three, the vendor spec three and the install-core spec five,
+  spec three, the vendor spec three and the install-core spec six,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
   `test/vendor-{assembled,update,own}-spec` and
-  `test/install-core-{closing,paths,harness,helper,repair}-spec`, so they run side by side. Each has
+  `test/install-core-{closing,paths,harness,helper,record,repair}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
@@ -446,6 +446,15 @@ says how in its README commit.
   holding nothing but the file an older `--force` moved into it (`.NAME.new`,
   or `NAME`), once the new file is ready beside it; any other, and any at all
   in `~/.local/bin`, refuses the install before anything changes.
+- An install record is judged twice, by the doctor (`Doctor.check`) and by the
+  installer in bash (`rki_is_record`), and the two must agree, or a person is
+  told to mend what the installer calls up to date: `test/fixtures/install-record`
+  holds both, so a case goes there. `plutil` alone won't do: MEASURED (macOS
+  26.6), it reads property lists and JSON with comments or single quotes, which
+  the doctor and the helper refuse, so what is left outside the strings is
+  checked too. The archive's own manifest is judged first, and one that fails,
+  as where `plutil` can't answer, leaves the record unjudged: a repair writes
+  that manifest, so nothing else keeps one from repeating at every update.
 - What the installer checks leaves out whether an installed program's bytes
   are the release's: the archive has them to compare, cheaply and running
   nothing, but an app's developer install copies its own build over the

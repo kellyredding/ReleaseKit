@@ -575,8 +575,9 @@ says how in its README commit.
   rather than require each run gate's record afterwards, since a gate
   without the record line, or a package of a tree with changes, writes none
   and must still pass; and it asks every time, a gate left to run or none,
-  since `rk_build`'s own make may read a variable the app names, and a
-  record trusted for its gate never vouches for the build: asked only when a
+  since a build's make, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs
+  itself, may read a variable the app names, and a record trusted for its
+  gate never vouches for the build: asked only when a
   gate ran, a variable that moved the build's output folder passed whenever
   every gate was recorded, and packaging signed an older build under this
   commit's manifest. Only a release reusing the archive its dry run checked
@@ -616,11 +617,12 @@ says how in its README commit.
   unchanged, and no variable points the core at another store. The real home
   comes from the password database, as `git-credentials.sh` finds it, with
   `RK_REAL_HOME` for the specs alone. `test/gate-record-spec` holds each.
-- `bin/package` runs its gates, `rk_build` and `releasekit-update` through
-  `rk_side_by_side`, so it defines `rk_job`; an app's own `rk_job`, which an
-  app may define at the top of `bin/package` for a run inside `rk_build`, is
-  saved first and put back inside the `build` job and after the
-  run. `bin/release` does the same around its gates' run.
+- `bin/package` runs its gates, the app's builds (`RK_PACKAGE_JOBS`),
+  `rk_build` and `releasekit-update` through `rk_side_by_side`, so it defines
+  `rk_job`; an app's own `rk_job`, which an app may define at the top of
+  `bin/package` for a run inside `rk_after_build`, or `rk_build` in one that
+  still builds there, is saved first and put back inside the `build` job and
+  after the run. `bin/release` does the same around its gates' run.
 - `bin/full-check` writes no record and skips nothing a record doesn't
   cover: it trusts a check's record as `gate-record --has` does, the kit and
   the toolchain read once and the commit and tree read again before each stage, and
@@ -690,12 +692,25 @@ says how in its README commit.
   doesn't. Both name `--untracked-files=normal`, or a person's
   `status.showUntrackedFiles=no` would hide that file. `test/package-tree-spec`
   holds both ways it ends.
-- `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
-  looked up in a gate's record: they are builds, not checks, so nothing
+- `RK_PACKAGE_JOBS` are the app's builds, make targets run as `rk_job` runs a
+  gate, but never looked up in a gate's record: they are no checks, so nothing
   vouches for one, and `releasekit-gate-why`, asked of every package, asks
   nothing of its own about them. A job may not be a gate too, so no target
-  runs twice in one run. `test/package-jobs-run-spec` holds it, the job and
-  the build overlapping as the two builds do.
+  runs twice in one run. An app names every build of its own there, so one
+  runner stops them all at the first failure and says it once; one nested in
+  `rk_build` works still, but its failure is said by both runners. `rk_build`
+  runs beside the jobs, not after them, so an app that builds there loses no
+  time, and what it printed is read only once `rk_side_by_side` has returned
+  with every job passed: read sooner, a path would name a file still being
+  made, or an earlier build's. It passes at once in an app whose builds are
+  all jobs, since the core can't tell printing from building. Nor can it tell
+  a path no job builds, or one whose target make took for up to date, from one
+  built just now, since a build may rightly leave a file it didn't change: so
+  the README holds the app to a job for every path, phony targets and its
+  builds' variables in `RK_GATE_VARIABLES`, each of which shipped an earlier
+  build as this commit's when missing.
+  `test/package-jobs-run-spec` holds each, a job and `rk_build` overlapping as
+  the app's build and the helper's do.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
   its own process id, and that run skips the preflight only when the id is its

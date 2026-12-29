@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016,SC2034,SC2154 # each eval'd check, and the app's own lines, are expanded when they run, their variables read then; rkt_tmp is the part's
 # What the package-jobs-*-spec files share: the sample app with a package job
-# of its own, smoke-build, and a slow-gate, packaged ad hoc through package(),
+# of its own, smoke-build, its whole build as two more, build-tool and
+# build-viewer, and a slow-gate, packaged ad hoc through package(),
 # with gh, op, security and codesign as fakes (codesign signs ad hoc for real),
 # PATH holding nothing else but the system's, and HOME a sandbox. The spec sets
 # rkt_tmp, and sources helpers.sh, before this.
@@ -47,8 +48,23 @@ printf '%s\n' \
   'rk_after_build() {' \
   '  echo "after build" >>"$RKT_HOOKS"' \
   '  echo "after build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
-  '  [ -z "$RK_PACKAGE_JOBS" ] || "$RKT_SMOKE_DIR/smoke" >>"$RKT_HOOKS"' \
+  '  [ -z "$RK_PACKAGE_JOBS" ] || [ -n "${RKT_WHOLE:-}" ] || "$RKT_SMOKE_DIR/smoke" >>"$RKT_HOOKS"' \
   '}' >>"$app/bin/lib/app.sh"
+# With RKT_WHOLE set, an app whose whole build is package jobs, build-tool and
+# build-viewer below: its rk_build only prints the paths of what they make, and
+# RKT_STRAY, one none does. With RKT_WHOLE=nested, one that still runs the two
+# through a runner of its own inside rk_build.
+printf '%s\n' \
+  'case "${RKT_WHOLE:-}" in' \
+  '  "") ;;' \
+  '  nested)' \
+  '    rk_job() { make --no-print-directory "build-$1"; }' \
+  '    rk_build() {' \
+  '      rk_side_by_side --stop-on-failure "$RK_LOG_DIR" tool viewer >&3' \
+  '      printf "%s\n" build/sample-tool "build/Sample Viewer.app"' \
+  '    } ;;' \
+  '  *) rk_build() { printf "%s\n" build/sample-tool "build/Sample Viewer.app" "${RKT_STRAY:-}"; } ;;' \
+  'esac' >>"$app/bin/lib/app.sh"
 # The build each case's rk_build runs is a clone of one made for its setting.
 # shellcheck source=SCRIPTDIR/prebuilt-setup.sh
 . "$here/lib/prebuilt-setup.sh"
@@ -68,6 +84,28 @@ printf '%s\n' '' '.PHONY: slow-gate' 'slow-gate:' \
   '	@i=0; while [ ! -e "$$RKT_GATE_GO" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done' \
   '	@echo "slow-gate ended" >>"$$RKT_HOOKS"' \
   >>"$app/Makefile"
+# The whole build as two targets of the Makefile, each into build/, which git
+# ignores. With RKT_HOLD a folder, build-tool says there that it started, then
+# runs a minute, noting in RKT_HOOKS that it got to its end, and build-viewer
+# waits for it to start; with RKT_VIEWER_FAILS set, build-viewer then fails.
+echo "/build/" >>"$app/.gitignore"
+printf '%s\n' '' '.PHONY: build-tool build-viewer' 'build-tool:' \
+  '	@echo "build-tool ran" >>"$$RKT_HOOKS"' \
+  '	@if [ -n "$$RKT_HOLD" ]; then : >"$$RKT_HOLD/tool-started"; i=0; while [ $$i -lt 600 ]; do i=$$((i + 1)); sleep 0.1; done; echo "build-tool held to its end" >>"$$RKT_HOOKS"; fi' \
+  '	@mkdir -p build' \
+  '	xcrun clang -O2 -arch arm64 -o build/sample-tool src/sample-tool.c' \
+  'viewer = build/Sample Viewer.app/Contents' \
+  'build-viewer:' \
+  '	@echo "build-viewer ran" >>"$$RKT_HOOKS"' \
+  '	@echo "the viewer'"'"'s own words"' \
+  '	@if [ -n "$$RKT_HOLD" ]; then i=0; while [ ! -e "$$RKT_HOLD/tool-started" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done; fi' \
+  '	@[ -z "$$RKT_VIEWER_FAILS" ]' \
+  '	@mkdir -p "$(viewer)/MacOS" "$(viewer)/Helpers" "$(viewer)/Frameworks"' \
+  '	xcrun clang -O2 -arch arm64 -o "$(viewer)/MacOS/Sample Viewer" src/viewer/viewer.c' \
+  '	xcrun clang -O2 -arch arm64 -o "$(viewer)/Helpers/sample-helper" src/viewer/helper.c' \
+  '	xcrun clang -O2 -arch arm64 -dynamiclib -install_name @rpath/libsample.dylib -o "$(viewer)/Frameworks/libsample.dylib" src/viewer/greeting.c' \
+  '	@cp src/viewer/Info.plist "$(viewer)/Info.plist"' \
+  >>"$app/Makefile"
 printf 'installer=own\n' >>"$app/releasekit.conf"
 rkt_git -C "$app" commit -qam "sample-tool's package job for the spec"
 
@@ -76,7 +114,7 @@ out="$rkt_tmp/dist"
 package() {
   : >"$RKT_HOOKS"
   : >"$rkt_tmp/logs/codesign"
-  rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}"
+  rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}" "${app:?}/build"
   rkt_run "$app" env "$@" bin/package --local --sign adhoc --out "$out"
 }
 # Usage: hook_line TEXT: the number of RKT_HOOKS's first line that is TEXT.

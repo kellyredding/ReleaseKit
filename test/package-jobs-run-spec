@@ -3,11 +3,11 @@
 # package-core.sh's package jobs (RK_PACKAGE_JOBS) through the sample app,
 # signing ad hoc: each a make target run beside the build every time, what one
 # built run by rk_after_build, which waits for a slow package gate, a failing
-# one stopping the package before anything is signed, and the words
-# RK_PACKAGE_JOBS refuses. Its own sample app and scratch folder; the setup is
-# lib/package-jobs-setup.sh. gh, op, security and codesign are fakes (codesign
-# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is
-# a sandbox.
+# one stopping the package before anything is signed, an app whose whole build
+# is package jobs, and the words RK_PACKAGE_JOBS refuses. Its own sample app and
+# scratch folder; the setup is lib/package-jobs-setup.sh. gh, op, security and
+# codesign are fakes (codesign signs ad hoc for real), PATH holds nothing else
+# but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-run-spec.XXXXXX")"
@@ -21,7 +21,7 @@ echo "package-core: a package job, beside the build"
 
 package
 rkt_check "a job: packages, named before it runs" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_says "==> Running beside the build: make smoke-build"'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_says "==> Building: make smoke-build"'
 rkt_check "...a job of the run, beside the gate and the build" \
   eval 'grep -qx "    smoke-build passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
 rkt_check "...its own output kept in its log" rkt_not_says "the job's own words"
@@ -33,7 +33,7 @@ rkt_check "the job and the build side by side, each waiting to see the other sta
   eval 'test "$rkt_status" = 0 && test -e "$rkt_tmp/meets/job-started" && test -e "$rkt_tmp/meets/build-started"'
 package RKT_PACKAGE_JOBS=""
 rkt_check "no job: none named, none run" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "Running beside the build" && test -z "$(hook_line "smoke-build ran")"'
+  eval 'test "$rkt_status" = 0 && rkt_not_says "==> Building: make" && test -z "$(hook_line "smoke-build ran")"'
 
 echo "package-core: rk_after_build waits for a slow package gate"
 
@@ -77,6 +77,41 @@ rkt_check "...its log shown" rkt_says "the job's own words"
 rkt_check "...rk_after_build never run" eval 'test -z "$(hook_line "after build")"'
 rkt_check "...nothing signed, nothing written" \
   eval '! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+
+echo "package-core: an app whose whole build is package jobs"
+
+whole=(RKT_WHOLE=1 RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS="build-tool build-viewer")
+# Whether the archive holds what the two builds made, and nothing changed.
+whole_archive() {
+  tar -tzf "$out/$RKT_ASSET" >"$rkt_tmp/listed" && grep -qx "sample-tool/bin/sample-tool" "$rkt_tmp/listed" \
+    && grep -qx "sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper" "$rkt_tmp/listed" \
+    && tar -xzOf "$out/$RKT_ASSET" sample-tool/manifest.json | grep -qx '  "dirty": false,'
+}
+package "${whole[@]}"
+rkt_check "rk_build only printing their paths: packages what they made" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer" && whole_archive'
+rkt_check "...each a job of the one run, with rk_build's" \
+  eval 'grep -qx "    build-tool passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "    build-viewer passed in [0-9]* s" "$rkt_tmp/out" \
+    && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
+mkdir -p "$rkt_tmp/hold"
+package "${whole[@]}" RKT_HOLD="$rkt_tmp/hold" RKT_VIEWER_FAILS=1
+rkt_check "one failing: exits 1, naming it, not rk_build" \
+  eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "bin/package: build-viewer failed; nothing was packaged or signed."'
+rkt_check "...the other stopped at once, never run to its end" \
+  eval 'grep -qx "    build-tool stopped after [0-9]* s" "$rkt_tmp/out" && test -z "$(hook_line "build-tool held to its end")"'
+rkt_check "...named once with its log, and no other log shown" \
+  eval 'test "$(grep -c "^--- .* failed; its log" "$rkt_tmp/out")" = 1 && grep -q "^--- build-viewer failed; its log, " "$rkt_tmp/out" \
+    && test "$(grep -c "the viewer'"'"'s own words" "$rkt_tmp/out")" = 1'
+rkt_check "...rk_after_build never run, nothing signed or written" \
+  eval 'test -z "$(hook_line "after build")" && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+package "${whole[@]}" RKT_STRAY=build/nothing
+rkt_check "rk_build naming a path no job made: refused once the jobs have ended, nothing written" \
+  eval 'test "$rkt_status" = 1 && rkt_says "    build-viewer passed in" && test ! -e "$out/$RKT_ASSET" \
+    && rkt_says "bin/package: the app'"'"'s build named build/nothing, which is no built binary or .app bundle."'
+package RKT_WHOLE=nested RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS=""
+rkt_check "an app that runs its builds through a runner of its own inside rk_build: packages as before" \
+  eval 'test "$rkt_status" = 0 && whole_archive && grep -qx "2 jobs passed side by side in [0-9]* s" "$rkt_tmp/out" \
+    && grep -qx "1 job passed side by side in [0-9]* s" "$rkt_tmp/out"'
 
 echo "package-core: what RK_PACKAGE_JOBS refuses"
 

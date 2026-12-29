@@ -65,7 +65,7 @@
 #     RK_UPDATE_COMMAND         what the user types (default "RK_TOOL update")
 #     RK_UPDATE_MARKERS         files that make a checkout the app's (default
 #                               "bin/package install.sh")
-#                        Any other helper is a binary the app's rk_build makes.
+#                        Any other helper is a binary the app's builds make.
 #   RK_PRIVACY_GRANTS    the privacy grants its bundles hold, words:
 #                        full-disk-access, recorded in the manifest for
 #                        releasekit-update --doctor (optional; unset, an
@@ -79,10 +79,11 @@
 #   RK_PACKAGE_GATES     the app's checks before signing, make targets, run
 #                        beside the build; one a gate's record says passed on
 #                        this very tree isn't run again (gates.sh) (optional)
-#   RK_PACKAGE_JOBS      make targets run beside the build every time, which no
-#                        gate's record skips: a build of the app's own that
-#                        rk_after_build then runs, its smoke test's say
-#                        (optional)
+#   RK_PACKAGE_JOBS      the app's builds, make targets, run side by side beside
+#                        the gates and releasekit-update every time, which no
+#                        gate's record skips: each program or bundle it ships,
+#                        whose path rk_build then prints, and one
+#                        rk_after_build runs, its smoke test's say (optional)
 #
 # Its hooks and jobs read RK_INSTALL_TEST: true in the run bin/install-test
 # starts, false in every other. Its hooks, gates, jobs and build run with
@@ -92,9 +93,13 @@
 #
 # and defines:
 #
-#   rk_build    builds optimized, printing each artifact's path, one a line,
-#               and nothing else on stdout: a binary, or a .app bundle, which
-#               the core stamps with VERSION and the commit (rk_stamp_bundle)
+#   rk_build    prints the path of each artifact RK_PACKAGE_JOBS built,
+#               optimized, one a line, and nothing else on stdout: a binary, or
+#               a .app bundle, which the core stamps with VERSION and the commit
+#               (rk_stamp_bundle). Each path's target is one of those jobs, and
+#               phony, or an earlier build's file ships. It runs beside them, so
+#               it doesn't look at the files: the core does, once every job has
+#               passed. An app with one short build may run it here instead
 #
 # and, optionally:
 #
@@ -116,19 +121,19 @@
 #                         path (empty without one); its output logged, and a
 #                         non-zero status stops the packaging with it
 #
-# with the signing settings signing-env.sh lists. The package gates, the build
-# and releasekit-update run side by side (side-by-side.sh), each a job with a
-# log of its own, the build's job running rk_build, all with gh's GitHub
+# with the signing settings signing-env.sh lists. The package gates, the app's
+# builds, rk_build and releasekit-update run side by side (side-by-side.sh),
+# each a job with a log of its own, rk_build's named build, all with gh's GitHub
 # sign-in lent to git (git-credentials.sh); rk_say prints a step's line,
 # rk_run_logged NAME COMMAND... keeps a step's output in a log shown only when
 # it fails, rk_gate_check NAME COMMAND... runs a check inside rk_build that a
 # gate's record of NAME stands in for, and writes one when it passes on a
-# clean commit, and RK_LOG_DIR holds those logs. rk_say writes to file descriptor
-# 3, which reaches the terminal from every hook and job, a logged step's
-# command or a hook whose output is captured too; a command may write there
-# itself (>&3). The app's root is RK_ROOT, by default the folder above its
-# bin/package; VERSION there holds X.Y.Z, and releasekit.conf its choices
-# (settings.sh).
+# clean commit, and RK_LOG_DIR holds those logs, a job's in its jobs folder
+# (jobs/NAME.log). rk_say writes to file descriptor 3, which reaches the
+# terminal from every hook and job, a logged step's command or a hook whose
+# output is captured too; a command may write there itself (>&3). The app's root
+# is RK_ROOT, by default the folder above its bin/package; VERSION there holds
+# X.Y.Z, and releasekit.conf its choices (settings.sh).
 
 # Each folder as dirname finds it, in bash: "." for a bare name.
 rkp_dir="${BASH_SOURCE[0]%/*}"
@@ -217,8 +222,8 @@ for rkp_word in ${rkp_gates[@]+"${rkp_gates[@]}"}; do
     || { echo "bin/package: RK_PACKAGE_GATES names $rkp_word twice" >&2; exit 2; }
   rkp_seen+="$rkp_word "
 done
-# Jobs beside the build that are no checks, so no record ever stands in for
-# one, and each target runs once: none is also a gate.
+# The app's builds, which are no checks, so no record ever stands in for one,
+# and each target runs once: none is also a gate.
 read -r -a rkp_package_jobs <<<"${RK_PACKAGE_JOBS:-}"
 for rkp_word in ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"}; do
   rk_gate_name "$rkp_word" && [[ "$rkp_word" != build && "$rkp_word" != releasekit-update ]] \
@@ -476,8 +481,9 @@ rk_gate_check() {
 }
 # A gate the environment or make's options would narrow is refused before
 # anything is built, as its last line would refuse to record it. Asked every
-# time, a gate to run or none: a variable the Makefile names may be read by
-# rk_build's own make too, which a record trusted for its gate never covers.
+# time, a gate to run or none: a variable the Makefile names may be read by a
+# build's make too, a job of RK_PACKAGE_JOBS or one rk_build runs itself, which
+# a record trusted for its gate never covers.
 rkp_gate_why="$(rk_gate_why)"
 [[ -z "$rkp_gate_why" ]] || rk_die "the checks wouldn't run as their Makefile says: $rkp_gate_why, then package again."
 
@@ -682,7 +688,7 @@ rkp_update_job() {
   fi
 }
 
-# --- The package gates, the build and releasekit-update, side by side --------
+# --- The gates, the app's builds and releasekit-update, side by side ---------
 
 # Usage: rkp_join WORD...: the words, comma-separated.
 rkp_join() { local IFS=,; printf '%s\n' "$*" | sed 's/,/, /g'; }
@@ -694,13 +700,13 @@ for rkp_word in ${rkp_gates_run[@]+"${rkp_gates_run[@]}"}; do rkp_jobs+=("make $
 (( ${#rkp_jobs[@]} == 0 )) || rk_say "Checking beside the build: $(rkp_join "${rkp_jobs[@]}")"
 rkp_jobs=()
 for rkp_word in ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"}; do rkp_jobs+=("make $rkp_word"); done
-(( ${#rkp_jobs[@]} == 0 )) || rk_say "Running beside the build: $(rkp_join "${rkp_jobs[@]}")"
+(( ${#rkp_jobs[@]} == 0 )) || rk_say "Building: $(rkp_join "${rkp_jobs[@]}")"
 rkp_jobs=(${rkp_gates_run[@]+"${rkp_gates_run[@]}"} ${rkp_package_jobs[@]+"${rkp_package_jobs[@]}"} build)
 ! $rkp_update_helper || rkp_jobs+=(releasekit-update)
 rkp_built="$RK_LOG_DIR/built"
 mkdir -p "$RK_LOG_DIR/jobs"
-# The app's own rk_job, for a run of its own inside rk_build, is put back in
-# the build's job and here once the run ends.
+# The app's own rk_job, for a run of its own inside a hook, is put back in the
+# build's job and here once the run ends.
 rkp_app_job="$(declare -f rk_job || true)"
 rkp_own_job() { if [[ -n "$rkp_app_job" ]]; then eval "$rkp_app_job"; else unset -f rk_job; fi; }
 rk_job() {
@@ -711,7 +717,8 @@ rk_job() {
   esac
 }
 # Called bare, so set -e holds in every job; the first failure stops the rest,
-# and nothing is staged or signed unless every one passed.
+# and nothing is staged or signed unless every one passed. What rk_build
+# printed is read only then, so it may name what a job was still making.
 set +e
 rk_side_by_side --stop-on-failure "$RK_LOG_DIR/jobs" "${rkp_jobs[@]}" >&3
 rkp_status=$?

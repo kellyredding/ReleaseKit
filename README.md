@@ -157,6 +157,19 @@ An app moving from 0.10 changes what this touches:
 
 What it adds, each additive:
 
+- **An app's builds run through `RK_PACKAGE_JOBS`** ("Packaging"), which 0.10
+  kept for a build `rk_after_build` runs: a make target for each program and
+  bundle, side by side with the gates and `releasekit-update`, one failing
+  stopping the rest and named once with its log. An app that starts a runner
+  of its own in `rk_build` names its builds there, a phony target for every
+  path it ships, and has `rk_build` only print their paths, dropping its
+  `rk_job`, its `rk_side_by_side` and any look of its own at what they made;
+  until it does, it packages as before. A job's log is
+  `$RK_LOG_DIR/jobs/TARGET.log`, where that runner wrote
+  `$RK_LOG_DIR/NAME.log`, so an `rk_after_build` that reads one reads the new
+  path. The line naming the jobs is now `==> Building: make TARGET, make
+  TARGET`, where it was `==> Running beside the build: …`, so a test of the
+  app's own that looks for the old words looks for these.
 - **An app's other launch agents are restarted and said by their own name
   and command** (`RK_EXTRA_LAUNCH_AGENTS`, "The installer"). An app that
   sets only `RK_LAUNCH_AGENT`, `RK_LAUNCH_AGENT_BINARY` and
@@ -901,11 +914,11 @@ check: lint releasekit-check
   so no credential in the environment is saved in a build folder;
   `make releasekit-check` fails on a line without it ("What a build is given",
   below).
-- **`RK_GATE_VARIABLES`** names, once, every variable the app's gates read
-  that the environment could set to change what they run
-  (`RK_GATE_VARIABLES = TOOLS`): a gate run with one set there records
-  nothing, and `bin/release` and `bin/package` refuse to run then, every
-  package or release, a trusted record or not.
+- **`RK_GATE_VARIABLES`** names, once, every variable the app's gates and
+  builds read that the environment could set to change what they run or where
+  they write (`RK_GATE_VARIABLES = TOOLS BUILDDIR`): a gate run with one set
+  there records nothing, and `bin/release` and `bin/package` refuse to run
+  then, every package or release, a trusted record or not.
 - **`releasekit-gate-why`** is the cores' own: `bin/release` and
   `bin/package` run it before every package or release, to ask make whether
   the gates would run as the Makefile says. No app runs it, or keeps a target of its
@@ -1318,8 +1331,9 @@ bundle's path with `~` for the home folder. A record written before
 
 ### Packaging
 
-The app's `bin/package` sets its names, names its checks, defines its build
-and sources the core with its own arguments:
+The app's `bin/package` sets its names, names its checks and its builds, says
+where the builds leave what they made, and sources the core with its own
+arguments:
 
 ```bash
 #!/usr/bin/env bash
@@ -1330,20 +1344,30 @@ RK_BINARY_ID_PREFIX="com.example.example-tool"   # each binary: PREFIX.<its name
 # RK_MIN_MACOS and RK_ARCHS: set once, in install.app.sh, which this reads
 # (with an assembled installer, RK_TOOL and RK_ASSET may be left to it too)
 RK_TOOLS="swift"                                 # beyond the core's own tools
-RK_PACKAGE_GATES="sweep specs-optimized"         # make targets, run beside the build
-rk_build() {                                     # prints each artifact's path
-  local swift=("$root/vendor/ReleaseKit/bin/clean-env" swift build -c release)
-  rk_run_logged build "${swift[@]}" --product example-tool
-  echo "$("${swift[@]}" --show-bin-path)/example-tool"
+RK_PACKAGE_GATES="sweep specs-optimized"         # its checks, make targets
+RK_PACKAGE_JOBS="tool-release app-release"       # its builds, make targets
+rk_build() {                                     # prints the path of each thing they make
+  echo "$root/tool/.build/release/example-tool"
+  echo "$root/app/build/Build/Products/Release/Example Tool.app"
 }
 . "$root/bin/lib/signing.sh"                     # the app's signing settings, below
 . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
 ```
 
+and its Makefile holds the builds, phony, each into a folder of its own:
+
+```make
+.PHONY: tool-release app-release
+tool-release:
+	$(GH_GIT) $(RK_CLEAN_ENV) swift build --package-path tool -c release --product example-tool
+app-release:
+	$(MAKE) -C app release
+```
+
 An artifact is a bare binary or a `.app` bundle. `rk_build` prints each one's
 path; a bundle's `CFBundleIdentifier` must be `RK_BINARY_ID_PREFIX` or under
 it. The core stamps each bundle's `Info.plist` in the archive, before it is
-signed, so the app's `rk_build` only builds: `CFBundleShortVersionString` and
+signed, so the app's builds only build: `CFBundleShortVersionString` and
 `CFBundleVersion` are `VERSION`'s, and `RKBuildCommit` the commit it was
 built from, the manifest's `commit`. It checks the stamp after signing, and
 the release checks it again, against `VERSION` and the commit it releases. The core writes one
@@ -1356,15 +1380,15 @@ default), unless `local_sign=auto` lets it sign ad hoc without either;
 machine and tools, `--toolchain` prints what a gate's record holds of
 them, and `--xcode-components` checks only Xcode's components
 (`RK_XCODE_COMPONENTS`, "In every app"). `test/sample-app` is a whole
-app built this way, with a bundle.
+app, with a bundle, whose few seconds of build `rk_build` runs itself.
 
-**The checks, the build and the helper run side by side** through the kit's
+**The checks, the builds and the helper run side by side** through the kit's
 runner ("Running checks side by side"), once the preflight, the tree, the
 signing settings and gh's sign-in have passed: a job for each of
 `RK_PACKAGE_GATES` (`make --no-print-directory TARGET` at the app's root)
 that no gate's record says passed on this very tree ("A gate's record"),
-each of `RK_PACKAGE_JOBS` (below), `build`, which runs `rk_build`, and
-`releasekit-update` when the app ships it.
+each of `RK_PACKAGE_JOBS`, run the same way every time, `build`, which runs
+`rk_build`, and `releasekit-update` when the app ships it.
 The first failure stops the rest, each job keeps a log of its own, and
 nothing is staged or signed unless every one passed:
 
@@ -1372,27 +1396,77 @@ nothing is staged or signed unless every one passed:
 ==> Packaging example-tool 1.2.0 (0123456789ab), signing: op
 ==> Passed before, on this same tree (commit 0123456789ab), so not run again: make sweep
 ==> Checking beside the build: make specs-optimized
+==> Building: make tool-release, make app-release
 ==> Building ReleaseKit's releasekit-update
+    build passed in 0 s
     releasekit-update passed in 6 s
-    build passed in 10 s
+    tool-release passed in 10 s
     specs-optimized passed in 12 s
-3 jobs passed side by side in 12 s
+    app-release passed in 50 s
+5 jobs passed side by side in 50 s
 ==> Signing example-tool (op)
 ```
 
-A tree with changes (`--local`) trusts no record, so every gate runs. The
-`build` job runs `rk_build` in a subshell under `set -e`, its input
-`/dev/null`, its stdout the list of artifacts and its stderr its log; `rk_say`
-reaches the terminal from it as from any hook. An `rk_job` the app defines,
-for a run of its own inside `rk_build`, is put back inside the `build` job,
-since the kit's run defines one of its own. Run by `bin/release`, which has
-run the preflight already, `bin/package` skips it ("Releasing").
+**An app's builds are package jobs,** make targets in `RK_PACKAGE_JOBS`, one
+for each program or bundle, never a runner of the app's own. Unlike a gate, a
+build is no check, so no gate's record ever spares one, and `make check`
+having passed changes nothing for it. One that fails stops the others at once
+and is named once, with its log:
+
+```text
+    build passed in 0 s
+    app-release FAILED in 9 s (exit 2)
+    tool-release stopped after 9 s
+
+--- app-release failed; its log, 3 lines, /tmp/…/jobs/app-release.log:
+…
+
+1 of 3 jobs failed side by side in 9 s: app-release; stopped: tool-release. Logs: /tmp/…/jobs
+bin/package: app-release failed; nothing was packaged or signed.
+```
+
+Each job's log is `$RK_LOG_DIR/jobs/TARGET.log`, a gate's too, which
+`rk_after_build` may read; the folder goes once the package is written, and
+stays when it fails.
+
+- **`rk_build` only prints the paths of what they make,** relative to the
+  app's root or whole. It runs beside them, as the `build` job, which so passes
+  at once, and never looks at the files, which may be missing still or an
+  earlier build's. The core reads the paths only once every job has passed,
+  and refuses one that is no built binary or `.app` bundle then, naming it.
+- **Every path it prints needs its target in `RK_PACKAGE_JOBS`, and each
+  target must be phony** (`.PHONY` in the Makefile, and in any Makefile it
+  hands the build to). The core can't tell a file built just now from one an
+  earlier build left: a path whose target isn't named, or whose target make
+  takes for up to date, as it does one with no `.PHONY` and a file or folder
+  of its name, ships that earlier build as this commit's.
+- **Each build writes a folder of its own,** as any two jobs do.
+- **Two builds from one generated project** (an Xcode project written from a
+  spec file, say) must see that it is generated once, before either reads it,
+  since each job is a make of its own, so a target both depend on would write
+  it under the other: under a lock, or by one job that generates it, then
+  builds both.
+- **A job is no gate's target and no gate is a job,** so a target runs once.
+  Neither may be `build` or `releasekit-update`, the run's own jobs.
+
+`rk_build` runs in a subshell under `set -e`, its input `/dev/null`, its
+stdout the list of artifacts and its stderr its log; `rk_say` reaches the
+terminal from it as from any hook. An app with one short build may run it
+there instead of naming a job. One that runs its builds there through a runner
+of its own packages as it always did, its `rk_job` put back inside the `build`
+job, since the kit's run defines one of its own; but a build that fails is
+then said twice, by its runner and as `build`, and stops the gates and the
+helper only once its own run has ended.
+
+A tree with changes (`--local`) trusts no record, so every gate runs. Run by
+`bin/release`, which has run the preflight already, `bin/package` skips it
+("Releasing").
 
 **A step of the app's own after the build** (a smoke run of what was built,
 say, which wants a machine the builds no longer load) goes in
 `rk_after_build`, never at the end of `rk_build`, which can't wait for the
-helper. The core runs it once every job has ended, the build and
-`releasekit-update` both built and every gate passed, and before anything
+other jobs. The core runs it once every job has ended, the builds and
+`releasekit-update` all built and every gate passed, and before anything
 is signed, so the slow jobs stay side by side and the step runs alone after
 them. It is given each path `rk_build` printed, in its order, as its
 arguments, and the built helper's path in `RK_UPDATE_BUILT`, exported (empty
@@ -1411,30 +1485,18 @@ reaching the terminal. A non-zero status stops the packaging with that
 status, nothing signed: `bin/package: the app's own step after the build
 failed; nothing was packaged or signed. Its log: PATH`.
 
-**A build of the app's own that the step runs** (its smoke test's, say) is a
-package job, a make target in `RK_PACKAGE_JOBS`: each runs as `make
---no-print-directory TARGET` at the app's root, a job beside the build, the
-gates and `releasekit-update`, every time. Unlike a gate, it is no check, so
-no gate's record ever spares it, and `make check` having passed changes
-nothing for it. A job that fails stops the run as a gate does, and
-`rk_after_build` never runs; once every job has passed, the step runs what
-the jobs built, where the app's Makefile put it:
+**A build that only the step runs** (its smoke test's, say) is a package job
+too, beside the others, though `rk_build` never prints it, since it isn't
+shipped. Once every job has passed, the step runs it where the app's Makefile
+put it; when one fails, `rk_after_build` never runs:
 
 ```bash
-RK_PACKAGE_GATES="sweep specs-optimized"
-RK_PACKAGE_JOBS="smoke-build"                    # make targets, run every time
+RK_PACKAGE_JOBS="tool-release app-release smoke-build"
 rk_after_build() {
   rk_say "Smoke-testing the release build"
   "$root/.build/smoke/smoke" --release "$1" --helper "$RK_UPDATE_BUILT"
 }
 ```
-
-```text
-==> Passed before, on this same tree (commit 0123456789ab), so not run again: make sweep, make specs-optimized
-==> Running beside the build: make smoke-build
-```
-
-A job is no gate's target and no gate is a job, so a target runs once.
 
 **The checkout is read twice:** the commit it is on and whether its files are
 that commit's own (`git status --porcelain` empty, untracked files included
@@ -1821,16 +1883,16 @@ folder each: the runner can't know either.
 
 ```bash
 . "$root/vendor/ReleaseKit/scripts/side-by-side.sh"
-rk_build() {
-  rk_job() { make --no-print-directory "build-$1"; }
-  rk_side_by_side --stop-on-failure "$RK_LOG_DIR" cli app >&3
-  echo "$root/cli/build/example-tool"
-  echo "$root/app/build/Example Tool.app"
+rk_after_build() {
+  rk_job() { "$root/.build/smoke/$1"; }
+  rk_side_by_side --stop-on-failure "$RK_LOG_DIR" windows sync >&3
 }
 ```
 
-`bin/package` and `bin/release` run their own gates this way, so an app's
-hooks call it only for a run of their own, as `rk_build` above does.
+`bin/package` and `bin/release` run an app's gates this way, and
+`bin/package` its builds (`RK_PACKAGE_JOBS`, "Packaging"), so an app's hooks
+call it only for a run of their own, as `rk_after_build` above does, never for
+a build in `rk_build`.
 
 - **`rk_job NAME`** runs one job, a command or several, in a subshell of its
   own under `set -e`, its input `/dev/null`, its stdout and stderr in
@@ -1840,7 +1902,7 @@ hooks call it only for a run of their own, as `rk_build` above does.
   ignores `set -e` in everything the call runs, a job's own subshell
   included, so a job whose failing command isn't its last would pass. It
   refuses such a call. A bare call that fails ends a caller under `set -e`
-  (`rk_build` stops, and its logs stay); to read the status, put
+  (the hook stops, and its logs stay); to read the status, put
   `set +e` around it.
 - **Each `NAME` names its log,** so it can't be empty or hold `/`, and none
   may repeat. `LOGDIR` must exist.
@@ -2098,18 +2160,19 @@ server-test:
   again ("Every check at once"). It writes no record itself: each check's own
   last line does.
 - **Nor run narrowed by a release or a package.** A gate `bin/release` or
-  `bin/package` runs itself is trusted as a record is, and `rk_build`'s own
-  make may read the same variables, so every package or release, a trusted
-  record or not, asks make the same question a gate's last line asks,
-  through `releasekit.mk`'s `releasekit-gate-why` target, and refuses on any
-  answer, before anything runs or builds, a dry run included: `bin/release:
-  the checks wouldn't run as their Makefile says: TOOLS is set in the
-  environment. Unset TOOLS, then release again.` A make option in
-  `MAKEFLAGS` is refused the same way, saying to unset it. With every gate
-  trusted from its record, or none to run, it is asked all the same, since
-  the build still runs; only a release reusing the archive a dry run checked
-  and built, which builds nothing, isn't asked again. A gate without the
-  record line is held to it as well, since the run is the release's own.
+  `bin/package` runs itself is trusted as a record is, and the make of an
+  app's build, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs itself, may
+  read the variables the app names too, so every package or release, a trusted
+  record or not, asks make the same question a gate's last line asks, through
+  `releasekit.mk`'s `releasekit-gate-why` target, and refuses on any answer,
+  before anything runs or builds, a dry run included: `bin/release: the checks
+  wouldn't run as their Makefile says: TOOLS is set in the environment. Unset
+  TOOLS, then release again.` A make option in `MAKEFLAGS` is refused the
+  same way, saying to unset it. With every gate trusted from its record, or
+  none to run, it is asked all the same, since the build still runs; only a
+  release reusing the archive a dry run checked and built, which builds
+  nothing, isn't asked again. A gate without the record line is held to it as
+  well, since the run is the release's own.
 - **A guard against accident, not against forgery.** No option, setting or
   variable of ReleaseKit's skips a check without a record, and only the
   tree, the commit, the kit and the toolchain decide whether a record holds.
@@ -2927,15 +2990,21 @@ a build tool's daemon.
    them. Then `RK_BUILD_MIN_MACOS` when it builds on a newer macOS
    than it runs on, and `RK_ENTITLEMENTS` when code signed with the hardened
    runtime needs entitlements.
-4. Write `bin/package`: name its checks before signing, make targets, in
-   `RK_PACKAGE_GATES`, define `rk_build`, plus `rk_preflight`,
-   `rk_manifest_fields` and `rk_after_build` (a step once everything is
-   built) if needed, then source `package-core.sh "$@"`.
-   `rk_build` only builds, and runs beside the gates: an app that wrote its
-   version or commit into a bundle's `Info.plist` itself stops, since the
-   core stamps each bundle (`RKBuildCommit` for the commit), and what it needs
-   first (a generated project, say) it does itself. Have git ignore what the
-   build and the checks write, or no release goes on ("Packaging").
+4. Write `bin/package`: name its checks before signing in
+   `RK_PACKAGE_GATES` and its builds in `RK_PACKAGE_JOBS`, make targets both,
+   and define `rk_build`, which prints the path of each program and bundle
+   those builds make, plus `rk_preflight`, `rk_manifest_fields` and
+   `rk_after_build` (a step once everything is built) if needed, then source
+   `package-core.sh "$@"`. The core runs the builds side by side with the
+   gates, so the app starts no runner of its own for them, inside `rk_build`
+   or anywhere, and `rk_build` never looks at what they make ("Packaging").
+   Every path `rk_build` prints needs its target in `RK_PACKAGE_JOBS`, and each
+   target must be phony, or an earlier build's file ships as this commit's.
+   Each target only builds, into a folder of its own, and does first what it
+   needs (a generated project, say, written once when two builds read it). An
+   app that wrote its version or commit into a bundle's `Info.plist` itself
+   stops, since the core stamps each bundle (`RKBuildCommit` for the commit).
+   Have git ignore what the builds and the checks write, or no release goes on.
 5. Write `bin/release`: name every check the release runs, make targets, in
    `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
    needed (never to say how to update, which the description says itself),
@@ -2989,8 +3058,8 @@ a build tool's daemon.
    borrows gh's sign-in. `bin/package` already does this for its own checks
    and build. Put `$(RK_CLEAN_ENV)` after it, right in front of every
    `xcodebuild`, `swift build` and `swift test`, and
-   `vendor/ReleaseKit/bin/clean-env` in front of one in a script,
-   `rk_build`'s included; run the app's check of its build under
+   `vendor/ReleaseKit/bin/clean-env` in front of one in a script; run the
+   app's check of its build under
    `vendor/ReleaseKit/test/saved-env`; and name in `RK_CLEAN_KEEP`, in the
    app's own tests, what a stand-in for either tool reads. `releasekit-check`
    names each line that goes without, unless `# RK_NO_CLEAN_ENV: REASON` says
@@ -3004,7 +3073,9 @@ a build tool's daemon.
     specs", never a splitter of its own), and end it, and every
     other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
     targets it ran, naming in `RK_GATE_VARIABLES` every variable those gates
-    read that the environment could set ("A gate's record"). Name its unit
+    read that the environment could set ("A gate's record"), and every one its
+    builds read, such as a `BUILDDIR` that moves where one writes, which would
+    leave an earlier build at the path `rk_build` prints. Name its unit
     checks, app checks and install test in `RK_FULL_CHECK_UNIT`,
     `RK_FULL_CHECK_APP` and `RK_FULL_CHECK_INSTALL`, so `make full-check`
     runs them all, and drop any full check of the app's own ("Every check at
@@ -3098,7 +3169,7 @@ reaches ReleaseKit.
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very tree ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
-| `RK_PACKAGE_JOBS` | package | no (none) | builds of its own beside the build that `rk_after_build` then runs (a smoke test's, say), make targets in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the build, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
+| `RK_PACKAGE_JOBS` | package | no (none) | its builds: a make target for each program and bundle it ships, whose paths `rk_build` prints, and for one only `rk_after_build` runs (a smoke test's, say), in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the others, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, named with its log, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very tree; `--fresh` trusts none ("Releasing") |
@@ -3138,7 +3209,7 @@ reaches ReleaseKit.
 | `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
 | `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
-| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
+| `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's builds make. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's), and in the release description's "Later updates" line ("Releasing"), which `bin/release` reads from the archive's manifest: a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
@@ -3246,8 +3317,8 @@ alone.
 
 | Hook | Called by | When | What it returns |
 |---|---|---|---|
-| `rk_build` | package | as the `build` job, beside the package's gates and `releasekit-update`, in a subshell under `set -e`, its input `/dev/null` and its stderr its job's log | prints each artifact's path, one a line, and nothing else on stdout; it only builds: the core stamps each bundle's version and commit (`RKBuildCommit`); non-zero stops the package, the other jobs too |
-| `rk_after_build ARTIFACT...` | package | once every job of the run has ended (the build, `releasekit-update`, the gates), before anything is signed, in a subshell under `set -e`, its input `/dev/null`, its output in its own log; given each path `rk_build` printed, and `RK_UPDATE_BUILT`, the built helper's path, exported (empty without one) | non-zero stops the package with that status, its log shown ("Packaging") |
+| `rk_build` | package | as the `build` job, beside the app's builds (`RK_PACKAGE_JOBS`), the package's gates and `releasekit-update`, in a subshell under `set -e`, its input `/dev/null` and its stderr its job's log | prints the path of each artifact those builds make, one a line, and nothing else on stdout; the core reads them once every job has passed, so it looks at none, and stamps each bundle's version and commit (`RKBuildCommit`) itself; non-zero stops the package, the other jobs too |
+| `rk_after_build ARTIFACT...` | package | once every job of the run has ended (the builds, `releasekit-update`, the gates), before anything is signed, in a subshell under `set -e`, its input `/dev/null`, its output in its own log; given each path `rk_build` printed, and `RK_UPDATE_BUILT`, the built helper's path, exported (empty without one) | non-zero stops the package with that status, its log shown ("Packaging") |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
 | `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |

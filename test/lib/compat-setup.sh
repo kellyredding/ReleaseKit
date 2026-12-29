@@ -27,9 +27,11 @@
 # run against v0.10.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
-# Two lines came after 0.10, added by hand: test/installer's second line for
-# check 3, what a release run puts back, which every app's install test prints,
-# and the manifest's launch_services, which every assembled installer's app has.
+# Three lines came after 0.10, added by hand: test/installer's second line for
+# check 3, what a release run puts back, which every app's install test prints;
+# the manifest's launch_services, which every assembled installer's app has; and
+# the release description's "Later updates", which every app that ships
+# releasekit-update says.
 # The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
@@ -49,31 +51,7 @@ rkt_fakes "$fakebin"
 # The one real tool beside the system's: approval.sh matches words with jq.
 rkt_jq="$(command -v jq)" || { echo "compat: jq is not installed: brew install jq" >&2; exit 1; }
 ln -s "$rkt_jq" "$fakebin/jq"
-# A swift that builds releasekit-update as a stand-in, a C program for the
-# triple it is given, where Swift's build puts it under the scratch path.
-cat >"$fakebin/swift" <<'EOF'
-#!/bin/bash
-case "${1:-}" in
-  --version) echo "Swift version 6.4.4 (stand-in)"; exit 0 ;;
-  build) ;;
-  *) echo "fake swift: no answer for: swift $*" >&2; exit 1 ;;
-esac
-scratch="" triple="" show=false
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --scratch-path) scratch="$2"; shift ;;
-    --triple) triple="$2"; shift ;;
-    --show-bin-path) show=true ;;
-  esac
-  shift
-done
-bin="$scratch/out/Products/Release"
-if $show; then echo "$bin"; exit 0; fi
-mkdir -p "$bin"
-[ -x "$bin/releasekit-update" ] && exit 0
-printf 'int main(void) { return 0; }\n' | xcrun clang -target "$triple" -x c -o "$bin/releasekit-update" -
-EOF
-chmod +x "$fakebin/swift"
+rkt_fake_swift "$fakebin"
 # An xcodebuild that has every component the app's build needs.
 cat >"$fakebin/xcodebuild" <<'EOF'
 #!/bin/bash

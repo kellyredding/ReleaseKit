@@ -33,6 +33,8 @@ and macOS blocks a browser download of it.
 
 Sample Viewer.app installs into ~/Applications beside the sample-tool command.
 
+Later updates: `sample-tool self-update`.
+
 ## What's new
 
 - The first release of sample-tool, ReleaseKit's stand-in app.

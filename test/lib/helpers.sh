@@ -608,6 +608,35 @@ EOF
   chmod 555 "$dir/gh" "$dir/op" "$dir/security" "$dir/codesign"
 }
 
+# A swift in DIR that builds releasekit-update as a stand-in, a C program for
+# the triple it is given, where Swift's build puts it under the scratch path.
+# Usage: rkt_fake_swift DIR
+rkt_fake_swift() {
+  cat >"$1/swift" <<'EOF'
+#!/bin/bash
+case "${1:-}" in
+  --version) echo "Swift version 6.4.4 (stand-in)"; exit 0 ;;
+  build) ;;
+  *) echo "fake swift: no answer for: swift $*" >&2; exit 1 ;;
+esac
+scratch="" triple="" show=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scratch-path) scratch="$2"; shift ;;
+    --triple) triple="$2"; shift ;;
+    --show-bin-path) show=true ;;
+  esac
+  shift
+done
+bin="$scratch/out/Products/Release"
+if $show; then echo "$bin"; exit 0; fi
+mkdir -p "$bin"
+[ -x "$bin/releasekit-update" ] && exit 0
+printf 'int main(void) { return 0; }\n' | xcrun clang -target "$triple" -x c -o "$bin/releasekit-update" -
+EOF
+  chmod +x "$1/swift"
+}
+
 # A stand-in installed key source at FILE, as another app would install one,
 # logging to RKT_HOOKS that it was sourced and each call. KIND is one of:
 #   full     guarded on ReleaseKit's wait; declares RK_KEY_SOURCE_COMMAND

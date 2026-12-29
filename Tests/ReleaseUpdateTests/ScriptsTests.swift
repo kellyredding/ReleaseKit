@@ -316,7 +316,8 @@ final class ScriptsTests: XCTestCase {
     private static let slowOrder = [
         "test/installer-selftest", "test/install-core-repair-spec", "test/install-core-record-spec", "test/op-ask-spec",
         "test/release-core-refusals-spec",
-        "test/release-core-archive-reuse-spec", "test/gate-record-spec", "test/package-programs-spec",
+        "test/release-core-archive-reuse-spec", "test/release-core-archive-names-spec", "test/gate-record-spec",
+        "test/package-programs-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
         "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
         "test/compat-install-spec", "test/release-core-gate-records-spec", "test/release-core-install-test-spec",

@@ -137,6 +137,16 @@ An app moving from 0.10 changes what this touches:
   answered. An app changes nothing, unless a question it asks, or a test of
   its own, names the app only so: it names it of its own too, "Do you approve
   releasing Sample-Tool?"
+- **A release's description says how to update** ("Releasing"), for every app
+  that ships `releasekit-update`: "Later updates: `example-tool update`.",
+  after the app's own `rk_description_preamble` and before the notes, with the
+  command the app's update already goes by (`RK_UPDATE_COMMAND`). In 0.10 an
+  app that wanted it printed it itself. An app whose `rk_description_preamble`
+  says how to update, in these words or its own, drops that line as it moves,
+  and the whole hook where it printed nothing else. Until it does, the
+  description says it twice, and nothing is refused. Any other app changes
+  nothing, unless a test of its own holds the whole description: it adds the
+  line.
 
 What it adds, each additive:
 
@@ -1709,9 +1719,14 @@ signed.
 
 Only then is it tagged and published, marked latest, its
 description the install steps (through `gh` or `curl`, as `fetch` says, for
-the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, and
-the notes. A failing check stops it, and is fixed, never rerun past. Run again
-after a failure, it finishes what was left.
+the architectures `RK_ARCHS` lists), the app's `rk_description_preamble`, how
+to update, and the notes. How to update is ReleaseKit's own line, the same in
+every app, which no app writes itself: "Later updates: `example-tool
+update`.", the command the one the archive's manifest gives
+`releasekit-update` (`RK_UPDATE_COMMAND`, `RK_TOOL update` unless the app sets
+another). An archive that ships no `releasekit-update` has no update to name,
+so its description has no such line. A failing check stops the release, and is
+fixed, never rerun past. Run again after a failure, it finishes what was left.
 
 `bin/release --dry-run` does all of it up to the tag and stops, leaving the
 verified archive in `dist/`. A real release of the same commit then reuses
@@ -2875,7 +2890,8 @@ a build tool's daemon.
    first (a generated project, say) it does itself.
 5. Write `bin/release`: name every check the release runs, make targets, in
    `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
-   needed, then source `release-core.sh`. End each of those targets with
+   needed (never to say how to update, which the description says itself),
+   then source `release-core.sh`. End each of those targets with
    `@$(RK_GATE_PASSED)`, naming the targets it ran ("A gate's record").
 6. Decide who may release. To release on someone's word, define `rk_approve`,
    with `rk_app_option` for its options, or load an installed approval
@@ -3076,7 +3092,7 @@ reaches ReleaseKit.
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's `rk_build` makes. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
-| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's): a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
+| `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's), and in the release description's "Later updates" line ("Releasing"), which `bin/release` reads from the archive's manifest: a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
@@ -3191,7 +3207,7 @@ alone.
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |
 | `rk_approval_help` | release | for `--help`, after `RK_HELP`, in a subshell under `set -e`; an installed approval source's, or the app's own | prints its lines; its status is ignored |
 | `rk_verify PKG VERSION` | release | once ReleaseKit's verification passes, before the tag, in a subshell; `PKG` is the unpacked archive folder | 0 goes on; anything else stops the release, its own output saying why |
-| `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the notes; non-zero stops the release |
+| `rk_description_preamble VERSION` | release | writing the description, in a subshell | prints Markdown placed after the install steps and before the "Later updates" line and the notes, never saying how to update itself ("Releasing"); non-zero stops the release |
 | `rk_key_source SIGNING LABEL WHAT FETCH FILE` | signing | to get the key, instead of 1Password at this machine | see below |
 | `rk_key_source_possible SIGNING` | `rk_key_source_can_take` | asked whether the key source could take `SIGNING` now, in a subshell under `set -e` (which bash 5 ignores there when the caller tests it in an `if`, so it answers with its status alone); it prints nothing and must end on its own. An installed key source must define it | 0 when it could take it now; anything else, or anything printed, is "it couldn't" |
 | `rk_key_source_way SIGNING LABEL` | signing | once a signing has a key source hook, just before `rk_key_source`, in a subshell under `set -e`, the caller's `set -e` given back as found; it must end on its own. Optional: an app's own hook or an installed key source may define it | prints, on stdout, one line in the key source's own words saying where the key is about to come from, for `LABEL`; its first line is shown on stderr as it is, and nothing when it prints nothing, fails or isn't defined. It runs apart from `rk_key_source`, so nothing it learns reaches the hook, and a source that asks something in both may hear two answers |

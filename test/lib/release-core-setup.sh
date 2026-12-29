@@ -81,6 +81,7 @@ printf '%s\n' \
   'rk_build() {' \
   '  if [ -n "${RKT_THIN:-}" ]; then RK_ARCHS=arm64 rkt_build_once; else rkt_build_once; fi' \
   '  [ -z "${RKT_TOOL_SAYS:-}" ] || rkt_tool_saying "$RKT_TOOL_SAYS" "$RK_LOG_DIR/build/sample-tool"' \
+  '  [ -z "${RKT_BUILD_EDITS:-}" ] || echo "/* an edit */" >>"$RK_ROOT/src/sample-tool.c"' \
   '}' \
   'rk_binary_version() { [ -z "${RKT_BINARY_VERSION:-}" ] || echo "$RKT_BINARY_VERSION"; }' \
   'rkt_tool_saying() {' \

@@ -130,6 +130,11 @@ rkt_check "--start on a clean tree: the commit and the tree's id" \
 : >"$app/untracked"
 rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --start
 rkt_check "--start on a tree with changes: -" eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = -'
+git -C "$app" config status.showUntrackedFiles no
+rkt_run "$app" vendor/ReleaseKit/scripts/gate-record --start
+rkt_check "...a new file alone, and git settings that hide untracked ones: - still" \
+  eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = -'
+git -C "$app" config --unset status.showUntrackedFiles
 rm -f "${app:?}/untracked"
 
 rm -rf "${store:?}"

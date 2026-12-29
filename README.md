@@ -147,6 +147,13 @@ An app moving from 0.10 changes what this touches:
   description says it twice, and nothing is refused. Any other app changes
   nothing, unless a test of its own holds the whole description: it adds the
   line.
+- **A release whose checkout changes while it is being built is refused**
+  ("Packaging"), naming the commit it moved to and each file: 0.10 read both
+  once, before the build, so an edit or a commit made during it shipped marked
+  clean. A `--local` package is marked as built with uncommitted changes
+  instead. An app changes nothing, unless its own build, gates, package jobs or
+  `rk_after_build` write into the checkout: what they write is ignored by git,
+  or the same bytes as what is committed, or no release of it goes on.
 
 What it adds, each additive:
 
@@ -1429,6 +1436,43 @@ rk_after_build() {
 
 A job is no gate's target and no gate is a job, so a target runs once.
 
+**The checkout is read twice:** the commit it is on and whether its files are
+that commit's own (`git status --porcelain` empty, untracked files included
+whatever the person's git settings show, as a gate's record reads the tree),
+before anything builds and again just before the signing, once every job and
+`rk_after_build` have ended and what they built, and each of
+`RK_STAGED_PATHS`, is copied for the archive. So an edit or a commit someone
+else makes in it during a build of minutes never ships marked clean. A release
+is refused, naming what changed:
+
+```text
+bin/package: the checkout changed while it was being built, so what was built isn't commit 0123456789ab; nothing was packaged or signed. Since it began:
+    now on commit ba9876543210
+     M src/example-tool.swift
+  Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it.
+```
+
+A `--local` package goes on, marked as one of a checkout with uncommitted
+changes, on the commit it began on (`"dirty": true` in the manifest), a commit
+made meanwhile included, since what was built is neither's:
+
+```text
+==> The checkout changed while it was being built, so this is marked as 0123456789ab with uncommitted changes. Since it began:
+     M src/example-tool.swift
+```
+
+One that began with changes is marked so already, and nothing more is said. So
+whatever the app's build and checks write in the checkout is ignored by git,
+or comes out the same as what is committed (a project's generated
+`Info.plist`, a lockfile). An edit undone before the second look isn't seen.
+
+Nor is one made after it, while the signing waits for an approval, say. That
+touches nothing that ships but what is read from the checkout only then: each
+`RK_ENTITLEMENTS` plist and `releasekit.conf`, as the code is signed and the
+manifest written, and any file the app's `rk_manifest_fields` or
+`rk_binary_version` reads. So leave those as they are until the package is
+written.
+
 **`RK_INSTALL_TEST` tells the hooks and jobs which run this is:** `true` in
 the run `make install-test` starts, `false` in every other, a real package
 and a release included, whatever the environment held. `rk_build`,
@@ -1685,7 +1729,9 @@ passed on this very tree ("A gate's record"), side by side, each `make
 and packages; `--fresh` trusts no record. A gate that writes into the tree
 stops it, naming the files, and one that wouldn't run as its Makefile says
 (one of `RK_GATE_VARIABLES` set in the environment, a make option in
-`MAKEFLAGS`) is refused before any runs, a trusted record or not.
+`MAKEFLAGS`) is refused before any runs, a trusted record or not. A checkout
+that changes while it is packaged stops it too, naming what changed, before
+anything is signed ("Packaging").
 
 ```text
 ==> Releasing example-tool 1.2.0
@@ -1969,7 +2015,8 @@ server-test:
 - **Only for the clean tree make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
   commit and its tree's id (`git rev-parse 'HEAD^{tree}'`) when the tree is
-  clean (`git status --porcelain` empty, untracked files included), exported
+  clean (`git status --porcelain` empty, untracked files included, whatever
+  the person's git settings show), exported
   (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a gate starts there inherit
   it. The last line reads the tree again. Clean and the same tree: recorded,
   saying `check passed on 0123456789ab: recorded, so its release won't run it
@@ -2887,7 +2934,8 @@ a build tool's daemon.
    `rk_build` only builds, and runs beside the gates: an app that wrote its
    version or commit into a bundle's `Info.plist` itself stops, since the
    core stamps each bundle (`RKBuildCommit` for the commit), and what it needs
-   first (a generated project, say) it does itself.
+   first (a generated project, say) it does itself. Have git ignore what the
+   build and the checks write, or no release goes on ("Packaging").
 5. Write `bin/release`: name every check the release runs, make targets, in
    `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
    needed (never to say how to update, which the description says itself),

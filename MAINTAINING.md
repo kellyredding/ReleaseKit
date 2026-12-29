@@ -131,7 +131,7 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are eighteen files, the release
+- **A spec in parts:** the package specs are nineteen files, the release
   specs thirteen, the signing spec three, the compat spec five, the forwarder
   spec three, the vendor spec three and the install-core spec six,
   `test/package-*-spec`, `test/release-core-*-spec`,
@@ -675,6 +675,21 @@ says how in its README commit.
   helper only through `RK_UPDATE_BUILT`, exported, never the core's own
   names. `test/package-helper-after-spec` proves the two builds still overlap without a
   clock: each waits to see the other start.
+- `bin/package` reads the commit and the files once before it builds and once
+  just before the signing, never between or later: the second read comes after
+  all that builds and after everything staged is copied, `RK_STAGED_PATHS`'
+  files straight from the checkout among it, so no change made until then is
+  missed; and before the signing, whose wait for an approval takes minutes in
+  which an edit seldom touches anything that ships, so reading later would
+  refuse good releases. What is read from the checkout after it does ship, and
+  isn't covered: `RK_ENTITLEMENTS`' files and `releasekit.conf`, which the
+  signing reads, `releasekit.conf` for the manifest too, and whatever files
+  `rk_manifest_fields` and `rk_binary_version` read. It is held to `git status
+  --porcelain`, as a gate's record is, so a build that rewrites a tracked file
+  with its own bytes passes, and one that leaves a new file git doesn't ignore
+  doesn't. Both name `--untracked-files=normal`, or a person's
+  `status.showUntrackedFiles=no` would hide that file. `test/package-tree-spec`
+  holds both ways it ends.
 - `RK_PACKAGE_JOBS` are make targets run as `rk_job` runs a gate, but never
   looked up in a gate's record: they are builds, not checks, so nothing
   vouches for one, and `releasekit-gate-why`, asked of every package, asks

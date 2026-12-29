@@ -217,6 +217,12 @@ tip_never_said CHECK_FAILED "a check failed; nothing was packaged."
 refuses "a check writing into the tree" 1 "the checks modified the working tree" \
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
+# package-tree-spec holds the package to the whole of it.
+refuses "a file edited while the package is built" 1 "the checkout changed while it was being built, so what was built isn't commit" \
+  "${signing[@]}" RKT_BUILD_EDITS=1 bin/release --dry-run
+rkt_check "a file edited while the package is built: named, no archive or stamp left" \
+  eval 'grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && test ! -e "$app/dist/$RKT_ASSET" && test ! -e "$app/dist/.checked-commit"'
+rkt_git -C "$app" checkout -q -- src/sample-tool.c
 
 # --- An installed approval source, loaded in the core's own order -------------
 

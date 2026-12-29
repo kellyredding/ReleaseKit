@@ -415,8 +415,13 @@ fi
 $rkp_preflight && exit 0
 
 cd "$RK_ROOT"
+# The commit and whether the files are its own, read before anything builds and
+# again once everything has been built and staged (rkp_tree_changes, "The
+# checkout again" below). Untracked files are asked for by name, both times: a
+# person's status.showUntrackedFiles=no would hide them.
+rkp_began_on="$(git rev-parse HEAD)"
 rkp_dirty=false
-[[ -n "$(git status --porcelain)" ]] && rkp_dirty=true
+[[ -n "$(git status --porcelain --untracked-files=normal)" ]] && rkp_dirty=true
 if ! $rkp_local && $rkp_dirty; then
   rk_die "the working tree has changes. Commit them, or use --local."
 fi
@@ -531,7 +536,7 @@ if [[ "$rkp_sign" == "op" ]]; then
 fi
 
 rkp_version="$(tr -d '[:space:]' < VERSION)"
-rkp_commit="$(git rev-parse --short=12 HEAD)"
+rkp_commit="$(git rev-parse --short=12 "$rkp_began_on")"
 rkp_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 rkp_built_from="$rkp_commit"
 $rkp_dirty && rkp_built_from+=", uncommitted changes"
@@ -835,6 +840,39 @@ for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_archs "$rkp_artifact"
   rk_check_min_macos "$rkp_artifact"
 done
+
+# --- The checkout again ------------------------------------------------------
+
+# What is no longer as it was when a clean package began, a line each: the
+# commit the checkout is on now, when that moved, and each file git says isn't
+# that commit's, untracked ones included, as a gate's record reads the tree;
+# nothing when both are as they were. 1 when git can't say.
+rkp_tree_changes() {
+  local rkp_now rkp_files
+  rkp_now="$(git rev-parse HEAD)" || return 1
+  rkp_files="$(git status --porcelain --untracked-files=normal)" || return 1
+  [[ "$rkp_now" == "$rkp_began_on" ]] || printf '    now on commit %s\n' "${rkp_now:0:12}"
+  [[ -z "$rkp_files" ]] || printf '%s\n' "$rkp_files" | sed 's/^/    /'
+}
+# Every artifact is stamped with the commit read before minutes of building,
+# and the manifest says whether the files were its own, so both are held to
+# the checkout once everything that builds has ended and everything staged is
+# copied, RK_STAGED_PATHS' files straight from the checkout among it, and
+# before anything is signed. A release is refused; a local package is marked as
+# one of a checkout with changes, on the commit it began on, though the files
+# may be another commit's own by now: what was built is neither's. One that
+# began with changes is marked so already.
+if ! $rkp_dirty; then
+  rkp_changes="$(rkp_tree_changes)" \
+    || rk_die "git couldn't read the checkout again after the build; nothing was packaged or signed."
+  if [[ -n "$rkp_changes" ]] && ! $rkp_local; then
+    rk_die "the checkout changed while it was being built, so what was built isn't commit $rkp_commit; nothing was packaged or signed. Since it began:"$'\n'"$rkp_changes"$'\n'"  Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it."
+  elif [[ -n "$rkp_changes" ]]; then
+    rkp_dirty=true
+    rkp_built_from+=", uncommitted changes"
+    rk_say "The checkout changed while it was being built, so this is marked as $rkp_commit with uncommitted changes. Since it began:"$'\n'"$rkp_changes"
+  fi
+fi
 
 rk_say "Signing $RK_SIGNING_PROGRESS_LABEL ($rkp_sign)"
 # Not logged and not piped: op talks to the 1Password app on the user's

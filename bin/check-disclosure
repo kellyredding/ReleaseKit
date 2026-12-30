@@ -29,4 +29,4 @@ rk_disclosure_advice() {
   echo "An app passes its names in as settings, and an example uses a placeholder (MAINTAINING.md, \"The boundary\")."
 }
 
-. "$(cd "$(dirname "$0")/.." && pwd)/scripts/disclosure-core.sh"
+. "$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)/scripts/disclosure-core.sh"

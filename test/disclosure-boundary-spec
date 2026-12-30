@@ -41,7 +41,7 @@ git -C "$kit" init -q -b main
 echo "the boundary: what is refused, and what passes"
 
 refused=(
-  'a Wombat' 'let wombat = 1' 'wombat-den' 'WombatDen' 'import Quokka' '@testable import QuokkaKit' 'an Okapi' 'com.gryphonexample.tool'
+  'a Wombat' 'com.acme.wombat.tool' 'let wombat = 1' 'wombat-den' 'WombatDen' 'import Quokka' '@testable import QuokkaKit' 'an Okapi' 'com.gryphonexample.tool'
   'Gryphon' 'https://github.com/gryphonexample/OtherKit' 'https://github.com/gryphonexample/ReleaseKit, for Gryphon'
   'Copyright (c) 2026 Gryphon Example, and Gryphon' 'M''ac' 'this m''ac' 'ph''one' 'Andr''oid' 'andr''oid-keystore'
   'pat@''acme.dev' 'release-bot+ci@''mail.acme.co.uk' 'pat@example.com''pany.dev' 'example@example.com, pat@''acme.dev'
@@ -85,6 +85,10 @@ rkt_check "a folder named for an app: refused by its number, the name not shown"
 rm -rf "${kit:?}/Okapi"
 rkt_run "$rkt_tmp" "$kit/bin/check-disclosure"
 rkt_check "none of them: clean" test "$rkt_status/$(tail -n 1 "$rkt_tmp/out")" = 0/clean
+mkdir -p "$rkt_tmp/other/bin" "$rkt_tmp/other/scripts"
+echo 'echo another core; exit 0' >"$rkt_tmp/other/scripts/disclosure-core.sh"
+rkt_run "$kit" env "CDPATH=$rkt_tmp/other" bash bin/check-disclosure
+rkt_check "a CDPATH that leads to another folder: its own core still" eval 'test "$rkt_status" = 0 && rkt_says "looked at 5 files"'
 mv "$HOME/.config/releasekit/private-names.txt" "$rkt_tmp/names"
 rkt_run "$rkt_tmp" "$kit/bin/check-disclosure"
 rkt_check "no list: refused" eval 'test "$rkt_status" = 2 && rkt_says "there'"'"'s no list of private words at ~/.config/releasekit/private-names.txt"'

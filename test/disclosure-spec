@@ -78,6 +78,8 @@ clean() { [ "$rkt_status" = 0 ] && [ "$(tail -n 1 "$rkt_tmp/out")" = clean ] || 
 # Usage: refuses TEXT: exit 2, saying it, and never clean.
 refuses() { [ "$rkt_status" = 2 ] && rkt_says "$1" && ! grep -qx clean "$rkt_tmp/out"; }
 listed() { printf 'listed word (line %s of the list)' "$1"; }
+# Usage: stand_in PROGRAM LINE...: a script of its name, for a PATH with bin first.
+stand_in() { printf '%s\n' '#!/bin/bash' "${@:2}" >"$rkt_tmp/bin/$1"; chmod 755 "$rkt_tmp/bin/$1"; }
 
 echo "disclosure: what is found, and what isn't ($(basename "$(dirname "$shell")")'s bash)"
 
@@ -150,6 +152,34 @@ look
 rkt_check "...and what it says it looked at is what git lists" \
   rkt_says "looked at $( (cd "$app" && { git ls-files -co --exclude-standard; git ls-files -d; } | sort | uniq -u | wc -l | tr -d ' ')) files"
 
+# What a list allows, on a line for each. Two of the words are only here.
+fresh
+put_list 'wombat' 'Gryphon Works' 'Quagga Gryphon' 'Été Works' 'allowed: patsmith' 'allowed: .wombat' 'allowed: Gryphon' \
+  "allowed: Quagga" "allowed: Pat Smith" "allowed: Pat Smith <$mail>" "allowed: $q" 'allowed: /home/''ci' 'allowed: Été Works Example'
+put a "patsmith@""acme.dev" "/Users/""patsmith/x" 'com.acme.wombat.tool' 'the Gryphon Works' 'a Quagga Gryphon' "$mail" "<$mail>" \
+  "$mail, or Pat Smith <$mail>" "${q}0" "http://1$q:80/" 'a.wombat' '.wombats' '/home/''ci2'
+put fine '.wombat' 'ls .wombat/x (.wombat)' "Pat Smith <$mail>, é Pat Smith <$mail>" "http://$q:80/ $q..$q web01-$q" 'cd "/home/''ci" or /home/''ci.' \
+  'Gryphon, Quagga' 'é, Été Works Example'
+look
+rkt_check "what a list allows: no excuse for a longer value that holds it, nor for one beside it" \
+  finds "email address|a:"{1,6,7,8} "home folder|a:"{2,13} "network address|a:"{9,10} "$(listed 1)|a:"{3,11,12} "$(listed 2)|a:4" "$(listed 3)|a:5"
+rkt_check "...and fine wherever it stands by itself and holds the whole of a find" rkt_not_says "    fine:"
+rm -f "${app:?}/a" "${app:?}/fine"
+printf 'check-disclosure-end\n' >"$app/a"
+usual_list
+look --file "$app/a"
+rkt_check "a line like the one every search ends with: no find" clean
+put_list 'disclosure' 'allowed: fine'
+look --file "$app/a"
+rkt_check "...and no excuse for a word in it" finds "$(listed 1)|$app/a:1"
+printf 'zebrafish\302\240\n\302\240 axolotl \302\240\nallowed:\302\240an axolotl\302\240\n' >"$list"
+put a zebrafish axolotl 'an axolotl'
+look
+rkt_check "a listed word with a no-break space at an end: looked for without it" finds "$(listed 1)|a:1" "$(listed 2)|a:2"
+usual_list
+rkt_check "nothing in the script itself stands before an @, where an older check of an app's would find an address" \
+  eval '! grep -qE "[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}" "$rkt_root/scripts/disclosure-core.sh"'
+
 echo "disclosure: at a commit"
 
 fresh
@@ -188,7 +218,19 @@ rkt_check "nothing staged and a plain message: committed" test "$rkt_status" = 0
 put COMMIT 'fix: a' '# narwhal' '# ------------------------ >8 ------------------------' '-zebrafish'
 look_with "GIT_EDITOR=vi" --message "$app/COMMIT"
 rkt_check "with an editor, commit -v's diff isn't the message, and a comment may be" finds "$(listed 6)|the message:2"
+rkt_check "...the one it may be git's own, saying how to have none" rkt_says "git commit -m has none"
+look --message "$app/COMMIT"
+rkt_check "...which with no editor it can't be" eval 'test "$rkt_status" = 1 && rkt_not_says "git commit -m"'
 back
+put axolotl/x 'fine'; git -C "$app" add -A; git -C "$app" commit -q --no-verify -m "in"
+git -C "$app" rm -q axolotl/x
+printf '%s\n' '#!/bin/bash' 'printf "out\n%s\n" "$(cat "$1")" >"$1.new" && mv "$1.new" "$1"' >"$rkt_tmp/editor"
+chmod 755 "$rkt_tmp/editor"
+GIT_EDITOR="$rkt_tmp/editor" commits
+rkt_check "a file whose name is a find, taken out in an editor: refused, saying it may be git's comment" \
+  eval 'test "$rkt_status" = 1 && rkt_says "    the message:" && rkt_says "git commit -m has none"'
+commits -m "out"
+rkt_check "...and with -m: committed" test "$rkt_status" = 0
 git -C "$app" worktree add -q "$rkt_tmp/tree" -b other
 (cd "$rkt_tmp/tree" && echo zebrafish >b && git add b)
 rkt_run "$rkt_tmp/tree" git commit -qm "from a worktree"
@@ -220,6 +262,56 @@ git -C "$app" merge -q --no-commit side >/dev/null 2>&1
 put merged 'zebrafish'; commit "merge"
 look --commits "$by..HEAD"
 rkt_check "a merge: only what it adds itself" eval 'rkt_says "    $id merged:1" && test "$(grep -c "merged:1" "$rkt_tmp/out")" = 1 && rkt_not_says "side:"'
+
+fresh
+put .gitattributes '*.lock binary'
+for on in base side main; do
+  [ "$on" != side ] || git -C "$app" switch -qc side
+  [ "$on" != main ] || git -C "$app" switch -q main
+  put x.lock "$on"; put gone.lock "$on"; printf '%s\0\n' "$on" >"$app/bytes"; ln -sf "$on" "$app/link.lock"; commit "$on"
+done
+git -C "$app" merge -q --no-commit side >/dev/null 2>&1 || :
+printf 'fine\na zebrafish' >"$app/x.lock"; printf 'an okapi\0\n' >"$app/bytes"; : >"$app/empty.lock"; ln -sf to/ocelot "$app/link.lock"
+rm -f "${app:?}/gone.lock"; commit "merge"
+look --commits HEAD~1..HEAD
+rkt_check "a merge's own binary, by its bytes or by .gitattributes: read whole, by its lines" \
+  finds "$(listed 3)|$id x.lock:2" "$(listed 8)|$id bytes:1" "$(listed 9)|$id link.lock:1"
+stand_in git 'case "$*" in *"cat-file blob"*) echo fine; exit 1 ;; esac' "exec '$(type -P git)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH" --commits HEAD~1..HEAD
+rkt_check "...and refused where git can't give the whole of it" refuses "couldn't be read"
+rm -f "${rkt_tmp:?}/bin/git"
+
+fresh
+put a zebrafish; commit "bad"; bad="$id"
+rm -f "${app:?}/a"; commit "gone"
+git -C "$app" replace "$bad" "$bad~1"
+look --commits HEAD
+rkt_check "a commit replaced here alone, by git replace: read as it is pushed" finds "$(listed 3)|$bad a:1"
+git -C "$app" replace -d "$bad" >/dev/null
+echo "$(git -C "$app" rev-parse HEAD) $(git -C "$app" rev-parse HEAD~2)" >"$app/.git/info/grafts"
+look --commits HEAD
+rkt_check "...or left out by a graft: the same" finds "$(listed 3)|$bad a:1"
+
+fresh
+export GIT_COMMITTER_NAME=Pangolin; commit "by hand"; export GIT_COMMITTER_NAME=Example
+look --commits HEAD~1..HEAD
+rkt_check "the committer, where the author is another" finds "$(listed 7)|$id the committer:1"
+put 'fixtures/a"b' 'http://host'; put $'tab\there' 'zebrafish'; put 'back\slash' 'zebrafish'; commit "names git puts in quotes"
+look --commits HEAD~1..HEAD
+rkt_check "a name git puts in quotes: shown, and held to a rule for some files, as it is" \
+  finds "host in a fixture|$id fixtures/a\"b:1" "$(listed 3)|$id tab here:1" "$(listed 3)|$id back\\slash:1"
+put turns 'fine'; commit "a file"
+ln -sf /somewhere/quokka "$app/turns"; commit "a link"
+look --commits HEAD~1..HEAD
+rkt_check "a file that became a link: one file, its target read" \
+  eval 'finds "$(listed 5)|$id turns:1" && rkt_says "looked at 1 commits, 1 messages, 1 changed files"'
+stand_in git 'case "$*" in *--patch*) head -n 1 | '"'$(type -P git)'"' "$@" ;; *) exec '"'$(type -P git)'"' "$@" ;; esac'
+look_with "PATH=$rkt_tmp/bin:$PATH" --commits HEAD~2..HEAD
+rkt_check "fewer commits read than git counts: refused" refuses "git lists 2 commits and 1 were read"
+stand_in git 'case "$*" in *--patch*) '"'$(type -P git)'"' "$@" | sed "s/message\$/none/" ;; *) exec '"'$(type -P git)'"' "$@" ;; esac'
+look_with "PATH=$rkt_tmp/bin:$PATH" --commits HEAD~2..HEAD
+rkt_check "...or fewer messages" refuses "git lists 2 messages and 0 were read"
+rm -f "${rkt_tmp:?}/bin/git"
 
 echo "disclosure: a push, and a whole history"
 
@@ -256,6 +348,10 @@ pushes main:refs/heads/plain
 rkt_check "a branch of commits already there: pushed" eval 'test "$rkt_status" = 0 && rkt_says "looked at 0 commits, 0 messages, 0 changed files, 1 branches"'
 pushes --delete plain
 rkt_check "a deletion: pushed" test "$rkt_status" = 0
+rkt_run "$app" git push -q "$rkt_tmp/origin.git" main:refs/heads/plain
+cat "$rkt_tmp/out" >>"$rkt_tmp/everything"
+rkt_check "a push to an address: refused, saying to push by name, and not the address" \
+  eval 'test "$rkt_status" != 0 && rkt_says "push to a remote by its name" && ! grep "^check-disclosure" "$rkt_tmp/out" | grep -qF "$rkt_tmp"'
 
 git clone -q "$rkt_tmp/origin.git" "$rkt_tmp/clone"
 app="$rkt_tmp/clone"
@@ -278,7 +374,6 @@ echo "disclosure: refused, never clean"
 
 fresh
 put a 'fine'; put b 'fine'; commit "b"
-stand_in() { printf '%s\n' '#!/bin/bash' "${@:2}" >"$rkt_tmp/bin/$1"; chmod 755 "$rkt_tmp/bin/$1"; }
 look_with "PATH=/usr/bin:/bin"
 rkt_check "no rg" refuses "ripgrep (rg) isn't installed"
 for ends in 'exit 1' 'exit 0'; do
@@ -289,7 +384,25 @@ done
 stand_in rg 'case "$*" in *--no-unicode*) exit 1 ;; esac' "exec '$(command -v rg)' \"\$@\""
 look_with "PATH=$rkt_tmp/bin:$PATH"
 rkt_check "an rg that breaks at one search" refuses 'the search for "anything private"'
+put a 'example@example.com'
+for ends in 'exit 1' 'exit 0'; do
+  stand_in rg "case \"\$*\" in *--invert-match*) $ends ;; esac" "exec '$(type -P rg)' \"\$@\""
+  look_with "PATH=$rkt_tmp/bin:$PATH"
+  rkt_check "...at what a kind allows, with $ends" refuses 'what "email address" allows couldn'"'"'t be told'
+done
+put a 'a zebrafish'; put_list zebrafish 'allowed: a zebrafish'
+look
+rkt_check "...(only what the list allows: clean)" clean
+stand_in rg 'case "$*" in *longest*) exit 1 ;; esac' "exec '$(type -P rg)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH"
+rkt_check "...and at what a list allows" refuses 'the search for "what the lists allow"'
+usual_list
 rm -f "${rkt_tmp:?}/bin/rg"
+printf '%s\n' '--replace=fine' '--max-count=1' >"$rkt_tmp/ripgreprc"
+put a 'fine' 'zebrafish'
+look_with "RIPGREP_CONFIG_PATH=$rkt_tmp/ripgreprc"
+rkt_check "a person's own settings for rg: not read" finds "$(listed 3)|a:2"
+put a 'fine'
 stand_in git 'case "$*" in *--patch*) '"'$(command -v git)'"' "$@" | sed "/^diff --git b b/d" ;; *) exec '"'$(command -v git)'"' "$@" ;; esac'
 look_with "PATH=$rkt_tmp/bin:$PATH"
 rkt_check "fewer files read than git lists" refuses "git lists 3 files and 2 were read"
@@ -330,7 +443,12 @@ done
 for mode in "--file $app/a" "--commits HEAD" --history --release; do
   # shellcheck disable=SC2086 # the same
   look_with "RK_NO_PRIVATE_LIST=1" $mode
-  rkt_check "...counting for nothing with ${mode%% *}" test "$rkt_status" = 2
+  rkt_check "...counting for nothing with ${mode%% *}, which doesn't offer it" eval 'test "$rkt_status" = 2 && rkt_not_says RK_NO_PRIVATE_LIST'
+done
+for mode in "" --staged "--message $app/a"; do
+  # shellcheck disable=SC2086 # the same
+  look $mode
+  rkt_check "...and offered${mode:+ with ${mode%% *}} where it counts" eval 'test "$rkt_status" = 2 && rkt_says "RK_NO_PRIVATE_LIST=1"'
 done
 mv "$list.away" "$list"
 put a 'zebrafish'
@@ -347,6 +465,9 @@ git init -q "$rkt_tmp/elsewhere"
 fresh; put a 'zebrafish'
 rkt_run "$rkt_tmp/elsewhere" "$shell" "$app/scripts/check-disclosure.sh"
 rkt_check "run from another repository: its own is read" finds "$(listed 3)|a:1"
+mkdir "$rkt_tmp/elsewhere/scripts"; echo fine >"$rkt_tmp/elsewhere/scripts/a"
+rkt_run "$app" env "CDPATH=$rkt_tmp/elsewhere" "$shell" scripts/check-disclosure.sh
+rkt_check "...and with a CDPATH that leads to another" finds "$(listed 3)|a:1"
 look_with "GIT_DIR=$rkt_tmp/elsewhere/.git"
 rkt_check "git told to work on another" refuses "git is working on another repository"
 mkdir -p "$rkt_tmp/no-git/scripts"
@@ -422,6 +543,17 @@ for file in "${many[@]}"; do echo fine; done | (cd "$app/.git/look/1" && split -
 echo zebrafish >"${many[499]}"
 lone "${many[@]}"
 rkt_check "500 files at once, the last one read" eval 'finds "$(listed 3)|${many[499]}:1" && rkt_says "looked at 500 files"'
+lone "${many[@]}" "${many[@]:498}"
+rkt_check "...and more than one cat is given" eval 'finds "$(listed 3)|${many[499]}:1" && rkt_says "looked at 502 files"'
+printf 'one\nzebrafish' >"$app/no-end"; : >"$app/empty"; printf 'z\0e\0b\0r\0a\0f\0i\0s\0h\0\n\0' >"$app/wide"
+printf 'one\n\002\037the message\0370\037\037message\nzebrafish\n' >"$app/posing"; put - zebrafish; put a=b zebrafish
+lone no-end empty wide posing - a=b "$app/blank"
+rkt_check "each file's lines its own: one with no end, an empty one, one of bytes, one posing as another part, odd names" \
+  finds "$(listed 3)|no-end:2" "$(listed 3)|wide:1" "$(listed 3)|posing:3" "$(listed 3)|-:1" "$(listed 3)|a=b:1"
+stand_in cat 'shift 2' "exec '$(type -P cat)' \"\$@\""
+rkt_run "$app" env "PATH=$rkt_tmp/bin:$PATH" bash "$app/.git/look/script" --file "$app/no-end" "$app/blank"
+rkt_check "fewer files read than were given: refused" refuses "2 files were given and 1 were read"
+rm -f "${rkt_tmp:?}/bin/cat"
 lone "$app/blank"
 rkt_check "nothing to find: clean, exit 0" clean
 lone "$app/blank" "$app/nothing"
@@ -431,6 +563,43 @@ for args in "--file" "--nope" "--message" "--staged x"; do
   look $args
   rkt_check "usage, exit 2: $args" refuses "usage: check-disclosure.sh"
 done
+
+echo "disclosure: how many programs it starts"
+
+# Only these are on its PATH, so one it starts that isn't counted fails it. Each
+# gives back the PATH it had: a program here may look for the next of its name.
+mkdir "$rkt_tmp/counted"
+for program in git rg awk tr cat sed rm cp mkdir mktemp touch; do
+  printf '%s\n' '#!/bin/bash' "echo $program >>'$rkt_tmp/starts'" "PATH='$PATH'" "exec '$(type -P "$program")' \"\$@\"" >"$rkt_tmp/counted/$program"
+  chmod 755 "$rkt_tmp/counted/$program"
+done
+# Usage: starts MOST STATUS [ARG]...
+starts() {
+  local count
+  : >"$rkt_tmp/starts"
+  look_with "PATH=$rkt_tmp/counted" "${@:3}"
+  count="$(wc -l <"$rkt_tmp/starts" | tr -d ' ')"
+  [ "$count" -gt 0 ] && [ "$count" -le "$1" ] && [ "$rkt_status" = "$2" ] || { echo "        $count programs, exit $rkt_status" >&2; return 1; }
+}
+fresh
+put a fine; git -C "$app" add a
+rkt_check "a commit of one file: 15 at most" starts 15 0 --staged
+echo "a plain one" >"$rkt_tmp/message"
+rkt_check "...its message: 13" starts 13 0 --message "$rkt_tmp/message"
+commit "a"
+rkt_check "a small repository: 28" starts 28 0
+for i in 1 2 3 4 5 6 7 8 9; do put "f$i" fine; commit "$i"; done
+rkt_check "...no more for ten times its files" starts 28 0
+rkt_check "ten commits: 28" starts 28 0 --commits HEAD~10..HEAD
+rkt_check "a file given: 14" starts 14 0 --file "$app/a"
+rkt_check "...no more for ten" starts 14 0 --file "$app/a" "$app"/f?
+for i in $(seq 100); do echo "made-up-$i-word"; done >"$list"
+echo 'allowed: a made-up-50-word' >>"$list"
+put a 'a made-up-50-word'
+rkt_check "100 listed words, one of them allowed where it stands: 50" starts 50 0
+put a 'the made-up-50-word'
+rkt_check "...and one found: 50" starts 50 1
+usual_list
 
 # The path of the one file named for a word is the caller's own, above.
 for word in "${words[@]}" "$q" "$mail" Pangolin; do

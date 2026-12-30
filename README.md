@@ -1035,9 +1035,17 @@ rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /User
 ```
 
 - **What is fine matches the whole of what was found,** so it never excuses the
-  rest of its line, nor a file by its name. A list can hold what is fine too:
-  `allowed: TEXT`, those very words. A pattern is ripgrep's, any case and by
-  bytes, and is written so it doesn't find itself (`l[o]cal`).
+  rest of its line, nor a file by its name. A pattern is ripgrep's, any case and
+  by bytes, and is written so it doesn't find itself (`l[o]cal`).
+- **Leave `.invalid` addresses out of what is fine:** a landing tool may test the
+  script with one, and stops every landing when it isn't found.
+- **A list can hold what is fine too,** `allowed: TEXT`: those very words, with no
+  letter, digit or `_` touching them, and only for a find that lies wholly within
+  them. So `allowed: example-tool` excuses neither an address nor a home folder
+  that holds it.
+- **A list needs `allowed: Name <address>` for its commits' author,** as git
+  writes one, or `--push` and `--commits` refuse every commit. That address by
+  itself, in a file, is still a find.
 - **`rk_disclosure_local_hosts KIND [HOST]…`** is a machine's name ending in
   `.local`. It, the emails and the homes let `settings.local.json`,
   `icon@2x.png` and `ui/home/Screen.swift` through by themselves.
@@ -1045,10 +1053,16 @@ rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /User
   count. In a list of patterns, each is looked for as a pattern and as written.
   The variable names another file for one run. A missing or empty list, or a
   line that is no pattern, is refused.
+- **Binary files are searched too,** and a short word turns up in one by chance:
+  in a list of patterns, give it a `\b` on each side.
 - **On a machine with no list,** such as that of someone building a public app,
   `RK_NO_PRIVATE_LIST=1 make check` goes on without it for that run, and says
-  the words weren't looked for. It counts only by hand and at a commit, and is
-  refused where the lists are.
+  the words weren't looked for. It counts only by hand and at a commit, where a
+  refusal offers it, and is refused where the lists are.
+- **Not found:** an IPv6 address, a home folder joined by dashes
+  (`-Users-example-app`), and an address that reads as a version or a drawing's
+  numbers: `192.0.2.5-50`, `192.0.2.5-2030-01-02.log`, `-192.0.2.5`,
+  `host--192.0.2.5`, `ip.192.0.2.5`, `db1-192.0.2.5`, `192.0.2.5.80`.
 - **It exits** 0 for clean, 1 for a find, and 2 when anything couldn't be
   searched, which is never clean.
 
@@ -1072,7 +1086,8 @@ scripts/check-disclosure.sh --commits "$base..HEAD" || exit 1
 
 A hook runs only where `git config core.hooksPath .githooks` has turned it on,
 so a landing script calls the check itself. A word added in one commit and
-taken out in the next is found, and so is one in a message.
+taken out in the next is found, and so is one in a message. A push to an address
+instead of a remote's name is refused, since git can't tell what is there already.
 
 **Every release runs it,** `bin/release` itself, before anything is built: over
 the whole tree with the app's own lists, whatever a gate's record, a variable

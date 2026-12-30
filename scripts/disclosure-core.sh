@@ -22,6 +22,8 @@
 set -euo pipefail
 # Bytes, so that no file's encoding stops a tool partway.
 export LC_ALL=C
+# A push sends the commits themselves, never what `git replace` or a graft shows here.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 [ "${1:-}" = --push ] || exec </dev/null
 
 # Says why nothing was proved. Never quotes an argument, a term or a path from
@@ -51,7 +53,7 @@ rk_disclosure_addresses() {
 }
 
 # The next three each let one everyday file name through, and nothing beside it:
-# icon@2x.png, ui/home/Screen.swift, and settings.local.json or .env.local.
+# an @2x.png name, ui/home/Screen.swift, and settings.local.json or .env.local.
 
 # Usage: rk_disclosure_emails KIND [ALLOWED]...
 rk_disclosure_emails() {
@@ -64,6 +66,7 @@ rk_disclosure_homes() {
   local folder allowed=()
   for folder in "${@:2}"; do allowed+=(".?/[^/]+/(?:$folder)\\.?"); done
   rk_disclosure_kind "$1" "" '((?-i)/Us[e]rs|(?-i)(^|[^A-Za-z0-9_.-])/h[o]me)/(?i)[a-z0-9_][a-z0-9._-]*' ${allowed[@]+"${allowed[@]}"}
+  rkd_reads[${#rkd_reads[@]} - 1]=home
 }
 
 # Usage: rk_disclosure_local_hosts KIND [HOST]...: a machine's name on its own
@@ -90,7 +93,7 @@ rk_disclosure_references() {
 rkd_git() {
   git -c core.quotePath=false -c diff.suppressBlankEmpty=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
 }
-rkd_diff=(--unified=0 --patch --text --no-renames --no-color --no-ext-diff --no-textconv
+rkd_diff=(--unified=0 --patch --full-index --text --no-renames --no-color --no-ext-diff --no-textconv
   --src-prefix= --dst-prefix= --submodule=short --ignore-submodules=none)
 
 # Usage: rkd_part COMMIT WHAT NUMBER NAME HOW: a line starting \002, before each
@@ -140,6 +143,19 @@ rkd_read() {
       }
       return line
     }
+    # The whole of a file git shows no lines of. Its last line proves it was read.
+    function whole(id,   read, line, held, n) {
+      if (id ~ /^0+$/) return
+      if (id !~ /^[0-9a-f]+$/) exit 1
+      read = "(git cat-file blob " id " 2>/dev/null && printf \"\\nread\") | tr \"\\0\" \"\\001\""
+      while ((read | getline line) > 0) {
+        if (n) put(held, n)
+        if (n && link) spaced(held, n)
+        held = line; n++
+      }
+      close(read)
+      if (held != "read") exit 1
+    }
     BEGIN { text = out "/text"; places = out "/places"; printf "" >text; printf "" >places }
 
     /^\002/ {
@@ -156,6 +172,7 @@ rkd_read() {
       sub(/^ /, "")
       put($0, ++at)
       if (how != "message") next
+      if (/^#/) print at >(out "/comments")
       spaced($0, at)
       if ($0 ~ /^[ \t\r]*$/) { unwrap(); next }
       gsub(/[ \t\r]+/, " "); sub(/^ /, ""); sub(/ $/, "")
@@ -182,6 +199,13 @@ rkd_read() {
       next
     }
     / 120000$/ && !hunk { link = 1 }
+    /^index / && !hunk { id = $2; sub(/^.*\.\./, "", id) }
+    # MEASURED (git 2.54): for a merge, --text counts for nothing.
+    /^Binary files / && !hunk {
+      if (unnamed) named(-2)
+      whole(id)
+      next
+    }
     /^new file mode / && !hunk { named(-1); next }
     /^@@/ {
       if (unnamed) named(-2)
@@ -193,17 +217,17 @@ rkd_read() {
       lines = n + 0
       for (i = 1; i <= j; i++) { key = joined_key[i]; write(joined[i], joined_at[i]) }
       print end >text
-      print seen["diff"] + 0, seen["message"] + 0, files + 0, seen["name"] + 0, lines, n + 1 >(out "/counts")
+      print seen["diff"] + 0, seen["message"] + 0, files + 0, seen["name"] + 0, seen["text"] + 0, lines, n + 1 >(out "/counts")
     }'
 }
-rkd_counted() { read -r rkd_commits rkd_messages rkd_changed rkd_refs rkd_lines rkd_last <"$rkd_work/counts"; }
+rkd_counted() { read -r rkd_commits rkd_messages rkd_changed rkd_refs rkd_whole rkd_lines rkd_last <"$rkd_work/counts"; }
 
 # The repository this script is in, wherever it is run from. A hook is given
 # GIT_DIR, which must be that one's.
 rkd_own_repository() {
   local here="${BASH_SOURCE[0]}" told="${GIT_DIR:-}" own up inside
   case "$here" in */*) here="${here%/*}" ;; *) here=. ;; esac
-  cd "$here/.." || rkd_refuse "its own folder can't be entered"
+  CDPATH='' cd -- "$here/.." || rkd_refuse "its own folder can't be entered"
   [ -z "$told" ] || told="$(git rev-parse --absolute-git-dir 2>/dev/null)" || told=none
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
   # In .git, where a lone copy may be, git gives --show-cdup no line at all.
@@ -332,8 +356,33 @@ rkd_push() {
     echo "private details: nothing but deletions is being pushed"
     exit 0
   fi
+  # For an address, git gives that in a remote's name's place, and no commit is
+  # known to be there already.
+  case $'\n'"$(rkd_git remote)"$'\n' in
+    *$'\n'"$1"$'\n'*) ;;
+    *) rkd_refuse "this push is to an address, so what is published there already can't be told: push to a remote by its name (git remote add NAME ADDRESS)" ;;
+  esac
   rkd_history "${revisions[@]}" --not --remotes="$1"
   rkd_ref_lookup="Its number, N, is its place in this push."
+}
+
+# Each file's text after a part's line, by one cat for them all. That line has
+# rkd_end before it, so that no file given can hold one.
+rkd_texts() {
+  local path shown number=0 all=()
+  for path in "$@"; do
+    number=$((number + 1)) shown="${path//$'\n'/ }"
+    # A file may end partway along a line.
+    { [ "$number" = 1 ] || echo; printf %s "$rkd_end"; rkd_part "" "$shown" 0 "$shown" text; } >"$rkd_work/part.$number" || return 1
+    case "$path" in /*) ;; *) path="./$path" ;; esac
+    all+=("$rkd_work/part.$number" "$path")
+    # A thousand names at a time stay within what one program can be given.
+    [ $((number % 500)) = 0 ] || [ "$number" = $# ] || continue
+    cat "${all[@]}" || return 1
+    all=()
+  done | tr '\0' '\001' | awk -v mark="$rkd_end" '
+    index($0, mark) == 1 { print substr($0, length(mark) + 1); next }
+    { print " " $0 }'
 }
 
 # Usage: rkd_given PATH...: a message, or any file, shown by the path given.
@@ -343,20 +392,19 @@ rkd_given() {
     number=$((number + 1))
     [ -f "$path" ] && [ -r "$path" ] || rkd_refuse "file $number of those given can't be read"
   done
-  for path in "$@"; do
-    if [ "$rkd_mode" = --file ]; then
-      rkd_part "" "${path//$'\n'/ }" 0 "${path//$'\n'/ }" text
-      rkd_indent <"$path" || return 1
-    else
-      # With an editor, git cuts commit -v's diff off at this line. Every other
-      # line is read, a comment's too: only git knows which it will keep.
-      rkd_part "" "the message" 0 "" message
-      if [ "${GIT_EDITOR:-}" = : ]; then cat "$path"; else sed '/^. -\{24\} >8 -\{24\}$/,$d' "$path"; fi | rkd_indent || return 1
-    fi
-  done | rkd_read || rkd_refuse "a file given couldn't be read"
-  rkd_counted
   rkd_looked="$number files"
   [ "$rkd_mode" = --file ] || rkd_looked="the commit's message"
+  if [ "$rkd_mode" = --file ]; then
+    rkd_texts "$@"
+  else
+    # With an editor, git cuts commit -v's diff off at this line. Every other
+    # line is read, a comment's too: only git knows which it will keep.
+    rkd_part "" "the message" 0 "" message
+    if [ "${GIT_EDITOR:-}" = : ]; then cat "$1"; else sed '/^. -\{24\} >8 -\{24\}$/,$d' "$1"; fi | rkd_indent
+  fi | rkd_read || rkd_refuse "a file given couldn't be read"
+  rkd_counted
+  [ "$rkd_mode" = --message ] || [ "$rkd_whole" = "$number" ] \
+    || rkd_refuse "$number files were given and $rkd_whole were read, so nothing is proved clean"
 }
 
 # --- Searching it --------------------------------------------------------------
@@ -364,17 +412,13 @@ rkd_given() {
 # rg's own message is dropped: it can quote a term.
 rkd_rg() { rg --no-config --color never --no-heading --encoding none --text "$@" 2>/dev/null; }
 
-# Every search also looks for this, the last line of what it reads. So rg always
-# finds something, and one that broke or stopped early, whatever it exits
-# with, is told from one that found nothing.
-rkd_end=check-disclosure-end
-
-# Usage: rkd_search WHAT LAST FILE ARG...: rg's numbered lines in rkd_hits, less
-# that last one, LAST of FILE.
+# Usage: rkd_search WHAT LAST FILE ARG...: what rg finds in rkd_hits, each as
+# LINE:COLUMN:TEXT, less that last one, LAST of FILE. It is asked for first, so
+# that a pattern for nothing at all can't take its place.
 rkd_search() {
-  rkd_hits="$(rkd_rg --line-number "${@:4}" --regexp "^$rkd_end\$" -- "$3")" || rkd_hits=""
+  rkd_hits="$(rkd_rg --line-number --column --regexp "^$rkd_end\$" "${@:4}" -- "$3")" || rkd_hits=""
   case $'\n'"$rkd_hits" in
-    *$'\n'"$2:$rkd_end") rkd_hits="${rkd_hits%"$2:$rkd_end"}" ;;
+    *$'\n'"$2:1:$rkd_end") rkd_hits="${rkd_hits%"$2:1:$rkd_end"}" ;;
     *) rkd_refuse "the search for \"$1\" couldn't be made, so nothing is proved clean" ;;
   esac
 }
@@ -401,17 +445,18 @@ rkd_list() {
   case "$5" in any-case) ;; exact-case) start="(?:" ;; *) rkd_refuse "RK_PRIVATE_LISTS says neither any-case nor exact-case for $shown" ;; esac
   local at="${#rkd_lists[@]}"
   # A word is looked for as it is written, and in a list of patterns as one too.
-  # What an "allowed:" line gives is fine wherever it stands, those very words.
+  # What an "allowed:" line gives is fine by itself, those very words. A no-break
+  # space (\302\240) at an end can't be seen, and would keep a word from matching.
   awk -v form="$4" -v start="$start" -v allowed="$rkd_work/allowed" -v terms="$rkd_work/terms.$at" -v numbers="$rkd_work/numbers.$at" '
     BEGIN { printf "" >terms; printf "" >numbers }
     NR == 1 { sub(/^\357\273\277/, "") }
-    { gsub(/^[ \t\r\f\v]+|[ \t\r\f\v]+$/, "") }
+    { gsub(/^([ \t\r\f\v]|\302\240)+|([ \t\r\f\v]|\302\240)+$/, "") }
     /^#/ || $0 == "" { next }
     {
-      fine = sub(/^allowed:[ \t]*/, "")
+      fine = sub(/^allowed:([ \t]|\302\240)*/, "")
       word = $0
       gsub(/[][\\.*^$+?(){}|#&~-]/, "\\\\&", word)
-      if (fine) { if (word != "") print word >>allowed; next }
+      if (fine) { if (word != "") print "\\b{start-half}" word "\\b{end-half}" >>allowed; next }
       print start (form == "patterns" ? "(?:" $0 ")|" : "") word ")" >terms
       print NR >numbers
     }' "$list" || rkd_refuse "the list of private words, $shown, can't be read"
@@ -453,20 +498,45 @@ rkd_addresses() {
     # after a dot, as netstat prints one.
     function is_address(piece) { return piece ~ ("^([A-Za-z][A-Za-z][A-Za-z]+\\.)*" quad "(\\.([^0-9].*|[0-9]{4,5})?)?$") }
     {
-      n = index($0, ":"); run = substr($0, n + 1); sub(/^(%..|\\.)/, "", run)
-      gsub(/\.\.+/, " ", run)
-      parts = split(run, part, " ")
+      n = index($0, ":"); run = substr($0, n + 1); at = run + 0
+      sub(/^[0-9]+:/, "", run)
+      # What parts two addresses gives way to as many spaces: each keeps its column.
+      gsub(/\.\./, "  ", run); gsub(/ \./, "  ", run)
+      if (match(run, /^(%..|\\.)/)) run = substr("   ", 1, RLENGTH) substr(run, RLENGTH + 1)
+      parts = split(run, part, / /)
       for (p = 1; p <= parts; p++) {
         count = split(part[p], piece, "-")
         for (i = 1; i <= count; i++) {
+          from = at; at += length(piece[i]) + (i < count)
           if (!is_address(piece[i])) continue
           if (i > 1 && piece[i - 1] !~ /(^|\.)([A-Za-z][A-Za-z]+|[A-Za-z][A-Za-z][A-Za-z]+[0-9]+)$/ && !is_address(piece[i - 1])) continue
           if (i < count && piece[i + 1] ~ /^[0-9.]/ && !is_address(piece[i + 1])) continue
           match(piece[i], quad)
-          print substr($0, 1, n) substr(piece[i], RSTART, RLENGTH)
+          print substr($0, 1, n) from + RSTART - 1 ":" substr(piece[i], RSTART, RLENGTH)
         }
+        at++
       }
     }')"$'\n' || rkd_refuse "an address couldn't be read"
+}
+
+# Drops from rkd_hits each find that an "allowed:" text holds the whole of. A
+# home's own shape can take in the character before it and a full stop.
+# Usage: rkd_excuse WHAT READS
+rkd_excuse() {
+  [ -n "$rkd_fine" ] && [ -n "$rkd_hits" ] || return 0
+  rkd_hits="$(printf '%s\n%s' "$rkd_fine" "$rkd_hits" | awk -v reads="$2" '
+    $0 == "" { hits = 1; next }
+    {
+      line = $0 + 0; rest = substr($0, index($0, ":") + 1); from = rest + 0
+      sub(/^[0-9]+:/, "", rest); to = from + length(rest)
+      if (!hits) { n = ++held[line]; start[line, n] = from; end[line, n] = to; next }
+      if (reads == "home") {
+        if (rest !~ /^\//) from++
+        if (rest ~ /\.$/) to--
+      }
+      for (i = 1; i <= held[line]; i++) if (start[line, i] <= from && to <= end[line, i]) next
+      print
+    }')" || rkd_refuse "what the lists allow for \"$1\" couldn't be told"
 }
 
 # Usage: rkd_keep KIND FILES LISTED: notes each line in rkd_hits, of "few".
@@ -478,19 +548,42 @@ rkd_keep() {
 }
 
 # One search of the whole text finds the few lines that hold anything, for each
-# kind, or each term, to be looked for in alone. Usage: rkd_few WHAT ARG...
+# kind, or each term, to be looked for in alone, and in rkd_fine where what the
+# lists allow stands in them. Usage: rkd_few WHAT ARG...
 rkd_few() {
   rkd_search "$1" "$rkd_last" "$rkd_work/text" "${@:2}"
   [ -n "$rkd_hits" ] || return 1
   rkd_before="$rkd_after"
-  rkd_n="$(printf '%s%s\n' "$rkd_hits" "0:$rkd_end" | awk -v few="$rkd_work/few" -v lines="$rkd_work/lines" '
-    { i = index($0, ":"); print substr($0, 1, i - 1) >>lines; print substr($0, i + 1) >few }
+  rkd_n="$(printf '%s%s\n' "$rkd_hits" "0:1:$rkd_end" | awk -v few="$rkd_work/few" -v lines="$rkd_work/lines" '
+    { print $0 + 0 >>lines; sub(/^[0-9]+:[0-9]+:/, ""); print >few }
     END { print NR }')"
   rkd_after=$((rkd_before + rkd_n))
+  rkd_fine=""
   [ -s "$rkd_work/allowed" ] || return 0
-  # What this leaves is searched next, and has to end as "few" does.
-  rkd_rg --passthru --no-line-number --replace ' ' --file "$rkd_work/allowed" -- "$rkd_work/few" >"$rkd_work/left" || :
-  mv -f "$rkd_work/left" "$rkd_work/few"
+  # rg takes the first of two that start together, which has to be the longer.
+  awk '
+    { text[NR] = $0; if (length($0) > most) most = length($0) }
+    END { for (n = most; n; n--) for (i = 1; i <= NR; i++) if (length(text[i]) == n) print text[i] }' \
+    "$rkd_work/allowed" >"$rkd_work/longest" || rkd_refuse "what the lists allow couldn't be read"
+  rkd_search "what the lists allow" "$rkd_n" "$rkd_work/few" --only-matching --file "$rkd_work/longest"
+  rkd_fine="$rkd_hits"
+}
+
+# Which terms find anything not allowed, by halves: a long list costs a few
+# searches, not one a word. One search of them all can't tell, as a word that is
+# allowed hides a longer one that isn't. Usage: rkd_narrow FIRST COUNT, of rkd_terms
+rkd_narrow() {
+  local half=$(($2 / 2))
+  printf '%s\n' "${rkd_terms[@]:$1:$2}" >"$rkd_work/term"
+  rkd_search "the private lists" "$rkd_n" "$rkd_work/few" --only-matching --file "$rkd_work/term"
+  [ -n "$rkd_hits" ] || return 0
+  if [ "$2" = 1 ]; then
+    rkd_excuse "the private lists" match
+    rkd_keep "${rkd_term_kinds[$1]}" "" 1
+  else
+    rkd_narrow "$1" "$half"
+    rkd_narrow "$(($1 + half))" "$(($2 - half))"
+  fi
 }
 
 rkd_find() {
@@ -509,34 +602,33 @@ rkd_find() {
       kind="${rkd_kinds[i]}"
       rkd_search "$kind" "$few" "$rkd_work/few" --no-unicode --only-matching --regexp "(?i:${rkd_patterns[i]})"
       [ -n "$rkd_hits" ] || continue
-      [ "${rkd_reads[i]}" = match ] || rkd_addresses
+      [ "${rkd_reads[i]}" != address ] || rkd_addresses
       if [ -n "${rkd_allowed[i]}" ]; then
         rkd_hits="$(printf '%s%s\n' "$rkd_hits" "$rkd_end" \
-          | rkd_rg --no-unicode --invert-match --regexp "^[0-9]+:(?:${rkd_allowed[i]})\$" -)" || rkd_hits=""
+          | rkd_rg --no-unicode --invert-match --regexp "^[0-9]+:[0-9]+:(?:${rkd_allowed[i]})\$" -)" || rkd_hits=""
         [ "${rkd_hits##*$'\n'}" = "$rkd_end" ] || rkd_refuse "what \"$kind\" allows couldn't be told"
         rkd_hits="${rkd_hits%"$rkd_end"}"
       fi
+      rkd_excuse "$kind" "${rkd_reads[i]}"
       rkd_keep "$kind" "${rkd_files[i]}" ""
     done
   fi
   [ ${#files[@]} -gt 0 ] || return 0
   for i in "${!files[@]}"; do files[i]="--file=${files[i]}"; done
   rkd_few "the private lists" "${files[@]}" || return 0
-  few="$rkd_n"
-  # Which line of which list: a search for each, only once there's a find.
+  rkd_terms=() rkd_term_kinds=()
   for ((i = 0; i < ${#rkd_lists[@]}; i++)); do
     while IFS= read -r -u 3 term && IFS= read -r -u 4 number; do
-      printf '%s\n' "$term" >"$rkd_work/term"
-      rkd_search "${rkd_list_kinds[i]}" "$few" "$rkd_work/few" --file "$rkd_work/term"
-      rkd_keep "${rkd_list_kinds[i]} (line $number of the list)" "" 1
+      rkd_terms+=("$term") rkd_term_kinds+=("${rkd_list_kinds[i]} (line $number of the list)")
     done 3<"$rkd_work/terms.$i" 4<"$rkd_work/numbers.$i"
   done
+  rkd_narrow 0 "${#rkd_terms[@]}"
 }
 
 # The finds, kind by kind, each place once. A name that is a find, of any kind,
 # is shown as its number everywhere.
 rkd_report() {
-  awk -F'\037' -v out="$rkd_work" -v lines="$rkd_lines" -v lookup="$rkd_lookup" -v ref_lookup="$rkd_ref_lookup" '
+  awk -F'\037' -v out="$rkd_work" -v lines="$rkd_lines" -v lookup="$rkd_lookup" -v ref_lookup="$rkd_ref_lookup" -v edited="$rkd_edited" '
     function place(at,   low, high, middle, run) {
       low = 1; high = runs
       while (low < high) {
@@ -549,6 +641,7 @@ rkd_report() {
     }
     function by_number() { numbered[what == "file" ? "file" : "ref"] = 1; return what " " number }
     BEGIN {
+      if (edited) while ((getline at <(out "/comments")) > 0) comment[at] = 1
       while ((getline at <(out "/lines")) > 0) at_of[++few] = at + 0
       while ((getline run <(out "/places")) > 0) { run_at[++runs] = run; start[runs] = run + 0 }
     }
@@ -579,7 +672,9 @@ rkd_report() {
         if (find[2] != kind) printf "\n  %s\n", find[2]
         kind = find[2]
         print "    " shown
+        if (line in comment) commented = 1
       }
+      if (commented) print "\nA line of the message that starts with # may be a comment of git, which names the\nfiles there: git commit -m has none."
       if (numbered["file"]) print "\nA file whose name is itself a find is given by its number, N. In a terminal of your own:\n  " lookup
       if (numbered["ref"]) print "\nSo is a branch or a tag:\n  " ref_lookup
     }' "$rkd_work/found" || rkd_refuse "what was found couldn't be placed"
@@ -599,6 +694,9 @@ case "$rkd_mode:$#" in
   *) rkd_usage ;;
 esac
 rkd_work="$(mktemp -d "${TMPDIR:-/tmp}/check-disclosure.XXXXXX")" || rkd_refuse "there's no temporary folder to work in"
+# Every search also looks for this, the last line of what it reads, so one that
+# broke is told from one that found nothing. Each run's own: no file can hold it.
+rkd_end="check-disclosure-end-${rkd_work##*.}"
 # MEASURED (/bin/bash 3.2): after an unset variable's error, the shell exits with
 # this trap's status, 0, which would say clean. So only the end may.
 rkd_ended=""
@@ -606,8 +704,12 @@ trap 'rm -rf "${rkd_work:?}"; [ -n "$rkd_ended" ] || rkd_refuse "it ended partwa
 
 # The setting for a machine with no list counts only where a person runs this
 # by hand or commits: never for a landing, a release or a lone copy.
-rkd_no_list="" rkd_waived=""
-case "$rkd_mode" in "" | --staged | --message) [ "${RK_NO_PRIVATE_LIST:-}" != 1 ] || rkd_no_list=1 ;; esac
+rkd_no_list="" rkd_waived="" rkd_may_waive=""
+case "$rkd_mode" in "" | --staged | --message) rkd_may_waive=1 ;; esac
+[ -z "$rkd_may_waive" ] || [ "${RK_NO_PRIVATE_LIST:-}" != 1 ] || rkd_no_list=1
+# A comment of git's is in a message only where an editor ran.
+rkd_edited=""
+[ "$rkd_mode" != --message ] || [ "${GIT_EDITOR:-}" = : ] || rkd_edited=1
 for rkd_entry in ${RK_PRIVATE_LISTS[@]+"${RK_PRIVATE_LISTS[@]}"}; do
   IFS='|' read -r rkd_kind rkd_variable rkd_path rkd_form rkd_case <<<"$rkd_entry"
   rkd_list "$rkd_kind" "$rkd_variable" "$rkd_path" "$rkd_form" "$rkd_case"
@@ -647,7 +749,7 @@ if [ -n "$rkd_found" ]; then
 fi
 if [ -n "$rkd_missing" ]; then
   printf '\nFAILED: %s. Its words were not looked for.\n' "$rkd_missing"
-  printf 'On a machine that has no such list, for this one run: RK_NO_PRIVATE_LIST=1\n'
+  [ -z "$rkd_may_waive" ] || printf 'On a machine that has no such list, for this one run: RK_NO_PRIVATE_LIST=1\n'
 fi
 rkd_ended=1
 [ -z "$rkd_found" ] || exit 1

@@ -18,6 +18,7 @@
 # A find prints its place and its kind, never the text; a file whose name is
 # itself a find is given by its number. Exit 0 for clean, 1 for a find, 2 for a
 # search that couldn't be made, a missing list among them.
+# A list of private words has one name a line.
 
 set -euo pipefail
 # Bytes, so that no file's encoding stops a tool partway.

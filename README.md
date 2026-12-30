@@ -1030,8 +1030,14 @@ rk_disclosure_kinds() {
   rk_disclosure_kind "host in a fixture" "fixtures/" '://[a-z0-9.-]+' '(?i)://([a-z0-9-]+\.)*example\.com'
 }
 
-# Optional: what to do about a find, in the app's own words.
-rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /Users/example."; }
+# Optional: what to do about a find, in the app's own words. It is printed after
+# any find, so have it say two things: take a listed word out and never add it to
+# any file in the repository, since only an `allowed:` line in the private list
+# itself excuses one; and allowing a value here is only for a find by its shape.
+rk_disclosure_advice() {
+  echo "An example uses a placeholder: example.com, /Users/example."
+  echo "A listed word: take it out, and never add it to any file in this repository. Only an \"allowed:\" line in the private list itself excuses one."
+}
 ```
 
 - **What is fine matches the whole of what was found,** so it never excuses the
@@ -1057,10 +1063,12 @@ rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /User
 - **`rk_disclosure_local_hosts KIND [HOST]…`** is a machine's name ending in
   `.local`. It, the emails and the homes let `settings.local.json`,
   `icon@2x.png` and `ui/home/Screen.swift` through by themselves.
-- **A list** has a word a line; blank lines and lines starting with `#` don't
-  count. In a list of patterns, each is looked for as a pattern and as written.
-  The variable names another file for one run. A missing or empty list, or a
-  line that is no pattern, is refused.
+- **A list** has one name a line, since two names in one pattern that overlap in
+  the text can hide each other: with `wombat|bat-den` and `allowed: wombat`,
+  `wombat-den` isn't found. Blank lines and lines starting with `#` don't count.
+  In a list of patterns, each is looked for as a pattern and as written. The
+  variable names another file for one run. A missing or empty list, or a line
+  that is no pattern, is refused.
 - **Binary files are searched too,** and a short word turns up in one by chance:
   in a list of patterns, give it a `\b` on each side.
 - **On a machine with no list,** such as that of someone building a public app,
@@ -3484,7 +3492,7 @@ alone.
 | `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_disclosure_kinds` | `check-disclosure.sh` | once, before it searches | calls `rk_disclosure_kind` and its like for each kind of detail ("Private details"); required in an app's half |
-| `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found; its status is ignored |
+| `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found. It is printed after any find, so have it say that a listed word is taken out and never added to any file in the repository, since only an `allowed:` line in the private list itself excuses one, and that allowing a value in the app's half is only for a find by its shape; it has to succeed, or the check ends 2 in place of 1 |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
 | `rk_device_connect [ARG]...` | `device-push.sh` | first, given the push script's arguments, in a subshell under `set -e`; optional | prints the device's serial, then a tab and its name, on stdout; non-zero ends the push with its status, unchanged |

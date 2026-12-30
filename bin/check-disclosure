@@ -27,6 +27,8 @@ rk_disclosure_kinds() {
 
 rk_disclosure_advice() {
   echo "An app passes its names in as settings, and an example uses a placeholder (MAINTAINING.md, \"The boundary\")."
+  echo "A listed word: take it out, and never add it to any file here. Only an \"allowed:\" line in the private list itself excuses one."
+  echo "Allowing a value in bin/check-disclosure is only for a find by its shape."
 }
 
 . "$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)/scripts/disclosure-core.sh"

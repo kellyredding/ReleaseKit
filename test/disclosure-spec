@@ -91,16 +91,24 @@ cases=(
   "an allowed one before|127.0.0.1 $q" "an allowed one and a dash|127.0.0.1-$q" "an allowed one in a link before|http://127.0.0.1:80/peer/$q:81"
   "in the kind's allowed text|example@example.com, $q" "after a dotted word|app.$q.nip.io" "with a port after a dot|$q.52344"
   "after a numbered name|web01-$q" "after an allowed one and dots|127.0.0.1..$q" "after dots|...$q"
+  "in angle brackets|<$q>" "in braces|{$q}" 'in curly quotes|“'"$q"'”' "in escaped quotes|\\\"$q\\\""
 )
 fresh
 put forms "${cases[@]#*|}"
 put none "v$q" "$q.5" "${q}rc1" 'zm.5.3.2.1' 'c.5.3.2.1l-2' 'M3-1.5.5.5' 'c-1.5.5.5-2.5' 'l 1.5.5.5-2 3' '127.0.0.1:80' 'http://127.0.0.1/'
+put --verbose "$mail"
+put $'two\n'"$q" fine
+printf 'a\n\0at %s:80\n' "$q" >"$app/found.bin"
 look
 found="$(awk -F: '/^    forms:/ { print $2 }' "$rkt_tmp/out" | tr '\n' ' ')"
 for i in "${!cases[@]}"; do
   rkt_check "an address ${cases[i]%%|*}: found" eval '[[ " $found" == *" $((i + 1)) "* ]]'
 done
 rkt_check "a version, a drawing's numbers and an allowed address: not" rkt_not_says "    none:"
+rkt_check "an address in a binary file: found" rkt_says "    found.bin:2"
+rkt_check "a file whose name starts with a dash: read" rkt_says "    --verbose:1"
+rkt_check "an address in a name with a line break: found, the file given by number" \
+  grep -qx '    file [0-9]*: its name' "$rkt_tmp/out"
 
 # Everyday names that look like one, alone, then each with a real one beside or
 # inside it: every line of "real" is a find, and no line of "names" is.
@@ -147,10 +155,12 @@ rkt_check "by hand, new files too: each find by its place, a name that is one by
 rkt_check "...an ignored file left out, and how to look a number up" eval 'rkt_not_says ignored && rkt_says "| sed -n Np"'
 rkt_check "...changing nothing in the repository" \
   test "$status_was" = "$(git -C "$app" status --porcelain | cksum; git -C "$app" count-objects)"
-rm -f "${app:?}/a:b"
+rm -f "${app:?}/a:b" "${app:?}/yak"
 look
 rkt_check "...and what it says it looked at is what git lists" \
   rkt_says "looked at $( (cd "$app" && { git ls-files -co --exclude-standard; git ls-files -d; } | sort | uniq -u | wc -l | tr -d ' ')) files"
+rkt_check "a file deleted and not yet committed: not read, and no reason to refuse" \
+  eval 'test "$rkt_status" = 1 && rkt_not_says "    yak:"'
 
 # What a list allows, on a line for each. Two of the words are only here.
 fresh
@@ -206,6 +216,36 @@ back
 put a zebrafish; git -C "$app" add a; rm -f "${app:?}/a"
 commits -m "one"
 rkt_check "a word staged, then deleted: refused" finds "$(listed 3)|a:1"
+back
+put a zebrafish
+commits -m "one" -- a
+rkt_check "a word in a file committed by naming it, never staged: refused" finds "$(listed 3)|a:1"
+back
+put a zebrafish; git -C "$app" add a; put a fine
+commits --amend --no-edit
+rkt_check "a word staged into an amend: refused" finds "$(listed 3)|a:1"
+back
+git init -q -b main "$rkt_tmp/new"
+mkdir "$rkt_tmp/new/scripts"
+cp "$app/scripts/check-disclosure.sh" "$rkt_tmp/new/scripts/"
+echo zebrafish >"$rkt_tmp/new/a"
+git -C "$rkt_tmp/new" add a
+rkt_run "$rkt_tmp/new" git -c "core.hooksPath=$app/hooks" commit -qm "one"
+cat "$rkt_tmp/out" >>"$rkt_tmp/everything"
+rkt_check "a word in a repository's first commit: refused" finds "$(listed 3)|a:1"
+echo zebrafish >"$rkt_tmp/outside"
+ln -s ../outside "$app/link"; git -C "$app" add link
+look --staged
+rkt_check "a staged link: the file it points to isn't read" eval 'clean && rkt_says "looked at 1 files, as staged"'
+back
+# The untracked one would shift the number, were the files on disk counted.
+put 0-loose fine; put 1-staged fine; put okapi fine
+git -C "$app" add 1-staged okapi
+look --staged
+number="$(sed -n 's/^    file \([0-9]*\): its name$/\1/p' "$rkt_tmp/out")"
+lookup="$(grep 'sed -n Np$' "$rkt_tmp/out" || :)"
+rkt_check "a staged name that is a find: given by its number" finds "$(listed 8)|file 2: its name"
+rkt_check "...which the command it gives leads back to" eval 'test "$(cd "$app" && eval "${lookup%Np}${number}p")" = okapi'
 back
 commits --allow-empty -m "for a NARWHAL"
 rkt_check "a word in the message: refused by its line" finds "$(listed 6)|the message:1"
@@ -397,6 +437,21 @@ stand_in rg 'case "$*" in *longest*) exit 1 ;; esac' "exec '$(type -P rg)' \"\$@
 look_with "PATH=$rkt_tmp/bin:$PATH"
 rkt_check "...and at what a list allows" refuses 'the search for "what the lists allow"'
 usual_list
+# Usage: rg_fails CALL TEXT [MODE]: the check on a file of TEXT, a call of rg
+# like CALL saying it found nothing.
+rg_fails() {
+  put a "$2"
+  stand_in rg "case \"\$*\" in $1) exit 1 ;; esac" "exec '$(type -P rg)' \"\$@\""
+  look_with "PATH=$rkt_tmp/bin:$PATH" "${3:---file}" "$app/a"
+}
+rg_fails '*--only-matching*%+-*' "$mail"
+rkt_check "...at one kind's own search" refuses 'the search for "email address"'
+rg_fails '*--only-matching*%+-*' "$mail" --message
+rkt_check "...the same in a message" refuses 'the search for "email address"'
+rg_fails '*--file=*' zebrafish
+rkt_check "...at the search for every listed word at once" refuses 'the search for "the private lists"'
+rg_fails '*/term\ --*' zebrafish
+rkt_check "...at one listed word's own search" refuses 'the search for "the private lists"'
 rm -f "${rkt_tmp:?}/bin/rg"
 printf '%s\n' '--replace=fine' '--max-count=1' >"$rkt_tmp/ripgreprc"
 put a 'fine' 'zebrafish'
@@ -429,6 +484,10 @@ rkt_check "...whose path isn't said" rkt_not_says "$rkt_tmp/nothing"
 look_with "RK_NO_PRIVATE_LIST=1"
 rkt_check "RK_NO_PRIVATE_LIST where the list is" refuses "every list is here: unset it"
 mv "$list" "$list.away"
+ln -s nowhere "$list"
+look_with "RK_NO_PRIVATE_LIST=1"
+rkt_check "a broken link where the list is: refused, not taken for no list" refuses "~/private/words.txt, can't be read"
+rm -f "${list:?}"
 look
 rkt_check "no list" refuses "there's no list of private words at ~/private/words.txt"
 put mail "$mail"
@@ -456,6 +515,9 @@ put_list nothing-here; cp "$list" "$rkt_tmp/another"; usual_list
 look_with "SAMPLE_WORDS=$rkt_tmp/another" --release
 rkt_check "--release: the app's own list, whatever the variable names" finds "$(listed 3)|a:1"
 put a 'fine'
+look_with "SAMPLE_WORDS=$rkt_tmp/another" --file "$app/a"
+rkt_check "clean by a list a variable names: said by the variable, never its path" \
+  eval 'clean && rkt_says "on \$SAMPLE_WORDS" && rkt_not_says "$rkt_tmp"'
 
 git -C "$app" rm -rq --cached .
 printf '*\n' >"$app/.git/info/exclude"
@@ -474,6 +536,16 @@ mkdir -p "$rkt_tmp/no-git/scripts"
 cp "$app/scripts/check-disclosure.sh" "$rkt_tmp/no-git/scripts/"
 rkt_run "$rkt_tmp" "$shell" "$rkt_tmp/no-git/scripts/check-disclosure.sh"
 rkt_check "in no repository" refuses "it isn't in a git repository"
+stand_in git "cat >>'$rkt_tmp/stdin'" "exec '$(type -P git)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH" <<<'from the caller'
+rkt_check "nothing it starts is given the caller's input" eval 'test -e "$rkt_tmp/stdin" && test ! -s "$rkt_tmp/stdin"'
+rm -f "${rkt_tmp:?}/bin/git"
+echo 'not an index' >"$app/.git/index"
+for mode in "" --staged; do
+  # shellcheck disable=SC2086 # no word at all, by hand
+  look $mode
+  rkt_check "a broken git index${mode:+, with $mode}: refused" refuses "couldn't be read"
+done
 
 # Usage: with_half LINE...: the usual half, then these.
 with_half() { cp "$half" "$rkt_tmp/half.usual"; printf '%s\n' "$@" >>"$half"; fresh; mv "$rkt_tmp/half.usual" "$half"; }

@@ -15,7 +15,6 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-rkt_rg="$(command -v rg)" || { echo "release-core-refusals-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 

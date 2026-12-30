@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the app's lines and each eval'd check are as written
+# release-core.sh and package-core.sh through the sample app, cover the check of
+# the finished archive for private details: a dry run, a reused archive and a
+# release all go through it, by the app's own check or, with none, the kit's; and
+# each refusal comes before the archive is unpacked and before any tag.
+# disclosure-spec holds what it finds. Its own sample app, origin and scratch
+# folder; the setup is lib/release-core-setup.sh. gh, op, security and codesign are
+# fakes, PATH holds nothing else but the system's and rg, and HOME is a sandbox, so
+# no case can reach GitHub, 1Password or a keychain. The words and names are made up.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-details-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+
+refused="bin/release: the check of the archive for private details didn't pass, so nothing was tagged or published."
+# Usage: repacked FILE LINE [TAR-OPTION]...: the dry run's archive, LINE added to
+# FILE in it, and its checksum made to match.
+repacked() {
+  rm -rf "${rkt_tmp:?}/changed"
+  mkdir "$rkt_tmp/changed"
+  tar -xzf "$rkt_tmp/as-packed.tar.gz" -C "$rkt_tmp/changed"
+  printf '%s\n' "$2" >>"$rkt_tmp/changed/sample-tool/$1"
+  repack "$rkt_tmp/changed" "${@:3}"
+}
+# Usage: before_all_else: nothing past the check ran.
+before_all_else() { rkt_not_says "archive verified" && rkt_not_says "Running the app's own verification"; }
+line_of() { grep -nF -- "$1" "$rkt_tmp/out" | tail -n 1 | cut -d: -f1; }
+
+echo "release-core: the archive's private details, for an app with no half"
+
+mkdir -p "$rkt_tmp/no-rg"
+for tool in gh op security codesign jq; do ln -s "$fakebin/$tool" "$rkt_tmp/no-rg/$tool"; done
+: >"$RKT_HOOKS"
+refuses "no rg" 1 "bin/release: ripgrep (rg) is not installed" \
+  "${signing[@]}" PATH="$rkt_tmp/no-rg:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+rkt_check "no rg: refused before any check ran" eval '! grep -q "^checks" "$RKT_HOOKS"'
+
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_check "a dry run: its archive looked at, clean, before it is unpacked and verified" \
+  eval 'test "$rkt_status" = 0 && rkt_says "private details: looked at the archive'"'"'s " \
+    && test "$(line_of "looked at the archive")" -lt "$(line_of "archive verified")"'
+cp "$app/dist/$RKT_ASSET" "$rkt_tmp/as-packed.tar.gz"
+repacked VERSION "/Users/""pat/kit"
+refuses "a home folder in a reused archive, a dry run" 1 "$refused" "${signing[@]}" bin/release --dry-run
+rkt_check "...by its kind and place, before all else" \
+  eval 'rkt_says "Reusing the archive" && grep -A1 -x "  home folder" "$rkt_tmp/out" | grep -qx "    sample-tool/VERSION:2" && rkt_not_says "/pat" && before_all_else'
+refuses "...and a release" 1 "$refused" "${signing[@]}" bin/release
+rkt_check "...before all else" eval 'rkt_says "Reusing the archive" && before_all_else'
+repacked VERSION "" --uname=pat
+refuses "an archive that names its owner, a release" 1 "$refused" "${signing[@]}" bin/release
+
+echo "release-core: the archive's private details, for an app with a half"
+
+mkdir -p "$app/scripts" "$HOME/.config/sample-tool"
+printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
+  'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
+(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "a check for private details"
+rkt_git -C "$app" push -q origin main
+printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
+# The word is in no file of the repository, only in what this build makes.
+refuses "a listed word only the build writes, a release that packages afresh" 1 "$refused" \
+  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 0.0.1 zebrafish" bin/release
+rkt_check "...by the app's own list, before all else, its archive not marked checked" \
+  eval 'rkt_says "  listed word (line 1 of the list)" && rkt_says "    sample-tool/bin/sample-tool:" && rkt_not_says zebrafish && before_all_else \
+    && test ! -e "$app/dist/.checked-commit"'
+rkt_run "$app" "${signing[@]}" bin/release
+rkt_check "a clean one: looked at before the tag is made, then released" \
+  eval 'test "$rkt_status" = 0 && test "$(line_of "looked at the archive")" -lt "$(line_of "==> Tagging v0.0.1")" && test "$(git -C "$origin" tag -l)" = v0.0.1'
+
+rkt_done release-core-archive-details-spec

@@ -160,6 +160,14 @@ An app moving from 0.10 changes what this touches:
   changes nothing, unless a program of its own opens a file by the path it was
   built at, which only the machine that built it had, or a test of its own
   looks for such a path in what `bin/package` wrote.
+- **A release's archive is checked for private details, and every release needs
+  `rg`** ("Private details"), an app without a check of its own included: one
+  that holds a listed word, a home folder, a named owner or an extra record is
+  refused before the tag. Install `rg` where releases are made (`brew install
+  ripgrep`), and link it into the `PATH` of a release test of the app's own
+  that holds only stand-ins. Such a test that packs an archive again gives `tar`
+  the owner `bin/package` does: `--uid 0 --gid 0 --uname root --gname wheel
+  --no-xattrs --no-fflags`.
 
 What it adds, each additive:
 
@@ -802,7 +810,8 @@ An app moving from 0.4 changes what each of these touches:
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
-- `rg` (ripgrep) for an app that checks for private details
+- `rg` (ripgrep) for a release, which checks its archive for private details,
+  and for an app that checks its repository for them
 - Crystal only where an app's Makefile runs `bin/spec-split`: nothing else
   of the kit's, its own checks included, asks for it
 
@@ -1119,6 +1128,25 @@ instead of a remote's name is refused, since git can't tell what is there alread
 the whole tree with the app's own lists, whatever a gate's record, a variable
 or `RK_NO_PRIVATE_LIST` says. An app sets nothing for that, and its own release
 tests put a made-up list in their sandboxed `HOME`.
+
+**And over the archive,** once it is packaged and before it is unpacked or
+anything is tagged, a dry run's and a reused one's too (`--archive
+ARCHIVE.tar.gz`): every file in it, and what the archive records of each, its
+name, its owner and where a link points.
+
+- **It looks for the listed words and home folders alone,** since any other
+  shape turns up in a compiled program by chance. An owner or a group other than
+  `root` and `wheel`, and an extra record of a file's attributes, are finds too.
+- **The home folders that are fine** are those the app's half gives
+  `rk_disclosure_homes`. In an app whose half never calls it, and in one with no
+  half, whose archive is checked for home folders, owners and extra records all
+  the same, they are `me`, `you`, `someone`, `example` (or `Example`) and
+  `Shared`. A library built elsewhere can name that machine's home, such as a
+  build service's: an app that ships one writes a half that allows it.
+- **`bin/package` leaves none of these in a program** ("Packaging"), so a find is
+  most often a word the app itself says, or a path in a file that is no program.
+  A listed word that belongs there, the app's own repository say, gets an
+  `allowed:` line in the list.
 
 **Over everything ever published,** once, from a fresh clone, so that what is
 read is what the server has:
@@ -1967,7 +1995,8 @@ anything is signed ("Packaging").
 ==> Packaging
 ```
 
-It then verifies the archive: its checksum and manifest, the main binary's
+It then verifies the archive: its checksum, that it holds no private detail
+("Private details"), its manifest, the main binary's
 `--version`, and each artifact's checksum against the manifest, its libraries
 (system ones only, or under `RK_ALLOWED_LIBRARY_ROOTS`), its architectures
 (a slice for each `RK_ARCHS` lists, when the app sets it), and its signature (by
@@ -2010,7 +2039,8 @@ it anew. In order, a release:
    `install-test` target and `bin/package --preflight` among it;
 2. runs its gates side by side, those a record doesn't spare, and packages
    and signs the archive, unless it reuses a dry run's;
-3. verifies the archive, then runs the app's `rk_verify`;
+3. checks the archive for private details, verifies it, then runs the app's
+   `rk_verify`;
 4. installs the archive in a throwaway home, `make install-test`;
 5. writes `dist/.checked-commit`, the stamp a later release's reuse reads;
 6. stops there for a dry run; otherwise tags, pushes the tag and publishes.

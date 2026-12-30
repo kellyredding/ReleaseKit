@@ -39,8 +39,7 @@ tamper="$rkt_tmp/tamper"
 mkdir -p "$tamper"
 tar -xzf "$app/dist/$RKT_ASSET" -C "$tamper"
 printf '<!-- changed -->\n' >>"$tamper/sample-tool/Sample Viewer.app/Contents/Info.plist"
-(cd "$tamper" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
-(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+repack "$tamper"
 : >"$RKT_HOOKS"
 refuses "a bundle changed after it was checked" 1 "Sample Viewer.app's checksum is not the manifest's" \
   "${signing[@]}" bin/release --dry-run
@@ -74,8 +73,7 @@ tampered() {
   tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/fields"
   cp "$app/dist/$RKT_ASSET" "$rkt_tmp/fields.tar.gz"
   sed -i '' "$1" "$rkt_tmp/fields/sample-tool/manifest.json"
-  (cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
-  (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+  repack "$rkt_tmp/fields"
 }
 untampered() { cp "$rkt_tmp/fields.tar.gz" "$app/dist/$RKT_ASSET"; (cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256"); }
 tampered 's/"sample-copy": "0.0.1"/"sample-copy": "0.0.2"/'
@@ -107,8 +105,7 @@ refuses "certificate_sha1 not the release's pin" 1 \
 untampered
 tampered 's/^{$/{/'
 cp "$rkt_tmp/fields/sample-tool/bin/sample-tool" "$rkt_tmp/fields/sample-tool/bin/sample-extra"
-(cd "$rkt_tmp/fields" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
-(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+repack "$rkt_tmp/fields"
 refuses "an archive holding a program install.app.sh doesn't name" 1 \
   "bin/release: the build made bin/sample-extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS" \
   "${signing[@]}" "${copying[@]}" bin/release --dry-run

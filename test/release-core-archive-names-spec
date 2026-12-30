@@ -99,8 +99,7 @@ rkt_check "RK_UPDATE_COMMAND, set where only bin/package sees it: the command th
 mkdir -p "$rkt_tmp/tamper"
 tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/tamper"
 sed -i '' 's/"update": {"command": "[^"]*"/"update": {"command": 7/' "$rkt_tmp/tamper/sample-tool/manifest.json"
-(cd "$rkt_tmp/tamper" && COPYFILE_DISABLE=1 tar -czf "$app/dist/$RKT_ASSET" sample-tool)
-(cd "$app/dist" && shasum -a 256 "$RKT_ASSET" >"$RKT_ASSET.sha256")
+repack "$rkt_tmp/tamper"
 refuses "an update command that isn't text" 1 "bin/release: the manifest's update names no command; nothing was tagged or published." \
   "${updating[@]}" bin/release
 rm -rf "${app:?}/dist"

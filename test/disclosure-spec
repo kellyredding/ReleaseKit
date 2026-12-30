@@ -772,6 +772,129 @@ for args in "--file" "--nope" "--message" "--staged x"; do
   rkt_check "usage, exit 2: $args" refuses "usage: check-disclosure.sh"
 done
 
+echo "disclosure: a release's archive"
+
+fresh
+pkg="$rkt_tmp/pkg/sample"
+archive="$rkt_tmp/sample.tar.gz"
+# Usage: fill [LINE]...: a package of five entries, its program holding the lines.
+fill() {
+  rm -rf "${pkg:?}"
+  mkdir -p "$pkg/bin"
+  { printf '\317\372\355\376\0\1\n'; [ $# = 0 ] || printf '%s\n' "$@"; } >"$pkg/bin/tool"
+  echo 1.2.3 >"$pkg/VERSION"
+  ln -s bin/tool "$pkg/link"
+}
+# Usage: pack [TAR-OPTION]...: as bin/package packs one, then as the options say.
+pack() {
+  COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags "$@" \
+    -czf "$archive" -C "$rkt_tmp/pkg" sample
+}
+entry() { COPYFILE_DISABLE=1 tar -tzf "$archive" | grep -nx "$1" | cut -d: -f1; }
+recorded() { printf "%s|%s of the archive's %s entries" "$@"; }
+owner="an owner or a group other than root and wheel, 0 and 0"
+extra="an extra record of a file: its attributes, or a ._ file of them"
+
+fill "http://$q/" "$mail" "/Users/example/x"
+pack
+look --archive "$archive"
+rkt_check "a clean one, an address's shape and what the app allows of homes in its program: clean, saying what was read" \
+  eval 'clean && rkt_says "looked at the archive'"'"'s 5 entries, 2 files, and what it records of them"'
+fill 'a zebrafish'; pack
+look --archive "$archive"
+rkt_check "a listed word in a program" finds "$(listed 3)|sample/bin/tool:2"
+fill; mv "$pkg/VERSION" "$pkg/axolotl-1"; pack
+look --archive "$archive"
+rkt_check "...in a file's name: given by its number" finds "$(listed 4)|file $(entry sample/axolotl-1): its name"
+rkt_check "...which the command it gives leads back to" rkt_says "  COPYFILE_DISABLE=1 tar -tzf ARCHIVE | sed -n Np"
+fill; ln -s ../quokka/x "$pkg/to"; pack
+look --archive "$archive"
+rkt_check "...in a link's target" finds "$(listed 5)|what is recorded of the entries:$(entry sample/to)"
+fill; ln -s fennec-gmbh "$pkg/to"; pack
+look --archive "$archive"
+rkt_check "...one of two words, with a dash between them there" finds "$(listed 11)|what is recorded of the entries:$(entry sample/to)"
+long="$(printf 'long%.0s' $(seq 30))"
+fill; mkdir -p "$pkg/$long"; echo fine >"$pkg/$long/$long"; pack
+look --archive "$archive"
+rkt_check "a path too long for a file's own record, which needs an extra one: clean" clean
+echo fine >"$pkg/$long/$long-okapi"; pack
+look --archive "$archive"
+rkt_check "...and a listed word at its end: found" finds "$(listed 8)|file $(entry "sample/$long/$long-okapi"): its name"
+fill "/Users/$me/kit"; pack
+look --archive "$archive"
+rkt_check "a home folder in a program" finds "home folder|sample/bin/tool:2"
+fill
+for option in "--uname=$me" "--gname=$me" --uid=501 --gid=20; do
+  pack "$option"
+  look --archive "$archive"
+  rkt_check "every entry's ${option%%=*} another than root's: refused, by how many, and not named" \
+    eval 'finds "$(recorded "$owner" 5 5)" && rkt_not_says "${option#*=}"'
+done
+pack "--uname=$long"
+look --archive "$archive"
+rkt_check "...and one so long that an extra record holds it" finds "$(recorded "$owner" 5 5)"
+xattr -w com.example.note pangolin "$pkg/VERSION"
+pack --xattrs
+look --archive "$archive"
+rkt_check "a file's attribute, an extra record, a listed word in it" \
+  eval '[ "$rkt_status" = 1 ] && rkt_says "  $extra" && rkt_says "$(listed 7)" && rkt_not_says "    sample/"'
+fill; echo fine >"$pkg/._tool"; pack
+look --archive "$archive"
+rkt_check "a ._ file" finds "$(recorded "$extra" 1 6)"
+fill; pack
+gzip -dc "$archive" >"$rkt_tmp/zebrafish"
+gzip -cN "$rkt_tmp/zebrafish" >"$archive"
+look --archive "$archive"
+rkt_check "the name of the file gzip packed" finds "a name or a comment in gzip's own header|the archive"
+pack
+head -c 200 "$archive" >"$rkt_tmp/cut.tar.gz"
+look --archive "$rkt_tmp/cut.tar.gz"
+rkt_check "one cut short: refused" refuses "the archive given couldn't be read"
+for bytes in 512 1100 1536; do
+  head -c "$bytes" "$rkt_tmp/zebrafish" | gzip -c >"$rkt_tmp/cut.tar.gz"
+  look --archive "$rkt_tmp/cut.tar.gz"
+  rkt_check "...one whose tar is, to $bytes bytes, packed whole: refused" refuses "the archive given couldn't be read"
+done
+{ cat "$rkt_tmp/zebrafish"; echo okapi; } | gzip -c >"$rkt_tmp/more.tar.gz"
+look --archive "$rkt_tmp/more.tar.gz"
+rkt_check "...and one with more after its end" refuses "the archive given couldn't be read"
+head -c 1024 /dev/zero | gzip -c >"$rkt_tmp/none.tar.gz"
+look --archive "$rkt_tmp/none.tar.gz"
+rkt_check "...and one of nothing" refuses "the archive given couldn't be read"
+look --archive "$rkt_tmp/nothing"
+rkt_check "...and one that isn't there" refuses "the archive given can't be read"
+fill 'a zebrafish'; pack
+put_list nothing-here; cp "$list" "$rkt_tmp/another"; usual_list
+look_with "SAMPLE_WORDS=$rkt_tmp/another" --archive "$archive"
+rkt_check "the app's own list, whatever the variable names" finds "$(listed 3)|sample/bin/tool:2"
+fill; pack
+mv "$list" "$list.away"
+look_with "RK_NO_PRIVATE_LIST=1" --archive "$archive"
+rkt_check "no list on the machine: refused, whatever RK_NO_PRIVATE_LIST says, and not offered it" \
+  eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
+mv "$list.away" "$list"
+
+# Usage: kits [ARG]...: the kit's half alone, for an app that has none.
+kits() { rkt_run "$rkt_tmp" "$shell" "$rkt_root/scripts/disclosure-core.sh" "$@"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
+placeholders=(me you someone example Example Shared)
+fill "${placeholders[@]/#//Users/}" 'a zebrafish'; pack
+kits --archive "$archive"
+rkt_check "an app with no half: each placeholder passes, and no list is asked for" clean
+with_half 'rk_disclosure_kinds() { rk_disclosure_kind "my homes" "" "/U[s]ers/[a-z]+"; }' \
+  'rk_disclosure_advice() { echo "what the repository does"; }'
+fill "${placeholders[@]/#//Users/}"; pack
+look --archive "$archive"
+rkt_check "an app with a home rule of its own, which allows none: the same" clean
+fill "/Users/example /Users/$me" "/Users/""yours"; pack
+for check in kits look; do
+  "$check" --archive "$archive"
+  rkt_check "...and any other name, beside one or starting like it, refused ($check)" \
+    eval 'finds "home folder|sample/bin/tool:2" "home folder|sample/bin/tool:3" && rkt_not_says "what the repository does"'
+done
+fill; pack "--uname=$me"
+kits --archive "$archive"
+rkt_check "...and an owner, with no half" finds "$(recorded "$owner" 5 5)"
+
 echo "disclosure: how many programs it starts"
 
 # Only these are on its PATH, so one it starts that isn't counted fails it. Each

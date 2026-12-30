@@ -25,6 +25,8 @@ printf 'create-keychain -p "throwaway-%s" "%s"\n' "$$" "$home/Library/Keychains/
 sandbox_list="$(/usr/bin/security list-keychains -d user)"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+rkt_rg="$(command -v rg)" || { echo "bundle-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
+ln -s "$rkt_rg" "$fakebin/rg"
 rm -f "${fakebin:?}/security" "${fakebin:?}/codesign"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"

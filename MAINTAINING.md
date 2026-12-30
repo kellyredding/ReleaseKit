@@ -136,7 +136,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs thirteen, the signing spec three, the compat spec five, the forwarder
+  specs fourteen, the signing spec three, the compat spec five, the forwarder
   spec three, the vendor spec three and the install-core spec six,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
@@ -824,7 +824,10 @@ says how in its README commit.
   shell ended by an unset variable exits with its EXIT trap's status. It reads
   one text made of git's own diff, by one path for a commit, a landing, a push,
   the tree and the history: a mode of its own for one would miss what the
-  others learn. What a list allows is held to each find by its place, never
+  others learn. A release's archive is that text too, made of tar's own blocks,
+  since unpacking drops the owner and the records it keeps of each file; and it
+  is held to the count of entries, a checksum each, and nothing after its end.
+  What a list allows is held to each find by its place, never
   blanked out of the text first: blanking a word would lose a longer listed one
   that holds it. The files a kind is for are matched by `rg` as well, never by
   `awk`: MEASURED (macOS 26.6, awk 20200816), a `^` inside a longer pattern, a

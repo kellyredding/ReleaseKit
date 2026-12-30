@@ -27,11 +27,12 @@
 # run against v0.10.0's scripts (RKT_WRITE_GOLDEN=DIR writes there instead),
 # once temporary paths, commits, checksums, dates and sizes are masked. The
 # run's seconds are masked, and its lines sorted, as they end in any order.
-# Three lines came after 0.10, added by hand: test/installer's second line for
+# Lines came after 0.10, added by hand: test/installer's second line for
 # check 3, what a release run puts back, which every app's install test prints;
-# the manifest's launch_services, which every assembled installer's app has; and
+# the manifest's launch_services, which every assembled installer's app has;
 # the release description's "Later updates", which every app that ships
-# releasekit-update says.
+# releasekit-update says; and the two of a release's check of its archive for
+# private details, which every app's release runs.
 # The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
@@ -48,9 +49,12 @@ rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
-# The one real tool beside the system's: approval.sh matches words with jq.
+# The two real tools beside the system's: approval.sh matches words with jq, and
+# the archive is searched for private details with rg.
 rkt_jq="$(command -v jq)" || { echo "compat: jq is not installed: brew install jq" >&2; exit 1; }
+rkt_rg="$(command -v rg)" || { echo "compat: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 ln -s "$rkt_jq" "$fakebin/jq"
+ln -s "$rkt_rg" "$fakebin/rg"
 rkt_fake_swift "$fakebin"
 # An xcodebuild that has every component the app's build needs.
 cat >"$fakebin/xcodebuild" <<'EOF'

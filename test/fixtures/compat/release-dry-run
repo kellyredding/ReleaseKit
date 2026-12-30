@@ -16,6 +16,8 @@ The stand-in vault heard: sample-tool signed
 ==> Wrote TMP/app/dist/sample-tool-darwin-arm64.tar.gz (SIZE)
 TMP/app/dist/sample-tool-darwin-arm64.tar.gz
 ==> Verifying the archive
+private details: looked at the archive's 19 entries, 10 files, and what it records of them
+clean
     archive verified: sample-tool 0.0.1, signed by Sample Tool Release Signing (3064171442FE48CA98C043401B3449F73CA463B8)
 ==> Running the app's own verification
 ==> Dry run: stopping before the tag. Archive: TMP/app/dist/sample-tool-darwin-arm64.tar.gz

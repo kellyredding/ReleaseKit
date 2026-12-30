@@ -4,10 +4,11 @@
 
 commands:
   pull:
-    description: "Bring this workspace's branch up to date from origin (main, after a landing), and prune remote branches that are gone"
+    description: "Bring this workspace's branch up to date from origin (main, after a landing), prune remote branches that are gone, and turn the hooks on"
     steps:
       - "git pull --ff-only"
       - "git remote prune origin"
+      - "git config core.hooksPath .githooks"
 
 workspace:
   keep:

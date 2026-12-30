@@ -1087,7 +1087,12 @@ rk_disclosure_advice() {
   white space parts a name's words counts as one space, the end of a line too;
   in a file, two spaces hide it.
 - **Binary files are searched too,** and a short word turns up in one by chance:
-  in a list of patterns, give it a `\b` on each side.
+  in a list of patterns, give it a `\b` on each side. That isn't enough for one
+  of three or four letters, since a release's compiled programs are searched as
+  well, and a chance match stops a clean release. Ask for text before it too, as
+  `(?:^[\t\P{Cc}]{0,3}|[\t\P{Cc}]{4})\bWORD\b` does. In a program, the word
+  alone between unprintable bytes is then no find, and an `allowed:` line for
+  one such word has to take in the text before it.
 - **On a machine with no list,** such as that of someone building a public app,
   `RK_NO_PRIVATE_LIST=1 make check` goes on without it for that run, and says
   the words weren't looked for. It counts only by hand and at a commit, where a
@@ -1145,8 +1150,9 @@ name, its owner and where a link points.
   the same, they are `me`, `you`, `someone`, `example` (or `Example`) and
   `Shared`. A library built elsewhere can name that machine's home, such as a
   build service's: an app that ships one writes a half that allows it.
-- **`bin/package` leaves none of these in a program** ("Packaging"), so a find is
-  most often a word the app itself says, or a path in a file that is no program.
+- **`bin/package` leaves none of this machine's folders in a program**
+  ("Packaging"), so a find is most often a word the app itself says, or a path in
+  a file that is no program.
   A listed word that belongs there, the app's own repository say, gets an
   `allowed:` line in the list.
 

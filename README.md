@@ -186,6 +186,13 @@ What it adds, each additive:
   onto it and drops its copy, its specs reading the run's shared folder as
   `RK_SPEC_SHARED_DIR`; an app that runs none, or has no Crystal, changes
   nothing.
+- **One check for private details, in every app** ("Private details"): an app
+  with one of its own writes `scripts/check-disclosure.app.sh` with its kinds,
+  what is fine and its lists, vendors, and drops its copy. It takes the variable
+  for a machine with no list, and those naming its lists, out of
+  `RK_GATE_VARIABLES`: the release runs the check itself with neither. A test
+  that gives it an empty list puts a made-up word in. An app without that file
+  changes nothing.
 - **An app's check of its build looks for saved credentials,**
   `vendor/ReleaseKit/test/saved-env` ("What a build is given").
 
@@ -789,6 +796,7 @@ An app moving from 0.4 changes what each of these touches:
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
+- `rg` (ripgrep) for an app that checks for private details
 - Crystal only where an app's Makefile runs `bin/spec-split`: nothing else
   of the kit's, its own checks included, asks for it
 
@@ -988,6 +996,99 @@ with it. `--root`,
 own files its scripts source, `bin/lib/app.sh` say, are sourced through a
 function, so, as an installed source does, they use no `declare` or `local`
 at their top level.
+
+### Private details
+
+An app whose repository others can read keeps private details out of it with
+one script, `scripts/check-disclosure.sh`, the same in every app but for what
+it looks for. It searches text, file names, what links point at, commit
+messages, authors, and the names of branches and tags, for two things: shapes
+(an address, a token), which can stand in the script, and words on a list kept
+outside the repository. A find prints its place and its kind, never the text.
+
+The app writes its half, and `bin/vendor` assembles the whole from it and
+`disclosure-core.sh`; `vendor/ReleaseKit/bin/assemble` does again after an edit
+to the half, and `vendor/ReleaseKit/bin/check` refuses any other edit. It is one
+complete file, since a landing tool may run a lone copy of it.
+
+```bash
+# scripts/check-disclosure.app.sh
+
+# KIND|VARIABLE|FILE|words or patterns|any-case or exact-case, a line a list.
+RK_PRIVATE_LISTS=(
+  "word on the private list|EXAMPLE_TOOL_PRIVATE_LIST|~/.config/example-tool/private-words.txt|words|any-case"
+)
+
+rk_disclosure_kinds() {
+  # Each with the values that are fine, a pattern for the whole of one.
+  rk_disclosure_addresses "network address" '127\.0\.0\.1' '0\.0\.0\.0' '192\.0\.2\.[0-9]+'
+  rk_disclosure_emails "email address" '(?i)[^@]*@([a-z0-9-]+\.)*example\.(com|org|net)' 'git@github\.com'
+  rk_disclosure_homes "home folder" '(?i)example' 'name' 'Shared'
+  rk_disclosure_references "1Password vault" '(?i)vault|example' '[^A-Za-z0-9].*'
+  # KIND, the files it is for (from any folder of a path; "" for all), PATTERN, what is fine.
+  rk_disclosure_kind "private key" "" 'BEGIN [A-Z ]*PRIVATE KEY'
+  rk_disclosure_kind "host in a fixture" "fixtures/" '://[a-z0-9.-]+' '(?i)://([a-z0-9-]+\.)*example\.com'
+}
+
+# Optional: what to do about a find, in the app's own words.
+rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /Users/example."; }
+```
+
+- **What is fine matches the whole of what was found,** so it never excuses the
+  rest of its line, nor a file by its name. A list can hold what is fine too:
+  `allowed: TEXT`, those very words. A pattern is ripgrep's, any case and by
+  bytes, and is written so it doesn't find itself (`l[o]cal`).
+- **`rk_disclosure_local_hosts KIND [HOST]…`** is a machine's name ending in
+  `.local`. It, the emails and the homes let `settings.local.json`,
+  `icon@2x.png` and `ui/home/Screen.swift` through by themselves.
+- **A list** has a word a line; blank lines and lines starting with `#` don't
+  count. In a list of patterns, each is looked for as a pattern and as written.
+  The variable names another file for one run. A missing or empty list, or a
+  line that is no pattern, is refused.
+- **On a machine with no list,** such as that of someone building a public app,
+  `RK_NO_PRIVATE_LIST=1 make check` goes on without it for that run, and says
+  the words weren't looked for. It counts only by hand and at a commit, and is
+  refused where the lists are.
+- **It exits** 0 for clean, 1 for a find, and 2 when anything couldn't be
+  searched, which is never clean.
+
+The app calls it in four places:
+
+```make
+audit:                       # every file git doesn't ignore, as it is now
+	./scripts/check-disclosure.sh
+```
+
+```bash
+# .githooks/pre-commit: what's staged
+exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --staged >&2
+# .githooks/commit-msg: the message
+exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --message "$1" >&2
+# .githooks/pre-push: every commit, branch and tag going out
+exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --push "$1" >&2
+# its landing script, before anything moves: each commit being landed
+scripts/check-disclosure.sh --commits "$base..HEAD" || exit 1
+```
+
+A hook runs only where `git config core.hooksPath .githooks` has turned it on,
+so a landing script calls the check itself. A word added in one commit and
+taken out in the next is found, and so is one in a message.
+
+**Every release runs it,** `bin/release` itself, before anything is built: over
+the whole tree with the app's own lists, whatever a gate's record, a variable
+or `RK_NO_PRIVATE_LIST` says. An app sets nothing for that, and its own release
+tests put a made-up list in their sandboxed `HOME`.
+
+**Over everything ever published,** once, from a fresh clone, so that what is
+read is what the server has:
+
+```bash
+git clone https://github.com/example/example-tool.git fresh
+fresh/scripts/check-disclosure.sh --history
+```
+
+It says how many commits, messages, changed files, branches and tags it read,
+and refuses when that isn't what git lists.
 
 ### The installer
 
@@ -3152,7 +3253,10 @@ a build tool's daemon.
     grant the app holds"), so an install names a grant macOS no longer
     matches to its signature. An app that keeps its own `install.sh` keeps
     its own check.
-16. If the app has a developer install of its own (a Makefile's `install`
+16. If others can read the repository, write `scripts/check-disclosure.app.sh`
+    and call `scripts/check-disclosure.sh` from `make check`, the three hooks
+    and the landing script ("Private details").
+17. If the app has a developer install of its own (a Makefile's `install`
     target that copies a checkout's build into place), run
     `vendor/ReleaseKit/scripts/install-guard` first in it, with `--live` for
     each folder of the live install, `--writes-home` if it writes under
@@ -3180,6 +3284,8 @@ reaches ReleaseKit.
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. Every build `bin/package` runs aims at it: `MACOSX_DEPLOYMENT_TARGET` is exported as `RK_MIN_MACOS.0`, replacing an inherited value, for its hooks, gates, jobs and build, and a build's own setting (`swift build`'s platforms, an Xcode project's, a Makefile's `=`, clang's `-mmacosx-version-min`) outranks it ("Every build aims at `RK_MIN_MACOS`"). With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |
 | `RK_BUILD_MIN_MACOS` | package | no (`RK_MIN_MACOS`) | the oldest macOS it builds on, when that is newer than the one it runs on |
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
+| `RK_PRIVATE_LISTS` | `check-disclosure.sh`, set in its app's half | no | the app's lists of private words, each `KIND\|VARIABLE\|FILE\|words or patterns\|any-case or exact-case` ("Private details") |
+| `RK_NO_PRIVATE_LIST` | `check-disclosure.sh`, from the environment | no | `1` for one run by hand, or one commit, on a machine with no such list. No app sets it |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very tree ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | its builds: a make target for each program and bundle it ships, whose paths `rk_build` prints, and for one only `rk_after_build` runs (a smoke test's, say), in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the others, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, named with its log, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
@@ -3350,6 +3456,8 @@ alone.
 | `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app, or another of its launch agents, must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
 | `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
+| `rk_disclosure_kinds` | `check-disclosure.sh` | once, before it searches | calls `rk_disclosure_kind` and its like for each kind of detail ("Private details"); required in an app's half |
+| `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found; its status is ignored |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
 | `rk_device_connect [ARG]...` | `device-push.sh` | first, given the push script's arguments, in a subshell under `set -e`; optional | prints the device's serial, then a tab and its name, on stdout; non-zero ends the push with its status, unchanged |
@@ -4513,7 +4621,8 @@ machine's keychain search list changed; one signs and verifies the sample
 app's bundle with a throwaway identity made for the run; another holds an app on the
 last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
-`test/sample-app`), and the boundary (`bin/check-boundary`, which refuses any app's or person's name).
-It needs `ast-grep` and `shellcheck` (`brew install ast-grep shellcheck`).
+`test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,
+read from a private list; without one, `bin/clean-env RK_NO_PRIVATE_LIST=1 swift test`).
+It needs `ast-grep`, `ripgrep` and `shellcheck` (`brew install ast-grep ripgrep shellcheck`).
 
 `MAINTAINING.md` covers changing and releasing ReleaseKit.

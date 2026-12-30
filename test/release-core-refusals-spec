@@ -15,6 +15,7 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_rg="$(command -v rg)" || { echo "release-core-refusals-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -178,6 +179,27 @@ rkt_git -C "$app" push -q origin main
 
 refuses "gh signed out" 1 "gh is not signed in" env "$(tip_env GH_SIGNED_OUT)" RKT_GH_SIGNED_OUT=1 bin/release --dry-run
 tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
+
+# The kit runs the check for private details itself, so no record, setting or
+# list of the environment's lets a release out without the app's own list.
+mkdir -p "$app/scripts" "$HOME/.config/sample-tool"
+printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
+  'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
+(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "a check for private details"
+rkt_git -C "$app" push -q origin main
+printf 'nothing-here\n' >"$rkt_tmp/another-list"
+ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
+no_details=(PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" RK_NO_PRIVATE_LIST=1 SAMPLE_TOOL_WORDS="$rkt_tmp/another-list")
+refuses "no list of private words, whatever the environment says" 1 "the check for private details didn't pass, so nothing was tagged or published." \
+  env "${no_details[@]}" bin/release --dry-run
+rkt_check "...saying which list" rkt_says "there's no list of private words at ~/.config/sample-tool/words.txt"
+printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
+refuses "a clean look with the app's own list goes on" 1 "the 1Password CLI (op) is not installed." \
+  env "${no_details[@]}" bin/release --dry-run
+rkt_git -C "$app" revert --no-edit HEAD >/dev/null
+rkt_git -C "$app" push -q origin main
 
 rkt_git -C "$app" tag v0.0.1 HEAD~1
 rkt_run "$app" env "$(tip_env TAG_EXISTS)" bin/release --dry-run

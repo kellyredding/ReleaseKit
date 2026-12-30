@@ -25,6 +25,9 @@
 #   installer=own        the app keeps its own install.sh: install-core.sh is
 #                        left out, and nothing assembles the installer
 #
+# An app with a scripts/check-disclosure.app.sh, either way, has
+# scripts/check-disclosure.sh assembled from it and disclosure-core.sh.
+#
 # Usage: bin/vendor APP vX.Y.Z|COMMIT
 set -euo pipefail
 
@@ -93,6 +96,7 @@ if [[ "$installer" == assembled ]]; then
   wrappers+=(assemble)
 else
   rm -f "${vendored:?}/scripts/install-core.sh"
+  [[ ! -f "$app/scripts/check-disclosure.app.sh" ]] || wrappers+=(assemble)
 fi
 
 for rkvd_wrapper in "${wrappers[@]}"; do
@@ -115,7 +119,7 @@ mv "$stage/SHA256SUMS" "$vendored/SHA256SUMS"
 mkdir -p "$app/vendor"
 rm -rf "${app:?}/vendor/ReleaseKit"
 mv "$vendored" "$app/vendor/ReleaseKit"
-[[ "$installer" != assembled ]] || "$app/vendor/ReleaseKit/bin/assemble"
+[[ ! -f "$app/vendor/ReleaseKit/bin/assemble" ]] || "$app/vendor/ReleaseKit/bin/assemble"
 bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" copy "$app"
 rkvd_said="$tag"
 [[ "$rkvd_on_main" == false ]] || rkvd_said="main at ${tag:0:12}"

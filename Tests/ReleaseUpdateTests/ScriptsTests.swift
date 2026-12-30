@@ -4,7 +4,7 @@ import XCTest
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
 /// shellcheck over every script, the script specs under test/ (an app on
 /// the last minor's settings seeing its output among them), the installer
-/// self-test against both stand-ins, and the boundary with its own test.
+/// self-test against both stand-ins, and the boundary.
 ///
 /// Everything runs side by side, one job per script, the slowest first, as
 /// many at once as `RKT_SPEC_JOBS` (the cores over `RKT_PART_JOBS` by default),
@@ -34,7 +34,7 @@ final class ScriptsTests: XCTestCase {
         }
         Self.shellcheck.start()
         var jobs = try Self.files(in: "test", endingWith: "-spec")
-            + ["test/installer-selftest", "bin/test-check-boundary", "bin/check-boundary"]
+            + ["test/installer-selftest", "bin/check-disclosure"]
         let every = jobs
         if let only = ProcessInfo.processInfo.environment["RKT_ONLY_SPEC"], !only.isEmpty {
             let names = only.split(separator: ",").map { name in
@@ -77,7 +77,7 @@ final class ScriptsTests: XCTestCase {
     /// `scripts/`, `bin/`, the forwarder, the installer, `releasekit.mk`, the
     /// sources and the docs) and the versions of bash, shellcheck and swift.
     /// A spec whose hash matches its record is skipped; a failing spec loses
-    /// its record. Shellcheck and `bin/` jobs (the boundary checks) always run.
+    /// its record. Shellcheck and `bin/` jobs (the boundary) always run.
     /// Unset, none of this runs, and a run is the whole.
     private struct QuickCheck {
         let toRun: [String]
@@ -276,12 +276,13 @@ final class ScriptsTests: XCTestCase {
 
     private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
         // scripts/ holds a data file or two beside the scripts (.txt): no shell.
-        let scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") } + files(in: "bin")
+        var scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") } + files(in: "bin")
             + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
             "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
         ]
+        scripts += try files(in: ".githooks")
         let run = try runSideBySide(["nice", "-n", "10", "shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)
         return ShellcheckRun(status: run.status, output: run.output, count: scripts.count)
     }
@@ -322,7 +323,7 @@ final class ScriptsTests: XCTestCase {
         "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
         "test/compat-install-spec", "test/release-core-gate-records-spec", "test/release-core-install-test-spec",
         "test/sign-settings-spec", "test/release-core-archs-spec", "test/vendor-own-spec",
-        "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
+        "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
         "test/package-helper-kept-spec",
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
         "test/release-core-release-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",

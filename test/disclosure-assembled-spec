@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# scripts/check-disclosure.sh as bin/vendor and bin/assemble write it from an
+# app's scripts/check-disclosure.app.sh, whichever installer the app has, and as
+# bin/check holds it. The app's half is README.md's own example, so that is
+# held to working too. The setup is lib/vendor-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-disclosure-assembled-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+
+echo "check-disclosure.sh: assembled from the app's half and the core"
+
+app="$rkt_tmp/app"
+half="$app/scripts/check-disclosure.app.sh"
+whole="$app/scripts/check-disclosure.sh"
+fresh_app "$app"
+mkdir -p "$app/scripts"
+awk '/^# scripts\/check-disclosure.app.sh$/ { on = 1 } /^```$/ { on = 0 } on' "$rkt_root/README.md" >"$half"
+rkt_check "README.md holds an app's half" grep -q '^rk_disclosure_kinds() {$' "$half"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "bin/vendor writes it, with the installer" \
+  eval 'test "$rkt_status" = 0 && test -x "$whole" && rkt_says "wrote scripts/check-disclosure.sh" && rkt_says "wrote install.sh"'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/check passes it" test "$rkt_status" = 0
+rkt_run "$app" shellcheck scripts/check-disclosure.sh
+rkt_check "shellcheck passes it" test "$rkt_status" = 0
+
+export HOME="$rkt_tmp/home"
+mkdir -p "$HOME/.config/example-tool"
+printf 'zebrafish\n' >"$HOME/.config/example-tool/private-words.txt"
+rkt_git -C "$app" init -q
+rkt_run "$app" scripts/check-disclosure.sh
+rkt_check "it runs, over the app and its vendored copy: clean" test "$rkt_status/$(tail -n 1 "$rkt_tmp/out")" = 0/clean
+mkdir "$rkt_tmp/alone"
+cp "$whole" "$rkt_tmp/alone/script"
+printf 'a zebrafish\n' >"$rkt_tmp/alone/text"
+rkt_run "$rkt_tmp" bash "$rkt_tmp/alone/script" --file "$rkt_tmp/alone/text"
+rkt_check "...and as a lone copy, in no repository" eval 'test "$rkt_status" = 1 && rkt_says "    $rkt_tmp/alone/text:1"'
+
+cp "$whole" "$rkt_tmp/whole"
+printf '# edited\n' >>"$whole"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "edited by hand: bin/check fails, saying what to edit" \
+  eval 'test "$rkt_status" = 1 && rkt_says "scripts/check-disclosure.sh differs from its assembly" && rkt_says "edit check-disclosure.app.sh, then run vendor/ReleaseKit/bin/assemble"'
+rm -f "${whole:?}"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "gone: bin/check fails" test "$rkt_status" = 1
+cp "$rkt_tmp/whole" "$whole"
+printf '# a new line\n' >>"$half"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "the half edited, not assembled: bin/check fails" test "$rkt_status" = 1
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...bin/assemble, then it passes" eval 'test "$rkt_status" = 0 && grep -qx "# a new line" "$whole"'
+
+rm -f "${app:?}/install.app.sh"
+printf 'installer=own\n' >"$app/releasekit.conf"
+printf '# the app keeps its own\n' >"$app/install.sh"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "an app with its own installer: assembled as well, install.sh left alone" \
+  eval 'test "$rkt_status" = 0 && rkt_says "wrote scripts/check-disclosure.sh" && test "$(cat "$app/install.sh")" = "# the app keeps its own"'
+rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_check "...and by bin/assemble" eval 'test "$rkt_status" = 0 && rkt_not_says "install.sh"'
+rm -f "${half:?}"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "with no half, a scripts/check-disclosure.sh is the app's own" test "$rkt_status" = 0
+
+rkt_done disclosure-assembled-spec

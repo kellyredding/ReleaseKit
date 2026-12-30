@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# ReleaseKit's boundary (MAINTAINING.md): it names no app, person or person's
+# tool, and holds no private detail. Its own half of the check every app takes
+# (README.md, "Private details"), run from here with the core rather than
+# assembled, since nothing runs a lone copy of this one. Not vendored.
+#
+#   bin/check-disclosure [--staged | --message FILE | --push REMOTE | --history | …]
+
+# The names are private, so they are in a list outside the repository.
+# shellcheck disable=SC2034,SC2088 # the core reads it, and expands the ~ itself
+RK_PRIVATE_LISTS=("name on the private list|RELEASEKIT_PRIVATE_LIST|~/.config/releasekit/private-names.txt|patterns|exact-case")
+
+# A letter in brackets keeps a pattern from being a find in this file.
+rk_disclosure_kinds() {
+  rk_disclosure_kind "device a key might come from" "" '(?-i)\b([Mm][a]c|[Pp]h[o]ne|[Aa]ndr[o]id)\b'
+  rk_disclosure_addresses "network address" '127\.0\.0\.1' '0\.0\.0\.0' '(192\.0\.2|198\.51\.100|203\.0\.113)\.[0-9]+'
+  rk_disclosure_emails "email address" \
+    '(?i)[^@]*@([a-z0-9-]+\.)*(example\.(com|org|net)|[a-z0-9-]+\.(test|example|invalid|localhost))'
+  rk_disclosure_kind "1Password account" "" '[a-z0-9.-]+\.1password\.(com|ca|eu)\b' \
+    '\.?([Ee]xample|EXAMPLE)\.1password\.(com|ca|eu)'
+  rk_disclosure_references "1Password vault" '[Vv]ault|VAULT|[Ee]xample|EXAMPLE' '[^A-Za-z0-9_].*'
+  rk_disclosure_kind "tailnet or machine" "" '[a-z0-9.-]+\.ts\.net\b' '\.?(([Ee]xample|EXAMPLE)\.)+ts\.net'
+  rk_disclosure_homes "home folder" '[Ee]xample|EXAMPLE|name|Shared'
+  rk_disclosure_kind "private key or token" "" \
+    'BEGIN [A-Z ]*PRIVATE KEY|\b(sk-[a-z0-9]{20,}|gh[a-z]_[a-z0-9]{20,}|xox[a-z]-[a-z0-9-]{10,})'
+}
+
+rk_disclosure_advice() {
+  echo "An app passes its names in as settings, and an example uses a placeholder (MAINTAINING.md, \"The boundary\")."
+}
+
+. "$(cd "$(dirname "$0")/.." && pwd)/scripts/disclosure-core.sh"

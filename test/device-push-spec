@@ -284,10 +284,10 @@ rkt_check "a device that hasn't allowed USB debugging: refused, saying to allow 
 pushes current RKT_DEVICES='S1\toffline\nS2\tdevice\n'
 rkt_check "an offline device beside a ready one: the ready one" eval 'status_is 0 && called adb "-s S2 install -r $artifact"'
 
-pushes current RKT_CONNECT=10.0.0.5:40000 -- 41234 "two words"
+pushes current RKT_CONNECT=192.0.2.5:40000 -- 41234 "two words"
 rkt_check "rk_device_connect: given the script's arguments as they were" called hook "connect <41234 two words>"
 rkt_check "rk_device_connect: its serial and name are the device's, adb's list never read" \
-  eval 'rkt_says "== The stand-in device (10.0.0.5:40000)" && ! called adb devices && called adb "-s 10.0.0.5:40000 install -r $artifact"'
+  eval 'rkt_says "== The stand-in device (192.0.2.5:40000)" && ! called adb devices && called adb "-s 192.0.2.5:40000 install -r $artifact"'
 rkt_check "a device over the network: a line to turn wireless debugging off" \
   rkt_says "Turn wireless debugging off on the device when you're done with it."
 pushes current

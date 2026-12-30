@@ -5,33 +5,37 @@
 ReleaseKit names no app, no person and no person's tool, and no device a key
 might come from: it talks only to GitHub and the machine's own disk. Every
 name an app has comes in as a name, a choice or a hook (below), which lets
-any app take it and keeps the repository fit to open. `bin/check-boundary`
-refuses the names it knows in everything the repository ships and in each such
-file's name, and `swift test` runs it with its own test. The only exceptions
-are this repository's URL in `README.md` and here, and the holder's name on the
-`Copyright` line of `LICENSE`.
+any app take it and keeps the repository fit to open. `bin/check-disclosure`
+refuses such names, and private details, in every file git doesn't ignore and
+in each one's name, and `swift test` runs it. It is the check every app takes
+(`README.md`, "Private details") with rules of ReleaseKit's own, and
+`test/disclosure-boundary-spec` holds those rules. No file is left out of it,
+itself among them.
 
-What it covers is what ships: the files git tracks, and the untracked files git
-doesn't ignore, since those are about to be committed (`git ls-files --cached
---others --exclude-standard`). A file git ignores is never committed, so it is
-out of scope: build output, a machine's own settings, logs. Nor does it read
-the repository's own tooling, a short list of root paths in `cb_tooling` that
-no vendor script copies and nothing that ships includes: the root `.gitignore`,
-and the config file the workspace tool keeps at the root (its local override,
-which git ignores, is out of scope as any ignored file is). The same names at
-any other path are held like any other file. `bin/vendor` takes a fixed list of
-paths, none of them these, and `test/vendor-assembled-spec` holds a vendored copy to
-holding none.
+**The names are private too,** so they aren't here: they are in a list at
+`~/.config/releasekit/private-names.txt`, or the file `RELEASEKIT_PRIVATE_LIST`
+names. Each line is a pattern, its case as written (`(?i)` at its start for
+any), and a missing or empty list is refused. A line `allowed: TEXT` lets that
+very text stand though it holds a name: this repository's URL, `LICENSE`'s
+holder, the name and address its commits are made under, and the file the
+workspace tool keeps at the root.
 
-It refuses private details too: an email address, a 1Password account host
-or a vault named in an `op://` reference, a tailnet or machine under `ts.net`,
-and a home folder under `/Users`. An example uses a placeholder instead, and
-only these pass: the word `example` (or `Example`, `EXAMPLE`) as the whole
-name, as in `example.1password.com`, `example.ts.net`, `op://Example/Item` and
-`/Users/example`; an address at `example.com`, `example.org` or `example.net`,
-or under `.test`, `.example`, `.invalid` or `.localhost`; the vault `Vault`
-(`VAULT`, `vault`); the folders `/Users/name` and `/Users/Shared`; and a form
-that names nothing, such as `<vault>`, `<host>.<tailnet>.ts.net` or `$USER`.
+**Turn the hooks on once in each checkout:** `git config core.hooksPath
+.githooks`. The commit hooks check what is staged and the message. The push
+hook checks every commit going out (its message, people, file names and added
+lines) and each branch's and tag's name, since a push can't be taken back.
+
+It refuses private details too: an email address, a network address, a
+1Password account host or a vault named in an `op://` reference, a tailnet or
+machine under `ts.net`, a home folder under `/Users`, a private key or token.
+An example uses a placeholder instead, and only these pass: the word `example`
+(or `Example`, `EXAMPLE`) as the whole name, as in `example.1password.com`,
+`example.ts.net`, `op://Example/Item` and `/Users/example`; an address at
+`example.com`, `example.org` or `example.net`, or under `.test`, `.example`,
+`.invalid` or `.localhost`; `127.0.0.1`, `0.0.0.0` and the three ranges kept
+for examples, such as `192.0.2.5`; the vault `Vault` (`VAULT`, `vault`); the
+folders `/Users/name` and `/Users/Shared`; and a form that names nothing, such
+as `<vault>`, `<host>.<tailnet>.ts.net` or `$USER`.
 
 ## One way for every app
 
@@ -813,6 +817,17 @@ says how in its README commit.
   fails there, and someone looks at how. That half is still built under
   clean-env, told to keep the made-up values, so a spec never saves this
   machine's credentials.
+- `disclosure-core.sh` never says clean of what it didn't read. Every search
+  also looks for a line it put last, so an `rg` that broke, whatever it exits
+  with, is told from one that found nothing; what it read is held to git's own
+  count; and only its last line may exit 0, as MEASURED (`/bin/bash` 3.2), a
+  shell ended by an unset variable exits with its EXIT trap's status. It reads
+  one text made of git's own diff, by one path for a commit, a landing, a push,
+  the tree and the history: a mode of its own for one would miss what the
+  others learn. Nothing it prints holds a match, a term, a message or a private
+  name, and `rg`'s and git's own errors are dropped, since they can. What an
+  assembled copy takes and gives back (`--file PATH…`, `PATH:LINE` under a kind
+  two spaces in, 0, 1 or 2) other tools read, so it never changes meaning.
 - `scripts/build-lines` reads text and never runs a thing: an app's `make
   check` pays for it every time. A build it can't settle is named, not passed
   over, since a mark with a reason answers a false alarm and nothing answers a

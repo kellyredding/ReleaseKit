@@ -1,0 +1,441 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034,SC2088 # the ~ is as it is shown; each eval'd check, and each fake, is expanded when it runs
+# scripts/disclosure-core.sh, assembled with a made-up app's half: what is found
+# and what isn't, by hand, at a commit, at a push and over a whole history; what
+# is refused rather than called clean; and what a lone copy of it takes and
+# gives back. Under macOS's /bin/bash and the bash running it. Every word, name
+# and address is made up, and the last check holds that none was ever printed.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-disclosure-spec.XXXXXX")"
+trap 'chmod -R u+rwX "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves disclosure-spec
+rkt_half_setup
+shell="${rkt_shells[0]}"
+
+export HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=: \
+  GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+list="$HOME/private/words.txt"
+mkdir -p "$HOME/private" "$rkt_tmp/bin" "$TMPDIR"
+words=(zebrafish axolotl quokka narwhal pangolin okapi ocelot marmoset fennec 'yak(uk)')
+# In pieces, so that this file holds none for ReleaseKit's own check to find.
+q=10.20.30 at=pat@ me=pat
+q+=.40 mail="${at}acme.dev"
+put_list() { printf '%s\n' "$@" >"$list"; }
+usual_list() { put_list '# made up' '' "${words[@]:0:8}" 'fennec gmbh ' $'\tyak(uk)\r'; }
+usual_list
+
+half="$rkt_tmp/half"
+cat >"$half" <<'EOF'
+RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|words|any-case")
+rk_disclosure_kinds() {
+  rk_disclosure_addresses "network address" '127\.0\.0\.1'
+  rk_disclosure_emails "email address" '[^@]*@example\.com'
+  rk_disclosure_homes "home folder" 'example'
+  rk_disclosure_local_hosts "local host" 'example'
+  rk_disclosure_references "vault" 'Example[^/]*' '[^A-Za-z0-9].*'
+  rk_disclosure_kind "host in a fixture" 'fixtures/' '://[a-z.]+'
+}
+EOF
+
+app="$rkt_tmp/app"
+# Usage: fresh: an app with its check committed on main, and nothing else.
+fresh() {
+  rm -rf "${app:?}"
+  mkdir -p "$app/scripts"
+  { echo '#!/usr/bin/env bash'; cat "$half" "$rkt_root/scripts/disclosure-core.sh"; } >"$app/scripts/check-disclosure.sh"
+  chmod 755 "$app/scripts/check-disclosure.sh"
+  git -C "$app" init -q -b main
+  git -C "$app" add -A
+  git -C "$app" commit -qm "start"
+}
+# Usage: put PATH LINE...
+put() { mkdir -p "$(dirname "$app/$1")"; printf '%s\n' "${@:2}" >"$app/$1"; }
+# Usage: commit MESSAGE [GIT-OPTION]...: everything here, and its short id in $id.
+commit() { git -C "$app" add -A; git -C "$app" commit -q --allow-empty -m "$1" "${@:2}"; id="$(git -C "$app" rev-parse --short HEAD)"; }
+# Usage: look [ARG]...: the check, run from elsewhere.
+look() { look_with "" "$@"; }
+# Usage: look_with "NAME=VALUE ..." [ARG]...
+look_with() {
+  local with=()
+  read -r -a with <<<"$1"
+  rkt_run "$rkt_tmp" env ${with[@]+"${with[@]}"} "$shell" "$app/scripts/check-disclosure.sh" "${@:2}"
+  cat "$rkt_tmp/out" >>"$rkt_tmp/everything"
+}
+# Usage: finds [LINE]...: exit 1, and these are its kinds and places, no other.
+finds() {
+  local got want
+  got="$(awk '/^  [^ ]/ && !/ on .*words/ { kind = substr($0, 3) } /^    / { print kind "|" substr($0, 5) }' "$rkt_tmp/out" | sort)"
+  want="$(printf '%s\n' "$@" | sort)"
+  [ "$rkt_status" = 1 ] && [ "$got" = "$want" ] || { cat "$rkt_tmp/out" >&2; return 1; }
+}
+clean() { [ "$rkt_status" = 0 ] && [ "$(tail -n 1 "$rkt_tmp/out")" = clean ] || { cat "$rkt_tmp/out" >&2; return 1; }; }
+# Usage: refuses TEXT: exit 2, saying it, and never clean.
+refuses() { [ "$rkt_status" = 2 ] && rkt_says "$1" && ! grep -qx clean "$rkt_tmp/out"; }
+listed() { printf 'listed word (line %s of the list)' "$1"; }
+
+echo "disclosure: what is found, and what isn't ($(basename "$(dirname "$shell")")'s bash)"
+
+said_so=0
+cases=(
+  "bare|$q" "in a link|http://$q/api" "with a port|$q:8090" "after a user|someone@$q" "in backquotes|\`$q\`"
+  "in brackets|[$q]" "ending a sentence|It is at $q." "a range|$q/24" "after a name|server:$q" "a wildcard name|http://$q.nip.io"
+  "an escaped link|http%3A%2F%2F$q%3A8090" "after a written tab|'device\\t$q'" "in a file's name|host-$q.log" "a dash after|$q-backup"
+  "an allowed one before|127.0.0.1 $q" "an allowed one and a dash|127.0.0.1-$q" "an allowed one in a link before|http://127.0.0.1:80/peer/$q:81"
+  "in the kind's allowed text|example@example.com, $q" "after a dotted word|app.$q.nip.io" "with a port after a dot|$q.52344"
+  "after a numbered name|web01-$q" "after an allowed one and dots|127.0.0.1..$q" "after dots|...$q"
+)
+fresh
+put forms "${cases[@]#*|}"
+put none "v$q" "$q.5" "${q}rc1" 'zm.5.3.2.1' 'c.5.3.2.1l-2' 'M3-1.5.5.5' 'c-1.5.5.5-2.5' 'l 1.5.5.5-2 3' '127.0.0.1:80' 'http://127.0.0.1/'
+look
+found="$(awk -F: '/^    forms:/ { print $2 }' "$rkt_tmp/out" | tr '\n' ' ')"
+for i in "${!cases[@]}"; do
+  rkt_check "an address ${cases[i]%%|*}: found" eval '[[ " $found" == *" $((i + 1)) "* ]]'
+done
+rkt_check "a version, a drawing's numbers and an allowed address: not" rkt_not_says "    none:"
+
+# Everyday names that look like one, alone, then each with a real one beside or
+# inside it: every line of "real" is a find, and no line of "names" is.
+fresh
+put names 'ui/home/Screen.kt' 'icon@2x.png' 'settings.local.json' '/Users/example/x' 'cd /home/example.' 'example.local' 'app/ui/home/a.b' \
+  'app/users/index' '.env.local' 'compose.local.yml'
+put real "ui/home/Screen.kt /home/$me" "file:///home/$me" "/Volumes/disk/Users/$me" "icon@2x.png $mail" 'icon@2x.png''.acme.dev' \
+  'settings.local.json build-box.local' 'build-box.local:80/settings.local.json' 'build-box.local/icon@2x.png' "ui/home/$mail/Screen.kt" \
+  "ui/home/$q/Screen.kt" "$q/icon@2x.png" "settings.local.json@$q" "/Users/example /Users/$me"
+put ui/home/icon@2x.png; put ui/home/settings.local.json
+put "ui/home/icon-2-$q.png"; put "Users/$me/x"
+look
+rkt_check "ui/home/Screen.kt, icon@2x.png and settings.local.json: not a home, an email or a host" \
+  eval 'rkt_not_says "    names:" && test "$(grep -c "its name" "$rkt_tmp/out")" = 2'
+rkt_check "...and each real one beside or inside one: found" \
+  test "$(awk -F: '/^    real:/ { print $2 }' "$rkt_tmp/out" | sort -n | tr '\n' ' ')" = "1 2 3 4 5 6 7 8 9 10 11 12 13 "
+
+fresh
+put mixed "example@example.com $mail" 'example@example.com' 'op://Example/Item' 'op://<vault> ''op:''//Acme/Item' 'op:''//Acme/Item' 'op://<vault>/x'
+put "$mail.txt" 'example@example.com'
+put example@example.com/a "$mail"
+put lib/fixtures/a 'http://host'
+put lib/a 'http://host'
+put 'a:b' 'Zebrafish'
+put 'yak' 'a yak(UK) here' 'yakuk'
+printf 'z\0e\0b\0r\0a\0f\0i\0s\0h\0\n\0' >"$app/wide"
+printf '\1\2zebrafish\0\3' >"$app/binary"
+ln -s /somewhere/quokka/x "$app/link"
+put axolotl/x 'a zebrafish'
+printf '# zebrafish\n' >>"$app/scripts/check-disclosure.sh"
+last="$(wc -l <"$app/scripts/check-disclosure.sh" | tr -d ' ')"
+put .gitignore 'ignored'
+put ignored 'zebrafish'
+git -C "$app" add yak
+status_was="$(git -C "$app" status --porcelain | cksum; git -C "$app" count-objects)"
+look
+number="$( (cd "$app" && git ls-files -co --exclude-standard | LC_ALL=C sort | grep -n '^axolotl/x$') | cut -d: -f1)"
+mailed="$( (cd "$app" && git ls-files -co --exclude-standard | LC_ALL=C sort | grep -n '^pat@') | cut -d: -f1)"
+rkt_check "by hand, new files too: each find by its place, a name that is one by its number, in the check itself too" \
+  finds "email address|mixed:1" "email address|example@example.com/a:1" "email address|file $mailed: its name" \
+  "vault|mixed:4" "vault|mixed:5" "host in a fixture|lib/fixtures/a:1" \
+  "$(listed 3)|a:b:1" "$(listed 3)|wide:1" "$(listed 3)|binary:1" "$(listed 3)|file $number:1" "$(listed 4)|file $number: its name" \
+  "$(listed 5)|link:1" "$(listed 12)|yak:1" "$(listed 3)|scripts/check-disclosure.sh:$last"
+rkt_check "...an ignored file left out, and how to look a number up" eval 'rkt_not_says ignored && rkt_says "| sed -n Np"'
+rkt_check "...changing nothing in the repository" \
+  test "$status_was" = "$(git -C "$app" status --porcelain | cksum; git -C "$app" count-objects)"
+rm -f "${app:?}/a:b"
+look
+rkt_check "...and what it says it looked at is what git lists" \
+  rkt_says "looked at $( (cd "$app" && { git ls-files -co --exclude-standard; git ls-files -d; } | sort | uniq -u | wc -l | tr -d ' ')) files"
+
+echo "disclosure: at a commit"
+
+fresh
+mkdir "$app/hooks"
+printf '%s\n' '#!/bin/bash' "exec '$shell' scripts/check-disclosure.sh --staged >&2" >"$app/hooks/pre-commit"
+printf '%s\n' '#!/bin/bash' "exec '$shell' scripts/check-disclosure.sh --message \"\$1\" >&2" >"$app/hooks/commit-msg"
+printf '%s\n' '#!/bin/bash' "exec '$shell' scripts/check-disclosure.sh --push \"\$1\" >&2" >"$app/hooks/pre-push"
+chmod 755 "$app/hooks/"*
+commit "the hooks"
+git -C "$app" config core.hooksPath hooks
+# Usage: commits [GIT-COMMIT-ARG]...: git commit itself, through both hooks.
+commits() { rkt_run "$app" git commit -q "$@"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
+back() { git -C "$app" reset -q --hard; git -C "$app" clean -qfd; }
+
+put a zebrafish; git -C "$app" add a; put a fine
+commits -m "one"
+rkt_check "a word staged, then edited out: refused" finds "$(listed 3)|a:1"
+git -C "$app" add a; put a zebrafish
+commits -m "one"
+rkt_check "a word on disk that isn't staged: committed without it" eval 'test "$rkt_status" = 0 && git -C "$app" show HEAD:a | grep -qx fine'
+commits -a -m "two"
+rkt_check "git commit -a: what it takes is what is read" finds "$(listed 3)|a:1"
+back
+put a zebrafish; git -C "$app" add a; rm -f "${app:?}/a"
+commits -m "one"
+rkt_check "a word staged, then deleted: refused" finds "$(listed 3)|a:1"
+back
+commits --allow-empty -m "for a NARWHAL"
+rkt_check "a word in the message: refused by its line" finds "$(listed 6)|the message:1"
+commits --allow-empty -m $'fix: a\n\nthis is for fennec\ngmbh, who asked'
+rkt_check "a listed name of two words, wrapped over two lines: refused" finds "$(listed 11)|the message:3"
+commits --allow-empty -m "from $q-50"
+rkt_check "an address and a dash in the message: refused" finds "network address|the message:1"
+commits --allow-empty -m "a plain one"
+rkt_check "nothing staged and a plain message: committed" test "$rkt_status" = 0
+put COMMIT 'fix: a' '# narwhal' '# ------------------------ >8 ------------------------' '-zebrafish'
+look_with "GIT_EDITOR=vi" --message "$app/COMMIT"
+rkt_check "with an editor, commit -v's diff isn't the message, and a comment may be" finds "$(listed 6)|the message:2"
+back
+git -C "$app" worktree add -q "$rkt_tmp/tree" -b other
+(cd "$rkt_tmp/tree" && echo zebrafish >b && git add b)
+rkt_run "$rkt_tmp/tree" git commit -qm "from a worktree"
+rkt_check "in a worktree of its own: its index is read" finds "$(listed 3)|b:1"
+git -C "$app" worktree remove --force "$rkt_tmp/tree"
+
+echo "disclosure: each commit of a landing"
+
+git -C "$app" config --unset core.hooksPath
+base="$(git -C "$app" rev-parse HEAD)"
+put a 'one' 'zebrafish' 'three'; commit "add"; added="$id"
+put a 'one' 'three'; commit "take out"
+commit "plain" --author "Pangolin <example@example.com>"; by="$id"
+put axolotl 'one'; commit "a name"; named="$id"
+put axolotl 'one' 'ocelot'; commit "in it"; inside="$id"
+rm -f "${app:?}/axolotl"; commit "and gone"
+look --commits "$base..HEAD"
+rkt_check "each find once, at the commit that brought it in, a word gone again since included" \
+  finds "$(listed 3)|$added a:2" "$(listed 7)|$by the author:1" "$(listed 4)|$named file 1: its name" "$(listed 9)|$inside file 1:2"
+rkt_check "...saying how much it looked at" rkt_says "looked at 6 commits, 6 messages, 5 changed files"
+look --commits "HEAD..HEAD"
+rkt_check "no commit at all: refused, not clean" refuses "git lists no commits"
+look --commits "$base..nowhere"
+rkt_check "a revision git doesn't know: refused" refuses "couldn't be read"
+git -C "$app" switch -qc side "$base"
+put side 'fine'; commit "side"
+git -C "$app" switch -q main
+git -C "$app" merge -q --no-commit side >/dev/null 2>&1
+put merged 'zebrafish'; commit "merge"
+look --commits "$by..HEAD"
+rkt_check "a merge: only what it adds itself" eval 'rkt_says "    $id merged:1" && test "$(grep -c "merged:1" "$rkt_tmp/out")" = 1 && rkt_not_says "side:"'
+
+echo "disclosure: a push, and a whole history"
+
+fresh
+put a 'zebrafish'; put fine 'x'; commit "first"; first="$id"
+git -C "$app" rm -q a; commit "gone"
+ln -s ../quokka "$app/link"; commit "a link"; linked="$id"
+commit "about a narwhal"; said="$id"
+git -C "$app" switch -qc okapi
+commit "on a branch" --author "Pangolin <example@example.com>"; by="$id"
+git -C "$app" switch -q main
+git -C "$app" tag -a v1 -m "a marmoset" HEAD
+git -C "$app" tag ocelot HEAD
+git init -q --bare -b main "$rkt_tmp/origin.git"
+git -C "$app" remote add origin "$rkt_tmp/origin.git"
+mkdir "$app/hooks"
+printf '%s\n' '#!/bin/bash' "exec '$shell' scripts/check-disclosure.sh --push \"\$1\" >&2" >"$app/hooks/pre-push"
+chmod 755 "$app/hooks/pre-push"
+git -C "$app" config core.hooksPath hooks
+# Usage: pushes [ARG]...: git push itself, through the hook.
+pushes() { rkt_run "$app" git push -q origin "$@"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
+everything=("$(listed 3)|$first a:1" "$(listed 5)|$linked link:1" "$(listed 6)|$said the message:1")
+pushes main
+rkt_check "a push: refused, by every commit going out, nothing pushed" \
+  eval 'finds "${everything[@]}" && test -z "$(git -C "$rkt_tmp/origin.git" for-each-ref)"'
+pushes main v1 okapi
+rkt_check "...with a branch's name and a tag's message" \
+  finds "${everything[@]}" "$(listed 7)|$by the author:1" "$(listed 10)|message of ref v1:6" "$(listed 8)|ref 3: its name"
+git -C "$app" push -q --no-verify origin main okapi v1 ocelot
+commit "one more"
+pushes main
+rkt_check "what is on the remote already isn't read again: pushed" eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 commits"'
+pushes main:refs/heads/plain
+rkt_check "a branch of commits already there: pushed" eval 'test "$rkt_status" = 0 && rkt_says "looked at 0 commits, 0 messages, 0 changed files, 1 branches"'
+pushes --delete plain
+rkt_check "a deletion: pushed" test "$rkt_status" = 0
+
+git clone -q "$rkt_tmp/origin.git" "$rkt_tmp/clone"
+app="$rkt_tmp/clone"
+look --history
+rkt_check "the whole history, the first commit, every branch and every tag" \
+  finds "${everything[@]}" "$(listed 7)|$by the author:1" "$(listed 10)|message of ref v1:6" "$(listed 8)|ref 3: its name" "$(listed 9)|ref 4: its name"
+rkt_check "...saying how much it looked at, and how to look a branch or tag up" \
+  eval 'rkt_says "looked at 7 commits, 8 messages, 6 changed files, 5 branches and tags" && rkt_says "git for-each-ref refs/remotes/origin refs/tags"'
+put_list nothing-here
+look --history
+rkt_check "...and on a clean one too" eval 'clean && rkt_says "looked at 7 commits, 8 messages, 6 changed files, 5 branches and tags"'
+usual_list
+app="$rkt_tmp/shallow"
+git clone -q --depth 1 "file://$rkt_tmp/origin.git" "$app"
+look --history
+rkt_check "a shallow clone: refused" refuses "this clone is shallow"
+app="$rkt_tmp/app"
+
+echo "disclosure: refused, never clean"
+
+fresh
+put a 'fine'; put b 'fine'; commit "b"
+stand_in() { printf '%s\n' '#!/bin/bash' "${@:2}" >"$rkt_tmp/bin/$1"; chmod 755 "$rkt_tmp/bin/$1"; }
+look_with "PATH=/usr/bin:/bin"
+rkt_check "no rg" refuses "ripgrep (rg) isn't installed"
+for ends in 'exit 1' 'exit 0'; do
+  stand_in rg "$ends"
+  look_with "PATH=$rkt_tmp/bin:$PATH"
+  rkt_check "an rg that only does: $ends" refuses "nothing is proved clean"
+done
+stand_in rg 'case "$*" in *--no-unicode*) exit 1 ;; esac' "exec '$(command -v rg)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH"
+rkt_check "an rg that breaks at one search" refuses 'the search for "anything private"'
+rm -f "${rkt_tmp:?}/bin/rg"
+stand_in git 'case "$*" in *--patch*) '"'$(command -v git)'"' "$@" | sed "/^diff --git b b/d" ;; *) exec '"'$(command -v git)'"' "$@" ;; esac'
+look_with "PATH=$rkt_tmp/bin:$PATH"
+rkt_check "fewer files read than git lists" refuses "git lists 3 files and 2 were read"
+rm -f "${rkt_tmp:?}/bin/git"
+chmod 000 "$app/a"; touch -t 203001010000 "$app/a"
+look
+rkt_check "a file that can't be read" refuses "a file here couldn't be read"
+chmod 644 "$app/a"
+put - 'zebrafish'
+look
+rkt_check "a file named -: read as any other" finds "$(listed 3)|-:1"
+rm -f "${app:?}/-"
+
+: >"$list"; look
+rkt_check "an empty list" refuses "~/private/words.txt, has none in it"
+put_list '# none' '   '; look
+rkt_check "a list of comments" refuses "has none in it"
+usual_list; chmod 000 "$list"; look
+rkt_check "a list that can't be read" refuses "~/private/words.txt, can't be read"
+chmod 600 "$list"
+look_with "SAMPLE_WORDS=$rkt_tmp/nothing"
+rkt_check "a variable naming no file" refuses 'the list of private words, $SAMPLE_WORDS, can'"'"'t be read'
+rkt_check "...whose path isn't said" rkt_not_says "$rkt_tmp/nothing"
+look_with "RK_NO_PRIVATE_LIST=1"
+rkt_check "RK_NO_PRIVATE_LIST where the list is" refuses "every list is here: unset it"
+mv "$list" "$list.away"
+look
+rkt_check "no list" refuses "there's no list of private words at ~/private/words.txt"
+put mail "$mail"
+look
+rkt_check "no list and a find: the find's status, and the list said to be missing" eval 'finds "email address|mail:1" && rkt_says "Its words were not looked for."'
+rm -f "${app:?}/mail"
+for mode in "" --staged "--message $app/a"; do
+  # shellcheck disable=SC2086 # a mode and its argument
+  look_with "RK_NO_PRIVATE_LIST=1" $mode
+  rkt_check "RK_NO_PRIVATE_LIST with no list${mode:+, ${mode%% *}}: clean, saying the words weren't looked for" eval 'clean && rkt_says "listed word: NOT LOOKED FOR"'
+done
+for mode in "--file $app/a" "--commits HEAD" --history --release; do
+  # shellcheck disable=SC2086 # the same
+  look_with "RK_NO_PRIVATE_LIST=1" $mode
+  rkt_check "...counting for nothing with ${mode%% *}" test "$rkt_status" = 2
+done
+mv "$list.away" "$list"
+put a 'zebrafish'
+put_list nothing-here; cp "$list" "$rkt_tmp/another"; usual_list
+look_with "SAMPLE_WORDS=$rkt_tmp/another" --release
+rkt_check "--release: the app's own list, whatever the variable names" finds "$(listed 3)|a:1"
+put a 'fine'
+
+git -C "$app" rm -rq --cached .
+printf '*\n' >"$app/.git/info/exclude"
+look
+rkt_check "a repository with no files" refuses "git lists no files"
+git init -q "$rkt_tmp/elsewhere"
+fresh; put a 'zebrafish'
+rkt_run "$rkt_tmp/elsewhere" "$shell" "$app/scripts/check-disclosure.sh"
+rkt_check "run from another repository: its own is read" finds "$(listed 3)|a:1"
+look_with "GIT_DIR=$rkt_tmp/elsewhere/.git"
+rkt_check "git told to work on another" refuses "git is working on another repository"
+mkdir -p "$rkt_tmp/no-git/scripts"
+cp "$app/scripts/check-disclosure.sh" "$rkt_tmp/no-git/scripts/"
+rkt_run "$rkt_tmp" "$shell" "$rkt_tmp/no-git/scripts/check-disclosure.sh"
+rkt_check "in no repository" refuses "it isn't in a git repository"
+
+# Usage: with_half LINE...: the usual half, then these.
+with_half() { cp "$half" "$rkt_tmp/half.usual"; printf '%s\n' "$@" >>"$half"; fresh; mv "$rkt_tmp/half.usual" "$half"; }
+with_half 'rk_disclosure_kinds() { echo "$never_set"; }'
+look
+rkt_check "a half that fails partway, on every bash" refuses "it ended partway"
+with_half 'rk_disclosure_kinds() { rk_disclosure_kind "odd" "" "a("; }'
+look
+rkt_check "a kind that is no pattern, by its name" refuses 'the pattern for "odd" isn'"'"'t one rg can search for'
+with_half 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt||any-case")'
+look
+rkt_check "a list said to be neither words nor patterns" refuses "says neither words nor patterns"
+
+echo "disclosure: lists of patterns, and of more than one form"
+
+with_half 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|patterns|any-case" "former name|SAMPLE_FORMER|~/private/former.txt|words|exact-case")'
+put_list 'zebra.*sh' 'yak(uk)' '\bgnu\b' 'É.*t' "allowed: The Zebra of fish"
+printf 'Wombat\n' >"$HOME/private/former.txt"
+put a 'ZEBRA and fish' 'yak(uk)' 'yakuk' 'agnus' 'a gnu' 'été' 'wombat' 'Wombat' 'The Zebra of fish' 'The Zebra of fish, zebra fish' 'the zebra of fish'
+look
+rkt_check "each line as a pattern and as written, a second list by its own case, and only the very words allowed" \
+  finds "$(listed 1)|a:1" "$(listed 2)|a:2" "$(listed 2)|a:3" "$(listed 3)|a:5" "$(listed 4)|a:6" "former name (line 1 of the list)|a:8" \
+  "$(listed 1)|a:10" "$(listed 1)|a:11"
+rm -f "${HOME:?}/private/former.txt"
+look_with "RK_NO_PRIVATE_LIST=1"
+rkt_check "one list here and one not: the one here is still looked for" \
+  eval 'rkt_says "former name: NOT LOOKED FOR" && rkt_says "    a:1" && test "$rkt_status" = 1'
+printf 'Wombat\n' >"$HOME/private/former.txt"
+put_list zebra 'yak('; look
+rkt_check "a bad pattern beside a good one, by its line" refuses "line 2 of the list of private words, ~/private/words.txt, isn't a pattern rg can search for"
+put_list 'zebra(' '# between' 'yak)'; look
+rkt_check "two that are one pattern only together" refuses "line 1 of the list of private words"
+usual_list
+
+echo "disclosure: a lone copy, with --file"
+
+fresh
+put docs/fixtures/a 'fine' 'see http://host'
+put 'docs/b c' 'to nobody@made-up.invalid' 'zebrafish'
+put blank ''
+put bait 'nobody@made-up.invalid'
+mkdir -p "$app/.git/look/1" "$app/.git/look/2/axolotl"
+cp "$app/scripts/check-disclosure.sh" "$app/.git/look/script"
+cp "$app/bait" "$app/.git/look/2/axolotl/x"
+# Usage: lone FILE...: as a landing tool runs it, from the top of the checkout.
+lone() { rkt_run "$app" bash "$app/.git/look/script" --file "$@"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
+lone "$app/blank" "$app/bait"
+rkt_check "a made-up .invalid address in the second file: found, exit 1" finds "email address|$app/bait:1"
+lone "$app/docs/fixtures/a" "$app/docs/b c"
+rkt_check "each find as PATH:LINE, the path as given, a rule for some files by the path's end" \
+  finds "host in a fixture|$app/docs/fixtures/a:2" "email address|$app/docs/b c:1" "$(listed 3)|$app/docs/b c:2"
+rkt_check "...under its kind, two spaces in, in words of the script's own" \
+  eval 'grep -qx "  email address" "$rkt_tmp/out" && grep -q "  listed word (line 3 of the list)$" "$rkt_tmp/out" && grep -q "listed word|" "$app/.git/look/script"'
+rkt_run "$app" bash "$app/.git/look/script" --file "$app/.git/look/2/axolotl/x"
+rkt_check "...a path it was given is shown, whatever is in it: the caller has it" finds "email address|$app/.git/look/2/axolotl/x:1"
+rkt_run "$rkt_tmp/elsewhere" bash "$app/.git/look/script" --file "$app/bait"
+rkt_check "...the same standing in another repository" finds "email address|$app/bait:1"
+for args in "" "--staged" "--commits HEAD" "--history"; do
+  # shellcheck disable=SC2086 # a mode and its argument
+  rkt_run "$app" bash "$app/.git/look/script" $args
+  rkt_check "...and asked for a repository${args:+ with ${args%% *}}, which it is in no place to know: refused, never another's or clean" \
+    refuses "it isn't in a folder at the top of its repository"
+done
+many=()
+for i in $(seq 500); do many+=("$app/.git/look/1/$i"); done
+for file in "${many[@]}"; do echo fine; done | (cd "$app/.git/look/1" && split -l 1 -a 3 - f && i=0 && for f in f*; do i=$((i + 1)); mv "$f" "$i"; done)
+echo zebrafish >"${many[499]}"
+lone "${many[@]}"
+rkt_check "500 files at once, the last one read" eval 'finds "$(listed 3)|${many[499]}:1" && rkt_says "looked at 500 files"'
+lone "$app/blank"
+rkt_check "nothing to find: clean, exit 0" clean
+lone "$app/blank" "$app/nothing"
+rkt_check "a file that isn't there: exit 2, by its number" refuses "file 2 of those given can't be read"
+for args in "--file" "--nope" "--message" "--staged x"; do
+  # shellcheck disable=SC2086 # words, split on purpose
+  look $args
+  rkt_check "usage, exit 2: $args" refuses "usage: check-disclosure.sh"
+done
+
+# The path of the one file named for a word is the caller's own, above.
+for word in "${words[@]}" "$q" "$mail" Pangolin; do
+  rkt_check "never printed: the made-up word $((++said_so))" eval '! grep -qiF -- "$word" "$rkt_tmp/everything"'
+done
+rkt_check "nothing left in the temporary folder" test -z "$(ls "$TMPDIR")"
+
+rkt_done disclosure-spec

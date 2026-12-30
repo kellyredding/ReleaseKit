@@ -180,8 +180,11 @@ rkd_read() {
       if (how != "message") next
       if (/^#/) print at >(out "/comments")
       spaced($0, at)
+      # A no-break space (\302\240) looks like any other.
+      single = $0; gsub(/([ \t\r\f\v]|\302\240)+/, " ", single)
+      if (single != $0) { write(single, at); spaced(single, at) }
       if ($0 ~ /^[ \t\r]*$/) { unwrap(); next }
-      gsub(/[ \t\r]+/, " "); sub(/^ /, ""); sub(/ $/, "")
+      $0 = single; sub(/^ /, ""); sub(/ $/, "")
       if (!wrapped++) { paragraph = $0; start = at } else paragraph = paragraph " " $0
       next
     }

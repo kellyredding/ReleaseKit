@@ -1083,7 +1083,9 @@ rk_disclosure_advice() {
   `wombat-den` isn't found. Blank lines and lines starting with `#` don't count.
   In a list of patterns, each is looked for as a pattern and as written. The
   variable names another file for one run. A missing or empty list, or a line
-  that is no pattern, is refused.
+  that is no pattern, is refused. In a commit's or a tag's message, whatever
+  white space parts a name's words counts as one space, the end of a line too;
+  in a file, two spaces hide it.
 - **Binary files are searched too,** and a short word turns up in one by chance:
   in a list of patterns, give it a `\b` on each side.
 - **On a machine with no list,** such as that of someone building a public app,

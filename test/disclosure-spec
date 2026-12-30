@@ -410,6 +410,32 @@ look --history
 rkt_check "a shallow clone: refused" refuses "this clone is shallow"
 app="$rkt_tmp/app"
 
+echo "disclosure: a listed name of two words in a message, whatever parts them"
+
+fresh
+git init -q --bare "$rkt_tmp/apart.git"
+git -C "$app" remote add origin "$rkt_tmp/apart.git"
+git -C "$app" push -q origin main
+parts=("two spaces|  " $'a tab|\t' $'a no-break space|\302\240' $'some of each| \302\240\t ')
+for i in "${!parts[@]}"; do
+  gap="${parts[i]#*|}"
+  commit $'fix: a\n\nthe first line of three\nfor fennec'"$gap"$'gmbh, who\nasked'
+  git -C "$app" log -1 --format=%B >"$rkt_tmp/message"
+  look --commits HEAD~1..HEAD
+  rkt_check "${parts[i]%%|*}: found in a commit, once, at its own line" finds "$(listed 11)|$id the message:4"
+  look --push origin <<<"refs/heads/main $(git -C "$app" rev-parse HEAD) refs/heads/main $(printf '%040d' 0)"
+  rkt_check "...at a push" finds "$(listed 11)|$id the message:4"
+  look --message "$rkt_tmp/message"
+  rkt_check "...and in a message" finds "$(listed 11)|the message:4"
+  git -C "$app" push -q origin main
+done
+printf 'fix: a\n\nfor fennec\302\240\n  gmbh\n' >"$rkt_tmp/message"
+look --message "$rkt_tmp/message"
+rkt_check "...and over two lines, a no-break space at the end of the first" finds "$(listed 11)|the message:3"
+printf 'fix: a\n\nfor  fennec\n\ngmbh\n' >"$rkt_tmp/message"
+look --message "$rkt_tmp/message"
+rkt_check "...but not over a blank line, which parts two names" clean
+
 echo "disclosure: refused, never clean"
 
 fresh

@@ -215,7 +215,7 @@ commits --allow-empty -m "from $q-50"
 rkt_check "an address and a dash in the message: refused" finds "network address|the message:1"
 commits --allow-empty -m "a plain one"
 rkt_check "nothing staged and a plain message: committed" test "$rkt_status" = 0
-put COMMIT 'fix: a' '# narwhal' '# ------------------------ >8 ------------------------' '-zebrafish'
+put COMMIT 'fix: a' '# narwhal' '# ------------------------ >8 ------------------------' 'diff --git a/a b/a' '-zebrafish'
 look_with "GIT_EDITOR=vi" --message "$app/COMMIT"
 rkt_check "with an editor, commit -v's diff isn't the message, and a comment may be" finds "$(listed 6)|the message:2"
 rkt_check "...the one it may be git's own, saying how to have none" rkt_says "git commit -m has none"
@@ -544,6 +544,84 @@ stand_in awk 'case "$*" in *asked*) rm -f "${TMPDIR:?}"/check-disclosure.*/cover
 look_with "PATH=$rkt_tmp/bin:$PATH" --staged
 rkt_check "...and what they matched, gone: refused" refuses "what was found couldn't be placed"
 rm -f "${rkt_tmp:?}/bin/awk"
+
+echo "disclosure: what git keeps under a cut line, and what it passes over"
+
+fresh
+cut='------------------------ >8 ------------------------'
+# Usage: typed "NAME=VALUE ..." LINE...: the check of a message left by an editor.
+typed() { put COMMIT 'fix: a' "${@:2}"; look_with "GIT_EDITOR=vi $1" --message "$app/COMMIT"; }
+# Usage: marked VALUE: git told of another comment mark.
+marked() { printf 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.commentChar GIT_CONFIG_VALUE_0=%s' "$1"; }
+typed "" "# $cut" 'zebrafish'
+rkt_check "text under a cut line: read" finds "$(listed 3)|the message:3"
+typed "" "# $cut" '# zebrafish'
+rkt_check "...a comment too, which git may keep" finds "$(listed 3)|the message:3"
+typed "" "# $cut" '# a' 'zebrafish' 'diff --git a/a b/a' 'quokka'
+rkt_check "...and a diff that isn't next" finds "$(listed 3)|the message:4" "$(listed 5)|the message:6"
+typed "" "# $cut" '# a' 'diff --git a/a b/a' '-zebrafish'
+rkt_check "commit -v's diff: not read" clean
+typed "" "# $cut" 'fine' "# $cut" 'diff --git a/a b/a' '-zebrafish'
+rkt_check "...under a cut line typed before git's: not read" clean
+typed "" "; $cut" 'diff --git a/a b/a' '-zebrafish'
+rkt_check "a cut line with another mark than git's: read on" finds "$(listed 3)|the message:4"
+typed "$(marked ';')" "; $cut" '; a' 'diff --git a/a b/a' '-zebrafish'
+rkt_check "...which is git's where it is set" clean
+typed "$(marked ';')" "# $cut" 'diff --git a/a b/a' '-zebrafish'
+rkt_check "...and # then isn't" finds "$(listed 3)|the message:4"
+typed "$(marked auto)" "# $cut" 'diff --git a/a b/a' '-zebrafish'
+rkt_check "...and with \"auto\", which only git can tell: read on" finds "$(listed 3)|the message:4"
+rm -f "${app:?}/COMMIT"
+
+mkdir "$app/hooks"
+printf '%s\n' '#!/bin/bash' "exec '$shell' scripts/check-disclosure.sh --message \"\$1\" >&2" >"$app/hooks/commit-msg"
+chmod 755 "$app/hooks/commit-msg"
+seq 20000 | sed 's/^/zebrafish /' >"$app/long"
+commit "in"
+git -C "$app" config core.hooksPath hooks
+git -C "$app" rm -q long
+printf '%s\n' '#!/bin/bash' '{ echo "fix: a"; cat "$1"; } >"$1.new" && mv "$1.new" "$1"' >"$rkt_tmp/editor"
+GIT_EDITOR="$rkt_tmp/editor" commits -v
+rkt_check "git commit -v, taking 20000 listed words out: committed" test "$rkt_status" = 0
+printf '%s\n' '#!/bin/bash' "printf '%s\n' 'fix: b' '# $cut' 'a zebrafish' >\"\$1\"" >"$rkt_tmp/editor"
+GIT_EDITOR="$rkt_tmp/editor" commits --allow-empty
+rkt_check "...and with no -v, a word under a cut line: refused" finds "$(listed 3)|the message:3"
+GIT_EDITOR="$rkt_tmp/editor" commits --allow-empty --no-verify
+rkt_check "...which git does keep" eval 'git -C "$app" log -1 --format=%B | grep -q zebrafish'
+
+fresh
+put okapi/new 'zebrafish'
+chmod 000 "$app/okapi"
+look
+rkt_check "a folder of new files that can't be opened: refused, not named" eval 'refuses "a folder here, or a file in one, couldn'"'"'t be read" && rkt_not_says okapi'
+chmod 755 "$app/okapi"; put okapi/new 'fine'; commit "a folder"; put okapi/new 'a zebrafish'
+for mode in 000 444; do
+  chmod "$mode" "$app/okapi"
+  look
+  rkt_check "...and one of mode $mode, with a file changed since: the same" eval 'refuses "a folder here, or a file in one, couldn'"'"'t be read" && rkt_not_says okapi'
+done
+chmod 755 "$app/okapi"
+fresh
+printf 'a\r\n' >"$app/a"
+git -C "$app" config core.autocrlf input
+git init -q -b main "$app/inside"
+git -C "$app/inside" commit -q --allow-empty -m "x"
+warned="$(git -C "$app" add --all . 2>&1)"
+git -C "$app" reset -q
+rkt_check "git's harmless warnings, of line endings and of a repository inside" \
+  eval '[[ "$warned" == *"CRLF will be replaced"*"embedded git repository"* ]]'
+look
+rkt_check "...stop nothing" clean
+fresh
+git -C "$app" update-ref refs/remotes/origin/main HEAD
+look --history
+rkt_check "a whole history" clean
+echo zebrafish >"$app/.git/refs/remotes/origin/okapi"
+look --history
+rkt_check "...with a branch that is broken, which git passes over: refused, not named" \
+  eval 'refuses "a branch or tag here is broken" && rkt_not_says okapi'
+rkt_check "nothing in the script itself reads as a .local name or a home folder, where an older check of an app's would find one" \
+  eval '! grep -qE "[A-Za-z0-9-]+\\.local([^A-Za-z0-9_]|\$)|/(Users|home)/[A-Za-z0-9._-]+" "$rkt_root/scripts/disclosure-core.sh"'
 
 echo "disclosure: lists of patterns, and of more than one form"
 

@@ -53,8 +53,8 @@ rk_disclosure_addresses() {
   rkd_reads[${#rkd_reads[@]} - 1]=address
 }
 
-# The next three each let one everyday file name through, and nothing beside it:
-# an @2x.png name, ui/home/Screen.swift, and settings.local.json or .env.local.
+# The next three each let one everyday file name through, and nothing beside it. An
+# app's older check may read this file, so no such name is written out in it.
 
 # Usage: rk_disclosure_emails KIND [ALLOWED]...
 rk_disclosure_emails() {
@@ -90,9 +90,10 @@ rk_disclosure_references() {
 
 # --- One text of everything to search, and where each line is from ------------
 
-# git, whatever the person's settings say, running no hook.
+# git, whatever the person's settings say, running no hook. Its own words can hold
+# a private name, so they are dropped, or kept in the file rkd_said names.
 rkd_git() {
-  git -c core.quotePath=false -c diff.suppressBlankEmpty=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
+  git -c core.quotePath=false -c diff.suppressBlankEmpty=false -c core.hooksPath=/dev/null "$@" 2>"${rkd_said:-/dev/null}"
 }
 rkd_diff=(--unified=0 --patch --full-index --text --no-renames --no-color --no-ext-diff --no-textconv
   --src-prefix= --dst-prefix= --submodule=short --ignore-submodules=none)
@@ -268,7 +269,14 @@ rkd_tree() {
   case "$rkd_objects" in /*) ;; *) rkd_objects="$PWD/$rkd_objects" ;; esac
   export GIT_INDEX_FILE="$rkd_work/index" GIT_OBJECT_DIRECTORY="$rkd_work/objects" \
     GIT_ALTERNATE_OBJECT_DIRECTORIES="$rkd_objects"
-  rkd_git add --all . || rkd_refuse "a file here couldn't be read"
+  rkd_said="$rkd_work/said" rkd_git add --all . || rkd_refuse "a file here couldn't be read"
+  # MEASURED (git 2.54): git passes over a folder it can't open, and a changed file
+  # in one it can't enter, saying so and exiting 0. Its other warnings are harmless.
+  case "$(<"$rkd_work/said")" in
+    *"could not open directory"* | *": Permission denied"* | *": Operation not permitted"*)
+      rkd_refuse "a folder here, or a file in one, couldn't be read, so nothing is proved clean"
+      ;;
+  esac
   rkd_added "$rkd_empty"
   [ "$rkd_n" -gt 0 ] || rkd_refuse "git lists no files, so there was nothing to search"
   rkd_looked="$rkd_n files, each as it is now"
@@ -386,6 +394,32 @@ rkd_texts() {
     { print " " $0 }'
 }
 
+# An editor's message, less commit -v's diff. Without -v git keeps what is under a
+# cut line, so all else is read, a comment too: only git knows which it will keep.
+rkd_cut() {
+  local mark status=0
+  mark="$(rkd_git config --get-regexp '^core\.comment(char|string)$')" || status=$?
+  case "$status:$mark" in
+    0:*) mark="${mark##*$'\n'}" mark="${mark#* }" ;;
+    1:*) mark="#" ;;
+    *) mark=auto ;;
+  esac
+  # For "auto" git picks the mark itself, so nothing is known to be cut.
+  [ "$mark" != auto ] || mark=""
+  # A pipe closed early would read as a failure, so the diff is read to its end.
+  rkd_mark="$mark" awk '
+    function keep(   i) { for (i = 1; i <= n; i++) print held[i]; n = 0 }
+    BEGIN {
+      mark = " " ENVIRON["rkd_mark"]
+      if (mark != " ") cut = mark " ------------------------ >8 ------------------------"
+    }
+    diff { next }
+    cut != "" && (n ? index($0, mark) == 1 : $0 == cut) { held[++n] = $0; next }
+    n && /^ diff --git / { diff = 1; next }
+    { keep(); print }
+    END { if (!diff) keep() }'
+}
+
 # Usage: rkd_given PATH...: a message, or any file, shown by the path given.
 rkd_given() {
   local path number=0
@@ -398,10 +432,8 @@ rkd_given() {
   if [ "$rkd_mode" = --file ]; then
     rkd_texts "$@"
   else
-    # With an editor, git cuts commit -v's diff off at this line. Every other
-    # line is read, a comment's too: only git knows which it will keep.
     rkd_part "" "the message" 0 "" message
-    if [ "${GIT_EDITOR:-}" = : ]; then cat "$1"; else sed '/^. -\{24\} >8 -\{24\}$/,$d' "$1"; fi | rkd_indent
+    if [ "${GIT_EDITOR:-}" = : ]; then rkd_indent <"$1"; else rkd_indent <"$1" | rkd_cut; fi
   fi | rkd_read || rkd_refuse "a file given couldn't be read"
   rkd_counted
   [ "$rkd_mode" = --message ] || [ "$rkd_whole" = "$number" ] \
@@ -792,8 +824,11 @@ case "$rkd_mode" in
       --push) rkd_push "$1" ;;
       --history)
         [ "$rkd_shallow" = false ] || rkd_refuse "this clone is shallow, so it doesn't hold the whole history"
-        rkd_git for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags >"$rkd_work/refs" \
+        rkd_said="$rkd_work/said" rkd_git for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags >"$rkd_work/refs" \
           || rkd_refuse "the branches and tags couldn't be listed"
+        case "$(<"$rkd_work/said")" in
+          *"warning: ignoring "*) rkd_refuse "a branch or tag here is broken and git passes it over, so nothing is proved clean" ;;
+        esac
         rkd_history --remotes=origin --tags
         rkd_ref_lookup="git for-each-ref refs/remotes/origin refs/tags | sed -n Np"
         ;;

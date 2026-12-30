@@ -169,7 +169,9 @@ What it adds, each additive:
   `$RK_LOG_DIR/NAME.log`, so an `rk_after_build` that reads one reads the new
   path. The line naming the jobs is now `==> Building: make TARGET, make
   TARGET`, where it was `==> Running beside the build: …`, so a test of the
-  app's own that looks for the old words looks for these.
+  app's own that looks for the old words looks for these. A test of its own
+  that a failed build packages nothing starts over an earlier build's files:
+  from a clean tree, it can't show that old ones stay out.
 - **An app's other launch agents are restarted and said by their own name
   and command** (`RK_EXTRA_LAUNCH_AGENTS`, "The installer"). An app that
   sets only `RK_LAUNCH_AGENT`, `RK_LAUNCH_AGENT_BINARY` and
@@ -553,7 +555,8 @@ An app moving from 0.7 changes what each of these touches:
   run with one of them set in its environment, empty included, records
   nothing, saying so in one line, and its release runs it again ("A gate's
   record"). Name each variable a gate, or a script it runs, reads from the
-  environment, and each the Makefile sets with `?=`; one the Makefile sets
+  environment that changes what is checked or built, one the Makefile sets
+  with `?=` included, and no other ("In every app"); one the Makefile sets
   with `=`, `:=` or `override` needs no naming, since the environment can't
   change it. An app that names none records as 0.7.0 did, guarded against
   make's own options and command-line variables alone, since the kit can't
@@ -915,10 +918,14 @@ check: lint releasekit-check
   `make releasekit-check` fails on a line without it ("What a build is given",
   below).
 - **`RK_GATE_VARIABLES`** names, once, every variable the app's gates and
-  builds read that the environment could set to change what they run or where
-  they write (`RK_GATE_VARIABLES = TOOLS BUILDDIR`): a gate run with one set
-  there records nothing, and `bin/release` and `bin/package` refuse to run
-  then, every package or release, a trusted record or not.
+  builds read that the environment could set to change what they check, what
+  they build or where they write (`RK_GATE_VARIABLES = TOOLS BUILDDIR`): a
+  gate run with one set there records nothing, and `bin/release` and
+  `bin/package` refuse to run then, every package or release, a trusted
+  record or not. So it names no other: never one `bin/package`, or a script
+  or Makefile of the app's own, always sets (`MACOSX_DEPLOYMENT_TARGET`,
+  which would refuse every package), nor `CRYSTAL_CACHE_DIR`, which moves
+  only Crystal's cache.
 - **`releasekit-gate-why`** is the cores' own: `bin/release` and
   `bin/package` run it before every package or release, to ask make whether
   the gates would run as the Makefile says. No app runs it, or keeps a target of its
@@ -1572,6 +1579,8 @@ macOS 26.6, Apple clang 21, GNU Make 3.81 and Swift 6.4.4, but for Xcode):
 - a Makefile that sets `MACOSX_DEPLOYMENT_TARGET` with `=` beats the
   environment, so its own value reaches the build, where one set with `?=`
   takes `bin/package`'s; clang's own `-mmacosx-version-min` beats it too.
+  Set with `?=`, it still never goes in `RK_GATE_VARIABLES`: `bin/package`
+  would find its own value set, and refuse every run.
 
 Those floors stay the app's own, and with `RK_ARCHS` set, packaging and the
 release still refuse any slice built for a newer macOS than `RK_MIN_MACOS`
@@ -2072,8 +2081,10 @@ server-test:
   set does, while one it sets with `?=` loses to the environment and
   doesn't. The first make's answer is handed down (`RK_GATE_ENVIRONMENT`),
   so a make a gate starts in the app's folder doesn't take a default the
-  Makefile exported for set from outside. An app that names none records as
-  before: the kit can't know what a Makefile, or a script it runs, reads.
+  Makefile exported for set from outside. One that changes nothing checked or
+  built isn't named, nor one `bin/package` sets itself ("In every app"). An
+  app that names none records as before: the kit can't know what a Makefile,
+  or a script it runs, reads.
 - **Only for the clean tree make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
   commit and its tree's id (`git rev-parse 'HEAD^{tree}'`) when the tree is
@@ -3072,14 +3083,16 @@ a build tool's daemon.
     through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
     specs", never a splitter of its own), and end it, and every
     other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
-    targets it ran, naming in `RK_GATE_VARIABLES` every variable those gates
-    read that the environment could set ("A gate's record"), and every one its
-    builds read, such as a `BUILDDIR` that moves where one writes, which would
-    leave an earlier build at the path `rk_build` prints. Name its unit
-    checks, app checks and install test in `RK_FULL_CHECK_UNIT`,
-    `RK_FULL_CHECK_APP` and `RK_FULL_CHECK_INSTALL`, so `make full-check`
-    runs them all, and drop any full check of the app's own ("Every check at
-    once"). Wrap the app's own signing
+    targets it ran, naming in `RK_GATE_VARIABLES` every variable the
+    environment could set that changes what those gates check ("A gate's
+    record") or what its builds make, such as a `BUILDDIR` that moves where
+    one writes, which would leave an earlier build at the path `rk_build`
+    prints, and no other: never `MACOSX_DEPLOYMENT_TARGET`, which
+    `bin/package` sets itself, nor `CRYSTAL_CACHE_DIR`, which moves only
+    Crystal's cache. Name its unit checks, app checks and install test in
+    `RK_FULL_CHECK_UNIT`, `RK_FULL_CHECK_APP` and `RK_FULL_CHECK_INSTALL`,
+    so `make full-check` runs them all, and drop any full check of the app's
+    own ("Every check at once"). Wrap the app's own signing
     tests in `vendor/ReleaseKit/bin/keychain-list-guard`, or give them
     `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
     refuses anything not signed with its pinned certificate is given
@@ -3230,7 +3243,7 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_UNIT` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's unit checks, make targets, run side by side with `RK_FULL_CHECK_APP`'s, each unless a gate's record says it passed on this clean tree ("Every check at once") |
 | `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
-| `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates, or the scripts they run, read and the environment could set to change what a gate runs. A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
+| `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates and builds, or the scripts they run, read and the environment could set to change what is checked or built, and no other: never one `bin/package` sets itself (`MACOSX_DEPLOYMENT_TARGET`), nor `CRYSTAL_CACHE_DIR`, which moves only Crystal's cache ("In every app"). A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |
 | `RK_NO_CLEAN_ENV` | `bin/check`, read from the app's files | no (none) | not a variable but a comment, `# RK_NO_CLEAN_ENV: REASON`, at the end of a line that starts a build or right above it: the line is meant to go without `bin/clean-env`, for that reason ("What a build is given"). One with no reason, or that leaves no build line out, is refused |

@@ -1037,6 +1037,14 @@ rk_disclosure_advice() { echo "An example uses a placeholder: example.com, /User
 - **What is fine matches the whole of what was found,** so it never excuses the
   rest of its line, nor a file by its name. A pattern is ripgrep's, any case and
   by bytes, and is written so it doesn't find itself (`l[o]cal`).
+- **The files a kind is for** are a pattern of ripgrep's too, by bytes but its
+  case as written, tried from the start of each folder and name in a path.
+  `fixtures/` takes in `fixtures/a` and `lib/fixtures/a`, and `^fixtures/` the
+  same: a landing tool gives full paths, so none can mean the top folder alone.
+  Every Kotlin file is `[^/]*\.kt$`, where `\.kt$` is only a file named `.kt`.
+  One that ripgrep can't read, or that has a `/` at a start, is refused. One
+  that matches no file here is no failure, but the check of the whole tree says
+  its kind was looked for in none.
 - **Leave `.invalid` addresses out of what is fine:** a landing tool may test the
   script with one, and stops every landing when it isn't found.
 - **A list can hold what is fine too,** `allowed: TEXT`: those very words, with no

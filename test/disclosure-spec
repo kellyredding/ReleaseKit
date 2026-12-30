@@ -487,6 +487,64 @@ with_half 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt||any-
 look
 rkt_check "a list said to be neither words nor patterns" refuses "says neither words nor patterns"
 
+echo "disclosure: a kind for some files"
+
+# Every form is a kind of its own, named for it, and all are looked for at once.
+both=('fixtures/' '^fixtures/' 'none/|^fixtures/' '(^fixtures)/' '(^|/)fixtures/' '\Afixtures/' '(?-m)^fixtures/' '\bfixtures/' 'fixtures\b'
+  'fi\w+/a$' 'fixtures/a\z' '(?i)FIXTURES/' '(?:none|fixtures)/' 'fixtures(/|$)' '/?fixtures/' 'fixtures\/a' 'fix.*/a$')
+numbered=('v\d+/' 'v[0-9]{2}/' '^v\d{2}/')
+none=('\.kt$' 'Fixtures/' 'fixtures\\/a' 'ixtures/')
+with_half "forms=($(printf '%q ' "${both[@]}" "${numbered[@]}" "${none[@]}" '[^/]*\.kt$'))" \
+  'rk_disclosure_kinds() { for form in "${forms[@]}"; do rk_disclosure_kind "for $form" "$form" "://[a-z.]+"; done; }'
+places=(fixtures/a lib/fixtures/a v12/a src/Screen.kt myfixtures/a)
+for place in "${places[@]}"; do put "$place" 'http://host'; done
+# Usage: covered [BEFORE]: what is found, each place with BEFORE before it.
+covered() {
+  local form want=("for [^/]*\\.kt\$|${1:-}src/Screen.kt:1")
+  for form in "${both[@]}"; do want+=("for $form|${1:-}fixtures/a:1" "for $form|${1:-}lib/fixtures/a:1"); done
+  for form in "${numbered[@]}"; do want+=("for $form|${1:-}v12/a:1"); done
+  finds "${want[@]}"
+}
+look
+rkt_check "each form of pattern for files: every file it is for, and no other" covered
+rkt_check "...and each that is for none here: said, and no other" \
+  test "$(sed -n 's/^  for \(.*\): LOOKED FOR IN NO FILE.*/\1/p' "$rkt_tmp/out")" = "$(printf '%s\n' "${none[@]}")"
+commit "some files"
+look --commits HEAD~1..HEAD
+rkt_check "...the same in a commit" covered "$id "
+rkt_check "...where none is said to be for no file" rkt_not_says "LOOKED FOR IN NO FILE"
+look --file "${places[@]/#/$app/}"
+rkt_check "...and of full paths" covered "$app/"
+for form in '/fixtures/' '^/fixtures/' 'none/|/fixtures/' '(none/|/fixtures/)' '(?i)/fixtures/' '(a|b)/|/fixtures/'; do
+  with_half "rk_disclosure_kinds() { rk_disclosure_kind 'odd files' $(printf %q "$form") '://[a-z.]+'; }"
+  look
+  rkt_check "a \"/\" at a start, $form: refused, by its kind" refuses '"odd files"'"'"'s pattern for files has a "/" at a start'
+done
+for form in 'fixtures(' $'fixtures\\' '*.kt' 'fixtures/a\n' $'fixtures/\nlib/' 'a{,2}' '[é]/'; do
+  with_half "rk_disclosure_kinds() { rk_disclosure_kind 'odd files' $(printf %q "$form") '://[a-z.]+'; }"
+  look
+  rkt_check "one rg can't read, $(printf %q "$form"): refused, by its kind" refuses '"odd files"'"'"'s pattern for files isn'"'"'t one rg can search for'
+done
+fresh
+put fixtures/a 'http://host'
+git -C "$app" add -A
+for mode in "" --staged; do
+  for ends in 'exit 1' 'exit 0'; do
+    stand_in rg "case \"\$*\" in */paths) $ends ;; esac" "exec '$(type -P rg)' \"\$@\""
+    # shellcheck disable=SC2086 # a mode, or none
+    look_with "PATH=$rkt_tmp/bin:$PATH" $mode
+    rkt_check "an rg that breaks at the files' names, with $ends${mode:+, $mode}: refused" refuses 'the search for "the files of host in a fixture"'
+  done
+done
+rm -f "${rkt_tmp:?}/bin/rg"
+stand_in awk 'case "$*" in *"/paths "*) exit 2 ;; esac' "exec '$(type -P awk)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH" --staged
+rkt_check "...and an awk that does: refused" refuses "the files' names couldn't be read"
+stand_in awk 'case "$*" in *asked*) rm -f "${TMPDIR:?}"/check-disclosure.*/covered.* ;; esac' "exec '$(type -P awk)' \"\$@\""
+look_with "PATH=$rkt_tmp/bin:$PATH" --staged
+rkt_check "...and what they matched, gone: refused" refuses "what was found couldn't be placed"
+rm -f "${rkt_tmp:?}/bin/awk"
+
 echo "disclosure: lists of patterns, and of more than one form"
 
 with_half 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|patterns|any-case" "former name|SAMPLE_FORMER|~/private/former.txt|words|exact-case")'
@@ -587,9 +645,9 @@ rkt_check "a commit of one file: 15 at most" starts 15 0 --staged
 echo "a plain one" >"$rkt_tmp/message"
 rkt_check "...its message: 13" starts 13 0 --message "$rkt_tmp/message"
 commit "a"
-rkt_check "a small repository: 28" starts 28 0
+rkt_check "a small repository: 28, and 2 for a kind for some files" starts 30 0
 for i in 1 2 3 4 5 6 7 8 9; do put "f$i" fine; commit "$i"; done
-rkt_check "...no more for ten times its files" starts 28 0
+rkt_check "...no more for ten times its files" starts 30 0
 rkt_check "ten commits: 28" starts 28 0 --commits HEAD~10..HEAD
 rkt_check "a file given: 14" starts 14 0 --file "$app/a"
 rkt_check "...no more for ten" starts 14 0 --file "$app/a" "$app"/f?

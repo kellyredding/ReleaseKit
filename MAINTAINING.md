@@ -826,12 +826,15 @@ says how in its README commit.
   the tree and the history: a mode of its own for one would miss what the
   others learn. What a list allows is held to each find by its place, never
   blanked out of the text first: blanking a word would lose a longer listed one
-  that holds it. `test/disclosure-spec` counts the programs it starts, since a
-  landing hands it hundreds of files. Nothing it prints holds a match, a term, a
-  message or a private name, and `rg`'s and git's own errors are dropped, since
-  they can. What an assembled copy takes and gives back (`--file PATH…`,
-  `PATH:LINE` under a kind two spaces in, 0, 1 or 2) other tools read, so it
-  never changes meaning.
+  that holds it. The files a kind is for are matched by `rg` as well, never by
+  `awk`: MEASURED (macOS 26.6, awk 20200816), a `^` inside a longer pattern, a
+  `\b` and a `\d` are no error there and match nothing, so a kind was switched
+  off and the check said clean. `test/disclosure-spec` counts the programs it
+  starts, since a landing hands it hundreds of files. Nothing it prints holds a
+  match, a term, a message or a private name, and `rg`'s and git's own errors
+  are never shown, since they can. What an assembled copy takes and gives back
+  (`--file PATH…`, `PATH:LINE` under a kind two spaces in, 0, 1 or 2) other
+  tools read, so it never changes meaning.
 - `scripts/build-lines` reads text and never runs a thing: an app's `make
   check` pays for it every time. A build it can't settle is named, not passed
   over, since a mark with a reason answers a false alarm and nothing answers a

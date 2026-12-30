@@ -35,8 +35,9 @@ rkd_refuse() { rkd_ended=1; echo "check-disclosure.sh: $1" >&2; exit 2; }
 rkd_kinds=() rkd_files=() rkd_patterns=() rkd_allowed=() rkd_reads=()
 
 # Usage: rk_disclosure_kind KIND FILES PATTERN [ALLOWED]...: a pattern ripgrep
-# takes, any case, in the files whose path FILES matches from the start of any
-# folder or name in it (awk's pattern; "" for all). ALLOWED: the whole of a match.
+# takes, any case, in the files FILES is for ("" for all): ripgrep's too, its case
+# as written, from the start of any folder or name in a path, which is where a "^"
+# stands. ALLOWED: the whole of a match.
 rk_disclosure_kind() {
   local allow allowed=""
   for allow in "${@:4}"; do allowed+="${allowed:+|}(?:$allow)"; done
@@ -478,6 +479,8 @@ rkd_check_patterns() {
   for ((i = 0; i < ${#rkd_kinds[@]}; i++)); do
     rkd_rg --quiet --regexp "(?i:${rkd_patterns[i]})" --regexp "^$rkd_end" -- "$rkd_work/end" \
       || rkd_refuse "the pattern for \"${rkd_kinds[i]}\" isn't one rg can search for"
+    [ -z "${rkd_files[i]}" ] || rkd_rg --quiet --regexp "^(?-u:${rkd_files[i]})" --regexp "^$rkd_end" -- "$rkd_work/end" \
+      || rkd_refuse "\"${rkd_kinds[i]}\"'s pattern for files isn't one rg can search for"
   done
   for ((i = 0; i < ${#rkd_lists[@]}; i++)); do
     while IFS= read -r -u 3 term && IFS= read -r -u 4 number; do
@@ -487,6 +490,30 @@ rkd_check_patterns() {
     done 3<"$rkd_work/terms.$i" 4<"$rkd_work/numbers.$i"
   done
   rkd_refuse "rg couldn't search for the patterns, so nothing is proved clean"
+}
+
+# A pattern, or a choice in one, that starts with a "/" it can't do without.
+rkd_slash='^(\^|\\A|\((\?[a-zA-Z-]*[:)])?|([^()]|\([^()]*\))*\|)*\\?/([^?*|)]|$)'
+
+# Usage: rkd_cover INDEX: writes covered.N, the lines of "paths" that kind's FILES
+# matches, once for all the kinds with the same FILES, and leaves N in rkd_covered.
+rkd_cover() {
+  local rkd_hits
+  rkd_covered=0
+  while [ "${rkd_files[rkd_covered]}" != "${rkd_files[$1]}" ]; do rkd_covered=$((rkd_covered + 1)); done
+  [ ! -e "$rkd_work/covered.$rkd_covered" ] || return 0
+  # Each name from the start of every folder in it, a line each.
+  [ -n "$rkd_paths" ] || rkd_paths="$(awk -F'\037' -v out="$rkd_work/paths" -v end="$rkd_end" '
+    function add(path) { if (!seen[path]++) { print path >out; n++ } }
+    {
+      path = $5
+      if (path in seen) next
+      add(path)
+      while (at = index(path, "/")) { path = substr(path, at + 1); add(path) }
+    }
+    END { print end >out; print n + 1 }' "$rkd_work/places")" || rkd_refuse "the files' names couldn't be read"
+  rkd_search "the files of ${rkd_kinds[$1]}" "$rkd_paths" "$rkd_work/paths" --regexp "^(?-u:${rkd_files[$1]})"
+  printf '%s%s\n' "$rkd_hits" "$rkd_end" >"$rkd_work/covered.$rkd_covered"
 }
 
 # The addresses in rkd_hits' runs, a line each. A run that goes on with letters
@@ -539,7 +566,7 @@ rkd_excuse() {
     }')" || rkd_refuse "what the lists allow for \"$1\" couldn't be told"
 }
 
-# Usage: rkd_keep KIND FILES LISTED: notes each line in rkd_hits, of "few".
+# Usage: rkd_keep KIND COVERED LISTED: notes each line in rkd_hits, of "few".
 rkd_keep() {
   local number
   while IFS=: read -r number _; do
@@ -587,10 +614,27 @@ rkd_narrow() {
 }
 
 rkd_find() {
-  local i kind few number term files=() kinds="$rkd_work/kinds"
+  local i kind few number term first files=() kinds="$rkd_work/kinds"
   for ((i = 0; i < ${#rkd_kinds[@]}; i++)); do printf '(?i:%s)\n' "${rkd_patterns[i]}"; done >"$kinds"
+  for ((i = 0; i < ${#rkd_kinds[@]}; i++)); do
+    [ -n "${rkd_files[i]}" ] || continue
+    [[ ! "${rkd_files[i]}" =~ $rkd_slash ]] \
+      || rkd_refuse "\"${rkd_kinds[i]}\"'s pattern for files has a \"/\" at a start, where no folder or name has one: leave it out"
+    printf '^(?-u:%s)\n' "${rkd_files[i]}"
+  done >"$rkd_work/covers"
   for ((i = 0; i < ${#rkd_lists[@]}; i++)); do files+=("$rkd_work/terms.$i"); done
-  rkd_check_patterns "$kinds" ${files[@]+"${files[@]}"}
+  rkd_check_patterns "$kinds" "$rkd_work/covers" ${files[@]+"${files[@]}"}
+  # Only of the whole tree can it be said that a kind has no file at all.
+  case "$rkd_mode" in
+    "" | --release)
+      for ((i = 0; i < ${#rkd_kinds[@]}; i++)); do
+        [ -n "${rkd_files[i]}" ] || continue
+        rkd_cover "$i"
+        IFS= read -r first <"$rkd_work/covered.$rkd_covered"
+        [ "$first" != "$rkd_end" ] || rkd_notes+="  ${rkd_kinds[i]}: LOOKED FOR IN NO FILE, as its pattern for files matches none here"$'\n'
+      done
+      ;;
+  esac
   : >"$rkd_work/found"
   : >"$rkd_work/lines"
   rkd_after=0
@@ -610,7 +654,10 @@ rkd_find() {
         rkd_hits="${rkd_hits%"$rkd_end"}"
       fi
       rkd_excuse "$kind" "${rkd_reads[i]}"
-      rkd_keep "$kind" "${rkd_files[i]}" ""
+      [ -n "$rkd_hits" ] || continue
+      rkd_covered=""
+      [ -z "${rkd_files[i]}" ] || rkd_cover "$i"
+      rkd_keep "$kind" "$rkd_covered" ""
     done
   fi
   [ ${#files[@]} -gt 0 ] || return 0
@@ -628,7 +675,26 @@ rkd_find() {
 # The finds, kind by kind, each place once. A name that is a find, of any kind,
 # is shown as its number everywhere.
 rkd_report() {
-  awk -F'\037' -v out="$rkd_work" -v lines="$rkd_lines" -v lookup="$rkd_lookup" -v ref_lookup="$rkd_ref_lookup" -v edited="$rkd_edited" '
+  awk -F'\037' -v out="$rkd_work" -v lines="$rkd_lines" -v lookup="$rkd_lookup" -v ref_lookup="$rkd_ref_lookup" -v edited="$rkd_edited" -v end="$rkd_end" '
+    # Whether covered.N holds a name, from any folder in it. A file of either
+    # kind cut short is no answer.
+    function covers(n, path,   line, whole, at) {
+      if (!(n in asked)) {
+        asked[n] = 1
+        if (!paths) while ((getline line <(out "/paths")) > 0) path_at[++paths] = line
+        while ((getline line <(out "/covered." n)) > 0) {
+          if (line == end) whole = 1
+          else if ((line + 0) in path_at) covered[n, path_at[line + 0]] = 1
+          else exit 1
+        }
+        if (!whole) exit 1
+      }
+      while (!((n, path) in covered)) {
+        if (!(at = index(path, "/"))) return 0
+        path = substr(path, at + 1)
+      }
+      return 1
+    }
     function place(at,   low, high, middle, run) {
       low = 1; high = runs
       while (low < high) {
@@ -651,7 +717,7 @@ rkd_report() {
       # A paragraph joined up is for the lists: a shape across two lines is none.
       if (at > lines && !$4) next
       place(at)
-      if ($3 != "" && name !~ ("(^|/)(" $3 ")")) next
+      if ($3 != "" && !covers($3, name)) next
       found[++n] = at "\037" $2
       if (line < 0) hidden[name] = 1
       if (at <= lines) whole[commit, what, name, $2] = 1
@@ -685,7 +751,7 @@ rkd_usage() {
 }
 
 command -v rg >/dev/null || rkd_refuse "ripgrep (rg) isn't installed, so nothing was searched"
-rkd_mode="${1:-}" rkd_lookup="" rkd_ref_lookup="" rkd_missing="" rkd_notes="" rkd_lists=() rkd_list_kinds=()
+rkd_mode="${1:-}" rkd_lookup="" rkd_ref_lookup="" rkd_missing="" rkd_notes="" rkd_paths="" rkd_lists=() rkd_list_kinds=()
 [ $# = 0 ] || shift
 case "$rkd_mode:$#" in
   :0 | --staged:0 | --history:0 | --release:0 | --message:1 | --push:1) ;;

@@ -42,6 +42,28 @@ printf 'a zebrafish\n' >"$rkt_tmp/alone/text"
 rkt_run "$rkt_tmp" bash "$rkt_tmp/alone/script" --file "$rkt_tmp/alone/text"
 rkt_check "...and as a lone copy, in no repository" eval 'test "$rkt_status" = 1 && rkt_says "    $rkt_tmp/alone/text:1"'
 
+awk '/^# its landing script/ { on = 1 } /^```$/ { on = 0 } on' "$rkt_root/README.md" >"$rkt_tmp/landing"
+git init -q --bare "$rkt_tmp/origin.git"
+rkt_git -C "$app" remote add origin "$rkt_tmp/origin.git"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "start"
+rkt_git -C "$app" push -q origin HEAD:main
+rkt_run "$app" bash "$rkt_tmp/landing"
+rkt_check "README.md's landing lines, with no commit to land: go on, and nothing is called clean" \
+  eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
+printf 'a zebrafish\n' >"$app/landed"
+rkt_git -C "$app" add landed
+rkt_git -C "$app" commit -qm "landed, never pushed"
+rkt_git -C "$app" commit -q --allow-empty -m "being landed"
+rkt_run "$app" bash "$rkt_tmp/landing"
+rkt_check "...with a commit landed before and never pushed: read too, and stopped" \
+  eval 'test "$rkt_status" = 1 && rkt_says "looked at 2 commits" && rkt_says " landed:1"'
+printf 'quokka\n' >"$rkt_tmp/wrong"
+rkt_run "$app" env "EXAMPLE_TOOL_PRIVATE_LIST=$rkt_tmp/wrong" bash "$rkt_tmp/landing"
+rkt_check "...and with the shell naming another list: stopped by the app's own" \
+  eval 'test "$rkt_status" = 1 && rkt_says " landed:1"'
+rkt_git -C "$app" reset -q --hard origin/main
+
 cp "$whole" "$rkt_tmp/whole"
 printf '# edited\n' >>"$whole"
 rkt_run "$app" vendor/ReleaseKit/bin/check

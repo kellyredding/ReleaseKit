@@ -1088,8 +1088,12 @@ exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --staged >&2
 exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --message "$1" >&2
 # .githooks/pre-push: every commit, branch and tag going out
 exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --push "$1" >&2
-# its landing script, before anything moves: each commit being landed
-scripts/check-disclosure.sh --commits "$base..HEAD" || exit 1
+# its landing script, before anything moves: each commit origin doesn't have yet,
+# landed here before or not, by the app's own list, whatever the shell names;
+# with none, --commits has nothing to read and refuses
+unset EXAMPLE_TOOL_PRIVATE_LIST
+new=(HEAD --not --remotes=origin)
+[ "$(git rev-list --count "${new[@]}")" = 0 ] || scripts/check-disclosure.sh --commits "${new[@]}" || exit 1
 ```
 
 A hook runs only where `git config core.hooksPath .githooks` has turned it on,

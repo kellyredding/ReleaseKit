@@ -154,6 +154,12 @@ An app moving from 0.10 changes what this touches:
   instead. An app changes nothing, unless its own build, gates, package jobs or
   `rk_after_build` write into the checkout: what they write is ignored by git,
   or the same bytes as what is committed, or no release of it goes on.
+- **A program ships without the folders it was built in** ("Packaging"): 0.10
+  shipped the app's folder and the account's home wherever a compiler or the
+  linker had written them, and that account as each file's owner. An app
+  changes nothing, unless a program of its own opens a file by the path it was
+  built at, which only the machine that built it had, or a test of its own
+  looks for such a path in what `bin/package` wrote.
 
 What it adds, each additive:
 
@@ -1524,6 +1530,18 @@ machine and tools, `--toolchain` prints what a gate's record holds of
 them, and `--xcode-components` checks only Xcode's components
 (`RK_XCODE_COMPONENTS`, "In every app"). `test/sample-app` is a whole
 app, with a bundle, whose few seconds of build `rk_build` runs itself.
+
+**What ships doesn't say where it was built,** since a home folder holds its
+account's name and a release can be public. In the copy it stages, before
+anything is signed, the core takes the linker's list of sources and object files
+out of each program (`strip -S`: functions keep their names, for a crash report,
+and a dSYM made from the build still matches). Where a compiler wrote the app's
+folder or this account's home into one, it puts as many characters that name
+nothing, so an error message that names its source shows
+`/____________/src/example-tool.swift:8`. A program with neither is staged as it
+was built. The archive gives every file's owner as `root` and its group as
+`wheel`, with no attribute or flag of the file's. What isn't a program is left
+alone: a bundle's other files, and whatever `RK_STAGED_PATHS` stages.
 
 **The checks, the builds and the helper run side by side** through the kit's
 runner ("Running checks side by side"), once the preflight, the tree, the

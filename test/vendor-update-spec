@@ -165,6 +165,13 @@ rkt_check "the manifest's update field holds the app's settings, one line of JSO
   grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted, or the install says to restart it now.", "fetch": "gh", "display_name": "sample-tool"},' \
   "$uv_pkg/manifest.json"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
+rkt_check "the archive's every entry is root's and wheel's, for the installs and the update below" \
+  test "$(tar -tvzf "$uv_archive" | awk '{ print $3, $4 }' | sort -u)" = "root wheel"
+uv_as_built="$(find "$uv_tmp" -type f -path '*/Products/Release/releasekit-update')"
+rkt_check "releasekit-update, as Swift built it, names the folders it was built in" \
+  test "$(LC_ALL=C grep -aoE '/(helper-app|uv-tmp)/' "$uv_as_built" | sort -u | tr '\n' ' ')" = "/helper-app/ /uv-tmp/ "
+rkt_check "...and as it ships, neither" \
+  eval '! LC_ALL=C grep -qaF -e /helper-app/ -e /uv-tmp/ "$uv_pkg/bin/releasekit-update"'
 rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'
 
 rkt_run "$rkt_tmp" uv bash "$helper_app/install.sh" --from "$uv_archive" --no-register

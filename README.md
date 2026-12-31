@@ -1086,13 +1086,40 @@ rk_disclosure_advice() {
   that is no pattern, is refused. In a commit's or a tag's message, whatever
   white space parts a name's words counts as one space, the end of a line too;
   in a file, two spaces hide it.
-- **Binary files are searched too,** and a short word turns up in one by chance:
-  in a list of patterns, give it a `\b` on each side. That isn't enough for one
-  of three or four letters, since a release's compiled programs are searched as
-  well, and a chance match stops a clean release. Ask for text before it too, as
-  `(?:^[\t\P{Cc}]{0,3}|[\t\P{Cc}]{4})\bWORD\b` does. In a program, the word
-  alone between unprintable bytes is then no find, and an `allowed:` line for
-  one such word has to take in the text before it.
+- **Binary files are searched too,** a release's compiled programs among them,
+  and a short word turns up in one by chance: a made-up three-letter word did in
+  a finished program more often than not. Write a short word plainly all the
+  same, like any other, with no `\b`: a plain entry can only stop a release
+  wrongly, never let a name out, while `\b` misses a plural, a name joined to
+  another word by `_`, and one with a digit added. Try the lists on a finished
+  build before release day, with `scripts/check-disclosure.sh --archive
+  ARCHIVE.tar.gz`, since a chance match stops a clean release.
+- **A chance match has no sure way out,** and for a three-letter word no good
+  one. Asking for text before the word, as
+  `(?:^[\t\P{Cc}]{0,3}|[\t\P{Cc}]{4})WORD` does, isn't worth it: most words that
+  match by chance still do, it misses a name with a control byte or a length
+  shortly before it, as programs often store one, and an `allowed:` line for it
+  has to take in the text before the word, which a plain entry's doesn't.
+
+  An `allowed:` line for the text that matched, the word with the letters,
+  digits and `_` against it, clears only some words. For the file the check
+  names, unpacked from the archive, these show that text:
+
+  ```bash
+  rg -aio '\w*WORD\w*' FILE
+  LC_ALL=C tr -d '\0\1' <FILE | rg -aio '\w*WORD\w*'
+  ```
+
+  Give each text they show a line, which can be hundreds for one word. In a
+  program every string is also read joined to the one before it, so a line for
+  one string alone may not count there, an allowed home folder's path included:
+  it takes a second line, for the joined text. Even then:
+  - no line counts where a byte that isn't UTF-8 touches that text, as is common
+    in a program, and the word stays a find;
+  - where the text is the word itself, its line also excuses each real use that
+    stands by itself in the same case, in source and commit messages too;
+  - the same source built again kept the lines good, but a new version can match
+    in new text.
 - **On a machine with no list,** such as that of someone building a public app,
   `RK_NO_PRIVATE_LIST=1 make check` goes on without it for that run, and says
   the words weren't looked for. It counts only by hand and at a commit, where a
@@ -1149,12 +1176,15 @@ name, its owner and where a link points.
   half, whose archive is checked for home folders, owners and extra records all
   the same, they are `me`, `you`, `someone`, `example` (or `Example`) and
   `Shared`. A library built elsewhere can name that machine's home, such as a
-  build service's: an app that ships one writes a half that allows it.
+  build service's: an app that ships one writes a half that allows it. A
+  program's strings are also read joined, so even a fine folder that ends one
+  can be a find where another string follows.
 - **`bin/package` leaves none of this machine's folders in a program**
   ("Packaging"), so a find is most often a word the app itself says, or a path in
   a file that is no program.
   A listed word that belongs there, the app's own repository say, gets an
-  `allowed:` line in the list.
+  `allowed:` line in the list, which a program may not honour ("A chance match
+  has no sure way out", above).
 
 **Over everything ever published,** once, from a fresh clone, so that what is
 read is what the server has:

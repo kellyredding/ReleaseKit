@@ -175,6 +175,13 @@ rkt_check "what a list allows: no excuse for a longer value that holds it, nor f
   finds "email address|a:"{1,6,7,8} "home folder|a:"{2,13} "network address|a:"{9,10} "$(listed 1)|a:"{3,11,12} "$(listed 2)|a:4" "$(listed 3)|a:5"
 rkt_check "...and fine wherever it stands by itself and holds the whole of a find" rkt_not_says "    fine:"
 rm -f "${app:?}/a" "${app:?}/fine"
+put_list 'wombat' 'allowed: xwombat'
+printf '\377xwombat\377\nxwombat\303\n\251xwombat\nq\251xwombat\nq\200\200xwombat\n' >"$app/a"
+look --file "$app/a"
+rkt_check "...a byte that isn't UTF-8 touching it too" clean
+printf '\377wombat\377\n\377xwombats\n\303\251xwombat\377\n\377xwombat_\377\n\377xwombat\377wombat\377\nq\303\251xwombat\nq\251wombat\nq\251xwombats\n' >"$app/a"
+look --file "$app/a"
+rkt_check "...where the word by itself, or in a longer one, is still found" finds "$(listed 1)|$app/a:"{1,2,3,4,5,6,7,8}
 printf 'check-disclosure-end\n' >"$app/a"
 usual_list
 look --file "$app/a"

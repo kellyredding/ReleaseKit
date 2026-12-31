@@ -2144,7 +2144,10 @@ then, once all have ended, each failed job's log, then one line for the run:
 A failed job's log is shown whole when it is 200 lines or fewer. A longer one
 shows its lines holding `FAIL` or `error:`, numbered (the first 60, and how
 many more), then its last 60 lines: a tail alone would hide a failure early in
-a long log. With every job passing, the last line is
+a long log. After a log where Xcode couldn't start a Metal tool that has moved
+since the last build, as a restart can leave it, it names the saved build plan
+to delete (`Build/Intermediates.noindex/XCBuildData`), and deletes nothing.
+With every job passing, the last line is
 `4 jobs passed side by side in 38 s`; after a stop it adds
 `; stopped: NAMES` before the logs.
 

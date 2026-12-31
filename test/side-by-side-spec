@@ -3,7 +3,8 @@
 # scripts/side-by-side.sh and bin/side-by-side: jobs at once, each in a
 # process group of its own, a line as each ends, a failed job's log shown
 # readably, a stop on the first failure, a kill for a job that outlives its
-# grace, an interrupt that leaves nothing behind (checked by the pids each job
+# grace, the saved build plan to delete once Xcode's Metal tools have moved, an
+# interrupt that leaves nothing behind (checked by the pids each job
 # records), a stop that reaches what a job runs after a nested run of its own,
 # a nested run stopped mid-run ending once and at once, a grace kept by the
 # clock on a busy machine, the last job waited for with its own status kept,
@@ -61,6 +62,7 @@ rkt_await() {
 # Usage: rkt_has_lines FILE N: FILE holds N lines or more.
 rkt_has_lines() { [ "$(wc -l <"$1" | tr -d ' ')" -ge "$2" ]; }
 [ -z "${RKT_CALLER_TRAP:-}" ] || trap "$RKT_CALLER_TRAP" INT
+[ -z "${RKT_CD:-}" ] || cd "$RKT_CD"
 # With RKT_FD9, the caller holds fd 9 open on that file; with RKT_XTRACE, it
 # runs traced.
 [ -z "${RKT_FD9:-}" ] || exec 9>>"$RKT_FD9"
@@ -384,6 +386,72 @@ false'
   rkt_check "$v, matches beyond a pipe's worth: the first 60 and how many more" rkt_says "    ... and 3940 more"
   rkt_check "$v, matches beyond a pipe's worth: the report ends with its summary, status 1" \
     eval 'test "$rkt_status" = 1 && grep -qx "1 of 1 job failed side by side in [0-9]* s: flood. Logs: $RKT_CASE/logs" <(tail -1 "$rkt_tmp/out")'
+
+  # --- Xcode's Metal tools moved since the last build ---------------------------
+  sbs_case metal
+  tool="/private/var/run/example/MetalToolchain-v1/Metal.xctoolchain/usr/bin/metal"
+  job metal "echo \"error: unable to spawn process '$tool' (No such file or directory)\"; false"
+  job ordinary "echo \"error: unable to spawn process '/usr/bin/example'\"; echo 'the MetalToolchain is installed'; false"
+  job far 'for i in $(seq 1 150); do echo "ok $i"; done
+echo "unable to spawn process '\'"$tool"\''"
+for i in $(seq 151 300); do echo "ok $i"; done
+false'
+  job nest 'mkdir -p "$RKT_CASE/inner-logs"
+rk_side_by_side "$RKT_CASE/inner-logs" metal'
+  moved="--- Xcode's Metal tools have moved since the last build. Delete"
+  plan=Build/Intermediates.noindex/XCBuildData
+  # Usage: metal_says WHICH LINE...: the last thing said before the run's own
+  # line is what to delete, WHICH, then each LINE in any order and no other.
+  metal_says() {
+    local which="$1"
+    shift
+    test "$(sed -n "/^--- Xcode's Metal/,/^\$/p" "$rkt_tmp/out" | sed '$d' | sort)" \
+      = "$(printf '%s\n' "$moved $which, and nothing else, then run it again:" "${@/#/    }" | sort)" \
+      || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+  }
+  mkdir -p "$RKT_CASE/a checkout/app"
+  checkout="$(cd "$RKT_CASE/a checkout" && pwd -P)"
+  rkt_git init -q "$checkout"
+  export RKT_CD="$checkout/app"
+
+  # What must never be named: a worktree's own, another checkout's through a
+  # link, a link itself, and an XCBuildData of some other folder.
+  mkdir -p "$checkout/trees/other/build/$plan" "$RKT_CASE/elsewhere/$plan" \
+    "$checkout/linked/Build/Intermediates.noindex" "$checkout/app/XCBuildData"
+  echo "gitdir: elsewhere" >"$checkout/trees/other/.git"
+  ln -s "$RKT_CASE/elsewhere" "$checkout/app/elsewhere"
+  ln -s "$RKT_CASE/elsewhere/$plan" "$checkout/linked/$plan"
+  sbs_run "$RKT_CASE/logs" metal
+  rkt_check "$v, Metal tools moved, no saved plan here: describes the folder, naming no other checkout's or link" \
+    metal_says "this folder" "$plan in the app's build folder"
+  RKT_CD="$RKT_CASE" sbs_run "$RKT_CASE/logs" metal
+  rkt_check "$v, Metal tools moved, outside any checkout: describes the folder" \
+    metal_says "this folder" "$plan in the app's build folder"
+
+  mkdir -p "$checkout/app/build/$plan"
+  RKT_UNGUARDED=1 sbs_run "$RKT_CASE/logs" metal
+  rkt_check "$v, Metal tools moved: the one saved plan, its path in full though it holds a space" \
+    metal_says "this folder" "$checkout/app/build/$plan"
+  rkt_check "$v, Metal tools moved: after the job's lines, before the run's own, status 1" \
+    eval 'test "$rkt_status" = 1 -a "$(line_of "$moved")" -gt "$(line_of "error: unable")" \
+      && grep -q "^1 of 1 job failed" <(tail -1 "$rkt_tmp/out")'
+  rkt_check "$v, Metal tools moved: deletes nothing, and nothing on stderr" \
+    test -d "$checkout/app/build/$plan" -a ! -s "$rkt_tmp/err"
+  sbs_run "$RKT_CASE/logs" far
+  rkt_check "$v, Metal tools moved, the line in a long log's unshown middle: said all the same" \
+    eval 'rkt_not_says "unable to spawn" && metal_says "this folder" "$checkout/app/build/$plan"'
+  sbs_run "$RKT_CASE/logs" nest
+  rkt_check "$v, Metal tools moved in a nested run: said once" \
+    eval 'test "$(grep -cF -- "$moved" "$rkt_tmp/out")" = 1 && metal_says "this folder" "$checkout/app/build/$plan"'
+
+  mkdir -p "$checkout/tool/build/$plan"
+  sbs_run "$RKT_CASE/logs" metal
+  rkt_check "$v, Metal tools moved, two saved plans: names each" \
+    metal_says "these folders" "$checkout/app/build/$plan" "$checkout/tool/build/$plan"
+  sbs_run "$RKT_CASE/logs" ordinary
+  rkt_check "$v, an ordinary failure, its log holding both words on lines apart: nothing of it" \
+    eval 'rkt_says "--- ordinary failed" && rkt_not_says "Metal tools have moved"'
+  unset RKT_CD
 
   # --- A job that ignores TERM --------------------------------------------------
   sbs_case stubborn

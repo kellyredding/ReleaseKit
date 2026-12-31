@@ -3,7 +3,8 @@
 # How packaging fails, where an app once kept checks of its own: the update
 # helper's build failing outright; several jobs failing at once named
 # together, and a job ended by a signal reported, by the kit's runner;
-# rk_after_build never run after a gate or the build fails; what a key source
+# rk_after_build never run after a gate or the build fails; the saved build plan
+# to delete once Xcode's Metal tools have moved; what a key source
 # is told of a tree with changes, and its refusal writing no archive; and an
 # app for Apple Silicon alone refused on another machine by its package and
 # its installer. gh, op, security, codesign, swift and uname are fakes, PATH
@@ -50,9 +51,11 @@ printf '%s\n' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
   '  [ -z "${RKT_BUILD_FAILS:-}" ] || { echo "a stand-in build failure" >&2; return 1; }' \
+  '  [ "${RKT_METAL_MOVED:-}" != build ] || rk_run_logged app-build rkt_metal_moved' \
   '  rkt_build_once' \
   '}' \
-  'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; }' \
+  'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; [ "${RKT_METAL_MOVED:-}" != after ] || rkt_metal_moved; }' \
+  "rkt_metal_moved() { echo \"unable to spawn process '/example/MetalToolchain-v1/metal'\"; seq 50; return 1; }" \
   'if [ -n "${RKT_KEY_SOURCE:-}" ]; then' \
   '  rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
   'fi' >>"$app/bin/lib/app.sh"
@@ -98,6 +101,21 @@ rkt_check "the build failing: exits 1, naming it, rk_after_build never run" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
 package
 rkt_check "nothing failing: rk_after_build run" eval 'test "$rkt_status" = 0 && after_build_ran'
+
+echo "package-core: Xcode's Metal tools moved, said outside the lines shown"
+
+plan="$(cd "$app" && pwd -P)/build/Build/Intermediates.noindex/XCBuildData"
+mkdir -p "$plan"
+# Usage: plan_named: the folder to delete said once, though its cause isn't among the lines shown.
+plan_named() {
+  test "$rkt_status" = 1 && rkt_not_says "unable to spawn" && test "$(grep -cxF "    $plan" "$rkt_tmp/out")" = 1 \
+    && rkt_says "--- Xcode's Metal tools have moved since the last build. Delete this folder, and nothing else, then run it again:"
+}
+package RKT_METAL_MOVED=build
+rkt_check "a step of rk_build's: names the saved plan to delete" plan_named
+package RKT_METAL_MOVED=after
+rkt_check "the app's own step after the build: names it too" plan_named
+rm -rf "${app:?}/build/Build"
 
 echo "package-core: what the key source is told, and its refusal"
 

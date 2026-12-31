@@ -1086,13 +1086,11 @@ rk_disclosure_advice() {
   that is no pattern, is refused. In a commit's or a tag's message, whatever
   white space parts a name's words counts as one space, the end of a line too;
   in a file, two spaces hide it.
-- **Binary files are searched too,** and a short word turns up in one by chance:
-  in a list of patterns, give it a `\b` on each side. That isn't enough for one
-  of three or four letters, since a release's compiled programs are searched as
-  well, and a chance match stops a clean release. Ask for text before it too, as
-  `(?:^[\t\P{Cc}]{0,3}|[\t\P{Cc}]{4})\bWORD\b` does. In a program, the word
-  alone between unprintable bytes is then no find, and an `allowed:` line for
-  one such word has to take in the text before it.
+- **Binary files are searched too,** a release's compiled programs among them,
+  and a short word can turn up in one by chance. Write it plainly all the same,
+  like any other entry. If a chance match ever stops a clean release, add an
+  `allowed:` line for the text that matched: the word, with any letters, digits
+  and `_` touching it.
 - **On a machine with no list,** such as that of someone building a public app,
   `RK_NO_PRIVATE_LIST=1 make check` goes on without it for that run, and says
   the words weren't looked for. It counts only by hand and at a commit, where a

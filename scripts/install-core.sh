@@ -11,7 +11,8 @@
 #   RK_REPO        owner/name on GitHub
 #   RK_ASSET       the archive's name, as its releases carry it
 #   RK_ROOT_DIR    where it installs, under HOME: RK_ROOT_DIR/bin holds the
-#                  binaries, RK_ROOT_DIR/installed-manifest.json the record
+#                  binaries, RK_ROOT_DIR/installed-manifest.json the record,
+#                  RK_ROOT_DIR/packages the packages kept for the way back
 #   RK_MIN_MACOS   the oldest macOS release it runs on (a major version)
 #   RK_BINARIES    the binaries the archive's bin/ holds, each linked into
 #                  ~/.local/bin (default: RK_TOOL)
@@ -184,24 +185,24 @@ done
 read -r -a rki_paths <<<"${RK_INSTALLED_PATHS:-}"
 for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   [[ "$rki_p" != /* && "/$rki_p/" != */../* && "/$rki_p/" != */./* && "$rki_p" != bin && "$rki_p" != bin/* \
-     && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != *.app ]] \
-    || rk_die "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, the record or a bundle, not $rki_p"
+     && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != packages && "${rki_p%%/*}" != *.app ]] \
+    || rk_die "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, packages/, the record or a bundle, not $rki_p"
 done
 # A retired path lies under RK_ROOT_DIR, and is never one this installer
-# installs: bin/ itself, a binary's or a helper's place, the record, or an
-# installed path, inside one or holding one.
+# installs: bin/ itself, a binary's or a helper's place, packages/, the record,
+# or an installed path, inside one or holding one.
 read -r -a rki_retired <<<"${RK_RETIRED_PATHS:-}"
 for rki_p in ${rki_retired[@]+"${rki_retired[@]}"}; do
   rki_ok=true
   [[ "$rki_p" != /* && "/$rki_p/" != *//* && "/$rki_p/" != */../* && "/$rki_p/" != */./* \
-     && "$rki_p" != bin && "$rki_p" != installed-manifest.json ]] || rki_ok=false
+     && "$rki_p" != bin && "$rki_p" != installed-manifest.json && "${rki_p%%/*}" != packages ]] || rki_ok=false
   for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
     [[ "$rki_p" != "bin/$rki_b" ]] || rki_ok=false
   done
   for rki_i in ${rki_paths[@]+"${rki_paths[@]}"}; do
     [[ "$rki_p" != "$rki_i" && "$rki_p" != "$rki_i"/* && "$rki_i" != "$rki_p"/* ]] || rki_ok=false
   done
-  $rki_ok || rk_die "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn't install (bin/ itself, a binary's or helper's, the record or an installed path), not $rki_p"
+  $rki_ok || rk_die "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn't install (bin/ itself, a binary's or helper's, packages/, the record or an installed path), not $rki_p"
 done
 # bin/assemble writes the certificate's SHA-1 in; the file itself is never
 # read here, where it would be whatever sits in the folder this runs from.
@@ -288,14 +289,212 @@ done
 rki_macos="$(sw_vers -productVersion)"
 (( ${rki_macos%%.*} >= RK_MIN_MACOS )) || rk_die "$RK_DISPLAY_NAME needs macOS $RK_MIN_MACOS or later; this machine runs $rki_macos."
 
+# Usage: rki_shown_path PATH: PATH to type, one shell word: as it is, ~ for
+# HOME, when it needs no quotes, else quoted whole, "$HOME/…", with what double
+# quotes would read escaped, so it pastes as one piece.
+rki_shown_path() {
+  local p="$1" lead=""
+  if [[ "$p" =~ ^[A-Za-z0-9._/+-]+$ ]]; then
+    # shellcheck disable=SC2088 # the ~ the user types, not one to expand
+    if [[ "$p" == "$HOME"/* ]]; then p="~/${p#"$HOME"/}"; fi
+    printf '%s' "$p"
+    return 0
+  fi
+  # shellcheck disable=SC2016 # the $HOME the user's shell expands
+  if [[ "$p" == "$HOME"/* ]]; then lead='$HOME/'; p="${p#"$HOME"/}"; fi
+  p="${p//\\/\\\\}"
+  p="${p//\"/\\\"}"
+  p="${p//\$/\\\$}"
+  p="${p//\`/\\\`}"
+  printf '"%s%s"' "$lead" "$p"
+}
+# Usage: rki_said_path PATH: PATH as a person reads it, ~ for HOME, unquoted,
+# for a line that is no command.
+rki_said_path() {
+  # shellcheck disable=SC2088 # the ~ the user reads, not one to expand
+  if [[ "$1" == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi
+}
+rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
+rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
+
+# --- The packages kept, and the way back ---------------------------------------
+
+# Under RK_ROOT_DIR/packages, each a folder only ever renamed, or removed, whole:
+#
+#   installed/  the package the install record names
+#   previous/   the one before it, which the way-back line puts back
+#   .next/      this install's own, ready before the record is written: its
+#               manifest alone when there is no package to keep
+#   .last/      the one pushed out, removed once the others are in place
+#   by-hand-N/  what this installer didn't make, moved whole when its place was
+#               needed: never read, offered or removed
+#
+# Kept installers of other releases read these names too, so none changes meaning.
+rki_packages="$RK_ROOT_DIR/packages"
+rki_next="$rki_packages/.next"
+rki_last="$rki_packages/.last"
+rki_kept_files=("$RK_ASSET" "$RK_ASSET.sha256" install.sh manifest.json)
+
+# Usage: rki_kept FOLDER: whether it holds a package and all it takes to install it.
+rki_kept() {
+  local rki_f
+  for rki_f in "${rki_kept_files[@]}"; do
+    [[ -f "$1/$rki_f" && -s "$1/$rki_f" ]] || return 1
+  done
+}
+# Usage: rki_way_back FOLDER: the line that installs the package it holds;
+# nothing, and 1, when it holds none.
+rki_way_back() {
+  local rki_m="$1/manifest.json"
+  rki_kept "$1" || return 1
+  rk_say "To go back to $(rki_describe "$(rki_manifest_field version "$rki_m")" "$(rki_manifest_field commit "$rki_m")" "$(rki_manifest_field dirty "$rki_m")"): bash $(rki_shown_path "$1/install.sh") --from $(rki_shown_path "$1/$RK_ASSET")"
+}
+# Usage: rki_says_signed MANIFEST: whether it is of a package signed with the
+# release identity. Packages from before manifests recorded the pin say op alone.
+rki_says_signed() {
+  [[ -f "$1" ]] || return 1
+  [[ -n "$(rki_manifest_field certificate_sha1 "$1")" || "$(rki_manifest_field signing "$1")" == op ]]
+}
+# Usage: rki_same_build MANIFEST OTHER: whether both are of one build: the same
+# package, or one clean commit packaged twice and signed both times.
+rki_same_build() {
+  local rki_c
+  [[ -f "$1" && -f "$2" ]] || return 1
+  if cmp -s "$1" "$2"; then return 0; fi
+  rki_c="$(rki_manifest_field commit "$1")"
+  [[ -n "$rki_c" && "$rki_c" == "$(rki_manifest_field commit "$2")" \
+     && "$(rki_manifest_field dirty "$1")/$(rki_manifest_field dirty "$2")" == false/false ]] || return 1
+  rki_says_signed "$1" && rki_says_signed "$2"
+}
+# Removes a package of the installer's own, its manifest last, so one cut short
+# is still known for its own. Usage: rki_remove_kept FOLDER
+rki_remove_kept() {
+  local rki_f
+  for rki_f in manifest.json.new "${rki_kept_files[@]}"; do rm -f "${1:?}/${rki_f:?}"; done
+  rmdir "${1:?}" 2>/dev/null
+}
+# Usage: rki_own FOLDER: whether this installer made it, which its manifest says:
+# a package an app or a person put there by hand has none beside it.
+rki_own() { [[ -f "$1/manifest.json" && ! -L "$1" ]]; }
+# Clears FOLDER's place, or fails: one of the installer's own is removed, but for
+# files of anyone else's in it, and any other is moved aside whole. Usage: rki_drop FOLDER
+rki_drop() {
+  local rki_n=1
+  if [[ ! -e "$1" && ! -L "$1" ]] || rmdir "${1:?}" 2>/dev/null; then return 0; fi
+  if rki_own "$1" && rki_remove_kept "$1"; then return 0; fi
+  while [[ -e "$rki_packages/by-hand-$rki_n" || -L "$rki_packages/by-hand-$rki_n" ]]; do rki_n=$((rki_n + 1)); done
+  mv "$1" "$rki_packages/by-hand-$rki_n"
+}
+# mv puts a folder inside one already at its new place, so nothing moves while
+# that can't be cleared. Usage: rki_move FOLDER PLACE
+rki_move() { rki_drop "$2" && mv "$1" "$2"; }
+# Moves the packages to where the record, just written, says they belong. Every
+# step is a rename, and each can be the last one: run again, it goes on from there.
+rki_rotate() {
+  local rki_i="$rki_packages/installed" rki_p="$rki_packages/previous"
+  if rki_own "$rki_i"; then
+    if ! rki_same_build "$rki_record" "$rki_i/manifest.json"; then
+      if [[ -e "$rki_p" ]]; then rki_move "$rki_p" "$rki_last" || return 1; fi
+      mv "$rki_i" "$rki_p" || return 1
+    elif rki_kept "$rki_next"; then
+      rki_move "$rki_i" "$rki_last" || return 1
+    fi
+  elif rki_same_build "$rki_record" "$rki_p/manifest.json"; then
+    rki_move "$rki_p" "$rki_last" || return 1
+  fi
+  if rki_kept "$rki_next"; then
+    rki_drop "$rki_last"
+    rki_move "$rki_next" "$rki_i"
+    return
+  fi
+  if ! rki_own "$rki_i" && rki_same_build "$rki_record" "$rki_last/manifest.json"; then rki_move "$rki_last" "$rki_i" || return 1; fi
+  rki_drop "$rki_last"
+  if [[ -e "$rki_next" ]]; then rki_remove_kept "$rki_next"; fi
+}
+# Before the record is written: finishes what a stopped install left, holds
+# installed/ to the record about to be replaced, and makes .next/ ready.
+rki_keep_ready() {
+  local rki_i="$rki_packages/installed" rki_p="$rki_packages/previous" rki_f rki_had=false
+  mkdir -p "$rki_packages"
+  [[ -d "$rki_packages" && -O "$rki_packages" ]] || return 1
+  chmod 700 "$rki_packages"
+  if [[ -f "$rki_next/manifest.json" ]] && cmp -s "$rki_next/manifest.json" "$rki_record"; then rki_rotate; fi
+  rki_remove_kept "$rki_next" || rki_drop "$rki_next"
+  if [[ -e "$rki_last" && ! -e "$rki_p" ]]; then mv "$rki_last" "$rki_p"; else rki_drop "$rki_last"; fi
+  if rki_own "$rki_i" && ! rki_same_build "$rki_record" "$rki_i/manifest.json"; then
+    # An installer that keeps nothing came in between: going back to previous/,
+    # or bringing a build no one kept, whose place neither of these can take.
+    if rki_same_build "$rki_record" "$rki_p/manifest.json"; then rki_rotate
+    else : >"$rki_work/rki-drop"; fi
+  fi
+  # A release over another release leaves nothing here to go back to.
+  if [[ -z "$rki_from" ]] && ! rki_own "$rki_i" && rki_says_signed "$rki_record" \
+     && ! rki_same_build "$rki_record" "$rki_pkg/manifest.json"; then : >"$rki_work/rki-drop"; fi
+  for rki_f in "$rki_i" "$rki_p"; do
+    if rki_kept "$rki_f" && cmp -s "$rki_work/$RK_ASSET" "$rki_f/$RK_ASSET"; then rki_had=true; fi
+  done
+  # This package and its installer, or none of either. A link to the work folder's
+  # copy takes no room; across volumes it is copied.
+  if $rki_keep && ! $rki_had && [[ -s "$rki_work/rki-install.sh" ]]; then
+    { mkdir "$rki_next" && chmod 700 "$rki_next" \
+      && { ln "$rki_work/$RK_ASSET" "$rki_next/" 2>/dev/null || cp "$rki_work/$RK_ASSET" "$rki_next/"; } \
+      && cp "$rki_work/rki-install.sh" "$rki_next/install.sh" \
+      && (cd "$rki_next" && shasum -a 256 "$RK_ASSET" >"$RK_ASSET.sha256" && chmod 600 "$RK_ASSET" "$RK_ASSET.sha256" install.sh); } \
+      || rki_remove_kept "$rki_next"
+  fi
+  if [[ -e "$rki_next" || -e "$rki_i" || -e "$rki_p" ]]; then
+    if ! mkdir -p "$rki_next" || ! chmod 700 "$rki_next" || ! cp "$rki_pkg/manifest.json" "$rki_next/manifest.json.new" \
+       || ! chmod 600 "$rki_next/manifest.json.new" || ! mv -f "$rki_next/manifest.json.new" "$rki_next/manifest.json"; then
+      rki_remove_kept "$rki_next"
+    fi
+  fi
+}
+# Once the record is written; 1 when this package should have been kept and wasn't.
+rki_keep_done() {
+  local rki_i="$rki_packages/installed" rki_f
+  if $rki_locked && [[ -d "$rki_packages" && -O "$rki_packages" ]]; then
+    # Another install, without the lock, may write the record at any moment: hence
+    # this, and moving them twice, which does nothing when the record stayed.
+    cmp -s "$rki_next/manifest.json" "$rki_record" || rki_remove_kept "$rki_next"
+    if [[ -e "$rki_work/rki-drop" ]]; then
+      for rki_f in "$rki_i" "$rki_packages/previous"; do
+        if rki_own "$rki_f" && ! rki_same_build "$rki_record" "$rki_f/manifest.json"; then rki_drop "$rki_f"; fi
+      done
+    fi
+    rki_rotate
+    rki_rotate
+    rmdir "${rki_packages:?}" 2>/dev/null
+  fi
+  ! $rki_keep || { rki_kept "$rki_i" && rki_same_build "$rki_record" "$rki_i/manifest.json"; }
+}
+# Of two installs at once, only the one holding this touches packages/. The system
+# lets it go when the last process with fd 9 ends, so one killed leaves none. The
+# other's new record has a name of its own, or one would take the other's away.
+rki_lock() {
+  if $rki_locked || { ! $rki_keep && [[ ! -e "$rki_packages" ]]; }; then return 0; fi
+  if { exec 9<"$RK_ROOT_DIR"; } 2>/dev/null \
+     && /usr/bin/perl -e 'open(my $d, "<&=", 9) or exit 2; exit(flock($d, 6) ? 0 : 1)' >/dev/null 2>&1; then rki_locked=true
+  else rki_new="$rki_record.new-2"; fi
+}
+
 rki_work="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-install.XXXXXX")"
 rki_installed=false
+rki_changing=false
+rki_locked=false
+rki_new="$rki_record.new"
 # shellcheck disable=SC2329 # run by the trap below
 rki_cleanup() {
-  if $rki_installed || $rki_preview; then rm -rf "${rki_work:?}"
-  else printf 'Working files kept for inspection: %s\n' "$rki_work" >&2; fi
+  if $rki_installed || $rki_preview; then rm -rf "${rki_work:?}"; return 0; fi
+  printf 'Working files kept for inspection: %s\n' "$rki_work" >&2
+  $rki_changing || return 0
+  if $rki_locked && ! cmp -s "$rki_next/manifest.json" "$rki_record"; then rki_remove_kept "$rki_next" || true; fi
+  rki_way_back "$rki_packages/installed" >&2 || rki_way_back "$rki_packages/previous" >&2 || true
 }
 trap rki_cleanup EXIT
+
+# This script, copied before anything can change the file it runs from. Piped
+# in, it has none, and its package isn't kept.
+if [[ -n "$rki_from" && -f "${BASH_SOURCE[0]:-}" ]]; then cp "${BASH_SOURCE[0]}" "$rki_work/rki-install.sh" 2>/dev/null || true; fi
 
 # --- Fetch -------------------------------------------------------------------
 
@@ -378,7 +577,6 @@ while IFS= read -r rki_a; do
   [[ -d "$rki_pkg/$rki_a" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no $rki_a, which its manifest lists)"
 done < <(sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' "$rki_pkg/manifest.json")
 
-rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
 # What the archive itself says it runs on, where it says: an archive may run on
 # less than this installer's own RK_ARCHS and RK_MIN_MACOS, checked above.
 rki_runs_on="$(rki_manifest_field archs "$rki_pkg/manifest.json")"
@@ -428,6 +626,10 @@ if [[ -n "$rki_pin" ]]; then
       || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
   done
 fi
+
+# Only what was held to a pin above is kept.
+rki_keep=false
+if [[ -n "$rki_from" && -n "$rki_pin" ]] && rki_says_signed "$rki_pkg/manifest.json"; then rki_keep=true; fi
 
 rki_new_version="$(rki_manifest_field version "$rki_pkg/manifest.json")"
 rki_new_commit="$(rki_manifest_field commit "$rki_pkg/manifest.json")"
@@ -488,8 +690,6 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
 done
 # shellcheck disable=SC2034 # read by the app's hooks
 RK_PREVIOUS_VERSION="$rki_previous" RK_FIRST_INSTALL="$rki_first"
-
-rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
 
 # Usage: rki_unusable PATH [-d]: whether PATH, links followed, isn't a file (with
 # -d, a folder) that can be run, saying how. A folder passes -x, so -x alone won't do.
@@ -629,6 +829,7 @@ rk_say ""
 
 # --- Install -----------------------------------------------------------------
 
+rki_changing=true
 mkdir -p "$RK_BIN_DIR" "$RK_LOCAL_BIN"
 # Each binary a launch agent runs, as a copy launchd started (its parent pid
 # 1) runs it from before the install: those pids, for the closing lines. A
@@ -812,18 +1013,35 @@ if [[ -f "$rki_record" ]]; then
   rki_before="$(date -r "$(stat -f %m "$rki_record")" +%Y%m%d%H%M%S 2>/dev/null)999" || rki_before=0
   [[ "$rki_before" =~ ^[0-9]{17}$ ]] || rki_before=0
 fi
+# Keeping a package never fails an install, so its steps run under set +e, and
+# in a subshell, whose failures say nothing of their own.
+rki_lock
+set +e
+if $rki_locked; then (rki_keep_ready) </dev/null >/dev/null 2>&1; fi
+set -e
 # Last, so the record never names a half-installed build, and by rename, so one
 # cut short is never left as the record.
-rm -rf "${rki_record:?}.new"
-cp "$rki_pkg/manifest.json" "$rki_record.new"
+rm -rf "${rki_new:?}"
+cp "$rki_pkg/manifest.json" "$rki_new"
 rki_make_way "$rki_record" manifest.json "${rki_record##*/}.new"
-mv -f "$rki_record.new" "$rki_record"
+mv -f "$rki_new" "$rki_record"
 rki_installed=true
+# The other install may be done by now, its package where the record no longer is.
+rki_lock
+set +e
+(rki_keep_done) </dev/null >/dev/null 2>&1
+rki_status=$?
+set -e
 
 # --- Next steps --------------------------------------------------------------
 
 rk_say ""
 rk_say "${rki_green}$RK_DISPLAY_NAME $(rki_describe "$rki_new_version" "$rki_new_commit" "$rki_new_dirty") is installed.${rki_nc}"
+if $rki_locked; then rki_way_back "$rki_packages/previous" || true; fi
+(( rki_status == 0 )) \
+  || rk_say "This package couldn't be kept in $(rki_said_path "$rki_packages"), so the next install can't offer a way back to it."
+# Before the hooks, which may start something that outlives this install.
+exec 9<&-
 case ":$PATH:" in
   *":$RK_LOCAL_BIN:"*) ;;
   *) rk_say "Add $RK_LOCAL_BIN to your PATH to use the $rki_main command." ;;
@@ -842,31 +1060,7 @@ fi
 # otherwise the app is opened with RK_OPEN_COMMAND, or each bundle with open
 # and its path. A bundle is the app's name when it is the only one, else its
 # own.
-# Usage: rki_shown_path PATH: PATH to type, one shell word: as it is, ~ for
-# HOME, when it needs no quotes, else quoted whole, "$HOME/…", with what double
-# quotes would read escaped, so it pastes as one piece.
-rki_shown_path() {
-  local p="$1" lead=""
-  if [[ "$p" =~ ^[A-Za-z0-9._/+-]+$ ]]; then
-    # shellcheck disable=SC2088 # the ~ the user types, not one to expand
-    if [[ "$p" == "$HOME"/* ]]; then p="~/${p#"$HOME"/}"; fi
-    printf '%s' "$p"
-    return 0
-  fi
-  # shellcheck disable=SC2016 # the $HOME the user's shell expands
-  if [[ "$p" == "$HOME"/* ]]; then lead='$HOME/'; p="${p#"$HOME"/}"; fi
-  p="${p//\\/\\\\}"
-  p="${p//\"/\\\"}"
-  p="${p//\$/\\\$}"
-  p="${p//\`/\\\`}"
-  printf '"%s%s"' "$lead" "$p"
-}
-# Usage: rki_said_path PATH: PATH as a person reads it, ~ for HOME, unquoted,
-# for a line about System Settings rather than a shell.
-rki_said_path() {
-  # shellcheck disable=SC2088 # the ~ the user reads, not one to expand
-  if [[ "$1" == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi
-}
+#
 # A privacy grant a bundle holds is tied to the signature it was given for:
 # once that changes, macOS stops matching it without a word, and its privacy
 # service, tccd, logs each failed match, in a log read without any prompt. One

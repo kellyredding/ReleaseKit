@@ -2,9 +2,9 @@
 # shellcheck disable=SC2016,SC2154,SC2034 # expanded when the installer runs; rkt_tmp, rkt_root are the spec's, the rest are its to read
 # What the install-core-*-spec files share: the stand-in app's installer,
 # assembled as bin/vendor assembles one, a plain signed archive, a sandboxed
-# HOME's installs of it, and (install_core_full_setup) an archive with a bundle,
-# its hooks and a fake lsregister. The spec sets rkt_tmp and sources
-# helpers.sh before this.
+# HOME's installs of it, (install_core_full_setup) an archive with a bundle, its
+# hooks and a fake lsregister, and (install_core_keeps_setup) builds signed with a
+# stand-in identity. The spec sets rkt_tmp and sources helpers.sh before this.
 
 # The stand-in's installer, with LINEs of install.app.sh after its names.
 # Usage: assembled FILE [LINE]...
@@ -170,6 +170,115 @@ releases() {
     bash "$script" --no-register "$@"
 }
 stamps() { (cd "$h" && find . -exec stat -f '%N %i %Fm %Lp' {} +) | LC_ALL=C sort; }
+
+# Builds signed with a stand-in release identity, ad hoc ones, and what installs
+# them into $h under $shell, each a person's own way: takes, released, piped,
+# typed. The spec sets h and shell. A build is its commit, whose archive and
+# install.sh are in $builds/COMMIT. Usage: install_core_keeps_setup
+install_core_keeps_setup() {
+  builds="$rkt_tmp/builds"
+  asset=example-tool-darwin-arm64.tar.gz
+  signing="$rkt_tmp/signing"
+  mkdir -p "$signing" "$builds"
+  cat >"$signing/codesign" <<'EOF'
+#!/bin/bash
+for a in "$@"; do
+  case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
+done
+case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+EOF
+  # The latest release: the build $HOME/latest names.
+  { printf '#!/bin/bash\nbuilds=%q asset=%q\n' "$builds" "$asset"
+    cat <<'EOF'
+case "$1 $2" in
+  "auth status") ;;
+  "release view") echo v1.2.0 ;;
+  "release download") while [ $# -gt 0 ]; do [ "$1" != --dir ] || cp "$builds/$(cat "$HOME/latest")/$asset"* "$2/"; shift; done ;;
+esac
+EOF
+  } >"$signing/gh"
+  chmod +x "$signing/codesign" "$signing/gh"
+  stand_in_pin="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+}
+# COMMIT's build, its installer ending in a line of its own, so no two are the
+# same file. Usage: build COMMIT [signed|dirty|adhoc] [LINE of install.app.sh]...
+build() {
+  local commit="$1" how="${2:-signed}" dir="$builds/$1" pkg="$builds/$1/stage/example-tool" b
+  shift $(($# > 1 ? 2 : 1))
+  mkdir -p "$pkg/bin"
+  for b in example-tool ${RKT_ALSO_BUILDS:-}; do
+    printf '#!/bin/sh\necho "%s %s"\n' "$commit" "$RANDOM$RANDOM" >"$pkg/bin/$b"
+    chmod 755 "$pkg/bin/$b"
+  done
+  {
+    printf '{\n  "version": "1.2.0",\n  "commit": "%s",\n  "dirty": %s,\n' "${commit%-*}" "$([ "$how" = dirty ] && echo true || echo false)"
+    printf '  "built_at": "%s",\n' "$RANDOM$RANDOM$RANDOM"
+    if [ "$how" = adhoc ]; then printf '  "signing": "adhoc"\n}\n'
+    else printf '  "signing": "op",\n  "certificate_sha1": "%s"\n}\n' "$stand_in_pin"; fi
+  } >"$pkg/manifest.json"
+  (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/$asset" example-tool)
+  (cd "$dir" && shasum -a 256 "$asset" >"$asset.sha256")
+  assembled "$dir/install.sh" "$@"
+  echo "# the installer of $commit" >>"$dir/install.sh"
+}
+# Usage: runs COMMAND...: in the sandbox $h, `bash` there being $shell.
+runs() {
+  mkdir -p "$h" "$rkt_tmp/shell"
+  ln -sf "$shell" "$rkt_tmp/shell/bash"
+  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="${first_on_path:-}$rkt_tmp/shell:$signing:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
+    LANG=en_US.UTF-8 "$@"
+}
+# Usage: takes COMMIT [OPTION]...: its own installer, --from its archive.
+takes() {
+  local commit="$1"
+  shift
+  runs bash "$builds/$commit/install.sh" --from "$builds/$commit/$asset" --no-register "$@"
+}
+# Usage: released COMMIT [OPTION]...: it is the latest release, installed as one.
+released() {
+  local commit="$1"
+  shift
+  mkdir -p "$h"
+  echo "$commit" >"$h/latest"
+  runs bash "$builds/$commit/install.sh" --no-register "$@"
+}
+# Usage: way_back FOLDER WHAT [ROOT]: the line, by folder and "1.2.0 (…)"'s words.
+way_back() {
+  local at="${3:-~/.example-tool}/packages/$1"
+  printf 'To go back to 1.2.0 (%s): bash %s/install.sh --from %s/%s' "$2" "$at" "$at" "$asset"
+}
+# Runs the line the last output printed, as a person pastes it.
+typed() { runs bash -c "$(sed -n 's/^To go back to [^:]*: //p' "$rkt_tmp/out") --no-register"; }
+# What the packages folder $kept holds, "NAME=COMMIT" words, a folder with no
+# whole package of a build made here, and anything else there, by name alone.
+packages() {
+  local d f commit said=""
+  for d in "$kept"/* "$kept"/.[!.]*; do
+    [ -e "$d" ] || continue
+    said="$said${said:+ }${d##*/}"
+    for commit in "$builds"/*; do
+      ! whole "$d" "${commit##*/}" || said="$said=${commit##*/}"
+    done
+  done
+  echo "$said"
+}
+# Usage: whole FOLDER COMMIT: FOLDER holds all of that build, byte for byte.
+whole() {
+  cmp -s "$1/$asset" "$builds/$2/$asset" && cmp -s "$1/install.sh" "$builds/$2/install.sh" \
+    && cmp -s "$1/$asset.sha256" "$builds/$2/$asset.sha256" && cmp -s "$1/manifest.json" "$builds/$2/stage/example-tool/manifest.json"
+}
+# Usage: holding WORDS: the packages kept are just those, and COMMIT is what is
+# installed. holding "installed=b previous=a" b
+holding() {
+  local now
+  now="$(packages)"
+  [ "$now" = "$1" ] && cmp -s "$h/.example-tool/installed-manifest.json" "$builds/$2/stage/example-tool/manifest.json" \
+    && cmp -s "$h/.example-tool/bin/example-tool" "$builds/$2/stage/example-tool/bin/example-tool" && return 0
+  echo "        kept: $now; the last output:" >&2
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
+}
+
 # Each path, what it is, its mode and what a link names, so nothing is left
 # over and nothing is of another kind. Usage: shapes FOLDER
 shapes() { (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y' {} +) | LC_ALL=C sort; }

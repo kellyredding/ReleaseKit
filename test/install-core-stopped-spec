@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# install-core.sh stopped while it keeps a package: killed before each rename it
+# makes under packages/ and of the install record in turn, and partway through a
+# copy and a removal. Every package kept before is still whole then, and the next
+# install finishes what was left, one build behind the other, and offers the
+# right one. Then two installs at once, the second run whole at each of those
+# steps of the first. RKT_EVERY_STEP=1 stops at every command there instead,
+# minutes of installs. Every installer runs under /bin/bash and the bash running
+# this. The setup is lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-stopped-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves install-core-stopped-spec
+rkt_half_setup
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_keeps_setup
+
+for b in aaa bbb bbb-again ccc ddd fff; do build "$b"; done
+build eee adhoc
+
+# Stand-ins for each tool a step is made with: the step whose number stop-at
+# holds isn't taken, but for half of a copy, and the signal stopped names ends
+# the installer, and a KILL the subshell the step runs in. With a script beside,
+# that runs first instead, and the step is then taken.
+stops="$rkt_tmp/stops"
+mkdir -p "$stops"
+for t in mv rm mkdir rmdir ln cp chmod; do
+  printf '#!/bin/bash\nevery=%q\n' "${RKT_EVERY_STEP:-}" >"$stops/$t"
+  cat >>"$stops/$t" <<'EOF'
+tool="${0##*/}"
+case "$every $tool ${!#} " in
+  1*/.example-tool/packages* | 1*/installed-manifest.json* | " mv "*/.example-tool/packages* | " mv "*/installed-manifest.json*) ;;
+  *" cp "*/.next/install.sh* | *" rm "*/.last/install.sh* | *" rmdir "*/.last*) ;;
+  *) exec "/bin/$tool" "$@" ;;
+esac
+n=$(($(cat "$HOME/../steps") + 1))
+echo "$n" >"$HOME/../steps"
+[ "$n" = "$(cat "$HOME/../stop-at")" ] || exec "/bin/$tool" "$@"
+if [ -e "$HOME/../beside" ]; then
+  bash "$HOME/../../beside.sh" >/dev/null 2>&1
+  exec "/bin/$tool" "$@"
+fi
+if [ "$tool" = cp ]; then head -c 40 "$1" >"$2"; fi
+read -r signal pid <"$HOME/../stopped"
+kill "-$signal" "$pid"
+kill -KILL "$PPID"
+EOF
+  chmod +x "$stops/$t"
+done
+# ddd's install, run beside another by that script: whole, or begun there, and
+# held just before it writes its record until the other has ended. Without the
+# other's fd 9, which it wouldn't have if a person had started it.
+halfway="$rkt_tmp/halfway"
+mkdir -p "$halfway"
+cat >"$halfway/rm" <<'EOF'
+#!/bin/bash
+case "${!#}" in
+  */installed-manifest.json.new*)
+    : >"$HOME/../beside-there"
+    for _ in {1..1200}; do [ ! -e "$HOME/../go-on" ] || break; sleep 0.05; done ;;
+esac
+exec /bin/rm "$@"
+EOF
+chmod +x "$halfway/rm"
+{
+  printf 'halfway=%q archive=%q install=%q\n' "$halfway" "$builds/ddd/$asset" "$builds/ddd/install.sh"
+  cat <<'EOF'
+exec 9<&-
+PATH="${PATH#*:}"
+if [ "$(cat "$HOME/../beside")" = halfway ]; then PATH="$halfway:$PATH"; fi
+: >"$HOME/../beside-ran"
+(bash "$install" --from "$archive" --no-register; echo "$?" >"$HOME/../beside-status") &
+until [ -e "$HOME/../beside-there" ] || [ -e "$HOME/../beside-status" ]; do sleep 0.05; done
+EOF
+} >"$rkt_tmp/beside.sh"
+
+# Usage: somewhere_whole COMMIT: one folder under packages/ holds all of it.
+somewhere_whole() {
+  local d
+  for d in "$kept"/* "$kept"/.[!.]*; do
+    if whole "$d" "$1"; then return 0; fi
+  done
+  return 1
+}
+recorded() { cmp -s "$h/.example-tool/installed-manifest.json" "$builds/$1/stage/example-tool/manifest.json"; }
+# Why what a stopped install left isn't right; nothing when it is. OLD and OLDER
+# were kept, OLD being installed, and NEW was on its way in.
+# Usage: left_wrong NEW OLD OLDER
+left_wrong() {
+  # A build repackaged takes its own older copy's place once it is recorded.
+  if ! somewhere_whole "$2" && ! { recorded "$1" && [ "${1%-*}" = "${2%-*}" ] && somewhere_whole "$1"; }; then
+    echo "$2 is whole nowhere"
+    return 0
+  fi
+  # The oldest goes only once the one after it is in its place.
+  if ! somewhere_whole "$3" && ! { recorded "$1" && whole "$kept/previous" "$2"; }; then echo "$3 is whole nowhere"; fi
+}
+# Installs NEW over aaa and bbb by HOW, stopped by SIGNAL at each step in turn
+# until one takes no more, then ddd: what is behind it is the build recorded
+# when the install stopped, or bbb, when that one is never kept.
+# Usage: stopped SIGNAL NEW HOW...
+stopped() {
+  local signal="$1" new="$2" n=0 wrong="" why behind
+  shift 2
+  while :; do
+    n=$((n + 1))
+    rm -rf "${run:?}"
+    cp -R "$template" "$run"
+    echo 0 >"$run/steps"
+    echo "$n" >"$run/stop-at"
+    first_on_path="$stops:"
+    # shellcheck disable=SC2016 # expanded by the installer's own shell
+    { runs bash -c 'echo "$1 $$" >"$HOME/../stopped"; shift; exec bash "$@"' _ "$signal" "$@" --no-register; } 2>/dev/null
+    first_on_path=""
+    if [ "$rkt_status" = 0 ]; then break; fi
+    if [ "$n" = 60 ]; then wrong="it never installs"; break; fi
+    why="$(left_wrong "$new" bbb aaa)"
+    behind=bbb
+    if recorded "$new" && [ "$new" != eee ]; then behind="$new"; fi
+    takes ddd
+    if [ "$rkt_status" != 0 ] || ! rkt_says "$(way_back previous "${behind%-*}")" 2>/dev/null; then why="$why the next install offers another"; fi
+    if [ "$(packages)" != "installed=ddd previous=$behind" ]; then why="$why the next install keeps $(packages)"; fi
+    [ -z "$why" ] || wrong="$wrong step $n: $why;"
+  done
+  steps=$((n - 1))
+  [ -z "$wrong" ] || echo "        $wrong" >&2
+  echo "        stopped at each of $steps steps"
+  [ -z "$wrong" ] && [ "$steps" -ge 5 ]
+}
+# Installs over aaa and bbb by HOW, ddd being installed WHEN, whole or halfway, at
+# each step in turn until there is no more, then fff. Both install; no folder ever
+# holds parts of two builds; installed/ is what the record names, or not there;
+# and what is behind fff is that one, or the last one kept.
+# Usage: overlapped WHEN HOW...
+overlapped() {
+  local when="$1" n=0 wrong="" why now behind
+  shift
+  while :; do
+    n=$((n + 1))
+    rm -rf "${run:?}"
+    cp -R "$template" "$run"
+    echo 0 >"$run/steps"
+    echo "$n" >"$run/stop-at"
+    echo "$when" >"$run/beside"
+    first_on_path="$stops:"
+    runs bash "$@" --no-register
+    first_on_path=""
+    [ -e "$run/beside-ran" ] || break
+    : >"$run/go-on"
+    if ! rkt_await test -s "$run/beside-status"; then wrong="$wrong step $n: the other never ends;"; break; fi
+    if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
+    why=""
+    if [ "$rkt_status/$(cat "$run/beside-status")" != 0/0 ]; then why="one of the two failed"; fi
+    now="$(packages | tr ' ' '\n')"
+    if grep -qv = <<<"$now"; then why="$why a folder is no one build's: $(packages)"; fi
+    if [ -e "$kept/installed" ] && ! cmp -s "$kept/installed/manifest.json" "$h/.example-tool/installed-manifest.json"; then
+      why="$why installed/ isn't what the record names: $(packages)"
+    fi
+    # installed/ comes before previous/ there.
+    behind="$(sed -n 's/^[ip][a-z]*=//p' <<<"$now" | head -1)"
+    takes fff
+    if [ "$(packages)" != "installed=fff previous=$behind" ]; then why="$why the next install keeps $(packages)"; fi
+    [ -z "$why" ] || wrong="$wrong step $n: $why;"
+  done
+  steps=$((n - 1))
+  [ -z "$wrong" ] || echo "        $wrong" >&2
+  echo "        another install at each of $steps steps"
+  [ -z "$wrong" ] && [ "$steps" -ge 5 ]
+}
+
+for shell in "${rkt_shells[@]}"; do
+  echo "install-core.sh, stopped while it keeps a package ($shell)"
+  template="$rkt_tmp/template-${shell//\//-}"
+  h="$template/home"
+  takes aaa
+  takes bbb
+  run="$rkt_tmp/run-${shell//\//-}"
+  h="$run/home"
+  kept="$h/.example-tool/packages"
+  rkt_check "a third build, killed at every step: both kept ones whole, and the next install finishes" \
+    stopped KILL ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "...ended by a TERM at every step" stopped TERM ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "going back, killed at every step" stopped KILL aaa "$kept/previous/install.sh" --from "$kept/previous/$asset"
+  rkt_check "the same commit packaged again, killed at every step" \
+    stopped KILL bbb-again "$builds/bbb-again/install.sh" --from "$builds/bbb-again/$asset"
+  rkt_check "a package signed ad hoc, killed at every step" stopped KILL eee "$builds/eee/install.sh" --from "$builds/eee/$asset"
+  # The first step after ccc's record; the line is the one bbb's install printed.
+  rm -rf "${run:?}"
+  cp -R "$template" "$run"
+  echo 0 >"$run/steps"
+  echo 4 >"$run/stop-at"
+  first_on_path="$stops:"
+  # shellcheck disable=SC2016 # expanded by the installer's own shell
+  { runs bash -c 'echo "KILL $$" >"$HOME/../stopped"; exec bash "$@"' _ "$builds/ccc/install.sh" --from "$builds/ccc/$asset" --no-register; } 2>/dev/null
+  first_on_path=""
+  # shellcheck disable=SC2034 # read in the eval'd check
+  left="$rkt_status $(recorded ccc && echo recorded) $(packages)"
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  # shellcheck disable=SC2016 # expanded by rkt_check's eval
+  rkt_check "killed just after its record, then an older line pasted: back, and kept, though what it ran from was being pushed out" \
+    eval 'test "$left" = "137 recorded installed=bbb previous=aaa .next=ccc" && rkt_says "$(way_back previous ccc)" && holding "installed=aaa previous=ccc" aaa'
+  rkt_check "two installs at once, one begun and ended within the other: both install, and no package is part one build and part the other" \
+    overlapped whole "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "...one begun within the other and ended after it" overlapped halfway "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "...within one going back" overlapped halfway "$kept/previous/install.sh" --from "$kept/previous/$asset"
+done
+
+rkt_done install-core-stopped-spec

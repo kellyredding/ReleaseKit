@@ -28,6 +28,27 @@ need: building, signing each artifact, an optional launch agent restarted by
 the app's own installer step, and updates. Pin it exactly, and expect
 breaking changes in minor versions while the major version is zero.
 
+### What the next release breaks
+
+An app moving from 0.11 changes what this touches:
+
+- **An install from a file keeps its package, and says how to go back** ("The
+  way back"): `install.sh --from`, and so `APP update --local`, of a package
+  signed with the release identity keeps it and its `install.sh` under
+  `RK_ROOT_DIR/packages`, with the one before it, where 0.11 kept neither. An
+  install over one of those prints a line more, right under "APP … is
+  installed.", with the command that puts it back. It takes the room of two
+  packages at most, and nothing for a machine that only takes releases. An app
+  with an assembled installer changes nothing but its vendored copy and the
+  `install.sh` assembled from it, unless it lists `packages`, or a path in it, in
+  `RK_INSTALLED_PATHS` or `RK_RETIRED_PATHS`, which is now refused, or a test of
+  its own holds every line of such an install or every file under its root. One
+  that keeps packages by hand in `packages/installed` or `packages/previous`
+  stops: the installer needs both places, takes a folder there with a
+  `manifest.json` for its own, which it removes in time, and moves any other
+  aside. One that keeps its own `install.sh` changes nothing, and has no way
+  back of the kit's.
+
 ### What 0.11.0 breaks
 
 An app moving from 0.10 changes what each of these touches:
@@ -1373,7 +1394,7 @@ Beyond its binaries, helpers and bundles, in this order:
   names such a folder, with its fix. Each says `Installed PATH`. An archive without
   one leaves the installed copy as it is, and nothing else under
   `RK_ROOT_DIR` the list doesn't name is touched.
-  Never `bin/`, the record or a bundle.
+  Never `bin/`, `packages/`, the record or a bundle.
 - **`RK_RETIRED_PATHS`**, paths under `RK_ROOT_DIR` an older install left
   and this one no longer installs (a script under `lib/`, a binary of `bin/`
   the app dropped), are removed, each said `Removed PATH, which APP no
@@ -1382,9 +1403,9 @@ Beyond its binaries, helpers and bundles, in this order:
   reached through it, which could remove what lies outside the root: it is
   left, and said so ("Left PATH, …: a folder above it is a link"). One that is
   absolute, has an empty, `.` or `..` part, or is a path this installer
-  installs (`bin/` itself, a binary's or a helper's place, the record, or one
-  of `RK_INSTALLED_PATHS`, inside one or holding one) is refused before
-  anything. A preview removes nothing. So an app retiring a file names it
+  installs (`bin/` itself, a binary's or a helper's place, `packages/`, the
+  record, or one of `RK_INSTALLED_PATHS`, inside one or holding one) is refused
+  before anything. A preview removes nothing. So an app retiring a file names it
   here, keeps no hook of its own for it, and names it to the installer test
   with `--retired` ("The installer test").
 - **`RK_LAUNCH_SERVICES=true`** registers each bundle it installed with Launch
@@ -1401,8 +1422,71 @@ Beyond its binaries, helpers and bundles, in this order:
   installer says "the install's last step failed (above), so it wasn't
   recorded; run the install again, with --force if it says it's up to date."
   It runs under `--no-register` too, reading `RK_REGISTER`.
-- Then the record, "NAME VERSION is installed.", the `PATH` line, and
-  `rk_after_install`, whose status is ignored.
+- Then the record, "NAME VERSION is installed.", the way-back line ("The way
+  back"), the `PATH` line, and `rk_after_install`, whose status is ignored.
+
+**The way back.** An install from a file (`--from`, and so `APP update
+--local`) of a package signed with the release identity keeps that package, and
+the `install.sh` that installed it, in the app's own folder, and the one it
+replaced beside it:
+
+```text
+~/.example-tool/packages/   only this account can open it
+  installed/                the signed package installed now
+  previous/                 the signed package before it
+     each: example-tool-darwin-arm64.tar.gz, its .sha256, install.sh, manifest.json
+```
+
+Whenever `previous/` holds one, the line right under "… is installed." puts it
+back, pasted as it is:
+
+```text
+To go back to 1.2.0 (0123456789ab): bash ~/.example-tool/packages/previous/install.sh --from ~/.example-tool/packages/previous/example-tool-darwin-arm64.tar.gz
+```
+
+It reads `1.2.0 (0123456789ab, uncommitted changes)` for a build with changes,
+and its paths are quoted when they need it. Nothing is built or signed again, no
+approval is asked, and it works when the installed command won't start. The kept
+`install.sh` is the one that installed that package, since a newer one may refuse
+it (a program it lacks, another pin). The build it leaves is then the way back, so
+the next line goes forward again. An install that fails once files have begun to
+change ends with the same line for the package that was there, in `installed/`.
+
+- **What pushes one out:** only another signed build. The same package again, or
+  the same clean commit packaged again, takes the place of its own older copy.
+  One signed ad hoc is never kept, and the last signed one stays the way back
+  through any number of them. A release is not kept, since GitHub has it: over a
+  local install, that one is its way back; over another release, there is none,
+  and `APP update --version X.Y.Z` installs an older one.
+- **What isn't kept says so:** "This package couldn't be kept in
+  ~/.example-tool/packages, so the next install can't offer a way back to it."
+  The install stands. It is so when there is no room, when something else is
+  where the folder goes or the folder can't be changed, for an `install.sh` piped
+  in with `--from`, which has no file to keep, and while another install is
+  keeping one. `previous/` is still right then, unless nothing in the folder can
+  be changed, or another install was at work there.
+- **Two installs at once:** neither waits for the other or fails for the packages
+  kept. Only one touches them, so none is ever part one build and part another,
+  and the other says its own couldn't be kept.
+- **An install stopped partway** (a signal, a machine that went down) leaves each
+  package kept before it whole, but the one it was pushing out, once its own is
+  recorded. The next install finishes what it left.
+- **It restores programs, not data.** Where the build left behind moved its store
+  to a form the older one can't read, going back doesn't move it again: an app
+  with such a store checks it before a person goes back.
+- **An `install.sh` from before packages were kept** keeps nothing. After one has
+  installed another build, the next install drops both packages rather than offer
+  one that isn't what it replaced; after one has gone back to `previous/`, that is
+  still known. The first install onto this release has nothing behind it.
+- **Packages kept by hand** don't belong in `installed/` or `previous/`, and an
+  app that keeps them there should stop. A folder there with a `manifest.json`
+  counts as the installer's own: offered, and removed in time, whoever made it.
+  One without is never offered and never removed: it stays where it is until its
+  place is needed, then is moved whole to `packages/by-hand-N`. Any other file
+  beside a package goes where that goes, and to `by-hand-N` once it is removed.
+
+Deleting `packages/` is always safe, and removing the app's folder removes it.
+Neither an update that says "up to date" nor the doctor looks in it.
 
 **A test's install never reaches this account's own home.** Every spec and
 test harness sets `RK_SANDBOX` (`rk_sandbox_home` exports it, and
@@ -3447,15 +3531,15 @@ reaches ReleaseKit.
 | `RK_KEYSTORE_TITLE` | `keystore-new.sh` | with no item set | the new item's title in the account's built-in vault |
 | `RK_KEYSTORE_DNAME` | `keystore-new.sh` | yes | the new key's subject, `CN=…` |
 | `RK_KEYSTORE_NOTE`, `RK_KEYSTORE_TAGS` | `keystore-new.sh` | no | the new item's note, and its tags (words) |
-| `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME` |
+| `RK_ROOT_DIR` | installer | yes | where it installs, under `HOME`: its `bin/`, `installed-manifest.json` and `packages/` are the installer's own ("The way back") |
 | `RK_BINARIES` | installer | no (`RK_TOOL`) | the binaries it installs and links into `~/.local/bin`. With `installer=assembled`, `bin/package` and the release's verification hold the build to it and `RK_HELPERS`, reading them from `install.app.sh`: a program the build made that neither names ("…, so no install would put it in place"), or one either names that the build didn't make, is refused, each named on a line of its own |
 | `RK_HELPERS` | package, installer | no (none) | binaries of the archive's `bin/` that only the app's own commands run (an update helper, say): installed into `RK_ROOT_DIR/bin` and signed with the rest, never linked into `~/.local/bin`, and never asked `--version`, so an app's own version checks skip them. None may be `RK_TOOL` or in `RK_BINARIES`; a build or archive without one is refused, a release from before the app shipped it included ("The installer"). `releasekit-update` is ReleaseKit's own, which `bin/package` builds ("`releasekit-update`, every app's `update`"); any other is a binary the app's builds make. With an assembled installer it is set once, in `install.app.sh`: `bin/package` reads it there when the app's own settings leave it unset, and refuses it set there to other words |
 | `RK_UPDATE_INSTALLS` | package | with `releasekit-update` | what an install replaces, in its help: a line, or several separated by newlines, each within 80 columns |
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's), and in the release description's "Later updates" line ("Releasing"), which `bin/release` reads from the archive's manifest: a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
-| `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy ("The installer") |
-| `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
+| `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy; `bin/`, `packages/`, the record or a bundle is refused ("The installer") |
+| `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, or one in `packages/`, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |
 | `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, after the app's own, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
@@ -4122,7 +4206,8 @@ the same in every app:
   (a leading `v` dropped), **`--local [PATH]`** a checkout (PATH, else the git
   repository it runs in, holding every `checkoutMarkers` file), packaged with
   its own `bin/package --local --out DIR` and installed with its own
-  `install.sh --from`. A checkout counts only when its `installScript` also
+  `install.sh --from`, which keeps a signed package for the way back ("The
+  way back"). A checkout counts only when its `installScript` also
   names `repository` and `assetName`, each as a word of its own, with no
   letter, digit, `.`, `_` or `-` beside it (`"example/example-tool"` and
   `repos/example/example-tool/contents` name `example/example-tool`;

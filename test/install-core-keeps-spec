@@ -1,0 +1,415 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# install-core.sh's packages/: the last package signed with the release identity
+# and the one before it, each with its install.sh, and the line that goes back.
+# Which installs keep one, push one out or leave both; going back, forward and
+# back again; an install that fails; packages kept by hand; an installer that
+# keeps nothing in between; another install running; no room; and the names an
+# app can't list. Every installer runs under /bin/bash and the bash running this.
+# An install stopped partway, or beside another at each step, is
+# install-core-stopped-spec's. The setup is lib/install-core-setup.sh.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-keeps-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves install-core-keeps-spec
+rkt_half_setup
+# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
+. "$here/lib/install-core-setup.sh"
+install_core_keeps_setup
+
+failing='rk_before_record() { [ ! -e "$HOME/fail" ]; }'
+for b in aaa bbb ccc; do build "$b" signed "$failing"; done
+# The same clean commit packaged again, and two builds of one commit with changes.
+build bbb-again signed "$failing"
+build ddd-1 dirty "$failing"
+build ddd-2 dirty "$failing"
+build eee adhoc "$failing"
+build fff adhoc "$failing"
+RKT_ALSO_BUILDS=example-helper build ggg signed 'RK_HELPERS="example-helper"'
+# shellcheck disable=SC2034 # read in the eval'd checks
+couldnt="This package couldn't be kept in ~/.example-tool/packages, so the next install can't offer a way back to it."
+
+# Usage: fresh NAME: a HOME of its own, nothing installed.
+fresh() {
+  h="$rkt_tmp/home-$label-$1"
+  rm -rf "${h:?}"
+  mkdir -p "$h"
+  # shellcheck disable=SC2034 # read by packages
+  kept="$h/.example-tool/packages"
+}
+# Usage: offers LINE: the last install went well, and LINE is right under "is installed."
+offers() {
+  test "$rkt_status" = 0 && test "$(grep -A 1 ' is installed\.$' "$rkt_tmp/out" | tail -1)" = "$1" \
+    && test "$(grep -c "^To go back" "$rkt_tmp/out")" = 1 && return 0
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
+}
+offers_none() { test "$rkt_status" = 0 && rkt_not_says "To go back" && rkt_not_says "couldn't be kept"; }
+# What an installer from before packages were kept does. Usage: older_takes COMMIT
+older_takes() {
+  cp "$builds/$1/stage/example-tool/bin/example-tool" "$h/.example-tool/bin/example-tool"
+  cp "$builds/$1/stage/example-tool/manifest.json" "$h/.example-tool/installed-manifest.json"
+}
+# FOLDER of packages/ as a person or an app's own script leaves one, with no
+# manifest beside it, and a file of their own. Usage: by_hand FOLDER COMMIT
+by_hand() {
+  mkdir -p "$kept/$1"
+  cp "$builds/$2/$asset" "$builds/$2/$asset.sha256" "$builds/$2/install.sh" "$kept/$1/"
+  echo "a store" >"$kept/$1/store.db"
+  chmod 400 "$kept/$1/store.db"
+}
+# Everything in a folder, to tell whether it was touched. Usage: as_it_is FOLDER
+as_it_is() { (cd "$1" && find . -exec stat -f '%N %i %Fm %z %Lp' {} +) | LC_ALL=C sort; }
+# Holds the lock an install takes, as one still running does, until let_go.
+# Usage: another_runs
+another_runs() {
+  /usr/bin/perl -e 'open(my $d, "<", $ARGV[0]) or exit 1; flock($d, 6) or exit 1; open(my $p, ">", $ARGV[1]); print $p $$; close $p; sleep 120' \
+    "$h/.example-tool" "$h/another" &
+  rkt_await test -s "$h/another"
+}
+let_go() { kill "$(cat "$h/another")" && { wait || true; } 2>/dev/null; }
+inodes() { (cd "$1" && stat -f '%N %i' "$asset" "$asset.sha256" install.sh); }
+
+for shell in "${rkt_shells[@]}"; do
+  label="$(basename "$(dirname "$shell")")"
+  echo "install-core.sh, the packages it keeps ($shell)"
+
+  fresh first
+  takes aaa
+  rkt_check "a first signed install: kept, and no way back said" eval 'offers_none && holding "installed=aaa" aaa'
+  modes="$(cd "$kept" && stat -f '%Lp' . installed "installed/$asset" "installed/$asset.sha256" installed/install.sh installed/manifest.json | tr '\n' ' ')"
+  rkt_check "what is kept: its folders and files the person's own account's alone" test "$modes" = "700 700 600 600 600 600 "
+  before="$(stamps)"
+  takes bbb --preview
+  rkt_check "a preview: keeps nothing, moves nothing, says nothing of it" eval 'offers_none && test "$(stamps)" = "$before"'
+  takes bbb
+  rkt_check "a second: the first is the way back, said right under what was installed" \
+    eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb'
+  takes bbb
+  rkt_check "the same package again: the older one stays, and neither is there twice" \
+    eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb'
+  takes bbb-again
+  rkt_check "the same clean commit packaged again: the older one stays, the new copy in place of the last" \
+    eval 'offers "$(way_back previous aaa)" && holding "installed=bbb-again previous=aaa" bbb-again'
+  takes ccc
+  rkt_check "a third: two are kept, the oldest gone" eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb-again" ccc'
+  takes ddd-1
+  takes ddd-2
+  rkt_check "one commit with changes, packaged twice: two builds, and the line says there are changes" \
+    eval 'offers "$(way_back previous "ddd, uncommitted changes")" && holding "installed=ddd-2 previous=ddd-1" ddd-2'
+
+  echo "install-core.sh, going back ($shell)"
+
+  fresh back
+  takes aaa
+  takes bbb
+  watching='rk_before_record() { (cd "$RK_ROOT_DIR/packages/previous" && stat -f "%N %i" example-tool* install.sh) >"$HOME/seen"; }'
+  assembled "$rkt_tmp/watching.sh" "$watching"
+  cp "$rkt_tmp/watching.sh" "$kept/previous/install.sh"
+  was="$(inodes "$kept/previous")"
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  rkt_check "going back: the package and installer it runs from are untouched while it installs" \
+    eval 'test "$rkt_status" = 0 && test "$(cat "$h/seen")" = "$was"'
+  rkt_check "...then only renamed, never written again" test "$(inodes "$kept/installed")" = "$was"
+  fresh round
+  takes aaa
+  takes bbb
+  typed
+  rkt_check "the line, pasted: the build before is back, and the one left is the way forward" \
+    eval 'offers "$(way_back previous bbb)" && holding "installed=aaa previous=bbb" aaa'
+  typed
+  rkt_check "...pasted again: forward" eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb'
+  typed
+  rkt_check "...and back once more" eval 'offers "$(way_back previous bbb)" && holding "installed=aaa previous=bbb" aaa'
+  runs bash "$kept/installed/install.sh" --from "$kept/installed/$asset" --no-register
+  rkt_check "the kept copy of what is installed, installed again: both stay" \
+    eval 'offers "$(way_back previous bbb)" && holding "installed=aaa previous=bbb" aaa'
+  takes ccc
+  rkt_check "a fix after going back: the good one is behind it" eval 'offers "$(way_back previous aaa)" && holding "installed=ccc previous=aaa" ccc'
+
+  fresh newer
+  takes aaa
+  takes ggg
+  runs bash "$builds/ggg/install.sh" --from "$kept/previous/$asset" --no-register
+  rkt_check "a newer installer that wants a program the older package lacks: refuses it, changing nothing" \
+    eval 'test "$rkt_status" = 1 && rkt_says "no bin/example-helper" && rkt_not_says "To go back" && holding "installed=ggg previous=aaa" ggg'
+  typed_line="$(sed -n 's/^To go back to [^:]*: //p' <<<"$(way_back previous aaa)")"
+  runs bash -c "$typed_line --no-register"
+  rkt_check "...and the older one's own, kept beside it, takes it" eval 'offers "$(way_back previous ggg)" && holding "installed=aaa previous=ggg" aaa'
+
+  echo "install-core.sh, packages signed ad hoc, and releases ($shell)"
+
+  fresh adhoc
+  takes eee
+  rkt_check "only ad hoc: nothing kept, nothing said, no folder made" eval 'offers_none && test ! -e "$kept"'
+  takes aaa
+  takes bbb
+  takes eee
+  rkt_check "ad hoc over a signed one: the last signed one is the way back" eval 'offers "$(way_back previous bbb)" && holding "previous=bbb" eee'
+  takes fff
+  rkt_check "...and stays, through another ad hoc one" eval 'offers "$(way_back previous bbb)" && holding "previous=bbb" fff'
+  takes ccc
+  rkt_check "...and a signed one after" eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb" ccc'
+  takes eee
+  typed
+  rkt_check "going back from an ad hoc one: installed, with nothing behind it, and kept once" eval 'offers_none && holding "installed=ccc" ccc'
+
+  fresh release
+  released aaa
+  rkt_check "a release alone: nothing kept, nothing said, no folder made" eval 'offers_none && test ! -e "$kept"'
+  takes bbb
+  rkt_check "a first local install over a release: kept, no way back said" eval 'offers_none && holding "installed=bbb" bbb'
+  released ccc
+  rkt_check "a release over a local install: the local one is the way back" eval 'offers "$(way_back previous bbb)" && holding "previous=bbb" ccc'
+  released ccc --force
+  rkt_check "...the same release again: it stays" eval 'offers "$(way_back previous bbb)" && holding "previous=bbb" ccc'
+  released aaa
+  rkt_check "...another release: nothing left to go back to, and no folder" eval 'offers_none && test ! -e "$kept"'
+  fresh same-release
+  takes aaa
+  takes bbb
+  released bbb-again --force
+  rkt_check "a release of the very commit installed: the older one stays the way back" \
+    eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb-again'
+
+  echo "install-core.sh, an install that fails ($shell)"
+
+  fresh fails
+  : >"$h/fail"
+  takes aaa
+  rkt_check "with nothing kept: fails, and says of no way back" eval 'test "$rkt_status" = 1 && rkt_not_says "To go back" && test ! -e "$kept"'
+  rm -f "${h:?}/fail"
+  takes aaa
+  takes bbb
+  : >"$h/fail"
+  before="$(cd "$kept" && find . -exec stat -f '%N %i %Fm %Lp' {} +)"
+  takes ccc
+  rkt_check "after files began to change: fails, and the last line goes back to what was there" \
+    eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "$(way_back installed bbb)"'
+  rkt_check "...with both packages as they were" test "$(cd "$kept" && find . -exec stat -f '%N %i %Fm %Lp' {} +)" = "$before"
+  rm -f "${h:?}/fail"
+  typed
+  rkt_check "...pasted: what was there is back, and so is the one before it" eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb'
+  takes eee
+  : >"$h/fail"
+  takes ccc
+  rkt_check "over an ad hoc one: the line goes back to the last signed one" \
+    eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "$(way_back previous bbb)" && test "$(packages)" = previous=bbb'
+  mkdir -p "$rkt_tmp/no-record"
+  printf '#!/bin/sh\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/no-record/cp"
+  chmod +x "$rkt_tmp/no-record/cp"
+  rm -f "${h:?}/fail"
+  takes bbb
+  first_on_path="$rkt_tmp/no-record:"
+  takes ccc
+  first_on_path=""
+  rkt_check "a record that can't be written: the package not installed isn't left there" \
+    eval 'test "$rkt_status" != 0 && test "$(tail -1 "$rkt_tmp/out")" = "$(way_back installed bbb)" && test "$(packages)" = installed=bbb'
+
+  echo "install-core.sh, a package that can't be kept ($shell)"
+
+  # A full disk, as the steps under packages/ meet it: nothing can be written,
+  # and what is there can still be renamed.
+  mkdir -p "$rkt_tmp/full-disk"
+  for t in cp ln mkdir; do
+    printf '#!/bin/bash\ncase "${!#}" in */packages*) echo "%s: No space left on device" >&2; exit 1 ;; esac\nexec /bin/%s "$@"\n' "$t" "$t" >"$rkt_tmp/full-disk/$t"
+    chmod +x "$rkt_tmp/full-disk/$t"
+  done
+  fresh full-disk
+  takes aaa
+  takes bbb
+  first_on_path="$rkt_tmp/full-disk:"
+  takes ccc
+  rkt_check "a full disk: installed, the build it replaced the way back, and one line more" \
+    eval 'offers "$(way_back previous bbb)" && test "$(grep -A 1 "^To go back" "$rkt_tmp/out" | tail -1)" = "$couldnt" \
+      && rkt_not_says "No space" && holding "previous=bbb" ccc'
+  first_on_path=""
+  fresh full-disk-back
+  takes aaa
+  takes bbb
+  first_on_path="$rkt_tmp/full-disk:"
+  typed
+  rkt_check "...going back on one: needs no room, and says nothing more" \
+    eval 'offers "$(way_back previous bbb)" && rkt_not_says "$couldnt" && holding "installed=aaa previous=bbb" aaa'
+  first_on_path=""
+  fresh piped
+  takes aaa
+  runs bash -c 'cat "$1" | bash -s -- --from "$2" --no-register' _ "$builds/bbb/install.sh" "$builds/bbb/$asset"
+  rkt_check "an installer piped in, which has no file to keep: the same two lines" \
+    eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "previous=aaa" bbb'
+  fresh in-the-way
+  mkdir -p "$h/.example-tool"
+  echo "a file of theirs" >"$kept"
+  takes aaa
+  rkt_check "something else where the folder goes: left as it is, and said" \
+    eval 'test "$rkt_status" = 0 && rkt_says "$couldnt" && rkt_not_says "To go back" && test "$(cat "$kept")" = "a file of theirs"'
+
+  echo "install-core.sh, an installer that keeps nothing in between ($shell)"
+
+  fresh older
+  takes aaa
+  takes bbb
+  older_takes ccc
+  takes ddd-1
+  rkt_check "it brought another build: neither kept one is offered in its place" eval 'offers_none && holding "installed=ddd-1" ddd-1'
+  takes aaa
+  older_takes ddd-1
+  takes bbb
+  rkt_check "it went back to the one before: that one is the way back" eval 'offers "$(way_back previous "ddd, uncommitted changes")" && holding "installed=bbb previous=ddd-1" bbb'
+  fresh older-then-back
+  takes aaa
+  takes bbb
+  older_takes ccc
+  first_on_path="$rkt_tmp/no-record:"
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  first_on_path=""
+  rkt_check "it brought another build, and going back then fails at the record: both kept ones are still there" \
+    eval 'test "$rkt_status" != 0 && test "$(tail -1 "$rkt_tmp/out")" = "$(way_back installed bbb)" && test "$(packages)" = "installed=bbb previous=aaa"'
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  rkt_check "...and once it goes through, the one it wasn't replacing is gone" eval 'offers_none && holding "installed=aaa" aaa'
+
+  echo "install-core.sh, while another install runs ($shell)"
+
+  fresh another
+  takes aaa
+  takes bbb
+  another_runs
+  before="$(as_it_is "$kept")"
+  takes ccc
+  rkt_check "installs without waiting, keeps nothing and says so, and leaves the packages alone" \
+    eval 'test "$rkt_status" = 0 && rkt_says "$couldnt" && rkt_not_says "To go back" \
+      && holding "installed=bbb previous=aaa" ccc && test "$(as_it_is "$kept")" = "$before"'
+  : >"$h/fail"
+  takes ddd-1
+  rkt_check "...and one that fails leaves them alone too" eval 'test "$rkt_status" = 1 && test "$(as_it_is "$kept")" = "$before"'
+  let_go
+  fresh another-ends
+  mkdir -p "$rkt_tmp/ends"
+  # The other one ends just as this one's record goes into place.
+  printf '#!/bin/bash\ncase "$*" in *installed-manifest.json*) p="$(cat "$HOME/another")"; kill "$p"; for _ in {1..200}; do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done ;; esac\nexec /bin/mv "$@"\n' >"$rkt_tmp/ends/mv"
+  chmod +x "$rkt_tmp/ends/mv"
+  takes aaa
+  another_runs
+  first_on_path="$rkt_tmp/ends:"
+  takes bbb
+  first_on_path=""
+  wait || true
+  rkt_check "...and done before this one is: what is kept agrees with the record" \
+    eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "previous=aaa" bbb'
+  build jjj signed 'rk_after_install() { sleep 60 </dev/null >/dev/null 2>&1 & echo "$!" >"$HOME/left"; }'
+  fresh leaves-one-running
+  takes jjj
+  takes aaa
+  rkt_check "something a hook left running holds up no later install" eval 'offers "$(way_back previous jjj)" && holding "installed=aaa previous=jjj" aaa'
+  kill "$(cat "$h/left")"
+
+  echo "install-core.sh, packages kept by hand ($shell)"
+
+  fresh by-hand
+  takes aaa
+  rm -rf "${kept:?}"
+  by_hand installed aaa
+  by_hand previous bbb
+  # shellcheck disable=SC2034 # read in the eval'd checks, as hand is below
+  hand_i="$(as_it_is "$kept/installed")" hand_p="$(as_it_is "$kept/previous")"
+  takes ccc
+  rkt_check "installed/, whose place is needed: moved aside whole, previous/ left where it is, neither offered" \
+    eval 'offers_none && holding "by-hand-1 installed=ccc previous" ccc \
+      && test "$(as_it_is "$kept/by-hand-1")" = "$hand_i" && test "$(as_it_is "$kept/previous")" = "$hand_p"'
+  takes aaa
+  rkt_check "previous/, once its place is needed: moved aside whole too" \
+    eval 'offers "$(way_back previous ccc)" && holding "by-hand-1 by-hand-2 installed=aaa previous=ccc" aaa \
+      && test "$(as_it_is "$kept/by-hand-1")" = "$hand_i" && test "$(as_it_is "$kept/by-hand-2")" = "$hand_p"'
+  fresh by-hand-release
+  released aaa
+  by_hand installed bbb
+  by_hand previous bbb
+  hand="$(as_it_is "$kept/installed") $(as_it_is "$kept/previous")"
+  released ccc
+  rkt_check "a release over a release: both left as they are, and not offered" \
+    eval 'offers_none && holding "installed previous" ccc && test "$(as_it_is "$kept/installed") $(as_it_is "$kept/previous")" = "$hand"'
+  takes eee
+  rkt_check "...and an ad hoc install" \
+    eval 'offers_none && holding "installed previous" eee && test "$(as_it_is "$kept/installed") $(as_it_is "$kept/previous")" = "$hand"'
+  fresh by-hand-back
+  takes bbb
+  rm -rf "${kept:?}"
+  by_hand previous aaa
+  hand="$(as_it_is "$kept/previous")"
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  rkt_check "going back to one kept by hand: installed and kept, and theirs left as it is" \
+    eval 'offers_none && holding "installed=aaa previous" aaa && test "$(as_it_is "$kept/previous")" = "$hand"'
+  fresh by-hand-in-the-way
+  takes aaa
+  takes eee
+  by_hand installed bbb
+  # shellcheck disable=SC2034 # read in the eval'd check
+  hand="$(as_it_is "$kept/installed")"
+  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  rkt_check "going back to one kept here, theirs in installed/: theirs moved aside, and the package kept" \
+    eval 'offers_none && holding "by-hand-1 installed=aaa" aaa && test "$(as_it_is "$kept/by-hand-1")" = "$hand"'
+  fresh by-hand-file
+  takes aaa
+  echo "a store" >"$kept/installed/store.db"
+  echo "a file of theirs" >"$kept/.next"
+  takes bbb
+  rkt_check "a file where the installer works: moved aside, and the package kept" \
+    eval 'offers "$(way_back previous aaa)" && holding "by-hand-1 installed=bbb previous=aaa" bbb && test "$(cat "$kept/by-hand-1")" = "a file of theirs"'
+  takes ccc
+  rkt_check "a file of theirs beside a package: moved aside when that goes" \
+    eval 'offers "$(way_back previous bbb)" && holding "by-hand-1 by-hand-2 installed=ccc previous=bbb" ccc \
+      && test "$(ls -A "$kept/by-hand-2")/$(cat "$kept/by-hand-2/store.db")" = "store.db/a store"'
+
+  echo "install-core.sh, where it is kept ($shell)"
+
+  spaced='RK_ROOT_DIR="$HOME/Example Tool"'
+  build hhh signed "$spaced"
+  build iii signed "$spaced"
+  fresh spaced
+  takes hhh
+  takes iii
+  rkt_check "a root folder with a space: each path quoted, one word" \
+    offers 'To go back to 1.2.0 (hhh): bash "$HOME/Example Tool/packages/previous/install.sh" --from "$HOME/Example Tool/packages/previous/'"$asset"'"'
+  typed
+  rkt_check "...and pasted, it goes back" \
+    eval 'test "$rkt_status" = 0 && cmp "$h/Example Tool/installed-manifest.json" "$builds/hhh/stage/example-tool/manifest.json"'
+
+  fresh uninstall
+  umask_was="$(umask)"
+  umask 000
+  takes aaa
+  takes bbb
+  umask "$umask_was"
+  rkt_check "under umask 000: still the person's own account's alone" \
+    test "$(cd "$kept" && find . -exec stat -f %Lp {} + | sort | uniq -c | tr -s ' \n' ' ')" = " 8 600 3 700 "
+  rm -rf "${h:?}/.example-tool/packages"
+  released bbb
+  rkt_check "packages/ removed: a release run is up to date as ever" rkt_says "is up to date"
+  takes bbb
+  rm -rf "${h:?}/.example-tool"
+  rkt_check "the app's folder removed: nothing kept is left anywhere else" \
+    test -z "$(find "$h" ! -type d ! -path "$h/.local/bin/example-tool" ! -path "$h/latest")"
+  takes ccc
+  rkt_check "...and an install after it has no way back to say" eval 'offers_none && holding "installed=ccc" ccc'
+
+  for bad in packages packages/installed; do
+    assembled "$rkt_tmp/bad.sh" "RK_INSTALLED_PATHS=\"$bad\""
+    fresh bad
+    runs bash "$rkt_tmp/bad.sh" --from "$builds/aaa/$asset"
+    rkt_check "RK_INSTALLED_PATHS $bad: refused before anything" \
+      eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" \
+        && rkt_says "RK_INSTALLED_PATHS takes paths under RK_ROOT_DIR other than bin/, packages/, the record or a bundle, not $bad"'
+    assembled "$rkt_tmp/bad.sh" "RK_RETIRED_PATHS=\"$bad\""
+    runs bash "$rkt_tmp/bad.sh" --from "$builds/aaa/$asset"
+    rkt_check "RK_RETIRED_PATHS $bad: refused before anything" \
+      eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" \
+        && rkt_says "(bin/ itself, a binary'"'"'s or helper'"'"'s, packages/, the record or an installed path), not $bad"'
+  done
+done
+
+rkt_done install-core-keeps-spec

@@ -137,12 +137,12 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
   specs fourteen, the signing spec three, the compat spec five, the forwarder
-  spec three, the vendor spec three and the install-core spec six,
+  spec three, the vendor spec three and the install-core spec eight,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
   `test/vendor-{assembled,update,own}-spec` and
-  `test/install-core-{closing,paths,harness,helper,record,repair}-spec`, so they run side by side. Each has
+  `test/install-core-{closing,paths,harness,helper,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
@@ -466,7 +466,44 @@ says how in its README commit.
   folder a link is never good enough, even one to a program that runs: the
   app's `update` looks for its helper, and the helper for the install record,
   beside what the link reaches. In `~/.local/bin`, which is the person's, a
-  link of theirs to something that runs is.
+  link of theirs to something that runs is. `packages/` is never looked at: a
+  copy deleted there, which no release run puts back, would install again on
+  every update.
+- The packages kept (`RK_ROOT_DIR/packages`) are read by installers of other
+  releases than the one that wrote them, since going back runs the kept one: the
+  folders' names, the files' and what `.next/` means never change meaning. The
+  install record is what decides: `.next/` is ready before the record is
+  written, and only once it is do the folders move, each by a rename, so an
+  install stopped at any step leaves whole every package but one being pushed
+  out, and the next, which finds `.next/` naming what the record does, goes on
+  from there. What no longer belongs is dropped after the record too, so an
+  install that fails at it leaves a way back. A new step
+  keeps to that, and `test/install-core-stopped-spec` stops an install at each.
+  Going back never writes, or removes, the package and the `install.sh` it runs
+  from: they are only renamed, after the record. But a line from before an
+  install that was killed just after its record can run from the package that
+  one was pushing out, which finishing it removes: by then the going back has its
+  own copy of both, and keeps that. Keeping never fails an install:
+  its steps run in a subshell with `set +e` around it, never in a `||`.
+- Of two installs at once, only the one holding `rki_lock` reads or changes
+  `packages/`: both once shared `.next/`, and one build's manifest could end
+  beside another's archive. The other never waits, keeps nothing, and may write
+  the record at any moment, so the holder looks at the record again once it has
+  moved them, and the other asks for the lock once more after its own. That can
+  still miss: MEASURED (macOS 26.6), 4 of 520 pairs left `installed/` unlike the
+  record, which the next install drops, and letting go of the lock before the
+  closing lines, not after, left as many. It is
+  `flock` on `RK_ROOT_DIR`, not a file with a pid: it needs no room, the system
+  lets it go however its owner ends, and it holds while a killed install's last
+  command still runs. It is taken through perl, since `lockf` takes an open
+  file only from macOS 15, and let go before the hooks, or something one leaves
+  running would hold it. The one refused writes its record by way of a `.new`
+  file of its own name, but those of the binaries, bundles and paths are shared
+  still, so one of the two can fail there, as before packages were kept.
+- The installer test keeps nothing under a sandbox's `HOME`: it pipes
+  `install.sh` in, so there is no file to keep. The compat goldens' installs are
+  signed ad hoc, by their manifest, whatever their stand-in `codesign` shows, so
+  no line about a package is in them.
 - A folder where a program or a command's link belongs is never removed with
   what it holds. In the bin folder it goes, by `rmdir`, only when empty or
   holding nothing but the file an older `--force` moved into it (`.NAME.new`,

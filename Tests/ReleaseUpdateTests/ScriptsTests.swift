@@ -11,7 +11,8 @@ import XCTest
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
 /// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec` those two side by side
-/// (`swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
+/// (`bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
+/// ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
 
     func testShellcheckPassesEveryScript() throws {

@@ -253,7 +253,10 @@ rkd_own_repository() {
   { read -r own; read -r up; read -r inside; read -r rkd_shallow; read -r rkd_objects; read -r rkd_index; } <<<"$own" || inside=false
   [ "$up$inside" = true ] || rkd_refuse "it isn't in a folder at the top of its repository"
   [ -z "$told" ] || [ "$told" = "$own" ] || rkd_refuse "git is working on another repository than this script's"
+  rkd_own_index="$own/index"
 }
+# git's id for a tree of no files.
+rkd_nothing() { rkd_empty="$(git hash-object -t tree /dev/null)" || rkd_refuse "git couldn't be asked"; }
 
 # How many names, each ended by a NUL, FILE holds, in rkd_n.
 rkd_count() {
@@ -292,6 +295,7 @@ rkd_tree() {
       rkd_refuse "a folder here, or a file in one, couldn't be read, so nothing is proved clean"
       ;;
   esac
+  rkd_nothing
   rkd_added "$rkd_empty"
   [ "$rkd_n" -gt 0 ] || rkd_refuse "git lists no files, so there was nothing to search"
   rkd_looked="$rkd_n files, each as it is now"
@@ -300,11 +304,21 @@ rkd_tree() {
 }
 
 rkd_staged() {
-  local on
-  on="$(git rev-parse --quiet --verify HEAD 2>/dev/null)" || on="$rkd_empty"
-  rkd_added "$on"
+  rkd_on="$(git rev-parse --quiet --verify HEAD 2>/dev/null)" || { rkd_nothing; rkd_on="$rkd_empty"; }
+  rkd_added "$rkd_on"
   rkd_looked="$rkd_n files, as staged"
   rkd_lookup="git diff --cached --no-renames --name-only | sed -n Np"
+  # git commit -a, or of a file by name, has an index of its own here, gone once
+  # the commit is refused. Where a number is shown, rkd_kept_lookup fills this in.
+  [ "$rkd_index" -ef "$rkd_own_index" ] || rkd_lookup="$rkd_end"
+}
+
+# A tree of that index outlasts it: in git's store, as the commit's own would be,
+# until git clears out what nothing uses.
+rkd_kept_lookup() {
+  local lookup="git diff --cached --no-renames --name-only" tree
+  ! tree="$(rkd_git write-tree)" || lookup="git diff-tree -r --no-renames --ignore-submodules=none --name-only $rkd_on $tree"
+  rkd_found="${rkd_found%%"$rkd_end"*}$lookup | sed -n Np${rkd_found#*"$rkd_end"}"
 }
 
 # Each commit's people, message and diff, from git rev-list's arguments.
@@ -957,7 +971,6 @@ case "$rkd_mode" in
   --archive) rkd_archive "$1" ;;
   *)
     rkd_own_repository
-    rkd_empty="$(git hash-object -t tree /dev/null)" || rkd_refuse "git couldn't be asked"
     case "$rkd_mode" in
       --staged) rkd_staged ;;
       --commits) rkd_history "$@" ;;
@@ -982,6 +995,7 @@ if [ "$rkd_mode" != --archive ] || declare -F rk_disclosure_kinds >/dev/null; th
 [ "${#rkd_kinds[@]}" != 0 ] || [ -n "${RK_PRIVATE_LISTS[*]-}" ] || rkd_refuse "the app's half names no kind and no list to look for"
 rkd_find
 rkd_found="$(rkd_report)"
+case "$rkd_found" in *"$rkd_end"*) rkd_kept_lookup ;; esac
 [ "$rkd_mode" != --archive ] || [ ! -s "$rkd_work/recorded" ] || rkd_found+="${rkd_found:+$'\n'}$(<"$rkd_work/recorded")"
 echo "private details: looked at $rkd_looked"
 [ -z "$rkd_found" ] || printf '%s\n' "$rkd_found"

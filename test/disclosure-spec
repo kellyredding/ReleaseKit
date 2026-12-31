@@ -254,6 +254,31 @@ lookup="$(grep 'sed -n Np$' "$rkt_tmp/out" || :)"
 rkt_check "a staged name that is a find: given by its number" finds "$(listed 8)|file 2: its name"
 rkt_check "...which the command it gives leads back to" eval 'test "$(cd "$app" && eval "${lookup%Np}${number}p")" = okapi'
 back
+# Usage: leads FOLDER NUMBER NAME: the command given there, once git has refused.
+leads() {
+  local lookup
+  lookup="$(grep 'sed -n Np$' "$rkt_tmp/out")" && [ "$(cd "$1" && eval "${lookup%Np}${2}p")" = "$3" ]
+}
+# For each of these git checks an index of its own, and then takes it away.
+put 1 a; put okapi a; put z a; git -C "$app" add -A; git -C "$app" commit -q --no-verify -m "in"
+for args in "2 -a" "1 -- okapi" "2 -i -- okapi"; do
+  put 1 b; put okapi zebrafish; put z b; git -C "$app" add 1
+  # shellcheck disable=SC2086 # git's own words
+  commits -m "one" ${args#* }
+  rkt_check "git commit ${args#* }, another file staged: a file with such a name, by its number there" finds "$(listed 3)|file ${args%% *}:1"
+  rkt_check "...which the command it gives leads back to" leads "$app" "${args%% *}" okapi
+  back
+done
+put 1 b; put okapi-2 fine; git -C "$app" add -A
+commits -m "one" -- okapi-2
+rkt_check "...and a new one, by its name" eval 'finds "$(listed 8)|file 1: its name" && leads "$app" 1 okapi-2'
+back
+git -C "$app" reset -q --hard HEAD~1
+echo fine >"$rkt_tmp/new/okapi"; git -C "$rkt_tmp/new" add okapi
+rkt_run "$rkt_tmp/new" git -c "core.hooksPath=$app/hooks" commit -qam "one"
+cat "$rkt_tmp/out" >>"$rkt_tmp/everything"
+rkt_check "...and in a repository's first commit" \
+  eval 'finds "$(listed 3)|a:1" "$(listed 8)|file 2: its name" && leads "$rkt_tmp/new" 2 okapi'
 commits --allow-empty -m "for a NARWHAL"
 rkt_check "a word in the message: refused by its line" finds "$(listed 6)|the message:1"
 commits --allow-empty -m $'fix: a\n\nthis is for fennec\ngmbh, who asked'
@@ -967,7 +992,7 @@ starts() {
 }
 fresh
 put a fine; git -C "$app" add a
-rkt_check "a commit of one file: 15 at most" starts 15 0 --staged
+rkt_check "a commit of one file: 14 at most" starts 14 0 --staged
 echo "a plain one" >"$rkt_tmp/message"
 rkt_check "...its message: 13" starts 13 0 --message "$rkt_tmp/message"
 commit "a"

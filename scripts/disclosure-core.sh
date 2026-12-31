@@ -985,7 +985,7 @@ if [ -n "$rkd_found" ]; then
 fi
 if [ -n "$rkd_missing" ]; then
   printf '\nFAILED: %s. Its words were not looked for.\n' "$rkd_missing"
-  [ -z "$rkd_may_waive" ] || printf 'On a machine that has no such list, for this one run: RK_NO_PRIVATE_LIST=1\n'
+  [ -z "$rkd_may_waive" ] || printf "On a machine that has no such list, for one run by hand (a landing doesn't take it): RK_NO_PRIVATE_LIST=1\n"
 fi
 rkd_ended=1
 [ -z "$rkd_found" ] || exit 1

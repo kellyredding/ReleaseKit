@@ -836,6 +836,26 @@ rkt_check "a clean one, an address's shape and what the app allows of homes in i
 fill 'a zebrafish'; pack
 look --archive "$archive"
 rkt_check "a listed word in a program" finds "$(listed 3)|sample/bin/tool:2"
+# A line of 5000 bytes is read in pieces of 313, so one of these ends at each
+# letter of the words: one that is UTF-16, and two parted by a NUL.
+fill
+/usr/bin/perl -e 'for my $i (1 .. 20) { for my $word (join("\0", split //, "zebrafish"), "fennec\0gmbh") {
+  my $line = "\0" x (295 + $i) . $word; print $line, "\0" x (5000 - length $line), "\n" } }' >>"$pkg/bin/tool"
+pack
+look --archive "$archive"
+rkt_check "...wherever in a long line of zeros it stands, UTF-16 or parted by a zero" \
+  finds "$(listed 3)|sample/bin/tool:"{2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40} \
+  "$(listed 11)|sample/bin/tool:"{3,5,7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41}
+# awk's gsub takes time by the square of what it is handed, so each is noted.
+fill; { head -c 300000 /dev/zero; echo zebrafish; } >>"$pkg/bin/tool"; pack
+stand_in awk 'args=()' 'for arg in "$@"; do' \
+  '  arg="$(printf %s "$arg" | sed "s/gsub(\/\\\\001\/, [^,]*, \([a-z]*\))/noted(\1) + &/")"' \
+  "  case \"\$arg\" in *'noted('*) arg+=' function noted(text) { print length(text) >>\"$rkt_tmp/noted\"; return 0 }' ;; esac" \
+  '  args+=("$arg")' 'done' "exec '$(type -P awk)' \"\${args[@]}\""
+look_with "PATH=$rkt_tmp/bin:$PATH" --archive "$archive"
+rm -f "${rkt_tmp:?}/bin/awk"
+rkt_check "...and a long run of zeros is read a little at a time, never as one line" \
+  eval 'finds "$(listed 3)|sample/bin/tool:2" && test "$(sort -n "$rkt_tmp/noted" | tail -n 1)" -le 4096'
 fill; mv "$pkg/VERSION" "$pkg/axolotl-1"; pack
 look --archive "$archive"
 rkt_check "...in a file's name: given by its number" finds "$(listed 4)|file $(entry sample/axolotl-1): its name"

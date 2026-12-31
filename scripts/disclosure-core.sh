@@ -111,20 +111,28 @@ rkd_indent() { tr '\0' '\001' | awk '{ print " " $0 }'; }
 # and what it counted.
 rkd_read() {
   tr '\0' '\001' | awk -v out="$rkd_work" -v end="$rkd_end" '
-    function write(line, at) {
+    function from(at) {
       if (key != last_key || at != last_at + 1) print n + 1 "\037" key "\037" at >places
       last_key = key; last_at = at; n++
-      print line >text
+    }
+    function write(line, at) { from(at); print line >text }
+    # MEASURED (macOS 26.6, awk 20200816): gsub takes time by the square of a line,
+    # 8 s for 1 MB of NULs, so one of a program, which can be 9 MB, goes in pieces.
+    function without_nuls(line, instead,   size, step, i) {
+      size = length(line)
+      if (size > 4096) {
+        step = int(size / 16) + 1
+        for (i = 1; i <= size; i += step) without_nuls(substr(line, i, step), instead)
+        return
+      }
+      gsub(/\001/, instead, line)
+      printf "%s", line >text
     }
     # A line with a NUL in it, \001 by now, is read as words and as UTF-16.
-    function put(line, at,   wide) {
-      if (index(line, "\001")) {
-        wide = line
-        gsub(/\001/, "", wide)
-        write(wide, at)
-        gsub(/\001/, " ", line)
-      }
-      write(line, at)
+    function put(line, at) {
+      if (!index(line, "\001")) { write(line, at); return }
+      from(at); without_nuls(line, ""); print "" >text
+      from(at); without_nuls(line, " "); print "" >text
     }
     # In a name, a link or a message, no drawing, a dash is only punctuation.
     function spaced(line, at) { if (gsub(/-/, " ", line)) write(line, at) }

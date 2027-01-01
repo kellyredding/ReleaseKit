@@ -83,9 +83,14 @@ TMPDIR="$scratch" "$app/vendor/ReleaseKit/test/installer" --install-sh "$app/ins
   --version-cmd .local/bin/sample-tool \
   || st_fail "the sample's assembled installer fails"
 }
+# A part gets here only once every run in it has gone as it should.
+st_done() {
+  rkt_passed=1
+  rkt_done installer-selftest
+}
 if [ "$RKT_PART" = sample ]; then
   part_sample
-  echo "installer-selftest (sample): ok"
+  st_done
   exit 0
 fi
 
@@ -451,4 +456,4 @@ fi
 }
 
 "part_$RKT_PART"
-echo "installer-selftest ($RKT_PART): ok"
+st_done

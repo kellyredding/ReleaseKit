@@ -237,8 +237,9 @@ rkt_part_jobs() { echo "${RKT_PART_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo
 # once as rkt_part_jobs says, each with RKT_PART naming the part and its
 # output in a log of its own. Once every part has ended, shows each one's log
 # in the order given and adds its counts to this spec's; a part that ended
-# otherwise than its rkt_done says counts as a failure too. Usage: rkt_parts
-# SPEC PART...
+# otherwise than its rkt_done says, or without one, counts as a failure too:
+# MEASURED, a script with an EXIT trap that dies on an unset variable or a
+# syntax error ends 0 under bash 3.2. Usage: rkt_parts SPEC PART...
 rkt_parts() {
   local rkt_spec="$1" rkt_part rkt_status rkt_p rkt_f
   shift
@@ -251,7 +252,11 @@ rkt_parts() {
     cat "$rkt_tmp/parts/$rkt_part.log" 2>/dev/null || true
     rkt_status="$(cat "$rkt_tmp/parts/$rkt_part.status" 2>/dev/null || echo none)"
     rkt_p=0 rkt_f=0
-    [ ! -f "$rkt_tmp/parts/$rkt_part.counts" ] || read -r rkt_p rkt_f <"$rkt_tmp/parts/$rkt_part.counts"
+    if [ -f "$rkt_tmp/parts/$rkt_part.counts" ]; then
+      read -r rkt_p rkt_f <"$rkt_tmp/parts/$rkt_part.counts"
+    else
+      rkt_status="$rkt_status, without its counts"
+    fi
     rkt_passed=$((rkt_passed + rkt_p))
     rkt_failed=$((rkt_failed + rkt_f))
     if [ "$rkt_status" != 0 ] && [ "$rkt_f" = 0 ]; then

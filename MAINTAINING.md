@@ -973,8 +973,10 @@ says how in its README commit.
   shell ignores SIGINT and a spec's signal cases fail (MEASURED). Each part
   makes its own app, `HOME` and `TMPDIR`, so no part reads another's state,
   and the run shows each part's log and adds up their counts once all have
-  ended. A check across parts, two builds' folders say, runs in the spec
-  itself after `rkt_parts`, from what each part left in `RKT_PARTS_DIR`.
+  ended. A part that ends without `rkt_done` is a failure, as a spec is to
+  `swift test`: bash 3.2 ends a script that died in some ways with 0. A check
+  across parts, two builds' folders say, runs in the spec itself after
+  `rkt_parts`, from what each part left in `RKT_PARTS_DIR`.
 - `rkt_snapshot` and `rkt_sample_app` keep what they make in a cache under
   `TMPDIR`, one tar file an entry, named for all it is made from (the tree's
   files, bytes and modes; the snapshot's tag and checkout, and the

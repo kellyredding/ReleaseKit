@@ -421,8 +421,14 @@ final class ScriptsTests: XCTestCase {
             let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path
             let ended = ((try? String(contentsOfFile: base + ".status", encoding: .utf8)) ?? "")
                 .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-            let output = (try? String(contentsOfFile: base + ".log", encoding: .utf8)) ?? ""
+            let output = String(decoding: (try? Data(contentsOf: URL(fileURLWithPath: base + ".log"))) ?? Data(), as: UTF8.self)
             guard ended.count == 2 else { return (job, -1, 0, output + "\n(it never ended)") }
+            // MEASURED (bash 3.2): with an EXIT trap, a script that dies on an unset
+            // variable or a syntax error ends 0, so a spec's 0 counts only beside its count.
+            if ended[0] == 0, job.hasSuffix("-spec"), let name = job.split(separator: "/").last,
+               output.range(of: "(?m)^\(name): [0-9]+ passed, 0 failed", options: .regularExpression) == nil {
+                return (job, -1, ended[1], output + "\n(it ended 0 without its count of passed and failed)")
+            }
             return (job, Int32(ended[0]), ended[1], output)
         }
     }

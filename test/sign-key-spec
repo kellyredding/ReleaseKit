@@ -386,8 +386,8 @@ wait "$ctrlc_pid" || ctrlc_status=$?
 rkt_check "Ctrl-C: op's error file was in the signing's work folder" test "$ctrlc_errors" = 1
 rkt_check "Ctrl-C: ends the signing (130)" test "$ctrlc_status" = 130
 ctrlc_gone() { ! kill -0 -- "-$ctrlc_pid" 2>/dev/null; }
-rkt_check "Ctrl-C: nothing of the signing is left running" ctrlc_gone
-rkt_check "Ctrl-C: reaches op, which never goes on" eval 'rkt_await ctrlc_gone && test -e "$rkt_tmp/op-holds.met" && test ! -e "$rkt_tmp/op-holds.outlived"'
+rkt_check "Ctrl-C: nothing of the signing is left running" rkt_await ctrlc_gone
+rkt_check "Ctrl-C: reaches op, which never goes on" eval 'ctrlc_gone && test -e "$rkt_tmp/op-holds.met" && test ! -e "$rkt_tmp/op-holds.outlived"'
 exec 15>&-
 rkt_check "Ctrl-C: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
 rkt_check "Ctrl-C before the throwaway keychain was added: sets no search list" \

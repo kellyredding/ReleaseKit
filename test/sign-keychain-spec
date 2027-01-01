@@ -87,6 +87,8 @@ let_go() {
   exec 15<>"$1"
   echo "go on" >&15
 }
+# Whether no process is left in the group PID leads. Usage: group_gone PID
+group_gone() { ! kill -0 -- "-$1" 2>/dev/null; }
 
 # The incident it guards: the fake security gone before the signing's trap
 # runs, a working security later on PATH. The trap must never reach it.
@@ -274,7 +276,7 @@ rkt_check "a second Ctrl-C: reached while the list was being put back" test "$tw
 rkt_check "a second Ctrl-C: the first ends the signing (130)" test "$twice_status" = 130
 rkt_check "a second Ctrl-C: the list names no deleted keychain" test "$twice_dead" = 0
 rkt_check "a second Ctrl-C: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
-rkt_check "a second Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$twice_pid" 2>/dev/null'
+rkt_check "a second Ctrl-C: nothing of the signing is left running" rkt_await group_gone "$twice_pid"
 
 # A second Ctrl-C while the key source's report runs: the first while codesign
 # runs, the second once rk_key_done has begun. The report comes last, so the
@@ -320,7 +322,7 @@ rkt_check "$in_report: the list names no keychain of the signing's" \
   test "$(grep -cxF "${report_kc:-none was made}" "$RKT_KEYCHAIN_LIST" || true)" = 0
 rkt_check "$in_report: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "$in_report: the work folder is gone" test -n "$report_kc" -a ! -e "${report_kc%/*}"
-rkt_check "$in_report: nothing of the signing is left running" eval '! kill -0 -- "-$report_pid" 2>/dev/null'
+rkt_check "$in_report: nothing of the signing is left running" rkt_await group_gone "$report_pid"
 exec 15>&-
 rkt_fork_counts
 

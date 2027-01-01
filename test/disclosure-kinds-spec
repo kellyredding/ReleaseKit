@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016,SC2018,SC2088 # each eval'd check, and each half, is expanded when it runs; a file's name takes a to z alone; the ~ is text
+# shellcheck disable=SC2016,SC2088,SC2034,SC2154 # each eval'd check, and each half, is expanded when it runs; the ~ is text; some are the setup's
 # scripts/disclosure-core.sh's kinds of private detail: what each finds and what
 # it leaves alone, a line a case; the two looked for in every app; and that the
-# files an app vendors pass them all. Under macOS's /bin/bash and the bash
-# running it. disclosure-spec holds how it searches. Every token, name and
-# address is made up, and in pieces, so that no scanner takes this file for a leak.
+# files an app vendors pass them all. disclosure-spec holds how it searches. Every
+# token, name and address is made up, and in pieces, so that no scanner takes this
+# file for a leak.
+#
+# One check judges as many cases as it can, all under macOS's /bin/bash. The bash
+# running it is spared two blocks, marked so, that only a search by rg decides.
+# The setup is lib/disclosure-setup.sh.
 set -euo pipefail
+# Every bash started from here would run the file this names first.
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-disclosure-kinds-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
@@ -16,53 +22,43 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_halves disclosure-kinds-spec
 rkt_half_setup
 shell="${rkt_shells[0]}"
-
-export HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=: \
-  GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
-unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
-mkdir -p "$HOME" "$TMPDIR" "$rkt_tmp/bin"
+all=1
+[ "$shell" = /bin/bash ] || all=""
+# shellcheck source=SCRIPTDIR/lib/disclosure-setup.sh
+. "$here/lib/disclosure-setup.sh"
 
 # This machine's own names are never read here: a stand-in gives made-up ones, and
-# a name given as - can't be read.
+# a name given as - can't be read. The short host name is a plain word, which the
+# check is to leave alone.
 desk='Zz Désk (two) No.1' host=zz-desk-two
-printf '%s\n' '#!/bin/bash' 'case "$2" in ComputerName) name="$SAMPLE_DESK" ;; *) name="$SAMPLE_HOST" ;; esac' \
-  '[ "$name" != - ] || exit 1' 'printf "%s\n" "$name"' >"$rkt_tmp/bin/scutil"
-chmod 755 "$rkt_tmp/bin/scutil"
-# The short host name, a plain word: the check is to leave it alone.
-printf '%s\n' '#!/bin/bash' 'echo otter' >"$rkt_tmp/bin/hostname"
-chmod 755 "$rkt_tmp/bin/hostname"
-export PATH="$rkt_tmp/bin:$PATH" SAMPLE_DESK="$desk" SAMPLE_HOST="$host"
+# Usage: names_are DESK HOST: this machine's names from now on.
+names_are() {
+  printf -v stand_ins '%s\n' "sample_desk=$(printf %q "$1") sample_host=$(printf %q "$2")" \
+    'scutil() { local name="$sample_host"; [ "$2" != ComputerName ] || name="$sample_desk"; [ "$name" != - ] || return 1; printf "%s\n" "$name"; }' \
+    'hostname() { echo otter; }' \
+    'wc() { started wc; command wc "$@"; }; sed() { started sed; command sed "$@"; }'
+}
+names_are "$desk" "$host"
+for tool in wc sed; do ln -s "$(type -P "$tool")" "$rkt_tmp/only/$tool"; done
+# Usage: fresh LINE...: an app whose half is LINE..., with nothing else.
+fresh() { rm -rf "${rkt_tmp:?}/app"; repo_at "$rkt_tmp/app" "$@"; }
 
-app="$rkt_tmp/app"
-# Usage: fresh LINE...: an app whose half is LINE..., committed, with nothing else.
-fresh() {
-  rm -rf "${app:?}"
-  mkdir -p "$app/scripts"
-  { echo '#!/usr/bin/env bash'; printf '%s\n' "$@"; cat "$rkt_root/scripts/disclosure-core.sh"; } >"$app/scripts/check-disclosure.sh"
-  git -C "$app" init -q -b main
-  git -C "$app" add -A
-  git -C "$app" commit -qm "start"
-}
-# Usage: look [ARG]...: the check, run from elsewhere.
-look() { rkt_run "$rkt_tmp" "$shell" "$app/scripts/check-disclosure.sh" "$@"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
-clean() { [ "$rkt_status" = 0 ] && [ "$(tail -n 1 "$rkt_tmp/out")" = clean ] || { cat "$rkt_tmp/out" >&2; return 1; }; }
 # Usage: under KIND PLACE: the last output names PLACE under KIND.
-under() {
-  awk -v kind="  $1" -v want="    $2" '/^  [^ ]/ { inside = ($0 == kind) } inside && $0 == want { found = 1 } END { exit !found }' "$rkt_tmp/out"
-}
+under() { case "$found" in *$'\n'"$1|$2"$'\n'*) ;; *) return 1 ;; esac; }
 not_under() { ! under "$@"; }
 
-checks=()
-# Usage: finds KIND WHAT TEXT, or leaves KIND WHAT TEXT: a case, TEXT on a line of
+checks=() planted=()
+# Usage: finds_it KIND WHAT TEXT, or leaves KIND WHAT TEXT: a case, TEXT on a line of
 # a file of its own kind's.
-finds() { put_case under "$@"; }
+finds_it() { put_case under "$@"; }
 leaves() { put_case not_under "$@"; }
 put_case() {
-  local file
-  file="$1-$(printf %s "$2" | tr -c 'a-z' '-')"
+  local file="$1-${2//[!a-zA-Z]/-}" count
+  count="lines_${file//-/_}"
+  printf -v "$count" %s "$((${!count:-0} + 1))"
   printf '%s\n' "$4" >>"$app/$file"
-  checks+=("$1|$2|$file:$(wc -l <"$app/$file" | tr -d ' ')|$3")
-  [ "$1" != under ] || printf '%s\n' "$4" >>"$rkt_tmp/planted"
+  checks+=("$1|$2|$file:${!count}|$3")
+  [ "$1" != under ] || planted+=("$4")
 }
 # Runs the check once, and judges every case by it.
 judge() {
@@ -78,7 +74,7 @@ judge() {
   checks=()
 }
 
-echo "disclosure: each kind ($(basename "$(dirname "$shell")")'s bash)"
+echo "disclosure: each kind, under $(dirname "$shell")'s bash"
 
 fresh 'rk_disclosure_kinds() {' \
   '  rk_disclosure_emails "email" "[^@]*@example\.com"' \
@@ -94,24 +90,24 @@ fresh 'rk_disclosure_kinds() {' \
   '}'
 
 b=Ab3dEf6hIj9kLm2nOp5q gh=gh sk=sk xox=xox
-for letter in p o u s r; do finds "API token" "a gh${letter} one" "token: ${gh}${letter}_$b$b"; done
-finds "API token" "a fine-grained GitHub one" "${gh/%h/it}hub_pat_11$b${b:0:2}_$b$b$b"
-finds "API token" "sk- with no dash after" "${sk}-$b$b"
-finds "API token" "sk-, all lower case" "${sk}-abcdefghijklmnopqrstu"
-finds "API token" "sk-ant-" "KEY=\"${sk}-ant-api03-$b$b-${b}_$b\""
-finds "API token" "sk-proj-" "${sk}-proj-$b$b"
-finds "API token" "sk-proj-, all lower case" "${sk}-proj-abcdefghijklmnopqrstuvwxyz"
-finds "API token" "sk- with a dash every few letters" "${sk}-A1b-C2d_E3f-G4h-J5k-L6m"
-finds "API token" "a hexadecimal one after a version" "${sk}-or-v1-0123456789abcdef0123456789abcdef"
-finds "API token" "a chat service's" "${xox}b-0123456789-abcdef"
-finds "API token" "...for an app, and for a workflow" "xa""pp-1-A0123456789-0123456789-abcdef"
-finds "API token" "...and" "xw""fp-0123456789-abcdef"
-finds "API token" "a GitHub app's, its number first" "${gh}s_1234567_$b$b.$b-_$b.$b"
-finds "API token" "one right after a line break written out" '{"env":"A=b\n'"${gh}p_$b$b\"}"
-finds "API token" "...each kind of one, and of break" "x\\r${sk}-ant-$b$b"
-finds "API token" "...and" "x\\t${xox}b-0123456789-abcdef"
-finds "API token" "...and" "x\\n${gh}s_1234567_$b$b.$b"
-finds "API token" "one beside words like one" "sk-fading-circle-before-after ${sk}-ant-$b"
+for letter in p o u s r; do finds_it "API token" "a gh${letter} one" "token: ${gh}${letter}_$b$b"; done
+finds_it "API token" "a fine-grained GitHub one" "${gh/%h/it}hub_pat_11$b${b:0:2}_$b$b$b"
+finds_it "API token" "sk- with no dash after" "${sk}-$b$b"
+finds_it "API token" "sk-, all lower case" "${sk}-abcdefghijklmnopqrstu"
+finds_it "API token" "sk-ant-" "KEY=\"${sk}-ant-api03-$b$b-${b}_$b\""
+finds_it "API token" "sk-proj-" "${sk}-proj-$b$b"
+finds_it "API token" "sk-proj-, all lower case" "${sk}-proj-abcdefghijklmnopqrstuvwxyz"
+finds_it "API token" "sk- with a dash every few letters" "${sk}-A1b-C2d_E3f-G4h-J5k-L6m"
+finds_it "API token" "a hexadecimal one after a version" "${sk}-or-v1-0123456789abcdef0123456789abcdef"
+finds_it "API token" "a chat service's" "${xox}b-0123456789-abcdef"
+finds_it "API token" "...for an app, and for a workflow" "xa""pp-1-A0123456789-0123456789-abcdef"
+finds_it "API token" "...and" "xw""fp-0123456789-abcdef"
+finds_it "API token" "a GitHub app's, its number first" "${gh}s_1234567_$b$b.$b-_$b.$b"
+finds_it "API token" "one right after a line break written out" '{"env":"A=b\n'"${gh}p_$b$b\"}"
+finds_it "API token" "...each kind of one, and of break" "x\\r${sk}-ant-$b$b"
+finds_it "API token" "...and" "x\\t${xox}b-0123456789-abcdef"
+finds_it "API token" "...and" "x\\n${gh}s_1234567_$b$b.$b"
+finds_it "API token" "one beside words like one" "sk-fading-circle-before-after ${sk}-ant-$b"
 leaves "API token" "a class in a style sheet" '.sk-fading-circle-before-after { } .sk-circle12-and-a-child-of-it'
 leaves "API token" "...right after a line break written out" 'a {}\nsk-fading-circle-before-after\tsk-circle12-and-a-child-of-it'
 leaves "API token" "a key type's name" 'sk-ssh-ed25519-cert-v01 sk-ecdsa-sha2-nistp256-cert-v01'
@@ -128,7 +124,7 @@ for lead in _ %0A %0a %3D %3d %22; do
     "a fine-grained GitHub one|${gh/%h/it}hub_pat_11$b${b:0:2}_$b$b$b" "an sk- one|${sk}-ant-$b$b" \
     "a chat service's|${xox}b-0123456789-abcdef" "...its app's|xa""pp-1-A0123456789-abcdef" \
     "...its workflow's|xw""fp-0123456789-abcdef"; do
-    finds "API token" "${each%%|*}, right after $lead" "x$lead${each#*|}"
+    finds_it "API token" "${each%%|*}, right after $lead" "x$lead${each#*|}"
   done
   leaves "API token" "what is fine, right after $lead" "x$lead${gh}p_xxxxxxxxxxxxxxxxxxxx"
   leaves "API token" "classes in a style sheet, right after $lead" \
@@ -138,34 +134,34 @@ for lead in _ %0A %0a %3D %3d %22; do
 done
 
 p=PRIV e=----- of='ATE KEY'
-for which in "" "RSA " "EC " "OPENSSH " "ENCRYPTED "; do finds "private key" "a ${which}one" "${e}BEGIN $which$p$of$e"; done
-finds "private key" "one with more after" "${e}BEGIN PGP $p$of BLOCK$e"
-finds "private key" "one in lower case" "begin private"" key"
+for which in "" "RSA " "EC " "OPENSSH " "ENCRYPTED "; do finds_it "private key" "a ${which}one" "${e}BEGIN $which$p$of$e"; done
+finds_it "private key" "one with more after" "${e}BEGIN PGP $p$of BLOCK$e"
+finds_it "private key" "one in lower case" "begin private"" key"
 leaves "private key" "a public key or a certificate" "${e}BEGIN PUBLIC KEY$e ${e}BEGIN CERTIFICATE$e ${e}END $p$of$e"
 leaves "private key" "the pattern for one" 'BEGIN [A-Z ]*PRIVATE KEY'
 
 w=1pass
 w+=word
-finds account "one" "https://acme.$w.com/app"
-finds account "the one most people have" "my.$w.com"
-finds account "each of the other two countries'" "acme.$w.eu"
-finds account "...and" "acme-team.$w.ca"
-finds account "in capitals" "ACME.$w.COM"
-finds account "with a line under it" "acme_team.$w.com"
-finds account "one that holds what is fine" "examples.$w.com"
-finds account "one beside what is fine" "example.$w.com acme.$w.com"
-finds account "one with a line after it" "acme.$w.com_login"
-finds account "...at the end" "_acme.$w.eu_"
-finds account "...beside what is fine" "example.$w.com_acme.$w.com"
+finds_it account "one" "https://acme.$w.com/app"
+finds_it account "the one most people have" "my.$w.com"
+finds_it account "each of the other two countries'" "acme.$w.eu"
+finds_it account "...and" "acme-team.$w.ca"
+finds_it account "in capitals" "ACME.$w.COM"
+finds_it account "with a line under it" "acme_team.$w.com"
+finds_it account "one that holds what is fine" "examples.$w.com"
+finds_it account "one beside what is fine" "example.$w.com acme.$w.com"
+finds_it account "one with a line after it" "acme.$w.com_login"
+finds_it account "...at the end" "_acme.$w.eu_"
+finds_it account "...beside what is fine" "example.$w.com_acme.$w.com"
 leaves account "what is fine, with a line after it" "example.$w.com_login example.$w.ca_"
 leaves account "what is fine" "https://example.$w.com Example.$w.eu ...example.$w.ca"
 leaves account "a placeholder" "<account>.$w.com \${account}.$w.com"
 leaves account "the company's own" "$w.com and www.$w.community"
 
-finds id "one" "k7m2q9x4w8r3t6""y1z5b0n7c2v9"
-finds id "one in capitals" "K7M2Q9X4W8R3T6""Y1Z5B0N7C2V9"
-finds id "ReleaseKit's own piece, a letter changed" 'agIqPP72ciiDI''ufa8k2Vtaklxz'
-finds id "...and the other" '35ps3VFspWUdm''8P1VtdHx7JFe1'
+finds_it id "one" "k7m2q9x4w8r3t6""y1z5b0n7c2v9"
+finds_it id "one in capitals" "K7M2Q9X4W8R3T6""Y1Z5B0N7C2V9"
+finds_it id "ReleaseKit's own piece, a letter changed" 'agIqPP72ciiDI''ufa8k2Vtaklxz'
+finds_it id "...and the other" '35ps3VFspWUdm''8P1VtdHx7JFe1'
 leaves id "what is fine" 'zz26made0up0id0that0is0fin'
 leaves id "letters alone, and digits alone" 'abcdefghijklmnopqrstuvwxyz allowsNonnumericFormatting 01234567890123456789012345'
 leaves id "one longer or shorter" 'k7m2q9x4w8r3t6y1z5b0n7c2v k7m2q9x4w8r3t6y1z5b0n7c2v9z'
@@ -173,96 +169,96 @@ leaves id "the pieces of a program in ReleaseKit's files" '+agIqPP72ciiDI''ufa8k
 
 n=.ts
 n+=.net
-finds tailnet "a tailnet by its number" "tail1a2b3c$n"
-finds tailnet "a machine on one" "https://box.tail1a2b3c$n:8443"
-finds tailnet "a tailnet with a name" "box.acme-corp$n"
-finds tailnet "in capitals" "BOX.ACME.TS"".NET"
-finds tailnet "one that only ends like what is fine" "box.myexample$n"
-finds tailnet "one beside what is fine" "box.example$n box.acme$n"
-finds tailnet "one with a line after it" "box.tail1a2b3c${n}_8443"
-finds tailnet "...at the end" "_box.acme-corp${n}_"
-finds tailnet "...beside what is fine" "box.example${n}_box.acme$n"
+finds_it tailnet "a tailnet by its number" "tail1a2b3c$n"
+finds_it tailnet "a machine on one" "https://box.tail1a2b3c$n:8443"
+finds_it tailnet "a tailnet with a name" "box.acme-corp$n"
+finds_it tailnet "in capitals" "BOX.ACME.TS"".NET"
+finds_it tailnet "one that only ends like what is fine" "box.myexample$n"
+finds_it tailnet "one beside what is fine" "box.example$n box.acme$n"
+finds_it tailnet "one with a line after it" "box.tail1a2b3c${n}_8443"
+finds_it tailnet "...at the end" "_box.acme-corp${n}_"
+finds_it tailnet "...beside what is fine" "box.example${n}_box.acme$n"
 leaves tailnet "what is fine, with a line after it" "box.example${n}_8443 example${n}_"
 leaves tailnet "what is fine" "example$n https://box.example$n:8443 a.b.Example$n"
 leaves tailnet "a placeholder" "<host>.<tailnet>$n *$n"
 leaves tailnet "a file's name" 'notes.ts network.ts.nets'
 
 a="123456""789012" r=ar
-finds "cloud: account number" "one" "account: $a"
-finds "cloud: account number" "after a dash, and before a host" "acme-$a and $a.registry.example.com"
-finds "cloud: account number" "in a link" "https://example.com/$a/queue"
-finds "cloud: account number" "beside a UUID" "0b0e7a52-5d3c-4c1e-9a51-000000000001 $a"
+finds_it "cloud: account number" "one" "account: $a"
+finds_it "cloud: account number" "after a dash, and before a host" "acme-$a and $a.registry.example.com"
+finds_it "cloud: account number" "in a link" "https://example.com/$a/queue"
+finds_it "cloud: account number" "beside a UUID" "0b0e7a52-5d3c-4c1e-9a51-000000000001 $a"
 leaves "cloud: account number" "the end of a UUID" '0b0e7a52-5d3c-4c1e-9a51-000000000001 0B0E7A52-5D3C-4C1E-9A51-000000000001'
 leaves "cloud: account number" "a part of a decimal" '0.707106781187 203012312359.59'
 leaves "cloud: account number" "eleven digits, or thirteen" '12345678901 1234567890123 v123456789012'
 leaves "cloud: account number" "what is fine" '111111111111'
-finds "cloud: resource name" "one" "${r}n:aws:iam::$a:role/x"
-finds "cloud: resource name" "in another part of it" "${r}n:aws-cn:s3:::x"
-finds "cloud: resource name" "right after a line break written out" '{"env":"A=b\n'"${r}n:aws:iam::$a:role/x\"}"
-finds "cloud: resource name" "...a tab, and a line" "x\\t${r}n:aws:s3:::x"
-finds "cloud: resource name" "...and" "old_${r}n:aws:s3:::x"
-finds "cloud: resource name" "...and a quote escaped in a link" "https://example.com/?q=%22${r}n:aws:s3:::x%22"
+finds_it "cloud: resource name" "one" "${r}n:aws:iam::$a:role/x"
+finds_it "cloud: resource name" "in another part of it" "${r}n:aws-cn:s3:::x"
+finds_it "cloud: resource name" "right after a line break written out" '{"env":"A=b\n'"${r}n:aws:iam::$a:role/x\"}"
+finds_it "cloud: resource name" "...a tab, and a line" "x\\t${r}n:aws:s3:::x"
+finds_it "cloud: resource name" "...and" "old_${r}n:aws:s3:::x"
+finds_it "cloud: resource name" "...and a quote escaped in a link" "https://example.com/?q=%22${r}n:aws:s3:::x%22"
 leaves "cloud: resource name" "what is fine, after each of them too" 'arn:example:x \narn:example:x \tarn:example:x old_arn:example:x %22arn:example:x'
 leaves "cloud: resource name" "a word that ends like one" 'warn::shout learn:more: barn:red: \nbarn:red: \nlearn:more:'
 for code in %2F %3A %2f %22; do
   leaves "cloud: resource name" "what is fine, after $code" "x${code}arn:example:x"
-  finds "cloud: resource name" "one that isn't, after $code" "x$code${r}n:aws:s3:::x"
+  finds_it "cloud: resource name" "one that isn't, after $code" "x$code${r}n:aws:s3:::x"
 done
-finds "cloud: internal host" "one" "db.acme.internal"
-finds "cloud: internal host" "...of each ending" "wiki.corp"
-finds "cloud: internal host" "...and" "http://intranet.intranet/"
-finds "cloud: internal host" "any, by its ending" '*.internal'
-finds "cloud: internal host" "one that holds what is fine" 'my.metadata.internal'
+finds_it "cloud: internal host" "one" "db.acme.internal"
+finds_it "cloud: internal host" "...of each ending" "wiki.corp"
+finds_it "cloud: internal host" "...and" "http://intranet.intranet/"
+finds_it "cloud: internal host" "any, by its ending" '*.internal'
+finds_it "cloud: internal host" "one that holds what is fine" 'my.metadata.internal'
 leaves "cloud: internal host" "a longer word" 'a.internally b.corporate c.internals'
 leaves "cloud: internal host" "a folder" 'src/internal/x'
 leaves "cloud: internal host" "what is fine" 'http://metadata.internal/'
-finds "cloud: range of addresses" "one" '10.20.30''.0/24'
-finds "cloud: range of addresses" "one that holds what is fine" '10.0.0''.0/80'
+finds_it "cloud: range of addresses" "one" '10.20.30''.0/24'
+finds_it "cloud: range of addresses" "one that holds what is fine" '10.0.0''.0/80'
 leaves "cloud: range of addresses" "what is fine" '10.0.0''.0/8'
 leaves "cloud: range of addresses" "an address, and a date" '127.0.0.1 127.0.0.1/index 1/2/30'
 
-finds "this machine" "its name" "at the $desk now"
-finds "this machine" "in another case, an accent's too" 'zz dÉsk (TWO) no.1'
-finds "this machine" "its name on its network" "me@$host:~"
+finds_it "this machine" "its name" "at the $desk now"
+finds_it "this machine" "in another case, an accent's too" 'zz dÉsk (TWO) no.1'
+finds_it "this machine" "its name on its network" "me@$host:~"
 leaves "this machine" "what only reads like it as a pattern" 'Zz Désk two Nox1'
 leaves "this machine" "the short host name, a plain word" 'a sea otter'
 
 s=/Us
 s+=ers l=.loc
 l+=al
-finds email "one" 'pat@''acme.dev'
-finds email "one beside an image's name" 'icon@2x.png pat@''acme.dev'
-finds email "one that starts like an image's name" 'icon@2x.''png.acme.dev'
-finds email "a host of two digits, which no image's scale has" 'icon@12x.''png'
+finds_it email "one" 'pat@''acme.dev'
+finds_it email "one beside an image's name" 'icon@2x.png pat@''acme.dev'
+finds_it email "one that starts like an image's name" 'icon@2x.''png.acme.dev'
+finds_it email "a host of two digits, which no image's scale has" 'icon@12x.''png'
 leaves email "what is fine" 'pat@example.com'
 leaves email "an image's name, with none said to be fine" 'icon@2x.png Icon-60@3x.PNG a/b@2x.jpg c@1x.jpeg d@2x.gif e@2x.tiff f@3x.pdf'
-finds home "one" "cd $s/pat/x"
-finds home "in lower case" 'cd /us''ers/pat'
-finds home "under /home, where a path starts" 'cd /home''/pat'
-finds home "...and where it doesn't" '/mnt/disk/home''/pat /srv/home''/pat'
-finds home "a file where a person's folder would be" '/home''/Window.swift'
-finds home "one that starts like what is fine" "$s/examples"
-finds home "one beside what is fine" "$s/example $s/pat"
+finds_it home "one" "cd $s/pat/x"
+finds_it home "in lower case" 'cd /us''ers/pat'
+finds_it home "under /home, where a path starts" 'cd /home''/pat'
+finds_it home "...and where it doesn't" '/mnt/disk/home''/pat /srv/home''/pat'
+finds_it home "a file where a person's folder would be" '/home''/Window.swift'
+finds_it home "one that starts like what is fine" "$s/examples"
+finds_it home "one beside what is fine" "$s/example $s/pat"
 leaves home "what is fine" '/Users/example/x /home/example. /users/example ui/ho''me/Screen.swift'
-finds home "one that starts with a line, or a digit" '/home''/_pat'
-finds home "...and" "$s/9pat"
-finds home "one beside what a sandbox's home holds" '$tmp/home/.config /home''/pat'
+finds_it home "one that starts with a line, or a digit" '/home''/_pat'
+finds_it home "...and" "$s/9pat"
+finds_it home "one beside what a sandbox's home holds" '$tmp/home/.config /home''/pat'
 leaves home "what a sandbox's home holds, by its dot" '$tmp/home/.config "$sandbox/home/.local/bin" /home/-x'
 leaves home "a placeholder" '/Users/<name>/x /Users/$USER /home/${USER} /Users and /home'
-finds home "one in /Users that starts with a dot" "cd $s/.pat/x"
-finds home "...with two, and in lower case" 'cd /us''ers/..pat'
-finds home "...with a dollar" "cd $s/\$pat"
-finds home "...one that only starts like the shell's word" "cd $s/\$USERS"
-for mark in '!' '#' '+' '=' '@' '^' '~' '-'; do finds home "...with $mark" "cd $s/${mark}pat"; done
-finds home "...with an accented letter" "cd $s/émile"
-finds home "...that letter alone" "cd $s/é"
-finds home "...with a letter of another alphabet" "cd $s/дом"
-finds home "...with a symbol" "cd $s/★pat"
-finds home "...with an accent as a link writes it" "file://$s/%C3%A9mile"
-finds home "...in lower case too" "file://$s/%c3%a9"
-finds home "...with an accent that is no UTF-8" "cd $s/"$'\xE9mile'
-finds home "one that goes on from what is fine with an accented letter" "cd $s/exampleé"
-finds home "...with the accent written after it" "cd $s/example"$'\xCC\x81'
+finds_it home "one in /Users that starts with a dot" "cd $s/.pat/x"
+finds_it home "...with two, and in lower case" 'cd /us''ers/..pat'
+finds_it home "...with a dollar" "cd $s/\$pat"
+finds_it home "...one that only starts like the shell's word" "cd $s/\$USERS"
+for mark in '!' '#' '+' '=' '@' '^' '~' '-'; do finds_it home "...with $mark" "cd $s/${mark}pat"; done
+finds_it home "...with an accented letter" "cd $s/émile"
+finds_it home "...that letter alone" "cd $s/é"
+finds_it home "...with a letter of another alphabet" "cd $s/дом"
+finds_it home "...with a symbol" "cd $s/★pat"
+finds_it home "...with an accent as a link writes it" "file://$s/%C3%A9mile"
+finds_it home "...in lower case too" "file://$s/%c3%a9"
+finds_it home "...with an accent that is no UTF-8" "cd $s/"$'\xE9mile'
+finds_it home "one that goes on from what is fine with an accented letter" "cd $s/exampleé"
+finds_it home "...with the accent written after it" "cd $s/example"$'\xCC\x81'
 leaves home "a dot's name, or an accented one, said to be fine" "$s/.localized $s/zoë"
 leaves home "the shell's word for a person, and what follows it" '"/Users/$USER", /Users/$USER. /Users/$USER: /Users/${USER}/x'
 leaves home "a pattern or a template" '/Users/%s /Users/%@ /Users/[^/]+ /Users/(a|b) /Users/{name} /Users/* /Users/?q=1 /Users/:id /Users/|/x'
@@ -274,179 +270,153 @@ leaves home "dots and an ellipsis, which name no one" '/Users/... /Users/.../x /
   leaves home "what follows what is fine" '/Users/example, /Users/example: /Users/example) /Users/example’s /Users/example… “/Users/example”'
 }
 leaves home "under /home, what starts with no letter, digit or _" '/home/.pat /home/$pat /home/@pat /home/émile /home/example.é'
-finds "local host" "one" "ssh build-box$l"
-finds "local host" "in capitals" 'ssh BUILD-BOX.LOC''AL:80'
-finds "local host" "a file's name, where none is said to be fine" ".env$l"
-finds "local host" "...and with more after" "compose$l.yml"
+finds_it "local host" "one" "ssh build-box$l"
+finds_it "local host" "in capitals" 'ssh BUILD-BOX.LOC''AL:80'
+finds_it "local host" "a file's name, where none is said to be fine" ".env$l"
+finds_it "local host" "...and with more after" "compose$l.yml"
 leaves "local host" "what is fine" "example$l settings$l.json"
 leaves "local host" "a folder of that name" "~/$l/bin /usr/local/bin a${l}e"
 o=op:
 o+=//
-finds vault "one" "${o}Acme/Item"
-finds vault "ReleaseKit's own words, a little changed" "${o}VAULTS/ITEM"
-finds vault "...each of them" "${o}<vaults>/x"
-finds vault "...a variable of its scripts" "${o}\$rksi_vaults/x"
-finds vault "...with more after" "${o}\$rksi_vault acme/x"
+finds_it vault "one" "${o}Acme/Item"
+finds_it vault "ReleaseKit's own words, a little changed" "${o}VAULTS/ITEM"
+finds_it vault "...each of them" "${o}<vaults>/x"
+finds_it vault "...a variable of its scripts" "${o}\$rksi_vaults/x"
+finds_it vault "...with more after" "${o}\$rksi_vault acme/x"
 leaves vault "what is fine" 'op://Example/Item'
 leaves vault "what ReleaseKit's own scripts write" \
   'op://VAULT/ITEM op://<vault>/<item>'
 leaves vault "...and fill in" 'op://$rkkn_vault_id/$rkkn_id op://$rkkn_vault_name/x "op://$rksi_vault/$rksi_title"'
+put "$host.txt" fine
 judge
+rkt_check "a file named for this machine: found, by its number" \
+  eval '[[ "$found" == *$'"'\\nthis machine|file '"'*": its name"* ]] && rkt_not_says "$host"'
 
 echo "disclosure: this machine's names"
 
-fresh 'rk_disclosure_kinds() { rk_disclosure_kind "odd" "" "o[d]dity"; rk_disclosure_machine_names "this machine"; }'
-printf 'the éàx and the sea\n' >"$app/a"
-SAMPLE_DESK=éàx SAMPLE_HOST=sea look
-rkt_check "names of three letters, one of them in five bytes: not looked for" clean
-printf 'the éàxé\n' >"$app/a"
-SAMPLE_DESK=éàxé SAMPLE_HOST=sea look
-rkt_check "...and of four: looked for" under "this machine" a:1
-unread() { [ "$rkt_status" = 2 ] && rkt_says "this machine's name couldn't be read" && ! grep -qx clean "$rkt_tmp/out"; }
+# A check of text by itself, with no repository to read.
+script="$rkt_tmp/names"
+script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_machine_names "this machine" "zz-desk-.*"; }'
+text="$rkt_tmp/text"
+printf '%s\n' 'the éàx alone' 'the éàxé' >"$text"
+names_are éàx éàxé
+look --file "$text"
+rkt_check "a name of three letters, in five bytes: not looked for, and one of four is" finds "this machine|$text:2"
+unread() { refuses "this machine's name couldn't be read"; }
 for names in "the first can't be read|-|$host" "the second can't|$desk|-" "the first is empty||$host"; do
-  IFS='|' read -r what SAMPLE_DESK SAMPLE_HOST <<<"$names"
-  look
+  IFS='|' read -r what first second <<<"$names"
+  names_are "$first" "$second"
+  look --file "$text"
   rkt_check "two names, and $what: refused, never clean" unread
 done
-SAMPLE_DESK="$desk" SAMPLE_HOST="$host"
-mkdir "$rkt_tmp/few"
-for program in git rg awk tr cat sed rm cp mkdir mktemp touch wc env bash; do ln -s "$(type -P "$program")" "$rkt_tmp/few/$program"; done
-rkt_run "$rkt_tmp" env "PATH=$rkt_tmp/few" "$shell" "$app/scripts/check-disclosure.sh"
+stand_ins=""
+look --file "$text"
 rkt_check "...and no program to ask: refused" unread
-printf 'fix: a\n\nssh %s\n' "$host" >"$app/a"
-look --message "$app/a"
-rkt_check "a name in a commit message: found" under "this machine" "the message:3"
-printf 'fine\n' >"$app/a"
-printf 'fine\n' >"$app/$host.txt"
-look
-rkt_check "a file named for this machine: found, by its number" \
-  eval 'under "this machine" "file 3: its name" && rkt_not_says "$host"'
-fresh 'rk_disclosure_kinds() { rk_disclosure_machine_names "this machine" "zz-desk-.*"; }'
-printf '%s\n' "$host" "$desk" >"$app/a"
-look
-rkt_check "a name said to be fine: left alone, and the other found" eval 'under "this machine" a:2 && not_under "this machine" a:1'
+names_are "$desk" "$host"
+printf '%s\n' 'fix: a' '' "ssh $host" "ssh $desk" >"$text"
+look --message "$text"
+rkt_check "a name in a commit message: found, and one said to be fine left alone" finds "this machine|the message:4"
 
-echo "disclosure: email addresses in files alone"
+echo "disclosure: tokens and private keys, in every app, and email addresses in files alone"
 
 who='pat@''acme.dev'
-printf '%s\n' "$who" >>"$rkt_tmp/planted"
-# Usage: halved LINE...: LINE... is the check's half now, over the same repository.
-halved() { { echo '#!/usr/bin/env bash'; printf '%s\n' "$@"; cat "$rkt_root/scripts/disclosure-core.sh"; } >"$app/scripts/check-disclosure.sh"; }
-# Usage: sent MESSAGE: a contributor's commit of what is staged, its short id in id.
-sent() {
-  GIT_AUTHOR_NAME=Quagga GIT_AUTHOR_EMAIL="$who" GIT_COMMITTER_NAME=Quagga GIT_COMMITTER_EMAIL="$who" \
-    git -C "$app" commit -qm "$1"
-  id="$(git -C "$app" rev-parse --short HEAD)"
-}
-fresh 'rk_disclosure_kinds() { rk_disclosure_emails_in_files "email" "[^@]*@example\.com"; }'
-finds email "one in a file" "ask $who"
-finds email "...beside what is fine" "pat@example.com, $who"
-leaves email "what is said to be fine" 'pat@example.com'
-leaves email "an image's name, with none said to be fine" 'icon@2x.png'
-judge
-: >"$app/$who"
-look
-rkt_check "email, one that is a file's name: found, and shown by its number" under email "file 2: its name"
-rm -f "${app:?}/${who:?}"
-git -C "$app" add -A
-git -C "$app" commit -qm "the cases"
-echo fine >"$app/a"
-git -C "$app" add a
-sent "from $who"
-theirs="$id"
-look --commits HEAD~1..HEAD
-rkt_check "a contributor's commit, their address its author's, committer's and message's: passes" clean
-printf 'from %s\n' "$who" >"$rkt_tmp/message"
-look --message "$rkt_tmp/message"
-rkt_check "...and their message, as the commit is made" clean
-echo "$who" >"$app/b"
-git -C "$app" add b
-look --staged
-rkt_check "an address in a file they add: found as staged" under email b:1
-sent "add"
-look --commits HEAD~1..HEAD
-rkt_check "...and in their commit" under email "$id b:1"
-git -C "$app" tag -a v1 -m "for $who"
-git -C "$app" update-ref "refs/remotes/origin/$who" HEAD
-look --history
-rkt_check "one in a branch's name: found, as in a file's" under email "ref 1: its name"
-rkt_check "...and in a tag's message" under email "message of ref v1:6"
-rkt_check "...and no commit's people or message, in all of history" eval '! grep -qE "the (author|committer|message):" "$rkt_tmp/out"'
-halved 'rk_disclosure_kinds() { rk_disclosure_emails "email" "[^@]*@example\.com"; }'
-look --commits "$theirs~1..$theirs"
-# Usage: refused_all: the contributor's commit refused at each of the three.
-refused_all() { under email "$theirs the author:1" && under email "$theirs the committer:1" && under email "$theirs the message:1"; }
-rkt_check "the same commit under the full form: refused at all three" refused_all
-
-echo "disclosure: tokens and private keys, in every app"
-
 token="${gh}p_$b$b" key="${e}BEGIN $p$of$e"
-printf '%s\n' "$token" "$key" >>"$rkt_tmp/planted"
-# Usage: both FILE: each of the two found in FILE, whose lines they are.
-both() { [ "$rkt_status" = 1 ] && under "API token" "$1:1" && under "private key" "$1:2"; }
+planted+=("$who" "$token" "$key")
+# Usage: both PLACE [LINE]: each of the two found there, from that line on.
+both() { under "API token" "$1:${2:-1}" && under "private key" "$1:$((${2:-1} + 1))"; }
+fresh 'rk_disclosure_kinds() { rk_disclosure_emails_in_files "email" "[^@]*@example\.com"; }'
+if [ -n "$all" ]; then
+  # By rg alone: each is a search like those above, in another place.
+  put a "$token" "$key"
+  put b "ask $who" "pat@example.com, $who" 'pat@example.com' 'icon@2x.png'
+  : >"$app/$who"
+  look
+  rkt_check "a half that names neither a token nor a key: both found" both a
+  rkt_check "email, one in a file, and beside what is fine: found" hits "email|b:1" "email|b:2"
+  rkt_check "...what is said to be fine, and an image's name: left alone" eval 'not_under email b:3 && not_under email b:4'
+  rkt_check "...and one that is a file's name: found, and shown by its number" under email "file 3: its name"
+  rm -f "${app:?}/$who"
+  printf '%s\n' "$token" "$key" "from $who" >"$text"
+  look --message "$text"
+  rkt_check "both in a message, and a contributor's own address in it, which passes" \
+    finds "API token|the message:1" "private key|the message:2"
+  look --file "$text"
+  rkt_check "...in a file given, and that address too" finds "API token|$text:1" "private key|$text:2" "email|$text:3"
+  git -C "$app" add a b
+  look --staged
+  rkt_check "...and as staged" eval 'both a && hits "API token|a:1" "private key|a:2" "email|b:1" "email|b:2" && no_more'
+  GIT_AUTHOR_NAME=Quagga GIT_AUTHOR_EMAIL="$who" GIT_COMMITTER_NAME=Quagga GIT_COMMITTER_EMAIL="$who" git -C "$app" commit -qm "from $who"
+  git -C "$app" tag -a v1 -m "for $who"
+  sha="$(<"$app/.git/refs/heads/main")"
+  mkdir -p "$app/.git/refs/remotes/origin"
+  echo "$sha" >"$app/.git/refs/remotes/origin/$who"
+  look --history
+  rkt_check "...in a commit" both "${sha:0:7} a"
+  rkt_check "an address in a file of a contributor's commit: found" hits "email|${sha:0:7} b:1" "email|${sha:0:7} b:2"
+  rkt_check "...in a branch's name, as in a file's" hits "email|ref 1: its name"
+  rkt_check "...and in a tag's message" hits "email|message of ref v1:6"
+  rkt_check "...and not as the commit's author's, committer's or message's" \
+    eval 'hits "API token|${sha:0:7} a:1" "private key|${sha:0:7} a:2" && no_more'
+  script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_emails "email" "[^@]*@example\.com"; }'
+  look --commits HEAD
+  rkt_check "the same commit under the full form: refused at all three" \
+    hits "email|${sha:0:7} the author:1" "email|${sha:0:7} the committer:1" "email|${sha:0:7} the message:1"
+fi
+
 fresh 'rk_disclosure_kinds() { rk_disclosure_kind "odd" "" "o[d]dity"; }'
-printf '%s\n' "$token" "$key" >"$app/a"
-look
-rkt_check "a half that names neither: both found" both a
+put a "$token" "$key"
 look --release
-rkt_check "...at a release" both a
-git -C "$app" add a
-look --staged
-rkt_check "...as staged" both a
-look --message "$app/a"
-rkt_check "...in a message" both "the message"
-look --file "$app/a"
-rkt_check "...in a file given" both "$app/a"
-git -C "$app" commit -qm "in"
-id="$(git -C "$app" rev-parse --short HEAD)"
-look --commits HEAD~1..HEAD
-rkt_check "...in a commit" both "$id a"
-mkdir -p "$rkt_tmp/pkg/sample"
-cp "$app/a" "$rkt_tmp/pkg/sample/tool"
-COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$rkt_tmp/sample.tar.gz" -C "$rkt_tmp/pkg" sample
+rkt_check "...and both at a release" finds "API token|a:1" "private key|a:2"
+# Usage: packed LINE...: a release's archive, its one file of these lines.
+packed() {
+  mkdir -p "$rkt_tmp/pkg/sample"
+  printf '%s\n' "$@" >"$rkt_tmp/pkg/sample/tool"
+  COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$rkt_tmp/sample.tar.gz" -C "$rkt_tmp/pkg" sample
+}
+packed "$token" "$key"
 look --archive "$rkt_tmp/sample.tar.gz"
-rkt_check "...in a release's archive" both sample/tool
-# Usage: kits: the kit's half alone over that archive, as for an app that has none.
-kits() { rkt_run "$rkt_tmp" "$shell" "$rkt_root/scripts/disclosure-core.sh" --archive "$rkt_tmp/sample.tar.gz"; cat "$rkt_tmp/out" >>"$rkt_tmp/everything"; }
-kits
-rkt_check "...and in that of an app with no half" both sample/tool
+rkt_check "...in a release's archive" finds "API token|sample/tool:1" "private key|sample/tool:2"
+script="$rkt_root/scripts/disclosure-core.sh" look --archive "$rkt_tmp/sample.tar.gz"
+rkt_check "...and in that of an app with no half" finds "API token|sample/tool:1" "private key|sample/tool:2"
 
 fresh 'rk_disclosure_kinds() { rk_disclosure_kind "odd" "" "o[d]dity"; rk_disclosure_homes "my home" "example"; rk_disclosure_tokens "my token" "gh[p]_x{20}"; rk_disclosure_keys "my key" "BEGIN MADE UP PRIV[A]TE KEY"; }'
-printf '%s\n' "$token" "$key" "${gh}p_xxxxxxxxxxxxxxxxxxxx" "BEGIN MADE UP $p$of" "${gh}p_xxxxxxxxxxxxxxxxxxxxx" 'x\n'"${gh}p_xxxxxxxxxxxxxxxxxxxx" >"$app/a"
-# Usage: its_own FILE: those found in FILE are the ones that half doesn't say are fine.
-its_own() { [ "$(grep -E '^  ' "$rkt_tmp/out")" = $'  my token\n    '"$1"$':1\n    '"$1"$':5\n  my key\n    '"$1:2" ]; }
+theirs=("$token" "$key" "${gh}p_xxxxxxxxxxxxxxxxxxxx" "BEGIN MADE UP $p$of" "${gh}p_xxxxxxxxxxxxxxxxxxxxx" 'x\n'"${gh}p_xxxxxxxxxxxxxxxxxxxx")
+put a "${theirs[@]}"
 look
-rkt_check "a half that says what is fine: that alone left alone, all else found by its names" its_own a
-{ cat "$app/a"; printf '%s\n' an oddity /home/example; } >"$rkt_tmp/pkg/sample/tool"
-COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$rkt_tmp/sample.tar.gz" -C "$rkt_tmp/pkg" sample
+rkt_check "a half that says what is fine: that alone left alone, all else found by its names" finds "my token|a:"{1,5} "my key|a:2"
+packed "${theirs[@]}" an oddity /home/example
 look --archive "$rkt_tmp/sample.tar.gz"
-rkt_check "...the same in a release's archive, where its other kinds aren't looked for" its_own sample/tool
+rkt_check "...the same in a release's archive, where its other kinds aren't looked for" finds "my token|sample/tool:"{1,5} "my key|sample/tool:2"
 
-fresh 'rk_disclosure_kinds() { :; }'
-look
-rkt_check "a half that names no kind and no list: still refused" \
-  eval '[ "$rkt_status" = 2 ] && rkt_says "the app'"'"'s half names no kind and no list to look for"'
+script_at "$script" 'rk_disclosure_kinds() { :; }'
+look --file "$text"
+rkt_check "a half that names no kind and no list: still refused" refuses "the app's half names no kind and no list to look for"
 
-echo "disclosure: ReleaseKit's own files, in an app"
+if [ -n "$all" ]; then
+  echo "disclosure: ReleaseKit's own files, in an app"
 
-fresh 'rk_disclosure_kinds() {' '  rk_disclosure_addresses "address" "127\.0\.0\.1" "0\.0\.0\.0"' \
-  '  rk_disclosure_emails "email"; rk_disclosure_homes "home"; rk_disclosure_local_hosts "local host"' \
-  '  rk_disclosure_references "vault"; rk_disclosure_op_accounts "account"; rk_disclosure_op_ids "id"' \
-  '  rk_disclosure_tailnets "tailnet"; rk_disclosure_clouds "cloud"; rk_disclosure_machine_names "this machine"' '}'
-mkdir -p "$app/vendor/ReleaseKit"
-while IFS= read -r path; do
-  mkdir -p "$(dirname "$app/vendor/ReleaseKit/$path")"
-  cp -R "$rkt_root/$path" "$app/vendor/ReleaseKit/$path"
-done < <(bash "$rkt_root/scripts/vendor-check.sh" paths)
-look
-rkt_check "all an app vendors passes every kind, with nothing said to be fine" clean
+  # By rg alone, over files that hold nothing to find.
+  fresh 'rk_disclosure_kinds() {' '  rk_disclosure_addresses "address" "127\.0\.0\.1" "0\.0\.0\.0"' \
+    '  rk_disclosure_emails "email"; rk_disclosure_homes "home"; rk_disclosure_local_hosts "local host"' \
+    '  rk_disclosure_references "vault"; rk_disclosure_op_accounts "account"; rk_disclosure_op_ids "id"' \
+    '  rk_disclosure_tailnets "tailnet"; rk_disclosure_clouds "cloud"; rk_disclosure_machine_names "this machine"' '}'
+  mkdir -p "$app/vendor/ReleaseKit"
+  while IFS= read -r path; do
+    case "$path" in */*) mkdir -p "$app/vendor/ReleaseKit/${path%/*}" ;; esac
+    cp -R "$rkt_root/$path" "$app/vendor/ReleaseKit/$path"
+  done < <(bash "$rkt_root/scripts/vendor-check.sh" paths)
+  look
+  rkt_check "all an app vendors passes every kind, with nothing said to be fine" clean
 
-rkt_check "README.md says a token is still found after what hides a word's start" \
-  grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
+  rkt_check "README.md says a token is still found after what hides a word's start" \
+    grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
+fi
 
+printf '%s\n' "${planted[@]}" >"$rkt_tmp/planted"
+printf '%s' "$everything" >"$rkt_tmp/everything"
 rkt_check "neither of this machine's names was ever printed" \
   eval '! grep -qiF -e "$desk" -e "$host" "$rkt_tmp/everything"'
 rkt_check "nothing found was ever printed" eval '! LC_ALL=C grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
-rkt_check "nothing left in the temporary folder" test -z "$(ls "$TMPDIR")"
+rkt_check "nothing left in the temporary folder" test "$(echo "$TMPDIR"/*)" = "$TMPDIR/*"
 
 rkt_done disclosure-kinds-spec

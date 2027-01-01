@@ -33,7 +33,8 @@ echo "a signing of its own process, $rkt_bash"
 # Every name, path and option it must refuse, in a script and in a bash it starts,
 # each called only where a function stands there, so a guard that is gone runs
 # nothing.
-printf '%s\n' 'reach() { [ "$(type -t "$1")" = function ] || return 0; "$@"; echo "answered $?"; }' \
+reach='reach() { [ "$(type -t "$1")" = function ] || return 0; "$@"; echo "answered $?"; }'
+printf '%s\n' "$reach" \
   'reach /usr/bin/security list-keychains' 'reach /usr/local/bin/op --version' 'reach /opt/homebrew/bin/op --version' \
   'reach /usr/bin/codesign --force --sign "A Name" "$1"' 'reach /usr/bin/codesign -fs "A Name" "$1"' \
   'reach security list-keychains' 'reach codesign --sign="A Name" "$1"' \
@@ -43,9 +44,25 @@ rkt_own "$rkt_tmp" PATH="$program_path" -- "$BASH" "$rkt_tmp/reaches" "$rkt_tmp/
 rkt_refusing=
 rkt_check "this machine's op, security and a named identity, by path and by name: refused, in a bash it starts too" \
   test "$(grep -cx 'answered 70' "$rkt_tmp/out")" = 14
-# The spec's own stand-ins are let by: only the paths are functions then.
-rkt_own "$rkt_tmp" PATH="$fakebin:$program_path" -- "$BASH" -c 'type -t op security codesign; type -t /usr/bin/security'
-rkt_check "...the spec's own stand-ins let by" test "$(<"$rkt_tmp/out")" = $'file\nfile\nfile\nfunction'
+# Stand-ins of the spec's first on PATH, which then loses them as the script runs. What
+# would run this machine's own after that is a line of text.
+ours="$rkt_tmp/ours"
+mkdir "$ours"
+printf '#!/bin/dash\necho "ours ${0##*/} $*"\n' >"$ours/op"
+chmod +x "$ours/op"
+ln -s op "$ours/security"
+ln -s op "$ours/codesign"
+printf '%s\n' "$reach" 'reach op a b' 'reach security a b' 'reach codesign --sign "A Name"' \
+  'PATH="$1"; command() { echo "ran $*"; }' 'reach security list-keychains' 'reach codesign --sign "A Name"' >"$rkt_tmp/loses"
+rkt_refusing=1
+rkt_own "$rkt_tmp" PATH="$ours:$program_path" -- "$BASH" "$rkt_tmp/loses" "$program_path"
+rkt_refusing=
+said="$(<"$rkt_tmp/out")"
+refused="the case would have run this machine's own"
+rkt_check "...the spec's own stand-ins let by" \
+  test "${said%%"$refused"*}" = $'ours op a b\nanswered 0\nours security a b\nanswered 0\nours codesign --sign A Name\nanswered 0\n'
+rkt_check "...and refused once PATH finds this machine's in their place" \
+  test "${said#*$'A Name\nanswered 0\n'}" = "$refused security"$'\nanswered 70\n'"$refused codesign"$'\nanswered 70'
 
 # --- The keychain search list -----------------------------------------------------
 

@@ -217,7 +217,8 @@ cases would fail every time.
   `rkt_fork_refusing`. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
   key is needed, to the real ones. A signal to a process group, and what a bash hands
   on in its environment, need a bash started anew, so those cases keep one, held
-  to the same refusals by `test/lib/own-process.sh`.
+  to the same refusals by `test/lib/own-process.sh`. Where a script's own jq program
+  is asked of hundreds of texts, `test/lib/jq-served.sh` starts one jq for them all.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

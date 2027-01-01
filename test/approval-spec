@@ -1,48 +1,76 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each bash -c script is as written
+# shellcheck disable=SC2016,SC2034 # each bash -c script and eval'd check is expanded when it runs
 # approval.sh: whether the whole message approving a release and the words
 # quoted from it both name the app as a word of their own
 # (rk_refuse_unless_named), however speech-to-text spells a name, every
 # combination of the two refused in its own words, the one-text form
 # refused, and a release nothing else approves held to a yes typed at a
-# terminal, never in an agent's shell. Each matching case runs with every jq on PATH, under /bin/bash and
-# this bash. bin/release's own use of it is in release-core-refusals-spec.
+# terminal, never in an agent's shell. Each matching case runs with every jq on
+# PATH, under /bin/bash and this bash, in a fork (lib/in-fork.sh) where one jq of
+# each kind answers them all (lib/jq-served.sh), held to one started for each.
+# bin/release's own use of it is in release-core-refusals-spec.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/own-process.sh
+. "$here/lib/own-process.sh"
+# shellcheck source=SCRIPTDIR/lib/jq-served.sh
+. "$here/lib/jq-served.sh"
 rkt_halves approval-spec long
-rkt_half_setup loops
+rkt_in_fork_start
+rkt_own_start
 
 rkt_approval="$rkt_root/scripts/approval.sh"
 mkdir "$rkt_tmp/empty"
 
+# The fork's tools are PATH's alone from here on, but for the three it refuses:
+# what approval.sh needs beyond jq would be missed here, as on a person's PATH.
+# shellcheck disable=SC2329 # run in the fork
+rkt_tools_gone() {
+  local rkt_f
+  for rkt_f in $rkt_fork_keeps; do
+    case "$rkt_f" in op | security | codesign) ;; *) unset -f "$rkt_f" ;; esac
+  done
+}
+# shellcheck disable=SC2329 # run in the fork
+rkt_names_app() {
+  rkt_tools_gone
+  # The one that answers them all stands in only for one that is there.
+  [ -z "$rkt_served" ] || [ ! -x "${PATH%%:*}/jq" ] || jq() { rkt_jq "$@"; }
+  set -euo pipefail
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$rkt_approval"
+  rk_refuse_unless_named "$@"
+  echo "went on"
+}
 # rk_refuse_unless_named ARGUMENT... under set -euo pipefail, as bin/release
 # runs rk_approve, with the names RK_TOOL and RK_APPROVAL_NAMES give (each
-# unset when empty), jq from $rkt_jq_dir and the bash $rkt_shell names: its
-# status in rkt_status, its output, then "went on" when it returned, in
-# $rkt_tmp/out. Usage: rkt_named TOOL NAMES ARGUMENT...
-rkt_shell="$BASH"
+# unset when empty) and jq from $rkt_jq_dir, started for the case where
+# rkt_served is empty: its status in rkt_status, its output, then "went on" when
+# it returned, in $rkt_tmp/out. Usage: rkt_named TOOL NAMES ARGUMENT...
+rkt_served=""
 # RK_DISPLAY_NAME is rkt_display's and RK_APPROVAL_OTHER_APPS rkt_others's,
 # each unset when empty.
 rkt_display=""
 rkt_others=""
 rkt_named() {
-  rkt_status=0
-  (
-    unset RK_TOOL RK_APPROVAL_NAMES RK_DISPLAY_NAME RK_APPROVAL_OTHER_APPS
-    export PATH="$rkt_jq_dir:/bin"
-    [ -z "$1" ] || export RK_TOOL="$1"
-    [ -z "$rkt_display" ] || export RK_DISPLAY_NAME="$rkt_display"
-    [ -z "$rkt_others" ] || export RK_APPROVAL_OTHER_APPS="$rkt_others"
-    [ -z "$2" ] || export RK_APPROVAL_NAMES="$2"
-    exec "$rkt_shell" -c 'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' \
-      _ "$rkt_approval" "${@:3}"
-  ) >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  local rkt_given=()
+  [ -z "$1" ] || rkt_given+=(RK_TOOL="$1")
+  [ -z "$rkt_display" ] || rkt_given+=(RK_DISPLAY_NAME="$rkt_display")
+  [ -z "$rkt_others" ] || rkt_given+=(RK_APPROVAL_OTHER_APPS="$rkt_others")
+  [ -z "$2" ] || rkt_given+=(RK_APPROVAL_NAMES="$2")
+  rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/bin" ${rkt_given[@]+"${rkt_given[@]}"} -- rkt_names_app "${@:3}"
 }
 
 # The app's one name, as RK_TOOL gives it by default, or several. Each text is
@@ -58,16 +86,19 @@ rkt_doesnt() {
   rkt_check "${rkt_jq_label}doesn't name it: $1" eval 'test "$rkt_status" = 1 && rkt_not_says "went on"'
 }
 
-echo "approval"
+echo "approval, $rkt_bash"
 
-rkt_jqs="$(type -ap jq | awk '!seen[$0]++')"
+rkt_jqs=""
+while IFS= read -r rkt_jq; do
+  case $'\n'"$rkt_jqs"$'\n' in *$'\n'"$rkt_jq"$'\n'*) ;; *) rkt_jqs="$rkt_jqs${rkt_jqs:+$'\n'}$rkt_jq" ;; esac
+done <<<"$(type -ap jq)"
 [ -n "$rkt_jqs" ] || { echo "approval-spec: jq is not installed: brew install jq" >&2; exit 1; }
 
 # 8,000 names (88 KB) overfill a 64 KiB pipe: by 77 KB, reading the first
 # through head under pipefail always ends the refusal with SIGPIPE.
 rkt_long_names() {
-  local many
-  many="first-name$(printf ', name-%05d' $(seq 1 8000))"
+  local many rkt_served=""
+  many="first-name$(printf ', name-%05d' $(seq 8000))"
   rkt_named "" "$many" "Go ahead" "Go ahead"
   rkt_check "8,000 names: still refuses, exiting 1, naming the first" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the approving message doesn't name first-name as a word of its own, so it approves no release of first-name: ask again for approval in words that name first-name."
@@ -79,15 +110,63 @@ if [ "${RKT_HALF:-}" = long ]; then
   rkt_done approval-spec
   exit
 fi
-# Every jq on PATH, each under /bin/bash (macOS's 3.2, where the scripts run)
-# and this bash: one JQ<tab>BASH a line.
-rkt_runs="$(while IFS= read -r rkt_jq; do
-  for rkt_shell in "${rkt_shells[@]}"; do printf '%s\t%s\n' "$rkt_jq" "$rkt_shell"; done
-done <<<"$rkt_jqs")"
-rkt_in_shells=1
-while IFS=$'\t' read -r rkt_jq rkt_shell; do
+# approval.sh's jq program, as it hands it over.
+# shellcheck disable=SC2329 # run in the fork
+rkt_program() {
+  # shellcheck source=/dev/null # as above
+  . "$rkt_approval"
+  jq() { printf '%s' "${!#}" >"$rkt_tmp/program"; echo no; }
+  rk_refuse_unless_named "a message" "a quote"
+}
+: >"$rkt_tmp/program"
+rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin RK_TOOL=sample-tool -- rkt_program
+rkt_program="$(<"$rkt_tmp/program")"
+rkt_check "approval.sh asks jq, of a text that names nothing" \
+  eval 'test "$rkt_status" = 1 && test -n "$rkt_program" && rkt_says "the approving message doesn'"'"'t name sample-tool"'
+
+# A bash started anew, and every jq it asks: names it, then the refusal that
+# takes most of them, the message's answer, the quote's and its example.
+# Usage: rkt_anew MESSAGE QUOTED
+rkt_anew() {
+  rkt_own "$rkt_tmp" -i PATH="$rkt_jq_dir:/bin" RK_TOOL=sample-tool -- "$BASH" -c \
+    'set -euo pipefail; . "$1"; shift; rk_refuse_unless_named "$@"; echo "went on"' _ "$rkt_approval" "$1" "$2"
+}
+# A case answered by the one jq and again by one started for it, the same.
+# Usage: rkt_as_started MESSAGE QUOTED
+rkt_as_started() {
+  local rkt_one
+  rkt_named sample-tool "$rkt_names" "$1" "$2" "message m-0001"
+  rkt_one="$rkt_status:$(<"$rkt_tmp/out")"
+  rkt_served=""
+  rkt_named sample-tool "$rkt_names" "$1" "$2" "message m-0001"
+  rkt_served=1
+  rkt_check "${rkt_jq_label}the one jq answers as one started for the case: '${1//$'\n'/ }', quoting '$2'" \
+    test "$rkt_one" = "$rkt_status:$(<"$rkt_tmp/out")"
+}
+
+while IFS= read -r rkt_jq; do
   rkt_jq_dir="${rkt_jq%/*}"
-  rkt_jq_label="($("$rkt_jq" --version), $("$rkt_shell" -c 'echo "bash $BASH_VERSION"')) "
+  rkt_jq_label="($("$rkt_jq" --version)) "
+  rkt_jq_start "$rkt_jq" "$rkt_program"
+  rkt_served=1
+
+  rkt_anew "Notes look good, release sample-tool" "release sample-tool"
+  rkt_check "${rkt_jq_label}a bash started anew, jq a program: names it" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+  rkt_anew "Notes look good, release sample-tool" "Notes look good"
+  rkt_check "${rkt_jq_label}...and the quote's refusal, with its example" \
+    eval 'test "$rkt_status" = 1 && rkt_says "the quoted words don'"'"'t name sample-tool" && rkt_says "e.g. \"good, release sample-tool\""'
+  # Each answer it has, and each character its texts are handed over with.
+  if rkt_runs_unlooped; then
+    rkt_names="Q+, Sample Tools, R&D"
+    rkt_others="q+ viewer"
+    rkt_as_started $'Notes look good,\n\trelease q plus now' "release Q+"
+    rkt_as_started "Go ahead" "Go ahead"
+    rkt_as_started "release q+ viewer" "release Q+"
+    rkt_as_started 'release Q+, not q+ viewer: \"here\" \n' "release q+ viewer"
+    rkt_as_started $'it’s “Sample Tools’ fix\r' "Sample Tools"
+    rkt_as_started "release r and d 1.2" ""
+    rkt_others=""
+  fi
 
   rkt_tool="sample-tool"
   rkt_names=""
@@ -351,11 +430,10 @@ while IFS=$'\t' read -r rkt_jq rkt_shell; do
   rkt_named ab "" "release ab cd" "release ab cd" "message m-0001"
   rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS unset: the app's name a word of its own before another word names it, as before" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
-done <<<"$rkt_runs"
-rkt_in_shells=
-rkt_shell="$BASH"
+done <<<"$rkt_jqs"
 
 rkt_jq_dir_found="${rkt_jqs%%$'\n'*}"
+rkt_jq_start "$rkt_jq_dir_found" "$rkt_program"
 rkt_jq_dir_found="${rkt_jq_dir_found%/*}"
 rkt_jq_dir="$rkt_jq_dir_found"
 
@@ -424,13 +502,17 @@ if rkt_runs_unlooped; then
 
   # The one-text form an app's check used before, called as it was, under set -e
   # as bin/release runs it: refused whatever the words say.
-  # Usage: rkt_old_form TEXT
-  rkt_old_form() {
-    rkt_status=0
-    env -u RK_TOOL RK_TOOL=sample-tool PATH="$rkt_jq_dir:/bin" bash -c 'set -euo pipefail; . "$1"
-    rk_words_name_app "$2" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
-    echo "went on"' _ "$rkt_approval" "$1" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_old_check() {
+    rkt_tools_gone
+    set -euo pipefail
+    # shellcheck source=/dev/null # as above
+    . "$rkt_approval"
+    rk_words_name_app "$1" || rk_refuse_unnamed "the quoted words" "quote the words that name it."
+    echo "went on"
   }
+  # Usage: rkt_old_form TEXT
+  rkt_old_form() { rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/bin" RK_TOOL=sample-tool -- rkt_old_check "$1"; }
   rkt_old_form "release sample-tool"
   rkt_check "rk_words_name_app, words naming the app: refused, exit 2" \
     test "$rkt_status:$(head -1 "$rkt_tmp/out")" = "2:bin/release: the approval check holds a single text to naming sample-tool, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it."
@@ -439,9 +521,14 @@ if rkt_runs_unlooped; then
   rkt_old_form "release sample"
   rkt_check "rk_words_name_app, words not naming it: refused the same, never going on" \
     eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
-  rkt_status=0
-  env -u RK_TOOL RK_TOOL=sample-tool bash -c '. "$1"; rk_refuse_unnamed "the question"; echo "went on"' \
-    _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_old_refusal() {
+    # shellcheck source=/dev/null # as above
+    . "$rkt_approval"
+    rk_refuse_unnamed "the question"
+    echo "went on"
+  }
+  rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/bin" RK_TOOL=sample-tool -- rkt_old_refusal
   rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
     eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
 fi
@@ -451,22 +538,34 @@ fi
 # names, oddly spaced and each given twice, with names that read as patterns
 # of the one before them and names alike but for their case or their end.
 rkt_odd='ab|a*|a?|[ab]b|a\b|a\\b|\|*|AB|é|two  words|a name of over twenty characters|a name of over twenty characters more'
-rkt_many="$(printf 'name-%04d|' $(seq 1 600))"
+rkt_many="$(printf 'name-%04d|' $(seq 600))"
 rkt_listed=" ${rkt_odd//|/ ,	},,-, _ - ,${rkt_many//|/,}${rkt_odd//|/,  }, ${rkt_many//|/ , }"
 rkt_once="$rkt_odd|${rkt_many%|}"
-rkt_in_shells=1
-for rkt_shell in "${rkt_shells[@]}"; do
-  rkt_check "a long list of names, $rkt_shell: each trimmed, once, as spelled, in the order given" test "$(
-    env -i PATH="$rkt_jq_dir" RK_APPROVAL_NAMES="$rkt_listed" "$rkt_shell" -c 'set -euo pipefail; . "$1"; rka_names; echo "went on"' \
-      _ "$rkt_approval" 2>&1)" = "${rkt_once//|/$'\n'}"$'\n'"went on"
-  rkt_check "rk_app_name, $rkt_shell: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(
-    env -i PATH="$rkt_jq_dir" RK_TOOL=sample-tool "$rkt_shell" -c '. "$1"; rk_app_name; echo; RK_DISPLAY_NAME="Sample Tool" rk_app_name; echo; RK_TOOL= rk_app_name' \
-      _ "$rkt_approval" 2>&1)" = "sample-tool
+# shellcheck disable=SC2329 # run in the fork
+rkt_lists_names() {
+  rkt_tools_gone
+  set -euo pipefail
+  # shellcheck source=/dev/null # as above
+  . "$rkt_approval"
+  rka_names
+  echo "went on"
+}
+rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir" RK_APPROVAL_NAMES="$rkt_listed" -- rkt_lists_names
+rkt_check "a long list of names: each trimmed, once, as spelled, in the order given" \
+  test "$(<"$rkt_tmp/out")" = "${rkt_once//|/$'\n'}"$'\n'"went on"
+# shellcheck disable=SC2329 # run in the fork
+rkt_app_named() {
+  rkt_tools_gone
+  # shellcheck source=/dev/null # as above
+  . "$rkt_approval"
+  rk_app_name; echo
+  RK_DISPLAY_NAME="Sample Tool" rk_app_name; echo
+  RK_TOOL="" rk_app_name
+}
+rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir" RK_TOOL=sample-tool -- rkt_app_named
+rkt_check "rk_app_name: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(<"$rkt_tmp/out")" = "sample-tool
 Sample Tool
 this app"
-done
-rkt_in_shells=
-rkt_shell="$BASH"
 
 if rkt_runs_unlooped; then
   # An agent's release with no relayed word, and the help on who releases: the
@@ -479,6 +578,14 @@ if rkt_runs_unlooped; then
   printf '%s\n' 'rk_key_source_help() { echo "Signing asks the stand-in vault to approve it."; echo "a second line, never shown"; }' >>"$ks_helping"
   rkt_key_source_file "$ks_quiet" plain
   forms='--relayed-by LEAD --message m-… --words "…"'
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_unrelays() {
+    set -euo pipefail
+    # shellcheck source=/dev/null # as above
+    . "$rkt_approval"
+    if [ "$1" = help ]; then shift; rk_relay_help "$@"; else rk_refuse_unrelayed "$@"; fi
+    echo "went on"
+  }
   # Usage: rkt_unrelayed KEY-SOURCE [NAME=VALUE]... -- ARGUMENT...: rk_refuse_unrelayed
   # (or, with ARGUMENT help, rk_relay_help) in an agent's shell, as rk_approve calls it.
   rkt_unrelayed() {
@@ -486,11 +593,8 @@ if rkt_runs_unlooped; then
     shift
     while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
     shift
-    rkt_status=0
-    env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" RKT_HOOKS="$RKT_HOOKS" RK_TOOL=sample-tool \
-      RK_KEY_SOURCE_PATH="$source" CLAUDECODE=1 ${envs[@]+"${envs[@]}"} bash -c \
-      'set -euo pipefail; . "$1"; shift; if [ "$1" = help ]; then shift; rk_relay_help "$@"; else rk_refuse_unrelayed "$@"; fi; echo "went on"' \
-      _ "$rkt_approval" "$@" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+    rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" TMPDIR="$TMPDIR" RKT_HOOKS="$RKT_HOOKS" RK_TOOL=sample-tool \
+      RK_KEY_SOURCE_PATH="$source" CLAUDECODE=1 ${envs[@]+"${envs[@]}"} -- rkt_unrelays "$@"
   }
   refusal="bin/release: a release of Sample Tool goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.
 On that word, an agent runs it relayed: bin/release $forms (bin/release --help)."
@@ -526,42 +630,76 @@ went on"
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:$relay_help
 went on"
   long_forms='--relayed-by LEAD --message m-… --words "the words", or --relayed-by LEAD --decision d-…'
+  # The lines of the help that give the forms, to the blank one after them.
+  rkt_forms_said() {
+    local line on=""
+    while IFS= read -r line; do
+      case "$line" in "  bin/release"*) on=1 ;; "") on="" ;; esac
+      [ -z "$on" ] || printf '%s\n' "$line"
+    done <"$rkt_tmp/out"
+  }
+  # How many lines they are, and how many of those are past 80 bytes: "3/0".
+  rkt_forms_lines() {
+    local LC_ALL=C line n=0 long=0
+    while IFS= read -r line; do
+      n=$((n + 1))
+      [ "${#line}" -le 80 ] || long=$((long + 1))
+    done <<<"$(rkt_forms_said)"
+    echo "$n/$long"
+  }
   rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$long_forms"
   rkt_check "...forms too long for one line: wrapped between words within 80 columns, lined up under the first" \
-    test "$rkt_status:$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out")" \
+    test "$rkt_status:$(rkt_forms_said)" \
     = "0:  bin/release --relayed-by LEAD --message m-… --words \"the words\", or
 $(printf '%14s' '')--relayed-by LEAD --decision d-…"
+  # Empty, LANG alone says it, as a person's shell does.
   for rkt_lang in "" C en_US.UTF-8; do
     rkt_unrelayed "$ks_quiet" LC_ALL="$rkt_lang" -- help "Sample Tool" "$long_forms $long_forms"
-    rkt_check "...twice as long, LC_ALL=$rkt_lang: three lines, each within 80 bytes" \
-      test "$(sed -n '/^  bin\/release/,/^$/p' "$rkt_tmp/out" | sed '/^$/d' | LC_ALL=C awk 'length > 80 { n++ } END { print NR "/" n + 0 }')" = 3/0
+    rkt_check "...twice as long, LC_ALL=$rkt_lang: three lines, each within 80 bytes" test "$(rkt_forms_lines)" = 3/0
   done
   printf '%s\n' 'rk_key_source_help() { echo "a line before failing"; false; echo "after the failure"; }' >>"$ks_quiet"
   rkt_unrelayed "$ks_quiet" -- help "Sample Tool" "$forms"
   rkt_check "...a help line that fails: nothing of it" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:$relay_help
 went on"
-  rkt_status=0
-  env -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 RK_TOOL=sample-tool bash -c \
-    'set -euo pipefail; rk_key_source() { :; }; rk_key_source_help() { echo "The app'"'"'s own signing line."; }; . "$1"; rk_relay_help "Sample Tool" "--word W" | tail -1' \
-    _ "$rkt_approval" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  # shellcheck disable=SC2329 # run in the fork, its hooks by key-source-load.sh
+  rkt_own_hook() {
+    set -euo pipefail
+    rk_key_source() { :; }
+    rk_key_source_help() { echo "The app's own signing line."; }
+    # shellcheck source=/dev/null # as above
+    . "$rkt_approval"
+    rk_relay_help "Sample Tool" "--word W" | tail -1
+  }
+  rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/usr/bin:/bin" HOME="$rkt_tmp" TMPDIR="$TMPDIR" CLAUDECODE=1 RK_TOOL=sample-tool -- rkt_own_hook
   rkt_check "the app's own key source hook's help line: shown the same" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:The app's own signing line."
 
   # A release nothing else approves, no approval check and no approval source:
   # a person's yes typed at the terminal, never an agent's shell, and never
-  # without a terminal to type at.
-  confirm_sh=(bash -c 'set -euo pipefail; . "$1"; shift; rk_confirm_at_terminal "$@"; echo "went on"' _ "$rkt_approval")
+  # without a terminal to type at. One at a terminal is a process of its own.
+  confirm_sh=(BASH_ENV="$rkt_own_guard" bash -c 'set -euo pipefail; . "$1"; shift; rk_confirm_at_terminal "$@"; echo "went on"' _ "$rkt_approval")
   confirming=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" "${confirm_sh[@]}")
   confirming_agent=(env -i PATH="/usr/bin:/bin" HOME="$rkt_tmp" CLAUDECODE=1 "${confirm_sh[@]}")
+  # Its input INPUT. Usage, in a fork: rkt_confirms INPUT ARGUMENT...
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_confirms() {
+    set -euo pipefail
+    # shellcheck source=/dev/null # as above
+    . "$rkt_approval"
+    exec <"$1"
+    shift
+    rk_confirm_at_terminal "$@"
+    echo "went on"
+  }
   agent_refusal="bin/release: a release of Sample Tool goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints."
   no_terminal="bin/release: with no approval source, a release of Sample Tool goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none."
   # shellcheck disable=SC2034 # read in eval
   asked="Release Sample Tool 1.2.3? With no approval source, it goes on your word alone. Type yes to release it:"
   printf 'yes\n' >"$rkt_tmp/yes"
-  rkt_run "$rkt_tmp" "${confirming[@]}" false "Sample Tool" 1.2.3 <"$rkt_tmp/yes"
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin HOME="$rkt_tmp" -- rkt_confirms "$rkt_tmp/yes" false "Sample Tool" 1.2.3
   rkt_check "nothing approving, no terminal, yes on its input: refused, exit 1, never asking" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$no_terminal"
-  rkt_run "$rkt_tmp" "${confirming_agent[@]}" false "Sample Tool" 1.2.3 </dev/null
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin HOME="$rkt_tmp" CLAUDECODE=1 -- rkt_confirms /dev/null false "Sample Tool" 1.2.3
   rkt_check "...an agent's shell: refused, exit 1, never asking" test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$agent_refusal"
   rkt_at_terminal "$rkt_tmp" yes "${confirming_agent[@]}" false "Sample Tool" 1.2.3
   rkt_check "...an agent's shell at a terminal, yes typed: refused all the same, never asking" \
@@ -576,10 +714,12 @@ went on"
     rkt_check "...'$rkt_answer' typed: refused, exit 1" \
       eval 'test "$rkt_status" = 1 && rkt_says "bin/release: not approved, as only yes releases Sample Tool; nothing was tagged or published." && rkt_not_says "went on"'
   done
-  rkt_run "$rkt_tmp" "${confirming_agent[@]}" true "Sample Tool" 1.2.3 </dev/null
+  rkt_fork_counts
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin HOME="$rkt_tmp" CLAUDECODE=1 -- rkt_confirms /dev/null true "Sample Tool" 1.2.3
   rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
 fi
+rkt_jq_stop
 
 [ -n "${RKT_HALF:-}" ] || rkt_long_names
 

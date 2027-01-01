@@ -148,12 +148,16 @@ rkt_at_terminal() {
   # shellcheck disable=SC2016,SC2094 # dash expands its own; the typing waits on the terminal
   { {
     while :; do
-      pid="$(cat "$pidfile" 2>/dev/null || true)"
+      pid=""
+      [ ! -f "$pidfile" ] || pid="$(<"$pidfile")"
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then break; fi
-      if [ -z "$typed" ] && grep -qE 'Type yes|bin/release: ' "$rkt_tmp/out"; then
-        printf '%s\n' "$answer"
-        typed=1
-        continue
+      if [ -z "$typed" ]; then
+        case "$(<"$rkt_tmp/out")" in
+          *"Type yes"* | *"bin/release: "*)
+            printf '%s\n' "$answer"
+            typed=1
+            continue ;;
+        esac
       fi
       if [ "$SECONDS" -ge "$deadline" ]; then
         : >"$pidfile.timed-out"

@@ -289,7 +289,9 @@ EOF
 # bin/package so, with --local --sign adhoc --out unless OPTIONs say otherwise,
 # under RKT_SHELL (/bin/bash), given this spec's exported RK_ and RKT_ settings and
 # ENV, each NAME=VALUE. What it says is in $rkt_tmp/out; sets rkt_status.
+# package_over does the same with what an earlier one left in $out.
 # Usage: package_in_shell [ENV]... [-- OPTION...]
+package_over() { local rkt_keep_out=1; package_in_shell "$@"; }
 package_in_shell() {
   local rkt_name rkt_options=(--local --sign adhoc --out "$out")
   {
@@ -309,7 +311,8 @@ package_in_shell() {
   : >"$rkt_tmp/logs/vtool"
   # A helper's job stopped as it waited never took its mark back.
   : >"$rkt_tmp/job-waiting"
-  rm -rf "${out:?}" "${rkt_tmp:?}/unpacked"
+  [ -n "${rkt_keep_out:-}" ] || rm -rf "${out:?}"
+  rm -rf "${rkt_tmp:?}/unpacked"
   rkt_in_shell "${RKT_SHELL:-/bin/bash}" "$HOME" "$PATH" "$rkt_tmp/case.sh" "$app/bin/package" "${rkt_options[@]}"
 }
 # Usage: log_has LOG TEXT: whether that one of $rkt_tmp/logs holds TEXT anywhere.

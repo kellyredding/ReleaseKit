@@ -53,6 +53,7 @@ printf '%s\n' \
   'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; [ "${RKT_METAL_MOVED:-}" != after ] || rkt_metal_moved; }' \
   "rkt_metal_moved() { echo \"unable to spawn process '/example/MetalToolchain-v1/metal'\"; printf '%s\\n' {1..50}; return 1; }" \
   '[ -z "${RKT_INTEL:-}" ] || rkt_machine=x86_64' \
+  '[ -z "${RKT_NO_CHECKSUM:-}" ] || shasum() { case "$#$3" in "3$RK_ASSET") return 1 ;; *) rkt_tool shasum "$@" ;; esac; }' \
   'if [ -n "${RKT_KEY_SOURCE:-}" ]; then' \
   '  rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
   'fi' >>"$app/bin/lib/app.sh"
@@ -87,6 +88,30 @@ rkt_check "a gate failing: exits 1, naming it, rk_after_build never run" \
 package_in_shell RKT_BUILD_FAILS=1
 rkt_check "the build failing: exits 1, naming it, rk_after_build never run" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
+# Over an earlier run's archive: the next line, install.sh --from it, may be pasted
+# with this one.
+# Usage: leaves_none NAME [NAME=VALUE]... [-- OPTION...]
+leaves_none() {
+  local name="$1"
+  shift
+  echo old >"$out/$RKT_ASSET"
+  echo old >"$out/$RKT_ASSET.sha256"
+  : >"$out/kept"
+  package_over "$@"
+  rkt_check "$name, over an earlier archive: fails, and leaves neither it nor its checksum, and all else there" \
+    eval 'test "$rkt_status" != 0 && test ! -e "$out/$RKT_ASSET" && test ! -e "$out/$RKT_ASSET.sha256" && test -e "$out/kept"'
+}
+mkdir -p "$out"
+leaves_none "the build failing" RKT_BUILD_FAILS=1
+leaves_none "a machine it can't build on" RKT_INTEL=1
+leaves_none "a release of a tree with changes" RKT_CHANGED=1 -- --sign adhoc --out "$out"
+leaves_none "a key source that refuses" RKT_KEY_SOURCE=1 "${signing[@]}" -- --local --out "$out" --sign op
+leaves_none "the checksum failing, the archive written" RKT_NO_CHECKSUM=1
+echo old >"$out/$RKT_ASSET"
+for asked in --preflight --toolchain --help; do
+  package_over -- "$asked" --out "$out"
+  rkt_check "$asked, which writes nothing: an earlier archive is left" test "$rkt_status/$(<"$out/$RKT_ASSET")" = 0/old
+done
 rkt_key_source_file "$rkt_tmp/key-source.sh" plain
 package_in_shell RK_KEY_SOURCE_PATH="$rkt_tmp/key-source.sh"
 rkt_check "nothing failing: rk_after_build run, signed and written" eval 'test "$rkt_status" = 0 && after_build_ran && signed_any && test -e "$out/$RKT_ASSET"'

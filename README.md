@@ -234,6 +234,19 @@ An app moving from 0.11 changes what this touches:
   signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
   what it had found, and so is a program `otool` can't read. An app changes
   nothing.
+- **`bin/package` removes the archive it is about to write,** and its checksum,
+  before it builds, and leaves neither when it fails, where an earlier one
+  stayed to be installed by the next line. A dry run's archive is still there
+  for its release, but a `bin/package` into `dist/` in between, failed or not,
+  has the release package again. An app changes nothing.
+- **A build over `keystore-core.sh` names what it makes** ("A release key for
+  another platform"): the app adds one line to its build script,
+  `RK_KEYSTORE_ARTIFACTS=other/app/build/outputs/apk/release/app-release.apk`,
+  the path of its own APK under the app's root, or the build is refused, exit 2,
+  a `--throwaway` one too. The old file is removed before anything else, and
+  there is a file afterwards only when the build passed, so a plain `adb
+  install` after one that failed finds nothing. `device-push.sh` removes
+  `RK_DEVICE_ARTIFACT` before it builds as well, which needs no change.
 - **Signing refuses another app's `RK_ROOT`,** as `bin/signing-identity` does,
   for an app that reaches one copy of ReleaseKit by a link, as two apps in one
   repository do. An app with a repository to itself changes nothing: its
@@ -3782,6 +3795,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/bin/lib/signing.sh"                     # the app's signing settings, below
 export JAVA_HOME="${JAVA_HOME:-/path/to/a/jdk}"  # keytool is JAVA_HOME's, or PATH's
+RK_KEYSTORE_ARTIFACTS=other/app/build/outputs/apk/release/app-release.apk   # what it makes to install
 rk_keystore_build() { "$root/other/gradlew" --console=plain --no-daemon -p "$root/other" assembleRelease; }
 . "$root/vendor/ReleaseKit/scripts/keystore-core.sh" "$@"
 ```
@@ -3798,34 +3812,44 @@ RK_KEYSTORE_TITLE="Example Tool Release Key"           # for the key script
 RK_KEYSTORE_DNAME="CN=Example Tool"
 ```
 
+`RK_KEYSTORE_ARTIFACTS`, above, names what the build makes to be installed.
+
 **`keystore-core.sh [--throwaway]`**, in order:
 
-1. **The settings** (`rk_keystore_check_settings WHO`): exits 2 naming each
+1. **The old build goes:** each file of `RK_KEYSTORE_ARTIFACTS` is removed
+   before anything else can refuse or fail, and again when the run ends unless
+   the build passed. So an `adb install` of it, in a make target of the app's
+   own say, finds what was just built or nothing. Each is a file inside the
+   app's own folder: one reached through a link, a folder, or a path that leads
+   out of it refuses the build, exit 2, with nothing removed, and so does a
+   build that names none.
+2. **The settings** (`rk_keystore_check_settings WHO`): exits 2 naming each
    one unset or malformed, never echoing a value. `WHO` is the script's
    name.
-2. **What it needs:** `keytool`, then, unless a key source could take the
+3. **What it needs:** `keytool`, then, unless a key source could take the
    signing now (`rk_key_source_can_take RK_KEYSTORE_SIGNING_NAME`), `op`:
    "WHO: needs the 1Password CLI, op", exit 1, before anything slow.
-3. **A work folder** under `TMPDIR`, removed when the run ends, however it
+4. **A work folder** under `TMPDIR`, removed when the run ends, however it
    ends.
-4. **The key,** through `rk_signing_obtain`, called bare, with `TMPDIR` the
+5. **The key,** through `rk_signing_obtain`, called bare, with `TMPDIR` the
    work folder while it runs: from 1Password at this machine (the item's
    `keystore` file and `password` field) or from the key source. A key
    source's status other than 0 ends the run with that status.
-5. **The pin:** the keystore's certificate SHA-256 must be
+6. **The pin:** the keystore's certificate SHA-256 must be
    `RK_KEYSTORE_CERT_SHA256`, or "Nothing was signed: the release key's
    password from FROM didn't open it." or "Nothing was signed: the release
    key from FROM has certificate SHA, not the pinned PIN.", exit 1. `FROM` is `1Password`, or a `remote`
    key's `RK_KEY_SOURCE_NAME` (`the key source`).
-6. **The build:** the two variables exported, every `OP_` variable unset,
+7. **The build:** the two variables exported, every `OP_` variable unset,
    then `rk_keystore_build`, in a subshell under `set -e`; its status is the
-   run's.
-7. **The report:** after a `remote` key, once the folder is gone and the
+   run's, but 1 when it passes without having made each file of
+   `RK_KEYSTORE_ARTIFACTS`.
+8. **The report:** after a `remote` key, once the folder is gone and the
    password variable unset, `rk_signing_done` with `signed`, or `failed` and
-   "the build failed", "the release key's password didn't open it" or "the
-   release key isn't the pinned one".
+   "the build failed", "the build made no FILE", "the release key's password
+   didn't open it" or "the release key isn't the pinned one".
 
-`--throwaway` skips 2, 4, 5 and 7: it makes a key for the run with `keytool`
+`--throwaway` skips 3, 5, 6 and 8: it makes a key for the run with `keytool`
 (`CN=throwaway`, two days, its password from `openssl rand`), never reads
 1Password or a key source, and deletes the key with the folder. What it
 builds is signed by a certificate nothing pins, so `rk_keystore_build`, which
@@ -4299,8 +4323,9 @@ Then, in order, each step's line starting `==`:
 2. **The build,** only when there is none yet, when a file under
    `RK_DEVICE_SOURCES` is newer than it, or when `apksigner` doesn't show it
    signed with the release key (`RK_DEVICE_CERT_SHA256`, else
-   `RK_KEYSTORE_CERT_SHA256`), saying which. `rk_device_build` builds it, in
-   a subshell under `set -e`, and a new build that still isn't signed with
+   `RK_KEYSTORE_CERT_SHA256`), saying which. The old build is removed, then
+   `rk_device_build` builds it, in a subshell under `set -e`, so one that fails
+   or writes nothing leaves nothing to install, and a new build that still isn't signed with
    the release key is refused, nothing installed. `RK_DEVICE_CERT_SHA256=none`
    is for a build no release key signs (a debug build, under a package name of
    its own): its signature is never read.
@@ -4597,6 +4622,7 @@ reaches ReleaseKit.
 | `RK_KEY_SOURCE_NAME` | signing | no (`the key source`) | for an app's own `rk_key_source`, its name in messages about a key it gave as `remote`: "NAME's identity isn't the pinned …", "the password from NAME didn't open …". An installed key source's file names itself, so an app that loads one leaves this unset |
 | `RK_KEYSTORE_ITEM_VAR` | keystore | yes, for a key for another platform | the name of the variable holding its item, `op://VAULT/ITEM`, in `RK_SIGNING_OP_ACCOUNT_VAR`'s account; `keystore-new.sh` makes one in the built-in vault while it is unset ("A release key for another platform") |
 | `RK_KEYSTORE_CERT_SHA256` | keystore | yes, for its build | the key's certificate SHA-256, lower case without colons, as `keystore-new.sh` prints it |
+| `RK_KEYSTORE_ARTIFACTS` | keystore | yes, for its build | each file the build makes to be installed, a bash array or words, a relative one under the app's root: removed before anything else and again unless the build passes, and a build that passes without making it fails; only files inside the app's own folder, never through a link |
 | `RK_KEYSTORE_ALIAS` | keystore | yes | the key's alias in the keystore |
 | `RK_KEYSTORE_SIGNING_NAME` | keystore | yes, for its build | the signing's name, given to the key source |
 | `RK_KEYSTORE_LABEL` | keystore | yes, for its build | what is signed, as whoever approves it sees it |

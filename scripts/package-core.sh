@@ -277,6 +277,13 @@ if $rkp_xcode_components_only; then
   rk_xcode_components_check bin/package "$RK_DISPLAY_NAME" --stamped || exit 1
   exit 0
 fi
+# An archive an earlier run left is gone before this one can refuse or fail, so
+# whoever installs what is there next, a line pasted below this one's, finds this
+# run's or none. Never for the questions above or the preflight, which write
+# nothing: a release asks them before it reuses its dry run's archive.
+# Usage: rkp_clear_archive
+rkp_clear_archive() { rm -f "${rkp_out:?}/${RK_ASSET:?}" "${rkp_out:?}/${RK_ASSET:?}.sha256"; }
+$rkp_preflight || rkp_clear_archive || rk_die "the archive already in $rkp_out couldn't be removed, so nothing was packaged."
 # bin/release has run the preflight already when it started this very run, its
 # own child: RK_RELEASE_RUN holds its process id, and, after --fresh, the time
 # its run began, before which no gate's record is trusted. Anyone else's value,
@@ -869,8 +876,8 @@ rkp_packaged=false
 rkp_cleanup() {
   rm -rf "${rkp_work:?}"
   # Logs survive a failure, so the path in the error message still exists.
-  $rkp_packaged && rm -rf "${RK_LOG_DIR:?}"
-  return 0
+  # Nor does half an archive, or one with no checksum.
+  if $rkp_packaged; then rm -rf "${RK_LOG_DIR:?}"; else rkp_clear_archive; fi
 }
 rk_on_exit rkp_cleanup
 rkp_stage="$rkp_work/$RK_TOOL"

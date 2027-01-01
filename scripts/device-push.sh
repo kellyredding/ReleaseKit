@@ -219,6 +219,9 @@ elif ! rkdp_signed; then
 fi
 if [[ -n "$rkdp_why" ]]; then
   rkdp_say "building $rkdp_name: $rkdp_why"
+  # Gone first, so what is there afterwards is this build's: one that fails
+  # without saying so would otherwise leave the old one to be installed.
+  rm -f "${rkdp_artifact:?}"
   # In a subshell under set -e, never in a ||, so a failing command ends the
   # hook there.
   set +e

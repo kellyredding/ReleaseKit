@@ -1314,6 +1314,14 @@ says how in its README commit.
   only once measured so; the others it exempts (`-version`, `-license`) open
   none. `test/build-lines-spec` has a case for each rule, and holds this
   repository to it.
+- What a run makes to be installed is removed before anything in it can refuse,
+  and again unless it finishes: `bin/package`'s archive and its checksum, but
+  never for `--preflight` or `--toolchain`, which a release asks before it
+  reuses its dry run's, and a build's `RK_KEYSTORE_ARTIFACTS`
+  (`keystore-core.sh`), which an app's own `adb install` may take with nothing
+  of the kit's looking. That last one removes only a file under the app's root
+  by a path with no link, `.` or `..` in it, looked at again each time: the
+  setting is an app's, and a slip in it must never remove anything else.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is

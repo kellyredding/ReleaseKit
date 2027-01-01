@@ -199,7 +199,8 @@ mkdir -p "$app/tools"
 eval "$rkt_tmp/java/bin/keytool() { rkt_keytool \"\$@\"; }"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'RK_TOOL=sample-tool RK_KEYSTORE_ALIAS=sample' \
   'RK_KEYSTORE_FILE_VAR=SAMPLE_KEYSTORE RK_KEYSTORE_PASSWORD_VAR=SAMPLE_KEYSTORE_PASSWORD' \
-  'rk_keystore_build() { echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
+  'RK_KEYSTORE_ARTIFACTS=tools/sample.apk' \
+  'rk_keystore_build() { : >tools/sample.apk; echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
   '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-core.sh" "$@"' >"$app/tools/build-release"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-new.sh"' \
   >"$app/tools/new-release-key"

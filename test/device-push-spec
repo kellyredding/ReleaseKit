@@ -38,11 +38,13 @@ export RKT_RELEASE_CERT RKT_OTHER_CERT
 cat >"$RKT_TOOLS" <<'EOF'
 # gradle writes the build, in a folder it makes as the real one does, its signer
 # beside it for apksigner to read (RKT_BUILD_SIGNER: release, the default, other
-# or none), or fails with RKT_GRADLE_STATUS.
+# or none), or fails with RKT_GRADLE_STATUS, or passes with nothing written, with
+# RKT_GRADLE_IDLE.
 gradle() {
   printf '%s\n' "$*" >>"$RKT_LOGS/gradle"
   rkt_ordered "gradle $*"
   [ "${RKT_GRADLE_STATUS:-0}" = 0 ] || { echo "BUILD FAILED" >&2; return "$RKT_GRADLE_STATUS"; }
+  [ -z "${RKT_GRADLE_IDLE:-}" ] || return 0
   [ -d "${RKT_ARTIFACT%/*}" ] || mkdir -p "${RKT_ARTIFACT%/*}"
   printf 'a new build\n' >"$RKT_ARTIFACT"
   printf '%s\n' "${RKT_BUILD_SIGNER:-release}" >"$RKT_ARTIFACT.signer"
@@ -320,6 +322,12 @@ rkt_check "a new build that doesn't verify: refused the same way" \
 pushes none RKT_GRADLE_STATUS=3
 rkt_check "a build that fails: exits with its status, installing nothing" eval 'status_is 3 && installs_nothing'
 rkt_check "...saying so in plain words" eval 'rkt_says "push: the build failed (above); nothing was installed." && plain'
+pushes stale RKT_GRADLE_STATUS=3
+rkt_check "a build that fails over an old one: nothing left at RK_DEVICE_ARTIFACT to install" \
+  eval 'status_is 3 && installs_nothing && test ! -e "$artifact"'
+pushes stale RKT_GRADLE_IDLE=1
+rkt_check "a build that says it passed and wrote nothing, over an old one signed right: refused, the old one never installed" \
+  eval 'status_is 1 && rkt_says "push: the build wrote nothing at $artifact; nothing was installed." && installs_nothing && ! called adb "$opened"'
 for shell in /bin/bash bash; do
   rkt_shell="$shell" pushes none RKT_BUILD_FAILS_LATE=1
   rkt_check "$shell: the build hook runs under set -e: a failing command ends it there" \

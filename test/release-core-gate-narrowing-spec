@@ -2,77 +2,99 @@
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover a gate the
 # environment or make's options would narrow: a variable the gates read set in
-# the environment, or make told to ignore failing commands, refuses the release
-# before any check runs; a variable the Makefile doesn't name, or the one unset,
-# goes on. Its own sample app, origin and scratch folder; the setup is
-# lib/release-core-setup.sh. gh, op, security and codesign are fakes, PATH holds
+# the environment, make told to ignore failing commands or not to run them, or a
+# check with no shellcheck to run, refuses the release before any check runs; a
+# variable the Makefile doesn't name goes on. Which of make's words narrow a
+# gate is gate-record-spec's. No release here gets past its checks. Its own
+# scratch folder; the setup is lib/release-core-setup.sh, with the ready app of
+# lib/release-ready.sh. gh, op, security and codesign are fakes, PATH holds
 # nothing else but the system's, and HOME is a sandbox, so no case can reach
 # GitHub, 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-narrowing-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
+# What comes before the gates and isn't about them answers at once, in the
+# release's own shell alone: its two looks for private details, its fetch and its
+# question about the installer test, which other specs hold. Each new setting of
+# make's or the gates' would otherwise start every program of theirs again. A
+# question asked without `env` is make's own, and still asked.
+cat >>"$rkt_tmp/answers.given" <<'EOF'
+bash() { case "$*" in *"check-disclosure.sh --release"* | *"vendor-check.sh disclosure "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
+git() { case "$1" in fetch) ;; *) rkt_ask 0 git "$@" ;; esac; }
+env() { case "$*" in *"make --no-print-directory -n install-test") ;; *) rkt_ask 0 env "$@" ;; esac; }
+EOF
 
 echo "release-core: a gate the environment or make's options would narrow"
 
-# --- A gate the environment or make's options would narrow ---------------------
-
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
+# shellcheck disable=SC2034 # read by the checks' evals
+record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
+# No check ran, and nothing was packaged. Usage: before_any_check
+before_any_check() {
+  test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"
+}
+# No line of an earlier case's hooks, and no archive one that got through left,
+# which the next would reuse, asking nothing of the gates. Usage: anew
+anew() { : >"$RKT_HOOKS"; rm -rf "${app:?}/dist"; }
+# Usage: narrowed NAME WHY ASSIGNMENT...: a dry run with ASSIGNMENTs refused
+# before any check, saying WHY the checks wouldn't run.
+narrowed() {
+  local name="$1" why="$2"
+  shift 2
+  anew
+  refuses "$name" 1 "bin/release: the checks wouldn't run as their Makefile says: $why, then release again." \
+    "${signing[@]}" "$@" bin/release --dry-run
+  rkt_check "...$name: refused before any check ran or anything was packaged" before_any_check
+}
+set_in="RKT_NARROW is set in the environment. Unset RKT_NARROW"
+ignoring="make was told to ignore failing commands. Unset MAKEFLAGS"
+not_running="make was told not to run its commands. Unset MAKEFLAGS"
+
+# --- With every gate already recorded on the commit ----------------------------
+
+# The ready app's one gate, whose record it brings.
+export RKT_RELEASE_GATES=check
+rkt_check "the gate's record is there" test -f "$record"
+narrowed "a variable the gates read, every gate recorded" "$set_in" RKT_NARROW=one
+narrowed "make told to ignore failing commands, every gate recorded" "$ignoring" MAKEFLAGS=i
+narrowed "make told not to run its commands, every gate recorded" "$not_running" MAKEFLAGS=q
+
+# --- With gates to run ---------------------------------------------------------
+
+# The gate that logs each run too, or "no check ran" would be so whatever happened.
+export RKT_RELEASE_GATES="check spec-check"
 rm -rf "${records:?}"
-: >"$RKT_HOOKS"
-refuses "a variable the gates read, set in the environment" 1 \
-  "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
-  "${signing[@]}" RKT_NARROW=one bin/release --dry-run
-rkt_check "...refused before any check ran or anything was packaged" \
-  eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
-rkt_check "...nothing recorded" test ! -e "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
-refuses "a variable the gates read, set empty in the environment" 1 \
-  "RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
-  "${signing[@]}" RKT_NARROW= bin/release --dry-run
-refuses "make told to ignore failing commands, in MAKEFLAGS" 1 \
-  "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
-  "${signing[@]}" MAKEFLAGS=i bin/release --dry-run
-for option in n t q v; do
-  : >"$RKT_HOOKS"
-  why="make was told not to run its commands"
-  [ "$option" != v ] || why="make ran nothing when asked how it would run them"
-  refuses "make told not to run its commands, MAKEFLAGS=$option" 1 \
-    "bin/release: the checks wouldn't run as their Makefile says: $why. Unset MAKEFLAGS, then release again." \
-    "${signing[@]}" MAKEFLAGS="$option" bin/release --dry-run
-  rkt_check "...MAKEFLAGS=$option: refused before any check, with no archive for a later run to reuse" \
-    eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
-done
+narrowed "a variable the gates read, set in the environment" "$set_in" RKT_NARROW=one
+narrowed "a variable the gates read, set empty in the environment" "$set_in" RKT_NARROW=
+narrowed "make told to ignore failing commands, in MAKEFLAGS" "$ignoring" MAKEFLAGS=i
+# q stands for n, t and v: the release asks about each in the same one place,
+# and q alone would also fail its question about the installer test.
+narrowed "make told not to run its commands, MAKEFLAGS=q" "$not_running" MAKEFLAGS=q
+rkt_check "...nothing recorded" test ! -e "$record"
+
 mv "$fakebin/shellcheck" "$rkt_tmp/shellcheck"
-: >"$RKT_HOOKS"
+anew
 refuses "no shellcheck, which make check needs" 1 \
   "bin/release: shellcheck is missing, and the app's checks need it. Run: brew install shellcheck" \
   "${signing[@]}" bin/release --dry-run
-rkt_check "...refused before the check beside it ran" \
-  eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every"'
+rkt_check "...refused before the check beside it ran" before_any_check
 refuses "...and one that names it in RK_TOOLS" 1 "bin/package: 'shellcheck' is not installed. Run: brew install shellcheck" \
   "${signing[@]}" RK_TOOLS=shellcheck bin/release --dry-run
 mv "$rkt_tmp/shellcheck" "$fakebin/shellcheck"
-rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one bin/release --dry-run
-rkt_check "a variable the Makefile doesn't name, set: the release goes on, every gate run" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
-rm -rf "${records:?}" "${app:?}/dist"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run
-rkt_check "the variable unset: the release goes on, every gate run and make check recorded" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && test -f "$records/trees/$(git -C "$app" rev-parse "HEAD^{tree}")/check"'
-rm -rf "${app:?}/dist"
-refuses "set, with every gate already recorded on the commit" 1 \
-  "bin/release: the checks wouldn't run as their Makefile says: RKT_NARROW is set in the environment. Unset RKT_NARROW, then release again." \
-  "${signing[@]}" RKT_NARROW=one RKT_RELEASE_GATES=check bin/release --dry-run
-rkt_check "...refused before anything was packaged" eval 'rkt_not_says "==> Packaging" && test ! -e "$app/dist/$RKT_ASSET"'
-refuses "make told to ignore failing commands, in MAKEFLAGS, with every gate already recorded" 1 \
-  "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
-  "${signing[@]}" MAKEFLAGS=i RKT_RELEASE_GATES=check bin/release --dry-run
-refuses "make told not to run its commands, with every gate already recorded" 1 \
-  "make was told not to run its commands. Unset MAKEFLAGS, then release again." \
-  "${signing[@]}" MAKEFLAGS=n RKT_RELEASE_GATES=check bin/release --dry-run
+
+# Neither narrows a gate, so every one runs. A failing check of the spec's own
+# ends the run there.
+anew
+rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one RKT_CHECKS=fail-first bin/release --dry-run
+rkt_check "a variable the Makefile doesn't name set, and the one it names unset: the release goes on, every gate run" \
+  eval 'rkt_says "==> Running every check side by side: make check, make spec-check" && grep -qx checks "$RKT_HOOKS" \
+    && rkt_says "bin/release: a check failed; nothing was packaged." && rkt_not_says "wouldn'"'"'t run as their Makefile says"'
+rkt_check "...and make check recorded" test -f "$record"
 
 rkt_done release-core-gate-narrowing-spec

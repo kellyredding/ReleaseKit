@@ -23,7 +23,8 @@
 #   - rm, and ln -sfn in a link's place, take a path that is a link itself.
 # What it only reads may be anywhere, but is a file or a folder, and nothing of
 # /dev, which would be this process's own. A source that is or holds its own target
-# is "real" too.
+# is "real" too. No copy carries extended attributes, which ditto and cp do: a case
+# about one, a quarantine say, needs the real tool.
 # Usage: file-tools.pl FOLDER, its whole path
 use strict;
 use warnings;
@@ -135,11 +136,12 @@ sub copy_tree {
   chmod $mode & ~umask, $to;
   return $bad;
 }
-# As ditto copies: each mode as it was, whatever the umask.
+# As ditto copies: each mode as it was, whatever the umask, and each date but a link's.
 sub copy_exactly {
   my ($from, $to) = @_;
   my $mode = (lstat $from)[2] & 07777;
-  if (-l _) {
+  my @dates = (Time::HiRes::lstat($from))[8, 9];
+  if (-l $from) {
     my $was = umask ~$mode & 0777;
     my $made = symlink readlink($from), $to;
     my $why = $!;
@@ -147,12 +149,12 @@ sub copy_exactly {
     return $made ? 0 : fails("ditto: $to: $why");
   }
   my $bad = 0;
-  if (-d _) {
+  if (-d $from) {
     mkdir $to, 0700 or return fails("ditto: $to: $!");
     opendir my $d, $from or return fails("ditto: $from: $!");
     for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { $bad |= copy_exactly("$from/$name", "$to/$name") }
   } else { $bad = copy_bytes($from, $to, 0600, 1) }
-  chmod $mode, $to unless $bad;
+  unless ($bad) { chmod $mode, $to; Time::HiRes::utime($dates[0], $dates[1], $to) }
   return $bad;
 }
 # Calls EACH with every path at and under AT, a folder before what it holds, and
@@ -414,9 +416,13 @@ my %tool = (
   },
   ditto => sub {
     return undef unless @_ == 2 && $_[0] !~ /\A-/ && !-l $_[0] && !there($_[1]) && plain($_[1]);
-    my ($up) = $_[1] =~ m{\A(.+)/[^/]+\z};
-    return undef unless !defined $up || -d $up;
+    my ($up) = $_[1] =~ m{\A(.+)/[^/]+\z}s;
+    return undef unless (!defined $up || -d $up) && readable($_[0]);
     unless (-e $_[0]) { return fails("ditto: can't get real path for source '$_[0]'") }
+    # Looked for from where TO really is: a folder above may go by another name too.
+    my $into = Cwd::abs_path($up // '.');
+    # ditto keeps a tree's second names, which this copy would part.
+    return undef if !defined $into || into_itself($_[0], $into) || !readable_each($_[0]) || !one_name_each($_[0]);
     return copy_exactly(@_);
   },
   readlink => sub {

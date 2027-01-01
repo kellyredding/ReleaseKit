@@ -86,6 +86,8 @@ b/4'; do printf 'the bytes of %s\n' "$f" >"$f"; done
   chmod 700 ditto/tree/shut
   ln -s in/run ditto/tree/to-run
   ln -s tree ditto/to-tree
+  touch -t 202001020304.05 ditto/tree/f ditto/tree/in/run ditto/file
+  touch -t 201901020304.05 ditto/tree/in ditto/tree
   ln -s nowhere find/c/soft
   mkfifo find/c/pipe
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>CFBundleExecutable</key><string>One Two</string>' \
@@ -217,6 +219,7 @@ done
 t "ditto a folder" ditto ditto/tree ditto/tree-new
 t "ditto a file" ditto ditto/file ditto/file-new
 t "ditto nothing" ditto ditto/gone ditto/new
+for f in tree-new tree-new/f tree-new/in tree-new/in/run file-new; do t "ditto keeps the date of $f" stat -f %m "ditto/$f"; done
 t "dirname" dirname "a b/c/d.app"
 t "dirname, no folder above" dirname /a
 t "dirname, a slash doubled further up" dirname /a//b/c
@@ -459,6 +462,11 @@ ditto tree to-nothing
 ditto tree to-nothing/
 ditto f to-file
 ditto way-out new
+ditto tree tree/new
+ditto tree tree/sub/new
+ditto linked new
+ditto hard new
+ditto /dev/null new
 rkt_tool cut-short 1 f to-file
 rkt_tool cut-short 1 f hard
 cp -R tree tree/copy
@@ -493,9 +501,10 @@ for shell in "${rkt_shells[@]}"; do
   done 5<"$rkt_tmp/not-plain" 6<"$rkt_tmp/out"
   rkt_check "...and nothing outside is changed by any of them" untouched
   # The writer is for file tools that would read the pipe: they come to its end.
-  printf '%s\n' "echo x >'$archives/piped/pipe' & writer=\$!" "cp -R '$archives/piped' '$in/new'" 'kill "$writer" 2>/dev/null' 'wait "$writer"' >"$rkt_tmp/script"
+  printf '%s\n' "echo x >'$archives/piped/pipe' & writer=\$!" "cp -R '$archives/piped' '$in/new'" "ditto '$archives/piped' '$in/new'" 'kill "$writer" 2>/dev/null' 'wait "$writer"' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
   rkt_check "the real one's: cp -R of a folder that holds a pipe" rkt_says "real: cp -R $archives/piped $in/new"
+  rkt_check "the real one's: ditto of a folder that holds a pipe" rkt_says "real: ditto $archives/piped $in/new"
 
   printf '%s\n' "cd '$in'" "chmod -R 700 holds" "cp -R holds copy" "test -L copy/tree/sub" "rm -rf holds copy" \
     "ln -sfn f way-out" 'test "$(<way-out)" = inside' "rm -f way-out" "rm -rf to-file to-empty" "echo *" >"$rkt_tmp/script"

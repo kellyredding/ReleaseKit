@@ -18,6 +18,9 @@ its own names, its build and its checks; ReleaseKit holds the rest:
 - **`RULES.md`**, the rules every app's installer and release keep, and
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
+- **The git hooks** ("Git hooks"): no commit on `main`, no merge commit, the
+  rules for a commit's message and the lines it adds, and the check for
+  private details.
 
 It names no app. Every way one app differs from another is a name it sets, a
 choice it makes in `releasekit.conf`, or a hook it defines, each listed once,
@@ -34,6 +37,29 @@ breaking changes in minor versions while the major version is zero.
 
 An app moving from 0.11 changes what this touches:
 
+- **The git hooks are the kit's** ("Git hooks"): `bin/vendor` writes
+  `.githooks/pre-commit`, `commit-msg`, `pre-merge-commit` and `pre-push`, over
+  any the app had, and `vendor/ReleaseKit/bin/check` fails on one edited or
+  missing, and on any other file there. Every app gets the message rules and
+  refuses a commit on `main` and a merge commit, one that had neither rule too.
+  As it moves, an app:
+  - says in `releasekit.conf` only what differs: `main_commits=allowed` where
+    its work lands on `main`, or `git_hooks=none` to take no hooks, as a
+    repository shared with other people may. `git_hooks=none`, like any line
+    new here, goes in the same commit as the vendoring: v0.11.0 refuses a line
+    it doesn't know, and going back to it means taking the line out;
+  - moves what is its own (ids it refuses, files it skips, a check of a line)
+    into `scripts/git-hook.app.sh`, and deletes its own copy of the message
+    rules and the tests of what is now the kit's;
+  - has a `scripts/check-disclosure.sh` ("Private details"), which each hook
+    that ran it refuses without;
+  - turns the hooks on in each checkout, `git config core.hooksPath .githooks`,
+    where it didn't;
+  - copies `vendor/ReleaseKit/` too in a test of its own that copies
+    `.githooks/` into a scratch repository, and words the commits such a test
+    makes so the rules pass them;
+  - has a script of its own that read its copy of the rules, a landing's say,
+    call `git-hook range` instead.
 - **An install from a file keeps its package, and says how to go back** ("The
   way back"): `install.sh --from`, and so `APP update --local`, of a package
   signed with the release identity keeps it and its `install.sh` under
@@ -949,7 +975,8 @@ the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
 file isn't the tag's (or commit's), and, naming the line, when one of the
-app's own starts a build without `clean-env` ("What a build is given"). The app
+app's own starts a build without `clean-env` ("What a build is given"). It
+writes the app's four git hooks into `.githooks/` too ("Git hooks"). The app
 commits `vendor/ReleaseKit/` as it is and never edits it. `bin/package` builds
 `releasekit-update` from it there, so nothing is fetched to build it, offline
 included, and the vendoring is its one pin.
@@ -1101,6 +1128,121 @@ own files its scripts source, `bin/lib/app.sh` say, are sourced through a
 function, so, as an installed source does, they use no `declare` or `local`
 at their top level.
 
+### Git hooks
+
+Every app's git hooks are the kit's. `bin/vendor` writes four files into
+`.githooks/`, over an app's own hooks of those names, two lines each, and each
+runs `vendor/ReleaseKit/scripts/git-hook` with its own name.
+`vendor/ReleaseKit/bin/check` fails on one that is edited, missing or can't be
+run, and on any other file there. Each checkout turns them on once, `git config
+core.hooksPath .githooks`, which an app's `make hooks` does. git is never
+pointed at the vendored folder: a branch from before the copy lacks it, and git
+runs no hook there without a word.
+
+| Hook | What it refuses |
+|---|---|
+| `pre-commit` | a commit on `main`; what the check for private details finds in what is staged; the commit that finishes a merge stopped on a conflict; an added line that breaks a rule |
+| `commit-msg` | a message that breaks a rule; what the check finds in it |
+| `pre-merge-commit` | a merge commit |
+| `pre-push` | what the check finds in any commit, message, branch or tag going out |
+
+Every refusal ends with a line naming the hook.
+
+git runs neither `pre-commit` nor `commit-msg` for a `git cherry-pick`,
+`git revert` or `git am` that applies cleanly, nor for `git am --continue`, so
+each of these can still commit on `main`. After a conflict, `git cherry-pick
+--continue`, `git revert --continue` and `git commit` run `pre-commit`, which
+refuses there.
+
+**The rules every app keeps:**
+
+- A subject of 72 characters at most, `<type>(<scope>): <description>`, the
+  type one of `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test` and
+  `chore`, the scope optional.
+- A body line of 80 characters at most.
+- No words in a message that mean nothing once merged: `PR #`, "stacked on",
+  "in the next PR" and its like, "added in PR", "before PR", "after PR", "This
+  commit" (or change, PR, branch), `Phase `, "v2 plan", "pitch line", "per plan
+  §" or "per plan v2".
+- No attribution: a `Co-Authored-By:` line, "Generated with", or an
+  assistant's no-reply address. A program's name alone is fine.
+- No added line holding "Phase 2", "PR #4", "per plan v2" or "per plan §", or
+  "v2 plan".
+
+A message's comment lines and a verbose commit's diff aren't read, and a
+subject git writes (`Merge `, `fixup! `, `squash! `, `amend! `, `Revert "`,
+`Reapply "`) lets its whole message through. Of a commit's lines, only those it
+adds are read, in files added, changed or renamed, so an older line stays until
+its code is next touched. Markdown and `vendor/ReleaseKit/` are never read.
+
+**The choices,** in `releasekit.conf`. `main_commits=allowed` lets a repository
+whose work lands on `main` commit there, as ReleaseKit's own does.
+`git_hooks=none` is an app with no hooks, such as a repository shared with other
+people: `bin/vendor` writes none and removes any of the kit's it finds, and
+`bin/check` looks at none. It is the only way to have none: a missing file is a
+failure, never a choice. No choice lets a merge commit through.
+
+**The private details** in the three hooks that look for them are the app's
+own check's, `scripts/check-disclosure.sh` ("Private details"). Without it each
+of the three refuses, saying so.
+
+**The app's half** is optional, `scripts/git-hook.app.sh`: bash that sets
+names and may define one function, sourced by each hook and by the range mode.
+
+```bash
+# scripts/git-hook.app.sh
+
+# Each list of ids is a pattern (bash's extended regular expression) and then
+# its sentence, in turn; %s in a sentence is what was found. An id is matched as
+# a word of its own, and the examples pass.
+RK_COMMIT_MESSAGE_IDS=('job-[0-9a-f]{8}' 'job id %s; say why in words')
+RK_COMMIT_LINE_IDS=('job-[0-9a-f]{8}' 'job id %s: only one machine knows it; say why in words')
+RK_COMMIT_ID_EXAMPLES=(job-00000000)
+# Files by glob from the repository's root, a * taking any folders too.
+RK_COMMIT_SKIP_FILES=('test/fixtures/*' bin/test-words)
+RK_COMMIT_COMMENT_FILES=('spec/*')
+
+# A check of the app's own on each added line.
+rk_commit_line() {
+  local branch='Branch [0-9]+ of [0-9]+'
+  [[ ! $2 =~ $branch ]] ||
+    rk_commit_refuse "\"${BASH_REMATCH[0]}\" means nothing once merged"
+  case "$2" in
+    *fit"("*) rk_commit_refuse "a focused test in $1 would run alone" ;;
+  esac
+}
+```
+
+- **Skipped files** are left out of the rules for added lines alone; the check
+  for private details has its own half.
+- **Comment files** are read in their comments alone, for tests whose strings
+  are data: from `#` (never `#{`) outside a string, or `//` in `.swift`, `.kt`,
+  `.kts`, `.java`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx`, `.c`, `.h`,
+  `.m`, `.mm`, `.go` and `.rs` files, and whole for a line of a `/* */` block.
+- **`rk_commit_line FILE TEXT`** is called for each added line the rules read,
+  with its file and its text, the comment alone in a comment file. It calls
+  `rk_commit_refuse SENTENCE` for each thing wrong, which prints the file, the
+  line and the sentence, and it returns 0: any other status refuses the commit,
+  saying the check failed. It runs under `set -euo pipefail`, and is called for
+  every line, so it looks cheaply first.
+- A half that doesn't load, or holds a pattern bash can't read, refuses. Once
+  it is loaded the kit sets `set -euo pipefail` again.
+- A half sets no trap, since one could let a commit through unchecked: calling
+  `trap`, as it loads or in `rk_commit_line`, refuses.
+
+**A range of commits,** for a landing script, which `--no-verify` can't get
+past:
+
+```bash
+vendor/ReleaseKit/scripts/git-hook range BASE [TIP]    # TIP is HEAD when left out
+```
+
+It holds each commit of `BASE..TIP` to the message rules, and refuses a merge
+commit among them, then holds the lines added from where the two part to `TIP`
+to the rules for lines. It names a commit by its id alone, and doesn't run the
+check for private details, which a landing calls itself. It exits 0 for clean,
+1 for a refusal and 2 for what it couldn't read.
+
 ### Private details
 
 An app whose repository others can read keeps private details out of it with
@@ -1214,7 +1356,8 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
 - **It exits** 0 for clean, 1 for a find, and 2 when anything couldn't be
   searched, which is never clean.
 
-The app calls it in four places:
+The kit's hooks call it at a commit and a push ("Git hooks"): `--staged`,
+`--message` and `--push`. The app calls it in two places of its own:
 
 ```make
 audit:                       # every file git doesn't ignore, as it is now
@@ -1222,12 +1365,6 @@ audit:                       # every file git doesn't ignore, as it is now
 ```
 
 ```bash
-# .githooks/pre-commit: what's staged
-exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --staged >&2
-# .githooks/commit-msg: the message
-exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --message "$1" >&2
-# .githooks/pre-push: every commit, branch and tag going out
-exec "$(git rev-parse --show-toplevel)/scripts/check-disclosure.sh" --push "$1" >&2
 # its landing script, before anything moves: each commit origin doesn't have yet,
 # landed here before or not, by the app's own list, whatever the shell names;
 # with none, --commits has nothing to read and refuses
@@ -3525,9 +3662,12 @@ a build tool's daemon.
     grant the app holds"), so an install names a grant macOS no longer
     matches to its signature. An app that keeps its own `install.sh` keeps
     its own check.
-16. If others can read the repository, write `scripts/check-disclosure.app.sh`
-    and call `scripts/check-disclosure.sh` from `make check`, the three hooks
-    and the landing script ("Private details").
+16. Write `scripts/check-disclosure.app.sh`, which the kit's hooks run, and
+    call `scripts/check-disclosure.sh` from `make check` and the landing script
+    ("Private details"). Turn the hooks on, `git config core.hooksPath
+    .githooks` in `make hooks`, say in `releasekit.conf` only what differs
+    (`main_commits`, or `git_hooks=none`), and write
+    `scripts/git-hook.app.sh` only for rules of the app's own ("Git hooks").
 17. If the app has a developer install of its own (a Makefile's `install`
     target that copies a checkout's build into place), run
     `vendor/ReleaseKit/scripts/install-guard` first in it, with `--live` for
@@ -3558,6 +3698,10 @@ reaches ReleaseKit.
 | `RK_ARCHS` | package, release, installer | no (`arm64`) | the architectures it runs on, `arm64`, `x86_64` or both: the installer refuses any other machine, and the release description names them ("Apple Silicon or Intel"). Set, packaging and release verification refuse any Mach-O file of an artifact without a slice for each (others are allowed), and any slice built for a newer macOS than `RK_MIN_MACOS` (`vtool -show-build`'s `minos`), or a bundle whose `LSMinimumSystemVersion` is newer, compared as versions (`15.0` is 15; an older floor runs, so it is never an exact match), `vtool` joining the tools checked; unset, nothing is checked. The manifest's `archs` either way. An app's own check of each binary's slices is replaced by it. With an assembled installer it is set once, in `install.app.sh`, where `bin/package` and `bin/release` read it, as `RK_MIN_MACOS` is: the build, the release and the installer never disagree on it |
 | `RK_PRIVATE_LISTS` | `check-disclosure.sh`, set in its app's half | no | the app's lists of private words, each `KIND\|VARIABLE\|FILE\|words or patterns\|any-case or exact-case` ("Private details") |
 | `RK_NO_PRIVATE_LIST` | `check-disclosure.sh`, from the environment | no | `1` for one run by hand, or one commit, on a machine with no such list. No app sets it |
+| `RK_COMMIT_MESSAGE_IDS`, `RK_COMMIT_LINE_IDS` | git hooks, set in the app's half | no (none) | ids refused in a commit's message, or on an added line, each matched as a word of its own: a bash array, a pattern and then its sentence in turn ("Git hooks") |
+| `RK_COMMIT_ID_EXAMPLES` | git hooks, set in the app's half | no (none) | made-up ids that pass, a bash array |
+| `RK_COMMIT_SKIP_FILES` | git hooks, set in the app's half | no (none) | globs of files whose added lines aren't read, a bash array |
+| `RK_COMMIT_COMMENT_FILES` | git hooks, set in the app's half | no (none) | globs of files whose added lines are read in their comments alone, a bash array |
 | `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very tree ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | its builds: a make target for each program and bundle it ships, whose paths `rk_build` prints, and for one only `rk_after_build` runs (a smoke test's, say), in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the others, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, named with its log, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
@@ -3684,8 +3828,8 @@ runs may write there itself, `>&3`, as may a gate's make target that
 ### Choices: `releasekit.conf`
 
 At the app's root, optional, one `KEY=VALUE` a line, with `#` comments.
-bin/vendor, `bin/check`, `bin/package`, `bin/release` and `sign.sh` each refuse
-a line they don't know, naming it.
+bin/vendor, `bin/check`, `bin/package`, `bin/release`, `sign.sh` and the git
+hooks each refuse a line they don't know, naming it.
 
 | Choice | Values | Default | What it says |
 |---|---|---|---|
@@ -3694,6 +3838,8 @@ a line they don't know, naming it.
 | `hardened_runtime` | `none`, `bundles`, `all` | `none` | what is signed with the hardened runtime: nothing, bundles and their nested code, or every artifact; verification holds each signature to it both ways |
 | `fetch` | `gh`, `curl` | `gh` | how a release installs: through a signed-in `gh` (a private repository's), or through `curl` from a public repository's raw `install.sh` and the release's download URLs. It decides the release description's install steps and whether they say `gh` is needed, what the assembled installer fetches with (assemble again after changing it), and what the vendored `test/installer` holds an installer to. and how the app's `update`, `releasekit-update`, fetches `install.sh` |
 | `local_sign` | `op`, `auto` | `op` | how `bin/package --local` signs without `--sign`, `APP update --local` included: with the release identity or not at all (`op`, every app's default, bundle or not: refused before building when there is neither `op` nor a key source hook, the app's own or an installed one that is ready, which is then asked for the key); or with the release identity when `op` is installed or, without it, when the key source could take this signing now (`rk_key_source_can_take`), ad hoc otherwise (`auto`, which never refuses for want of `op`, for an app that wants that fallback). `--sign adhoc` still signs ad hoc |
+| `git_hooks` | `kit`, `none` | `kit` | whether bin/vendor writes the kit's git hooks into `.githooks/` and `bin/check` holds them there ("Git hooks"); `none` is the one way an app has no hooks |
+| `main_commits` | `refused`, `allowed` | `refused` | whether a commit may be made on `main`, as in a repository whose work lands there |
 
 ### Hooks
 
@@ -3730,6 +3876,7 @@ alone.
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_disclosure_kinds` | `check-disclosure.sh` | once, before it searches | calls `rk_disclosure_kind` and its like for each kind of detail ("Private details"); required in an app's half |
 | `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found. It is printed after any find, so have it say that a listed word is taken out and never added to any file in the repository, since only an `allowed:` line in the private list itself excuses one, and that allowing a value in the app's half is only for a find by its shape; it has to succeed, or the check ends 2 in place of 1 |
+| `rk_commit_line FILE TEXT` | git hooks (`pre-commit`, `git-hook range`), defined in the app's half; optional | for each added line the rules read, its comment alone in a comment file | calls `rk_commit_refuse SENTENCE` for each thing wrong, and returns 0; any other status refuses ("Git hooks") |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
 | `rk_device_connect [ARG]...` | `device-push.sh` | first, given the push script's arguments, in a subshell under `set -e`; optional | prints the device's serial, then a tab and its name, on stdout; non-zero ends the push with its status, unchanged |

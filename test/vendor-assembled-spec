@@ -3,8 +3,9 @@
 # bin/vendor and the vendored bin/check and bin/assemble, for an assembled
 # installer, with the vendored installer test reading the app's wrapped
 # setting. Then ReleaseUpdate's vendored source, built by path with the network
-# out of reach. Its parts run side by side (rkt_parts), each this spec again
-# with RKT_PART naming it; the setup is lib/vendor-setup.sh.
+# out of reach, and the git hooks bin/vendor writes, as bin/check holds them.
+# Its parts run side by side (rkt_parts), each this spec again with RKT_PART
+# naming it; the setup is lib/vendor-setup.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-assembled-spec.XXXXXX")"
@@ -13,7 +14,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/vendor-assembled-spec" vendor by-path
+  rkt_parts "$here/vendor-assembled-spec" vendor by-path hooks
   rkt_done vendor-assembled-spec
   exit
 fi
@@ -120,11 +121,11 @@ rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA25
     && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local" && ! grep -Eq "[.]k""x|[.]gitignore" "$app/vendor/ReleaseKit/SHA256SUMS"'
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op git_hooks=kit main_commits=refused "
 mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
 rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
 rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op "
+  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op git_hooks=kit main_commits=refused "
 mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_check "vendors: no self-test, fixture or sample" \
   test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
@@ -300,6 +301,101 @@ rkt_check "what it built is the update command" \
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 rm -rf "${app:?}/tools"
+}
+
+# --- The git hooks ----------------------------------------------------------------
+
+part_hooks() {
+echo "bin/vendor and bin/check: the git hooks"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+hooks=(pre-commit commit-msg pre-merge-commit pre-push)
+# The two lines of the hook NAME. Usage: two_lines NAME
+two_lines() {
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
+}
+# shellcheck disable=SC2329 # rkt_check calls it
+kits() {
+  local name
+  for name in "${hooks[@]}"; do
+    test -x "$app/.githooks/$name" && cmp -s <(two_lines "$name") "$app/.githooks/$name" || return 1
+  done
+}
+# shellcheck disable=SC2329 # rkt_check calls it
+none_written() {
+  local name
+  for name in "${hooks[@]}"; do test ! -e "$app/.githooks/$name" || return 1; done
+}
+rkt_check "writes the four, two lines each calling the vendored script, and can be run" kits
+rkt_check "...and no other file in .githooks/" test "$(find "$app/.githooks" -mindepth 1 | wc -l | tr -d ' ')" = 4
+rkt_check "...and the script they call is vendored, and can be run" test -x "$app/vendor/ReleaseKit/scripts/git-hook"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "bin/check passes them" test "$rkt_status" = 0
+
+# Usage: hook_fails NAME SAYS
+hook_fails() {
+  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_check "$1: bin/check fails, naming it" eval 'test "$rkt_status" = 1 && rkt_says "'"$2"'"'
+}
+echo 'exit 0' >>"$app/.githooks/pre-push"
+hook_fails "a hook edited" "vendor-check: .githooks/pre-push differs from ReleaseKit v0.0.0's: vendor again"
+rm -f "${app:?}/.githooks/pre-push"
+hook_fails "a hook missing" "vendor-check: .githooks/pre-push is missing: vendor again, or set git_hooks=none"
+two_lines pre-push >"$app/.githooks/pre-push"
+chmod 644 "$app/.githooks/pre-push"
+hook_fails "a hook git would pass over, not executable" "vendor-check: .githooks/pre-push can't be run, so git passes it over"
+chmod 755 "$app/.githooks/pre-push"
+printf '#!/bin/sh\n' >"$app/.githooks/prepare-commit-msg"
+hook_fails "an extra file" "vendor-check: .githooks/prepare-commit-msg isn't one of ReleaseKit's hooks"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "bin/vendor over it: vendors, keeps the file and says bin/check fails until it is gone" \
+  eval 'test "$rkt_status" = 0 && test -f "$app/.githooks/prepare-commit-msg" && rkt_says "bin/vendor: .githooks/prepare-commit-msg isn'"'"'t one of ReleaseKit'"'"'s hooks: vendor/ReleaseKit/bin/check fails until it is gone."'
+rm -f "${app:?}/.githooks/prepare-commit-msg"
+
+# An app's own hooks, from before: written over, and a link not followed.
+printf '#!/bin/sh\nexit 0\n' >"$app/.githooks/pre-commit"
+printf 'a file of the app'"'"'s\n' >"$rkt_tmp/linked"
+ln -sf "$rkt_tmp/linked" "$app/.githooks/commit-msg"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "bin/vendor writes over a hook the app had, and replaces a link without writing through it" \
+  eval 'test "$rkt_status" = 0 && kits && test ! -L "$app/.githooks/commit-msg" && test "$(cat "$rkt_tmp/linked")" = "a file of the app'"'"'s"'
+
+# The vendored hooks, through git itself.
+rkt_git -C "$app" init -q
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "chore: start"
+git -C "$app" config core.hooksPath .githooks
+git_env=(env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Example
+  GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com)
+rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
+rkt_check "a commit on main in the vendored app: refused by the vendored script" \
+  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; never commit on main"'
+git -C "$app" switch -q -c side
+rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
+rkt_check "an app with hooks and no check for private details: refused, saying what is missing" \
+  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; scripts/check-disclosure.sh isn'"'"'t here to run"'
+rm -rf "${app:?}/.git"
+
+# git_hooks=none: none written, and an app's own left as they are.
+printf 'git_hooks=none\n' >>"$app/releasekit.conf"
+printf '#!/bin/sh\n# the app'"'"'s own\n' >"$app/.githooks/pre-commit"
+cp "$app/.githooks/pre-commit" "$rkt_tmp/own-hook"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "git_hooks=none after the kit's were written: bin/vendor takes the kit's away" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$app/.githooks/commit-msg" -a ! -e "$app/.githooks/pre-push" -a ! -e "$app/.githooks/pre-merge-commit"'
+rkt_check "...and leaves one the app wrote" cmp -s "$rkt_tmp/own-hook" "$app/.githooks/pre-commit"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and bin/check passes, looking at none" test "$rkt_status" = 0
+fresh_app "$app"
+printf 'git_hooks=none\n' >>"$app/releasekit.conf"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "an app that takes no hooks gets none" eval 'test "$rkt_status" = 0 && none_written && test ! -e "$app/.githooks"'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and passes" test "$rkt_status" = 0
+sed -i '' '/^git_hooks=none$/d' "$app/releasekit.conf"
+hook_fails "the setting taken out, not vendored again: the missing hooks" "vendor-check: .githooks/pre-commit is missing"
 }
 
 "part_${RKT_PART//-/_}"

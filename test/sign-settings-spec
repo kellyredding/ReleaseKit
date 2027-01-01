@@ -159,7 +159,7 @@ settings_of() {
 settings_of 'hardened_runtime=all=x\n'
 rkt_check "a value holding =: refused, naming the line" grep -qxF "spec: releasekit.conf: not a setting: hardened_runtime=all=x" "$rkt_tmp/out"
 rkt_check "a refusal names every setting and the values it takes" \
-  grep -qxF "spec: it takes installer=assembled|own, wrapped=true|false, hardened_runtime=none|bundles|all, fetch=gh|curl, local_sign=op|auto" "$rkt_tmp/out"
+  grep -qxF "spec: it takes installer=assembled|own, wrapped=true|false, hardened_runtime=none|bundles|all, fetch=gh|curl, local_sign=op|auto, git_hooks=kit|none, main_commits=refused|allowed" "$rkt_tmp/out"
 settings_of 'hardened_runtime=all \n'
 rkt_check "a value with a trailing space: refused, naming the line" grep -qxF "spec: releasekit.conf: not a setting: hardened_runtime=all " "$rkt_tmp/out"
 settings_of 'hardened_runtime=all\r\n'

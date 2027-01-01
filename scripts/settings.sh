@@ -10,6 +10,8 @@
 #   hardened_runtime=none|bundles|all  default none
 #   fetch=gh|curl                      default gh
 #   local_sign=op|auto                 default op
+#   git_hooks=kit|none                 default kit
+#   main_commits=refused|allowed       default refused
 
 # The app's name in words, the same in every core and every file another app
 # installs (an approval source's lines): RK_DISPLAY_NAME, else RK_TOOL, else
@@ -23,7 +25,9 @@ rk_settings_known() {
     'wrapped true false' \
     'hardened_runtime none bundles all' \
     'fetch gh curl' \
-    'local_sign op auto'
+    'local_sign op auto' \
+    'git_hooks kit none' \
+    'main_commits refused allowed'
 }
 
 # The architectures RK_ARCHS lists (default arm64) as people know them, joined

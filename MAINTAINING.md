@@ -21,9 +21,12 @@ very text stand by itself though it holds a name: this repository's URL,
 file the workspace tool keeps at the root.
 
 **Turn the hooks on once in each checkout:** `git config core.hooksPath
-.githooks`. The commit hooks check what is staged and the message. The push
-hook checks every commit going out (its message, people, file names and added
-lines) and each branch's and tag's name, since a push can't be taken back.
+.githooks`. They are the ones every app takes (`README.md`, "Git hooks"), run
+from `scripts/git-hook`, with this repository's `releasekit.conf` allowing
+commits on `main` and `bin/check-disclosure` as its check for private details.
+The commit hooks check what is staged and the message. The push hook checks
+every commit going out (its message, people, file names and added lines) and
+each branch's and tag's name, since a push can't be taken back.
 
 It refuses private details too: an email address, a network address, a
 1Password account host or a vault named in an `op://` reference, a tailnet or
@@ -65,6 +68,9 @@ only one app takes, and never an app's name.
   `vendor/ReleaseKit/bin/full-check` (`README.md`, "In every app"). An app with an assembled installer edits `install.app.sh`
   and runs `vendor/ReleaseKit/bin/assemble`; one that keeps its own
   `install.sh` says `installer=own` in its `releasekit.conf`.
+- **The git hooks,** which `bin/vendor` writes into `APP/.githooks/`, each
+  calling the vendored `scripts/git-hook`, unless `releasekit.conf` says
+  `git_hooks=none`.
 - **`releasekit-update`**, every app's `update` command, which the app's
   `bin/package` builds from the vendored source (`Package.swift` and
   `Sources/`, `ReleaseUpdate` inside) and ships as a helper. No app keeps an

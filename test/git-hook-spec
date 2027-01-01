@@ -1,0 +1,904 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check, and each stand-in, is expanded when it runs
+# scripts/git-hook through git itself: real commits, merges and pushes in
+# throwaway repositories whose .githooks are what bin/vendor writes, each rule
+# held both ways, under /bin/bash and under the bash running this. The check for
+# private details is a stand-in that logs its words (disclosure-boundary-spec
+# runs the real one through these hooks). Then ReleaseKit's own hooks, and the
+# README's account of all of it. vendor-assembled-spec holds what bin/vendor
+# writes and what bin/check refuses.
+#
+# The words the hooks refuse are put together as this runs, so that ReleaseKit's
+# own hooks don't refuse this file.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-git-hook-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves git-hook-spec
+rkt_half_setup
+
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+export HOME="$rkt_tmp/home" GIT_CONFIG_GLOBAL="$rkt_tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=:
+mkdir -p "$HOME"
+printf '%s\n' '[user]' '  name = Example' '  email = example@example.com' '[init]' '  defaultBranch = main' \
+  '[maintenance]' '  auto = false' '[gc]' '  auto = 0' >"$GIT_CONFIG_GLOBAL"
+export RKT_CHECK_LOG="$rkt_tmp/check.log" RKT_SEEN="$rkt_tmp/seen"
+
+phase="Pha""se" pr="PR #""" plan="pl""an"
+
+# A repository as an app's is: the kit's copy, the four hooks bin/vendor writes
+# and a stand-in check, on development, with main at the same commit.
+base="$rkt_tmp/base"
+mkdir -p "$base/vendor/ReleaseKit/scripts" "$base/scripts"
+cp "$rkt_root/scripts/git-hook" "$rkt_root/scripts/settings.sh" "$rkt_root/scripts/vendor-check.sh" \
+  "$base/vendor/ReleaseKit/scripts/"
+bash "$base/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$base"
+cat >"$base/scripts/check-disclosure.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RKT_CHECK_LOG"
+[ "${1:-}" != --push ] || cat >>"$RKT_CHECK_LOG"
+[ "${RKT_CHECK_FAILS:-}" != "${1:-}" ] || { echo "stand-in check: found" >&2; exit 1; }
+EOF
+chmod +x "$base/scripts/check-disclosure.sh"
+git -C "$base" init -q -b development
+rkt_git -C "$base" add -A
+rkt_git -C "$base" commit -qm "chore: start"
+git -C "$base" branch main
+git -C "$base" config core.hooksPath .githooks
+
+# A fresh repository in r, on a branch "side", with releasekit.conf holding each
+# LINE. Usage: repo [LINE...]
+repos=0
+repo() {
+  repos=$((repos + 1))
+  r="$rkt_tmp/repo$repos"
+  rkt_clone "$base" "$r"
+  if [ $# -gt 0 ]; then
+    printf '%s\n' "$@" >"$r/releasekit.conf"
+    rkt_git -C "$r" add -A
+    rkt_git -C "$r" commit -qm "chore: choose"
+    git -C "$r" branch -f main
+  fi
+  git -C "$r" switch -q -c side
+}
+# The app's half, from stdin, committed with no hook.
+half() {
+  cat >"$r/scripts/git-hook.app.sh"
+  rkt_git -C "$r" add -A
+  rkt_git -C "$r" commit -qm "chore: the app's half"
+}
+at() { git -C "$r" rev-parse "${1:-HEAD}"; }
+# Commits whatever is staged, or nothing, with MESSAGE (printf's %b), its output
+# in $rkt_tmp/out; before is where HEAD was.
+commit() {
+  before="$(at)"
+  printf '%b' "$1" >"$rkt_tmp/msg"
+  rkt_run "$r" git commit -q --allow-empty -F "$rkt_tmp/msg"
+}
+# Adds each LINE to FILE and commits it. Usage: add FILE LINE...
+add() {
+  mkdir -p "$(dirname "$r/$1")"
+  printf '%s\n' "${@:2}" >>"$r/$1"
+  git -C "$r" add -A
+  commit "test: add a line"
+}
+undo() {
+  git -C "$r" reset -q --hard
+  git -C "$r" clean -qfd
+}
+said() {
+  local words
+  for words in "$@"; do rkt_says "$words" || return 1; done
+}
+# The last commit was refused, saying each WORDS, and HEAD stayed.
+refused() { [ "$rkt_status" != 0 ] && [ "$(at)" = "$before" ] && said "$@"; }
+went_through() {
+  [ "$rkt_status" = 0 ] && [ "$(at)" != "$before" ] && return 0
+  sed 's/^/        /' "$rkt_tmp/out" >&2
+  return 1
+}
+merges() { git -C "$r" rev-list --merges --count HEAD; }
+
+main_says="never commit on main, not even a version bump"
+merge_says="history stays linear, so nothing is merged"
+# Each refusal, whole: the kit's words alone, whatever the app.
+main_line="pre-commit: refused; never commit on main, not even a version bump. main moves only by fast-forwarding to development at a release: commit on a feature branch off development"
+merge_line="pre-merge-commit: refused; history stays linear, so nothing is merged. Run git merge --abort, then rebase instead, and bring a branch up only with git merge --ff-only"
+message_line="commit-msg: refused; reword the message (it's kept in .git/COMMIT_EDITMSG) and commit again"
+lines_line="pre-commit: refused; change the lines above and commit again"
+private_line="pre-commit: refused by the disclosure audit"
+# The last command's output has LINE, and nothing else on that line.
+whole() { grep -qxF -- "$1" "$rkt_tmp/out" && return 0; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+# The last command exited 0.
+ran() { [ "$rkt_status" = 0 ] && return 0; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+
+for shell in "${rkt_shells[@]}"; do
+  mkdir -p "$rkt_tmp/shell$repos"
+  ln -sf "$shell" "$rkt_tmp/shell$repos/bash"
+  real_path="$PATH"
+  PATH="$rkt_tmp/shell$repos:$PATH"
+  export PATH
+  hash -r
+  with="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+
+  echo "git-hook, no commit on main ($with)"
+  repo
+  git -C "$r" switch -q main
+  commit "chore: bump the version"
+  rkt_check "$with: a commit on main: refused by pre-commit, before the check for private details" \
+    eval 'refused "pre-commit: refused; $main_says" "feature branch off development" && ! grep -q staged "$RKT_CHECK_LOG" 2>/dev/null'
+  rkt_check "$with: ...in the kit's words, whole" whole "$main_line"
+  git -C "$r" switch -q side
+  commit "fix: x"
+  rkt_check "$with: ...and on another branch: goes through" went_through
+  repo main_commits=allowed
+  git -C "$r" switch -q main
+  commit "chore: bump the version"
+  rkt_check "$with: main_commits=allowed: a commit on main goes through" went_through
+  repo main_commits=refused
+  git -C "$r" switch -q main
+  commit "chore: x"
+  rkt_check "$with: main_commits=refused, written out: refused" refused "pre-commit: refused; $main_says"
+
+  echo "git-hook, the first commit of an empty repository ($with)"
+  empty="$rkt_tmp/empty$repos"
+  mkdir -p "$empty"
+  (cd "$base" && tar -cf - .githooks vendor scripts) | tar -xf - -C "$empty"
+  git -C "$empty" init -q -b main
+  git -C "$empty" config core.hooksPath .githooks
+  git -C "$empty" add -A
+  rkt_run "$empty" git commit -qm "chore: start"
+  rkt_check "$with: on main: refused" eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; $main_says" && ! git -C "$empty" rev-parse -q --verify HEAD >/dev/null'
+  git -C "$empty" symbolic-ref HEAD refs/heads/development
+  echo "// $phase 2" >"$empty/a.js"
+  git -C "$empty" add -A
+  rkt_run "$empty" git commit -qm "chore: start"
+  rkt_check "$with: its lines are read, with no commit to compare against" eval 'test "$rkt_status" != 0 && rkt_says "a.js:1: "'
+  git -C "$empty" rm -q -f a.js
+  rkt_run "$empty" git commit -qm "chore: start"
+  rkt_check "$with: on another branch: goes through" eval 'test "$rkt_status" = 0 && git -C "$empty" rev-parse -q --verify HEAD >/dev/null'
+  git -C "$empty" switch -q --orphan main
+  mkdir -p "$empty"
+  (cd "$base" && tar -cf - .githooks vendor scripts) | tar -xf - -C "$empty"
+  echo main_commits=allowed >"$empty/releasekit.conf"
+  git -C "$empty" add -A
+  rkt_run "$empty" git commit -qm "chore: start"
+  rkt_check "$with: on main, allowed: goes through" eval 'test "$rkt_status" = 0 && test "$(git -C "$empty" rev-list --count main)" = 1'
+
+  echo "git-hook, a linked worktree ($with)"
+  repo
+  git -C "$r" worktree add -q "$r.main" main
+  git -C "$r" worktree add -q -b aside "$r.aside" development
+  first="$r"
+  r="$first.main"
+  commit "chore: x"
+  rkt_check "$with: a worktree on main: refused" refused "pre-commit: refused; $main_says"
+  r="$first.aside"
+  commit "fix: x"
+  rkt_check "$with: a worktree on another branch: goes through" went_through
+  commit "Fixed stuff"
+  rkt_check "$with: ...its messages are held to the rules" refused "commit-msg: refused; reword the message"
+  add w.js "// $phase 2"
+  rkt_check "$with: ...and its lines" refused "w.js:1: " "pre-commit: refused; change the lines above"
+
+  echo "git-hook, an amend and a rebase ($with)"
+  repo
+  add one.txt one
+  before="$(at)"
+  rkt_run "$r" git commit -q --amend -m "Fixed stuff"
+  rkt_check "$with: an amend with a message that breaks a rule: refused" refused "commit-msg: refused"
+  rkt_run "$r" git commit -q --amend -m "fix: reworded"
+  rkt_check "$with: ...with one that doesn't: goes through" went_through
+  echo "// $phase 2" >"$r/two.js"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" git commit -q --amend --no-edit
+  rkt_check "$with: an amend that adds a refused line: refused" refused "two.js:1: "
+  undo
+  git -C "$r" switch -q main
+  before="$(at)"
+  rkt_run "$r" git commit -q --amend --no-edit
+  rkt_check "$with: an amend on main: refused" refused "pre-commit: refused; $main_says"
+
+  git -C "$r" switch -q development
+  rkt_git -C "$r" commit -q --allow-empty -m "chore: development moves"
+  git -C "$r" switch -q side
+  before="$(at)"
+  rkt_run "$r" git rebase -q development
+  rkt_check "$with: a rebase of a branch: goes through" eval 'went_through && test "$(at HEAD~1)" = "$(at development)"'
+  git -C "$r" switch -q -C main development
+  rkt_run "$r" git rebase -q --force-rebase HEAD~1
+  rkt_check "$with: a rebase of main itself: goes through" \
+    eval 'test "$rkt_status" = 0 && test "$(git -C "$r" symbolic-ref --short HEAD)" = main'
+  git -C "$r" switch -q side
+  printf '%s\n' '#!/bin/sh' 'echo "Fixed stuff" >"$1"' >"$rkt_tmp/editor"
+  chmod +x "$rkt_tmp/editor"
+  rkt_run "$r" env GIT_SEQUENCE_EDITOR="sed -i '' 's/^pick/reword/'" GIT_EDITOR="$rkt_tmp/editor" git rebase -q -i HEAD~1
+  rkt_check "$with: a reword in a rebase that breaks a rule: refused by commit-msg" \
+    eval 'test "$rkt_status" != 0 && rkt_says "commit-msg: refused"'
+  git -C "$r" rebase --abort
+  git -C "$r" switch -q -c left development
+  add c.txt left
+  git -C "$r" switch -q -c right development
+  add c.txt right
+  git -C "$r" rebase -q left >/dev/null 2>&1 || true
+  echo both >"$r/c.txt"
+  git -C "$r" add c.txt
+  before="$(at)"
+  rkt_run "$r" git rebase --continue
+  rkt_check "$with: a rebase continued after a conflict: goes through" eval 'test "$rkt_status" = 0 && test "$(at HEAD~1)" = "$(at left)"'
+
+  echo "git-hook, merge commits ($with)"
+  repo
+  add s.txt side
+  git -C "$r" switch -q development
+  rkt_git -C "$r" commit -q --allow-empty -m "chore: development moves"
+  before="$(at)"
+  rkt_run "$r" git merge --no-ff --no-edit side
+  rkt_check "$with: a merge: refused by pre-merge-commit, which says to rebase" \
+    refused "pre-merge-commit: refused; $merge_says" "git merge --ff-only"
+  rkt_check "$with: ...in the kit's words, whole" whole "$merge_line"
+  git -C "$r" merge --abort
+  git -C "$r" switch -q main
+  before="$(at)"
+  rkt_run "$r" git merge -q --ff-only development
+  rkt_check "$with: a fast-forward of main makes no commit: goes through" eval 'went_through && test "$(merges)" = 0'
+  before="$(at)"
+  rkt_run "$r" git merge --no-ff --no-edit side
+  rkt_check "$with: a merge commit on main: refused" refused "pre-merge-commit: refused; $merge_says"
+  git -C "$r" merge --abort
+  repo main_commits=allowed
+  add s.txt side
+  git -C "$r" switch -q main
+  before="$(at)"
+  rkt_run "$r" git merge --no-ff --no-edit side
+  rkt_check "$with: a repository that works on main is told the same, naming no development" \
+    eval 'refused && whole "$merge_line" && rkt_not_says development'
+
+  # A merge that stopped on a conflict, finished by git commit.
+  repo
+  add c.txt side
+  git -C "$r" switch -q -c other development
+  add c.txt other
+  git -C "$r" switch -q side
+  git -C "$r" merge --no-edit other >/dev/null 2>&1 || true
+  echo both >"$r/c.txt"
+  git -C "$r" add c.txt
+  commit "chore: join the two"
+  rkt_check "$with: the commit that finishes a merge: refused by pre-commit" \
+    eval 'refused && whole "pre-commit: ${merge_line#pre-merge-commit: }"'
+
+  # The advice, followed as it is printed: abort, rebase, then fast-forward.
+  echo "git-hook, the merge refusal's advice ($with)"
+  repo
+  add s.txt side
+  git -C "$r" switch -q development
+  add d.txt development
+  git -C "$r" switch -q side
+  before="$(at)"
+  rkt_run "$r" git merge --no-edit development
+  rkt_check "$with: a refused merge leaves it open" \
+    eval 'refused "pre-merge-commit: refused" && git -C "$r" rev-parse -q --verify MERGE_HEAD >/dev/null'
+  rkt_run "$r" git merge --abort
+  rkt_check "$with: ...git merge --abort runs" ran
+  rkt_run "$r" git rebase development
+  rkt_check "$with: ...then the rebase" ran
+  git -C "$r" switch -q development
+  rkt_run "$r" git merge --ff-only side
+  rkt_check "$with: ...then git merge --ff-only, with no merge commit" eval 'ran && test "$(at)" = "$(at side)" && test "$(merges)" = 0'
+  git init -q --bare "$r.origin"
+  git -C "$r" remote add origin "$r.origin"
+  git -C "$r" push -q -u origin development
+  git -C "$r" switch -q -c elsewhere
+  add e.txt elsewhere
+  git -C "$r" push -q origin elsewhere:development
+  git -C "$r" switch -q development
+  add f.txt here
+  before="$(at)"
+  rkt_run "$r" git pull --no-rebase --no-edit
+  rkt_check "$with: a refused git pull leaves its merge open" \
+    eval 'refused "pre-merge-commit: refused" && git -C "$r" rev-parse -q --verify MERGE_HEAD >/dev/null'
+  rkt_run "$r" git merge --abort
+  rkt_check "$with: ...git merge --abort runs" ran
+  rkt_run "$r" git pull --rebase
+  rkt_check "$with: ...then the pull as a rebase, with no merge commit" \
+    eval 'ran && test "$(at HEAD~1)" = "$(at origin/development)" && test "$(merges)" = 0'
+
+  echo "git-hook, the subject and the body ($with)"
+  repo
+  # Usage: bad NAME MESSAGE WHY; good NAME MESSAGE
+  bad() {
+    commit "$2"
+    rkt_check "$with: refused, $1" refused "commit message: " "$3" "commit-msg: refused; reword the message (it's kept in "
+  }
+  good() {
+    commit "$2"
+    rkt_check "$with: goes through, $1" went_through
+  }
+  # The hook alone on MESSAGE, with no commit: quicker, for many of one kind.
+  judged() {
+    printf '%b' "$1" >"$rkt_tmp/msg"
+    rkt_run "$r" vendor/ReleaseKit/scripts/git-hook commit-msg "$rkt_tmp/msg"
+  }
+  commit "Fixed stuff"
+  rkt_check "$with: a refused message, in the kit's words, whole" eval 'refused && whole "$message_line"'
+  long="$(printf '%068d' 0)"
+  bad "a subject of 73 characters" "fix: $long" "the subject is 73 characters; keep it to 72"
+  good "one of 72, counted as characters" "fix: ${long:0:63} é —"
+  form="the subject isn't <type>(<scope>): <description>"
+  bad "no type" "Fixed stuff" "$form"
+  bad "a type that isn't one" "feature(hooks): x" "$form"
+  bad "no description" "fix(hooks):" "$form"
+  bad "no space after the colon" "fix:x" "$form"
+  bad "an empty scope" "fix(): x" "$form"
+  for type in feat fix docs style refactor perf test chore; do
+    good "the type $type, with a scope" "$type(a-scope): do it"
+  done
+  good "a type with no scope" "docs: fix a link"
+  bad "a body line of 81" "fix: x\n\nfirst\n$(printf '%081d' 0)" "line 4 is 81 characters; wrap the body at 80"
+  good "a body line of 80" "fix: x\n\n$(printf '%080d' 0)"
+
+  echo "git-hook, words that mean nothing once merged ($with)"
+  gone="means nothing once merged; name what changed instead"
+  # Each entry: the words refused, then words beside them that pass. A ^ parts
+  # the words so this file doesn't hold them, and is taken out. The first entry
+  # is committed for real; the hook alone judges the rest.
+  committed=1
+  while IFS='|' read -r words near; do
+    words="${words//'^'/}"
+    if [ -n "$committed" ]; then
+      bad "\"$words\"" "fix: x\n\nLeft by $words there." "line 3: \""
+      rkt_check "$with: ...naming what it found and why" rkt_says "$gone"
+      good "\"$near\"" "fix: x\n\nLeft by $near there."
+      committed=""
+      continue
+    fi
+    judged "fix: x\n\nLeft by $words there."
+    rkt_check "$with: refused, \"$words\", naming what it found and why" \
+      eval 'test "$rkt_status" = 1 && said "commit message: line 3: \"" "$gone" "commit-msg: refused; reword the message"'
+    judged "fix: x\n\nLeft by $near there."
+    rkt_check "$with: goes through, \"$near\"" test "$rkt_status" = 0
+  done <<EOF
+${pr}12|PRs and more
+PR^#3|the PR alone
+stac^ked on|stacked up
+stac^ks on|the stack
+in the pri^or PR|in the prior run
+in the ne^xt PR|in the next run
+in a la^ter PR|a later run
+added in P^R|added in a run
+before P^R|before the run
+after P^R|after the run
+This com^mit|this commit
+This cha^nge|The change
+This P^R|That run
+This bra^nch|The branch
+$phase two|Phased out
+v2 $plan|the $plan v2x
+pitch li^ne|a pitch
+per $plan §4|per the $plan
+per $plan v3|a $plan
+EOF
+  late="after P""R"
+  bad "a word in the subject" "fix: $late work" 'line 1: "'
+
+  echo "git-hook, attribution ($with)"
+  attribution="no attribution"
+  bad "a co-author line" "fix: x\n\nCo-Authored-By: Someone <someone@example.com>" "$attribution (\"Co-Authored-By:\")"
+  bad "...in small letters" "fix: x\n\nco-authored-by: someone" "$attribution"
+  bad "a \"Generated with\" line" "fix: x\n\nGenerated with a tool" "$attribution (\"Generated with\")"
+  bad "an assistant's address" "fix: x\n\nFrom noreply@anthro""pic.com" "$attribution"
+  good "a program's name alone" "fix: x\n\nClaude Code records the prompt once."
+
+  echo "git-hook, what a message's rules pass over ($with)"
+  good "comment lines, whatever they hold" "fix: x\n\nwhy\n# $phase 2, ${pr}12 and $(printf '%090d' 0)"
+  good "comment lines before the subject" "# $phase 2\n\nfix: x"
+  good "a verbose commit's diff" "fix: x\n\nwhy\n# ------------------------ >8 ------------------------\n+$phase 2 $(printf '%090d' 0)"
+  bad "...but not what stands above them" "fix: x\n\n$phase 2\n# a comment" 'line 3: "'
+  for subject in "Merge branch 'other'" "fixup! Fixed stuff" "squash! Fixed stuff" "amend! Fixed stuff" \
+    'Revert "Fixed stuff"' 'Reapply "Fixed stuff"'; do
+    good "a subject git writes: $subject" "$subject\n\n$(printf '%090d' 0)"
+  done
+  # With an editor, git's own comments are in the file, and under -v the diff.
+  printf '%s\n' '#!/bin/sh' '{ printf "fix: x\n\nwhy\n"; cat "$1"; } >"$1.new" && mv "$1.new" "$1"' >"$rkt_tmp/editor"
+  echo "$phase two" >"$r/notes.md"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" env GIT_EDITOR="$rkt_tmp/editor" git commit -q -v
+  rkt_check "$with: goes through, a message written in an editor, with git commit -v" went_through
+
+  echo "git-hook, the messages git writes ($with)"
+  repo
+  add a.txt one
+  first="$(at)"
+  for kind in amend reword; do
+    before="$(at)"
+    rkt_run "$r" git commit -q --allow-empty --fixup="$kind:HEAD"
+    rkt_check "$with: goes through, git commit --fixup=$kind:" \
+      eval 'went_through && [[ "$(git -C "$r" log -1 --format=%s)" == "amend! "* ]]'
+  done
+  add b.txt two
+  git -C "$r" revert --no-edit HEAD >/dev/null
+  git -C "$r" revert --no-commit HEAD
+  before="$(at)"
+  rkt_run "$r" git commit -q --no-edit
+  rkt_check "$with: goes through, the revert of a revert, as git words it" \
+    eval 'went_through && [[ "$(git -C "$r" log -1 --format=%s)" == "Reapply \""* ]]'
+  undo
+  git -C "$r" revert --no-edit HEAD >/dev/null
+  git -C "$r" revert --no-edit HEAD >/dev/null
+  rkt_run "$r" vendor/ReleaseKit/scripts/git-hook range "$first"
+  rkt_check "$with: ...and a range of them all, fixups of a message and reverts of reverts: exit 0" \
+    eval 'ran && git -C "$r" log --format=%s "$first..HEAD" >"$rkt_tmp/subjects" &&
+      grep -q "^Reapply \"Reapply " "$rkt_tmp/subjects" && grep -q "^amend! " "$rkt_tmp/subjects"'
+
+  echo "git-hook, added lines ($with)"
+  repo
+  says_code="means nothing once merged; say what the code holds instead"
+  empty_of_it="$(at)"
+  while IFS='|' read -r words near; do
+    add src/a.js "// $words cleanup"
+    rkt_check "$with: refused, \"$words\" on an added line, by file and line" \
+      eval 'refused "src/a.js:1: \"" "$says_code" && whole "$lines_line"'
+    undo
+    add src/a.js "// $near cleanup"
+    rkt_check "$with: goes through, \"$near\"" went_through
+    git -C "$r" reset -q --hard "$empty_of_it"
+  done <<EOF
+$phase 2|$phase two
+${pr}4|PR four
+per $plan v3|per the $plan
+per $plan §|a $plan §
+v3 $plan|v3 of the $plan
+EOF
+  # Bytes that are no UTF-8, in a file git still takes for text.
+  printf 'caf\351 \377\376 plain\n' >"$r/latin.txt"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" env LC_ALL=en_US.UTF-8 git commit -q -m "test: bytes"
+  rkt_check "$with: goes through, a line of bytes that aren't UTF-8" went_through
+  printf 'caf\351 %s 2\n' "$phase" >>"$r/latin.txt"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" env LC_ALL=en_US.UTF-8 git commit -q -m "test: bytes"
+  rkt_check "$with: ...and a rule is still held on one" refused "latin.txt:2: "
+  undo
+  # 30 s of CPU: looking for a comment in a line this long takes minutes.
+  { head -c 1600000 /dev/zero | tr '\0' a; echo; } >"$r/long.txt"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" bash -c 'ulimit -t 30; git commit -q -m "fix: x"'
+  rkt_check "$with: goes through, a line of 1.6 MB, no comment looked for where the app reads none" went_through
+  undo
+  add docs/c.md "$phase 2"
+  rkt_check "$with: goes through, Markdown" went_through
+  add vendor/ReleaseKit/scripts/d.sh "# $phase 2"
+  rkt_check "$with: goes through, the kit's own copy, which no app can change" went_through
+  add vendor/other/d.sh "# $phase 2"
+  rkt_check "$with: refused, another folder's copy" refused "vendor/other/d.sh:1: "
+  undo
+  # An older line stays until its own code is next touched.
+  printf '%s\n' "// $phase 2" "let a = 1" >"$r/old.swift"
+  git -C "$r" add -A
+  rkt_git -C "$r" commit -qm "chore: an older line"
+  add old.swift "let b = 2"
+  rkt_check "$with: goes through, beside an older line that would be refused" went_through
+  add old.swift "// $phase 3"
+  rkt_check "$with: refused, numbered from the file's top" refused "old.swift:4: \"$phase 3\""
+  undo
+  git -C "$r" mv old.swift new.swift
+  commit "chore: rename it"
+  rkt_check "$with: goes through, a renamed file with an older line" went_through
+  ln -s elsewhere "$r/linked.js"
+  git -C "$r" add -A
+  rkt_git -C "$r" commit -qm "chore: a link"
+  rm -f "${r:?}/linked.js"
+  add linked.js "// $phase 2"
+  rkt_check "$with: refused, a line of a file that takes a link's place" refused "linked.js:1: \"$phase 2\""
+  undo
+  printf '%s\n' "$phase 2" >"$r/staged one.txt"
+  git -C "$r" add -A
+  echo fine >"$r/staged one.txt"
+  commit "chore: x"
+  rkt_check "$with: refused, what is staged, whatever the file on disk says now" refused "staged one.txt:1: "
+  git -C "$r" add -A
+  echo "$phase 2" >>"$r/staged one.txt"
+  commit "chore: x"
+  rkt_check "$with: goes through, a refused line only on disk" went_through
+  undo
+  printf '%s\n' fine "$phase 2" "fine" "${pr}7" >"$r/two.txt"
+  git -C "$r" add -A
+  commit "chore: x"
+  rkt_check "$with: every line that breaks a rule is named" refused "two.txt:2: " "two.txt:4: "
+  undo
+
+  echo "git-hook, the check for private details ($with)"
+  repo
+  : >"$RKT_CHECK_LOG"
+  commit "fix: x"
+  rkt_check "$with: pre-commit and commit-msg run the app's, over what is staged and the message" \
+    eval 'went_through && grep -qx -- --staged "$RKT_CHECK_LOG" && grep -qx -- "--message .git/COMMIT_EDITMSG" "$RKT_CHECK_LOG"'
+  before="$(at)"
+  rkt_run "$r" env RKT_CHECK_FAILS=--staged git commit -q --allow-empty -m "fix: x"
+  rkt_check "$with: what it finds in what's staged: refused, naming pre-commit" \
+    eval 'refused "stand-in check: found" && whole "$private_line"'
+  rkt_run "$r" env RKT_CHECK_FAILS=--message git commit -q --allow-empty -m "fix: x"
+  rkt_check "$with: what it finds in the message: refused, naming commit-msg" \
+    refused "stand-in check: found" "commit-msg: refused by the disclosure audit"
+  git init -q --bare "$r.origin"
+  git -C "$r" remote add origin "$r.origin"
+  : >"$RKT_CHECK_LOG"
+  rkt_run "$r" env RKT_CHECK_FAILS=--push git push -q origin side
+  rkt_check "$with: what it finds in a push: refused, naming pre-push, nothing pushed" \
+    eval 'test "$rkt_status" != 0 && rkt_says "pre-push: refused by the disclosure audit" && ! git -C "$r.origin" rev-parse -q --verify refs/heads/side >/dev/null'
+  rkt_check "$with: ...it is given the remote's name, and git's own lines on its input" \
+    eval 'grep -qx -- "--push origin" "$RKT_CHECK_LOG" && grep -q "^refs/heads/side $(at) refs/heads/side " "$RKT_CHECK_LOG"'
+  rkt_run "$r" git push -q origin side
+  rkt_check "$with: a clean push: goes through" eval 'test "$rkt_status" = 0 && test "$(git -C "$r.origin" rev-parse side)" = "$(at)"'
+  # A check that isn't there refuses: a missing file never turns it off.
+  mv "$r/scripts/check-disclosure.sh" "$rkt_tmp/check-aside"
+  nothing="scripts/check-disclosure.sh isn't here to run, so nothing was checked"
+  commit "fix: x"
+  rkt_check "$with: no check to run: pre-commit refuses" refused "pre-commit: refused; $nothing"
+  rkt_run "$r" "$r/.githooks/commit-msg" "$rkt_tmp/msg"
+  rkt_check "$with: ...commit-msg too" eval 'test "$rkt_status" != 0 && rkt_says "commit-msg: refused; $nothing"'
+  rkt_git -C "$r" commit -q --allow-empty -m "chore: past the hooks"
+  rkt_run "$r" git push -q origin side
+  rkt_check "$with: ...and pre-push" eval 'test "$rkt_status" != 0 && rkt_says "pre-push: refused; $nothing"'
+  mv "$rkt_tmp/check-aside" "$r/scripts/check-disclosure.sh"
+  chmod -x "$r/scripts/check-disclosure.sh"
+  commit "fix: x"
+  rkt_check "$with: a check that can't be run: refused" refused "pre-commit: refused; $nothing"
+
+  echo "git-hook, the app's half ($with)"
+  repo
+  half <<'EOF'
+RK_COMMIT_MESSAGE_IDS=('job-[0-9a-f]{4}' 'job id %s; say why in words')
+RK_COMMIT_LINE_IDS=('task-[0-9a-f]{4}' 'task id %s: say why in words')
+RK_COMMIT_ID_EXAMPLES=(job-0000 task-0000)
+RK_COMMIT_SKIP_FILES=('data/*' tools/words)
+RK_COMMIT_COMMENT_FILES=('spec/*')
+rk_commit_line() {
+  printf '%s\n' "$BASH_VERSION" >>"$RKT_SEEN"
+  local stage='Stage [0-9]+|Round [0-9]+'
+  [[ ! $2 =~ $stage ]] || rk_commit_refuse "\"${BASH_REMATCH[0]}\" stays out of code"
+  case "$2" in *disown*) own="" ;; esac
+  case "$2" in *not-yet*) rk_commit_refuse "not-yet stays out of $1" ;; esac
+  case "$2" in *piped*) printf '%s\n' "$2" | while read -r _; do rk_commit_refuse "said from a pipeline"; done ;; esac
+  case "$2" in *swallow*) cat >/dev/null ;; esac
+  case "$2" in *broken*) false ;; esac
+}
+EOF
+  : >"$RKT_SEEN"
+  add src/a.sh "echo plain"
+  rkt_check "$with: a line nothing refuses: goes through, the app's check run under this bash" \
+    eval 'went_through && test "$(head -n 1 "$RKT_SEEN")" = "$("$shell" -c "printf %s \"\$BASH_VERSION\"")"'
+  bad "an id of the app's" "fix: x\n\nsee job-1a2b." "line 3: job id job-1a2b; say why in words"
+  good "a made-up id the app lists" "fix: x\n\nlike job-0000."
+  good "an id inside a longer word" "fix: x\n\nmyjob-1a2b and job-1a2bc"
+  good "what the app refuses on lines alone" "fix: x\n\nStage 2 and task-1a2b"
+  add src/b.sh "# Stage 2"
+  rkt_check "$with: refused, a pattern of the app's check, by file and line" refused 'src/b.sh:1: "Stage 2" stays out of code'
+  undo
+  add src/b.sh "# Round 9"
+  rkt_check "$with: ...either half of its pattern" refused 'src/b.sh:1: "Round 9" stays out of code'
+  undo
+  add src/b.sh "# task-1a2b"
+  rkt_check "$with: refused, a line id of the app's" refused "src/b.sh:1: task id task-1a2b: say why in words"
+  undo
+  add src/b.sh "# task-0000, xtask-1a2b, job-1a2b"
+  rkt_check "$with: goes through, an example id, a longer word and a message's id" went_through
+  add src/b.sh "# task-0000 and task-1a2b"
+  rkt_check "$with: refused, an id beside an example" refused "task id task-1a2b"
+  undo
+  add data/x.txt "$phase 2, Stage 2, task-1a2b, not-yet"
+  rkt_check "$with: goes through, a file the app skips, by a glob" went_through
+  add tools/words "$phase 2"
+  rkt_check "$with: ...and by its name" went_through
+  add spec/a.sh 'plan "Stage 2 not-yet"' "x=\"#{y} $phase 2\""
+  rkt_check "$with: goes through, the strings of a file read in its comments alone" went_through
+  add spec/a.sh "x=1  # $phase 2"
+  rkt_check "$with: ...its comment is refused, after # outside a string" refused "spec/a.sh:3: \"$phase 2\""
+  undo
+  add spec/b.js "ok('Stage 2'); // fine" "x # Stage 2"
+  rkt_check "$with: ...a // language's strings and # pass" went_through
+  add spec/b.js 'n = 2  // Stage 2'
+  rkt_check "$with: ...and its // comment is refused" refused "spec/b.js:3: \"Stage 2\""
+  undo
+  add spec/b.js " * task-1a2b in a block"
+  rkt_check "$with: ...as is a line of a /* */ block" refused "spec/b.js:3: task id task-1a2b"
+  undo
+  add src/c.sh "echo not-yet"
+  rkt_check "$with: refused by the app's own check of a line, by file and line" \
+    refused "src/c.sh:1: not-yet stays out of src/c.sh" "pre-commit: refused; change the lines above"
+  undo
+  add spec/c.sh 'echo 1 # not-yet'
+  rkt_check "$with: ...which reads the comment alone where the app says so" refused "spec/c.sh:1: not-yet"
+  undo
+  add src/c.sh "echo piped"
+  rkt_check "$with: ...its refusal from a subshell counts" refused "src/c.sh:1: said from a pipeline"
+  undo
+  add src/c.sh "echo swallow" "# $phase 2"
+  rkt_check "$with: ...what it reads takes no line from the rules" refused "src/c.sh:2: "
+  undo
+  add src/c.sh "echo broken"
+  rkt_check "$with: a check of the app's that fails: refused, never passed over" \
+    refused "pre-commit: refused; the app's own check of a line failed at src/c.sh:1" "rk_commit_line returns 0"
+  undo
+  add src/c.sh "echo disown" "echo not-yet"
+  rkt_check "$with: a check that sets \$own is still called on the next line" refused "src/c.sh:2: not-yet"
+  undo
+
+  echo "git-hook, a half or a setting it can't use ($with)"
+  repo
+  git -C "$r" switch -q -c halves
+  # Usage: broken NAME WHY HALF-LINE...
+  broken() {
+    printf '%s\n' "${@:3}" >"$r/scripts/git-hook.app.sh"
+    commit "fix: x"
+    rkt_check "$with: refused, $1" refused "$2"
+    rm -f "${r:?}/scripts/git-hook.app.sh"
+  }
+  broken "a list that isn't pairs" "RK_COMMIT_LINE_IDS takes a pattern and then its sentence" "RK_COMMIT_LINE_IDS=(one)"
+  broken "a pattern bash can't read" "RK_COMMIT_MESSAGE_IDS holds a pattern bash can't read" "RK_COMMIT_MESSAGE_IDS=('a(' x)"
+  broken "a half that doesn't parse" "scripts/git-hook.app.sh didn't load" "rk_commit_line() {"
+  broken "a half that ends in a failure" "scripts/git-hook.app.sh didn't load" "false"
+  broken "a half that reads what isn't set" "scripts/git-hook.app.sh didn't load" 'x="$rkt_unset_name"'
+  broken "one that turns errexit off and ends in a failure" "scripts/git-hook.app.sh didn't load" "set +e" "false"
+  broken "one that turns errexit off and doesn't parse" "scripts/git-hook.app.sh didn't load" "set +e" "rk_commit_line() {"
+  # A half that has loaded can't switch off what refuses for a check that fails.
+  # Usage: failing NAME HALF-LINE...
+  failing() {
+    printf '%s\n' "${@:2}" >"$r/scripts/git-hook.app.sh"
+    add src/x.sh "echo x"
+    # The half is staged too, so its first line is the first one read.
+    rkt_check "$with: refused, $1" refused "pre-commit: refused; the app's own check of a line failed at scripts/git-hook.app.sh:1"
+    # One let through is committed, its half with it: take that back too.
+    git -C "$r" reset -q --hard "$before"
+    undo
+  }
+  failing "a check that divides by zero" 'rk_commit_line() { : "$((1/0))"; }'
+  failing "a check that does arithmetic on 08" 'rk_commit_line() { local v=08; : "$((v + 1))"; }'
+  failing "a half with set +e, its check then failing" "set +e" 'rk_commit_line() { false; }'
+  failing "a half with set +u, its check then reading a name that isn't set" \
+    "set +u" 'rk_commit_line() { : "$rkt_unset_name"; }'
+  failing "a half without pipefail, its check's pipeline then failing" \
+    "set +o pipefail" 'rk_commit_line() { false | true; }'
+  printf '%s\n' 'rk_commit_line() { set +e; false; return 0; }' >"$r/scripts/git-hook.app.sh"
+  add src/x.sh "echo x"
+  rkt_check "$with: a check that turns errexit off and swallows its failure is the app's business: goes through" went_through
+  git -C "$r" reset -q --hard "$before"
+  # A trap of a half's own would take the kit's place, so setting one refuses.
+  # Usage: trapping NAME HALF-LINE...
+  trap_line="pre-commit: refused; scripts/git-hook.app.sh calls trap: a half sets no trap, since one could let a commit through unchecked"
+  trapping() {
+    local left="$rkt_tmp/trap-tmp$repos"
+    mkdir -p "$left"
+    printf '%s\n' "${@:2}" >"$r/scripts/git-hook.app.sh"
+    echo "echo x" >"$r/x.sh"
+    git -C "$r" add -A
+    before="$(at)"
+    rkt_run "$r" env TMPDIR="$left" git commit -q -m "fix: x"
+    rkt_check "$with: refused, $1, saying why" eval 'refused && whole "$trap_line"'
+    rkt_check "$with: ...leaving nothing in TMPDIR" test -z "$(ls -A "$left")"
+    # One let through is committed, its half with it: take that back too.
+    git -C "$r" reset -q --hard "$before"
+    undo
+  }
+  trapping "a half that sets an EXIT trap, then reads a name that isn't set as it loads" \
+    "trap : EXIT" 'x="$rkt_unset_name"'
+  trapping "a half that sets an EXIT trap and would load cleanly" "trap : EXIT"
+  trapping "a check that sets an EXIT trap, then reads a name that isn't set" \
+    'rk_commit_line() { trap : EXIT; : "$rkt_unset_name"; }'
+  before="$(at)"
+  echo "$phase 2" >"$r/env.txt"
+  git -C "$r" add -A
+  rkt_run "$r" env RK_COMMIT_SKIP_FILES='*' git commit -q -m "fix: x"
+  rkt_check "$with: what the shell exports loosens nothing" refused "env.txt:1: "
+  undo
+  echo "main_commit=allowed" >"$r/releasekit.conf"
+  commit "fix: x"
+  rkt_check "$with: a releasekit.conf line it doesn't know: refused, naming the hook and the line" \
+    refused "pre-commit: releasekit.conf: not a setting: main_commit=allowed"
+
+  echo "git-hook range ($with)"
+  repo
+  half <<'EOF'
+RK_COMMIT_MESSAGE_IDS=('job-[0-9a-f]{4}' 'job id %s; say why in words')
+rk_commit_line() { case "$2" in *not-yet*) rk_commit_refuse "not-yet" ;; esac; }
+EOF
+  start="$(at)"
+  range() { rkt_run "$r" vendor/ReleaseKit/scripts/git-hook range "$@"; }
+  # A commit with no hook, as a landing finds one made past them.
+  past() {
+    git -C "$r" add -A
+    rkt_git -C "$r" commit -q --allow-empty -m "$1"
+    git -C "$r" rev-parse --short HEAD
+  }
+  back() { git -C "$r" reset -q --hard "$start"; }
+  echo fine >"$r/a.txt"
+  past "fix: fine" >/dev/null
+  range "$start"
+  rkt_check "$with: nothing refused: exit 0, saying nothing" eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
+  range "$(at)"
+  rkt_check "$with: a range with no commit: exit 0" test "$rkt_status" = 0
+  one="$(past "Wrong subject job-1a2b")"
+  two="$(past "fix: fine too")"
+  range "$start"
+  rkt_check "$with: a message that breaks a rule: exit 1, naming its commit" \
+    eval 'test "$rkt_status" = 1 && said "commit message: the subject isn" "job id job-1a2b" "range: refused; commit $one breaks the message rules above"'
+  rkt_check "$with: ...and no other, nor any subject" eval 'rkt_says "$one" && rkt_not_says "$two" && rkt_not_says "Wrong subject"'
+  range "$start" "$start"
+  rkt_check "$with: TIP is read in place of HEAD" test "$rkt_status" = 0
+  back
+  echo "$phase 2" >"$r/b.txt"
+  echo "not-yet" >"$r/c.txt"
+  past "fix: x" >/dev/null
+  range "$start"
+  rkt_check "$with: lines that break a rule, the kit's and the app's own check: exit 1" \
+    eval 'test "$rkt_status" = 1 && said "b.txt:1: " "c.txt:1: not-yet" "range: refused; lines added since $(git -C "$r" rev-parse --short "$start") break the rules above"'
+  mkdir -p "$r/sub"
+  rkt_run "$r/sub" ../vendor/ReleaseKit/scripts/git-hook range "$start"
+  rkt_check "$with: ...the same from a folder inside" eval 'test "$rkt_status" = 1 && said "b.txt:1: "'
+  mkdir -p "$rkt_tmp/cdpath/vendor/ReleaseKit/scripts"
+  rkt_run "$r" env CDPATH="$rkt_tmp/cdpath" vendor/ReleaseKit/scripts/git-hook range "$start"
+  rkt_check "$with: ...and with a CDPATH that leads elsewhere" eval 'test "$rkt_status" = 1 && said "b.txt:1: "'
+  rm -f "${r:?}/b.txt" "${r:?}/c.txt"
+  past "fix: take them out" >/dev/null
+  range "$start"
+  rkt_check "$with: lines added and taken out again: exit 0, what lands is read" test "$rkt_status" = 0
+  back
+  ln -s elsewhere "$r/linked.js"
+  past "chore: a link" >/dev/null
+  linked="$(at)"
+  rm -f "${r:?}/linked.js"
+  echo "// $phase 2" >"$r/linked.js"
+  past "fix: a file in its place" >/dev/null
+  range "$linked"
+  rkt_check "$with: a line of a file that takes a link's place: exit 1" \
+    eval 'test "$rkt_status" = 1 && said "linked.js:1: "'
+  back
+  git -C "$r" switch -q -c joined
+  echo j >"$r/j.txt"
+  past "fix: j" >/dev/null
+  git -C "$r" switch -q side
+  rkt_git -C "$r" merge -q --no-ff --no-edit joined
+  merged="$(git -C "$r" rev-parse --short HEAD)"
+  range "$start"
+  rkt_check "$with: a merge commit: exit 1, naming it" \
+    eval 'test "$rkt_status" = 1 && said "range: refused; commit $merged is a merge commit"'
+  range 0000000000000000000000000000000000000000
+  rkt_check "$with: a commit that isn't there: exit 2, never 0" eval 'test "$rkt_status" = 2 && said "range: refused; there'"'"'s no commit"'
+  alone="$(git -C "$r" commit-tree -m "chore: alone" "$(git -C "$r" mktree </dev/null)")"
+  range "$alone"
+  rkt_check "$with: a commit that shares no history: exit 2" eval 'test "$rkt_status" = 2 && said "share no commit"'
+  for words in range "range a b c" "" "commit-msg" "pre-push" "prepare-commit-msg"; do
+    # shellcheck disable=SC2086 # the words of one call
+    rkt_run "$r" vendor/ReleaseKit/scripts/git-hook $words
+    rkt_check "$with: \"git-hook $words\": exit 2, with its usage" eval 'test "$rkt_status" = 2 && said "usage: git-hook "'
+  done
+  failed="range: refused; the app's own check of a line failed at a.txt:1"
+  for body in ': "$((1/0))"' 'local v=08; : "$((v + 1))"'; do
+    repo
+    half <<<"rk_commit_line() { $body; }"
+    start="$(at)"
+    echo fine >"$r/a.txt"
+    one="$(past "Wrong subject")"
+    range "$start"
+    rkt_check "$with: a refused subject, then the app's check at $body: exit 1, naming the file and line" \
+      eval 'test "$rkt_status" = 1 && said "range: refused; commit $one breaks the message rules above" "$failed"'
+  done
+
+  PATH="$real_path"
+  export PATH
+  hash -r
+done
+
+# The rest runs under no shell of its own.
+rkt_system_half_ends git-hook-spec
+
+# git's own commands that commit with no hook run, as the README says.
+echo "git-hook, cherry-pick, revert and am on main"
+repo
+git -C "$r" switch -q main
+echo one >"$r/c.txt"
+past "chore: one" >/dev/null
+git -C "$r" switch -q -C side
+echo "// $phase 2" >"$r/bad.js"
+past "Fixed stuff" >/dev/null
+git -C "$r" format-patch -q -1 -o "$r.clean"
+git -C "$r" switch -q main
+for words in "cherry-pick side" "revert --no-edit HEAD" "am $r.clean/0001-Fixed-stuff.patch"; do
+  before="$(at)"
+  # shellcheck disable=SC2086 # the words of one call
+  rkt_run "$r" git $words
+  rkt_check "git ${words%% *} commits on main, whatever the rules say" went_through
+done
+git -C "$r" switch -q -C side
+echo side >"$r/c.txt"
+past "fix: side" >/dev/null
+git -C "$r" format-patch -q -1 -o "$r.clash"
+git -C "$r" switch -q main
+echo main >"$r/c.txt"
+past "fix: main" >/dev/null
+echo later >"$r/c.txt"
+past "fix: later" >/dev/null
+# Runs git WORDS, which stops on c.txt, and resolves it.
+clashed() {
+  git -C "$r" "$@" >/dev/null 2>&1 || true
+  echo both >"$r/c.txt"
+  git -C "$r" add c.txt
+  before="$(at)"
+}
+on_main="pre-commit: refused; $main_says"
+clashed cherry-pick side
+rkt_run "$r" git cherry-pick --continue
+rkt_check "...but cherry-pick --continue after a conflict is refused" refused "$on_main"
+rkt_run "$r" git commit -q --no-edit
+rkt_check "...as is git commit" refused "$on_main"
+git -C "$r" cherry-pick --abort
+clashed revert --no-edit HEAD~1
+rkt_run "$r" git revert --continue
+rkt_check "...and revert --continue" refused "$on_main"
+git -C "$r" revert --abort
+clashed am -3 "$r.clash/0001-fix-side.patch"
+rkt_run "$r" git commit -qm "fix: both"
+rkt_check "...and git commit in a stopped am" refused "$on_main"
+rkt_run "$r" git am --continue
+rkt_check "git am --continue commits on main" went_through
+
+echo "git-hook, README.md"
+readme="$rkt_root/README.md"
+# The README's lines from the heading HEAD to the next one of its level, a code
+# block's # lines no headings.
+section() {
+  awk -v head="$1" '/^```/ { code = !code }
+    !code && !on && $0 == head { on = 1; level = index(head, " "); print; next }
+    on && !code && /^#+ / && index($0, " ") <= level { exit }
+    on' "$readme"
+}
+section "### Git hooks" >"$rkt_tmp/out"
+rkt_check "has a section on the hooks" test -s "$rkt_tmp/out"
+rkt_check "...naming the four, the script, the app's half and the range mode" \
+  said pre-commit commit-msg pre-merge-commit pre-push scripts/git-hook scripts/git-hook.app.sh "git-hook range" \
+  git_hooks=none main_commits=allowed core.hooksPath '| `pre-merge-commit` | a merge commit |'
+# The names the script reads as PATTERN matches them in FILE, on one line.
+read_names() { grep -oE "$1" "${2:-$rkt_root/scripts/git-hook}" | sort -u | tr '\n' ' '; }
+names="RK_COMMIT_COMMENT_FILES RK_COMMIT_ID_EXAMPLES RK_COMMIT_LINE_IDS RK_COMMIT_MESSAGE_IDS RK_COMMIT_SKIP_FILES "
+rkt_check "the script reads these lists from the half, and no wording for a refusal" \
+  test "$(read_names 'RK_COMMIT_[A-Z_]*[A-Z]')" = "$names"
+rkt_check "...for a message its ids alone, no words" test "$(read_names 'RK_COMMIT_MESSAGE_[A-Z]+')" = "RK_COMMIT_MESSAGE_IDS "
+rkt_check "...for a line its ids alone: words are rk_commit_line's" test "$(read_names 'RK_COMMIT_LINE_[A-Z]+')" = "RK_COMMIT_LINE_IDS "
+rkt_check "...each named in the section, with both functions, and no part on rewording a refusal" \
+  eval 'said $names rk_commit_line rk_commit_refuse && rkt_not_says "**Sentences:**"'
+section "### Names" >"$rkt_tmp/out"
+rkt_check "the names' table has those lists and no others" test "$(read_names 'RK_COMMIT_[A-Z_]*[A-Z]' "$rkt_tmp/out")" = "$names"
+section "### Choices: \`releasekit.conf\`" >"$rkt_tmp/out"
+rkt_check "the choices' table has the two for the hooks" \
+  said '| `git_hooks` | `kit`, `none` | `kit` |' '| `main_commits` | `refused`, `allowed` | `refused` |'
+rkt_check "...and no other choice about a commit" eval 'test "$(grep -c "^| .[a-z]*_commits. |" "$rkt_tmp/out")" = 1'
+section "### Hooks" >"$rkt_tmp/out"
+rkt_check "the table of hooks has rk_commit_line" said '| `rk_commit_line FILE TEXT` |'
+section "### What the next release breaks" >"$rkt_tmp/out"
+rkt_check "says what an app has to do for the hooks" \
+  said ".githooks/" "git_hooks=none" "main_commits=allowed" "scripts/git-hook.app.sh" \
+  "git config core.hooksPath .githooks" "bin/vendor"
+# As one line, since a sentence there wraps.
+flat() { section "$1" | tr '\n' ' ' | tr -s ' ' >"$rkt_tmp/out"; }
+flat "### What the next release breaks"
+rkt_check "...that git_hooks=none goes in the vendoring's commit, and why" said \
+  "\`git_hooks=none\`, like any line new here, goes in the same commit as the vendoring" \
+  "v0.11.0 refuses a line it doesn't know" "going back to it means taking the line out"
+flat "### Git hooks"
+rkt_check "says bin/vendor writes over an app's own hooks" said "over an app's own hooks of those names"
+rkt_check "says a half sets no trap, and why" said "A half sets no trap, since one could let a commit through unchecked"
+rkt_check "says what cherry-pick, revert and am do on main" said \
+  "git runs neither \`pre-commit\` nor \`commit-msg\` for a \`git cherry-pick\`, \`git revert\` or \`git am\` that applies cleanly, nor for \`git am --continue\`, so each of these can still commit on \`main\`." \
+  "After a conflict, \`git cherry-pick --continue\`, \`git revert --continue\` and \`git commit\` run \`pre-commit\`, which refuses there."
+
+rkt_done git-hook-spec

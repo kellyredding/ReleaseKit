@@ -7,7 +7,9 @@
 #                                    installer, install.sh is the assembly of
 #                                    install.app.sh and install-core.sh, and
 #                                    the same for scripts/check-disclosure.sh
-#                                    when the app has its half;
+#                                    when the app has its half, and, unless
+#                                    git_hooks=none, .githooks/ holds the
+#                                    kit's four hooks and nothing else;
 #                                    names each file that isn't, and each
 #                                    line of the app's own that starts a
 #                                    build without clean-env (build-lines)
@@ -23,9 +25,14 @@
 # vendors: bin/vendor takes these, and check fails on a copy missing one, so a
 # copy written by another release's bin/vendor is caught by this one's check.
 #
-# copy is check without the app's own lines: bin/vendor's look at what it wrote.
+# copy is check without the app's own lines and files: bin/vendor's look at
+# what it wrote.
 #
-# Usage: vendor-check.sh check|copy|assemble|settings APP
+# hooks is bin/vendor's too: it writes the kit's four files into .githooks/ and
+# prints each other file there; with git_hooks=none it removes any of the four
+# that is still the kit's, and leaves the rest.
+#
+# Usage: vendor-check.sh check|copy|assemble|hooks|settings APP
 #        vendor-check.sh paths
 set -euo pipefail
 
@@ -35,7 +42,7 @@ rkv_paths() {
 }
 if [[ $# -eq 1 && "$1" == paths ]]; then rkv_paths; exit 0; fi
 
-rkv_usage() { echo "usage: vendor-check.sh check|copy|assemble|settings APP, or paths" >&2; exit 2; }
+rkv_usage() { echo "usage: vendor-check.sh check|copy|assemble|hooks|settings APP, or paths" >&2; exit 2; }
 [[ $# -eq 2 ]] || rkv_usage
 rkv_mode="$1"
 rkv_app="$2"
@@ -103,6 +110,44 @@ rkv_assemble_disclosure() {
   cat "$rkv_vendor/scripts/disclosure-core.sh"
 }
 
+# The app's .githooks/: a file a hook, two lines each, so what a hook does is
+# the vendored copy's. git is never pointed at the vendored folder instead: on a
+# branch from before the copy it is missing, and git runs no hook without a word.
+rkv_hooks=(pre-commit commit-msg pre-merge-commit pre-push)
+rkv_hook() {
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
+}
+
+# Each file in .githooks/ that isn't one of the four, a name a line.
+rkv_other_hooks() {
+  local file name
+  for file in "$rkv_app"/.githooks/*; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    name="${file##*/}"
+    [[ " ${rkv_hooks[*]} " == *" $name "* ]] || printf '%s\n' "$name"
+  done
+}
+
+rkv_write_hooks() {
+  local name file
+  if [[ "$(rk_setting git_hooks "$rkv_app")" == none ]]; then
+    for name in "${rkv_hooks[@]}"; do
+      file="$rkv_app/.githooks/$name"
+      if [[ -f "$file" ]] && cmp -s <(rkv_hook "$name") "$file"; then rm -f "${file:?}"; fi
+    done
+    return 0
+  fi
+  mkdir -p "$rkv_app/.githooks"
+  for name in "${rkv_hooks[@]}"; do
+    file="$rkv_app/.githooks/$name"
+    rm -f "${file:?}"
+    rkv_hook "$name" > "$file"
+    chmod 755 "$file"
+  done
+  rkv_other_hooks
+}
+
 rkv_need_app_half() {
   [[ "$rkv_installer" == assembled ]] \
     || { echo "vendor-check: releasekit.conf says installer=own: the app keeps its own install.sh, and nothing assembles it" >&2; exit 1; }
@@ -125,6 +170,7 @@ case "$rkv_mode" in
     mv -f "$rkv_app/install.sh.new" "$rkv_app/install.sh"
     echo "vendor-check: wrote install.sh"
     ;;
+  hooks) rkv_write_hooks ;;
   check|copy)
     rkv_failures=()
     rkv_sums="$rkv_vendor/SHA256SUMS"
@@ -201,6 +247,25 @@ case "$rkv_mode" in
     if [[ -f "$rkv_app/$rkv_disclosure.app.sh" ]] \
       && ! cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_disclosure.sh"; then
       rkv_failures+=("$rkv_disclosure.sh differs from its assembly of check-disclosure.app.sh and disclosure-core.sh: edit check-disclosure.app.sh, then run vendor/ReleaseKit/bin/assemble")
+    fi
+    # A hook that is missing, or that git can't run, is passed over without a
+    # word. git_hooks=none is the one way an app has none.
+    if [[ "$(rk_setting git_hooks "$rkv_app")" == kit ]]; then
+      for rkv_name in "${rkv_hooks[@]}"; do
+        rkv_file=".githooks/$rkv_name"
+        if [[ ! -f "$rkv_app/$rkv_file" ]]; then
+          rkv_failures+=("$rkv_file is missing: vendor again, or set git_hooks=none in releasekit.conf")
+        elif ! cmp -s <(rkv_hook "$rkv_name") "$rkv_app/$rkv_file"; then
+          rkv_failures+=("$rkv_file differs from ReleaseKit ${rkv_tag:-?}'s: vendor again; the app's own rules go in scripts/git-hook.app.sh")
+        elif [[ ! -x "$rkv_app/$rkv_file" ]]; then
+          rkv_failures+=("$rkv_file can't be run, so git passes it over: chmod +x $rkv_file")
+        fi
+      done
+      if [[ "$rkv_mode" == check ]]; then
+        while IFS= read -r rkv_name; do
+          rkv_failures+=(".githooks/$rkv_name isn't one of ReleaseKit's hooks: remove it; the app's own rules go in scripts/git-hook.app.sh")
+        done < <(rkv_other_hooks)
+      fi
     fi
     rkv_lines_status=0
     if [[ "$rkv_mode" == check && -f "$rkv_vendor/scripts/build-lines" ]]; then

@@ -128,9 +128,9 @@ in=ui/ho
 in+=me
 put names "$in/Screen.kt" 'icon@2x.png' 'settings.local.json' '/Users/example/x' 'cd /home/example.' 'example.local' "app/$in/a.b" \
   'app/us''ers/index' '.env.local' 'compose.local.yml'
-put real "$in/Screen.kt /home/$me" "file:///home/$me" "/Volumes/disk/Users/$me" "icon@2x.png $mail" 'icon@2x.png''.acme.dev' \
+put real "$in/Screen.kt /home/$me" "file:///home/$me" "/Volumes/disk/Users/""$me" "icon@2x.png $mail" 'icon@2x.png''.acme.dev' \
   'settings.local.json build-box.local' 'build-box.local:80/settings.local.json' 'build-box.local/icon@2x.png' "$in/$mail/Screen.kt" \
-  "$in/$q/Screen.kt" "$q/icon@2x.png" "settings.local.json@$q" "/Users/example /Users/$me"
+  "$in/$q/Screen.kt" "$q/icon@2x.png" "settings.local.json@$q" "/Users/example /Users/""$me"
 put "$in/icon@2x.png"; put "$in/settings.local.json"
 put "$in/icon-2-$q.png"; put "Users/$me/x"
 look
@@ -911,7 +911,7 @@ rkt_check "a path too long for a file's own record, which needs an extra one: cl
 echo fine >"$pkg/$long/$long-okapi"; pack
 look --archive "$archive"
 rkt_check "...and a listed word at its end: found" finds "$(listed 8)|file $(entry "sample/$long/$long-okapi"): its name"
-fill "/Users/$me/kit"; pack
+fill "/Users/""$me/kit"; pack
 look --archive "$archive"
 rkt_check "a home folder in a program" finds "home folder|sample/bin/tool:2"
 fill
@@ -976,7 +976,7 @@ with_half 'rk_disclosure_kinds() { rk_disclosure_kind "my homes" "" "/U[s]ers/[a
 fill "${placeholders[@]/#//Users/}"; pack
 look --archive "$archive"
 rkt_check "an app with a home rule of its own, which allows none: the same" clean
-fill "/Users/example /Users/$me" "/Users/""yours"; pack
+fill "/Users/example /Users/""$me" "/Users/""yours"; pack
 for check in kits look; do
   "$check" --archive "$archive"
   rkt_check "...and any other name, beside one or starting like it, refused ($check)" \

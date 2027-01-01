@@ -69,9 +69,14 @@ rk_disclosure_emails() {
 # Usage: rk_disclosure_homes KIND [FOLDER]...: a folder in /Users or /home, in any
 # case since macOS takes any, wherever in a path they stand, but these.
 rk_disclosure_homes() {
+  # In /Users a name may start with a mark or any letter, never with what opens a
+  # pattern or a template, "<" "%" "(" "[" "{". A link writes "é" as %C3%A9.
+  local name='[!#$+.=@^~-]*((?u:[\p{L}\p{M}\p{N}\p{So}_])|[\x80-\xff][a-z0-9_]|%[c-f][0-9a-f]%[89ab])(?u:[\p{L}\p{M}\p{N}._-])*'
   local folder allowed=()
-  for folder in "${@:2}"; do allowed+=("/[^/]+/(?:$folder)\\.?"); done
-  rk_disclosure_kind "$1" "" '/(Us[e]rs|h[o]me)/[a-z0-9_][a-z0-9._-]*' ${allowed[@]+"${allowed[@]}"}
+  # The shell's word for whoever runs it names no one.
+  # shellcheck disable=SC2016 # a pattern for a literal $
+  for folder in '\$USER' "${@:2}"; do allowed+=("/[^/]+/(?:$folder)\\.?"); done
+  rk_disclosure_kind "$1" "" "/(Us[e]rs/$name|h[o]me/[a-z0-9_][a-z0-9._-]*)" "${allowed[@]}"
   rkd_reads[${#rkd_reads[@]} - 1]=home
 }
 

@@ -87,11 +87,13 @@ An app moving from 0.11 changes what this touches:
   nothing else.
 - **Two of its rules let no everyday file name through by themselves:**
   `rk_disclosure_local_hosts` finds `settings.local.json`, and
-  `rk_disclosure_homes` finds `ui/home/Screen.swift` and takes `/Users` in any
-  case. An app that has such names says in its half that they are fine ("Private
+  `rk_disclosure_homes` finds `ui/home/Screen.swift`, takes `/Users` in any
+  case, and finds a name there that starts with `.`, `$` or an accented letter.
+  An app that has such names says in its half that they are fine ("Private
   details" has each), in the commit that vendors the release, or its `make
   check`, hooks and release stop at them. A rule of its own for `/Users` in
-  another case goes. A release's archive is held to the homes too.
+  another case, or for those names, goes. A release's archive is held to the
+  homes too.
 - **The general rules an app's half spelled out are ReleaseKit's to keep:**
   `rk_disclosure_op_accounts`, `_op_ids`, `_tailnets`, `_clouds` and
   `_machine_names` ("Private details"). An app calls one in place of its own
@@ -1297,7 +1299,7 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
 | `keys` | the first line of a private key, of any kind | a public key, a certificate | the whole of `BEGIN … KEY` |
 | `emails` | any address | an image's name with its scale, `icon@2x.png` | the whole address |
 | `addresses` | IPv4 | a version, a drawing's numbers | the whole address |
-| `homes` | a folder in `/Users` or `/home`, in any case, wherever in a path | `/Users/<name>`, `/Users/$USER`, a sandbox's `home/.config` | the folder's name |
+| `homes` | a folder in `/Users` or `/home`, in any case, wherever in a path; in `/Users`, one whose name starts with `.`, `$` or an accented letter too | `/Users/<name>`, `/Users/$USER`, a pattern such as `/Users/[^/]+`, a sandbox's `home/.config` | the folder's name |
 | `local_hosts` | a name ending in `.local` | `~/.local/bin` | the name before `.local` |
 | `references` | a vault in an `op://` reference | the references in ReleaseKit's own files | the vault |
 | `op_accounts` | a 1Password sign-in address, `my.` too | `<account>.1password.com` | all before `.1password` |
@@ -1350,9 +1352,11 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
   the words weren't looked for. It counts only by hand and at a commit, where a
   refusal offers it, and is refused where the lists are.
 - **Not found:** an IPv6 address, a home folder joined by dashes
-  (`-Users-example-app`), and an address that reads as a version or a drawing's
-  numbers: `192.0.2.5-50`, `192.0.2.5-2030-01-02.log`, `-192.0.2.5`,
-  `host--192.0.2.5`, `ip.192.0.2.5`, `db1-192.0.2.5`, `192.0.2.5.80`.
+  (`-Users-example-app`), one in `/Users` whose name starts as a pattern or a
+  template does (`<`, `%`, `(`, `[` or `{` among them), and an address that
+  reads as a version or a drawing's numbers: `192.0.2.5-50`,
+  `192.0.2.5-2030-01-02.log`, `-192.0.2.5`, `host--192.0.2.5`, `ip.192.0.2.5`,
+  `db1-192.0.2.5`, `192.0.2.5.80`.
 - **It exits** 0 for clean, 1 for a find, and 2 when anything couldn't be
   searched, which is never clean.
 

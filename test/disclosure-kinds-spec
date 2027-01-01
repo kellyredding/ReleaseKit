@@ -79,7 +79,7 @@ echo "disclosure: each kind ($(basename "$(dirname "$shell")")'s bash)"
 
 fresh 'rk_disclosure_kinds() {' \
   '  rk_disclosure_emails "email" "[^@]*@example\.com"' \
-  '  rk_disclosure_homes "home" "example" "Screen\.swift"' \
+  '  rk_disclosure_homes "home" "example" "Screen\.swift" "\.localized" "zoë"' \
   '  rk_disclosure_local_hosts "local host" "example" "settings"' \
   '  rk_disclosure_references "vault" "Example"' \
   '  rk_disclosure_op_accounts "account" "(?i)example"' \
@@ -245,6 +245,31 @@ finds home "...and" "$s/9pat"
 finds home "one beside what a sandbox's home holds" '$tmp/home/.config /home''/pat'
 leaves home "what a sandbox's home holds, by its dot" '$tmp/home/.config "$sandbox/home/.local/bin" /home/-x'
 leaves home "a placeholder" '/Users/<name>/x /Users/$USER /home/${USER} /Users and /home'
+finds home "one in /Users that starts with a dot" "cd $s/.pat/x"
+finds home "...with two, and in lower case" 'cd /us''ers/..pat'
+finds home "...with a dollar" "cd $s/\$pat"
+finds home "...one that only starts like the shell's word" "cd $s/\$USERS"
+for mark in '!' '#' '+' '=' '@' '^' '~' '-'; do finds home "...with $mark" "cd $s/${mark}pat"; done
+finds home "...with an accented letter" "cd $s/émile"
+finds home "...that letter alone" "cd $s/é"
+finds home "...with a letter of another alphabet" "cd $s/дом"
+finds home "...with a symbol" "cd $s/★pat"
+finds home "...with an accent as a link writes it" "file://$s/%C3%A9mile"
+finds home "...in lower case too" "file://$s/%c3%a9"
+finds home "...with an accent that is no UTF-8" "cd $s/"$'\xE9mile'
+finds home "one that goes on from what is fine with an accented letter" "cd $s/exampleé"
+finds home "...with the accent written after it" "cd $s/example"$'\xCC\x81'
+leaves home "a dot's name, or an accented one, said to be fine" "$s/.localized $s/zoë"
+leaves home "the shell's word for a person, and what follows it" '"/Users/$USER", /Users/$USER. /Users/$USER: /Users/${USER}/x'
+leaves home "a pattern or a template" '/Users/%s /Users/%@ /Users/[^/]+ /Users/(a|b) /Users/{name} /Users/* /Users/?q=1 /Users/:id /Users/|/x'
+leaves home "...and what is filled in" '/Users/\(name) /Users/#{name} /Users/$(whoami) /Users/$((1)) "/Users/\n"'
+leaves home "dots and an ellipsis, which name no one" '/Users/... /Users/.../x /Users/… /Users/. /Users/.. /Users/.* /Users/.+'
+# shellcheck disable=SC1111,SC1112 # running text has these quotes
+{
+  leaves home "marks with no name after them" '/Users/~ /Users/- /Users/$ /Users/@/x /Users/=== /Users/, /Users/; “/Users/”'
+  leaves home "what follows what is fine" '/Users/example, /Users/example: /Users/example) /Users/example’s /Users/example… “/Users/example”'
+}
+leaves home "under /home, what starts with no letter, digit or _" '/home/.pat /home/$pat /home/@pat /home/émile /home/example.é'
 finds "local host" "one" "ssh build-box$l"
 finds "local host" "in capitals" 'ssh BUILD-BOX.LOC''AL:80'
 finds "local host" "a file's name, where none is said to be fine" ".env$l"
@@ -355,7 +380,7 @@ rkt_check "all an app vendors passes every kind, with nothing said to be fine" c
 rkt_check "README.md says a token is still found after what hides a word's start" \
   grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
 
-rkt_check "nothing found was ever printed" eval '! grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
+rkt_check "nothing found was ever printed" eval '! LC_ALL=C grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
 rkt_check "nothing left in the temporary folder" test -z "$(ls "$TMPDIR")"
 
 rkt_done disclosure-kinds-spec

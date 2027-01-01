@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec "$(git rev-parse --show-toplevel)/bin/check-disclosure" --staged >&2
+exec "$(git rev-parse --show-toplevel)/scripts/git-hook" pre-commit "$@"

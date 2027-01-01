@@ -852,6 +852,32 @@ rkt_check "...and git commit in a stopped am" refused "$on_main"
 rkt_run "$r" git am --continue
 rkt_check "git am --continue commits on main" went_through
 
+echo "git-hook, ReleaseKit's own hooks"
+# hook, not name: rkt_check has a local of that name, which an eval would read.
+for hook in pre-commit commit-msg pre-merge-commit pre-push; do
+  rkt_check "$hook: two lines, calling scripts/git-hook, and can be run" eval 'test -x "$rkt_root/.githooks/$hook" && test "$(cat "$rkt_root/.githooks/$hook")" = "$(printf "%s\n" "#!/usr/bin/env bash" "exec \"\$(git rev-parse --show-toplevel)/scripts/git-hook\" $hook \"\$@\"")"'
+done
+r="$rkt_tmp/kit"
+mkdir -p "$r/bin" "$r/scripts"
+cp -R "$rkt_root/.githooks" "$rkt_root/releasekit.conf" "$r/"
+cp "$rkt_root/scripts/git-hook" "$rkt_root/scripts/settings.sh" "$r/scripts/"
+cp "$base/scripts/check-disclosure.sh" "$r/bin/check-disclosure"
+git -C "$r" init -q -b main
+git -C "$r" config core.hooksPath .githooks
+git -C "$r" add -A
+: >"$RKT_CHECK_LOG"
+rkt_run "$r" git commit -qm "chore: start"
+rkt_check "a commit on main goes through, its releasekit.conf allowing it" test "$rkt_status" = 0
+rkt_check "...bin/check-disclosure, its own half of the check, having run" eval 'grep -qx -- --staged "$RKT_CHECK_LOG"'
+commit "Fixed stuff"
+rkt_check "its messages are held to the rules" refused "commit-msg: refused"
+git -C "$r" switch -q -c side
+rkt_git -C "$r" commit -q --allow-empty -m "chore: side"
+git -C "$r" switch -q main
+before="$(at)"
+rkt_run "$r" git merge --no-ff --no-edit side
+rkt_check "its merge commits are refused" refused "pre-merge-commit: refused"
+
 echo "git-hook, README.md"
 readme="$rkt_root/README.md"
 # The README's lines from the heading HEAD to the next one of its level, a code

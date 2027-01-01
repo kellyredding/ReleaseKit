@@ -36,6 +36,8 @@ mkdir -p "$kit/bin" "$kit/scripts"
 cp "$rkt_root/bin/check-disclosure" "$kit/bin/"
 cp "$rkt_root/scripts/disclosure-core.sh" "$kit/scripts/"
 cp -R "$rkt_root/.githooks" "$kit/.githooks"
+cp "$rkt_root/scripts/git-hook" "$rkt_root/scripts/settings.sh" "$kit/scripts/"
+cp "$rkt_root/releasekit.conf" "$kit/"
 git -C "$kit" init -q -b main
 
 echo "the boundary: what is refused, and what passes"
@@ -76,21 +78,21 @@ for i in "${!passes[@]}"; do
   rkt_check "passes: ${passes[i]}" eval '! grep -qx "    passes:$((i + 1))" "$rkt_tmp/out"'
 done
 rkt_check "neither of its own two files is a find, nor left out of what's read" \
-  eval 'rkt_not_says "check-disclosure:" && rkt_not_says "disclosure-core.sh:" && rkt_says "looked at 7 files"'
+  eval 'rkt_not_says "check-disclosure:" && rkt_not_says "disclosure-core.sh:" && rkt_says "looked at 11 files"'
 rm -f "${kit:?}/refused" "${kit:?}/passes"
 
 mkdir -p "$kit/Okapi"
 : >"$kit/Okapi/notes.txt"
 rkt_run "$rkt_tmp" "$kit/bin/check-disclosure"
 rkt_check "a folder named for an app: refused by its number, the name not shown" \
-  eval 'test "$rkt_status" = 1 && rkt_says "    file 4: its name" && rkt_not_says Okapi'
+  eval 'test "$rkt_status" = 1 && rkt_says "    file 5: its name" && rkt_not_says Okapi'
 rm -rf "${kit:?}/Okapi"
 rkt_run "$rkt_tmp" "$kit/bin/check-disclosure"
 rkt_check "none of them: clean" test "$rkt_status/$(tail -n 1 "$rkt_tmp/out")" = 0/clean
 mkdir -p "$rkt_tmp/other/bin" "$rkt_tmp/other/scripts"
 echo 'echo another core; exit 0' >"$rkt_tmp/other/scripts/disclosure-core.sh"
 rkt_run "$kit" env "CDPATH=$rkt_tmp/other" bash bin/check-disclosure
-rkt_check "a CDPATH that leads to another folder: its own core still" eval 'test "$rkt_status" = 0 && rkt_says "looked at 5 files"'
+rkt_check "a CDPATH that leads to another folder: its own core still" eval 'test "$rkt_status" = 0 && rkt_says "looked at 9 files"'
 mv "$HOME/.config/releasekit/private-names.txt" "$rkt_tmp/names"
 rkt_run "$rkt_tmp" "$kit/bin/check-disclosure"
 rkt_check "no list: refused" eval 'test "$rkt_status" = 2 && rkt_says "there'"'"'s no list of private words at ~/.config/releasekit/private-names.txt"'
@@ -100,14 +102,14 @@ echo "the boundary: .githooks"
 
 git -C "$kit" config core.hooksPath .githooks
 git -C "$kit" add -A
-rkt_run "$kit" git commit -qm "start"
+rkt_run "$kit" git commit -qm "chore: start"
 rkt_check "a clean commit, by the person the list allows: made" test "$rkt_status" = 0
 echo 'a wombat' >"$kit/a"
 git -C "$kit" add a
 rkt_run "$kit" git commit -qm "one"
 rkt_check "pre-commit: a name in what's staged, refused" eval 'test "$rkt_status" != 0 && rkt_says "    a:1"'
 git -C "$kit" rm -qf a
-rkt_run "$kit" git commit -q --allow-empty -m "for Okapi"
+rkt_run "$kit" git commit -q --allow-empty -m "fix: for Okapi"
 rkt_check "commit-msg: a name in the message, refused" eval 'test "$rkt_status" != 0 && rkt_says "    the message:1" && rkt_not_says Okapi'
 git init -q --bare -b main "$rkt_tmp/origin.git"
 git -C "$kit" remote add origin "$rkt_tmp/origin.git"

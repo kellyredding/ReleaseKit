@@ -140,13 +140,16 @@ installer_lines=(
   '}'
 )
 printf '%s\n' "${installer_lines[@]}" >>"$app/install.app.sh"
-"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "sample-tool's names, choices and hooks for the spec"
-origin="$rkt_tmp/origin.git"
-rkt_git init -q --bare "$origin"
-rkt_git -C "$app" remote add origin "$origin"
-rkt_git -C "$app" push -q origin main
+# A spec whose packagings answer for git needs no installer, commit or origin.
+if [ -z "${rkt_compat_packagings_only:-}" ]; then
+  "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+  rkt_git -C "$app" add -A
+  rkt_git -C "$app" commit -qm "sample-tool's names, choices and hooks for the spec"
+  origin="$rkt_tmp/origin.git"
+  rkt_git init -q --bare "$origin"
+  rkt_git -C "$app" remote add origin "$origin"
+  rkt_git -C "$app" push -q origin main
+fi
 signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
 
 # A PATH folder with the tools an app's package needs but no op, for a

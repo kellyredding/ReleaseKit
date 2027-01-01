@@ -3,16 +3,24 @@
 # byte, with a key source another app installed: signing, standing in for op
 # where local_sign=op finds none, and too old, so 1Password at this machine
 # signs. Compared with fixtures/compat (RKT_WRITE_GOLDEN=DIR writes there
-# instead). The setup is lib/compat-setup.sh.
+# instead). The setup is lib/compat-setup.sh, the packagings
+# lib/compat-in-shell.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-key-source-spec.XXXXXX")"
 rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since rm becomes a function that ends the shell when the file tools
+# have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_compat_packagings_only=1
 # shellcheck source=SCRIPTDIR/lib/compat-setup.sh
 . "$here/lib/compat-setup.sh"
+out="$rkt_tmp/dist-op"
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+# shellcheck source=SCRIPTDIR/lib/compat-in-shell.sh
+. "$here/lib/compat-in-shell.sh"
 
 echo "compat: an app on 0.5's settings, an installed key source"
 
@@ -41,15 +49,14 @@ stand_in_key_source() {
   chmod 644 "$key_source"
 }
 stand_in_key_source
-rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 bin/package --local --sign op --out "$rkt_tmp/dist-op"
+package_in_shell "${signing[@]:1}" RKT_NO_KEY_SOURCE=1 -- --local --sign op --out "$out"
 same_with_status package-installed-key-source
-rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
-  bin/package --local --out "$rkt_tmp/dist-op"
+package_in_shell "${signing[@]:1}" RKT_NO_KEY_SOURCE=1 PATH="$rkt_tmp/fakebin-no-op:/usr/bin:/bin:/usr/sbin:/sbin" \
+  -- --local --out "$out"
 same_with_status package-installed-key-source-no-op
 stand_in_key_source old
-rkt_run "$app" "${signing[@]}" RKT_NO_KEY_SOURCE=1 bin/package --local --sign op --out "$rkt_tmp/dist-op"
+package_in_shell "${signing[@]:1}" RKT_NO_KEY_SOURCE=1 -- --local --sign op --out "$out"
 same_with_status package-installed-key-source-old
-rm -f "${key_source:?}"
 
 [ -n "$golden" ] && exit 0
 rkt_done compat-key-source-spec

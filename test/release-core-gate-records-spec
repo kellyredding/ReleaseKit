@@ -10,11 +10,14 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-records-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
+# A ready app has one gate, whose record it brings: here both are, and no record.
+export RKT_RELEASE_GATES="check spec-check"
 
 echo "release-core: the gates, and a gate's record of them"
 
@@ -51,10 +54,10 @@ rm -rf "${app:?}/dist"
 rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
 rkt_check "every gate recorded: no check runs at all" \
   eval 'test "$rkt_status" = 0 && rkt_not_says "Running every" && rkt_says "so not run again: make check"'
-rm -rf "${app:?}/dist"
+# That run's archive is still there, checked for this commit, and isn't reused.
 rkt_run "$app" "${signing[@]}" bin/release --fresh --dry-run
-rkt_check "--fresh: every gate runs, the record aside" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+rkt_check "--fresh: every gate runs, the record aside, and the archive is made again" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && rkt_says "==> Packaging sample-tool"'
 rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
 record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 cp "$record" "$rkt_tmp/record"

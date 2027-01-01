@@ -91,18 +91,99 @@ rkt_run_held() {
 # Usage: trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_stop_held() {
   local rkt_pid="$rkt_held_run" rkt_n=0
-  [ -n "$rkt_pid" ] || return 0
   rkt_held_run=""
+  rkt_running "$rkt_pid" || return 0
   # A spec's own fork has no group of its own.
   kill -0 -- "-$rkt_pid" 2>/dev/null && rkt_pid="-$rkt_pid"
   kill -TERM -- "$rkt_pid" 2>/dev/null || true
-  while kill -0 -- "$rkt_pid" 2>/dev/null && [ "$rkt_n" -lt 100 ]; do
+  while rkt_still "$rkt_pid"; do
+    if [ "$rkt_n" -ge 100 ]; then
+      kill -KILL -- "$rkt_pid" 2>/dev/null || true
+      break
+    fi
     rkt_n=$((rkt_n + 1))
     sleep 0.1
   done
-  kill -KILL -- "$rkt_pid" 2>/dev/null || true
   # Its end reported nowhere, and no process of the spec's left unreaped.
   wait "${rkt_pid#-}" 2>/dev/null || true
+}
+
+# A spec signals only what is still the process it started or noted: a finished
+# one's number is soon another's. MEASURED (bash 3.2 and 5.3): bash frees a
+# child's as soon as it ends, long before the script waits for it.
+
+# Whether PID is a job of this shell still running. It can end between this look
+# and a signal that follows, a gap too short for its number to come round.
+# Usage: rkt_running PID
+rkt_running() {
+  local rkt_pids
+  rkt_pids=$'\n'"$(jobs -rp)"$'\n'
+  [ -n "$1" ] && [[ "$rkt_pids" == *$'\n'"$1"$'\n'* ]]
+}
+# Whether TARGET, a job of this shell or -PID its group, is there still. kill -0
+# serves for a group, whose number is held while any member lives; a lone number
+# is free as its job ends, and would answer for whoever has it next.
+rkt_still() {
+  case "$1" in
+    -*) kill -0 -- "$1" 2>/dev/null ;;
+    *) rkt_running "$1" ;;
+  esac
+}
+# kill's SIGNAL to TARGET, a job of this shell or, as -PID, its group, while that
+# job still runs; 1, saying so, once it doesn't. Usage: rkt_signal SIGNAL TARGET
+rkt_signal() {
+  rkt_running "${2#-}" || { echo "        $1 not sent to $2: no job still running" >&2; return 1; }
+  kill -s "$1" -- "$2"
+}
+# Notes in FILE.noted each PID's group and start, by which rkt_end_noted knows it
+# again, for a process this shell didn't start. Usage: rkt_note FILE PID...
+rkt_note() {
+  local rkt_file="$1" IFS=,
+  shift
+  LC_ALL=C /bin/ps -o pid=,pgid=,lstart= -p "$*" >>"$rkt_file.noted" || true
+}
+# rkt_note, then each PID on a line of FILE. Usage: rkt_record FILE PID...
+rkt_record() {
+  rkt_note "$@"
+  local rkt_file="$1"
+  shift
+  printf '%s\n' "$@" >>"$rkt_file"
+}
+# rkt_note and rkt_record in FILE, which RKT_RECORD names, exported: what a
+# stand-in or a recipe loads. Usage: rkt_record_file FILE
+rkt_record_file() {
+  declare -f rkt_note rkt_record >"$1"
+  export RKT_RECORD="$1"
+}
+# KILL to each process noted for the FILEs that ps, asked once, still shows as
+# noted (the gap from its answer to the KILL is all that is left), then forgets
+# them all. Usage: rkt_end_noted FILE...
+rkt_end_noted() {
+  local rkt_file rkt_pid rkt_group rkt_start rkt_line rkt_pids="" rkt_now=$'\n' rkt_noted=()
+  for rkt_file in "$@"; do
+    [ -s "$rkt_file.noted" ] || continue
+    while read -r rkt_pid rkt_group rkt_start; do
+      rkt_noted+=("$rkt_pid $rkt_group $rkt_start")
+      rkt_pids="$rkt_pids,$rkt_pid"
+    done <"$rkt_file.noted"
+    : >"$rkt_file.noted"
+  done
+  [ -n "$rkt_pids" ] || return 0
+  while read -r rkt_pid rkt_group rkt_start; do
+    rkt_now="$rkt_now$rkt_pid $rkt_group $rkt_start"$'\n'
+  done < <(LC_ALL=C /bin/ps -o pid=,pgid=,lstart= -p "${rkt_pids#,}")
+  for rkt_line in "${rkt_noted[@]}"; do
+    [[ "$rkt_now" != *$'\n'"$rkt_line"$'\n'* ]] || kill -KILL "${rkt_line%% *}" 2>/dev/null || true
+  done
+}
+# For a spec's EXIT trap: KILL to each job of this shell still running, with its
+# group, then rkt_end_noted. Usage: rkt_end_left FILE...
+rkt_end_left() {
+  local rkt_pid
+  for rkt_pid in $(jobs -rp); do
+    kill -KILL -- "-$rkt_pid" 2>/dev/null || kill -KILL "$rkt_pid" 2>/dev/null || true
+  done
+  rkt_end_noted "$@"
 }
 
 # Waits for COMMAND to succeed, asking it again every 0.1 s, ten minutes at least:

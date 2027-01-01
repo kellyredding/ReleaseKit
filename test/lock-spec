@@ -68,6 +68,65 @@ pids_gone() { ! kill -0 "$1" 2>/dev/null && ! kill -0 "$2" 2>/dev/null; }
 read -r one other <"$rkt_tmp/pids"
 rkt_check "what says a fault is ended by it, with all it started in any group: 124" eval 'test "$rkt_status" = 124 && rkt_await pids_gone "$one" "$other"'
 
+# What a spec's clean-up signals (helpers.sh), under a kill that only notes what
+# it is asked. other is no job of this shell's; each ends once the file go is there.
+"${go[@]}" &
+job=$!
+("${go[@]}" </dev/null >/dev/null 2>&1 & echo $! >"$rkt_tmp/other")
+read -r other <"$rkt_tmp/other"
+true &
+done_job=$!
+rkt_await eval '! kill -0 "$done_job" 2>/dev/null'
+rkt_record "$rkt_tmp/held" "$other"
+read -r pid group start <"$rkt_tmp/held.noted"
+# shellcheck disable=SC2329 # helpers.sh calls it
+kill() {
+  [ "$1" != -0 ] || { builtin kill "$@"; return; }
+  echo "$*" >>"$rkt_tmp/asked"
+  [ "$1" != -TERM ] || : >"$rkt_tmp/go"
+}
+# Usage: asked WANT COMMAND...: COMMAND asks kill for WANT and no more.
+asked() {
+  local want="$1"
+  shift
+  : >"$rkt_tmp/asked"
+  "$@" 2>/dev/null || true
+  [ "$(<"$rkt_tmp/asked")" = "$want" ] || { sed 's/^/        asked: /' "$rkt_tmp/asked" >&2; return 1; }
+}
+noted_as() { echo "$*" >"$rkt_tmp/held.noted"; rkt_end_noted "$rkt_tmp/held"; }
+held() { rkt_held_run="$1"; rkt_stop_held; }
+rkt_check "a process recorded: its number written and noted" eval 'test "$(<"$rkt_tmp/held")/$pid" = "$other/$other"'
+rkt_check "...still as noted: killed" asked "-KILL $other" noted_as "$pid" "$group" "$start"
+rkt_check "its number now another's, by its start: left alone" asked "" noted_as "$pid" "$group" "Mon Jan  1 00:00:00 2001"
+rkt_check "...by its group: left alone" asked "" noted_as "$pid" "$((group + 1))" "$start"
+rkt_check "a job that ended, not yet waited for: no signal, held or sent" \
+  asked "" eval 'held "$done_job"; rkt_signal TERM "$done_job"'
+rkt_check "a number that is no job of this shell's: no signal, held or sent" \
+  asked "" eval 'held "$other"; rkt_signal TERM "$other"'
+rkt_check "a job still running: signalled, a group as asked" asked "-s INT -- -$job" rkt_signal INT "-$job"
+rkt_check "at the exit: each job still running, with its group, and none that ended" \
+  asked "-KILL -- -$job" rkt_end_left "$rkt_tmp/held"
+rkt_check "a held run still running: asked to end, and not killed once it has" asked "-TERM -- $job" held "$job"
+unset -f kill
+rkt_await eval '! kill -0 "$other" 2>/dev/null'
+rm -f "${rkt_tmp:?}/go"
+# A fork with no group of its own frees its number as it ends: kill -0 of it then
+# answers for whoever has it next, as this one does for good.
+"${go[@]}" &
+job=$!
+# shellcheck disable=SC2329 # helpers.sh calls it
+kill() {
+  case "$*" in
+    "-0 -- -"*) return 1 ;;
+    -0*) return 0 ;;
+  esac
+  echo "$*" >>"$rkt_tmp/asked"
+  : >"$rkt_tmp/go"
+}
+rkt_check "a held fork that ends when asked, its number still answering: never killed" asked "-TERM -- $job" held "$job"
+unset -f kill
+rm -f "${rkt_tmp:?}/go"
+
 for shell in "${rkt_shells[@]}"; do
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
   export RKT_SHELL="$shell"

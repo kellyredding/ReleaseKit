@@ -20,24 +20,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-spec.XXXXXX")"
 
-# Every pid a job or the spec recorded, killed if still alive, so no case's
-# process outlives the spec, however it ends.
-rkt_sbs_cleanup() {
-  local file pid
-  for file in "$rkt_tmp"/*/*/pids; do
-    [ -f "$file" ] || continue
-    while IFS= read -r pid; do
-      [ -z "$pid" ] || kill -KILL "$pid" 2>/dev/null || true
-    done <"$file"
-  done
-}
-trap 'rkt_sbs_cleanup; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# No case's process outlives the spec, however it ends (rkt_end_left).
+trap 'rkt_end_left "$rkt_tmp"/*/*/pids; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
 rkt_halves side-by-side-spec
 rkt_half_setup loops
+rkt_record_file "$rkt_tmp/record.sh"
 
 lib="$rkt_root/scripts/side-by-side.sh"
 
@@ -48,6 +39,7 @@ lib="$rkt_root/scripts/side-by-side.sh"
 cat >"$rkt_tmp/driver" <<'EOF'
 set -euo pipefail
 . "$RKT_LIB"
+. "$RKT_RECORD"
 rk_job() { . "$RKT_CASE/jobs/$1"; }
 # Usage: rkt_await WHAT COMMAND...: a job's wait for COMMAND to pass, up to
 # 600 looks 0.1 s apart as a guard against a hang, counted, as RKT_EVENTS stops
@@ -106,9 +98,9 @@ export RKT_OUT="$rkt_tmp/out"
 # A job's lines that record its own process and a sleep it starts, then wait.
 # Its sleep outlasts every wait in this spec, so only a stop or an interrupt
 # ends it.
-rkt_records='echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
+rkt_records='own_pid="$(exec /bin/dash -c '\''echo "$PPID"'\'')"
 sleep 300 &
-echo "$!" >>"$RKT_CASE/pids"
+rkt_record "$RKT_CASE/pids" "$own_pid" "$!"
 wait'
 
 # Usage: sbs_case NAME: a fresh folder for the case, its jobs and its logs.
@@ -145,13 +137,14 @@ err_says() {
 result_is() { test "$(head -1 "$RKT_CASE/result")" = "$1"; }
 # The line number in the output of the first line holding TEXT.
 line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
-# Every pid the case recorded is gone.
+# Every pid the case recorded is gone, and then none is left to end at the exit.
 none_alive() {
   local pid alive=""
   while IFS= read -r pid; do
     [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || alive+=" $pid"
   done <"$RKT_CASE/pids"
   [ -z "$alive" ] || { echo "        still running:$alive" >&2; return 1; }
+  : >"$RKT_CASE/pids.noted"
 }
 # Usage: wait_for_lines FILE N: waits for FILE to hold N lines, up to 60 s as
 # a guard against a hang; past that, it says it timed out and fails.
@@ -400,7 +393,7 @@ rk_side_by_side "$RKT_CASE/inner-logs" inner >"$RKT_CASE/inner-out"
 echo "nested status $?" >>"$RKT_CASE/inner-out"
 set -e
 case "$-" in *m*) echo "job control on after the nested run" ;; *) echo "job control off after the nested run" ;; esac
-/bin/dash -c '\''echo "$$" >>"$RKT_CASE/pids"; exec sleep 300'\'''
+/bin/bash -c '\''. "$RKT_RECORD"; rkt_record "$RKT_CASE/pids" "$$"; exec sleep 300'\'''
   job bad 'rkt_await "the long command after the nested run to start" rkt_has_lines "$RKT_CASE/pids" 1
 exit 4'
   RK_SIDE_BY_SIDE_GRACE=60 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
@@ -549,8 +542,7 @@ rk_side_by_side "$RKT_CASE/inner-logs" metal'
 sleep 300 &
 sleeper=$!
 trap '\''echo "stubborn got TERM" >>"$RKT_CASE/signals"'\'' TERM
-echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
-echo "$sleeper" >>"$RKT_CASE/pids"
+rkt_record "$RKT_CASE/pids" "$(exec /bin/dash -c '\''echo "$PPID"'\'')" "$sleeper"
 while kill -0 "$sleeper" 2>/dev/null; do wait "$sleeper" || true; done'
   job bad 'rkt_await "the stubborn job to start" rkt_has_lines "$RKT_CASE/pids" 2
 false'
@@ -593,9 +585,9 @@ perl -e '\''setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open my $f, ">", "$ENV{RKT_CAS
 '"$(cat "$rkt_tmp/$label/stubborn/jobs/stubborn")"
   job bad 'rkt_await "the stubborn job to start" rkt_has_lines "$RKT_CASE/pids" 2
 rkt_await "its clean-up process to start" test -s "$RKT_CASE/cleanup"
+rkt_record "$RKT_CASE/pids" "$(cat "$RKT_CASE/cleanup")"
 false'
   sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
-  cat "$RKT_CASE/cleanup" >>"$RKT_CASE/pids"
   rkt_check "$v, a job's clean-up process, in a group of its own: outlives the KILL and removes what the job made" \
     eval 'result_is "status=1 failed=bad stopped=stubborn" && rkt_await test ! -d "$RKT_CASE/throwaway" && rkt_await none_alive'
 
@@ -637,7 +629,7 @@ $rkt_records"
 false'
   sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
   # This TERM ends the one left alone: a KILL before it would show as 137.
-  kill -TERM -- "-$ended" 2>/dev/null || true
+  rkt_signal TERM "-$ended" 2>/dev/null || true
   went=0
   wait "$ended" 2>/dev/null || went=$?
   rkt_check "$v, a nested job's group noted twice, then ended: cleared whole, and never killed" \
@@ -653,7 +645,7 @@ false'
   # the late job is gone.
   sbs_case late-nest
   job late 'trap "" TERM
-echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
+rkt_record "$RKT_CASE/pids" "$(exec /bin/dash -c '\''echo "$PPID"'\'')"
 mkdir "$RKT_CASE/late-logs"
 until [ -e "$RKT_CASE/notes-read" ]; do sleep 0.1; done
 rk_side_by_side "$RKT_CASE/late-logs" nested'
@@ -682,7 +674,7 @@ false'
     rkt_status=0
     stop_driver "$RKT_CASE/logs" "$name"
     rkt_check "$v, the whole stop, $name: the job started before it" stop_ready "$depth"
-    kill -TERM "$driver"
+    rkt_signal TERM "$driver"
     wait "$driver" || rkt_status=$?
     echo "$driver" >>"$RKT_CASE/pids"
     rkt_check "$v, the whole stop, $name: ended by the TERM, nothing it started left" \
@@ -724,7 +716,7 @@ false'
     driver=$!
     set +m
     rkt_check "$v, $sig: every job started before it" wait_for_lines "$RKT_CASE/pids" 6
-    if [ "$sig" = INT ]; then kill -INT -- "-$driver" 2>/dev/null || true; else kill -TERM "$driver"; fi
+    if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal TERM "$driver"; fi
     echo "$driver" >>"$RKT_CASE/pids"
     wait "$driver" || rkt_status=$?
     want=130
@@ -746,7 +738,7 @@ false'
   driver=$!
   set +m
   rkt_check "$v, TERM with one job left: the job started before it" wait_for_lines "$RKT_CASE/pids" 2
-  kill -TERM "$driver"
+  rkt_signal TERM "$driver"
   echo "$driver" >>"$RKT_CASE/pids"
   wait "$driver" || rkt_status=$?
   rkt_check "$v, TERM with one job left: the caller ends by it (143), saying what it stopped" \
@@ -762,7 +754,7 @@ false'
   driver=$!
   set +m
   rkt_check "$v, an interrupt with the caller's trap: its job started before it" wait_for_lines "$RKT_CASE/pids" 2
-  kill -INT -- "-$driver" 2>/dev/null || true
+  rkt_signal INT "-$driver" 2>/dev/null || true
   echo "$driver" >>"$RKT_CASE/pids"
   wait "$driver" || rkt_status=$?
   rkt_check "$v, an interrupt: the caller's own trap runs, once every job stopped" \
@@ -779,7 +771,7 @@ false'
   set +m
   rkt_check "$v, an interrupt, the caller's trap going on: its job started before it" \
     wait_for_lines "$RKT_CASE/pids" 2
-  kill -INT -- "-$driver" 2>/dev/null || true
+  rkt_signal INT "-$driver" 2>/dev/null || true
   echo "$driver" >>"$RKT_CASE/pids"
   wait "$driver" || rkt_status=$?
   rkt_check "$v, an interrupt, the caller's trap going on: its trap ran, and it returns 130" \
@@ -829,7 +821,7 @@ rkt_sample_app "$snapshot" "$app"
   echo 'pass-a: ; @echo "pass-a ran in $$(pwd -P)"'
   echo 'pass-b: ; @echo "pass-b ran"'
   echo "broken: ; @echo \"broken's own words\"; exit 3"
-  echo 'slow: ; @echo $$$$ >>"$(RKT_CASE)/pids"; sleep 300'
+  echo 'slow: ; @. "$(RKT_RECORD)"; rkt_record "$(RKT_CASE)/pids" $$$$; sleep 300'
   echo 'check: ; @vendor/ReleaseKit/bin/side-by-side pass-a pass-b'
   echo 'check-variable: ; @vendor/ReleaseKit/bin/side-by-side given'
   echo 'given: ; @test "$(RKT_GIVEN)" = one'

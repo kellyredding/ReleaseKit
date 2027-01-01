@@ -11,19 +11,13 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-canary-spec.XXXXXX")"
 # Only what was started here and written down, left running by a failure.
-group=""
-stop_left() {
-  local pid pids
-  [ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null || true
-  for pids in "$rkt_tmp"/fake.*/pids; do
-    [ ! -f "$pids" ] || while read -r pid; do kill -KILL "$pid" 2>/dev/null || true; done <"$pids"
-  done
-}
+stop_left() { rkt_end_left "$rkt_tmp"/fake.*/pids; }
 trap 'stop_left; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/waits.sh
 . "$here/lib/waits.sh"
+rkt_record_file "$rkt_tmp/record.sh"
 
 # What every part reads: the app, and the stand-ins, one program under each name
 # so that macOS looks at it once.
@@ -171,12 +165,13 @@ rkt_waits_start
 # What a hung canary or compiler leaves: itself and a child in a process group of
 # its own, as a Swift program's is, each written down, and then said. Every sleep
 # here far outlasts rkt_await: one left running must never end in time to pass.
-hang='echo $$ >>"$RKT_PIDS"; set -m; sleep 7200 & echo $! >>"$RKT_PIDS"; set +m; [ -z "${RKT_SAYS:-}" ] || echo running 1<>"$RKT_WORD"; sleep 7200'
-# Usage: gone COUNT: so many processes were written down, and none still runs.
+hang='. "$RKT_RECORD"; set -m; sleep 7200 & set +m; rkt_record "$RKT_PIDS" $$ $!; [ -z "${RKT_SAYS:-}" ] || echo running 1<>"$RKT_WORD"; sleep 7200'
+# Usage: gone COUNT: so many processes were written down, and none still runs;
+# then none is left to end at the exit.
 gone() {
   local pid n=0
   while read -r pid; do n=$((n + 1)); rkt_await rkt_ended "$pid" || return 1; done <"$pids"
-  test "$n" = "$1"
+  test "$n" = "$1" && : >"$pids.noted"
 }
 
 part_real() {
@@ -302,8 +297,8 @@ rkt_check "...the other shape still asked, and one that hangs as it runs: unknow
   unknown var "it did not finish within 30 s"
 rkt_check "...the compiler, the canary and their children stopped" gone 4
 # "outlived" is written only by a stand-in left to sleep its time out.
-stand_ins "$fixed" 'trap "" INT TERM; : >"$RKT_FAKE/stubborn"; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; wait; : >"$RKT_FAKE/outlived"'
-printf '%s\n' 'trap ": >\"\$RKT_FAKE/asked\"; exit 1" INT; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; wait' \
+stand_ins "$fixed" '. "$RKT_RECORD"; trap "" INT TERM; : >"$RKT_FAKE/stubborn"; sleep 7200 & rkt_record "$RKT_PIDS" $$ $!; wait; : >"$RKT_FAKE/outlived"'
+printf '%s\n' '. "$RKT_RECORD"; trap ": >\"\$RKT_FAKE/asked\"; exit 1" INT; sleep 7200 & rkt_record "$RKT_PIDS" $$ $!; wait' \
   >"$fake/task-tuple.build"
 run_canary "${clock[@]}"
 rkt_check "asked with SIGINT before it is killed, which it can act on" \
@@ -311,8 +306,8 @@ rkt_check "asked with SIGINT before it is killed, which it can act on" \
 rkt_check "one that ignores being asked to stop: killed, not waited out" \
   eval 'unknown var "it did not finish within 30 s" && gone 4 && test ! -e "$fake/outlived"'
 stand_ins
-printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (trap "" INT; exec sleep 7200) & echo $! >>"$RKT_PIDS"; wait' >"$fake/task-tuple.build"
-printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (sleep 7200 & echo $! >>"$RKT_PIDS"); sleep 7200' >"$fake/task-var.build"
+printf '%s\n' '. "$RKT_RECORD"; (trap "" INT; exec sleep 7200) & rkt_record "$RKT_PIDS" $$ $!; wait' >"$fake/task-tuple.build"
+printf '%s\n' '. "$RKT_RECORD"; rkt_record "$RKT_PIDS" $$; (sleep 7200 & rkt_record "$RKT_PIDS" $!); sleep 7200' >"$fake/task-var.build"
 run_canary "${clock[@]}"
 rkt_check "a compiler that ends when asked, its child ignoring SIGINT, and a child whose parent had gone: out of time" \
   eval 'unknown tuple "it did not compile within 120 s" && unknown var "it did not compile within 120 s"'
@@ -326,7 +321,7 @@ started() {
   shift
   set -m
   (against RKT_SAYS=1 RKT_CANARY_BUILD_LIMIT=7200 "$@") >"$rkt_tmp/out" 2>&1 &
-  running=$! group=$!
+  running=$!
   set +m
   rkt_hears "$word" || true
 }
@@ -339,7 +334,6 @@ ends() {
   stop_left_running
   rkt_status=0
   wait "$running" 2>/dev/null || rkt_status=$?
-  ! rkt_ended "-$running" || group=""
   test "$waited" = 0 && test "$rkt_status" != 0 && rkt_not_says "fixed"
 }
 stop_left_running() { rkt_ended "$running" || stop_left; }
@@ -352,14 +346,14 @@ for signal in TERM INT HUP; do
   stand_ins
   printf '%s\n' "$hang" >"$fake/task-tuple.build"
   started running bash "$canary"
-  kill "-$signal" "$running"
+  rkt_signal "$signal" "$running"
   rkt_check "$signal to it alone, while it builds: it ends, no pass" ends
   rkt_check "$signal to it alone, while it builds: what it ran stopped, nothing left under TMPDIR" eval 'gone 2 && nothing_left'
 done
 stand_ins
 printf '%s\n' "$hang" >"$fake/version.hang"
 started running bash "$canary"
-kill -TERM "$running"
+rkt_signal TERM "$running"
 rkt_check "TERM to it alone, while it asks the version: it ends, no pass" ends
 rkt_check "TERM to it alone, while it asks the version: what it ran stopped, nothing left under TMPDIR" eval 'gone 2 && nothing_left'
 
@@ -368,7 +362,7 @@ rkt_check "TERM to it alone, while it asks the version: what it ran stopped, not
 stand_ins
 printf '%s\n' "$hang" >"$fake/task-tuple.build"
 started running make releasekit-canary
-kill -INT -- "-$running"
+rkt_signal INT "-$running"
 rkt_check "INT to its group: it ends, no pass" ends
 rkt_check "INT to its group: the compiler and its child stopped, nothing left under TMPDIR" \
   eval 'gone 2 && rkt_await rkt_ended "-$running" && nothing_left'
@@ -376,10 +370,10 @@ rkt_check "INT to its group: the compiler and its child stopped, nothing left un
 stand_ins
 printf '%s\n' "$hang" >"$fake/task-tuple.build"
 started running PATH="$RKT_CANARY_SHARED/slow-rm:$bin:$PATH" make releasekit-canary
-kill -TERM -- "-$running"
+rkt_signal TERM "-$running"
 rkt_check "(TERM to its group: it starts removing its folder)" rkt_hears removing
 rkt_check "TERM to its group: the compiler and its child stopped" gone 2
-kill -TERM -- "-$running"
+rkt_signal TERM "-$running"
 rkt_go_on
 rkt_check "TERM to its group: it ends, no pass" ends
 rkt_check "told to stop again while it removes its folder: removed all the same" \
@@ -392,10 +386,10 @@ rkt_check "told to stop again while it removes its folder: removed all the same"
 # that wait showed it.
 for run in first second; do
   stand_ins
-  printf '%s\n' 'trap "" INT; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; echo running 1<>"$RKT_WORD"; wait' \
+  printf '%s\n' '. "$RKT_RECORD"; trap "" INT; sleep 7200 & rkt_record "$RKT_PIDS" $$ $!; echo running 1<>"$RKT_WORD"; wait' \
     >"$fake/task-tuple.build"
   started running PATH="$RKT_CANARY_SHARED/slow-rm:$bin:$PATH" bash "$canary"
-  /usr/bin/perl -e 'kill TERM => $ARGV[0] for 1 .. 2000' "$running"
+  ! rkt_running "$running" || /usr/bin/perl -e 'kill TERM => $ARGV[0] for 1 .. 2000' "$running"
   rkt_check "(signalled over and over, the $run run: it starts removing its folder)" rkt_hears removing
   read -r compiler <"$pids"
   rkt_check "signalled over and over, the $run run: the compiler ended before that" rkt_ended "$compiler"
@@ -406,7 +400,7 @@ done
 stand_ins
 printf '%s\n' "$hang" >"$fake/task-tuple.build"
 started running PATH="$RKT_CANARY_SHARED/ended-ps:$bin:$PATH" bash "$canary"
-kill -TERM "$running"
+rkt_signal TERM "$running"
 rkt_check "its group signalled as its limiter asks ps: it ends, no pass" eval 'ends && test -d "$fake/looked"'
 rkt_check "its group signalled as its limiter asks ps: the compiler's child stopped all the same" eval 'gone 2 && nothing_left'
 
@@ -414,7 +408,7 @@ rkt_check "its group signalled as its limiter asks ps: the compiler's child stop
 stand_ins
 set -m
 (against PATH="$RKT_CANARY_SHARED/early:$bin:$PATH" bash "$canary") >"$rkt_tmp/out" 2>&1 &
-running=$! group=$!
+running=$!
 set +m
 rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" eval 'ends && nothing_left'
 stand_ins

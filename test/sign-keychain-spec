@@ -211,7 +211,7 @@ starts "$pipe" "$rkt_tmp/stand-in" RKT_CODESIGN_GATE="$gate" \
 pipe_pid="$started"
 comes_to "$gate.waiting" "$pipe_pid" || true
 pipe_kc="$(kc_of_run)"
-kill "$pipe_reader"
+rkt_signal TERM "$pipe_reader"
 wait "$pipe_reader" 2>/dev/null || true
 let_go "$gate"
 pipe_status=0

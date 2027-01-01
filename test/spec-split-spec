@@ -352,13 +352,13 @@ rkt_check "$v: ...or by a build beside the specs: that build fails, saying why, 
 split_afresh "$tool"
 split_behind first fork RKT_BUILD_HOLD=1 -- --processes 2
 build_held
-{ kill -KILL "$first_pid"; wait "$first_pid" || true; } 2>/dev/null
+{ rkt_signal KILL "$first_pid"; wait "$first_pid" || true; } 2>/dev/null
 # Its own bash, since a fork past the lock would send the TERM on to this one.
 split_behind second own -- --processes 2
 second_line
 rkt_check "$v: a run killed outright: its build, still going, holds the next one up" \
   eval 'test "$line" = "$waiting" && test "$(lines_as "$RKT_RUNS" "crystal started")" = 1'
-kill -TERM "$second_pid" 2>/dev/null || true
+rkt_signal TERM "$second_pid" 2>/dev/null || true
 status=0
 { wait "$second_pid" || status=$?; } 2>/dev/null
 rkt_check "$v: TERM as it waits: ends by it (143), nothing built" \

@@ -10,8 +10,9 @@
 #                 arithmetic is the splitter's, are the real ones, each asked once for the
 #                 same question (rkt_once). It takes no lock.
 #   split_own     the same in a bash of its own, for what a fork can't show: a signal it
-#                 sends itself, one process's exec, and the lock. RKT_STANDIN makes the
-#                 spec program a real one, RKT_PROGRAMS the builds too.
+#                 sends itself, one process's exec, and the lock (RKT_LOCKS= goes without).
+#                 RKT_STANDIN names the spec program one process becomes, real throughout
+#                 with RKT_LEAVES, and with RKT_PROGRAMS the builds are too.
 #   split_whole   as an app's Makefile runs it, every tool real.
 #
 # The spec holds split to split_whole. The stand-ins are fixtures/spec-split's, one text
@@ -24,10 +25,13 @@
 # --- The splitter's tools ---------------------------------------------------------
 
 # TOOL's own answer, kept the first time and given again to the same question: the same
-# words, files' contents, input and settings. Its input is read only where no ARG is a
-# file. Usage: rkt_once TOOL [ARG]...
+# words, files' contents, input and settings, but for the name of this job's scratch
+# folder, so the jobs side by side share what they are told (RKT_ONCE). Its input is read
+# only where no ARG is a file. Usage: rkt_once TOOL [ARG]...
 rkt_once() {
-  local rkt_a rkt_f rkt_had rkt_text rkt_key rkt_in="" rkt_file="" rkt_s=0
+  local rkt_a rkt_f rkt_had rkt_text rkt_key rkt_in="" rkt_file="" rkt_s=0 rkt_ask=rkt_real
+  # A tool of this file's, which starts the real one itself.
+  case "$1" in rkt_*) rkt_ask="" ;; esac
   rkt_key="${LC_ALL:-}|${RKSP_HERE:-}|${RKSP_REAL:-}|${RKSP_TOGETHER:-}"
   for rkt_a in "$@"; do
     rkt_key="$rkt_key"$'\n'"$rkt_a"
@@ -40,29 +44,41 @@ rkt_once() {
     IFS= read -r -d '' rkt_in || true
     rkt_key="$rkt_key"$'\n'"given $rkt_in"
   fi
-  for rkt_f in "$rkt_tmp/once"/*.asked; do
+  rkt_key="${rkt_key//$rkt_tmp/@SCRATCH@}"
+  for rkt_f in "$RKT_ONCE"/*.asked; do
     [ -f "$rkt_f" ] || continue
     rkt_had="" rkt_text=""
     IFS= read -r -d '' rkt_had <"$rkt_f" || true
     [ "$rkt_had" = "$rkt_key" ] || continue
     IFS= read -r -d '' rkt_text <"${rkt_f%.asked}.said" || true
-    printf '%s' "$rkt_text"
+    printf '%s' "${rkt_text//@SCRATCH@/$rkt_tmp}"
     return 0
   done
   if [ -n "$rkt_file" ]; then
-    rkt_text="$(rkt_real "$@" || rkt_s=$?; echo "x$rkt_s")"
+    rkt_text="$($rkt_ask "$@" || rkt_s=$?; echo "x$rkt_s")"
   else
-    rkt_text="$(printf '%s' "$rkt_in" | rkt_real "$@" || rkt_s=$?; echo "x$rkt_s")"
+    rkt_text="$(printf '%s' "$rkt_in" | $rkt_ask "$@" || rkt_s=$?; echo "x$rkt_s")"
   fi
   rkt_s="${rkt_text##*x}"
   rkt_text="${rkt_text%x*}"
   if [ "$rkt_s" = 0 ]; then
-    rkt_f="$rkt_tmp/once/$RANDOM$RANDOM$RANDOM"
-    printf '%s' "$rkt_text" >"$rkt_f.said"
+    rkt_f="$RKT_ONCE/$$-$RANDOM$RANDOM$RANDOM"
+    printf '%s' "${rkt_text//$rkt_tmp/@SCRATCH@}" >"$rkt_f.said"
     printf '%s' "$rkt_key" >"$rkt_f.asked"
   fi
   printf '%s' "$rkt_text"
   return "$rkt_s"
+}
+
+# The deal, which awk writes in RUN/N.places: the process and a place, a line each, those
+# files emptied again. Usage: rkt_deal -F SEP -v n=N -v run=RUN PROGRAM
+rkt_deal() {
+  local rkt_n rkt_l
+  rkt_real awk "$@" || return
+  for ((rkt_n = 0; rkt_n < ${3#n=}; rkt_n++)); do
+    while IFS= read -r rkt_l; do printf '%s %s\n' "$rkt_n" "$rkt_l"; done <"${5#run=}/$rkt_n.places"
+    : >"${5#run=}/$rkt_n.places"
+  done
 }
 
 # Each *_spec.cr under FOLDER, as find names it. Usage: rkt_spec_files FOLDER
@@ -135,8 +151,9 @@ rkt_split_tools() {
           rkt_two="${rkt_l#*"$rkt_tab"}"
           case "${rkt_two%%"$rkt_tab"*}$2" in '$2 == ""' | ?*'$2 != ""') printf '%s\n' "$rkt_l" ;; esac
         done <"$3" ;;
-      # It writes files too, which no kept answer would.
-      *" -v run="*) rkt_real awk "$@" ;;
+      "6-F\t -v n="*" -v run="*)
+        rkt_once rkt_deal "$@" \
+          | while read -r rkt_n rkt_l; do printf '%s\n' "$rkt_l" >>"${5#run=}/$rkt_n.places"; done ;;
       *) rkt_once awk "$@" ;;
     esac
   }
@@ -157,6 +174,23 @@ rkt_split_tools() {
         done <"$3" ;;
       *) rkt_real sed "$@" ;;
     esac
+  }
+  # Of files that are gone too, as a runner's that has ended are.
+  cat() {
+    local LC_ALL=C rkt_t="" rkt_f rkt_s=0
+    if [ $# = 0 ]; then
+      while IFS= read -r -d '' rkt_t; do printf '%s\0' "$rkt_t"; done
+      printf '%s' "$rkt_t"
+      return
+    fi
+    for rkt_f in "$@"; do
+      case "$rkt_f" in -*) rkt_real cat "$@"; return ;; esac
+    done
+    for rkt_f in "$@"; do
+      if [ "$rkt_f" = /dev/null ]; then continue; fi
+      if [ -f "$rkt_f" ] && [ -r "$rkt_f" ]; then cat <"$rkt_f"; else rkt_s=1; echo "cat: $rkt_f: No such file or directory" >&2; fi
+    done
+    return "$rkt_s"
   }
   # A file's last N lines, or all of stdin's last one.
   tail() {
@@ -192,7 +226,8 @@ rkt_fork_keeps="$rkt_fork_keeps crystal make env sort sysctl "
 # What the splitter starts, but for what a run asks to be real.
 rkt_split_stand_ins() {
   local rkt_f rkt_text
-  if [ -z "${RKT_STANDIN:-}" ]; then
+  # One process becomes the real one even so, as exec never looks for a function.
+  if [ -z "${RKT_LEAVES:-}${RKT_PROGRAMS:-}" ]; then
     rkt_text="$(<"$RKT_FIXTURES/specs")"
     for rkt_f in build/spec-all out/spec-all; do eval "$rkt_f() ( set +eu +o pipefail
 $rkt_text
@@ -232,8 +267,13 @@ $rkt_text
     # clean-env, for what the cases hand crystal. The real one is the whole runs'.
     eval "$RKT_APP/vendor/ReleaseKit/bin/clean-env() { env -u CRYSTAL_OPTS \"\$@\"; }"
   fi
-  # The lock's, which a run that is no case of it goes without.
-  eval '/usr/bin/perl() { [ -z "${RKT_LOCKS:-}" ] || command /usr/bin/perl "$@"; }'
+  # The run's lock, which a run that is no case of it takes for granted.
+  eval '/usr/bin/perl() {
+    case "${RKT_LOCKS:-}$#$1 ${3:-} ${4:-}" in
+      "4-e build/.spec-split.lock spec run" | "4-e out/.spec-split.lock spec run") ;;
+      *) command /usr/bin/perl "$@" ;;
+    esac
+  }'
 }
 
 # --- The stand-in app -------------------------------------------------------------
@@ -250,7 +290,7 @@ rkt_split_start() {
   # As it finds itself from a tool's folder.
   splitter="../vendor/ReleaseKit/bin/spec-split"
   mkdir -p "$app/vendor/ReleaseKit/bin" "$app/vendor/ReleaseKit/scripts" "$tool/spec/nested" "$tool/build" \
-    "$app/empty/spec" "$app/nospecs/spec" "$app/nospecfolder" "$rkt_tmp/once" "$rkt_tmp/noted"
+    "$app/empty/spec" "$app/nospecs/spec" "$app/nospecfolder" "$rkt_tmp/noted"
   local rkt_f
   for rkt_f in bin/spec-split bin/clean-env scripts/side-by-side.sh scripts/lock.sh; do
     cp "$rkt_root/$rkt_f" "$app/vendor/ReleaseKit/$rkt_f"
@@ -399,7 +439,7 @@ split_ends() {
   esac
   { wait "$held_pid" || rkt_status=$?; } 2>/dev/null
   [ -z "${1:-}" ] || hold_release "$held_waits"
-  IFS= read -r _ <&5 || true
+  next_line 5 "all the run started to end" || true
   exec 5<&-
   hold_drained
   let_go=""
@@ -434,10 +474,23 @@ split_behind() {
   fi
   : >"$rkt_tmp/$rkt_name"
 }
+# The next line from the descriptor FD, in rkt_line; 1 once no one holds its other end.
+# A hang is ended by its limit, and is a failure of the spec's. Usage: next_line FD WHAT
+next_line() {
+  local rkt_began=$SECONDS
+  rkt_line=""
+  IFS= read -r -t "${RKT_HANG:-600}" -u "$1" rkt_line && return 0
+  if [ $((SECONDS - rkt_began)) -ge "${RKT_HANG:-600}" ]; then
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  timed out waiting for $2" >&2
+  fi
+  return 1
+}
 # The second's next line, in line, once it says one. Usage: second_line
 second_line() {
-  line=""
-  IFS= read -r line <&4 || true
+  local rkt_line
+  next_line 4 "the second run to say a line" || true
+  line="$rkt_line"
   printf '%s\n' "$line" >>"$rkt_tmp/second"
 }
 # Waits for NAME, and for all it started, by the end of what they say; its status in
@@ -446,7 +499,7 @@ behind_ends() {
   local rkt_line rkt_pid="${second_pid:-}" rkt_fd=4
   [ "$1" = second ] || rkt_pid="$first_pid" rkt_fd=3
   behind_status=0
-  while IFS= read -r -u "$rkt_fd" rkt_line; do printf '%s\n' "$rkt_line"; done >>"$rkt_tmp/$1"
+  while next_line "$rkt_fd" "the $1 run, and all it started, to end"; do printf '%s\n' "$rkt_line" >>"$rkt_tmp/$1"; done
   { wait "$rkt_pid" || behind_status=$?; } 2>/dev/null
   if [ "$1" = first ]; then exec 3<&-; else exec 4<&-; fi
 }
@@ -465,25 +518,38 @@ hold_drained() {
   while [ "$rkt_line" != drained ]; do IFS= read -r rkt_line <&6; done
 }
 # One build holds. Usage: build_held
-build_held() { IFS= read -r -t "${RKT_HANG:-600}" _ <&7 || echo "        the build never held" >&2; }
+build_held() {
+  local rkt_line
+  next_line 7 "the build to hold" || true
+}
 
-# Whether each process left running still is, and none of them has the run's lock open,
-# which would hold the next run up; each that has is named. This shell has it open too,
-# and must be found. Usage: left_hold_no_lock COUNT
-left_hold_no_lock() {
-  local rkt_pid rkt_what rkt_pids="$$" rkt_n=0 rkt_open rkt_bad=0
+# Whether the COUNT processes left running all still are. Usage: still_left COUNT
+still_left() {
+  local rkt_pid rkt_what rkt_n=0
   while read -r rkt_pid rkt_what; do
-    rkt_n=$((rkt_n + 1)) rkt_pids="$rkt_pids,$rkt_pid"
-    kill -0 "$rkt_pid" 2>/dev/null || { echo "        ended by itself: $rkt_what" >&2; rkt_bad=1; }
+    rkt_n=$((rkt_n + 1))
+    kill -0 "$rkt_pid" 2>/dev/null || { echo "        ended by itself: $rkt_what" >&2; return 1; }
   done <"$RKT_LEFT"
-  { rkt_open="$(rkt_real /usr/sbin/lsof -a -p "$rkt_pids" -Fp -- "$tool/build/.spec-split.lock" 2>/dev/null)" || true; } \
+  [ "$rkt_n" = "$1" ]
+}
+# ...and none of them has the run's lock open, which would hold the next run up; each
+# that has is named. This shell has it open too, and must be found. Nor, with "alone", has
+# any other process, where no second run waits for it. Usage: left_hold_no_lock COUNT [alone]
+left_hold_no_lock() {
+  local rkt_pid rkt_what rkt_bad=0 rkt_open
+  still_left "$1" || return 1
+  { rkt_open="$(exec 3<&-; rkt_real /usr/sbin/lsof -t -- "$tool/build/.spec-split.lock" 2>/dev/null)" || true; } \
     3<"$tool/build/.spec-split.lock"
   rkt_open=$'\n'"$rkt_open"$'\n'
-  [[ "$rkt_open" == *$'\n'"p$$"$'\n'* ]] || { echo "        lsof didn't say what has the lock open" >&2; rkt_bad=1; }
+  [[ "$rkt_open" == *$'\n'"$$"$'\n'* ]] || { echo "        lsof didn't say what has the lock open" >&2; rkt_bad=1; }
   while read -r rkt_pid rkt_what; do
-    [[ "$rkt_open" != *$'\n'"p$rkt_pid"$'\n'* ]] || { echo "        held by what it left running: $rkt_what" >&2; rkt_bad=1; }
+    [[ "$rkt_open" != *$'\n'"$rkt_pid"$'\n'* ]] || { echo "        held by what it left running: $rkt_what" >&2; rkt_bad=1; }
   done <"$RKT_LEFT"
-  [ "$rkt_n" = "$1" ] && [ "$rkt_bad" = 0 ]
+  if [ "${2:-}" = alone ] && [ "$rkt_open" != $'\n'"$$"$'\n' ]; then
+    echo "        the lock is open in processes ${rkt_open//$'\n'/ }, where this shell is $$" >&2
+    rkt_bad=1
+  fi
+  [ "$rkt_bad" = 0 ]
 }
 # Ends what was left running. Usage: left_end
 left_end() {

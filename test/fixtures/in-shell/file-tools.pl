@@ -9,9 +9,13 @@
 #
 # It does only the forms it knows, as macOS's own tools do them, and answers
 # "real" to any other, for the caller to start the tool itself. in-shell-spec
-# holds each form to the tool.
+# holds each form to the tool. It removes and writes only in FOLDER, the spec's own
+# scratch folder: any other place is "real" too, so the rm on PATH, and whatever a
+# person or a tool has put before it to check what is removed, still has its say.
+# Usage: file-tools.pl FOLDER
 use strict;
 use warnings;
+use Cwd ();
 use Digest::SHA;
 use Fcntl qw(:mode O_CREAT O_EXCL O_WRONLY);
 use POSIX ();
@@ -24,6 +28,20 @@ my $err;
 
 sub fails { $err .= "$_[0]\n"; return 1 }
 sub in_folder { my ($from, $to) = @_; return $to unless -d $to; $from =~ s{/+\z}{}; $from =~ s{.*/}{}; $to =~ s{/+\z}{}; return "$to/$from" }
+my $own = Cwd::abs_path($ARGV[0]) or die "file-tools.pl: no folder $ARGV[0]\n";
+# Whether each path is in that folder, or is it, by where its own folder really is.
+sub ours {
+  for my $at (@_) {
+    my ($up, $name) = $at =~ m{\A(?:(.*)/)?([^/]+)/*\z}s or return 0;
+    return 0 if $name eq '.' || $name eq '..';
+    $up = !defined $up ? '.' : length $up ? $up : '/';
+    # A folder that isn't there: the nearest one above it that is.
+    while (!-d $up) { return 0 unless $up =~ s{/+[^/]*\z}{} && length $up && $up !~ m{(?:\A|/)\.\.\z} }
+    my $real = Cwd::abs_path($up) // return 0;
+    return 0 unless "$real/$name" eq $own || "$real/" =~ m{\A\Q$own\E/};
+  }
+  return 1;
+}
 sub there { return defined((lstat $_[0])[0]) }
 
 sub copy_bytes {
@@ -139,14 +157,14 @@ my $outside = q{s/"([^"\[:cntrl:]]|\\\\["\/bfnrtu])*"//g; s/true|false|null//g};
 my %tool = (
   mv => sub {
     shift @_ if @_ && $_[0] eq '-f';
-    return undef unless @_ == 2 && $_[0] !~ /\A-/;
+    return undef unless @_ == 2 && $_[0] !~ /\A-/ && ours(@_);
     my ($from, $to) = ($_[0], in_folder(@_));
     return fails("mv: rename $from to $to: No such file or directory") unless there($from);
     return rename($from, $to) ? 0 : fails("mv: rename $from to $to: $!");
   },
   rm => sub {
     my $how = shift;
-    return undef unless $how =~ /\A-(?:f|rf|fr)\z/ && !grep { /\A-|\A\z/ } @_;
+    return undef unless $how =~ /\A-(?:f|rf|fr)\z/ && !grep({ /\A-|\A\z/ } @_) && ours(@_);
     my $bad = 0;
     for my $at (@_) {
       next unless there($at);
@@ -163,14 +181,14 @@ my %tool = (
     return $bad;
   },
   rmdir => sub {
-    return undef if !@_ || grep { /\A-/ } @_;
+    return undef if !@_ || grep({ /\A-|\A\z/ } @_) || !ours(@_);
     my $bad = 0;
     for my $at (@_) { $bad |= rmdir($at) ? 0 : fails("rmdir: $at: $!") }
     return $bad;
   },
   ln => sub {
     my $how = $_[0] =~ /\A-(.*)/ ? do { shift; $1 } : '';
-    return undef unless @_ == 2 && $how =~ /\A(?:|s|sfn)\z/;
+    return undef unless @_ == 2 && $how =~ /\A(?:|s|sfn)\z/ && ours($_[1]);
     my ($from, $to) = @_;
     $to = in_folder($from, $to) unless $how eq 'sfn' && -l $to;
     unlink $to if $how eq 'sfn' && there($to) && !-d _;
@@ -178,7 +196,7 @@ my %tool = (
   },
   cp => sub {
     my $deep = $_[0] =~ /\A-c?R\z/ ? shift : '';
-    return undef unless @_ == 2 && $_[0] !~ /\A-/;
+    return undef unless @_ == 2 && $_[0] !~ /\A-/ && ours($_[1]);
     my $to = in_folder(@_);
     return fails("cp: $_[0]: No such file or directory") unless there($_[0]);
     return $deep ? copy_tree($_[0], $to) : copy_bytes($_[0], $to);
@@ -186,7 +204,7 @@ my %tool = (
   chmod => sub {
     my $deep = $_[0] eq '-R' ? shift : '';
     my $how = shift;
-    return undef unless defined $how && $how =~ /\A(?:[0-7]{3}|go-w|\+x)\z/ && @_ && !grep { /\A-/ } @_;
+    return undef unless defined $how && $how =~ /\A(?:[0-7]{3}|go-w|\+x)\z/ && @_ && !grep({ /\A-|\A\z/ } @_) && ours(@_);
     my $bad = 0;
     for my $at (@_) { $bad |= change_mode($how, $at, $deep) }
     return $bad;
@@ -203,7 +221,7 @@ my %tool = (
     return $held[0] eq $held[1] ? 0 : 1;
   },
   install => sub {
-    return undef unless @_ == 4 && $_[0] eq '-m' && $_[1] =~ /\A[0-7]{3}\z/;
+    return undef unless @_ == 4 && $_[0] eq '-m' && $_[1] =~ /\A[0-7]{3}\z/ && ours($_[3]);
     my (undef, $mode, $from, $to) = @_;
     $to = in_folder($from, $to);
     unless (-f $from) { fails("install: $from: No such file or directory"); return 71 }
@@ -220,7 +238,7 @@ my %tool = (
     }
     return fails("mktemp: mkdtemp failed on $_[1]: $!");
   },
-  tar => sub { return @_ == 4 && $_[0] eq '-xzf' && $_[2] eq '-C' ? unpack_archive($_[1], $_[3]) : undef },
+  tar => sub { return @_ == 4 && $_[0] eq '-xzf' && $_[2] eq '-C' && ours($_[3]) ? unpack_archive($_[1], $_[3]) : undef },
   shasum => sub {
     return undef unless @_ >= 3 && $_[0] eq '-a' && $_[1] =~ /\A(?:1|256)\z/ && !grep { /\A-./ } $_[-1];
     my (undef, $bits, @rest) = @_;

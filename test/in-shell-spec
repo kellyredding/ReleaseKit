@@ -250,4 +250,21 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "the case's own stand-ins are there for it" rkt_says "the stand-in"
 done
 
+echo "what is outside the spec's own folder"
+
+outside="$(command mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-outside.XXXXXX")"
+trap 'rmdir "${outside:?}" 2>/dev/null; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+mkdir -p "$rkt_tmp/asked" "$rkt_tmp/inside"
+ln -s "$outside" "$rkt_tmp/inside/way-out"
+printf '#!/bin/bash\necho "the rm on PATH: $*"\n' >"$rkt_tmp/asked/rm"
+chmod +x "$rkt_tmp/asked/rm"
+printf '%s\n' "rm -rf '$outside'" "rm -rf '$rkt_tmp/inside/way-out/a'" "rm -rf '$rkt_tmp/inside/../../elsewhere'" \
+  "rm -rf '$rkt_tmp/inside/way-out'" >"$rkt_tmp/script"
+rkt_in_shell /bin/bash "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "" "$rkt_tmp/script"
+rkt_check "removing there: the rm on PATH is asked, by its path, through a link or through a .." \
+  test "$(cat "$rkt_tmp/out")" = "the rm on PATH: -rf $outside
+the rm on PATH: -rf $rkt_tmp/inside/way-out/a
+the rm on PATH: -rf $rkt_tmp/inside/../../elsewhere"
+rkt_check "...and a link to it, here, is removed as a link" eval 'test -d "$outside" && test ! -L "$rkt_tmp/inside/way-out"'
+
 rkt_done in-shell-spec

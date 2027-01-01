@@ -32,6 +32,8 @@
 #     function isn't handed on, so there each tool is a program again.
 #   - A tool called by its path (/usr/bin/tar), and one a case puts on PATH, which
 #     the function comes before: make that stand-in a function too.
+#   - A file outside rkt_tmp: removing or writing one is always the real tool's,
+#     the one PATH finds, with whatever checks it.
 #   - Another tool's own work: git, codesign, make, otool and the compilers.
 #   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
 
@@ -42,7 +44,7 @@ rkt_in_shell_lib="${BASH_SOURCE[0]}"
 rkt_in_shell_start() {
   local rkt_to="$rkt_tmp/tools-asked" rkt_from="$rkt_tmp/tools-said"
   mkfifo "$rkt_to" "$rkt_from"
-  /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" <"$rkt_to" >"$rkt_from" &
+  /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$rkt_tmp" <"$rkt_to" >"$rkt_from" &
   # They end when the last process holding this does, however the spec ends.
   exec 18>"$rkt_to" 19<"$rkt_from"
   # What every script's shell is given before the script: its functions, and these.

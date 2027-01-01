@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# shellcheck disable=SC2016,SC2154 # each eval'd check is expanded when it runs; the setup's own
 # install-core.sh's preview: its last line names RK_INSTALL_RERUN, the command
 # whatever ran it gives for installing what the preview showed, and says
 # "without --preview" as before when there is none or it holds a control
@@ -9,24 +9,26 @@
 # archive without a helper the installer names; several binaries. The
 # installer is a stand-in app's, assembled as bin/vendor assembles one, run on
 # a local archive in a sandboxed HOME, so nothing is fetched. The setup is
-# lib/install-core-setup.sh.
+# lib/install-in-shell.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-helper-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
-. "$here/lib/install-core-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/install-in-shell.sh
+. "$here/lib/install-in-shell.sh"
 
 # Usage: previews [NAME=VALUE]...: the installer's preview, in an environment
-# of nothing else; its last line in $rkt_tmp/last.
+# of nothing else.
 previews() {
-  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 "$@" \
-    bash "$install_sh" --from "$archive" --preview --no-register
-  tail -n 1 "$rkt_tmp/out" >"$rkt_tmp/last"
+  ins_env=("$@")
+  installs "$home" "$install_sh" "$archive" --preview
+  ins_env=()
 }
-last_is() { test "$(cat "$rkt_tmp/last")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+last_is() { test "$(last_lines 1)" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 
 echo "install-core.sh, a preview"
 
@@ -52,7 +54,7 @@ rkt_check "RK_INSTALL_RERUN with a newline: ignored" \
 previews RK_INSTALL_RERUN="$(printf 'example-tool update\033[2J')"
 rkt_check "RK_INSTALL_RERUN with an escape: ignored" \
   last_is "Preview only: nothing was changed. Run without --preview to install."
-rkt_check "no preview changed anything under HOME" test -z "$(find "$home" -mindepth 1 | head -1)"
+rkt_check "no preview changed anything under HOME" nothing_in "$home"
 
 echo "install-core.sh, a helper"
 
@@ -86,10 +88,11 @@ rkt_check "an install with it as a helper: removes the link an older install mad
   test "$rkt_status" = 0 -a ! -e "$h/.local/bin/example-helper" -a ! -L "$h/.local/bin/example-helper"
 rkt_check "...and keeps the helper in the bin folder" test -x "$h/.example-tool/bin/example-helper"
 rm -f "${h:?}/.local/bin/example-tool"
-ln -s /usr/bin/true "$h/.local/bin/example-helper"
+: >"$rkt_tmp/their-own"
+ln -s "$rkt_tmp/their-own" "$h/.local/bin/example-helper"
 installs "$h" "$helper_sh" "$helper_archive"
 rkt_check "a link of that name to anything else is the user's own, and stays" \
-  test "$rkt_status/$(readlink "$h/.local/bin/example-helper")" = 0//usr/bin/true
+  test "$rkt_status/$(readlink "$h/.local/bin/example-helper")" = "0/$rkt_tmp/their-own"
 
 installs "$rkt_tmp/home-missing" "$helper_sh" "$archive"
 rkt_check "an archive without the helper: refused" \
@@ -118,7 +121,7 @@ rkt_check "a preview of a release from before it: refused, the installed helper 
 installs "$h" "$update_sh" "$archive"
 rkt_check "installing a release from before it: refused, the installed helper and record left" \
   eval 'test "$rkt_status" = 1 && rkt_says "$no_helper_line" && test -x "$h/.example-tool/bin/releasekit-update" \
-    && grep -q "\"update\"" "$h/.example-tool/installed-manifest.json"'
+    && test "$(count_like "*\"update\"*" "$h/.example-tool/installed-manifest.json")" = 1'
 rkt_check "...and nothing said of a release that came before it" rkt_not_says "came before"
 installs "$rkt_tmp/home-update-no-helper" "$update_sh" "$rkt_tmp/update-no-helper/example-tool-darwin-arm64.tar.gz"
 rkt_check "a manifest with the update field but no helper: refused, nothing installed" \

@@ -11,7 +11,7 @@
 # Each script is a bash of its own, macOS's and the one running this, with its
 # tools as functions (lib/in-shell.sh) and a keychain search list in a file. What
 # bin/install-test runs are stand-ins that note what they were given: its real
-# runs, on a real archive, are gate-record-spec's, package-jobs-record-spec's and
+# runs, on a real archive, are package-jobs-record-spec's and
 # release-core-install-test-spec's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

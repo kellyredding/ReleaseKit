@@ -64,16 +64,23 @@ xcodebuild() (
     *) for one in $makes; do program_at "$products/$one"; done ;;
   esac
   if [ "${RKT_XCODE:-}" = hold ]; then
+    # What started it ends first, as it may or may not at a signal to them all: then
+    # only its output, which it holds open, says it is still at work. It goes on for 5 s,
+    # or until the clean-up takes the app away, which has to wait for it.
     again() {
       trap '' INT TERM HUP
-      sleep 1
+      command /usr/bin/perl -e 'my $up = getppid; ($up) = `/bin/ps -o ppid= -p $up` =~ /(\d+)/; kill KILL => $up if ($up // 0) > 1;
+        for (1 .. 100) { last if !-e $ARGV[0]; select undef, undef, undef, 0.05 }' "$products/$makes"
       mkdir -p "$products/$makes"
       echo "$(cd "$products" && pwd -P)/$makes" >>"$RKT_LS"
       exit 1
     }
     trap again INT TERM HUP
+    # The signal ends the wait below too: set -e would end this before the trap, and so
+    # would what bash says of it, written to a pipe nobody reads any more.
+    trap '' PIPE
     : >"$RKT_HELD"
-    until_there "$RKT_RELEASE"
+    until_there "$RKT_RELEASE" || true
   fi
   called "xcodebuild ended"
 )

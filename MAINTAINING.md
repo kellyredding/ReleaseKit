@@ -195,7 +195,9 @@ cases would fail every time.
   each script keeps one case at least that runs it with every real tool. For the
   installer that is `test/install-core-harness-spec`, which holds one real install to
   the same one with functions, word for word and file for file:
-  `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it.
+  `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it. For
+  `test/installer` it is the `sample` part of `test/installer-selftest`, run as an
+  app runs it.
 - **A package made so:** `test/lib/package-in-shell.sh` runs the sample app's
   whole `bin/package` that way, its jobs still processes side by side, with git,
   codesign, `lipo`, `otool` and the rest answering for a stand-in program: two

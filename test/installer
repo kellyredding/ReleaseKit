@@ -51,6 +51,8 @@
 # PATHs are relative to the sandbox HOME. One line per check; exit 1 at the
 # first failure, keeping the sandbox for inspection.
 set -euo pipefail
+# Every bash started from here would load its file first, which could change PATH.
+unset BASH_ENV
 
 it_usage() {
   echo "usage: test/installer --install-sh FILE --archive FILE [--pass ARG]... [--expect PATH]... [--absent PATH]... [--keep PATH]... [--version-cmd PATH] [--helper PATH]... [--retired PATH]... [--env NAME=VALUE]... [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]" >&2
@@ -71,7 +73,15 @@ wrapped=""
 fetch=""
 certificate=""
 authority=""
-it_here="$(cd "$(dirname "$0")" && pwd)"
+# Usage: it_absolute FILE: its path from /, which needs its folder alone, as
+# dirname finds it, in bash: "." for a bare name.
+it_absolute() {
+  local it_folder="${1%/*}"
+  [[ "$1" == */* ]] || it_folder=.
+  printf '%s/%s' "$(cd "${it_folder:-/}" && pwd)" "${1##*/}"
+}
+it_here="$(it_absolute "${BASH_SOURCE[0]}")"
+it_here="${it_here%/*}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --wrapped) wrapped="${2:?--wrapped needs true or false}"; shift ;;
@@ -101,8 +111,12 @@ if [ -z "$wrapped" ] || [ -z "$fetch" ]; then
   case "$it_here" in
     */vendor/ReleaseKit/test)
       it_settings="$(bash "$it_here/../scripts/vendor-check.sh" settings "$it_here/../../..")" || exit 2
-      [ -n "$wrapped" ] || wrapped="$(sed -n 's/^wrapped=//p' <<<"$it_settings")"
-      [ -n "$fetch" ] || fetch="$(sed -n 's/^fetch=//p' <<<"$it_settings")" ;;
+      while IFS= read -r it_setting; do
+        case "$it_setting" in
+          wrapped=*) [ -n "$wrapped" ] || wrapped="${it_setting#*=}" ;;
+          fetch=*) [ -n "$fetch" ] || fetch="${it_setting#*=}" ;;
+        esac
+      done <<<"$it_settings" ;;
   esac
   wrapped="${wrapped:-true}"
   fetch="${fetch:-gh}"
@@ -120,9 +134,9 @@ for r in ${retireds[@]+"${retireds[@]}"}; do
       exit 2 ;;
   esac
 done
-install_sh="$(cd "$(dirname "$install_sh")" && pwd)/$(basename "$install_sh")"
-archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
-[ -z "$certificate" ] || certificate="$(cd "$(dirname "$certificate")" && pwd)/$(basename "$certificate")"
+install_sh="$(it_absolute "$install_sh")"
+archive="$(it_absolute "$archive")"
+[ -z "$certificate" ] || certificate="$(it_absolute "$certificate")"
 
 # Under TMPDIR by name: macOS's mktemp alone ignores it.
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-installer.XXXXXX")"
@@ -144,12 +158,37 @@ it_fail() {
   echo "installer: the sandbox is kept for inspection: $sandbox" >&2
   exit 1
 }
+# FILE's text in it_text, read in bash, nothing for none. Usage: it_read FILE
+it_read() {
+  local LC_ALL=C
+  it_text=""
+  IFS= read -r -d '' it_text 2>/dev/null <"$1" || true
+}
+# Whether FILE holds TEXT, in any case of its letters. Usage: it_says FILE TEXT
+it_says() {
+  local it_found=1
+  it_read "$1"
+  shopt -s nocasematch
+  if [[ "$it_text" == *"$2"* ]]; then it_found=0; fi
+  shopt -u nocasematch
+  return "$it_found"
+}
+# Whether a line of FILE matches the pattern. Usage: it_logged FILE PATTERN
+it_logged() {
+  local it_line
+  it_read "$1"
+  while IFS= read -r it_line; do
+    # shellcheck disable=SC2053 # a pattern, on purpose
+    if [[ "$it_line" == $2 ]]; then return 0; fi
+  done <<<"$it_text"
+  return 1
+}
 
 # --- The archive ---------------------------------------------------------------
 
 # A copy, so a dirty build can be marked clean: the up-to-date check then runs
 # against whatever tree built the archive.
-name="$(basename "$archive")"
+name="${archive##*/}"
 copy="$sandbox/archive/$name"
 tar -xzf "$archive" -C "$sandbox/unpacked" || it_fail "the archive does not unpack: $archive"
 archive_manifest=""
@@ -157,7 +196,8 @@ for it_m in "$sandbox"/unpacked/manifest.json "$sandbox"/unpacked/*/manifest.jso
   if [ -f "$it_m" ]; then archive_manifest="$it_m"; break; fi
 done
 [ -n "$archive_manifest" ] || it_fail "the archive holds no manifest.json at its top or one folder down"
-if grep -Eq '"dirty": *true' "$archive_manifest"; then
+it_read "$archive_manifest"
+if [[ "$it_text" =~ \"dirty\":\ *true ]]; then
   sed -E 's/"dirty": *true/"dirty": false/' "$archive_manifest" >"$sandbox/manifest.clean"
   mv "$sandbox/manifest.clean" "$archive_manifest"
   (
@@ -172,8 +212,9 @@ fi
 
 # --- The fakes -------------------------------------------------------------------
 
+# Each names macOS's own bash, which starts one program, not env and then bash.
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_log=%q\nfake_archive=%q\n' "$sandbox/logs/gh" "$copy"
   cat <<'FAKE'
 printf '%s\n' "$*" >>"$fake_log"
@@ -193,7 +234,7 @@ case "${1:-} ${2:-}" in
       shift
     done
     [ -n "$fake_dir" ] && [ "${#fake_patterns[@]}" -gt 0 ] || exit 1
-    fake_hash="$(cut -d' ' -f1 <"$fake_archive.sha256")"
+    read -r fake_hash _ <"$fake_archive.sha256"
     for fake_p in "${fake_patterns[@]}"; do
       case "$fake_p" in
         *.sha256) printf '%s  %s\n' "$fake_hash" "${fake_p%.sha256}" >"$fake_dir/$fake_p" ;;
@@ -210,7 +251,7 @@ FAKE
 # curl serves the archive and its checksum at a release's download URLs, the
 # latest or by tag, to -o FILE or stdout; anything else is a 404, logged.
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_log=%q\nfake_archive=%q\nfake_name=%q\n' "$sandbox/logs/curl" "$copy" "$name"
   cat <<'FAKE'
 fake_out=""
@@ -231,7 +272,7 @@ case "$fake_url" in
         exit 0 ;;
       "$fake_name.sha256")
         printf 'served %s\n' "$fake_url" >>"$fake_log"
-        fake_hash="$(cut -d' ' -f1 <"$fake_archive.sha256")"
+        read -r fake_hash _ <"$fake_archive.sha256"
         if [ -n "$fake_out" ]; then printf '%s  %s\n' "$fake_hash" "$fake_name" >"$fake_out"
         else printf '%s  %s\n' "$fake_hash" "$fake_name"; fi
         exit 0 ;;
@@ -245,7 +286,7 @@ FAKE
 
 for it_tool in launchctl lsregister security; do
   {
-    echo '#!/usr/bin/env bash'
+    echo '#!/bin/bash'
     printf 'printf "%%s\\n" "$*" >>%q\n' "$sandbox/logs/$it_tool"
     echo 'exit 1'
   } >"$sandbox/bin/$it_tool"
@@ -255,7 +296,7 @@ done
 # has that certificate (--extract-certificates writes it as PREFIX0); with
 # --authority, it is shown as signed by that name.
 {
-  echo '#!/usr/bin/env bash'
+  echo '#!/bin/bash'
   printf 'fake_log=%q\nfake_cert=%q\nfake_authority=%q\n' "$sandbox/logs/codesign-signing" "$certificate" "$authority"
   cat <<'FAKE'
 case "${1:-}" in
@@ -273,7 +314,8 @@ case "${1:-}" in
       [ -z "$fake_cert" ] || { cp "$fake_cert" "${fake_prefix}0"; fake_status=0; }
     done
     if [ -n "$fake_authority" ]; then
-      printf '%s\n' "$fake_shown" | awk -v a="Authority=$fake_authority" 'NR == 1 { print; print a; next } { print }' >&2
+      printf '%s\nAuthority=%s\n' "${fake_shown%%$'\n'*}" "$fake_authority" >&2
+      case "$fake_shown" in *$'\n'*) printf '%s\n' "${fake_shown#*$'\n'}" >&2 ;; esac
     else
       printf '%s\n' "$fake_shown" >&2
     fi
@@ -311,11 +353,11 @@ it_run() {
 }
 
 # Inode and modification time of each --expect path, the path itself.
-it_expected_stamps() {
-  local e
-  for e in ${expects[@]+"${expects[@]}"}; do
-    stat -f '%N %i %Fm' "$home/$e" 2>/dev/null || echo "$home/$e missing"
-  done
+it_expected_stamps() { it_stamps ${expects[@]+"${expects[@]}"}; }
+# The same of each PATH under the home, in one stat; one that isn't there is left
+# out of what stat prints. Usage: it_stamps [PATH]...
+it_stamps() {
+  [ $# = 0 ] || stat -f '%N %i %Fm' "${@/#/$home/}" 2>/dev/null || true
 }
 
 # Fails CHECK naming the first --absent path an install left. Usage: it_absent CHECK
@@ -329,34 +371,40 @@ it_absent() {
 # Fails CHECK at the first --helper not where RULES.md's rule 12 puts it.
 # Usage: it_helpers CHECK
 it_helpers() {
-  local h dir l
+  local h dir l above links=""
+  [ "${#helpers[@]}" = 0 ] || links="$(find "$home" -type l)"
   for h in ${helpers[@]+"${helpers[@]}"}; do
     if [ -L "$home/$h" ] || [ ! -f "$home/$h" ] || [ ! -x "$home/$h" ]; then
       it_fail "$1 installed no executable file at $h, where the helper belongs"
     fi
-    dir="$(dirname "$h")"
-    if [ -n "$version_cmd" ] && [ ! "$home/$version_cmd" -ef "$home/$dir/$(basename "$version_cmd")" ]; then
+    dir=. above=.
+    [[ "$h" != */* ]] || dir="${h%/*}"
+    [[ "$dir" != */* ]] || above="${dir%/*}"
+    if [ -n "$version_cmd" ] && [ ! "$home/$version_cmd" -ef "$home/$dir/${version_cmd##*/}" ]; then
       it_fail "$1 installed $h outside the bin folder holding the binary $version_cmd runs"
     fi
-    if [ -e "$home/.local/bin/$(basename "$h")" ] || [ -L "$home/.local/bin/$(basename "$h")" ]; then
-      it_fail "$1 put .local/bin/$(basename "$h") on PATH: a helper is never linked"
+    if [ -e "$home/.local/bin/${h##*/}" ] || [ -L "$home/.local/bin/${h##*/}" ]; then
+      it_fail "$1 put .local/bin/${h##*/} on PATH: a helper is never linked"
     fi
     while IFS= read -r l; do
       [ ! "$l" -ef "$home/$h" ] || it_fail "$1 linked $h: ${l#"$home/"} reaches it, and a helper is never linked"
-    done < <(find "$home" -type l)
-    cmp -s "$home/$(dirname "$dir")/installed-manifest.json" "$archive_manifest" \
-      || it_fail "$1 wrote no install record equal to the archive's manifest in $(dirname "$dir"), the folder above $h's"
+    done <<<"$links"
+    cmp -s "$home/$above/installed-manifest.json" "$archive_manifest" \
+      || it_fail "$1 wrote no install record equal to the archive's manifest in $above, the folder above $h's"
   done
 }
+
+# Makes the folder FILE goes in, where there is none. Usage: it_folder_for FILE
+it_folder_for() { [ -d "${1%/*}" ] || mkdir -p "${1%/*}"; }
 
 # Puts each --retired path in place as an older install left it: a file, or
 # with "link", a link to nothing. Usage: it_seed_retired [link]
 it_seed_retired() {
   local r
   for r in ${retireds[@]+"${retireds[@]}"}; do
-    mkdir -p "$(dirname "$home/$r")"
+    it_folder_for "$home/$r"
     if [ "${1:-}" = link ]; then
-      ln -s "$sandbox/nothing/$(basename "$r")" "$home/$r"
+      ln -s "$sandbox/nothing/${r##*/}" "$home/$r"
     else
       printf 'left by an older install\n' >"$home/$r"
     fi
@@ -393,7 +441,7 @@ it_home_stamps() {
 
 i=0
 for k in ${keeps[@]+"${keeps[@]}"}; do
-  mkdir -p "$(dirname "$home/$k")"
+  it_folder_for "$home/$k"
   head -c 4096 /dev/urandom >"$home/$k"
   cp "$home/$k" "$sandbox/kept/$i"
   i=$((i + 1))
@@ -409,7 +457,7 @@ done
 it_absent 2
 it_helpers 2
 it_retired "2 --from" "a file"
-installed_manifest="$(find "$home" -name installed-manifest.json -type f | head -1)"
+installed_manifest="$(find "$home" -name installed-manifest.json -type f -print -quit)"
 [ -n "$installed_manifest" ] || it_fail "2 --from wrote no installed-manifest.json"
 cmp -s "$installed_manifest" "$archive_manifest" \
   || it_fail "2 the installed manifest differs from the archive's: $installed_manifest"
@@ -422,14 +470,14 @@ it_ok "2 --from installs: ${#expects[@]} expected path(s)${absents[0]+, none of 
 before="$(it_expected_stamps)"
 it_run "$home" "$sandbox/out/up-to-date.log"
 [ "$it_status" = 0 ] || it_fail "3 the release run exits $it_status: $sandbox/out/up-to-date.log"
-grep -qi 'up to date' "$sandbox/out/up-to-date.log" \
+it_says "$sandbox/out/up-to-date.log" 'up to date' \
   || it_fail "3 the release run does not say it is up to date: $sandbox/out/up-to-date.log"
 [ "$(it_expected_stamps)" = "$before" ] || it_fail "3 the up-to-date run moved an expected path"
 if [ "$fetch" = curl ]; then
-  grep -q '^served .*/download/.*' "$sandbox/logs/curl" 2>/dev/null \
+  it_logged "$sandbox/logs/curl" 'served */download/*' \
     || it_fail "3 the release run fetched nothing through curl from the release's download URLs, as fetch=curl says: $sandbox/out/up-to-date.log"
 else
-  grep -q '^release download ' "$sandbox/logs/gh" 2>/dev/null \
+  it_logged "$sandbox/logs/gh" 'release download *' \
     || it_fail "3 the release run fetched nothing through gh release download, as fetch=gh says: $sandbox/out/up-to-date.log"
 fi
 it_ok "3 the same release through $fetch is up to date, and nothing moved"
@@ -444,20 +492,17 @@ if [ -n "$version_cmd" ]; then
   [ "$binary" = "$version_cmd" ] || broken+=("deleted|$version_cmd")
 fi
 for h in ${helpers[@]+"${helpers[@]}"}; do broken+=("deleted|$h" "no execute bit|$h" "a folder in its place|$h"); done
-for b in "$(dirname "$archive_manifest")"/*.app; do
+for b in "${archive_manifest%/*}"/*.app; do
   [ -d "$b" ] || continue
-  b="$(find "$home" -type d -name "$(basename "$b")" -prune | head -1)"
+  b="$(find "$home" -type d -name "${b##*/}" -prune -print -quit)"
   [ -z "$b" ] || broken+=("deleted|${b#"$home/"}")
 done
-it_broken_stamps() {
-  local b
-  it_expected_stamps
-  for b in "${broken[@]}"; do stat -f '%N %i %Fm' "$home/${b#*|}"; done
-}
+it_broken_stamps() { it_stamps ${expects[@]+"${expects[@]}"} "${broken[@]#*|}"; }
 if [ "${#broken[@]}" = 0 ]; then
   it_ok "3 not checked with a file gone: no --version-cmd, no --helper and no bundle in the archive"
 else
   broken_words=""
+  i=0
   for b in "${broken[@]}"; do
     how="${b%%|*}"
     b="${b#*|}"
@@ -466,7 +511,11 @@ else
     [ ! -d "$home/$b" ] || kind=-d
     case "$how" in
       "no execute bit") chmod a-x "$home/$b" ;;
-      *) rm -rf "${home:?}/${b:?}" ;;
+      *)
+        # Moved out of the home, which leaves nothing there, and goes with the
+        # sandbox.
+        mv "$home/$b" "$sandbox/gone-$i"
+        i=$((i + 1)) ;;
     esac
     [ "$how" != "a folder in its place" ] || mkdir "$home/$b"
     it_run "$home" "$sandbox/out/repair.log"
@@ -480,7 +529,7 @@ else
   before="$(it_broken_stamps)"
   it_run "$home" "$sandbox/out/repaired.log"
   [ "$it_status" = 0 ] || it_fail "3 the release run after a repair exits $it_status: $sandbox/out/repaired.log"
-  grep -qi 'up to date' "$sandbox/out/repaired.log" \
+  it_says "$sandbox/out/repaired.log" 'up to date' \
     || it_fail "3 the release run after a repair does not say it is up to date: $sandbox/out/repaired.log"
   [ "$(it_broken_stamps)" = "$before" ] || it_fail "3 the up-to-date run after a repair moved something it had put back"
   it_ok "3 each put back by the release run, which is then up to date: $broken_words"
@@ -489,8 +538,15 @@ fi
 if [ -n "$version_cmd" ]; then
   inode_before="$(stat -L -f %i "$home/$version_cmd")"
 fi
-helper_inodes=()
-for h in ${helpers[@]+"${helpers[@]}"}; do helper_inodes+=("$(stat -f %i "$home/$h")"); done
+# Each helper's inode, a line each, in it_inodes.
+it_helper_inodes() {
+  local l
+  it_inodes=()
+  [ "${#helpers[@]}" != 0 ] || return 0
+  while IFS= read -r l; do it_inodes+=("$l"); done < <(stat -f %i "${helpers[@]/#/$home/}")
+}
+it_helper_inodes
+helper_inodes=(${it_inodes[@]+"${it_inodes[@]}"})
 # Over an install, as an update meets them, and as links this time.
 it_seed_retired link
 it_run "$home" "$sandbox/out/force.log" --force
@@ -504,8 +560,9 @@ if [ -n "$version_cmd" ]; then
     || it_fail "4 --force left $version_cmd's inode as it was: it was copied over, not renamed into place"
 fi
 i=0
+it_helper_inodes
 for h in ${helpers[@]+"${helpers[@]}"}; do
-  [ "$(stat -f %i "$home/$h")" != "${helper_inodes[$i]}" ] \
+  [ "${it_inodes[$i]}" != "${helper_inodes[$i]}" ] \
     || it_fail "4 --force left $h's inode as it was: it was copied over, not renamed into place"
   i=$((i + 1))
 done
@@ -525,28 +582,35 @@ fi
 before="$(it_home_stamps)"
 it_run "$home" "$sandbox/out/preview.log" --preview
 [ "$it_status" = 0 ] || it_fail "5 --preview exits $it_status: $sandbox/out/preview.log"
-grep -qi 'nothing was changed' "$sandbox/out/preview.log" \
+it_says "$sandbox/out/preview.log" 'nothing was changed' \
   || it_fail "5 --preview does not say nothing was changed: $sandbox/out/preview.log"
 [ "$(it_home_stamps)" = "$before" ] || it_fail "5 --preview moved something under HOME"
 it_ok "5 --preview says nothing was changed, and nothing moved"
 
 if [ "$wrapped" = true ]; then
-  size="$(wc -c <"$install_sh" | tr -d ' ')"
+  # Half its bytes, not its letters.
+  it_half() {
+    local LC_ALL=C
+    it_read "$install_sh"
+    printf '%s' "${it_text:0:$((${#it_text} / 2))}"
+  }
   it_status=0
   (
     cd "$sandbox/tmp"
-    head -c "$((size / 2))" "$install_sh" \
-      | it_env "$fresh" bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
+    it_half | it_env "$fresh" bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
   ) >"$sandbox/out/cut.log" 2>&1 || it_status=$?
   [ "$it_status" != 0 ] || it_fail "6 the script cut in half exits 0: $sandbox/out/cut.log"
-  [ -z "$(find "$fresh" -mindepth 1 | head -1)" ] \
+  [ -z "$(shopt -s dotglob nullglob; echo "$fresh"/*)" ] \
     || it_fail "6 the script cut in half ran: it left files under a fresh HOME ($fresh); wrap it in { … }"
   # A half that happens to fail early proves less than the wrapper does: its
   # first command opens the { and its last closes it, with comments and blank
   # lines free either side.
-  it_code="$(grep -Ev '^[[:space:]]*(#|$)' "$install_sh" || true)"
-  it_first="${it_code%%$'\n'*}"
-  it_last="${it_code##*$'\n'}"
+  it_first="" it_last=""
+  while IFS= read -r it_line || [ -n "$it_line" ]; do
+    [[ ! "$it_line" =~ ^[[:space:]]*(#|$) ]] || continue
+    [ -n "$it_first" ] || it_first="$it_line"
+    it_last="$it_line"
+  done <"$install_sh"
   if [[ ! "$it_first" =~ ^\{([[:space:]]|$) || ! "$it_last" =~ ^\}([[:space:]]|\;|$) ]]; then
     it_fail "6 the script is not one { … }: its first command must open it and its last close it"
   fi
@@ -568,4 +632,4 @@ done
 it_ok "7 every kept path is as seeded; launchctl, lsregister and security were never called, and codesign only showed or verified"
 
 it_passed=true
-echo "installer: $(basename "$install_sh") passes"
+echo "installer: ${install_sh##*/} passes"

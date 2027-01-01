@@ -18,115 +18,61 @@
 # through the fake curl, and fails held to gh; RK_ARCHS: an installer for
 # Intel alone refuses this machine; and a pinned installer refuses the ad hoc
 # archive until --certificate and --authority give it a throwaway
-# certificate's, and refuses another certificate of the same name. The sample
-# is packaged once; its parts then run side by side.
+# certificate's, and refuses another certificate of the same name.
+#
+# The sample is packaged once; the parts then run side by side. One, sample, is an
+# app's own install test, every tool real, under the bash running this. Each
+# other run is test/installer and the installer it holds, each a /bin/bash of its
+# own, with their tools as functions (lib/in-shell.sh), since together they are
+# some hundred and fifty installs.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "${0%/*}" && pwd)"
 fixtures="$here/fixtures/example-tool"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-selftest.XXXXXX")"
-trap 'rm -rf "${scratch:?}"' EXIT
+scratch="$(cd "$scratch" && pwd -P)"
+# `command`, since a part's rm is a function, which ends the shell when the file
+# tools have ended.
+trap 'command rm -rf "${scratch:?}"' EXIT
 
 st_fail() {
   echo "installer-selftest: $*" >&2
   exit 1
 }
 
-rkt_tmp="$scratch/rkt"
-mkdir -p "$rkt_tmp"
+rkt_tmp="$scratch"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
-mkdir -p "$scratch/gh"
-printf '#!/bin/dash\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
-chmod +x "$scratch/gh/gh"
 
 # The sample app, vendored and packaged once, here, for every part that
 # installs its archive; then each part side by side (rkt_parts), this test
 # again with RKT_PART naming it.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_share_snapshot "$scratch/snapshot"
+  # A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
+  mkdir -p "$scratch/gh"
+  printf '#!/bin/dash\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
+  chmod +x "$scratch/gh/gh"
+  rkt_snapshot_for_app "$scratch/snapshot"
   rkt_sample_app "$scratch/snapshot" "$scratch/sample-app"
-  # Before it is packaged: the plain app each part that changes one clones.
+  # Before it is packaged: the plain app the part that changes one clones.
   rkt_clone "$scratch/sample-app" "$scratch/plain-app"
   PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$scratch/sample-app/bin/package" --local --sign adhoc --out "$scratch/dist" \
     >"$scratch/package.log" 2>&1 \
     || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package fails"; }
   export RKT_SELFTEST_SHARED="$scratch"
-  rkt_parts "$here/installer-selftest" example sample helper retire outside fetch intel pinned
+  rkt_parts "$here/installer-selftest" sample misjudged helper example retire fetch
   [ "$rkt_failed" = 0 ] || st_fail "$rkt_failed of its parts failed"
   echo "installer-selftest: ok"
   exit 0
 fi
-rkt_part_snapshot "$scratch/snapshot"
-snapshot="$rkt_snapshot_dir"
 app="$RKT_SELFTEST_SHARED/sample-app"
 sample_archive="$RKT_SELFTEST_SHARED/dist/sample-tool-darwin-arm64.tar.gz"
-
-# The stand-in release: a command that prints its version, and a dirty
-# manifest, as a local package writes one.
-stage="$scratch/stage/example-tool"
-mkdir -p "$stage/bin"
-printf '#!/bin/dash\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
-chmod +x "$stage/bin/example-tool"
-printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": true\n}\n' >"$stage/manifest.json"
-archive="$scratch/example-tool-darwin-arm64.tar.gz"
-(cd "$scratch/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
-
-# Usage: st_installer INSTALL-SH [OPTION]...
-st_installer() {
-  local install_sh="$1"
-  shift
-  TMPDIR="$scratch" "$here/installer" --install-sh "$install_sh" --archive "$archive" \
-    --pass --no-register \
-    --expect .example-tool/bin/example-tool \
-    --expect .local/bin/example-tool \
-    --expect .example-tool/installed-manifest.json \
-    --keep .example-tool/state/settings.json \
-    --keep .config/example-tool/token \
-    --version-cmd .local/bin/example-tool "$@"
-}
-
-part_example() {
-# The negative fixture must differ from the installer only by its wrapper and
-# its comments.
-[ "$(grep -cx '{' "$fixtures/install.sh")" = 1 ] || st_fail "install.sh has no line { of its own"
-grep -qx '{' "$fixtures/unwrapped.sh" && st_fail "unwrapped.sh still has its {"
-st_code() { grep -vx -e '{' -e '}' -e '#.*' -e '' "$1"; }
-diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev/null \
-  || st_fail "unwrapped.sh is not install.sh without its { … }"
-
-echo "installer-selftest: the example installer"
-st_installer "$fixtures/install.sh" || st_fail "the example installer fails"
-
-echo "installer-selftest: the example installer with a comment above its {"
-awk '/^\{$/ { print "# A comment of its own, above the wrapper." } { print }' "$fixtures/install.sh" >"$scratch/commented.sh"
-[ "$(grep -c '^# A comment of its own' "$scratch/commented.sh")" = 1 ] || st_fail "the commented variant has no comment above its {"
-st_installer "$scratch/commented.sh" || st_fail "the example installer with a comment above its { fails"
-
-echo "installer-selftest: the example installer without its { … }"
-status=0
-output="$(st_installer "$fixtures/unwrapped.sh" 2>&1)" || status=$?
-printf '%s\n' "$output" | sed 's/^/  /'
-[ "$status" = 1 ] || st_fail "the unwrapped installer exits $status, not 1"
-case "$output" in
-  *"FAIL  6 "*) ;;
-  *) st_fail "the unwrapped installer did not fail the cut-in-half check" ;;
-esac
-
-echo "installer-selftest: the example installer without its { … }, for an app whose setting is wrapped=false"
-output="$(st_installer "$fixtures/unwrapped.sh" --wrapped false 2>&1)" || st_fail "it fails with wrapped=false: $output"
-case "$output" in
-  *"ok    6 not checked"*) ;;
-  *) st_fail "with wrapped=false, check 6 did not say it was not checked: $output" ;;
-esac
-}
 
 part_sample() {
 echo "installer-selftest: the sample app, vendored, packaged and installed"
 [ "$(grep -cx '{' "$app/install.sh")" = 1 ] || st_fail "the sample's assembled install.sh has no line { of its own"
 diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample-app/expected-layout") \
   || st_fail "the sample's archive is not laid out as sample-app/expected-layout says"
-"$app/vendor/ReleaseKit/test/installer" --install-sh "$app/install.sh" --archive "$sample_archive" \
+TMPDIR="$scratch" "$app/vendor/ReleaseKit/test/installer" --install-sh "$app/install.sh" --archive "$sample_archive" \
   --pass --no-register \
   --expect .sample-tool/bin/sample-tool \
   --expect .local/bin/sample-tool \
@@ -137,164 +83,278 @@ diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample
   --version-cmd .local/bin/sample-tool \
   || st_fail "the sample's assembled installer fails"
 }
+if [ "$RKT_PART" = sample ]; then
+  part_sample
+  echo "installer-selftest (sample): ok"
+  exit 0
+fi
 
-# Usage: st_vendored APP [OPTION]...: APP's vendored installer test on its own
-# install.sh and the sample's archive, its output in $scratch/out.
-st_vendored() {
-  local app_dir="$1"
+# --- Running test/installer with its tools as functions --------------------------
+
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+mkdir -p "$scratch/tmp" "$scratch/home"
+rkt_in_shell_start
+
+# What the installer under test calls beside its tools, loaded by its own bash
+# (--env BASH_ENV), since test/installer starts that with an empty environment.
+# test/installer's fakes, first on its PATH, are read in a shell of the caller's
+# own rather than started, so what they answer and log is theirs. codesign is the
+# other install specs' stand-in, every signature ad hoc as the sample's are; with
+# st_signs=real it is its fake, which asks the real one.
+{
+  printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" \
+    "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh")"
+  cat <<'EOF'
+rkt_umask="$(builtin umask)"
+. "$rkt_in_shell_lib"
+rkt_in_shell_tools
+st_fake() {
+  local st_at="${PATH%%:*}/$1"
   shift
-  st_status=0
-  TMPDIR="$scratch" "$app_dir/vendor/ReleaseKit/test/installer" --install-sh "$app_dir/install.sh" \
-    --archive "$sample_archive" --pass --no-register --expect .sample-tool/bin/sample-tool \
-    --version-cmd .local/bin/sample-tool "$@" >"$scratch/out" 2>&1 || st_status=$?
+  (set +eu +o pipefail; . "$st_at" "$@")
 }
-# Usage: st_refused_at_2 SAYS: the last run failed check 2, its install saying SAYS.
-st_refused_at_2() {
-  local log
-  [ "$st_status" = 1 ] || { cat "$scratch/out" >&2; st_fail "it exits $st_status, not 1"; }
-  log="$(sed -n 's/^FAIL  2 --from exits [0-9]*: //p' "$scratch/out")"
-  if [ -z "$log" ] || ! grep -qF -- "$1" "$log"; then
-    cat "$scratch/out" "${log:-/dev/null}" >&2
-    st_fail "check 2 did not fail saying: $1"
-  fi
+gh() { st_fake gh "$@"; }
+curl() { st_fake curl "$@"; }
+launchctl() { st_fake launchctl "$@"; }
+security() { st_fake security "$@"; }
+ins_fakes="${PATH%%:*}"
+. "$st_stand_ins"
+[ "${st_signs:-}" != real ] || codesign() { st_fake codesign "$@"; }
+# No copy of a stand-in runs, so no process is one.
+ps() { :; }
+awk() { while read -r _; do :; done; }
+EOF
+} >"$scratch/tools.sh"
+
+# Usage: st_run INSTALL-SH ARCHIVE [OPTION]...: test/installer on it, every run
+# of the installer sandboxed, what it says in $scratch/out; sets st_status.
+st_run() {
+  local install_sh="$1" archive="$2"
+  shift 2
+  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$here/installer" --install-sh "$install_sh" \
+    --archive "$archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" "$@"
+  st_status="$rkt_status"
 }
-# Usage: st_helper_fails SAYS: the last run failed, its FAIL line holding SAYS.
-st_helper_fails() {
-  grep -q "^FAIL  $1" "$scratch/out" || { cat "$scratch/out" >&2; st_fail "it did not fail saying: $1"; }
+# Usage: st_sample INSTALL-SH [OPTION]...: the same, on the sample's archive.
+st_sample() {
+  local install_sh="$1"
+  shift
+  st_run "$install_sh" "$sample_archive" --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool "$@"
+}
+# Usage: st_says LINE: the last run said a line that starts with LINE.
+st_says() {
+  local text
+  text=$'\n'"$(<"$scratch/out")"
+  [[ "$text" == *$'\n'"$1"* ]]
+}
+# Usage: st_passes WHAT, st_fails SAYS: how the last run ended, with what line.
+st_passes() { [ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "$1"; }; }
+st_fails() {
+  { [ "$st_status" = 1 ] && st_says "FAIL  $1"; } \
+    || { cat "$scratch/out" >&2; st_fail "it exits $st_status, and did not fail saying: $1"; }
+}
+# Usage: st_altered NAME OLD NEW: NAME.sh with its one line, or lines, OLD as NEW.
+st_altered() {
+  local text before old=$'\n'"$2"$'\n' new=$'\n'"$3"$'\n'
+  text="$(<"$scratch/$1.sh")"
+  before="${text%%"$old"*}"
+  [ "$before" != "$text" ] || st_fail "the $1 installer has no line of its own: $2"
+  printf '%s\n' "$before${new/$'\n\n'/$'\n'}${text#*"$old"}" >"$scratch/$1.sh"
+}
+# Usage: st_with NAME [LINE]...: NAME.sh, the sample's install.sh as bin/assemble
+# writes it with each LINE at the end of its install.app.sh. part_fetch holds one
+# made so to bin/assemble's own.
+st_with() {
+  local name="$1" text before core
+  shift
+  text="$(<"$app/install.sh")"
+  { read -r _; IFS= read -r core; } <"$here/../scripts/install-core.sh"
+  before="${text%%$'\n'"$core"$'\n'*}"
+  [ "$before" != "$text" ] || st_fail "the sample's install.sh doesn't hold install-core.sh"
+  printf '%s\n' "$before" "$@" "${text#"$before"$'\n'}" >"$scratch/$name.sh"
 }
 
-part_helper() {
-echo "installer-selftest: the sample app with a helper, installed but never linked"
-helper_app="$scratch/sample-helper"
-rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$helper_app"
-# shellcheck disable=SC2016 # expanded when the app runs
-printf '%s\n' 'eval "st_sample_$(declare -f rk_build)"' \
-  'rk_build() {' \
-  '  st_sample_rk_build' \
-  '  rk_run_logged build-update xcrun clang -O2 -Wall -Werror -arch arm64 -o "$RK_LOG_DIR/build/sample-update" src/sample-tool.c' \
-  '  echo "$RK_LOG_DIR/build/sample-update"' \
-  '}' >>"$helper_app/bin/lib/app.sh"
-printf 'RK_HELPERS="sample-update"\n' >>"$helper_app/install.app.sh"
-"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-PATH="$scratch/gh:/usr/bin:/bin:/usr/sbin:/sbin" "$helper_app/bin/package" --local --sign adhoc --out "$scratch/dist-helper" \
-  >"$scratch/package.log" 2>&1 \
-  || { cat "$scratch/package.log" >&2; st_fail "the sample's bin/package with a helper fails"; }
-helper_archive="$scratch/dist-helper/sample-tool-darwin-arm64.tar.gz"
-# Usage: st_helper INSTALL-SH [OPTION]...: the helper app's vendored test on
-# its archive.
+# --- The example installer -------------------------------------------------------
+
+part_example() {
+# The stand-in release: a command that prints its version, and a dirty
+# manifest, as a local package writes one.
+mkdir -p "$scratch/stage/example-tool/bin"
+printf '#!/bin/dash\necho "example-tool 0.0.0"\n' >"$scratch/stage/example-tool/bin/example-tool"
+chmod +x "$scratch/stage/example-tool/bin/example-tool"
+printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": true\n}\n' >"$scratch/stage/example-tool/manifest.json"
+archive="$scratch/example-tool-darwin-arm64.tar.gz"
+(cd "$scratch/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
+
+# Usage: st_example INSTALL-SH [OPTION]...
+st_example() {
+  local install_sh="$1"
+  shift
+  st_run "$install_sh" "$archive" --expect .example-tool/bin/example-tool --expect .local/bin/example-tool \
+    --expect .example-tool/installed-manifest.json --keep .example-tool/state/settings.json --keep .config/example-tool/token \
+    --version-cmd .local/bin/example-tool "$@"
+}
+
+# The negative fixture must differ from the installer only by its wrapper and
+# its comments.
+[ "$(grep -cx '{' "$fixtures/install.sh")" = 1 ] || st_fail "install.sh has no line { of its own"
+grep -qx '{' "$fixtures/unwrapped.sh" && st_fail "unwrapped.sh still has its {"
+st_code() { grep -vx -e '{' -e '}' -e '#.*' -e '' "$1"; }
+diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev/null \
+  || st_fail "unwrapped.sh is not install.sh without its { … }"
+
+echo "installer-selftest: the example installer, with a comment of its own above its {"
+text="$(<"$fixtures/install.sh")"
+printf '%s\n' "${text%%$'\n{\n'*}" "# A comment of its own, above the wrapper." "{" "${text#*$'\n{\n'}" >"$scratch/commented.sh"
+st_example "$scratch/commented.sh"
+st_passes "the example installer with a comment above its { fails"
+
+echo "installer-selftest: the example installer without its { … }"
+st_example "$fixtures/unwrapped.sh"
+st_fails "6 the script cut in half exits 0"
+
+echo "installer-selftest: the example installer without its { … }, for an app whose setting is wrapped=false"
+st_example "$fixtures/unwrapped.sh" --wrapped false
+st_passes "it fails with wrapped=false"
+st_says "ok    6 not checked" || { cat "$scratch/out" >&2; st_fail "with wrapped=false, check 6 did not say it was not checked"; }
+
+echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
+st_example "$fixtures/install.sh" --fetch curl
+st_fails "3 the release run fetched nothing through curl"
+
+echo "installer-selftest: a retired path outside the sandbox HOME, refused"
+for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./; do
+  st_before="$(echo "$scratch"/tmp/*)"
+  st_example "$fixtures/install.sh" --retired "$st_path"
+  [ "$st_status" = 2 ] || { cat "$scratch/out" >&2; st_fail "--retired $st_path exits $st_status, not 2"; }
+  [ "$(<"$scratch/out")" = "installer: --retired takes a path inside the sandbox HOME, relative to it, with no empty, . or .. part, not '$st_path'" ] \
+    || { cat "$scratch/out" >&2; st_fail "--retired $st_path was not refused in the kit's line"; }
+  [ "$(echo "$scratch"/tmp/*)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
+done
+}
+
+# --- A helper --------------------------------------------------------------------
+
+# The sample's archive with a second binary, sample-update, in $helper_archive,
+# and its installer with that as a helper, in helper.sh. What bin/package makes of
+# a helper is test/package-helper-build-spec's.
+st_helper_setup() {
+  mkdir "$scratch/helper"
+  tar -xzf "$sample_archive" -C "$scratch/helper"
+  cp "$scratch/helper/sample-tool/bin/sample-tool" "$scratch/helper/sample-tool/bin/sample-update"
+  helper_archive="$scratch/sample-tool-darwin-arm64.tar.gz"
+  (cd "$scratch/helper" && COPYFILE_DISABLE=1 tar -czf "$helper_archive" sample-tool)
+  st_with helper 'RK_HELPERS="sample-update"'
+}
+# Usage: st_helper INSTALL-SH [OPTION]...: test/installer on that archive.
 st_helper() {
   local install_sh="$1"
   shift
-  st_status=0
-  TMPDIR="$scratch" "$helper_app/vendor/ReleaseKit/test/installer" --install-sh "$install_sh" \
-    --archive "$helper_archive" --pass --no-register --version-cmd .local/bin/sample-tool \
-    --expect .sample-tool/bin/sample-tool "$@" >"$scratch/out" 2>&1 || st_status=$?
+  st_run "$install_sh" "$helper_archive" --version-cmd .local/bin/sample-tool --expect .sample-tool/bin/sample-tool "$@"
 }
+
+part_helper() {
+st_helper_setup
+echo "installer-selftest: the sample app with a helper, never linked, held to RULES.md's rule 12 by --helper"
 st_absent=(--expect .sample-tool/bin/sample-update --absent .local/bin/sample-update)
-st_helper "$helper_app/install.sh" "${st_absent[@]}"
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer with a helper fails"; }
-grep -q '^ok    2 --from installs: 2 expected path(s), none of 1 absent one(s)' "$scratch/out" \
-  || { cat "$scratch/out" >&2; st_fail "check 2 did not hold the helper absent from .local/bin"; }
-echo "installer-selftest: the same, held to RULES.md's rule 12 by --helper"
-st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer with a helper fails --helper"; }
-if ! grep -q '^ok    2 --from installs: 1 expected path(s), 1 helper(s) unlinked beside the binary and below the record' "$scratch/out" \
-  || ! grep -q '^ok    4 --force reinstalls, renaming .local/bin/sample-tool and 1 helper(s) into place' "$scratch/out"; then
+st_helper "$scratch/helper.sh" "${st_absent[@]}" --helper .sample-tool/bin/sample-update
+st_passes "the sample's installer with a helper fails"
+if ! st_says "ok    2 --from installs: 2 expected path(s), none of 1 absent one(s), 1 helper(s) unlinked beside the binary and below the record" \
+  || ! st_says "ok    4 --force reinstalls, renaming .local/bin/sample-tool and 1 helper(s) into place"; then
   cat "$scratch/out" >&2
-  st_fail "checks 2 and 4 did not hold the helper to rule 12"
+  st_fail "checks 2 and 4 did not hold the helper absent from .local/bin and to rule 12"
 fi
-grep -q '^ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .sample-tool/bin/sample-tool (a folder in its place), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), .sample-tool/bin/sample-update (a folder in its place), Applications/Sample Viewer.app (deleted)$' "$scratch/out" \
+st_says $'ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .sample-tool/bin/sample-tool (a folder in its place), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), .sample-tool/bin/sample-update (a folder in its place), Applications/Sample Viewer.app (deleted)\n' \
   || { cat "$scratch/out" >&2; st_fail "check 3 did not break and see put back each of what the sample installs"; }
+
+# Installers of the app's own that break rule 12 one way each, made from the
+# assembled one.
+echo "installer-selftest: an installer of the app's own keeping the record in the bin folder"
+cp "$scratch/helper.sh" "$scratch/record-in-bin.sh"
+# shellcheck disable=SC2016 # the installer's own variables
+st_altered record-in-bin 'rki_record="$RK_ROOT_DIR/installed-manifest.json"' 'rki_record="$RK_BIN_DIR/installed-manifest.json"'
+st_helper "$scratch/record-in-bin.sh" --helper .sample-tool/bin/sample-update
+st_fails "2 wrote no install record equal to the archive's manifest in .sample-tool, the folder above .sample-tool/bin/sample-update's"
+echo "installer-selftest: an installer of the app's own putting the helper outside the bin folder"
+cp "$scratch/helper.sh" "$scratch/helper-outside-bin.sh"
+# shellcheck disable=SC2016 # the installer's own variables
+st_altered helper-outside-bin '  mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"' '  mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_ROOT_DIR/$rki_h"'
+st_helper "$scratch/helper-outside-bin.sh" --helper .sample-tool/sample-update
+st_fails "2 installed .sample-tool/sample-update outside the bin folder holding the binary .local/bin/sample-tool runs"
+echo "installer-selftest: an installer of the app's own copying the helper over the old one"
+cp "$scratch/helper.sh" "$scratch/helper-copied.sh"
+# shellcheck disable=SC2016 # the installer's own variables
+st_altered helper-copied '  mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"' \
+  '  cp "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"; chmod 755 "$RK_BIN_DIR/$rki_h"'
+st_helper "$scratch/helper-copied.sh" --helper .sample-tool/bin/sample-update
+st_fails "4 --force left .sample-tool/bin/sample-update's inode as it was"
+echo "installer-selftest: the same archive, its helper linked as a binary"
+st_with linked 'RK_BINARIES="sample-tool sample-update"'
+st_helper "$scratch/linked.sh" "${st_absent[@]}"
+st_fails "2 installed .local/bin/sample-update, which must not be there"
+st_helper "$scratch/linked.sh" --helper .sample-tool/bin/sample-update
+st_fails "2 put .local/bin/sample-update on PATH: a helper is never linked"
+# Linked from elsewhere than .local/bin, a link under HOME still fails it.
+cp "$scratch/linked.sh" "$scratch/linked-elsewhere.sh"
+# shellcheck disable=SC2016 # the installer's own variables
+st_altered linked-elsewhere '  ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"' \
+  '  if [[ "$rki_b" == sample-update ]]; then mkdir -p "$HOME/bin"; ln -sfn "$RK_BIN_DIR/$rki_b" "$HOME/bin/$rki_b"; else ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"; fi'
+st_helper "$scratch/linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
+st_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
+}
+
 # Installers that judge up to date wrongly, one way each: by the record alone,
 # by whether a file is there and never whether it runs, by the execute bit,
 # which a folder has too, and with no look at the bundles or the links; and two
 # whose repair mends nothing, the file left gone or moved into a folder there.
-# shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
-{
-  sed 's|^  rki_repairs="\$(rki_needs_repair)"$|  rki_repairs=""|' "$helper_app/install.sh" >"$scratch/by-record.sh"
-  sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if test "${2:--f}" "$1"; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-presence.sh"
-  sed 's|^  if test "\${2:--f}" "\$1" && \[\[ -x "\$1" \]\]; then return 1; fi$|  if [[ -x "$1" ]]; then return 1; fi|' "$helper_app/install.sh" >"$scratch/by-execute-bit.sh"
-  sed '/^  rki_make_way "\$RK_BIN_DIR\/\$rki_h" /d' "$helper_app/install.sh" >"$scratch/moved-inside.sh"
-  sed 's|^    if rki_unusable "\$RK_APPS_DIR/\$rki_a" -d; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-bundles.sh"
-  sed 's|^    if rki_unusable "\$RK_LOCAL_BIN/\$rki_b"; then return 0; fi$|    continue|' "$helper_app/install.sh" >"$scratch/no-links.sh"
-  sed 's|^mv -f "\$rki_new" "\$rki_record"$|&; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi|' \
-    "$helper_app/install.sh" >"$scratch/never-mended.sh"
-}
-# Usage: st_misjudges NAME WHAT SAYS
+part_misjudged() {
+st_helper_setup
+# Usage: st_misjudges NAME WHAT SAYS OLD NEW
 st_misjudges() {
   echo "installer-selftest: an installer $2"
-  ! cmp -s "$helper_app/install.sh" "$scratch/$1.sh" || st_fail "the $1 installer is the assembled one"
+  cp "$scratch/helper.sh" "$scratch/$1.sh"
+  st_altered "$1" "$4" "$5"
   st_helper "$scratch/$1.sh" --helper .sample-tool/bin/sample-update
-  st_helper_fails "3 the release run left $3"
+  st_fails "3 the release run left $3"
 }
-st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (deleted)"
-st_misjudges by-presence "up to date with a helper that can't be run" ".sample-tool/bin/sample-update broken (no execute bit)"
-st_misjudges by-execute-bit "up to date with a folder where its binary belongs" ".sample-tool/bin/sample-tool broken (a folder in its place)"
-st_misjudges moved-inside "that moves a helper into a folder in its place" ".sample-tool/bin/sample-update broken (a folder in its place)"
-st_misjudges no-bundles "up to date with its bundle gone" "Applications/Sample Viewer.app broken (deleted)"
-st_misjudges no-links "up to date with its command's link gone" ".local/bin/sample-tool broken (deleted)"
-st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (deleted)"
-# Installers of the app's own that break rule 12 one way each, made from the
-# assembled one.
-# shellcheck disable=SC2016 # the installer's own variables, in sed's scripts
+# shellcheck disable=SC2016 # the installer's own variables
 {
-  sed 's|^rki_record=.*|rki_record="$RK_BIN_DIR/installed-manifest.json"|' "$helper_app/install.sh" >"$scratch/record-in-bin.sh"
-  sed -e 's|"\$RK_BIN_DIR/\.\$rki_h\.new"|"$RK_ROOT_DIR/.$rki_h.new"|g' \
-    -e 's|^\(  mv -f "\$RK_ROOT_DIR/\.\$rki_h\.new"\) "\$RK_BIN_DIR/\$rki_h"$|\1 "$RK_ROOT_DIR/$rki_h"|' \
-    "$helper_app/install.sh" >"$scratch/helper-outside-bin.sh"
-  sed 's|^  mv -f "\$RK_BIN_DIR/\.\$rki_h\.new" "\$RK_BIN_DIR/\$rki_h"$|  cp "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"; chmod 755 "$RK_BIN_DIR/$rki_h"|' \
-    "$helper_app/install.sh" >"$scratch/helper-copied.sh"
+  st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (deleted)" \
+    '  rki_repairs="$(rki_needs_repair)"' '  rki_repairs=""'
+  st_misjudges by-presence "up to date with a helper that can't be run" ".sample-tool/bin/sample-update broken (no execute bit)" \
+    '  if test "${2:--f}" "$1" && [[ -x "$1" ]]; then return 1; fi' '  if test "${2:--f}" "$1"; then return 1; fi'
+  st_misjudges by-execute-bit "up to date with a folder where its binary belongs" ".sample-tool/bin/sample-tool broken (a folder in its place)" \
+    '  if test "${2:--f}" "$1" && [[ -x "$1" ]]; then return 1; fi' '  if [[ -x "$1" ]]; then return 1; fi'
+  st_misjudges moved-inside "that moves a helper into a folder in its place" ".sample-tool/bin/sample-update broken (a folder in its place)" \
+    '  rki_make_way "$RK_BIN_DIR/$rki_h" "$rki_h" ".$rki_h.new"' ''
+  st_misjudges no-bundles "up to date with its bundle gone" "Applications/Sample Viewer.app broken (deleted)" \
+    '    if rki_unusable "$RK_APPS_DIR/$rki_a" -d; then return 0; fi' '    continue'
+  st_misjudges no-links "up to date with its command's link gone" ".local/bin/sample-tool broken (deleted)" \
+    '    if rki_unusable "$RK_LOCAL_BIN/$rki_b"; then return 0; fi' '    continue'
+  st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (deleted)" \
+    'mv -f "$rki_new" "$rki_record"' \
+    'mv -f "$rki_new" "$rki_record"; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi'
 }
-for st_variant in record-in-bin helper-outside-bin helper-copied; do
-  ! cmp -s "$helper_app/install.sh" "$scratch/$st_variant.sh" || st_fail "the $st_variant installer is the assembled one"
-done
-echo "installer-selftest: an installer of the app's own keeping the record in the bin folder"
-st_helper "$scratch/record-in-bin.sh" --helper .sample-tool/bin/sample-update
-st_helper_fails "2 wrote no install record equal to the archive's manifest in .sample-tool, the folder above .sample-tool/bin/sample-update's"
-echo "installer-selftest: an installer of the app's own putting the helper outside the bin folder"
-st_helper "$scratch/helper-outside-bin.sh" --helper .sample-tool/sample-update
-st_helper_fails "2 installed .sample-tool/sample-update outside the bin folder holding the binary .local/bin/sample-tool runs"
-echo "installer-selftest: an installer of the app's own copying the helper over the old one"
-st_helper "$scratch/helper-copied.sh" --helper .sample-tool/bin/sample-update
-st_helper_fails "4 --force left .sample-tool/bin/sample-update's inode as it was"
-echo "installer-selftest: the same archive, its helper linked as a binary"
-printf 'RK_HELPERS=""\nRK_BINARIES="sample-tool sample-update"\n' >>"$helper_app/install.app.sh"
-"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_helper "$helper_app/install.sh" "${st_absent[@]}"
-st_helper_fails "2 installed .local/bin/sample-update, which must not be there"
-st_helper "$helper_app/install.sh" --helper .sample-tool/bin/sample-update
-st_helper_fails "2 put .local/bin/sample-update on PATH: a helper is never linked"
-# Linked from elsewhere than .local/bin, a link under HOME still fails it.
-# shellcheck disable=SC2016 # the installer's own variables, in sed's script
-sed 's|^  ln -sfn "\$RK_BIN_DIR/\$rki_b" "\$RK_LOCAL_BIN/\$rki_b"$|  if [[ "$rki_b" == sample-update ]]; then mkdir -p "$HOME/bin"; ln -sfn "$RK_BIN_DIR/$rki_b" "$HOME/bin/$rki_b"; else ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"; fi|' \
-  "$helper_app/install.sh" >"$scratch/helper-linked-elsewhere.sh"
-! cmp -s "$helper_app/install.sh" "$scratch/helper-linked-elsewhere.sh" || st_fail "the helper-linked-elsewhere installer is the assembled one"
-st_helper "$scratch/helper-linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
-st_helper_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
 }
+
+# --- Retired files, and a pin ----------------------------------------------------
 
 part_retire() {
 echo "installer-selftest: the sample app retiring a file an older release installed, by --retired"
-# Usage: st_retiring TEST: install.app.sh's hook before the record, removing
+# Usage: st_retiring NAME TEST: NAME.sh, its hook before the record removing
 # lib/old-helper.sh when TEST holds, as an app retires a file.
 st_retiring() {
   # shellcheck disable=SC2016 # expanded when the installer runs
-  printf '%s\n' 'rk_before_record() {' \
-    "  if $1; then" \
-    '    rm -f "${RK_ROOT_DIR:?}/lib/old-helper.sh"' \
-    '    rk_step "Removed the older lib/old-helper.sh"' \
-    '  fi' \
-    '}'
+  st_with "$1" 'rk_before_record() {' "  if $2; then" '    rm -f "${RK_ROOT_DIR:?}/lib/old-helper.sh"' \
+    '    rk_step "Removed the older lib/old-helper.sh"' '  fi' '}'
 }
-retire_app="$scratch/sample-retire"
-rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$retire_app"
-# shellcheck disable=SC2016 # expanded when the installer runs
-st_retiring '[[ -e "$RK_ROOT_DIR/lib/old-helper.sh" || -L "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.app.sh"
-"$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 # A file of its name under another root is never touched.
 st_retired=(--retired .sample-tool/lib/old-helper.sh --keep .other-tool/lib/old-helper.sh)
-st_vendored "$retire_app" "${st_retired[@]}"
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer retiring a file fails --retired"; }
+# shellcheck disable=SC2016 # expanded when the installer runs
+st_retiring retire '[[ -e "$RK_ROOT_DIR/lib/old-helper.sh" || -L "$RK_ROOT_DIR/lib/old-helper.sh" ]]'
+st_sample "$scratch/retire.sh" "${st_retired[@]}"
+st_passes "the sample's installer retiring a file fails --retired"
 if ! grep -qx 'ok    1 seeded 1 kept path(s) with random bytes, and the retired .sample-tool/lib/old-helper.sh, for the install to remove' "$scratch/out" \
   || ! grep -q '^ok    2 --from installs: .*, and the retired .sample-tool/lib/old-helper.sh removed$' "$scratch/out" \
   || ! grep -q '^ok    4 --force reinstalls, .*; the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, removed$' "$scratch/out"; then
@@ -302,113 +362,92 @@ if ! grep -qx 'ok    1 seeded 1 kept path(s) with random bytes, and the retired 
   st_fail "checks 1, 2 and 4 did not name the retired file seeded and removed"
 fi
 echo "installer-selftest: the sample app, which leaves that file, held to --retired"
-st_vendored "$app" "${st_retired[@]}"
-st_helper_fails "2 --from left the retired .sample-tool/lib/old-helper.sh, seeded as a file, in place: an install must remove it"
+st_sample "$app/install.sh" "${st_retired[@]}"
+st_fails "2 --from left the retired .sample-tool/lib/old-helper.sh, seeded as a file, in place: an install must remove it"
 echo "installer-selftest: an installer removing that file but not a link of its name"
 # shellcheck disable=SC2016 # expanded when the installer runs
-st_retiring '[[ -f "$RK_ROOT_DIR/lib/old-helper.sh" ]]' >>"$retire_app/install.app.sh"
-"$retire_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_vendored "$retire_app" "${st_retired[@]}"
-st_helper_fails "4 --force left the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, in place: an install must remove it"
+st_retiring retire-file '[[ -f "$RK_ROOT_DIR/lib/old-helper.sh" ]]'
+st_sample "$scratch/retire-file.sh" "${st_retired[@]}"
+st_fails "4 --force left the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, in place: an install must remove it"
 echo "installer-selftest: the sample app retiring that file by RK_RETIRED_PATHS, with no hook, held to --retired"
-setting_app="$scratch/sample-retired-paths"
-rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$setting_app"
-printf '%s\n' 'RK_RETIRED_PATHS="lib/old-helper.sh"' >>"$setting_app/install.app.sh"
-"$setting_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_vendored "$setting_app" "${st_retired[@]}"
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's installer retiring a file by RK_RETIRED_PATHS fails --retired"; }
+st_with retired-paths 'RK_RETIRED_PATHS="lib/old-helper.sh"'
+st_sample "$scratch/retired-paths.sh" "${st_retired[@]}"
+st_passes "the sample's installer retiring a file by RK_RETIRED_PATHS fails --retired"
+
+# test/installer hands the installer a certificate's bytes, and neither reads more
+# of it than its SHA-1, so any two files are two certificates.
+echo "installer-selftest: a pinned installer, its certificate a throwaway one"
+echo "the pinned certificate" >"$scratch/pinned.der"
+echo "another certificate of its name" >"$scratch/other.der"
+pin="$(shasum -a 1 "$scratch/pinned.der")"
+pin="$(tr '[:lower:]' '[:upper:]' <<<"${pin%% *}")"
+pin="${pin%$'\n'}"
+st_with pinned 'RK_IDENTITY="Sample Tool Release Signing"' "RK_RELEASE_SHA1=\"$pin\""
+# Usage: st_refused_at_2 SAYS: the last run failed check 2, its install saying SAYS.
+st_refused_at_2() {
+  local log
+  st_fails "2 --from exits "
+  log="$(<"$scratch/out")"
+  log="${log#*FAIL  2 --from exits *: }"
+  log="${log%%$'\n'*}"
+  [[ "$(<"$log")" == *"$1"* ]] || { cat "$log" >&2; st_fail "check 2 did not fail saying: $1"; }
+}
+st_pinned() { st_sample "$scratch/pinned.sh" --env st_signs=real "$@"; }
+st_pinned
+st_refused_at_2 "bin/sample-tool in sample-tool-darwin-arm64.tar.gz is not signed by Sample Tool Release Signing; nothing was installed"
+st_pinned --authority "Sample Tool Release Signing"
+st_refused_at_2 "is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the pinned $pin; nothing was installed"
+st_pinned --certificate "$scratch/other.der" --authority "Sample Tool Release Signing"
+st_refused_at_2 "not the pinned $pin; nothing was installed"
+st_pinned --certificate "$scratch/pinned.der" --authority "Sample Tool Release Signing"
+st_passes "the pinned installer fails with its certificate and authority given"
+grep -q '^ok    7 .*codesign only showed or verified' "$scratch/out" \
+  || st_fail "with --certificate, codesign did more than show or verify"
 }
 
-part_outside() {
-echo "installer-selftest: a retired path outside the sandbox HOME, refused"
-st_sandboxes() { find "$scratch" -maxdepth 1 -name 'release-installer.*' | wc -l | tr -d ' '; }
-for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./; do
-  st_before="$(st_sandboxes)"
-  status=0
-  output="$(st_installer "$fixtures/install.sh" --retired "$st_path" 2>&1)" || status=$?
-  [ "$status" = 2 ] || st_fail "--retired $st_path exits $status, not 2: $output"
-  [ "$output" = "installer: --retired takes a path inside the sandbox HOME, relative to it, with no empty, . or .. part, not '$st_path'" ] \
-    || st_fail "--retired $st_path was not refused in the kit's line: $output"
-  [ "$(st_sandboxes)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
-done
-}
+# --- Fetching, and what it runs on -----------------------------------------------
 
 part_fetch() {
-echo "installer-selftest: the example installer, which fetches through gh, held to fetch=curl"
-output="$(st_installer "$fixtures/install.sh" --fetch curl 2>&1)" && st_fail "a gh installer passes as fetch=curl"
-case "$output" in
-  *"FAIL  3 the release run fetched nothing through curl"*) ;;
-  *) st_fail "a gh installer held to fetch=curl did not fail check 3: $output" ;;
-esac
-
 echo "installer-selftest: the sample app with fetch=curl, for arm64 and x86_64"
 curl_app="$scratch/sample-curl"
-rkt_sample_app "$snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
+rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$curl_app"
+printf 'hardened_runtime=bundles\nfetch=curl\n' >"$curl_app/releasekit.conf"
 printf 'RK_ARCHS="arm64 x86_64"\n' >>"$curl_app/install.app.sh"
 "$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$curl_app/install.sh" || st_fail "the assembly does not carry fetch=curl"
-st_vendored "$curl_app"
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the sample's curl installer fails"; }
-grep -q '^ok    3 the same release through curl is up to date' "$scratch/out" \
+# The other parts' installers are made as this one is, without bin/assemble.
+st_with assembled 'RK_ARCHS="arm64 x86_64"'
+st_altered assembled "rki_fetch=gh   # releasekit.conf's fetch" "rki_fetch=curl   # releasekit.conf's fetch"
+cmp -s "$scratch/assembled.sh" "$curl_app/install.sh" || st_fail "st_with's installer isn't bin/assemble's"
+# The app's vendored test, which reads how it fetches from its releasekit.conf.
+# Usage: st_curl [OPTION]...
+st_curl() {
+  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$curl_app/vendor/ReleaseKit/test/installer" \
+    --install-sh "$curl_app/install.sh" --archive "$sample_archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" \
+    --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool "$@"
+  st_status="$rkt_status"
+}
+st_curl
+st_passes "the sample's curl installer fails"
+st_says "ok    3 the same release through curl is up to date" \
   || { cat "$scratch/out" >&2; st_fail "the vendored test did not read fetch=curl"; }
-st_vendored "$curl_app" --fetch gh
-grep -q '^FAIL  3 the release run fetched nothing through gh' "$scratch/out" \
-  || { cat "$scratch/out" >&2; st_fail "a curl installer held to fetch=gh did not fail check 3"; }
+st_curl --fetch gh
+st_fails "3 the release run fetched nothing through gh"
 
-# A curl that answers nothing, logging what it is asked, so the URL a release
-# by tag is fetched from shows in the installer's refusal.
-mkdir -p "$scratch/no-net" "$scratch/home-curl"
-printf '#!/bin/dash\necho "curl $*" >>"%s/curl.log"\nexit 22\n' "$scratch" >"$scratch/no-net/curl"
-chmod +x "$scratch/no-net/curl"
-st_status=0
-(cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="$scratch/no-net:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \
-  bash "$curl_app/install.sh" --version 0.0.1 --no-register) >"$scratch/out" 2>&1 || st_status=$?
-grep -qF "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a release of sample-tool?)" "$scratch/out" \
-  || { cat "$scratch/out" >&2; st_fail "a release by tag is not fetched from its download URL"; }
-}
+# A curl that answers nothing, so the URL a release by tag is fetched from shows
+# in the installer's refusal.
+echo 'curl() { return 22; }' >"$scratch/no-net.sh"
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/no-net.sh" "$curl_app/install.sh" --version 0.0.1 --no-register
+rkt_says "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a release of sample-tool?)" \
+  || st_fail "a release by tag is not fetched from its download URL"
 
-part_intel() {
 echo "installer-selftest: an installer for Intel alone, on this machine"
-mkdir -p "$scratch/home-curl"
-intel_app="$scratch/sample-intel"
-rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$intel_app"
-printf 'RK_ARCHS="x86_64"\n' >>"$intel_app/install.app.sh"
-"$intel_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_status=0
-(cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \
-  bash "$intel_app/install.sh" --from "$sample_archive" --no-register) >"$scratch/out" 2>&1 || st_status=$?
+st_with intel 'RK_ARCHS="x86_64"'
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$scratch/intel.sh" --from "$sample_archive" --no-register
 if [ "$(uname -m)" = arm64 ]; then
-  if [ "$st_status" != 1 ] || ! grep -qF "sample-tool releases are built for Intel (x86_64) only." "$scratch/out"; then
-    cat "$scratch/out" >&2
-    st_fail "an installer for Intel alone did not refuse this machine"
-  fi
+  { [ "$rkt_status" = 1 ] && rkt_says "sample-tool releases are built for Intel (x86_64) only."; } \
+    || st_fail "an installer for Intel alone did not refuse this machine"
 fi
-}
-
-part_pinned() {
-echo "installer-selftest: a pinned installer, its certificate a throwaway one"
-certs="$scratch/certs"
-mkdir -p "$certs"
-for st_cert in pinned other; do
-  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$certs/$st_cert.key" -out "$certs/$st_cert.pem" \
-    -subj "/CN=Sample Tool Release Signing" -addext "extendedKeyUsage=critical,codeSigning" 2>/dev/null
-  /usr/bin/openssl x509 -in "$certs/$st_cert.pem" -outform der -out "$certs/$st_cert.der"
-done
-pin="$(shasum -a 1 "$certs/pinned.der" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
-pinned_app="$scratch/sample-pinned"
-rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$pinned_app"
-printf 'RK_IDENTITY="Sample Tool Release Signing"\nRK_RELEASE_SHA1="%s"\n' "$pin" >>"$pinned_app/install.app.sh"
-"$pinned_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-st_vendored "$pinned_app"
-st_refused_at_2 "bin/sample-tool in sample-tool-darwin-arm64.tar.gz is not signed by Sample Tool Release Signing; nothing was installed"
-st_vendored "$pinned_app" --authority "Sample Tool Release Signing"
-st_refused_at_2 "is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the pinned $pin; nothing was installed"
-st_vendored "$pinned_app" --certificate "$certs/other.der" --authority "Sample Tool Release Signing"
-st_refused_at_2 "not the pinned $pin; nothing was installed"
-st_vendored "$pinned_app" --certificate "$certs/pinned.der" --authority "Sample Tool Release Signing"
-[ "$st_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the pinned installer fails with its certificate and authority given"; }
-grep -q '^ok    7 .*codesign only showed or verified' "$scratch/out" \
-  || st_fail "with --certificate, codesign did more than show or verify"
 }
 
 "part_$RKT_PART"

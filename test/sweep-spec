@@ -344,7 +344,8 @@ nothing_left() {
 ends() {
   rkt_status=0
   wait "$running" 2>/dev/null || rkt_status=$?
-  ! rkt_ended "-$running" || group=""
+  # Forgotten once all of it has ended: its number may soon be another's.
+  ! rkt_await rkt_ended "-$running" || group=""
   test "$rkt_status" != 0 && rkt_not_says "hold neither shape"
 }
 # Starts COMMAND in the app, in a process group of its own. Sets running.

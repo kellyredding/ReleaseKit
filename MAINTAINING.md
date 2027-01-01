@@ -208,6 +208,11 @@ cases would fail every time.
   `package-artifacts-system-spec`, `package-build-paths-spec`,
   `package-artifacts-bundle-spec` and `compat-package-spec`, so a stand-in's answer
   that changes is held to one of them.
+- **What a package settles before it builds:** `test/lib/package-decides.sh` reads
+  `package-core.sh` in a fork of the spec and stops it where the gates and the build
+  would start, so it starts nothing. Which words it refuses, which gates a record
+  spares and how it would sign are such cases, and whole packages are kept for what
+  only they show.
 - **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
   make file, its scripts links to the kit's, nothing vendored or compiled.
   `test/gate-record-spec` and `test/full-check-spec` show each kind of thing make

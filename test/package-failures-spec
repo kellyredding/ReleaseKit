@@ -87,8 +87,10 @@ rkt_check "a gate failing: exits 1, naming it, rk_after_build never run" \
 package_in_shell RKT_BUILD_FAILS=1
 rkt_check "the build failing: exits 1, naming it, rk_after_build never run" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
-package_in_shell
+rkt_key_source_file "$rkt_tmp/key-source.sh" plain
+package_in_shell RK_KEY_SOURCE_PATH="$rkt_tmp/key-source.sh"
 rkt_check "nothing failing: rk_after_build run, signed and written" eval 'test "$rkt_status" = 0 && after_build_ran && signed_any && test -e "$out/$RKT_ASSET"'
+rkt_check "...signed ad hoc: an installed key source never sourced, to the end" eval '! hooks_say "sourced plain"'
 
 echo "package-core: Xcode's Metal tools moved, said outside the lines shown"
 

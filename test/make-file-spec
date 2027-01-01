@@ -7,6 +7,8 @@
 # wiring-check, both its runs, and make scripts-lint, each script it finds and
 # each way it could find none; how make stops at an app's own target of one of
 # their names; and the variables no app names that keep a gate unrecorded.
+# Make runs where what it reads, exports or hands on is the case. What a script
+# does once make has started it is asked of the script.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
@@ -58,14 +60,18 @@ makefile() {
 makes() {
   local envs=()
   while [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
-  rkt_run "$app" env ${envs[@]+"${envs[@]}"} /usr/bin/make -j4 "$@"
+  if [ ${#envs[@]} = 0 ]; then rkt_run "$app" /usr/bin/make -j4 "$@"; else rkt_run "$app" env "${envs[@]}" /usr/bin/make -j4 "$@"; fi
 }
+# Tells the makes in DIR that the gates' start was read already, so none starts
+# gate-record, and git under it, to read it: for the cases that record no gate.
+# Usage: start_read [DIR]
+start_read() { export RK_GATE_ROOT="${1:-$app}" RK_GATE_START="none none"; }
 # shellcheck disable=SC2329 # run by rkt_check
 ended() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 # shellcheck disable=SC2329 # run by rkt_check
 failed() { [ "$rkt_status" != 0 ] || { echo "        it passed" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 # shellcheck disable=SC2329 # run by rkt_check
-said_alone() { [ "$(cat "$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+said_alone() { [ "$(<"$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 
 part_given() {
 makes --version
@@ -84,6 +90,7 @@ for goal in first scripts-lint; do
 done
 
 echo "the test marker and the sign-in"
+start_read
 
 lent='!HOME='"'$rkt_tmp/real home'"' gh auth git-credential'
 for place in top middle end; do
@@ -109,9 +116,29 @@ rkt_check "a folder below, its own include: both there too" eval 'ended 0 && rkt
 
 part_hooks() {
 echo "make hooks"
+start_read
 
+# What make hooks runs, run by itself where make would add nothing of its own: the
+# script in the app at DIR, there, each NAME=VALUE in its environment.
+# Usage: hooks_on DIR [NAME=VALUE]...
+hooks_on() { rkt_run "$1" hooks_run "$@"; }
+# shellcheck disable=SC2329 # run by rkt_run
+hooks_run() {
+  local at="$1"
+  shift
+  [ $# = 0 ] || export "${@?}"
+  exec "$BASH" "$at/vendor/ReleaseKit/scripts/hooks-on"
+}
+
+# What the checkout's own config says, read with no git started for it.
 # shellcheck disable=SC2329 # run by rkt_check
-hooks_path() { [ "$(git -C "$app" config --local core.hooksPath || true)" = "$1" ]; }
+hooks_path() {
+  local line said=""
+  while IFS= read -r line; do
+    case "$line" in *[Hh]ooks[Pp]ath\ =\ *) said="${line#*= }" ;; esac
+  done <"$app/.git/config"
+  [ "$said" = "$1" ]
+}
 makefile top 'first:;@echo first'
 makes hooks
 rkt_check "no .githooks/: fails, naming each, and sets nothing" \
@@ -126,11 +153,11 @@ printf '%s\n' 'not a hook' >"$app/.githooks/README"
 chmod +x "$app/.githooks/README"
 for hook in "${hooks[@]}"; do
   chmod -x "$app/.githooks/$hook"
-  makes hooks
+  hooks_on "$app"
   rkt_check "$hook can't be run: fails, naming it alone, and sets nothing" \
     eval 'failed && rkt_says "make hooks: git can'"'"'t run $hook from .githooks/" && hooks_path ""'
   mv "$app/.githooks/$hook" "$rkt_tmp/hook"
-  makes hooks
+  hooks_on "$app"
   rkt_check "...missing: the same" eval 'failed && rkt_says "git can'"'"'t run $hook from .githooks/" && hooks_path ""'
   mv "$rkt_tmp/hook" "$app/.githooks/$hook"
   chmod +x "$app/.githooks/$hook"
@@ -148,7 +175,7 @@ rkt_check "...and git runs it" eval 'ended 0 && rkt_says "the hook ran"'
 printf 'include ../vendor/ReleaseKit/releasekit.mk\n' >"$app/Example App/Makefile"
 rkt_run "$app/Example App" /usr/bin/make hooks
 rkt_check "from a folder below: this checkout's .githooks/ still" eval 'ended 0 && hooks_path .githooks'
-makes GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=elsewhere hooks
+hooks_on "$app" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=elsewhere
 rkt_check "a setting that wins over the checkout's: fails, never on" \
   eval 'failed && rkt_says "git still takes its hooks from another folder"'
 # A shell that points git at another repository, or its settings at another file.
@@ -158,45 +185,45 @@ rkt_git init -q "$elsewhere"
 elsewhere_untouched() { [ -z "$(git -C "$elsewhere" config --local core.hooksPath || true)" ]; }
 for pointed in GIT_DIR="$elsewhere/.git" GIT_CONFIG="$elsewhere/.git/config"; do
   git -C "$app" config --local --unset core.hooksPath || true
-  makes "$pointed" hooks
+  hooks_on "$app" "$pointed"
   rkt_check "${pointed%%=*} pointing at another repository: on in this checkout, and nothing set in that one" \
     eval 'ended 0 && said_alone "$on" && hooks_path .githooks && elsewhere_untouched'
 done
 git -C "$app" config --local --unset core.hooksPath || true
 takes_none='make hooks: this app takes no git hooks (git_hooks=none in releasekit.conf), so there are none to turn on'
 printf 'git_hooks=none\n' >"$app/releasekit.conf"
-makes hooks
+hooks_on "$app"
 rkt_check "git_hooks=none: a plain word, exit 0, and nothing set" eval 'ended 0 && said_alone "$takes_none" && hooks_path ""'
 rm -f "${app:?}/releasekit.conf"
 rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "a stand-in app"
 rkt_git -C "$app" worktree add -q "$rkt_tmp/linked"
-rkt_run "$rkt_tmp/linked" /usr/bin/make hooks
+hooks_on "$rkt_tmp/linked"
 rkt_check "a linked checkout: on" eval 'ended 0 && said_alone "$on"'
 rkt_run "$rkt_tmp/linked" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "a commit"
 rkt_check "...and git runs them there" eval 'ended 0 && rkt_says "the hook ran"'
 git -C "$app" config --local --unset core.hooksPath
 
 mv "$app/.git" "$rkt_tmp/git"
-makes hooks
+hooks_on "$app"
 rkt_check "no git checkout: fails" eval 'failed && rkt_says "make hooks: this folder isn'"'"'t the top of a git checkout, so git would run no hook from it"'
 # The app as a folder of another repository, whose top has no .githooks/.
 outer="$rkt_tmp/outer"
 mkdir -p "$outer/tools"
 rkt_git init -q "$outer"
 cp -R "$app" "$outer/tools/"
-rkt_run "$outer/tools/app" /usr/bin/make hooks
+hooks_on "$outer/tools/app"
 rkt_check "an app below the top of its checkout: fails, and sets nothing there" \
   eval 'failed && rkt_says "isn'"'"'t the top of a git checkout" && test -z "$(git -C "$outer" config --local core.hooksPath || true)"'
 printf 'git_hooks=none\n' >"$outer/tools/app/releasekit.conf"
-rkt_run "$outer/tools/app" /usr/bin/make hooks
+hooks_on "$outer/tools/app"
 rkt_check "...with git_hooks=none: passes, saying where its hooks are turned on" \
   eval 'ended 0 && said_alone "$takes_none. This folder is part of the checkout at $outer: turn that one'"'"'s on there" && test -z "$(git -C "$outer" config --local core.hooksPath || true)"'
 mv "$rkt_tmp/git" "$app/.git"
 
 # The kit's own hooks, as bin/vendor writes them and takes them away.
 bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$app"
-makes hooks
+hooks_on "$app"
 rkt_check "the kit's own hooks: on, each named" \
   eval 'ended 0 && said_alone "$on"'
 rkt_run "$app" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "feat: on main"
@@ -211,12 +238,21 @@ rkt_check "...taken away by git_hooks=none: the plain word, and nothing set" \
 
 part_names() {
 echo "an app's own target of the same name"
+start_read
 
+# Usage: line_of START: the number of the Makefile's line that begins with START
+line_of() {
+  local line n=0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    [[ "$line" != "$1"* ]] || { echo "$n"; return; }
+  done <"$app/Makefile"
+}
 kit_names=(hooks wiring-check scripts-lint)
 for taken in "${kit_names[@]}"; do
   for place in top middle end; do
     makefile "$place" "# $taken: the app's own" '.PHONY: first '"$taken" 'first:;@echo first' "other $taken:" '	@echo "the app'"'"'s own ran"'
-    at="Makefile:$(/usr/bin/grep -n "^other $taken" "$app/Makefile" | cut -d : -f 1)"
+    at="Makefile:$(line_of "other $taken")"
     makes "$taken"
     rkt_check "$taken, $place: make stops, naming the app's line to delete" \
       eval 'failed && rkt_says "for every app. Delete the app'"'"'s own, at $at.  Stop." && rkt_not_says "own ran"'
@@ -275,17 +311,40 @@ printf '%s\n' 'declare -F rk_refuse_unless_named >/dev/null || return 0' 'rk_app
 chmod go-w "$app/lib/approval-source.sh"
 export RKT_HOOKS="$rkt_tmp/hooks.log"
 
+start_read
 settings=('RK_WIRING_NAMES = Example Tool, example-tool' 'RK_WIRING_APPROVES = release Example Tool' \
   "RK_WIRING_REFUSES = it's \"now\", \$\$HOME; release it")
+makefile top 'first:;@echo first' "${settings[@]}"
+makes RK_KEY_SOURCE_PATH="$app/lib/key-source.sh" RK_APPROVAL_SOURCE_PATH="$app/lib/approval-source.sh" wiring-check
+rkt_check "wired right: no source, whatever the shell's profile names, then both missing" \
+  eval 'ended 0 && rkt_not_says FAIL && rkt_says "ok    the key source: none" && rkt_says "ok    the approval source: none" \
+    && rkt_says "ok    the key source: missing" && rkt_says "ok    the approval source: missing"'
+rkt_check "...its names, no other app's, and both messages, each as the Makefile has it" \
+  eval 'rkt_says "ok    the app'"'"'s names: Example Tool, example-tool" && rkt_says "ok    the other apps'"'"' names: none" \
+    && rkt_says "ok    approves: \"release Example Tool\"" && rkt_says "ok    refuses: \"it'"'"'s \"now\", \$HOME; release it\""'
+makes RKT_DEAF=1 wiring-check
+rkt_check "an app no profile's source reaches: the first run passes, and the second fails" \
+  eval 'failed && rkt_says "FAIL  the key source: none, where the app expects missing" && rkt_says "FAIL  the approval source: none, where the app expects missing"'
+
+# What the script does with what it is given is wiring-check-spec's. What make
+# gives it is read from a stand-in, which says each run's sources and arguments.
+printf '%s\n' '#!/bin/dash' 'echo "run: key=${RK_KEY_SOURCE_PATH-unset} approval=${RK_APPROVAL_SOURCE_PATH-unset}"' \
+  'for a in "$@"; do echo "[$a]"; done' 'exit "${RKT_WIRING_STATUS:-0}"' >"$app/vendor/ReleaseKit/scripts/wiring-check"
+# Usage: passed_on KEY APPROVAL OTHER-APPS [KEY2 APPROVAL2]: both runs' lines, each
+# source's state, KEY2 and APPROVAL2 the second's where they aren't missing.
+# shellcheck disable=SC2329 # run by rkt_check
+passed_on() {
+  printf '%s\n' 'run: key=unset approval=unset' '[--sandbox]' '[--key-source]' "[$1]" '[--approval-source]' "[$2]" \
+    '[--names]' '[Example Tool, example-tool]' '[--other-apps]' "[$3]" '[--approves]' '[release Example Tool]' \
+    '[--refuses]' '[it'"'"'s "now", $HOME; release it]' 'With a key source and an approval source named that aren'"'"'t there:' \
+    'run: key=/nonexistent/key-source.sh approval=/nonexistent/approval-source.sh' '[--sandbox]' '[--key-source]' "[${4:-missing}]" \
+    '[--approval-source]' "[${5:-missing}]"
+}
 for place in top middle end; do
   makefile "$place" 'first:;@echo first' "${settings[@]}"
   makes RK_KEY_SOURCE_PATH="$app/lib/key-source.sh" RK_APPROVAL_SOURCE_PATH="$app/lib/approval-source.sh" wiring-check
-  rkt_check "$place: wired right: no source, whatever the shell's profile names, then both missing" \
-    eval 'ended 0 && rkt_not_says FAIL && rkt_says "ok    the key source: none" && rkt_says "ok    the approval source: none" \
-      && rkt_says "ok    the key source: missing" && rkt_says "ok    the approval source: missing"'
-  rkt_check "$place: ...its names, no other app's, and both messages, each as the Makefile has it" \
-    eval 'rkt_says "ok    the app'"'"'s names: Example Tool, example-tool" && rkt_says "ok    the other apps'"'"' names: none" \
-      && rkt_says "ok    approves: \"release Example Tool\"" && rkt_says "ok    refuses: \"it'"'"'s \"now\", \$HOME; release it\""'
+  rkt_check "$place: both runs, each setting as the Makefile has it, and no source of the shell's" \
+    eval 'ended 0 && said_alone "$(passed_on none none "")"'
 done
 for left in 0 1 2; do
   given=("${settings[@]}")
@@ -294,34 +353,28 @@ for left in 0 1 2; do
   makefile top 'first:;@echo first' "${given[@]}"
   makes "$left_out=release it now" wiring-check
   rkt_check "$left_out left out, though the shell has one: fails, naming it, nothing checked" \
-    eval 'failed && rkt_says "make wiring-check: nothing was checked. The Makefile doesn'"'"'t set $left_out" && rkt_not_says "ok  "'
+    eval 'failed && rkt_says "make wiring-check: nothing was checked. The Makefile doesn'"'"'t set $left_out" && rkt_not_says "run: "'
 done
 makefile top 'first:;@echo first'
 makes wiring-check
 rkt_check "all three left out: each named" eval 'failed && rkt_says "t set RK_WIRING_NAMES RK_WIRING_APPROVES RK_WIRING_REFUSES"'
 makefile top 'first:;@echo first' "${settings[@]}"
-makes RKT_DEAF=1 wiring-check
-rkt_check "an app no profile's source reaches: the first run passes, and the second fails" \
-  eval 'failed && rkt_says "FAIL  the key source: none, where the app expects missing" && rkt_says "FAIL  the approval source: none, where the app expects missing"'
-makes RKT_OTHER_APPS=example-tool-pro RK_WIRING_OTHER_APPS=example-tool-pro wiring-check
-rkt_check "another app's name the Makefile doesn't give, though the shell does: fails" \
-  eval 'failed && rkt_says "FAIL  the other apps'"'"' names: example-tool-pro, where the app expects none"'
-makes RKT_OWN=key RK_WIRING_KEY_SOURCE=ready wiring-check
-rkt_check "a source of its own the Makefile doesn't say, though the shell does: fails" \
-  eval 'failed && rkt_says "FAIL  the key source: ready, where the app expects none"'
+makes RKT_WIRING_STATUS=1 wiring-check
+rkt_check "a first run that fails: make fails, with no second" eval 'failed && rkt_not_says "named that aren"'
+makes RK_WIRING_OTHER_APPS=example-tool-pro RK_WIRING_KEY_SOURCE=ready RK_WIRING_APPROVAL_SOURCE=ready wiring-check
+rkt_check "another app's name or a source's state the Makefile doesn't give, though the shell does: none of it passed on" \
+  eval 'ended 0 && said_alone "$(passed_on none none "")"'
 makefile end 'RK_WIRING_OTHER_APPS = example-tool-pro' "${settings[@]}"
-makes RKT_OTHER_APPS=example-tool-pro wiring-check
-rkt_check "RK_WIRING_OTHER_APPS: held to the app's" eval 'ended 0 && rkt_says "ok    the other apps'"'"' names: example-tool-pro"'
-for own in key approval; do
-  state=RK_WIRING_KEY_SOURCE
-  [ "$own" = key ] || state=RK_WIRING_APPROVAL_SOURCE
-  makefile top "$state = ready" "${settings[@]}"
-  makes RKT_OWN="$own" wiring-check
-  rkt_check "$state = ready: the app's own $own source, both times, and the other as ever" \
-    eval 'ended 0 && test "$(grep -c "^ok    the $own source: ready" "$rkt_tmp/out")/$(grep -c "source: none$" "$rkt_tmp/out")/$(grep -c "source: missing$" "$rkt_tmp/out")" = 2/1/1'
-  makes wiring-check
-  rkt_check "...with no such source: fails" eval 'failed && rkt_says "FAIL  the $own source: none, where the app expects ready"'
-done
+makes wiring-check
+rkt_check "RK_WIRING_OTHER_APPS: held to the app's" eval 'ended 0 && said_alone "$(passed_on none none example-tool-pro)"'
+makefile top 'RK_WIRING_KEY_SOURCE = ready' "${settings[@]}"
+makes wiring-check
+rkt_check "RK_WIRING_KEY_SOURCE = ready: the app's own key source expected both times, and the other as ever" \
+  eval 'ended 0 && said_alone "$(passed_on ready none "" ready missing)"'
+makefile top 'RK_WIRING_APPROVAL_SOURCE = ready' "${settings[@]}"
+makes wiring-check
+rkt_check "RK_WIRING_APPROVAL_SOURCE = ready: the same of the approval source" \
+  eval 'ended 0 && said_alone "$(passed_on none ready "" missing ready)"'
 }
 
 part_lint() {
@@ -335,18 +388,27 @@ cp -R "$app/vendor/ReleaseKit" "$lint/vendor/"
 rkt_git -C "$lint" init -q
 printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' >"$lint/Makefile"
 good='echo "$1"' fault='echo $1'
+start_read "$lint"
 # Usage: lint_file PATH LINE...; a path's own fault is looked for by its name.
 lint_file() { local file="$lint/$1"; shift; printf '%s\n' "$@" >"$file"; }
-# Usage: lints [NAME=VALUE]...
-lints() { rkt_git -C "$lint" add -A; rkt_run "$lint" env "$@" /usr/bin/make -j4 scripts-lint; }
+# What make scripts-lint runs, run by itself where make would add nothing of its
+# own, on the files as they are now. Usage: lints [NAME=VALUE]...
+lints() { rkt_git -C "$lint" add -A; lint_runs "$@"; }
+lint_runs() { rkt_run "$lint" lint_run "$@"; }
+# shellcheck disable=SC2329 # run by rkt_run
+lint_run() {
+  [ $# = 0 ] || export "${@?}"
+  exec "$BASH" "$lint/vendor/ReleaseKit/scripts/scripts-lint"
+}
+made() { rkt_git -C "$lint" add -A; rkt_run "$lint" /usr/bin/make -j4 scripts-lint; }
 
 lint_file README.md '# A page' '#!/bin/sh' "$fault"
 lint_file bin/tool.rb '#!/usr/bin/env ruby' "$fault"
-lints
+made
 rkt_check "no shell script git tracks but vendored ones: fails" \
   eval 'failed && rkt_says "git tracks no shell script here, so none was looked at"'
 bash "$lint/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$lint"
-lints
+made
 rkt_check "the kit's own git hooks, as bin/vendor writes them: found, and they pass" \
   eval 'ended 0 && said_alone "scripts-lint: shellcheck passed all 4 scripts"'
 rm -f "${lint:?}"/.githooks/*
@@ -380,7 +442,7 @@ rkt_check "another repository's, in a folder named vendor, and a link: left alon
   eval 'ended 0 && rkt_says "all ${#heads[@]} scripts"'
 rm -f "${lint:?}/bin/link.sh"
 lint_file bin/new '#!/bin/sh' "$fault"
-rkt_run "$lint" /usr/bin/make scripts-lint
+lint_runs
 rkt_check "one git doesn't track: left alone" eval 'ended 0 && rkt_says "all ${#heads[@]} scripts"'
 for n in $(seq 30); do lint_file "bin/many-$n" '#!/bin/sh' "$good"; done
 lints
@@ -389,7 +451,7 @@ printf 'disable=SC2086\n' >"$rkt_tmp/lint/.shellcheckrc"
 lints SHELLCHECK_OPTS="-e SC2086"
 rkt_check "...whatever the person's own shellcheck settings leave out" eval 'failed && rkt_says "In ./bin/new line 2:"'
 chmod 000 "$lint/bin/new"
-rkt_run "$lint" /usr/bin/make scripts-lint
+lint_runs
 rkt_check "one that can't be read: fails" eval 'failed && rkt_says "bin/new can'"'"'t be read"'
 chmod 644 "$lint/bin/new"
 lint_file bin/new '#!/bin/sh' "$good"
@@ -437,7 +499,7 @@ rkt_check "...make alone, where that builds: builds" eval 'ended 0 && said_alone
 rkt_run "$lint" env PATH="$system" vendor/ReleaseKit/scripts/scripts-lint
 rkt_check "...scripts-lint run by itself: fails, saying how to get it" eval 'failed && rkt_says "shellcheck is missing. Run: brew install shellcheck"'
 rm -rf "${lint:?}/.git"
-rkt_run "$lint" /usr/bin/make scripts-lint
+lint_runs
 rkt_check "no git checkout: fails" eval 'failed && rkt_says "git can'"'"'t list this app'"'"'s files, so no script was looked at"'
 }
 
@@ -448,53 +510,70 @@ mkdir -p "$app/bin"
 printf '%s\n' '#!/bin/dash' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
 chmod +x "$app/bin/package"
 : >"$rkt_tmp/extra.mk"
-# Usage: gate_app PLACE LINE...: the app, committed with that Makefile.
-gate_app() {
-  makefile "$@" 'gate:' '	@$(RK_GATE_PASSED)'
-  rkt_git -C "$app" add -A
-  rkt_git -C "$app" commit -qm "a stand-in app" --allow-empty
-}
+# What releasekit.mk hands gate-record, which refuses to record or to release
+# while it names anything (gate-record-spec), said with no gate run.
+asked='asks:;$(info [$(RK_GATE_ENVIRONMENT)])'
+# Usage: asks PLACE [LINE]...: the app's Makefile, LINES and that target
+asks() { makefile "$@" "$asked"; }
+# Usage: answers [NAME=VALUE]...
+answers() { makes "$@" -s asks; }
+start_read
 # The app's line after the include (top) and before it (end), where one that
 # joined the two as the file is read would lose the kit's.
 for place in top end; do for how in = := '?='; do
-  gate_app "$place" "RK_GATE_VARIABLES $how RKT_OWN_ONE SPEC_SPLIT"
-  makes gate
-  rkt_check "$place, $how: none set: recorded" eval 'ended 0 && rkt_says "gate passed on" && rkt_says ": recorded"'
-  makes RKT_OWN_ONE=1 SPEC_SPLIT=1 BUILDDIR=elsewhere gate
+  asks "$place" "RK_GATE_VARIABLES $how RKT_OWN_ONE SPEC_SPLIT"
+  answers
+  rkt_check "$place, $how: none set: nothing named" eval 'ended 0 && said_alone "[]"'
+  answers RKT_OWN_ONE=1 SPEC_SPLIT=1 BUILDDIR=elsewhere
   rkt_check "$place, $how: the app's own and the kit's, one both name said once" \
-    eval 'ended 0 && rkt_says "gate ran, but BUILDDIR, RKT_OWN_ONE and SPEC_SPLIT were set in its environment, so it wasn'"'"'t recorded"'
+    eval 'ended 0 && said_alone "[BUILDDIR RKT_OWN_ONE SPEC_SPLIT]"'
 done; done
-gate_app top 'RK_GATE_VARIABLES = %'
-makes CRYSTAL_OPTS=--no-codegen gate
-rkt_check "a list of the app's own that matches any name: the kit's still count" \
-  eval 'ended 0 && said_alone "gate ran, but CRYSTAL_OPTS was set in its environment, so it wasn'"'"'t recorded"'
-gate_app top 'first:;@echo first'
-for given in BUILDDIR SPEC_SPLIT SPEC_FOCUS_NO_FAIL CRYSTAL CRYSTAL_OPTS SHARDS_OPTS SHARDS_OVERRIDE SHARDS_INSTALL_PATH \
-  SHARDS_BIN_PATH RK_CLEAN_KEEP MAKE MAKE_COMMAND MAKEFILES VPATH; do
-  makes "$given=$rkt_tmp/extra.mk" gate
-  rkt_check "$given set, in an app that names no variable: not recorded, saying so" \
-    eval 'ended 0 && said_alone "gate ran, but $given was set in its environment, so it wasn'"'"'t recorded"'
+asks top 'RK_GATE_VARIABLES = %'
+answers CRYSTAL_OPTS=--no-codegen
+rkt_check "a list of the app's own that matches any name: the kit's still count" eval 'ended 0 && said_alone "[CRYSTAL_OPTS]"'
+asks top 'first:;@echo first'
+kits=(BUILDDIR SPEC_SPLIT SPEC_FOCUS_NO_FAIL CRYSTAL CRYSTAL_OPTS SHARDS_OPTS SHARDS_OVERRIDE SHARDS_INSTALL_PATH
+  SHARDS_BIN_PATH RK_CLEAN_KEEP MAKE MAKE_COMMAND MAKEFILES VPATH)
+set_all=()
+for given in "${kits[@]}"; do set_all+=("$given=$rkt_tmp/extra.mk"); done
+answers "${set_all[@]}"
+said=" $(<"$rkt_tmp/out") "
+said="${said/\[/}" said="${said/\]/}"
+for given in "${kits[@]}"; do
+  rkt_check "$given set, in an app that names no variable: named" eval 'ended 0 && [[ "$said" == *" $given "* ]]'
 done
+rkt_check "...and nothing beside them" eval 'read -r -a named <<<"$said"; test "${#named[@]}" = "${#kits[@]}"'
+for given in "$rkt_tmp/other:lib:/opt/crystal/src" "$rkt_tmp/other" libs:/opt/crystal/src "a folder:lib:/opt/crystal/src" ''; do
+  answers CRYSTAL_PATH="$given"
+  rkt_check "CRYSTAL_PATH='$given', which looks elsewhere before the app's own libraries: named" \
+    eval 'ended 0 && said_alone "[CRYSTAL_PATH]"'
+done
+answers CRYSTAL_PATH="lib:/opt/crystal/src:/opt/crystal/share/crystal/src"
+rkt_check "...with the app's own libraries first, as a tool manager sets it in every shell: not named" \
+  eval 'ended 0 && said_alone "[]"'
+asks top 'CRYSTAL_OPTS = --error-trace'
+answers CRYSTAL_OPTS=--no-codegen
+rkt_check "one the Makefile sets itself: not named" eval 'ended 0 && said_alone "[]"'
+asks top 'CRYSTAL_OPTS += --error-trace'
+answers
+rkt_check "one the Makefile adds to, which the shell doesn't set: not named" eval 'ended 0 && said_alone "[]"'
+asks top 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' 'kept:;@echo "kept: $$RK_CLEAN_KEEP"'
+makes RK_CLEAN_KEEP=RKT_ONE -s asks kept
+rkt_check "one the Makefile takes from the shell outright, as a test's copy does: not named, and handed on" \
+  eval 'ended 0 && rkt_says "[]" && rkt_says "kept: RKT_ONE"'
+
+# The whole of it once, through a gate's last line and a core's question.
+unset RK_GATE_ROOT RK_GATE_START
+makefile end 'RK_GATE_VARIABLES = RKT_OWN_ONE SPEC_SPLIT' 'gate:' '	@$(RK_GATE_PASSED)'
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "a stand-in app"
+makes gate
+rkt_check "a gate with none set: recorded" eval 'ended 0 && rkt_says "gate passed on" && rkt_says ": recorded"'
+makes RKT_OWN_ONE=1 SPEC_SPLIT=1 BUILDDIR=elsewhere gate
+rkt_check "...with some set: not recorded, naming each" \
+  eval 'ended 0 && said_alone "gate ran, but BUILDDIR, RKT_OWN_ONE and SPEC_SPLIT were set in its environment, so it wasn'"'"'t recorded"'
 makes CRYSTAL_OPTS=--no-codegen -s releasekit-gate-why
 rkt_check "...and a release or a package refuses to run, saying what to change" eval 'ended 0 && rkt_says "Unset CRYSTAL_OPTS"'
-for given in "$rkt_tmp/other:lib:/opt/crystal/src" "$rkt_tmp/other" libs:/opt/crystal/src "a folder:lib:/opt/crystal/src" ''; do
-  makes CRYSTAL_PATH="$given" gate
-  rkt_check "CRYSTAL_PATH='$given', which looks elsewhere before the app's own libraries: not recorded" \
-    eval 'ended 0 && said_alone "gate ran, but CRYSTAL_PATH was set in its environment, so it wasn'"'"'t recorded"'
-done
-makes CRYSTAL_PATH="lib:/opt/crystal/src:/opt/crystal/share/crystal/src" gate
-rkt_check "...with the app's own libraries first, as a tool manager sets it in every shell: recorded" \
-  eval 'ended 0 && rkt_says ": recorded"'
-gate_app top 'CRYSTAL_OPTS = --error-trace'
-makes CRYSTAL_OPTS=--no-codegen gate
-rkt_check "one the Makefile sets itself: recorded" eval 'ended 0 && rkt_says ": recorded"'
-gate_app top 'CRYSTAL_OPTS += --error-trace'
-makes gate
-rkt_check "one the Makefile adds to, which the shell doesn't set: recorded" eval 'ended 0 && rkt_says ": recorded"'
-gate_app top 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' 'kept:;@echo "kept: $$RK_CLEAN_KEEP"'
-makes RK_CLEAN_KEEP=RKT_ONE gate kept
-rkt_check "one the Makefile takes from the shell outright, as a test's copy does: recorded, and handed on" \
-  eval 'ended 0 && rkt_says ": recorded" && rkt_says "kept: RKT_ONE"'
 }
 
 "part_$RKT_PART"

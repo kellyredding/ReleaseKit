@@ -19,6 +19,9 @@ fi
 # shellcheck source=SCRIPTDIR/../scripts/side-by-side.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/side-by-side.sh"
 
+# Run by a script rather than by make, a shell's own MAKEFLAGS could have every
+# target pass unrun (n, t) or failing (i).
+[ -n "${MAKELEVEL:-}" ] || unset MAKEFLAGS MFLAGS
 rk_job() { make --no-print-directory "$1"; }
 
 rksb_logs="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side.XXXXXX")"

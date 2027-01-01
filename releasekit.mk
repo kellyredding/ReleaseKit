@@ -168,10 +168,11 @@ RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 # Why a gate run here and now wouldn't run as the Makefile says, and what to
 # change, or nothing: bin/release and bin/package run it before every package
 # or release, a trusted record or not, into RK_GATE_WHY, and refuse on
-# anything it says.
+# anything it says. With +, or a make told to run nothing (-n, -t, -q) would
+# only print it, say nothing, and then pass every gate unrun.
 .PHONY: releasekit-gate-why
 releasekit-gate-why:
-	@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
+	+@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
 # What each app once wrote for itself. Each is a :: rule, so make stops at an
 # app's own rule of the same name, wherever the include sits, where of two :

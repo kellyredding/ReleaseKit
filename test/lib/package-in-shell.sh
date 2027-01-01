@@ -73,7 +73,7 @@ git() {
 }
 make() {
   case "$*" in
-    *" releasekit-gate-why") return 0 ;;
+    *" releasekit-gate-why") : >"$RK_GATE_WHY" ;;
     "--no-print-directory "*) [ "$2" != "${RKT_GATE_FAILS:-}" ] ;;
     *) rkt_real make "$@" ;;
   esac

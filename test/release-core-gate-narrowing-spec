@@ -36,6 +36,16 @@ refuses "a variable the gates read, set empty in the environment" 1 \
 refuses "make told to ignore failing commands, in MAKEFLAGS" 1 \
   "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
   "${signing[@]}" MAKEFLAGS=i bin/release --dry-run
+for option in n t q v; do
+  : >"$RKT_HOOKS"
+  why="make was told not to run its commands"
+  [ "$option" != v ] || why="make ran nothing when asked how it would run them"
+  refuses "make told not to run its commands, MAKEFLAGS=$option" 1 \
+    "bin/release: the checks wouldn't run as their Makefile says: $why. Unset MAKEFLAGS, then release again." \
+    "${signing[@]}" MAKEFLAGS="$option" bin/release --dry-run
+  rkt_check "...MAKEFLAGS=$option: refused before any check, with no archive for a later run to reuse" \
+    eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"'
+done
 mv "$fakebin/shellcheck" "$rkt_tmp/shellcheck"
 : >"$RKT_HOOKS"
 refuses "no shellcheck, which make check needs" 1 \
@@ -61,5 +71,8 @@ rkt_check "...refused before anything was packaged" eval 'rkt_not_says "==> Pack
 refuses "make told to ignore failing commands, in MAKEFLAGS, with every gate already recorded" 1 \
   "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
   "${signing[@]}" MAKEFLAGS=i RKT_RELEASE_GATES=check bin/release --dry-run
+refuses "make told not to run its commands, with every gate already recorded" 1 \
+  "make was told not to run its commands. Unset MAKEFLAGS, then release again." \
+  "${signing[@]}" MAKEFLAGS=n RKT_RELEASE_GATES=check bin/release --dry-run
 
 rkt_done release-core-gate-narrowing-spec

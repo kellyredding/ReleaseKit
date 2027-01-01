@@ -94,6 +94,18 @@ rkt_check "a dry run: after the app's own verification, before the stamp and any
 rkt_check "a dry run: the stamp written once it passed" test "$(cat "$app/dist/.checked-commit")" = "$(git -C "$app" rev-parse HEAD)"
 rkt_check "a dry run: nothing of the step's left under TMPDIR" left_nothing
 
+# --- A reused archive, with make's options in the shell -----------------------
+
+for option in n t; do
+  : >"$RKT_HOOKS"
+  rkt_run "$app" "${signing[@]}" MAKEFLAGS="$option" bin/release --dry-run
+  rkt_check "MAKEFLAGS=$option, which tells make to run nothing: the reused archive is still installed" \
+    eval 'test "$rkt_status" = 0 && rkt_says "Reusing the archive" && test "$(hooked "install test of $archive ")" = 1'
+done
+refuses "MAKEFLAGS=i, which lets a failing command pass: an install that fails" 1 \
+  "bin/release: the app's installer test failed on the signed archive" \
+  "${signing[@]}" MAKEFLAGS=i RKT_INSTALL_EXTRA="--expect .sample-tool/bin/nothing-installs-this" bin/release --dry-run
+
 # --- The specs' skip: only under the harness marker ---------------------------
 
 : >"$RKT_HOOKS"

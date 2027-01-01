@@ -275,6 +275,20 @@ rkt_check "--why by hand, outside make: refused, exit 2" \
 rkt_check "rk_gate_why, the core's question: one sentence, saying what to change" \
   test "$(cd "$app" && env RKT_LISTED=one bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')" \
   = "RKT_LISTED is set in the environment. Unset RKT_LISTED"
+for option in n t q; do
+  rkt_check "rk_gate_why, MAKEFLAGS=$option, which tells make to run nothing: said all the same" \
+    test "$(cd "$app" && env MAKEFLAGS="$option" bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')" \
+    = "make was told not to run its commands. Unset MAKEFLAGS"
+done
+for option in v "s --version"; do
+  rkt_check "rk_gate_why, MAKEFLAGS='$option', which has make run nothing and pass: its silence is a why" \
+    test "$(cd "$app" && env MAKEFLAGS="$option" bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')" \
+    = "make ran nothing when asked how it would run them. Unset MAKEFLAGS"
+done
+mkdir "$rkt_tmp/bare"
+printf 'check:;@:\n' >"$rkt_tmp/bare/Makefile"
+rkt_check "rk_gate_why, a Makefile without releasekit-gate-why: nothing" \
+  test -z "$(cd "$rkt_tmp/bare" && bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_why' _ "$app")"
 rkt_check "rk_gate_why, nothing narrowing: nothing" \
   test -z "$(cd "$app" && bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')"
 }

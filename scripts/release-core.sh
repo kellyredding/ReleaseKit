@@ -373,7 +373,7 @@ command -v make >/dev/null || rk_die "'make' is not installed."
 # The installer test the release runs on its own archive, once it's signed and
 # verified: the Makefile's, from releasekit.mk, asked for here, before anything
 # is signed.
-make --no-print-directory -n install-test </dev/null >/dev/null 2>&1 \
+env -u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test </dev/null >/dev/null 2>&1 \
   || rk_die "the Makefile has no install-test target, which every release runs on its signed archive before the tag. Include vendor/ReleaseKit/releasekit.mk in it (README.md, \"In every app\"), then release again."
 "$RK_ROOT/bin/package" --preflight || exit 1
 # shellcheck source=SCRIPTDIR/signing-env.sh
@@ -635,7 +635,10 @@ if [[ -z "${RKT_SKIP_INSTALL_TEST:-}" || "${RK_SANDBOX:-}" != 1 ]]; then
   rkr_install_log="$rkr_install_logs/install-test.log"
   rkr_install_began="$(date +%s)"
   set +e
-  RK_INSTALL_TEST_ARCHIVE="$rkr_dist/$RK_ASSET" make --no-print-directory install-test </dev/null >"$rkr_install_log" 2>&1
+  # A reused archive comes here without asking rk_gate_why, and a shell's own
+  # MAKEFLAGS could have the test pass unrun (n, t) or failing (i).
+  env -u MAKEFLAGS -u MFLAGS RK_INSTALL_TEST_ARCHIVE="$rkr_dist/$RK_ASSET" \
+    make --no-print-directory install-test </dev/null >"$rkr_install_log" 2>&1
   rkr_installed=$?
   set -e
   if (( rkr_installed != 0 )); then

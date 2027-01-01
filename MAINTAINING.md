@@ -722,8 +722,10 @@ says how in its README commit.
   but `-f`, `-o` and `-W` down to every make below; those three are read from
   the top-level make's own command line (`ps`), found as the `MAKELEVEL`-th
   make up the chain of parents, and a chain that doesn't reach it records
-  nothing. `-k` is let through: MEASURED (GNU Make 3.81), a failing line still
-  ends its recipe, and a target whose prerequisite failed is never started.
+  nothing. This is macOS's make 3.81 alone: under 4.4.1, a `-o` given in
+  `MAKEFLAGS` skips its target and is in neither place, so the gate is recorded.
+  `-k` is let through: MEASURED (GNU Make 3.81), a failing line still ends its
+  recipe, and a target whose prerequisite failed is never started.
   A variable set in the environment narrows a gate as one on the command
   line does, but make can't tell it from `PATH`, so the app names what its
   gates read in `RK_GATE_VARIABLES`, and `releasekit.mk` asks make's own
@@ -750,11 +752,18 @@ says how in its README commit.
   `rk_gate_why` (`gates.sh`), which runs `releasekit-gate-why` under a make
   of its own, in the same environment the gates get, and refuses on any
   answer: that target's `gate-record --why` gives the reasons the last line
-  would, from the same functions, so the two never disagree. It asks make
-  rather than require each run gate's record afterwards, since a gate
-  without the record line, or a package of a tree with changes, writes none
-  and must still pass; and it asks every time, a gate left to run or none,
-  since a build's make, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs
+  would, from the same functions, so the two never disagree. Its recipe starts
+  with `+`, or a make told to run nothing (`n`, `t` or `q` in `MAKEFLAGS`) only
+  prints it, which says nothing, and every gate then passes unrun. A make that
+  ends well having run nothing at all, as `v` has it, is refused for its silence,
+  as is one whose target ran and failed; one that fails without running it is
+  taken for a Makefile without the target. What the kit
+  runs with make without asking first takes the shell's `MAKEFLAGS` off: a
+  release's install test, and `bin/side-by-side` and `bin/full-check` run by a
+  script. It asks make rather than require each run gate's record afterwards,
+  since a gate without the record line, or a package of a tree with changes,
+  writes none and must still pass; and it asks every time, a gate left to run or
+  none, since a build's make, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs
   itself, may read a variable the app names, and a record trusted for its
   gate never vouches for the build: asked only when a
   gate ran, a variable that moved the build's output folder passed whenever

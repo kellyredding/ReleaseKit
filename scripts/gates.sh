@@ -94,13 +94,23 @@ rk_gate_toolchain() {
 # wouldn't run as the Makefile says, and what to change, as "WHY. CHANGE", or
 # nothing when it would. Asks make itself, through releasekit.mk's
 # releasekit-gate-why, which reads make's options and RK_GATE_VARIABLES as a
-# gate's last line does. A Makefile without that target says nothing.
+# gate's last line does. What it says stands whatever make exits with: under -q,
+# always 1. A make that ends well without running that target would pass every
+# gate unrun too (v in MAKEFLAGS prints its version and stops), so that is a why;
+# one that fails without running it is a Makefile that has none, and says nothing,
+# while one that fails having emptied the file ran it, and it couldn't answer.
 rk_gate_why() {
-  local rkg_file rkg_why="" rkg_change=""
+  local rkg_file rkg_why="" rkg_change="" rkg_failed=false
+  local rkg_unrun="make ran nothing when asked how it would run them"
   rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-why.XXXXXX")" || return 0
-  RK_GATE_WHY="$rkg_file" make --no-print-directory -s releasekit-gate-why </dev/null >/dev/null 2>&1 || : >"$rkg_file"
+  printf '%s\n' "$rkg_unrun" "Unset MAKEFLAGS" >"$rkg_file"
+  RK_GATE_WHY="$rkg_file" make --no-print-directory -s releasekit-gate-why </dev/null >/dev/null 2>&1 || rkg_failed=true
   { IFS= read -r rkg_why || true; IFS= read -r rkg_change || true; } <"$rkg_file"
   rm -f "${rkg_file:?}"
+  case "$rkg_failed $rkg_why" in
+    "true $rkg_unrun") rkg_why="" ;;
+    "true ") rkg_why="make couldn't say how it would run them" rkg_change="Run make releasekit-gate-why to see why" ;;
+  esac
   [[ -z "$rkg_why" ]] || printf '%s. %s\n' "$rkg_why" "$rkg_change"
 }
 

@@ -2545,7 +2545,9 @@ TARGET...` runs `make TARGET` for every target at once, in the folder it is
 run from. Its logs go in a folder it makes under `TMPDIR`
 (`releasekit-side-by-side.*`), removed when every target passes and kept when
 one fails. It exits 0 when every target passed, 1 when one failed and 2 when
-it couldn't run them.
+it couldn't run them. A script that runs it, a landing's say, gets every target
+run as its Makefile says: a `MAKEFLAGS` in the shell, which could tell make to
+run nothing and pass, counts only from a make above it.
 
 ```make
 CHECKS := lint specs scripts-test contracts
@@ -2964,11 +2966,13 @@ server-test:
   before anything runs or builds, a dry run included: `bin/release: the checks
   wouldn't run as their Makefile says: TOOLS is set in the environment. Unset
   TOOLS, then release again.` A make option in `MAKEFLAGS` is refused the
-  same way, saying to unset it. With every gate trusted from its record, or
+  same way, saying to unset it, one that has make run nothing and so answer
+  nothing (`v`) included. With every gate trusted from its record, or
   none to run, it is asked all the same, since the build still runs; only a
   release reusing the archive a dry run checked and built, which builds
-  nothing, isn't asked again. A gate without the record line is held to it as
-  well, since the run is the release's own.
+  nothing, isn't asked again, and its install test heeds no `MAKEFLAGS`. A gate
+  without the record line is held to it as well, since the run is the release's
+  own.
 - **A guard against accident, not against forgery.** No option, setting or
   variable of ReleaseKit's skips a check without a record, and only the
   tree, the commit, the kit and the toolchain decide whether a record holds.

@@ -200,6 +200,14 @@ rkt_check "make -i full-check: the checks still run as their Makefile says, a fa
 rkt_run "$app" env RKT_FAILS=unit-a "$BASH" vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a --install install-a
 rkt_check "run as itself, under this spec's bash: a failure exits 1" eval 'test "$rkt_status" = 1 && summary_says unit-a "FAILED in [0-9]+ s"'
 
+for option in n t i; do
+  rm -rf "${store:?}"
+  : >"$RKT_RUNS"
+  rkt_run "$app" env MAKEFLAGS="$option" RKT_FAILS=unit-a vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a
+  rkt_check "run as itself, MAKEFLAGS=$option in the shell: every check still run, a failure failing" \
+    eval 'test "$rkt_status" = 1 && ran "unit-b ended" && summary_says unit-a "FAILED in [0-9]+ s"'
+done
+
 echo "make full-check: refusals"
 
 full_check RK_FULL_CHECK_UNIT= RK_FULL_CHECK_APP= RK_FULL_CHECK_INSTALL=

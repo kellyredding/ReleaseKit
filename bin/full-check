@@ -69,6 +69,9 @@ if [ "${#rkfc_names[@]}" = 0 ]; then
   exit 2
 fi
 
+# Run by a script rather than by make, a shell's own MAKEFLAGS could have every
+# check pass unrun (n, t) or failing (i); releasekit.mk takes off make's.
+unset MAKEFLAGS MFLAGS
 rk_job() { make --no-print-directory "$1"; }
 
 # What a record must hold to be trusted here, as gate-record --has reads it

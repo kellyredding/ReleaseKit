@@ -831,6 +831,8 @@ rkt_sample_app "$snapshot" "$app"
   echo "broken: ; @echo \"broken's own words\"; exit 3"
   echo 'slow: ; @echo $$$$ >>"$(RKT_CASE)/pids"; sleep 300'
   echo 'check: ; @vendor/ReleaseKit/bin/side-by-side pass-a pass-b'
+  echo 'check-variable: ; @vendor/ReleaseKit/bin/side-by-side given'
+  echo 'given: ; @test "$(RKT_GIVEN)" = one'
 } >"$app/Makefile"
 
 echo "bin/side-by-side, vendored"
@@ -867,6 +869,16 @@ for shell in "${rkt_shells[@]}"; do
     test -f "$logs/broken.log" -a "${logs#"$RKT_CASE"/tmp/releasekit-side-by-side.}" != "$logs"
   rkt_check "$v, vendored, failing: make ran in the folder it was run from" \
     grep -qx "pass-a ran in $(cd "$app" && pwd -P)" "$logs/pass-a.log"
+
+  for option in n t i; do
+    rkt_run "$app" env -u MAKELEVEL TMPDIR="$RKT_CASE/tmp" MAKEFLAGS="$option" \
+      "$shell" vendor/ReleaseKit/bin/side-by-side pass-a broken
+    rkt_check "$v, vendored, run by a script with MAKEFLAGS=$option in the shell: the failure still fails" \
+      eval 'test "$rkt_status" = 1 && grep -qx "    broken FAILED in [0-9]* s (exit 2)" "$rkt_tmp/out"'
+  done
+  rkt_run "$app" env TMPDIR="$RKT_CASE/tmp" make --no-print-directory check-variable RKT_GIVEN=one
+  rkt_check "$v, vendored, from a Makefile: a variable on make's command line reaches each target" \
+    eval 'test "$rkt_status" = 0 && rkt_not_says FAILED'
 
   rkt_run "$app" env TMPDIR="$RKT_CASE/tmp" RK_SIDE_BY_SIDE_GRACE=1 \
     "$shell" vendor/ReleaseKit/bin/side-by-side --stop-on-failure slow broken

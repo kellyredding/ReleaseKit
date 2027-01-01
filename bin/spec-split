@@ -121,8 +121,7 @@ rk_lock "$rksp_build/.spec-split.lock" "spec run" || exit 2
 # Again, since the files may have changed while it waited.
 rksp_find
 # Gone first, so no spec runs on an older one.
-rm -f "${rksp_binary:?}"
-rm -f "${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out"
+rm -f "${rksp_binary:?}" "${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out"
 
 # The run's folder, once made, goes however the run ends: at its exit, and on
 # an interrupt (INT, TERM or HUP), which then ends it by that same signal.
@@ -246,23 +245,24 @@ rksp_figure() {
 # is read through its own tag, so an empty one can't be taken for the next.
 # Usage: rksp_keep DURATIONS NEW PLACES
 rksp_keep() {
-  {
-    sed 's/^/places	/' "$3"
-    sed 's/^/new	/' "$2"
-    if [ -f "$1" ]; then sed 's/^/old	/' "$1"; fi
-  } | awk -F'\t' -v keep=5 '
-    $1 == "places" { listed[$2] = 1; next }
-    !($2 in listed) { next }
-    $1 == "new" {
-      if ($3 == "") next
-      if (!($2 in now)) { now[$2] = 0; if (!($2 in seen)) { seen[$2] = 1; order[++k] = $2 } }
-      now[$2] += $3
+  local rksp_old=()
+  # awk takes a relative path holding = for a variable to set, so it gets ./.
+  if [ -f "$1" ]; then
+    case "$1" in /*) rksp_old=(tag=old "$1") ;; *) rksp_old=(tag=old "./$1") ;; esac
+  fi
+  awk -F'\t' -v keep=5 '
+    tag == "places" { listed[$1] = 1; next }
+    !($1 in listed) { next }
+    tag == "new" {
+      if ($2 == "") next
+      if (!($1 in now)) { now[$1] = 0; if (!($1 in seen)) { seen[$1] = 1; order[++k] = $1 } }
+      now[$1] += $2
       next
     }
-    $1 == "old" && !($2 in old) {
-      old[$2] = ""
-      for (i = 3; i <= NF; i++) if ($i != "") old[$2] = old[$2] "\t" $i
-      if (!($2 in seen)) { seen[$2] = 1; order[++k] = $2 }
+    tag == "old" && !($1 in old) {
+      old[$1] = ""
+      for (i = 2; i <= NF; i++) if ($i != "") old[$1] = old[$1] "\t" $i
+      if (!($1 in seen)) { seen[$1] = 1; order[++k] = $1 }
     }
     END {
       for (o = 1; o <= k; o++) {
@@ -275,7 +275,7 @@ rksp_keep() {
         if (n > 0) print line
       }
     }
-  '
+  ' tag=places "$3" tag=new "$2" ${rksp_old[@]+"${rksp_old[@]}"}
 }
 
 # Every example, without running one: a dry run, through the runner, so an
@@ -357,12 +357,13 @@ RKSP_TOGETHER="$(printf '%s\n' ${rksp_together[@]+"${rksp_together[@]}"})" \
 
 # Timed units longest first, then the untimed in their order: each timed one
 # to the process with least so far, each untimed one to the next process round.
-rksp_i=0
+rksp_i=0 rksp_dirs=()
 while [ "$rksp_i" -lt "$rksp_n" ]; do
-  mkdir -p "$rksp_run/$rksp_i"
+  rksp_dirs+=("$rksp_run/$rksp_i")
   : >"$rksp_run/$rksp_i.places"
   rksp_i=$((rksp_i + 1))
 done
+mkdir -p "${rksp_dirs[@]}"
 {
   awk -F'\t' '$2 != ""' "$rksp_run/units" | LC_ALL=C sort -t "$(printf '\t')" -k2,2gr -k1,1n
   awk -F'\t' '$2 == ""' "$rksp_run/units"
@@ -439,7 +440,13 @@ while [ "$rksp_i" -lt "$rksp_n" ]; do
   fi
   [ -n "$rksp_code" ] || rksp_code="?"
   rksp_codes+=("$rksp_code")
-  rksp_summary="$(grep -E '^[0-9]+ examples, ' "$rksp_log" 2>/dev/null | tail -n 1 || true)"
+  # The last line that counts examples, a last one with no line break too.
+  rksp_summary="" rksp_counts='^[0-9]+ examples, '
+  if [ -f "$rksp_log" ] && [ -r "$rksp_log" ]; then
+    while IFS= read -r rksp_line || [ -n "$rksp_line" ]; do
+      [[ ! "$rksp_line" =~ $rksp_counts ]] || rksp_summary="$rksp_line"
+    done <"$rksp_log"
+  fi
   if [ -n "$rksp_summary" ]; then
     rksp_summary="${rksp_summary%, 0 pending}"
     echo "shard $rksp_i: ${rksp_summary/, 0 errors/}, ${rksp_secs:-?} s"

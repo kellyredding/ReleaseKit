@@ -24,7 +24,7 @@ rk_side_by_side() {
   local rk_sbs_pending rk_sbs_stopping=false rk_sbs_traps rk_sbs_monitor=false
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
-  local rk_sbs_left rk_sbs_reaped=""
+  local rk_sbs_left rk_sbs_reaped="" rk_sbs_old
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -82,7 +82,13 @@ rk_side_by_side() {
   # trap -p is read alone and its lines filtered after (MEASURED: piped to
   # sed, bash 3.2 lost the caller's own traps).
   rk_sbs_traps="$(trap -p INT TERM HUP)"
-  rk_sbs_traps="$(printf '%s\n' "$rk_sbs_traps" | sed "/'rk_sbs_interrupt [A-Z]*'/d")"
+  if [ -n "$rk_sbs_traps" ]; then
+    local rk_sbs_kept="" rk_sbs_line rk_sbs_own="'rk_sbs_interrupt [A-Z]*'" rk_sbs_break=$'\n'
+    while IFS= read -r rk_sbs_line; do
+      [[ "$rk_sbs_line" =~ $rk_sbs_own ]] || rk_sbs_kept+="$rk_sbs_line$rk_sbs_break"
+    done <<<"$rk_sbs_traps"
+    rk_sbs_traps=${rk_sbs_kept%"$rk_sbs_break"}
+  fi
   case "$-" in *m*) rk_sbs_monitor=true ;; esac
   # Each fork's stderr is /dev/null, the job's own handed back through fd 9,
   # so bash's line from a forked job that couldn't set its process group goes
@@ -94,7 +100,11 @@ rk_side_by_side() {
   trap 'rk_sbs_interrupt HUP' HUP
   for rk_sbs_name in "${rk_sbs_names[@]}"; do
     [ -z "$rk_sbs_interrupted" ] || return 130
-    rm -f "$rk_sbs_logdir/$rk_sbs_name.status" "$rk_sbs_logdir/$rk_sbs_name.groups"
+    # Only where an earlier run left one, so a first run starts no rm.
+    rk_sbs_old=("${rk_sbs_logdir:?}/${rk_sbs_name:?}.status" "${rk_sbs_logdir:?}/${rk_sbs_name:?}.groups")
+    if [ -e "${rk_sbs_old[0]}" ] || [ -L "${rk_sbs_old[0]}" ] || [ -e "${rk_sbs_old[1]}" ] || [ -L "${rk_sbs_old[1]}" ]; then
+      rm -f "${rk_sbs_old[@]}"
+    fi
     # Job control for each job's fork alone, which puts the job and all it
     # starts in a process group of its own; left on, every poll's sleep would be.
     rk_sbs_forking=true

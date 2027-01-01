@@ -641,6 +641,38 @@ says how in its README commit.
   polls, whichever comes first: a poll on a busy machine takes far longer
   than its sleep, and the count alone once stretched 10 s past 20, while a
   stand-in `sleep` that returns at once still ends the wait by the count.
+- A stop's grace is 2 s, short of the 5 a landing tool gives its checks. A stop
+  sends `TERM` to each job's group, then, once those are gone or the grace is up,
+  `KILL` to any still there, and last to the groups of a nested run's jobs. Such
+  a tool kills what is left of the runner's own group, and no job is in it, so a
+  runner killed first leaves running a job right under it that ignores `TERM`.
+  Nothing measured needed a longer grace. MEASURED (macOS 26.6, with 48 CPU
+  burners on 16 cores and without), a group sent `TERM` was gone within 0.4 s for
+  a cold `swift build` and a cold `xcodebuild`, 0.5 for `gradle --no-daemon`, 0.1
+  for `crystal build`; a signing's cleanup took 0.3, and no signing with a real
+  key is a job. How long the whole stop takes depends on how busy the machine is:
+  a runner ended before its `KILL`s can still leave such a job running, and a
+  nested run's, and a longer grace leaves less room.
+- `KILL` goes to the groups of a run nested in a job too: with the outer run's
+  grace up first, the nested runner died before it had stopped its own jobs,
+  and they ran on. The nested run says which they are, in a file each run around
+  it keeps for its job (`RK_SIDE_BY_SIDE_GROUPS`), read by one `cat` only once the
+  outer run's own jobs are killed: read before, it missed the jobs of a run that
+  one ignoring `TERM` started in between. They are never worked out from `ps`: a
+  group under a job may be a process that left the job's on purpose, such as the
+  one a test tool keeps to put right what a `KILL` of it leaves (MEASURED: read
+  from `ps`, it was killed every time, 12 in 12, and its folder left), and a
+  `TERM` ends the shells that lead from one run to the next, so a second stop
+  can't find them. A job's group is noted again as it ends, since its number may
+  be another process's by then, and that one line clears it however often it was
+  noted as started: a stop just after a fork notes it twice.
+- A nested run's grace is never made shorter to have it done first, which would
+  need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU
+  burners on 16 cores), the innermost's second took more than 2.4 by the time it
+  was up, and the run above killed it first, its job left running, in 6 stops of
+  80. By the file, none was in 653.
+- `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
+  run, and a build saves the environment it is given.
 - A gate's record is written by the gate's own last line and nothing else
   (`scripts/gate-record --passed`, which refuses outside make): make stops a
   recipe at its first failing line, so that line is reached only by a pass.

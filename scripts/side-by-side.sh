@@ -17,7 +17,7 @@
 # runs the caller's own trap for it, returning 130 should the caller go on.
 # Everything but a refusal goes to stdout, so `>&3` takes it all to the
 # terminal. RK_SIDE_BY_SIDE_GRACE: seconds a stopped job has before it is
-# killed (10). Every local is rk_sbs_, so rk_job sees the caller's variables.
+# killed (2). Every local is rk_sbs_, so rk_job sees the caller's variables.
 
 rk_side_by_side() {
   local rk_sbs_stop_on_failure=false rk_sbs_logdir rk_sbs_name rk_sbs_i rk_sbs_how=""
@@ -64,11 +64,11 @@ rk_side_by_side() {
     esac
     rk_sbs_seen+="$rk_sbs_name "
   done
-  rk_sbs_grace="${RK_SIDE_BY_SIDE_GRACE-10}"
+  rk_sbs_grace="${RK_SIDE_BY_SIDE_GRACE-2}"
   case "$rk_sbs_grace" in
     '' | *[!0-9]*)
-      echo "The stop grace \"$rk_sbs_grace\" isn't a whole number of seconds; giving a stopped job the default 10."
-      rk_sbs_grace=10 ;;
+      echo "The stop grace \"$rk_sbs_grace\" isn't a whole number of seconds; giving a stopped job the default 2."
+      rk_sbs_grace=2 ;;
   esac
 
   RK_FAILED=()
@@ -94,7 +94,7 @@ rk_side_by_side() {
   trap 'rk_sbs_interrupt HUP' HUP
   for rk_sbs_name in "${rk_sbs_names[@]}"; do
     [ -z "$rk_sbs_interrupted" ] || return 130
-    rm -f "$rk_sbs_logdir/$rk_sbs_name.status"
+    rm -f "$rk_sbs_logdir/$rk_sbs_name.status" "$rk_sbs_logdir/$rk_sbs_name.groups"
     # Job control for each job's fork alone, which puts the job and all it
     # starts in a process group of its own; left on, every poll's sleep would be.
     rk_sbs_forking=true
@@ -105,6 +105,7 @@ rk_side_by_side() {
       rk_sbs_run "$rk_sbs_name" "$rk_sbs_logdir" &
     fi
     rk_sbs_pids+=("$!")
+    rk_sbs_note + "$!"
     rk_sbs_forking=false
     $rk_sbs_monitor || set +m
     rk_sbs_ended+=("")
@@ -192,7 +193,7 @@ rk_sbs_errexit_probe() {
 # app's rk_job runs bare in a subshell under set -e, never in an if, || or &&,
 # where bash would drop set -e inside it.
 rk_sbs_run() {
-  local rk_sbs_status rk_sbs_began=$SECONDS
+  local rk_sbs_status rk_sbs_began=$SECONDS rk_sbs_groups="$2/$1.groups"
   # The job's fork is made with job control on, and its shell keeps the flag
   # (MEASURED, bash 3.2 and 5.3): so a run nested in the job read it as the
   # caller's own, left it on, and every command the job ran after it went in
@@ -200,6 +201,10 @@ rk_sbs_run() {
   # job stays in the one group the fork made, and a nested run finds it off.
   set +m
   set +e
+  # In full, since the job may change folder before it starts a run of its own.
+  case "$rk_sbs_groups" in /*) ;; *) rk_sbs_groups="$PWD/$rk_sbs_groups" ;; esac
+  [ -z "${RK_SIDE_BY_SIDE_GROUPS-}" ] || rk_sbs_groups="$RK_SIDE_BY_SIDE_GROUPS"$'\n'"$rk_sbs_groups"
+  export RK_SIDE_BY_SIDE_GROUPS="$rk_sbs_groups"
   (
     set -e
     rk_job "$1"
@@ -249,6 +254,7 @@ rk_sbs_end() {
     wait "${rk_sbs_pids[$1]}" || rk_sbs_status=$?
   fi
   [ -z "$rk_sbs_interrupted" ] || return 0
+  rk_sbs_note - "${rk_sbs_pids[$1]}"
   rk_sbs_pids[$1]=""
   if [ -f "$rk_sbs_logdir/$rk_sbs_job.status" ]; then
     read -r _ rk_sbs_seconds <"$rk_sbs_logdir/$rk_sbs_job.status" || rk_sbs_seconds=""
@@ -267,14 +273,48 @@ rk_sbs_end() {
   fi
 }
 
+# Usage: rk_sbs_note +|- GROUP: tells each run this one is nested in, by the
+# file that run keeps for its job (RK_SIDE_BY_SIDE_GROUPS, one a line), that
+# GROUP, a job's here, has started or ended: no one else can tell it from a
+# process that left its job's group on purpose.
+rk_sbs_note() {
+  local rk_sbs_file
+  [ -n "${RK_SIDE_BY_SIDE_GROUPS-}" ] || return 0
+  # A file's folder may be gone, with the run that made it.
+  while IFS= read -r rk_sbs_file; do
+    echo "$1$2" 2>/dev/null >>"$rk_sbs_file" || true
+  done <<<"$RK_SIDE_BY_SIDE_GROUPS"
+}
+
+# Sets rk_sbs_under to the groups noted as started, and not as ended, by the
+# runs nested in the jobs still running. Never 0 or 1, which kill would take
+# for this group, or for every process there is.
+rk_sbs_nested() {
+  local rk_sbs_at rk_sbs_line rk_sbs_files=()
+  rk_sbs_under=" "
+  for rk_sbs_at in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
+    [ -z "${rk_sbs_pids[$rk_sbs_at]}" ] || rk_sbs_files+=("$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups")
+  done
+  while IFS= read -r rk_sbs_line; do
+    case "${rk_sbs_line#?}" in '' | 0 | 1 | *[!0-9]*) continue ;; esac
+    case "$rk_sbs_line" in
+      # Once, though a stop just after a fork notes the group twice.
+      +*) rk_sbs_under="${rk_sbs_under/ ${rk_sbs_line#?} / }${rk_sbs_line#?} " ;;
+      -*) rk_sbs_under="${rk_sbs_under/ ${rk_sbs_line#?} / }" ;;
+    esac
+  done < <(cat /dev/null ${rk_sbs_files[@]+"${rk_sbs_files[@]}"} 2>/dev/null)
+}
+
 # Stops every job still running: TERM to its process group, then KILL to any
-# group still there once the grace is up, by the clock: a poll on a busy
+# group still there once the grace is up, and to those of a run nested in it,
+# which has no time left to stop its own. By the clock: a poll on a busy
 # machine takes far longer than its 0.2 s sleep, and fifty of them once
 # stretched a 10 s grace past 20. The count of polls stays a bound too, so a
 # stand-in sleep that returns at once still ends the wait. A job that ended has
 # no pid left here.
 rk_sbs_stop() {
-  local rk_sbs_pid rk_sbs_alive rk_sbs_polls=0 rk_sbs_until=$((SECONDS + rk_sbs_grace))
+  local rk_sbs_pid rk_sbs_alive rk_sbs_polls=0 rk_sbs_until rk_sbs_under IFS=$' \t\n'
+  rk_sbs_until=$((SECONDS + rk_sbs_grace))
   for rk_sbs_pid in ${rk_sbs_pids[@]+"${rk_sbs_pids[@]}"}; do
     [ -z "$rk_sbs_pid" ] || kill -TERM -- "-$rk_sbs_pid" 2>/dev/null || true
   done
@@ -284,13 +324,17 @@ rk_sbs_stop() {
     for rk_sbs_pid in ${rk_sbs_pids[@]+"${rk_sbs_pids[@]}"}; do
       if [ -n "$rk_sbs_pid" ] && kill -0 -- "-$rk_sbs_pid" 2>/dev/null; then rk_sbs_alive=true; fi
     done
-    $rk_sbs_alive || return 0
+    $rk_sbs_alive || break
     rk_sbs_polls=$((rk_sbs_polls + 1))
     sleep 0.2
   done
+  # The jobs first: one that ignores TERM could start another, in a group of its
+  # own, once the notes were read.
   for rk_sbs_pid in ${rk_sbs_pids[@]+"${rk_sbs_pids[@]}"}; do
     [ -z "$rk_sbs_pid" ] || kill -KILL -- "-$rk_sbs_pid" 2>/dev/null || true
   done
+  rk_sbs_nested
+  for rk_sbs_pid in $rk_sbs_under; do kill -KILL -- "-$rk_sbs_pid" 2>/dev/null || true; done
 }
 
 # Usage: rk_sbs_interrupt SIGNAL. Stops every job, no second signal cutting
@@ -308,6 +352,7 @@ rk_sbs_interrupt() {
       *" $! "*) ;;
       *) rk_sbs_pids+=("$!") ;;
     esac
+    rk_sbs_note + "$!"
   fi
   $rk_sbs_monitor || set +m
   rk_sbs_stop
@@ -315,6 +360,7 @@ rk_sbs_interrupt() {
   for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
     [ -n "${rk_sbs_pids[$rk_sbs_i]}" ] || continue
     wait "${rk_sbs_pids[$rk_sbs_i]}" || true
+    rk_sbs_note - "${rk_sbs_pids[$rk_sbs_i]}"
     rk_sbs_pids[rk_sbs_i]=""
     [ -f "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}")
   done

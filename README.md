@@ -100,6 +100,12 @@ An app moving from 0.11 changes what this touches:
   approval leaves in `RK_RECORD_LINE`, or its `rk_description_preamble` prints, is
   then held to its lists: one that names a person or a place on them gets an
   `allowed:` line there, or other words.
+- **A stopped job's grace before `KILL` is 2 seconds, not 10** ("Running checks
+  side by side"), and the `KILL` reaches the jobs of a run nested in it too,
+  which could outlive the stop. An app changes nothing, unless a check or a
+  build of its own takes longer than that to clean up once stopped, by a Ctrl-C
+  or by another's failure: it sets `RK_SIDE_BY_SIDE_GRACE`. One that makes a
+  real signing a job takes it out.
 - **Two of its rules let no everyday file name through by themselves:**
   `rk_disclosure_local_hosts` finds `settings.local.json`, and
   `rk_disclosure_homes` finds `ui/home/Screen.swift`, takes `/Users` in any
@@ -2510,14 +2516,33 @@ a build in `rk_build`.
   may repeat. `LOGDIR` must exist.
 - **`--stop-on-failure`** stops the rest at the first failure.
 - **A stop** sends `TERM` to each job's process group, which holds the job and
-  everything it started, and `KILL` to any group still there after
-  `RK_SIDE_BY_SIDE_GRACE` seconds (10).
+  all it started that stayed there. Once those groups are gone, or
+  `RK_SIDE_BY_SIDE_GRACE` seconds (2) are up, it sends `KILL` to any still
+  there, and then to the groups of the jobs of any run nested in a job. Neither
+  reaches a process that put itself in a group of its own, such as a build
+  tool's daemon, or what a test tool keeps to clean up after a `KILL`: it ends
+  when it chooses. How long a stop takes depends on how busy the machine is.
+  Something else may end the run first, as a landing tool does that kills the
+  runner 5 seconds after asking its checks to stop: a job that ignores `TERM`,
+  a nested run's too, may then be left running. An app whose jobs need longer to
+  clean up sets `RK_SIDE_BY_SIDE_GRACE` where the outermost run sees it, since
+  that run kills a nested run's jobs at the end of its own wait, and has such a
+  tool wait longer too.
+- **A run nested in a job** tells each run around it the groups of its jobs, in a
+  `NAME.groups` beside that run's log, by `RK_SIDE_BY_SIDE_GROUPS`, which the
+  runner sets in each job. One started without that variable, behind
+  `bin/clean-env` say, still stops its own jobs at a `TERM`, but one that ignores
+  it can outlive them both.
+- **A real signing is never a job,** nor part of one: a `KILL` partway through
+  would end it before its cleanup, and could leave its unlocked keychain on the
+  disk and on the keychain search list. `bin/package` signs only once every job
+  has ended, so never give the runner a target that packages with the release
+  identity, or that releases.
 - **An interrupt** (Ctrl-C, `TERM` or `HUP`) stops every job the same way and
   says which it stopped, then ends the caller by that same signal, as it would
   have ended without the runner (status 130 for Ctrl-C). A caller with a trap
   of its own for that signal has it run instead, and should the caller go on,
   `rk_side_by_side` returns 130.
-  Nothing a job started is left running.
 
 It returns 0 when every job passed, 1 when any failed, with `RK_FAILED`
 naming them and `RK_STOPPED` those the first failure stopped, each in the
@@ -3921,7 +3946,8 @@ reaches ReleaseKit.
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |
 | `RK_NO_CLEAN_ENV` | `bin/check`, read from the app's files | no (none) | not a variable but a comment, `# RK_NO_CLEAN_ENV: REASON`, at the end of a line that starts a build or right above it: the line is meant to go without `bin/clean-env`, for that reason ("What a build is given"). One with no reason, or that leaves no build line out, is refused |
 | `RK_SPEC_SHARED_DIR` | the app's specs; set by `bin/spec-split` | — | in a split run, one folder every process of the run shares, the dry run's too, empty at its start and removed at its end: where a spec keeps what every process may reuse (a stand-in program written once and linked from each process, so the machine checks it at its first start alone). Unset in a run of one process, where a spec keeps its own. No app sets it ("Splitting a Crystal app's specs") |
-| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`10`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, however busy the machine; anything but a whole number is warned of in one line, and 10 holds |
+| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`2`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, up to one more, though a busy machine can send the `KILL` later; anything but a whole number is warned of in one line, and 2 holds |
+| `RK_SIDE_BY_SIDE_GROUPS` | side by side, set by the runner in each job | — | the files, one a line, where a run nested in the job notes each of its jobs' process groups, `+` as it starts and `-` as it ends, for the runs around it to kill with the rest at a stop. No app sets it |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_DISPLAY_NAME` | `device-push.sh` | no (`RK_DISPLAY_NAME`, else `RK_TOOL`, else `RK_DEVICE_PACKAGE`) | the build's name in the push's "building …" and "opened … on …" lines, set in the client's own settings; a push never sets `RK_DISPLAY_NAME`, the app's own name |
 | `RK_DEVICE_ARTIFACT` | `device-push.sh` | yes, for a push | the build's file, which `rk_device_build` writes and the push installs |

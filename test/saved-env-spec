@@ -21,45 +21,64 @@ planted=RELEASEKIT_PLANTED_VALUE
 
 echo "saved-env: what it finds"
 
-# Usage: looks SCRIPT: saved-env over a stand-in build, dash running SCRIPT in a
-# new folder, build, with the planted value as $V.
+# Usage: looks FOLDER... -- SCRIPT: saved-env over a stand-in build, dash running
+# SCRIPT in a new folder, where build, clean, silent and gone are, with the
+# planted value as $V, left in the file value.
+looked=0
 looks() {
-  rm -rf "${rkt_tmp:?}/stand-in"
-  mkdir -p "$rkt_tmp/stand-in/build"
-  echo old >"$rkt_tmp/stand-in/build/old"
-  rkt_run "$rkt_tmp/stand-in" "$saved_env" build -- /bin/dash -c "V=\"\$$planted\"; printf '%s' \"\$V\" >value; $1"
+  local folders=()
+  while [ "$1" != -- ]; do folders+=("$1"); shift; done
+  looked=$((looked + 1))
+  stand_in="$rkt_tmp/stand-in.$looked"
+  mkdir -p "$stand_in/build" "$stand_in/clean" "$stand_in/silent" "$stand_in/gone"
+  echo old >"$stand_in/build/old"
+  echo old >"$stand_in/silent/old"
+  rkt_run "$stand_in" "$saved_env" "${folders[@]}" -- /bin/dash -c "V=\"\$$planted\"; printf '%s' \"\$V\" >value; $2"
 }
-never_shown() { ! grep -qaF -f "$rkt_tmp/stand-in/value" "$rkt_tmp/out"; }
-found() { test "$rkt_status" = 1 && rkt_says "holds the environment it was built in: build/$1" && never_shown; }
+never_shown() { ! grep -qaF -f "$stand_in/value" "$rkt_tmp/out"; }
+found() { rkt_says "holds the environment it was built in: build/$1"; }
 
-looks 'echo "a=$V;" >build/text; echo clean >build/clean'
-rkt_check "as text: fails, naming the file alone" eval 'found text && rkt_not_says "build/clean" && rkt_not_says "build/old"'
-for order in UTF-16LE UTF-16BE; do
-  looks "printf 'a=%s;' \"\$V\" | iconv -f UTF-8 -t $order >build/wide"
-  rkt_check "in $order: found" found wide
-done
-looks 'printf "\000\001%s\000\377" "$V" >build/binary'
+# Every form in one build, beside many files that hold nothing.
+looks build clean silent gone -- '
+  echo "a=$V;" >build/text
+  printf "a=%s;" "$V" | iconv -f UTF-8 -t UTF-16LE >build/wide-LE
+  printf "a=%s;" "$V" | iconv -f UTF-8 -t UTF-16BE >build/wide-BE
+  printf "\000\001%s\000\377" "$V" >build/binary
+  echo "a=$V" | gzip >"build/a log.xcactivitylog"
+  i=0; while [ $i -lt 450 ]; do echo $i >build/f$i; i=$((i + 1)); done
+  echo "$V" >build/f449
+  echo "$V" | gzip >build/f5
+  echo "$V" >made; touch -t 202001010000 made; mv made build/moved
+  echo clean >build/shut; chmod 000 build/shut
+  echo clean >clean/clean
+  rmdir gone'
+rkt_check "a build that saves it: fails, never showing the value" eval 'test "$rkt_status" = 1 && never_shown'
+rkt_check "as text: found, and no file that doesn't hold it named" \
+  eval 'found text && rkt_not_says "build/old" && rkt_not_says "build/f3" && rkt_not_says "clean/clean"'
+for order in LE BE; do rkt_check "in UTF-16$order: found" found "wide-$order"; done
 rkt_check "inside a binary file: found" found binary
-looks 'echo "a=$V" | gzip >"build/a log.xcactivitylog"'
 rkt_check "in a gzip file, as an Xcode log is: found" found "a log.xcactivitylog"
-looks 'i=0; while [ $i -lt 450 ]; do echo $i >build/f$i; i=$((i + 1)); done; echo "$V" >build/f449; echo "$V" | gzip >build/f3'
-rkt_check "among many files: each found" eval 'found f449 && found f3 && rkt_says "looked at 450 files"'
-looks 'echo "$V" >made; touch -t 202001010000 made; mv made build/moved'
+rkt_check "among many files, the last of them and a gzip file with no ending: each found" \
+  eval 'found f449 && found f5 && rkt_says "looked at 457 files written in build"'
 rkt_check "in a file moved into place with an older date: found" found moved
+rkt_check "a folder with none beside them: how many it looked at, its own alone" rkt_says "looked at 1 files written in clean"
 
 echo "saved-env: what is no pass"
 
-looks 'echo clean >build/clean'
+rkt_check "a folder with nothing written since: says so, since nothing was looked at" rkt_says "silent has nothing written since"
+rkt_check "a folder gone: says so" rkt_says "gone isn't there"
+rkt_check "a file it can't read: says so" rkt_says "couldn't read build/shut"
+# Each of those three fails by itself, with nothing found.
+looks clean -- 'echo clean >clean/clean'
 rkt_check "none holding it: passes, saying how many it looked at" \
-  eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files written in build" && rkt_says "none holds the environment"'
-looks 'true'
-rkt_check "nothing written since: fails, since nothing was looked at" \
-  eval 'test "$rkt_status" = 1 && rkt_says "build has nothing written since"'
-looks 'rm -r build'
-rkt_check "the folder gone: fails" eval 'test "$rkt_status" = 1 && rkt_says "build isn'"'"'t there"'
-looks 'echo clean >build/shut; chmod 000 build/shut'
-rkt_check "a file it can't read: fails" eval 'test "$rkt_status" = 1 && rkt_says "couldn'"'"'t read build/shut"'
-looks 'echo "$V" >build/text; exit 7'
+  eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files written in clean" && rkt_says "none holds the environment"'
+looks clean silent -- 'echo clean >clean/clean'
+rkt_check "...with a folder nothing was written in: fails" eval 'test "$rkt_status" = 1 && rkt_not_says "holds the environment it was built in:"'
+looks clean gone -- 'echo clean >clean/clean; rmdir gone'
+rkt_check "...with a folder gone: fails" eval 'test "$rkt_status" = 1 && rkt_not_says "holds the environment it was built in:"'
+looks clean -- 'echo clean >clean/clean; chmod 000 clean/clean'
+rkt_check "...with a file it can't read: fails" eval 'test "$rkt_status" = 1 && rkt_not_says "holds the environment it was built in:"'
+looks build -- 'echo "$V" >build/text; exit 7'
 rkt_check "the build failing: its own status" test "$rkt_status" = 7
 rkt_run "$rkt_tmp" "$saved_env" build
 rkt_check "no command: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: saved-env FOLDER"'

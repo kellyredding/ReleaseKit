@@ -96,6 +96,8 @@ rkt_check "a password that fails: exits 1" test "$rkt_status" = 1
 rkt_check "a password that fails: says nothing was signed" rkt_says "Nothing was signed: the password from the key source didn't open its identity file."
 rkt_check "a password that fails: rk_key_done is called once, with failed" \
   test "$(grep -c '^key done' "$RKT_HOOKS")" = 1 -a "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
+rkt_check "a password that fails, its keychain never added to the search list: no list is written back" \
+  eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
 
 signs "a remote key that isn't the pinned one" remote -- RKT_FOUND_SHA1=0000000000000000000000000000000000000000
 rkt_check "an identity not pinned: exits 1" test "$rkt_status" = 1
@@ -392,6 +394,7 @@ exec 15>&-
 rkt_check "Ctrl-C: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
 rkt_check "Ctrl-C before the throwaway keychain was added: sets no search list" \
   eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
+rkt_check "Ctrl-C before the throwaway keychain was added: nothing said of a list" rkt_not_says "search list"
 rkt_check "Ctrl-C, the list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "Ctrl-C: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
 rkt_fork_counts

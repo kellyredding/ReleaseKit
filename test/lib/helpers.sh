@@ -458,7 +458,9 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # codesign, given RKT_CODESIGN_GATE,
 # leaves GATE.waiting and signs once GATE exists, or after a minute at least,
 # against a hang; given RKT_CODESIGN_REMOVES, it removes each file it names, one a line, as it signs, so they are gone
-# before the signing's cleanup. Each is the same text in every spec, told what to
+# before the signing's cleanup. It signs for --sign NAME alone: a name in any
+# other form, which the real one would sign with, it refuses with 70, noted in
+# logs/refused. Each is the same text in every spec, told what to
 # do by the RKT_* variables alone, so a runner can write them once, in
 # RKT_SHARED_FAKES (rkt_write_fakes), and each spec's DIR hard-links them: the
 # same file, which macOS checks at its first start only. Nothing may write to
@@ -497,6 +499,29 @@ rkt_link_fakes() {
       rm -f "${dir:?}/gh" "${dir:?}/op" "${dir:?}/security" "${dir:?}/codesign"
       return 1
     }
+  done
+}
+
+# Whether ARGS, codesign's, name no identity but ad hoc's, -, however the option
+# is written: --sign X, --sign=X, a shorter --sig, -s X, -sX, or after other
+# letters, -fs X. A word that only might be the option counts as one.
+# Usage: rkt_adhoc_only ARG...
+rkt_adhoc_only() {
+  local rkt_word rkt_named
+  while [ $# -gt 0 ]; do
+    rkt_word="$1"
+    shift
+    case "$rkt_word" in
+      --s | --si | --sig | --sign) rkt_named="${1-}" ;;
+      --s=* | --si=* | --sig=* | --sign=*) rkt_named="${rkt_word#*=}" ;;
+      --si*) return 1 ;;
+      --*) continue ;;
+      -*s*)
+        rkt_named="${rkt_word#*s}"
+        [ -n "$rkt_named" ] || rkt_named="${1-}" ;;
+      *) continue ;;
+    esac
+    [ "$rkt_named" = - ] || return 1
   done
 }
 
@@ -620,9 +645,14 @@ case "$1" in
   *) printf 'security: unknown command "%s"\n' "$1" >&2; exit 1 ;;
 esac
 EOF
-  cat >"$dir/codesign" <<'EOF'
-#!/bin/bash
+  { echo '#!/bin/bash'; declare -f rkt_adhoc_only; cat <<'EOF'
 printf '%s\n' "$*" >>"$RKT_LOGS/codesign"
+only_adhoc() {
+  rkt_adhoc_only "$@" && return
+  echo codesign >>"$RKT_LOGS/refused"
+  echo "fake codesign: the real one would have been given an identity: $*" >&2
+  exit 70
+}
 case " $* " in
   *" --sign "*)
     if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
@@ -641,15 +671,20 @@ case " $* " in
       esac
       shift
     done
+    only_adhoc "${args[@]}"
     exec /usr/bin/codesign "${args[@]}" ;;
   *" --extract-certificates"*) printf '%s' "$RKT_CERT" >cert0 ;;
   *" -dv "*)
+    only_adhoc "$@"
     out="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }
     printf '%s\nAuthority=%s\n' "${out%%$'\n'*}" "$RKT_IDENTITY" >&2
     case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" >&2 ;; esac ;;
-  *) exec /usr/bin/codesign "$@" ;;
+  *)
+    only_adhoc "$@"
+    exec /usr/bin/codesign "$@" ;;
 esac
 EOF
+  } >"$dir/codesign"
   chmod 555 "$dir/gh" "$dir/op" "$dir/security" "$dir/codesign"
 }
 

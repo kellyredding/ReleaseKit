@@ -6,8 +6,9 @@
 # answered in bash: a signing that would start some forty programs starts none,
 # or one where it asks op. Starting one is what a spec's time goes on.
 #
-# A spec sources helpers.sh, in-shell.sh (whose file tools these use) and this,
-# calls rkt_in_fork_start, then rkt_fork for each case. Its two halves are each
+# A spec sources this and calls rkt_half_shell, makes rkt_tmp, sources
+# helpers.sh and in-shell.sh (whose file tools these use), calls
+# rkt_in_fork_start, then rkt_fork for each case. Its two halves are each
 # a bash of their own kind (rkt_half_shell), so a case is read, traced and
 # ended by the bash it names. What only a bash started anew shows, as what it
 # hands on in its environment, or a signal to a whole process group, keeps a
@@ -18,6 +19,7 @@
 
 # For a spec rkt_halves splits: its system half under /bin/bash itself, where
 # rkt_halves starts both under the bash `env` finds. Sets rkt_bash, its label.
+# Called before rkt_tmp is made: exec runs no EXIT trap, which would leave it.
 # Usage: rkt_half_shell "$0"
 rkt_half_shell() {
   [ "${RKT_HALF:-}" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$1"
@@ -35,7 +37,8 @@ rkt_in_fork_start() {
   rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
   rkt_in_shell_start
   rkt_in_fork_tools
-  mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/ls-said"
+  mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/ls-said" "$rkt_tmp/logs"
+  : >"$rkt_tmp/logs/refused"
   export TMPDIR="$rkt_tmp/tmp"
 }
 # Whether the program PATH is a file of the spec's own, by where its folder
@@ -48,10 +51,11 @@ rkt_fork_ours() {
 
 # DIR's op, security and codesign (rkt_fakes) as functions too, each from its
 # own file's text, so there is one stand-in of each. codesign signs nothing: it
-# says what the real one says of a file already signed.
+# says what the real one says of a file already signed. What else it would hand
+# the real one goes through rkt_fork_codesign.
 # Usage: rkt_fork_fakes DIR
 rkt_fork_fakes() {
-  local rkt_f rkt_text rkt_signs='exec /usr/bin/codesign "${args[@]}" ;;'
+  local rkt_f rkt_text rkt_signs='exec /usr/bin/codesign "${args[@]}" ;;' rkt_path=/usr/bin/codesign
   rkt_fork_dir="$1"
   for rkt_f in op security codesign; do
     rkt_text="$(<"$1/$rkt_f")"
@@ -60,6 +64,8 @@ rkt_fork_fakes() {
       codesign)
         [[ "$rkt_text" == *"$rkt_signs"* ]] || { echo "in-fork.sh: no line of codesign's stand-in signs" >&2; return 1; }
         rkt_text="${rkt_text%%"$rkt_signs"*}echo \"\${args[\${#args[@]}-1]}: replacing existing signature\" >&2; exit 0 ;;${rkt_text#*"$rkt_signs"}"
+        rkt_text="${rkt_text//"exec $rkt_path"/rkt_fork_codesign}"
+        rkt_text="${rkt_text//"$rkt_path"/rkt_fork_codesign}"
         ;;
     esac
     eval "$rkt_f() ( set +eu +o pipefail
@@ -75,7 +81,10 @@ $rkt_text
 # starts as a new bash does: none of the spec's variables or functions, no shell
 # option, no trap. SHELLOPTS=xtrace turns tracing on. op, security and codesign
 # are functions where PATH reaches rkt_fork_fakes' own, a case's own where it
-# reaches one in rkt_tmp, and never this machine's, but for codesign ad hoc. Any
+# reaches one in rkt_tmp, and never this machine's, by name or by its usual path,
+# but for codesign ad hoc, by name: one it would have run is refused with 70, and
+# is a failure of the spec's whatever the script made of it (rkt_fork_refusing).
+# Not seen: a full path handed to command, exec, env or another program. Any
 # other tool a case puts on PATH there is the one it gets, no function.
 # In an if, a || or a &&, bash ignores set -e in all this would run, whatever the
 # script says, so it runs nothing there and ends 70.
@@ -86,7 +95,13 @@ rkt_fork() {
   set +e
   (rkt_fork_as_new "$@") >"$rkt_tmp/out" 2>&1 </dev/null
   rkt_status=$?
+  rkt_fork_counts
   [ -z "$rkt_errexit" ] || set -e
+}
+# As rkt_fork, for a case that expects a refusal: a failure where there is none.
+rkt_fork_refusing() {
+  local rkt_refusing=1
+  rkt_fork "$@"
 }
 # As rkt_fork, but stdout apart, in $rkt_tmp/stdout, and stderr in $rkt_tmp/out.
 rkt_fork_apart() {
@@ -95,7 +110,24 @@ rkt_fork_apart() {
   set +e
   (rkt_fork_as_new "$@") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" </dev/null
   rkt_status=$?
+  rkt_fork_counts
   [ -z "$rkt_errexit" ] || set -e
+}
+# Counts the last fork's refusals, kept in a file since a script may drop both
+# what a refusal says and its status. Emptied only here, so one that came after
+# its fork had ended is the next one's.
+rkt_fork_counts() {
+  local rkt_why="" rkt_refused
+  rkt_refused="$(<"$rkt_tmp/logs/refused")" || rkt_why="the list of refusals can't be read"
+  : >"$rkt_tmp/logs/refused"
+  if [ -n "$rkt_refused" ] && [ -z "${rkt_refusing:-}" ]; then
+    rkt_why="a case would have run this machine's own ${rkt_refused//$'\n'/, }"
+  elif [ -z "$rkt_refused" ] && [ -n "${rkt_refusing:-}" ]; then
+    rkt_why="a case that expects a refusal had none"
+  fi
+  [ -n "$rkt_why" ] || return 0
+  rkt_failed=$((rkt_failed + 1))
+  echo "  FAIL  $rkt_why" >&2
 }
 rkt_fork_as_new() {
   local rkt_n rkt_i rkt_exported rkt_traced="" rkt_found
@@ -138,6 +170,9 @@ rkt_fork_as_new() {
   # one as it words an error, which ends a fork of a shell (SIGSEGV).
   [ -n "${LC_ALL:-}${LANG:-}" ] || export LANG=en_US.UTF-8
   rkt_fork_finds_own
+  for rkt_n in /usr/bin/security /usr/bin/codesign /usr/local/bin/op /opt/homebrew/bin/op; do
+    eval "$rkt_n() { rkt_fork_refuses ${rkt_n##*/}; }"
+  done
   for rkt_n in op security codesign; do
     rkt_fork_finds "$rkt_n"
     if [ -n "$rkt_fork_dir" ] && [ "$rkt_found" -ef "$rkt_fork_dir/$rkt_n" ]; then
@@ -146,21 +181,31 @@ rkt_fork_as_new() {
       unset -f "$rkt_n"
       continue
     elif [ "$rkt_n" = codesign ]; then
-      codesign() {
-        case " $* " in *" --sign - "*) ;; *" --sign "*) rkt_fork_refuses codesign; return ;; esac
-        rkt_real codesign "$@"
-      }
+      codesign() { rkt_fork_codesign "$@"; }
     else
       eval "$rkt_n() { rkt_fork_refuses $rkt_n; }"
     fi
     # A signing finds security's path, then calls it by that.
-    [ "$rkt_n" != security ] || eval "$rkt_found() { security \"\$@\"; }"
+    if [ "$rkt_n" = security ]; then
+      eval "$rkt_found() { security \"\$@\"; }"
+      # bash names no function by a path with a blank in it.
+      [ "$(type -t "$rkt_found")" = function ] || { echo "rkt_fork: no function can stand in for $rkt_found" >&2; exit 70; }
+    fi
   done
   [ -z "$rkt_traced" ] || set -x
   "$@"
 }
 # This machine's own op or security, or a codesign with an identity, is never run.
-rkt_fork_refuses() { echo "in-fork.sh: the case would have run this machine's own $1" >&2; return 70; }
+rkt_fork_refuses() {
+  echo "$1" >>"$rkt_tmp/logs/refused"
+  echo "in-fork.sh: the case would have run this machine's own $1" >&2
+  return 70
+}
+# This machine's codesign, ad hoc or not signing at all.
+rkt_fork_codesign() {
+  rkt_adhoc_only "$@" || { rkt_fork_refuses codesign; return; }
+  rkt_real /usr/bin/codesign "$@"
+}
 # Each tool that is a file in one of PATH's folders in rkt_tmp, no function.
 rkt_fork_finds_own() {
   local IFS=: rkt_d rkt_f

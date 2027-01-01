@@ -199,8 +199,10 @@ cases would fail every time.
 - **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at
-  most one program. It never runs this machine's own `op` or `security`, whatever
-  PATH holds. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
+  most one program. It never runs this machine's own `op` or `security`, by name
+  whatever PATH holds or by its usual full path, and its `codesign` only ad hoc:
+  one it would have run is refused, and fails the spec unless the case is a
+  `rkt_fork_refusing`. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
   key is needed, to the real ones. A signal to a process group, and what a bash hands
   on in its environment, need a bash started anew, so those cases keep one.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before

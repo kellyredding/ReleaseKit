@@ -3,10 +3,15 @@
 # lib/in-fork.sh, under /bin/bash and this bash: each form its tools answer in
 # bash is the real tool's, status, output and all, a form they don't know goes
 # to the real one, and a fork starts as a new bash does, with op, security and
-# codesign functions only where PATH has the spec's own.
+# codesign functions only where PATH has the spec's own. This machine's own are
+# refused, by name and by full path, codesign but for ad hoc, and a refusal no
+# case expected is a failure.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-fork-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -15,8 +20,6 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-# shellcheck source=SCRIPTDIR/lib/in-fork.sh
-. "$here/lib/in-fork.sh"
 
 pin=0123456789ABCDEF0123456789ABCDEF01234567
 pinned='$1 ~ /^[0-9]+\)$/ && toupper($2) == pin { hit = 1 } END { exit !hit }'
@@ -113,7 +116,6 @@ if [ -z "${RKT_REAL_FORMS:-}" ]; then
   done
 fi
 rkt_halves in-fork-spec
-rkt_half_shell "$0"
 rkt_in_fork_start
 echo "in-fork.sh, $rkt_bash"
 
@@ -151,11 +153,11 @@ rkt_check "openssl rand -hex 24: 48 figures, others the next time, and no progra
   eval '[[ "$random" =~ ^[0-9a-f]{48}$ ]] && test "$random" != "$(/usr/bin/openssl rand -hex 24)" && test ! -s "$rkt_real_starts"'
 
 # The file's own folder is in every path here, as it is where a loader looks.
+chmod 644 "$log"
 : >"$rkt_real_starts"
 looked="$(ls -lnLd -- "$log"; ls -lnd -- "$rkt_tmp"; ls -lnd -- /)"
 looked_again="$(ls -lnLd -- "$log"; ls -lnd -- "$rkt_tmp"; ls -lnd -- /)"
 asked="$(<"$rkt_real_starts")"
-chmod go-w "$log"
 chmod 640 "$log"
 rkt_check "ls: the real one's line, asked for once for each path and mode" \
   eval 'test "$looked" = "$(command ls -lnLd -- "$log" | command sed s/rw-r-----/rw-r--r--/; command ls -lnd -- "$rkt_tmp"; command ls -lnd -- /)" \
@@ -278,19 +280,22 @@ rkt_fork "$rkt_tmp" PATH="$rkt_tmp/empty" -- rkt_finds
 rkt_check "security nowhere on PATH: not found (127)" rkt_says "by name 127"
 refused="in-fork.sh: the case would have run this machine's own"
 for folder in /usr/bin "$rkt_tmp/led"; do
-  rkt_fork "$rkt_tmp" PATH="$folder:/bin" -- rkt_finds
+  rkt_fork_refusing "$rkt_tmp" PATH="$folder:/bin" -- rkt_finds
   rkt_check "security where PATH has this machine's, or a link that may be to it (${folder##*/}): never run, by its path or its name" \
     ended 0 "$refused security
 $refused security
 by name 70"
 done
 # shellcheck disable=SC2329 # run in the fork
-rkt_real_codesign() { codesign --force --sign "An Identity" "$rkt_tmp/adhoc" || echo "identity $?"; codesign --force --sign - "$rkt_tmp/adhoc"; }
+rkt_real_codesign() { codesign --force --sign - "$rkt_tmp/adhoc"; }
 cp /usr/bin/true "$rkt_tmp/adhoc"
 rkt_fork "$rkt_tmp" PATH=/usr/bin:/bin -- rkt_real_codesign
-rkt_check "codesign where PATH has this machine's: run ad hoc, never with an identity" ended 0 "$refused codesign
-identity 70
-$rkt_tmp/adhoc: replacing existing signature"
+rkt_check "codesign where PATH has this machine's: run ad hoc" ended 0 "$rkt_tmp/adhoc: replacing existing signature"
+mkdir "$rkt_tmp/a blank"
+ln -s "$other/security" "$rkt_tmp/a blank/security"
+rkt_fork "$rkt_tmp" PATH="$rkt_tmp/a blank:/bin" -- rkt_finds
+rkt_check "security by a path bash can name no function by: nothing run" \
+  eval 'test "$rkt_status" = 70 && rkt_says "no function can stand in for" && rkt_not_says "another security"'
 
 # The real one signs ad hoc, with no key, beside the stand-in.
 # shellcheck disable=SC2329 # run in the fork
@@ -303,6 +308,99 @@ rkt_check "codesign: logged, the file left as it was" \
 real_status=0
 real_said="$(/usr/bin/codesign --force --sign - --timestamp=none "$rkt_tmp/file" 2>&1)" || real_status=$?
 rkt_check "...its status and words the real one's of a file already signed" ended "$real_status" "$real_said"
+
+# From here on each way a guard has to a real program is a line of text, so one
+# that no longer refuses says so, and still starts nothing.
+# shellcheck disable=SC2329 # run in the fork
+rkt_nothing_real() {
+  rkt_real() { echo "ran $*"; }
+  command() { echo "ran $*"; }
+}
+# shellcheck disable=SC2329 # run in the fork
+rkt_by_full_path() {
+  local path
+  rkt_nothing_real
+  for path in "$@"; do
+    if [ "$(type -t "$path")" = function ]; then "$path" zz || echo "$path $?"; else echo "$path is this machine's"; fi
+  done
+}
+for folder in "$fakebin" "$rkt_tmp/empty"; do
+  rkt_fork_refusing "$rkt_tmp" PATH="$folder:/bin" -- rkt_by_full_path /usr/bin/security /usr/bin/codesign /usr/local/bin/op /opt/homebrew/bin/op
+  rkt_check "this machine's own by a full path, PATH having ${folder##*/}: each refused" ended 0 "$refused security
+/usr/bin/security 70
+$refused codesign
+/usr/bin/codesign 70
+$refused op
+/usr/local/bin/op 70
+$refused op
+/opt/homebrew/bin/op 70"
+done
+
+# shellcheck disable=SC2329 # run in the fork
+rkt_codesign_given() { rkt_nothing_real; codesign "$@" a-file; }
+name=An-Identity
+for form in "--sign=$name" "--sig $name" "--s=$name" "-s $name" "-s$name" "-fs $name" "-vfs$name" "-sfs-" "--sign" \
+  "--sign $name" "--sign - --sign $name" "--sign - -s $name"; do
+  # shellcheck disable=SC2086 # its words
+  rkt_fork_refusing "$rkt_tmp" PATH=/usr/bin:/bin -- rkt_codesign_given $form
+  rkt_check "codesign $form: an identity, refused" ended 70 "$refused codesign"
+done
+for form in "--sign -" "--sign=-" "--sig -" "-s -" "-s-" "-fs -" "-vfs-" "--verify --strict"; do
+  # shellcheck disable=SC2086 # its words
+  rkt_fork "$rkt_tmp" PATH=/usr/bin:/bin -- rkt_codesign_given $form
+  rkt_check "codesign $form: no identity, handed on" ended 0 "ran /usr/bin/codesign $form a-file"
+done
+
+# The stand-in, as a function and as the program a script's own programs find,
+# the real codesign a line of text in both.
+rkt_stand_in="$(<"$fakebin/codesign")"
+rkt_theirs=/usr/bin/codesign
+rkt_stand_in="${rkt_stand_in//"exec $rkt_theirs"/rkt_ran}"
+rkt_stand_in="${rkt_stand_in//"$rkt_theirs"/rkt_ran}"
+# shellcheck disable=SC2329 # run in the fork
+rkt_program_given() {
+  rkt_ran() { echo "ran $rkt_theirs $*"; }
+  set -- "$@" a-file
+  eval "$rkt_stand_in"
+}
+for given in rkt_codesign_given rkt_program_given; do
+  for form in "--sign=$name" "-s $name" "-fs$name" "--sign $name -s $name"; do
+    # shellcheck disable=SC2086 # its words
+    rkt_fork_refusing "$rkt_tmp" PATH="$fakebin:/bin" -- "$given" $form
+    rkt_check "the stand-in codesign ($given) $form: refused" \
+      eval 'test "$rkt_status" = 70 && rkt_says "the real one would have been given an identity" && rkt_not_says "ran "'
+  done
+  # shellcheck disable=SC2086 # its words
+  for form in "-s -" "--sign=-" "--verify --strict"; do
+    rkt_fork "$rkt_tmp" PATH="$fakebin:/bin" -- "$given" $form
+    rkt_check "the stand-in codesign ($given) $form: handed on" ended 0 "ran $rkt_theirs $form a-file"
+  done
+done
+rkt_fork "$rkt_tmp" PATH="$fakebin:/bin" -- rkt_program_given --sign "$name"
+rkt_check "the stand-in codesign as a program, --sign $name: ad hoc to the real one" ended 0 "ran $rkt_theirs --sign - a-file"
+
+# Its words and its status dropped, as an ask of op's drops both.
+# shellcheck disable=SC2329 # run in the fork
+rkt_swallows() { security list-keychains -d user >/dev/null 2>&1 || true; }
+# What a fork adds to the spec's failures, which are then as they were.
+# Usage: counts FORK [ARG]...: sets counted, its line in $rkt_tmp/counted
+counts() {
+  local failed="$rkt_failed"
+  "$@" 2>"$rkt_tmp/counted"
+  counted=$((rkt_failed - failed))
+  rkt_failed="$failed"
+}
+counts rkt_fork "$rkt_tmp" PATH="$rkt_tmp/led:/bin" -- rkt_swallows
+rkt_check "a refusal the script swallows: a failure, naming the tool" \
+  eval 'ended 0 "" && test "$counted" = 1 && [[ "$(<"$rkt_tmp/counted")" == *"this machine'"'"'s own security" ]]'
+counts rkt_fork_apart "$rkt_tmp" PATH="$rkt_tmp/led:/bin" -- rkt_swallows
+rkt_check "...and with stdout apart" test "$counted" = 1
+counts rkt_fork_refusing "$rkt_tmp" PATH="$rkt_tmp/led:/bin" -- rkt_swallows
+rkt_check "...in a case that expects one: none" test "$counted" = 0
+counts rkt_fork "$rkt_tmp" PATH="$fakebin:/bin" -- rkt_swallows
+rkt_check "no refusal: none, the last case's forgotten" test "$counted" = 0
+counts rkt_fork_refusing "$rkt_tmp" PATH="$fakebin:/bin" -- rkt_swallows
+rkt_check "no refusal where one is expected: a failure" test "$counted" = 1
 
 # Read alone, under the sandbox's HOME, where the list names its own keychain.
 rkt_sandbox_home

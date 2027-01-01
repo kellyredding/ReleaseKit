@@ -32,7 +32,7 @@ same_with_status release-not-approved
 approval_source="$HOME/.stand-in-approver/approval-source.sh"
 mkdir -p "$HOME/.stand-in-approver"
 chmod go-w "$HOME/.stand-in-approver"
-printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-approver"
+printf '#!/bin/dash\nexit 0\n' >"$HOME/.local/bin/stand-in-approver"
 chmod +x "$HOME/.local/bin/stand-in-approver"
 # Usage: stand_in_approval_source [old], old guarded on a function no
 # ReleaseKit has.

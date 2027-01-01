@@ -104,7 +104,7 @@ rkt_at_terminal() {
   rkt_status=0
   # The command's pid, left by the shell that becomes script(1), is how the
   # typing sees it end; no pid yet is not started yet.
-  # shellcheck disable=SC2094 # the typing waits on what the terminal has shown
+  # shellcheck disable=SC2016,SC2094 # dash expands its own; the typing waits on the terminal
   { {
     while :; do
       pid="$(cat "$pidfile" 2>/dev/null || true)"
@@ -121,7 +121,7 @@ rkt_at_terminal() {
       fi
       sleep 0.1
     done
-  } |(cd "$dir" && exec /bin/sh -c 'echo "$$" >"$0" && exec /usr/bin/script -q /dev/null "$@"' "$pidfile" "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?; } 2>/dev/null
+  } |(cd "$dir" && exec /bin/dash -c 'echo "$$" >"$0" && exec /usr/bin/script -q /dev/null "$@"' "$pidfile" "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?; } 2>/dev/null
   if [ -f "$pidfile.timed-out" ]; then
     rkt_status=124
     echo "rkt_at_terminal: timed out after 60 s waiting for the prompt or the end of: $*" | tee -a "$rkt_tmp/out" >&2

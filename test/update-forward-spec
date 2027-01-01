@@ -81,7 +81,7 @@ case "${RKT_HELPER_EXIT:-0}" in
 esac
 EOF
 chmod +x "$root/releasekit-update"
-printf '#!/bin/sh\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
+printf '#!/bin/dash\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
 chmod +x "$on_path/releasekit-update"
 # An install whose helper is there but can't be run, planted as each case
 # needs: a copy of the program beside it.
@@ -97,7 +97,7 @@ plant() {
     script) printf 'echo "run as a script" >>"$RKT_LOG"\n' >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
     empty) : >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
     mute)
-      printf '#!/bin/sh\n[ "$*" = --start-check ] || echo "helper run with $*" >>"$RKT_LOG"\n' >"$broken/releasekit-update"
+      printf '#!/bin/dash\n[ "$*" = --start-check ] || echo "helper run with $*" >>"$RKT_LOG"\n' >"$broken/releasekit-update"
       chmod 755 "$broken/releasekit-update" ;;
     folder) mkdir "$broken/releasekit-update" ;;
     dangling) ln -s nothing-here "$broken/releasekit-update" ;;

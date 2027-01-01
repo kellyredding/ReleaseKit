@@ -75,7 +75,7 @@ printf '%s\n' '' '.PHONY: smoke-build' 'smoke-build:' \
   '	@echo "the job'"'"'s own words"' \
   '	@if [ -n "$$RKT_MEETS" ]; then : >"$$RKT_MEETS/job-started"; i=0; while [ ! -e "$$RKT_MEETS/build-started" ]; do i=$$((i + 1)); [ $$i -lt 600 ] || exit 1; sleep 0.1; done; fi' \
   '	@[ -z "$$RKT_JOB_FAILS" ]' \
-  '	@mkdir -p "$$RKT_SMOKE_DIR" && printf "#!/bin/sh\necho \"smoke ran\"\n" >"$$RKT_SMOKE_DIR/smoke" && chmod +x "$$RKT_SMOKE_DIR/smoke"' \
+  '	@mkdir -p "$$RKT_SMOKE_DIR" && printf "#!/bin/dash\necho \"smoke ran\"\n" >"$$RKT_SMOKE_DIR/smoke" && chmod +x "$$RKT_SMOKE_DIR/smoke"' \
   >>"$app/Makefile"
 # slow-gate, a gate that ends only once the spec creates RKT_GATE_GO (up to a
 # minute), saying it started in RKT_GATE_STARTED and, as it ends, in RKT_HOOKS.

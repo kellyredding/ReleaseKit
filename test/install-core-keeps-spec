@@ -208,7 +208,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "over an ad hoc one: the line goes back to the last signed one" \
     eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "$(way_back previous bbb)" && test "$(packages)" = previous=bbb'
   mkdir -p "$rkt_tmp/no-record"
-  printf '#!/bin/sh\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/no-record/cp"
+  printf '#!/bin/dash\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/no-record/cp"
   chmod +x "$rkt_tmp/no-record/cp"
   rm -f "${h:?}/fail"
   takes bbb

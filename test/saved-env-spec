@@ -21,13 +21,13 @@ planted=RELEASEKIT_PLANTED_VALUE
 
 echo "saved-env: what it finds"
 
-# Usage: looks SCRIPT: saved-env over a stand-in build, sh running SCRIPT in a
+# Usage: looks SCRIPT: saved-env over a stand-in build, dash running SCRIPT in a
 # new folder, build, with the planted value as $V.
 looks() {
   rm -rf "${rkt_tmp:?}/stand-in"
   mkdir -p "$rkt_tmp/stand-in/build"
   echo old >"$rkt_tmp/stand-in/build/old"
-  rkt_run "$rkt_tmp/stand-in" "$saved_env" build -- /bin/sh -c "V=\"\$$planted\"; printf '%s' \"\$V\" >value; $1"
+  rkt_run "$rkt_tmp/stand-in" "$saved_env" build -- /bin/dash -c "V=\"\$$planted\"; printf '%s' \"\$V\" >value; $1"
 }
 never_shown() { ! grep -qaF -f "$rkt_tmp/stand-in/value" "$rkt_tmp/out"; }
 found() { test "$rkt_status" = 1 && rkt_says "holds the environment it was built in: build/$1" && never_shown; }

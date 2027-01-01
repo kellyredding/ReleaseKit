@@ -256,7 +256,7 @@ rkt_check "an ast-grep that passes having read nothing: refused, naming each fil
   eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Sources/App/Main.swift"'
 stand_in 'exit 134'
 rkt_check "an ast-grep that crashes: refused" refused "sweep: ast-grep ended with 134, so the sweep didn't finish."
-printf '#!/bin/sh\nexit 0\n' >"$rkt_tmp/stand-in/ast-grep"
+printf '#!/bin/dash\nexit 0\n' >"$rkt_tmp/stand-in/ast-grep"
 rkt_run "$app" env PATH="$rkt_tmp/stand-in:$PATH" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
 rkt_check "an ast-grep that finds nothing in the samples: refused, nothing swept" \
   refused "sweep: this ast-grep doesn't find the shape task-closure-reassigned-var refuses, so a pass would mean nothing."

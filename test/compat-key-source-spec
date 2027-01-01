@@ -23,7 +23,7 @@ compat_no_op_bin
 key_source="$HOME/.stand-in-signer/key-source.sh"
 mkdir -p "$HOME/.stand-in-signer" "$HOME/.local/bin"
 chmod go-w "$HOME" "$HOME/.stand-in-signer"
-printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/stand-in-signer"
+printf '#!/bin/dash\nexit 0\n' >"$HOME/.local/bin/stand-in-signer"
 chmod +x "$HOME/.local/bin/stand-in-signer"
 # Usage: stand_in_key_source [old], old leaving out rk_key_source_possible.
 stand_in_key_source() {

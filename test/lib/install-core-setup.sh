@@ -207,7 +207,7 @@ build() {
   shift $(($# > 1 ? 2 : 1))
   mkdir -p "$pkg/bin"
   for b in example-tool ${RKT_ALSO_BUILDS:-}; do
-    printf '#!/bin/sh\necho "%s %s"\n' "$commit" "$RANDOM$RANDOM" >"$pkg/bin/$b"
+    printf '#!/bin/dash\necho "%s %s"\n' "$commit" "$RANDOM$RANDOM" >"$pkg/bin/$b"
     chmod 755 "$pkg/bin/$b"
   done
   {

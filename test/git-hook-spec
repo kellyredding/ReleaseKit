@@ -216,7 +216,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "$with: a rebase of main itself: goes through" \
     eval 'test "$rkt_status" = 0 && test "$(git -C "$r" symbolic-ref --short HEAD)" = main'
   git -C "$r" switch -q side
-  printf '%s\n' '#!/bin/sh' 'echo "Fixed stuff" >"$1"' >"$rkt_tmp/editor"
+  printf '%s\n' '#!/bin/dash' 'echo "Fixed stuff" >"$1"' >"$rkt_tmp/editor"
   chmod +x "$rkt_tmp/editor"
   rkt_run "$r" env GIT_SEQUENCE_EDITOR="sed -i '' 's/^pick/reword/'" GIT_EDITOR="$rkt_tmp/editor" git rebase -q -i HEAD~1
   rkt_check "$with: a reword in a rebase that breaks a rule: refused by commit-msg" \
@@ -408,7 +408,7 @@ EOF
     good "a subject git writes: $subject" "$subject\n\n$(printf '%090d' 0)"
   done
   # With an editor, git's own comments are in the file, and under -v the diff.
-  printf '%s\n' '#!/bin/sh' '{ printf "fix: x\n\nwhy\n"; cat "$1"; } >"$1.new" && mv "$1.new" "$1"' >"$rkt_tmp/editor"
+  printf '%s\n' '#!/bin/dash' '{ printf "fix: x\n\nwhy\n"; cat "$1"; } >"$1.new" && mv "$1.new" "$1"' >"$rkt_tmp/editor"
   echo "$phase two" >"$r/notes.md"
   git -C "$r" add -A
   before="$(at)"

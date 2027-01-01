@@ -90,8 +90,8 @@ rkt_git -C "$helper_app" commit -qam "sample-tool ships releasekit-update"
 uv_fakes="$rkt_tmp/uv-fakes"
 uv_home="$rkt_tmp/uv-home"
 mkdir -p "$uv_fakes" "$uv_home" "$uv_tmp"
-printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
-printf '#!/bin/sh\nexit 1\n' >"$uv_fakes/launchctl"
+printf '#!/bin/dash\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
+printf '#!/bin/dash\nexit 1\n' >"$uv_fakes/launchctl"
 chmod +x "$uv_fakes/gh" "$uv_fakes/launchctl"
 # COMMAND with a sandboxed HOME, gh signed in, no op, and the network out of
 # reach, in an environment of nothing else. Usage: uv COMMAND...
@@ -103,7 +103,7 @@ uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
 # update --local runs bin/package without --sign adhoc; with no op on this PATH
 # and no key source, local_sign=op, the default, refuses it, and with
 # local_sign=auto it signs ad hoc, and no 1Password prompt can reach anyone.
-if uv /bin/sh -c 'command -v op' >/dev/null; then
+if uv /bin/dash -c 'command -v op' >/dev/null; then
   echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
   exit 1
 fi

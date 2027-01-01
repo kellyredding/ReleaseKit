@@ -34,16 +34,16 @@ rkt_check "the short list, each as given, and nothing else" \
 given PATH=/usr/bin:/bin HOME="$rkt_tmp" CLAUDECODE=1 -- RK_REAL_HOME="$rkt_tmp" "$rkt_root/scripts/install-guard" example-tool "$rkt_tmp/.local/bin"
 rkt_check "...so install-guard, run behind it by an agent, still refuses the live install" \
   eval 'test "$rkt_status" = 1 && rkt_says "install-guard: an agent can'"'"'t install example-tool"'
-given PATH=/bin RK_CLEAN_KEEP=" MADE_UP  NOT_SET " MADE_UP=$'two  words\nand *' -- /bin/sh -c 'echo "$MADE_UP|${NOT_SET-unset}|${RK_CLEAN_KEEP-unset}"'
+given PATH=/bin RK_CLEAN_KEEP=" MADE_UP  NOT_SET " MADE_UP=$'two  words\nand *' -- /bin/dash -c 'echo "$MADE_UP|${NOT_SET-unset}|${RK_CLEAN_KEEP-unset}"'
 rkt_check "RK_CLEAN_KEEP's names too, whole; one that isn't set stays unset" said $'two  words\nand *|unset|unset'
 for words in A-B 1A 'A=hush' '*' 'a[$(touch ran)]'; do
   given PATH=/bin RK_CLEAN_KEEP="HOME $words" -- /usr/bin/true
   rkt_check "RK_CLEAN_KEEP holding '$words': refused, the word never shown" \
     eval 'refused "RK_CLEAN_KEEP takes variables'"'"' names" && rkt_not_says "$words" && test ! -e "$rkt_tmp/ran"'
 done
-given PATH=/bin A=before RK_CLEAN_KEEP=A -- A="x = y" B= /bin/sh -c 'echo "$A|${B-unset}|$1"' _ C=3
+given PATH=/bin A=before RK_CLEAN_KEEP=A -- A="x = y" B= /bin/dash -c 'echo "$A|${B-unset}|$1"' _ C=3
 rkt_check "NAME=VALUE words before the command, over what is kept; the command's own words left alone" said "x = y||C=3"
-given -- /bin/sh -c 'echo ran'
+given -- /bin/dash -c 'echo ran'
 rkt_check "nothing set at all: runs" said ran
 for words in "" "A=1" "-A=1 /usr/bin/true"; do
   # shellcheck disable=SC2086 # words
@@ -76,7 +76,7 @@ rkt_run "$rkt_tmp" /usr/bin/env -i PATH=/usr/bin:/bin "${lent[@]}" /bin/bash -px
 rkt_check "...nor with shell tracing on" eval 'test "$rkt_status" = 0 && rkt_says "+ set +x" && rkt_not_says hush'
 given PATH=/usr/bin:/bin HOME="$rkt_tmp" RK_CLEAN_KEEP=GIT_CONFIG_COUNT "${lent[@]}" -- git config http.https://github.com/.extraheader
 rkt_check "...and kept with GIT_CONFIG_COUNT in RK_CLEAN_KEEP" said hush
-given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0='!echo password=hush' -- /bin/sh -c 'echo "${GIT_CONFIG_COUNT-unset}"'
+given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0='!echo password=hush' -- /bin/dash -c 'echo "${GIT_CONFIG_COUNT-unset}"'
 rkt_check "a helper that isn't gh's: left out" eval 'test "$(tail -1 "$rkt_tmp/out")" = unset && rkt_not_says hush'
 given PATH=/bin GIT_CONFIG_COUNT=many -- /usr/bin/true
 rkt_check "a GIT_CONFIG_COUNT that isn't a count: refused" refused "GIT_CONFIG_COUNT isn't a count"
@@ -92,11 +92,11 @@ rkt_check "after a Makefile's GH_GIT, by releasekit.mk's RK_CLEAN_ENV, which the
 
 echo "clean-env: its command"
 
-given PATH=/bin -- /bin/sh -c 'exit 37'
+given PATH=/bin -- /bin/dash -c 'exit 37'
 rkt_check "its status is the command's" test "$rkt_status" = 37
 given PATH=/bin -- no-such-command
 rkt_check "...127 for one that isn't there" test "$rkt_status" = 127
-rkt_run "$rkt_tmp" /bin/sh -c 'echo "$$"; exec "$0" /bin/sh -c "echo \$\$"' "$clean_env"
+rkt_run "$rkt_tmp" /bin/dash -c 'echo "$$"; exec "$0" /bin/dash -c "echo \$\$"' "$clean_env"
 rkt_check "its process becomes the command, so a signal reaches it" test "$(sort -u "$rkt_tmp/out" | grep -c .)" = 1
 
 rkt_done clean-env-spec

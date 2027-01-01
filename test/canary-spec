@@ -59,7 +59,7 @@ fi
 EOF
 chmod +x "$bin/xcrun"
 # The `swift` on PATH beside it, the same compiler unless RKT_FAKE_SWIFT says.
-printf '%s\n' '#!/bin/sh' 'echo "Apple Swift version ${RKT_FAKE_SWIFT:-9.9 (stand-in)}"' \
+printf '%s\n' '#!/bin/dash' 'echo "Apple Swift version ${RKT_FAKE_SWIFT:-9.9 (stand-in)}"' \
   'echo "Target: what this one says under it"' >"$bin/swift"
 chmod +x "$bin/swift"
 
@@ -204,7 +204,7 @@ rkt_check "another compiler's swift on PATH: both unknown, no pass, naming it" \
     && unknown var "the \`swift\` on PATH is Swift version 9.9 (another build), not the compiler asked"'
 rkt_check "...and nothing built, its answer being for another" test "$(grep -c -- " -o " "$fake/calls")" = 0
 mkdir -p "$rkt_tmp/mute"
-printf '#!/bin/sh\nexit 1\n' >"$rkt_tmp/mute/swift"
+printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/mute/swift"
 chmod +x "$rkt_tmp/mute/swift"
 stand_ins
 run_canary PATH="$rkt_tmp/mute:$bin:$PATH"

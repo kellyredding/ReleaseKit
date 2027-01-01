@@ -59,7 +59,7 @@ echo "package-core: the folders a program was built in"
 
 # Another tar earlier on PATH, as GNU's can be, takes none of macOS's own options.
 mkdir "$rkt_tmp/other-tar"
-printf '%s\n' '#!/bin/sh' 'case "$*" in *--uid*) echo "tar: unrecognized option --uid" >&2; exit 64 ;; esac' 'exec /usr/bin/tar "$@"' >"$rkt_tmp/other-tar/tar"
+printf '%s\n' '#!/bin/dash' 'case "$*" in *--uid*) echo "tar: unrecognized option --uid" >&2; exit 64 ;; esac' 'exec /usr/bin/tar "$@"' >"$rkt_tmp/other-tar/tar"
 chmod 755 "$rkt_tmp/other-tar/tar"
 package RKT_STAGED="src/version.h=lib/version.h" PATH="$rkt_tmp/other-tar:$PATH"
 rkt_check "a program with the app's folder and the home folder in it, another tar on PATH: packages" \
@@ -136,7 +136,7 @@ for shell in /bin/bash "$BASH"; do
   rkt_check "$shell: a read-only library in a bundle: taken out of it too, still read-only, nothing left beside it" \
     eval 'test "$rkt_status" = 0 && ! holds "$library" "$RK_REAL_HOME/" && ! holds "$library" "$app" && test "$(debug_entries "$library")" = 0 \
       && test "$(stat -f %Lp "$library")/$(ls "$(dirname "$library")")" = 444/libpaths.dylib'
-  printf '#!/bin/sh\necho %s/a\n' "$RK_REAL_HOME" >"$rkt_tmp/script"
+  printf '#!/bin/dash\necho %s/a\n' "$RK_REAL_HOME" >"$rkt_tmp/script"
   chmod 755 "$rkt_tmp/script"
   removes "$shell" "$rkt_tmp/script"
   rkt_check "$shell: a script in a program's place: taken out of it, and it runs" \

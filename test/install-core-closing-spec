@@ -47,7 +47,7 @@ old_copy_stops() {
 # launchctl's stand-in: logs, ends the pid in $HOME/launchctl.ends when there
 # is one, as a launch agent running the bundle would on a kickstart, and exits
 # as $HOME/launchctl.status says (0).
-printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$HOME/launchctl.log"' \
+printf '%s\n' '#!/bin/dash' 'echo "$*" >>"$HOME/launchctl.log"' \
   '[ ! -f "$HOME/launchctl.ends" ] || kill "$(cat "$HOME/launchctl.ends")"' \
   'exit "$(cat "$HOME/launchctl.status" 2>/dev/null || echo 0)"' >"$fakes/launchctl"
 chmod +x "$fakes/launchctl"
@@ -73,8 +73,8 @@ rm -f "$h/launchctl.log" "$h/launchctl.ends"
 # kickstart succeeds and the old copy keeps running. The wait is by the
 # clock, on a made-up one: date +%s reads $HOME/clock, and each sleep moves it
 # a second on and is logged.
-printf '%s\n' '#!/bin/sh' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
-printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
+printf '%s\n' '#!/bin/dash' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
+printf '%s\n' '#!/bin/dash' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
 chmod +x "$fakes/date" "$fakes/sleep"
 echo 1000 >"$h/clock"
 : >"$h/sleeps"
@@ -142,7 +142,7 @@ full_installs "$h" "$open_sh" "$full" --no-register --force
 rkt_check "...not running: opened again" test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: example-tool open"
 # A path that needs quotes: quoted whole, and pasted into a shell it opens
 # the bundle's own path, as one word.
-printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$#:$1"' >"$fakes/open"
+printf '%s\n' '#!/bin/dash' 'printf "%s\n" "$#:$1"' >"$fakes/open"
 chmod +x "$fakes/open"
 # Usage: pastes APPS-DIR (under HOME): installs with RK_APPS_DIR there, then
 # runs the closing line's command as typed; closing and pasted hold each.
@@ -193,8 +193,8 @@ rkt_check "its older copy running, the copy ending on the kickstart: restarted t
 rkt_check "...and the old copy is gone" eval '! kill -0 "$running_pid" 2>/dev/null'
 old_copy_stops
 rm -f "$h/launchctl.log" "$h/launchctl.ends"
-printf '%s\n' '#!/bin/sh' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
-printf '%s\n' '#!/bin/sh' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
+printf '%s\n' '#!/bin/dash' '[ "$1" = +%s ] || exec /bin/date "$@"' 'cat "$HOME/clock"' >"$fakes/date"
+printf '%s\n' '#!/bin/dash' 'echo "$1" >>"$HOME/sleeps"' 'echo $(( $(cat "$HOME/clock") + 1 )) >"$HOME/clock"' >"$fakes/sleep"
 chmod +x "$fakes/date" "$fakes/sleep"
 echo 1000 >"$h/clock"
 : >"$h/sleeps"

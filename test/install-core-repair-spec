@@ -132,7 +132,7 @@ rkt_check "what each link reached is as it was, again" test "$(shapes "$theirs")
 
 # An install that fails making the new file ready leaves the folder there.
 mkdir -p "$rkt_tmp/failing"
-printf '#!/bin/sh\ncase "$*" in *example-helper*) exit 1 ;; esac\nexec /usr/bin/install "$@"\n' >"$rkt_tmp/failing/install"
+printf '#!/bin/dash\ncase "$*" in *example-helper*) exit 1 ;; esac\nexec /usr/bin/install "$@"\n' >"$rkt_tmp/failing/install"
 chmod +x "$rkt_tmp/failing/install"
 rm -f "${h:?}/${helper:?}"
 older_force "$h/$helper"
@@ -193,7 +193,7 @@ releases "$sh" --force
 
 # A bundle whose program can't be read from its Info.plist has none to look for.
 mkdir -p "$rkt_tmp/no-plutil"
-printf '#!/bin/sh\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
+printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
 chmod +x "$rkt_tmp/no-plutil/plutil"
 first_on_path="$rkt_tmp/no-plutil:"
 rkt_check "a bundle whose program plutil can't name: up to date, not installed again" settled "$sh"

@@ -79,7 +79,7 @@ while IFS='|' read -r at message; do
   [ -z "$at" ] || printf '2026-12-15 %s.000 Df tccd[123:456] %s\n' "$at" "$message"
 done <<<"${RKT_LOG_LINES:-}"
 EOF
-printf '%s\n' '#!/bin/sh' 'echo "$*" >>"$HOME/tccutil.calls"' >"$fakes/tccutil"
+printf '%s\n' '#!/bin/dash' 'echo "$*" >>"$HOME/tccutil.calls"' >"$fakes/tccutil"
 chmod +x "$fakes/log" "$fakes/tccutil"
 
 stale_line="Failed to match existing code requirement for subject com.example.example-tool and service kTCCServiceSystemPolicyAllFiles"
@@ -154,8 +154,8 @@ rkt_check "two bundles: one line, for the bundle whose grant is stale, by its ow
 # which says the line once, after its hooks, reading the log once.
 hooked_sh="$rkt_tmp/hooked.sh"
 assembled "$hooked_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_PRIVACY_GRANTS="full-disk-access"' \
-  'rk_before_record() { sh -c '"'"'echo "before: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }' \
-  'rk_after_install() { sh -c '"'"'echo "after: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }'
+  'rk_before_record() { /bin/dash -c '"'"'echo "before: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }' \
+  'rk_after_install() { /bin/dash -c '"'"'echo "after: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }'
 for flag in "" --no-register; do
   installs "$h" "$hooked_sh" "$bundle" RKT_LOG_LINE="$stale_line" -- ${flag:+"$flag"}
   rkt_check "${flag:-an install}: what each hook runs is told the install owns the privacy line" \

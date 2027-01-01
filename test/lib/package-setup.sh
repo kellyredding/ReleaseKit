@@ -135,7 +135,7 @@ printf '%s\n' \
   'rkt_after_build() {' \
   '  echo "after build $(printf "%s|" "$@")" >>"$RKT_HOOKS"' \
   '  echo "after build helper ${RK_UPDATE_BUILT:-none}$([ ! -x "${RK_UPDATE_BUILT:-/none}" ] || echo " executable")" >>"$RKT_HOOKS"' \
-  '  sh -c '"'"'echo "after build helper, to a command: ${RK_UPDATE_BUILT:-none}"'"'"' >>"$RKT_HOOKS"' \
+  '  /bin/dash -c '"'"'echo "after build helper, to a command: ${RK_UPDATE_BUILT:-none}"'"'"' >>"$RKT_HOOKS"' \
   '  rk_say "the app'"'"'s step says"' \
   '  echo "the step'"'"'s noise"' \
   '  [ "$RKT_AFTER_BUILD" != fail ] || { false; echo "never reached" >>"$RKT_HOOKS"; }' \

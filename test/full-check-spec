@@ -32,7 +32,7 @@ mkdir -p "$app/vendor/ReleaseKit/bin" "$app/bin" "$rkt_tmp/tmp"
 cp -R "$rkt_root/scripts" "$app/vendor/ReleaseKit/"
 cp "$rkt_root/bin/full-check" "$rkt_root/bin/keychain-list-guard" "$app/vendor/ReleaseKit/bin/"
 cp "$rkt_root/releasekit.mk" "$app/vendor/ReleaseKit/"
-printf '%s\n' '#!/bin/sh' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
+printf '%s\n' '#!/bin/dash' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
 chmod +x "$app/bin/package"
 printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' \
   'RK_FULL_CHECK_UNIT = unit-a unit-b' 'RK_FULL_CHECK_APP = app-a' 'RK_FULL_CHECK_INSTALL = install-a' '' \

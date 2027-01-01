@@ -49,7 +49,7 @@ rkt_check "make named in RK_TOOLS as well as the kit's: the same record, trusted
 # Another make than the one the record was written with, first on PATH, the
 # app's RK_TOOLS without it: a make upgraded since.
 mkdir -p "$rkt_tmp/other-make"
-printf '#!/bin/sh\nexec /usr/bin/make "$@"\n' >"$rkt_tmp/other-make/make"
+printf '#!/bin/dash\nexec /usr/bin/make "$@"\n' >"$rkt_tmp/other-make/make"
 chmod +x "$rkt_tmp/other-make/make"
 package "${gating[@]}" PATH="$rkt_tmp/other-make:$PATH"
 rkt_check "another make since the record, RK_TOOLS lacking it: nothing trusted" \

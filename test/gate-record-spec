@@ -317,7 +317,7 @@ rkt_run "$app" make check
 rkt_check "a record written: a tree's folder untouched for 30 days goes" \
   eval 'test -f "$record" && test ! -e "$trees/0123456789012345678901234567890123456789"'
 mv "$app/bin/package" "$rkt_tmp/package"
-printf '#!/bin/sh\nexit 1\n' >"$app/bin/package"
+printf '#!/bin/dash\nexit 1\n' >"$app/bin/package"
 chmod +x "$app/bin/package"
 rkt_git -C "$app" commit -qam "a package script that can't say the toolchain"
 rkt_run "$app" make check
@@ -445,7 +445,7 @@ rm -rf "${store:?}"
 rkt_run "$app" make check
 it="$rkt_tmp/it"
 mkdir -p "$it/bin" "$it/no-record-home"
-printf '#!/bin/sh\n[ "$1 $2" = "auth status" ]\n' >"$it/bin/gh"
+printf '#!/bin/dash\n[ "$1 $2" = "auth status" ]\n' >"$it/bin/gh"
 chmod +x "$it/bin/gh"
 cp -R "$app" "$it/dirty-app"
 : >"$it/dirty-app/untracked"

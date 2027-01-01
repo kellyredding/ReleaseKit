@@ -69,7 +69,7 @@ ln -s "$root_file" "$sources/link-to-root.sh"
 owner_name="$(id -un)"
 approval_source "$home/open/plain.sh" plain
 chmod o+w "$home/open"
-printf '#!/bin/sh\nexit 0\n' >"$rkt_tmp/fakebin/example-approver"
+printf '#!/bin/dash\nexit 0\n' >"$rkt_tmp/fakebin/example-approver"
 chmod +x "$rkt_tmp/fakebin/example-approver"
 
 # Usage: loads SHELL [NAME=VALUE]... [-- BODY]: approval-source-load.sh after

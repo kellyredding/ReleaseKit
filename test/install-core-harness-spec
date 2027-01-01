@@ -174,7 +174,7 @@ case "$1 $2" in
   *) echo "no assets match the file pattern" >&2; exit 1 ;;
 esac
 EOF
-printf '%s\n' '#!/bin/sh' 'echo "curl: (22) The requested URL returned error: 404" >&2' 'exit 22' >"$nofile/curl"
+printf '%s\n' '#!/bin/dash' 'echo "curl: (22) The requested URL returned error: 404" >&2' 'exit 22' >"$nofile/curl"
 chmod +x "$nofile/gh" "$nofile/curl"
 # Usage: fetches INSTALL-SH [OPTION]...
 fetches() {

@@ -37,7 +37,7 @@ mkdir -p "$rkt_tmp"
 . "$here/lib/helpers.sh"
 # A gh that says it is signed in, so packaging lends git a sign-in no one asks for.
 mkdir -p "$scratch/gh"
-printf '#!/bin/sh\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
+printf '#!/bin/dash\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
 chmod +x "$scratch/gh/gh"
 
 # The sample app, vendored and packaged once, here, for every part that
@@ -66,7 +66,7 @@ sample_archive="$RKT_SELFTEST_SHARED/dist/sample-tool-darwin-arm64.tar.gz"
 # manifest, as a local package writes one.
 stage="$scratch/stage/example-tool"
 mkdir -p "$stage/bin"
-printf '#!/bin/sh\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
+printf '#!/bin/dash\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
 chmod +x "$stage/bin/example-tool"
 printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": true\n}\n' >"$stage/manifest.json"
 archive="$scratch/example-tool-darwin-arm64.tar.gz"
@@ -358,7 +358,7 @@ grep -q '^FAIL  3 the release run fetched nothing through gh' "$scratch/out" \
 # A curl that answers nothing, logging what it is asked, so the URL a release
 # by tag is fetched from shows in the installer's refusal.
 mkdir -p "$scratch/no-net" "$scratch/home-curl"
-printf '#!/bin/sh\necho "curl $*" >>"%s/curl.log"\nexit 22\n' "$scratch" >"$scratch/no-net/curl"
+printf '#!/bin/dash\necho "curl $*" >>"%s/curl.log"\nexit 22\n' "$scratch" >"$scratch/no-net/curl"
 chmod +x "$scratch/no-net/curl"
 st_status=0
 (cd "$scratch" && env -i HOME="$scratch/home-curl" PATH="$scratch/no-net:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$scratch" \

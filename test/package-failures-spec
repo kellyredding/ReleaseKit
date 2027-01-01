@@ -27,7 +27,7 @@ printf '%s\n' '#!/bin/bash' \
   >"$fakebin/swift"
 # A uname that says this machine is Intel.
 mkdir -p "$rkt_tmp/intel"
-printf '%s\n' '#!/bin/sh' 'case "$1" in -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac' >"$rkt_tmp/intel/uname"
+printf '%s\n' '#!/bin/dash' 'case "$1" in -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac' >"$rkt_tmp/intel/uname"
 chmod +x "$fakebin/swift" "$rkt_tmp/intel/uname"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT MAKEFLAGS MAKELEVEL
@@ -151,7 +151,7 @@ runs() {
   mkdir -p "$rkt_tmp/sbs"
   rm -f "$rkt_tmp/sbs/"*
   rkt_run "$rkt_tmp" /bin/bash -c '. "$1"; shift; rk_job() { case "$1" in
-      good) true ;; bad1) exit 3 ;; bad2) exit 4 ;; signalled) sh -c "kill -TERM \$\$" ;; esac; }
+      good) true ;; bad1) exit 3 ;; bad2) exit 4 ;; signalled) /bin/dash -c "kill -TERM \$\$" ;; esac; }
     set +e; rk_side_by_side "$0" "$@"' "$rkt_tmp/sbs" "$rkt_root/scripts/side-by-side.sh" "$@"
 }
 runs good bad1 bad2

@@ -43,7 +43,7 @@ case " ${RKT_XCODE_HAS:-} " in
   *) echo "Status: uninstalled" ;;
 esac
 EOF
-printf '#!/bin/sh\necho "%s"\n' "$xcode/Developer" >"$fakebin/xcode-select"
+printf '#!/bin/dash\necho "%s"\n' "$xcode/Developer" >"$fakebin/xcode-select"
 chmod +x "$fakebin/xcodebuild" "$fakebin/xcode-select"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 store="$HOME/Library/Caches/ReleaseKit/xcode-components"

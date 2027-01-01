@@ -96,7 +96,7 @@ rkt_check "a record with no version to read: said unknown" grep -qxF "  Installe
 
 # Where plutil can't answer, no record is judged, so none is mended forever.
 mkdir -p "$rkt_tmp/no-plutil" "$rkt_tmp/failing"
-printf '#!/bin/sh\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
+printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
 chmod +x "$rkt_tmp/no-plutil/plutil"
 cp "$rkt_root/test/fixtures/install-record/damaged/cut-off-after-the-commit" "$h/$record"
 first_on_path="$rkt_tmp/no-plutil:"
@@ -105,7 +105,7 @@ first_on_path=""
 releases "$sh" --force
 
 # An install that can't write the record leaves the one before it.
-printf '#!/bin/sh\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/failing/cp"
+printf '#!/bin/dash\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/failing/cp"
 chmod +x "$rkt_tmp/failing/cp"
 cp "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"
 first_on_path="$rkt_tmp/failing:"

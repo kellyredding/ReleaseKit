@@ -944,8 +944,8 @@ An app moving from 0.4 changes what each of these touches:
 - `rg` (ripgrep) for a release, which checks its archive for private details,
   and for an app that checks its repository for them
 - `ast-grep` for an app that sweeps its Swift ("Code Swift miscompiles")
-- Crystal only where an app's Makefile runs `bin/spec-split`: nothing else
-  of the kit's, its own checks included, asks for it
+- Crystal only for an app whose program is written in it or whose Makefile
+  runs `bin/spec-split`, and for the kit's own checks ("The gate")
 
 ## How an app uses it
 
@@ -4305,10 +4305,9 @@ dry run and every process, each in a process group of its own, says what it
 stopped, removes the run's folder, and ends it by that signal
 (130 for Ctrl-C, 143 for TERM, 129 for HUP).
 
-It needs Crystal only where it runs. The kit's own test drives it with a
-stand-in `crystal` and a stand-in spec binary that takes Crystal's
-`--dry-run`, `--junit_output` and `--location`, so nothing the kit installs,
-vendors or checks asks for Crystal.
+It needs Crystal only where it runs. The kit's own test of it drives it with
+a stand-in `crystal` and a stand-in spec binary that takes Crystal's
+`--dry-run`, `--junit_output` and `--location`.
 
 ## The installer test
 
@@ -5168,6 +5167,8 @@ last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,
 read from a private list; without one, `bin/clean-env RK_NO_PRIVATE_LIST=1 swift test`).
-It needs `ast-grep`, `ripgrep` and `shellcheck` (`brew install ast-grep ripgrep shellcheck`).
+It needs `ast-grep`, `crystal`, `ripgrep` and `shellcheck` (`brew install ast-grep crystal ripgrep shellcheck`),
+and fails without any one of them: nothing but `test/forwarder-crystal-spec` compiles
+`scripts/update-forward.cr` before an app's own build does.
 
 `MAINTAINING.md` covers changing and releasing ReleaseKit.

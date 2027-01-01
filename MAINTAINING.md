@@ -84,6 +84,9 @@ only one app takes, and never an app's name.
 - **`ReleaseForward`**, the library a Swift app's program forwards with, by
   the path of its vendored copy (`README.md`, "A Swift program"). It is no part
   of `ReleaseUpdate` and depends on nothing, so no app links the update itself.
+- **`scripts/update-forward.cr`**, what a Crystal app's program forwards with,
+  brought in from the vendored scripts with `require` (`README.md`, "A Crystal
+  program"). It depends on Crystal's own library alone.
 
 Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
@@ -150,8 +153,9 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
   specs fourteen, the signing spec three, the compat spec five, the forwarder
-  spec three (and `test/forwarder-swift-spec`, which builds an app with
-  `ReleaseForward` from a vendored copy), the vendor spec three and the
+  spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
+  which each build an app with `ReleaseForward` or `update-forward.cr` from a
+  vendored copy, and run the same cases over it), the vendor spec three and the
   install-core spec eight,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
@@ -484,6 +488,20 @@ says how in its README commit.
 - `ReleaseForward` sets back an ignored `SIGPIPE` and no other signal: an exec
   keeps each one ignored, and it can't tell the app's from one the app was
   started with, as `nohup` starts it with `SIGHUP` ignored.
+  `update-forward.cr` does the same.
+- `ReleaseForward` and `update-forward.cr` are two fronts on one forwarder, and
+  do the same things in the same order, so a change to one is made to both,
+  with its case in `test/lib/forwarder-front-cases.sh`, which both their specs
+  run. What `update-forward.cr` alone has is what only Crystal apps need: a step
+  after the update, `~` for the home folder in an app's own check, and its
+  checks printed where the program says, for its own specs.
+- `update-forward.cr` is in `scripts/`, beside the two files it reads as it is
+  compiled, so it holds no copy of their text, and a change to either needs
+  nothing written again.
+- The fronts' cases show a bash that won't start with the real one, by a word so
+  long that the system starts the program with it and refuses bash that word and
+  the forwarder's text together. So nothing an app ships lets a caller name
+  another bash.
 - What the installer checks before it says "up to date" (`rki_needs_repair`)
   is exactly what its install step writes from the archive it has just read,
   which is the recorded commit's: anything it can name that an install
@@ -718,8 +736,10 @@ says how in its README commit.
   its checks wait to see each other start, and its install test notes how
   many had ended when it began.
 - `bin/spec-split` runs Crystal's tools, and only an app that runs it needs
-  them: nothing the kit installs, vendors or tests asks for Crystal, so an
-  app with none, and the kit's own `swift test`, never do. `test/spec-split-spec`
+  them: an app with none never does. Of the kit's own specs,
+  `test/forwarder-crystal-spec` alone needs Crystal, and fails without it, since
+  a skip would leave an app's build the first to compile `update-forward.cr`.
+  `test/spec-split-spec`
   drives it with a stand-in `crystal` on `PATH` and a stand-in spec binary
   that takes Crystal's `--dry-run`, `--junit_output` and `--location` and
   writes its report as Crystal does, so a change to what the splitter reads

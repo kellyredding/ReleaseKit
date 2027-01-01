@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2088 # each eval'd check is expanded when it runs; a ~ is a printed one
+# An app whose update and doctor are scripts/update-forward.cr's
+# (fixtures/forwarder/forward.cr), built with Crystal against a vendored copy:
+# it leaves the copy as vendored and passes the vendored test/forwarder. Then
+# what that test doesn't look at, the cases both fronts are held to
+# (lib/forwarder-front-cases.sh), and what this one alone has: its step after
+# the update, and ~ for the home folder in a check.
+# Without Crystal it fails: nothing else compiles the file before an app does.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+if ! command -v crystal >/dev/null 2>&1; then
+  echo "forwarder-crystal-spec: crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal" >&2
+  exit 1
+fi
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-crystal-spec.XXXXXX")"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/forwarder-front-cases.sh
+. "$here/lib/forwarder-front-cases.sh"
+
+echo "update-forward.cr: an app built with it, from vendor/ReleaseKit"
+
+rkt_run "$rkt_root" env PATH=/usr/bin:/bin "$here/forwarder-crystal-spec"
+rkt_check "with no crystal on PATH this spec fails, saying so" \
+  eval 'test "$rkt_status" = 1 && rkt_says "crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal"'
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+mkdir -p "$app/tool/src"
+cp "$here/fixtures/forwarder/forward.cr" "$app/tool/src/example-tool.cr"
+program="$rkt_tmp/build/example-tool"
+mkdir -p "$rkt_tmp/build" "$rkt_tmp/tmp"
+export CRYSTAL_CACHE_DIR="$rkt_tmp/crystal-cache"
+rkt_run "$app/tool" crystal build -o "$program" src/example-tool.cr
+rkt_check "a program that requires it builds" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+# Every check after it needs the program, so would only bury the compiler's words.
+[ "$rkt_status" = 0 ] || rkt_done forwarder-crystal-spec || exit 1
+rkt_run "$rkt_root" crystal tool format --check scripts/update-forward.cr test/fixtures/forwarder/forward.cr
+rkt_check "...and is written as crystal tool format writes it" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and nothing written into vendor/ReleaseKit: bin/check passes, holding the file with the rest" \
+  eval 'test "$rkt_status" = 0 && grep -q "  scripts/update-forward.cr$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+
+rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+  --app "Example Tool" --doctor --after-removes .example-tool/installing "$program"
+rkt_check "it passes the vendored forwarder test, every check, the step after an update among them" \
+  eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-9]|10) " "$rkt_tmp/out")" = 10 \
+    && ! grep -q "not checked" "$rkt_tmp/out"; } || { cat "$rkt_tmp/out" >&2; false; }'
+
+echo "update-forward.cr: what this front alone has"
+
+front_app "$program"
+tool EXAMPLE_TOOL_AFTER=1 HELPER_STATUS=3 update --version 1.2.3
+rkt_check "update: its step after the helper, given the helper's status, which the update exits with" \
+  printed "3/the helper: --version 1.2.3
+the step after: 3"
+tool EXAMPLE_TOOL_GATHERED=1 doctor-own-checks 0
+rkt_check "its own checks, printed where the program says, for its own specs" printed "0/gathered 3 lines"
+tool EXAMPLE_TOOL_TEXT=$'a\377b' doctor-own-checks 0
+rkt_check "a check's text with a byte that isn't text: printed, the byte replaced" \
+  printed $'0/\nok   a\357\277\275b\nwarn the cache is large'
+
+ln -s "$home" "$rkt_tmp/linked"
+# Usage: said HOME PATHS: the check holding PATHS, as printed with that HOME
+said() {
+  tool HOME="$1" EXAMPLE_TOOL_PATHS="$2" doctor-own-checks 0
+  sed -n 's/^info //p' "$rkt_tmp/out"
+}
+whole="$home/a: $home, ($home) '$home' $rkt_tmp/linked/b"
+rkt_check "~ for HOME, as given and with its links resolved, where it is a whole path" \
+  test "$(said "$rkt_tmp/linked" "$whole")" = "~/a: ~, (~) '~' ~/b"
+rkt_check "...and with a / at its end" test "$(said "$home/" "$home/a")" = "~/a"
+rkt_check "never for a folder whose name only starts or ends as HOME does, nor a copy of HOME in another" \
+  test "$(said "$home" "${home}2/a x$home /Volumes/b$home/a")" = "${home}2/a x$home /Volumes/b$home/a"
+mkdir "$rkt_tmp/a+b"
+rkt_check "a HOME holding what a pattern reads as its own" test "$(said "$rkt_tmp/a+b" "$rkt_tmp/a+b/c")" = "~/c"
+rkt_check "a HOME that isn't there" test "$(said /nonexistent/example "/nonexistent/example/a")" = "~/a"
+for none in "" / relative; do
+  rkt_check "with HOME '$none', which names no home folder, the text as it was" \
+    test "$(said "$none" "/a $home: relative/b /")" = "/a $home: relative/b /"
+done
+rkt_check "a byte that isn't text stops nothing" test "$(said "$home" "$home/a"$'\377')" = $'~/a\357\277\275'
+
+echo "update-forward.cr: what both fronts do"
+
+front_cases
+
+rkt_done forwarder-crystal-spec

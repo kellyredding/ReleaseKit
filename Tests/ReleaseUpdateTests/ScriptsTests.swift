@@ -76,7 +76,7 @@ final class ScriptsTests: XCTestCase {
     /// result: the spec's own file, every other file of the package but the
     /// other specs' (so `test/lib/`, `test/fixtures/`, `test/sample-app/`,
     /// `scripts/`, `bin/`, the forwarder, the installer, `releasekit.mk`, the
-    /// sources and the docs) and the versions of bash, shellcheck and swift.
+    /// sources and the docs) and the versions of bash, shellcheck, swift and crystal.
     /// A spec whose hash matches its record is skipped; a failing spec loses
     /// its record. Shellcheck and `bin/` jobs (the boundary) always run.
     /// Unset, none of this runs, and a run is the whole.
@@ -182,7 +182,7 @@ final class ScriptsTests: XCTestCase {
             let root = packageRoot.path
             var hasher = SHA256()
             for tool in [["/bin/bash", "--version"], ["bash", "--version"],
-                         ["shellcheck", "--version"], ["swift", "--version"]] {
+                         ["shellcheck", "--version"], ["swift", "--version"], ["crystal", "--version"]] {
                 hasher.update(data: Data("\(tool[0]): \(version(of: tool))\0".utf8))
             }
             let found = fileManager.enumerator(atPath: root)
@@ -276,8 +276,8 @@ final class ScriptsTests: XCTestCase {
     }
 
     private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
-        // scripts/ holds a data file or two beside the scripts (.txt): no shell.
-        var scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") } + files(in: "bin")
+        // scripts/ holds a data file (.txt) and a Crystal one (.cr) beside the scripts: no shell.
+        var scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".cr") } + files(in: "bin")
             + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
             "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
@@ -330,7 +330,7 @@ final class ScriptsTests: XCTestCase {
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
         "test/release-core-release-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
-        "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/saved-env-spec", "test/package-hooks-spec",
+        "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",
         "test/release-core-archive-verify-spec", "test/wiring-check-spec",
     ]

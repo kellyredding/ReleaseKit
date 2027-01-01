@@ -197,7 +197,8 @@ is not checked there.
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, `TEXT`
     that file's text, embedded when it is built, exactly as the README gives
     it (a Swift program through ReleaseKit's library `ReleaseForward`, which
-    has no step after the update), its step after the update an
+    has no step after the update), a Crystal one through the vendored
+    `scripts/update-forward.cr`, its step after the update an
     `rk_after_update` in `TEXT` ahead of the file's. One that runs it, and
     finds `/bin/bash`
     itself can't be started (its update's exec, or its doctor's, fails), runs

@@ -65,6 +65,12 @@ answers() {
     printf '%s' "${tr_text//[$'\n\t']/ }"
   }
   ls() { told "ls $*" ls "$@"; }
+  make() {
+    local make_input=""
+    IFS= read -r make_input || true
+    echo "$*${make_input:+ given $make_input}" >>"$rkt_tmp/makes"
+    command make "$@"
+  }
   id() { if [ "$*" = -u ]; then echo "$UID"; else told "id $*" id "$@"; fi; }
   # install.app.sh's names, which a shell of nothing else reads.
   env() {
@@ -119,8 +125,10 @@ rkt_private_folders "$approvers"
 # bin/lib/app.sh before their cores, as an app's do. app.sh follows RKT_
 # knobs: RKT_OWN_KEY_SOURCE (the app's own rk_key_source), RKT_CALLS_OP (op
 # at its top level), RKT_TOOL_HERE (RK_TOOL set there too), RKT_SEEN (a file
-# it writes HOME and RK_SANDBOX to); bin/release, RKT_ENDS_FIRST (exit 3
-# before its core) and RKT_OTHER_KIT (the scripts it sources its core from).
+# it writes HOME and RK_SANDBOX to); bin/package, RKT_GATES and RKT_JOBS (its
+# package gates and jobs, which its Makefile has targets for, and doesn't);
+# bin/release, RKT_ENDS_FIRST (exit 3 before its core) and RKT_OTHER_KIT (the
+# scripts it sources its core from).
 # Usage: stand_in_app DIR [CONF-LINE]
 stand_in_app() {
   local app="$1"
@@ -149,7 +157,8 @@ EOF
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 . "$root/bin/lib/app.sh"
-RK_PACKAGE_GATES=""
+RK_PACKAGE_GATES="${RKT_GATES:-}"
+RK_PACKAGE_JOBS="${RKT_JOBS:-}"
 rk_build() { echo "rk_build ran" >>"$RKT_HOOKS"; }
 . "$root/vendor/ReleaseKit/scripts/package-core.sh" "$@"
 EOF
@@ -165,6 +174,10 @@ RK_APPROVAL_SOURCE_PATH="${RK_APPROVAL_SOURCE_PATH:-${HOME:+$HOME/.example-appro
 . "${RKT_OTHER_KIT:-$root/vendor/ReleaseKit/scripts}/release-core.sh" "$@"
 EOF
   chmod +x "$app/bin/package" "$app/bin/release"
+  printf '%s\n' '.PHONY: syntax smoke-build listed-only' \
+    'syntax:' '	@echo "make ran syntax" >>"$$RKT_HOOKS"' \
+    'smoke-build: syntax' \
+    'plain-build:' '	@echo "make ran plain-build" >>"$$RKT_HOOKS"' >"$app/Makefile"
 }
 app="$rkt_tmp/app"
 stand_in_app "$app"
@@ -193,7 +206,7 @@ wired() {
     cd "$app" || exit 98
     # shellcheck source=/dev/null
     . "$app/vendor/ReleaseKit/scripts/wiring-check" "$@"
-  ) >"$rkt_tmp/out" 2>&1 </dev/null
+  ) >"$rkt_tmp/out" 2>&1 <"${wired_input:-/dev/null}"
   rkt_status=$?
   set -e
 }
@@ -305,6 +318,35 @@ rkt_check "$sh_name: a packaging script that sources the release core: FAIL" \
   eval 'status_is 1 && rkt_says "FAIL  bin/release sources release-core.sh, not package-core.sh"'
 wired -- --release bin/nothing --approval-source none
 rkt_check "$sh_name: a script that isn't there: FAIL" eval 'status_is 1 && rkt_says "FAIL  bin/nothing isn'"'"'t there"'
+fi
+
+if [ -n "$every" ]; then
+: >"$RKT_HOOKS"
+: >"$rkt_tmp/makes"
+printf 'typed\n' >"$rkt_tmp/typed"
+wired_input="$rkt_tmp/typed"
+wired RKT_GATES=syntax RKT_JOBS=smoke-build -- --key-source none --names "Example Tool, example-tool"
+wired_input=""
+rkt_check "$sh_name: gates and package jobs that are .PHONY targets: ok, one make, which runs none of them and is given no input" \
+  eval 'status_is 0 && rkt_says "ok    each of bin/package'"'"'s gates and package jobs is a .PHONY target" && test "$(count "*" "$rkt_tmp/makes")" = 1 && test "$(count "*typed*" "$rkt_tmp/makes")" = 0 && test ! -s "$RKT_HOOKS"'
+wired RKT_GATES="syntax absent" RKT_JOBS="smoke-build plain-build listed-only" -- --key-source none --names "Example Tool, example-tool"
+rkt_check "$sh_name: one no target, one not .PHONY, one .PHONY with no rule: each named and no other, exit 1" \
+  eval 'status_is 1 && rkt_says "FAIL  no .PHONY target with a rule in the Makefile, so an earlier build'"'"'s file could ship: absent, plain-build, listed-only" && test "$(count "FAIL *")" = 1 && test ! -s "$RKT_HOOKS"'
+# Make prints the environment too, and macOS's awk, in a UTF-8 locale, quotes the
+# value it stops at.
+wired LC_ALL=en_US.UTF-8 RKT_ODD=$'\xff-made-up-secret' RKT_GATES="syntax absent" -- --key-source none --names "Example Tool, example-tool"
+rkt_check "$sh_name: a value in the environment that is no UTF-8: each held all the same, and none of it said" \
+  eval 'status_is 1 && rkt_says "file could ship: absent" && rkt_not_says made-up-secret'
+# shellcheck disable=SC2329 # run in the fork
+awk() { return 2; }
+wired RKT_GATES=syntax -- --key-source none --names "Example Tool, example-tool"
+unset -f awk
+rkt_check "$sh_name: an awk that fails: a FAIL line saying nothing was held, and the other checks still run" \
+  eval 'status_is 1 && rkt_says "FAIL  what make reads in the Makefile couldn'"'"'t be read" && test "$(count "FAIL *")" = 1 && rkt_says "ok    the key source: none"'
+: >"$rkt_tmp/makes"
+wired RKT_JOBS=absent -- --key-source none
+rkt_check "$sh_name: without the names, as make wiring-check's second run has none: not looked at, no make" \
+  eval 'status_is 0 && rkt_not_says ".PHONY" && test ! -s "$rkt_tmp/makes"'
 fi
 
 wired RKT_CALLS_OP=1 -- --key-source none --approval-source missing

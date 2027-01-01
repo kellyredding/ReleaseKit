@@ -79,6 +79,7 @@ rkw_package() {
     rk_die() { printf 'bin/package: %s\n' "$*" >&2; exit 1; }
   }
   rkw_settings bin/package
+  rkw_report targets "${RK_PACKAGE_GATES:-} ${RK_PACKAGE_JOBS:-}"
   rkw_report begin signing
   # shellcheck source=SCRIPTDIR/signing-env.sh
   builtin . "$RKW_DIR/signing-env.sh" 2>"$RKW_TMP/signing.err"

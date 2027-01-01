@@ -3,8 +3,10 @@
 # source this copy's cores, its settings load as the cores read them, its key
 # source and approval source load through the kit's loaders in the states the
 # app expects, and the words approving a release are held to its names as
-# bin/release holds them. releasekit.mk's make wiring-check runs it twice, in
-# place of an app's own tests that load either source:
+# bin/release holds them. Given --key-source and --names, it also holds
+# bin/package's gates and package jobs to its Makefile. releasekit.mk's make
+# wiring-check runs it twice, in place of an app's own tests that load either
+# source:
 #
 #   vendor/ReleaseKit/scripts/wiring-check [--sandbox] [--key-source STATE]
 #       [--approval-source STATE] [--names NAMES] [--other-apps NAMES]
@@ -210,7 +212,31 @@ rkw_state() {
 
 rkw_path() { if [[ "$1" == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$rkw_root" "$1"; fi; }
 
+# A gate or package job that is no .PHONY target with a rule is passed over once
+# a file has its name, and an old program ships. The database make prints holds
+# the whole environment, so it goes straight to awk and is never kept. MEASURED
+# (macOS 26.6): in a UTF-8 locale, awk stops at a byte that isn't it and prints
+# the rest of that value, so it reads bytes, and what it says is never shown.
+rkw_targets() {
+  local words bad
+  words="$(rkw_value package targets || true)"
+  [[ "$words" == *[![:space:]]* ]] || return 0
+  bad="$({ MAKEFLAGS='' make -C "$rkw_root" -pq .DEFAULT </dev/null 2>/dev/null || true; } | LC_ALL=C awk -v words="$words" '
+    /^# Files$/ { files = 1 }
+    !files { next }
+    /^# Not a target:$/ { skip = 1; next }
+    /^[^#\t][^=]*:/ { name = skip ? "" : substr($0, 1, index($0, ":") - 1); skip = 0; if (/: *[^ :]/) rule[name] = 1 }
+    /^#  Phony target/ { phony[name] = 1 }
+    /^#  commands to execute/ { rule[name] = 1 }
+    END { n = split(words, word); for (i = 1; i <= n; i++) if (!rule[word[i]] || !phony[word[i]]) print word[i] }' 2>/dev/null)" \
+    || { rkw_fail "what make reads in the Makefile couldn't be read, so no gate or package job was held to it"; return 0; }
+  if [[ -z "$bad" ]]; then rkw_ok "each of $rkw_package's gates and package jobs is a .PHONY target"
+  else rkw_fail "no .PHONY target with a rule in the Makefile, so an earlier build's file could ship: ${bad//$'\n'/, }"; fi
+}
+
 if [[ -n "$rkw_key" ]] && rkw_reach package "$(rkw_path "$rkw_package")" "$rkw_package" package-core.sh; then
+  # With the names only, so make wiring-check's two runs start one make.
+  [[ -z "${rkw_want_names+set}" ]] || rkw_targets
   if rkw_value package signing >/dev/null; then
     rkw_ok "$rkw_package's signing settings load"
     rkw_state "key source" "$(rkw_value package key-source || true)" "$rkw_key" "$(rkw_value package key-source-said || true)"

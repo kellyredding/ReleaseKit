@@ -1281,6 +1281,11 @@ names and hooks are read as at a release. One line for each check, `ok` or
   `release-core.sh`, and reads the app's settings as the cores do,
   `releasekit.conf` and `install.app.sh`'s shared names, and `bin/package`
   its signing settings too;
+- given `--names` as well as `--key-source`, as in the first of those runs, each
+  word of `RK_PACKAGE_GATES` and `RK_PACKAGE_JOBS` is a `.PHONY` target of the
+  app's `Makefile` with a recipe or prerequisites, since `make` leaves any other
+  alone once a file has its name, and an old program ships. One `make` reads the
+  `Makefile` for them all and runs nothing;
 - `RK_KEY_SOURCE_STATE` is `--key-source`'s once `rk_key_source_load` has
   loaded the key source as a signing with `op` does (`own`, `none`,
   `missing`, `writable`, `old`, `no-command` or `ready`), and

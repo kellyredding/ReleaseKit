@@ -347,7 +347,7 @@ rki_kept() {
 rki_way_back() {
   local rki_m="$1/manifest.json"
   rki_kept "$1" || return 1
-  rk_say "To go back to $(rki_describe "$(rki_manifest_field version "$rki_m")" "$(rki_manifest_field commit "$rki_m")" "$(rki_manifest_field dirty "$rki_m")"): bash $(rki_shown_path "$1/install.sh") --from $(rki_shown_path "$1/$RK_ASSET")"
+  rk_say "To go back to $(rki_describe "$(rki_manifest_field version "$rki_m")" "$(rki_manifest_field commit "$rki_m")" "$(rki_manifest_field dirty "$rki_m")"), the app only and never its data: bash $(rki_shown_path "$1/install.sh") --from $(rki_shown_path "$1/$RK_ASSET")"
 }
 # Usage: rki_says_signed MANIFEST: whether it is of a package signed with the
 # release identity. Packages from before manifests recorded the pin say op alone.

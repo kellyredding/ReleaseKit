@@ -245,7 +245,7 @@ released() {
 # Usage: way_back FOLDER WHAT [ROOT]: the line, by folder and "1.2.0 (…)"'s words.
 way_back() {
   local at="${3:-~/.example-tool}/packages/$1"
-  printf 'To go back to 1.2.0 (%s): bash %s/install.sh --from %s/%s' "$2" "$at" "$at" "$asset"
+  printf 'To go back to 1.2.0 (%s), the app only and never its data: bash %s/install.sh --from %s/%s' "$2" "$at" "$at" "$asset"
 }
 # Runs the line the last output printed, as a person pastes it.
 typed() { runs bash -c "$(sed -n 's/^To go back to [^:]*: //p' "$rkt_tmp/out") --no-register"; }

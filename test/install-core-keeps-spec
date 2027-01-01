@@ -418,7 +418,7 @@ for shell in "${rkt_shells[@]}"; do
   takes hhh
   takes iii
   rkt_check "a root folder with a space: each path quoted, one word" \
-    offers 'To go back to 1.2.0 (hhh): bash "$HOME/Example Tool/packages/previous/install.sh" --from "$HOME/Example Tool/packages/previous/'"$asset"'"'
+    offers 'To go back to 1.2.0 (hhh), the app only and never its data: bash "$HOME/Example Tool/packages/previous/install.sh" --from "$HOME/Example Tool/packages/previous/'"$asset"'"'
   typed
   rkt_check "...and pasted, it goes back" \
     eval 'test "$rkt_status" = 0 && cmp "$h/Example Tool/installed-manifest.json" "$builds/hhh/stage/example-tool/manifest.json"'

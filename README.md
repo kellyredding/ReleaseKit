@@ -1441,7 +1441,7 @@ Whenever `previous/` holds one, the line right under "… is installed." puts it
 back, pasted as it is:
 
 ```text
-To go back to 1.2.0 (0123456789ab): bash ~/.example-tool/packages/previous/install.sh --from ~/.example-tool/packages/previous/example-tool-darwin-arm64.tar.gz
+To go back to 1.2.0 (0123456789ab), the app only and never its data: bash ~/.example-tool/packages/previous/install.sh --from ~/.example-tool/packages/previous/example-tool-darwin-arm64.tar.gz
 ```
 
 It reads `1.2.0 (0123456789ab, uncommitted changes)` for a build with changes,

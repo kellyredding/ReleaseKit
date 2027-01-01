@@ -84,6 +84,8 @@ starts() {
 gate="$rkt_tmp/gate"
 new_gate() { rm -f "${gate:?}" "${gate:?}.waiting"; mkfifo "$gate"; }
 let_go() {
+  # MEASURED: bash 3.2 leaves a descriptor that is open on its old file.
+  exec 15>&-
   exec 15<>"$1"
   echo "go on" >&15
 }

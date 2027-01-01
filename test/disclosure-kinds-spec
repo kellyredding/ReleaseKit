@@ -28,6 +28,9 @@ desk='Zz Désk (two) No.1' host=zz-desk-two
 printf '%s\n' '#!/bin/bash' 'case "$2" in ComputerName) name="$SAMPLE_DESK" ;; *) name="$SAMPLE_HOST" ;; esac' \
   '[ "$name" != - ] || exit 1' 'printf "%s\n" "$name"' >"$rkt_tmp/bin/scutil"
 chmod 755 "$rkt_tmp/bin/scutil"
+# The short host name, a plain word: the check is to leave it alone.
+printf '%s\n' '#!/bin/bash' 'echo otter' >"$rkt_tmp/bin/hostname"
+chmod 755 "$rkt_tmp/bin/hostname"
 export PATH="$rkt_tmp/bin:$PATH" SAMPLE_DESK="$desk" SAMPLE_HOST="$host"
 
 app="$rkt_tmp/app"
@@ -222,6 +225,7 @@ finds "this machine" "its name" "at the $desk now"
 finds "this machine" "in another case, an accent's too" 'zz dÉsk (TWO) no.1'
 finds "this machine" "its name on its network" "me@$host:~"
 leaves "this machine" "what only reads like it as a pattern" 'Zz Désk two Nox1'
+leaves "this machine" "the short host name, a plain word" 'a sea otter'
 
 s=/Us
 s+=ers l=.loc
@@ -309,6 +313,14 @@ mkdir "$rkt_tmp/few"
 for program in git rg awk tr cat sed rm cp mkdir mktemp touch wc env bash; do ln -s "$(type -P "$program")" "$rkt_tmp/few/$program"; done
 rkt_run "$rkt_tmp" env "PATH=$rkt_tmp/few" "$shell" "$app/scripts/check-disclosure.sh"
 rkt_check "...and no program to ask: refused" unread
+printf 'fix: a\n\nssh %s\n' "$host" >"$app/a"
+look --message "$app/a"
+rkt_check "a name in a commit message: found" under "this machine" "the message:3"
+printf 'fine\n' >"$app/a"
+printf 'fine\n' >"$app/$host.txt"
+look
+rkt_check "a file named for this machine: found, by its number" \
+  eval 'under "this machine" "file 3: its name" && rkt_not_says "$host"'
 fresh 'rk_disclosure_kinds() { rk_disclosure_machine_names "this machine" "zz-desk-.*"; }'
 printf '%s\n' "$host" "$desk" >"$app/a"
 look
@@ -432,6 +444,8 @@ rkt_check "all an app vendors passes every kind, with nothing said to be fine" c
 rkt_check "README.md says a token is still found after what hides a word's start" \
   grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
 
+rkt_check "neither of this machine's names was ever printed" \
+  eval '! grep -qiF -e "$desk" -e "$host" "$rkt_tmp/everything"'
 rkt_check "nothing found was ever printed" eval '! LC_ALL=C grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
 rkt_check "nothing left in the temporary folder" test -z "$(ls "$TMPDIR")"
 

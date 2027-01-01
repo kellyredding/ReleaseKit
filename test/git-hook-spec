@@ -272,6 +272,9 @@ for shell in "${rkt_shells[@]}"; do
   commit "chore: join the two"
   rkt_check "$with: the commit that finishes a merge: refused by pre-commit" \
     eval 'refused && whole "pre-commit: ${merge_line#pre-merge-commit: }"'
+  rkt_run "$r" env RKT_CHECK_FAILS=--staged git commit -q -m "chore: join the two"
+  rkt_check "$with: ...and what the check for private details finds in it is said first" \
+    eval 'refused "stand-in check: found" && whole "$private_line" && rkt_not_says "$merge_says"'
 
   # The advice, followed as it is printed: abort, rebase, then fast-forward.
   echo "git-hook, the merge refusal's advice ($with)"
@@ -553,6 +556,13 @@ EOF
     eval 'grep -qx -- "--push origin" "$RKT_CHECK_LOG" && grep -q "^refs/heads/side $(at) refs/heads/side " "$RKT_CHECK_LOG"'
   rkt_run "$r" git push -q origin side
   rkt_check "$with: a clean push: goes through" eval 'test "$rkt_status" = 0 && test "$(git -C "$r.origin" rev-parse side)" = "$(at)"'
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "waive=${RK_NO_PRIVATE_LIST:-unset}" >>"$RKT_CHECK_LOG"' \
+    >"$r/scripts/check-disclosure.sh"
+  : >"$RKT_CHECK_LOG"
+  rkt_run "$r" env RK_NO_PRIVATE_LIST=1 git commit -q --allow-empty -m "fix: x"
+  rkt_check "$with: RK_NO_PRIVATE_LIST reaches the check from a commit, for a machine with no list" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -cx waive=1 "$RKT_CHECK_LOG")" = 2'
+  undo
   # A check that isn't there refuses: a missing file never turns it off.
   mv "$r/scripts/check-disclosure.sh" "$rkt_tmp/check-aside"
   nothing="scripts/check-disclosure.sh isn't here to run, so nothing was checked"
@@ -613,6 +623,8 @@ EOF
   rkt_check "$with: goes through, a file the app skips, by a glob" went_through
   add tools/words "$phase 2"
   rkt_check "$with: ...and by its name" went_through
+  add docs/e.md "task-1a2b and Stage 2"
+  rkt_check "$with: ...and Markdown, whatever the app's ids and its check refuse" went_through
   add spec/a.sh 'plan "Stage 2 not-yet"' "x=\"#{y} $phase 2\""
   rkt_check "$with: goes through, the strings of a file read in its comments alone" went_through
   add spec/a.sh "x=1  # $phase 2"

@@ -61,6 +61,8 @@ rkt_await() {
 rkt_has_lines() { [ "$(wc -l <"$1" | tr -d ' ')" -ge "$2" ]; }
 [ -z "${RKT_CALLER_TRAP:-}" ] || trap "$RKT_CALLER_TRAP" INT
 [ -z "${RKT_CD:-}" ] || cd "$RKT_CD"
+# With RKT_RMS, each rm the runner starts is noted in that file.
+[ -z "${RKT_RMS:-}" ] || rm() { echo "rm" >>"$RKT_RMS"; command rm "$@"; }
 # With RKT_FD9, the caller holds fd 9 open on that file; with RKT_XTRACE, it
 # runs traced.
 [ -z "${RKT_FD9:-}" ] || exec 9>>"$RKT_FD9"
@@ -267,6 +269,26 @@ if read -r line; then echo \"read: \$line\"; else echo 'no input'; fi"
   rkt_check "$v, every job passing: nothing on stderr" test ! -s "$rkt_tmp/err"
   rkt_check "$v, every job passing: the caller's INT trap as it was" \
     test "$(sed -n 2p "$RKT_CASE/result")" = ""
+
+  # A folder of logs used before: each old file, a link to nothing among them,
+  # is gone before its job starts. Where there is none, no rm is started.
+  sbs_case used
+  echo "9 9" >"$RKT_CASE/logs/a.status"
+  echo "+999999" >"$RKT_CASE/logs/b.groups"
+  ln -s "$RKT_CASE/nowhere" "$RKT_CASE/logs/c.status"
+  for name in a b c; do
+    job "$name" "test ! -e \"\$RKT_CASE/logs/$name.status\" -a ! -L \"\$RKT_CASE/logs/$name.status\" -a ! -e \"\$RKT_CASE/logs/$name.groups\""
+  done
+  : >"$RKT_CASE/rms"
+  RKT_RMS="$RKT_CASE/rms" sbs_run "$RKT_CASE/logs" a b c
+  rkt_check "$v, logs used before: each old status and groups file gone before its job starts" test "$rkt_status" = 0
+  rkt_check "$v, logs used before: one rm for each job that had one" test "$(wc -l <"$RKT_CASE/rms" | tr -d ' ')" = 3
+  sbs_case unused
+  job a 'true'
+  : >"$RKT_CASE/rms"
+  RKT_RMS="$RKT_CASE/rms" sbs_run "$RKT_CASE/logs" a
+  rkt_check "$v, logs never used: no rm is started" \
+    eval 'test "$rkt_status" = 0 -a ! -s "$RKT_CASE/rms"'
 
   sbs_case order
   # The slow one ends only once the quick one's line is out.

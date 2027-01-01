@@ -516,6 +516,19 @@ EOF
   commit "chore: x"
   rkt_check "$with: every line that breaks a rule is named" refused "two.txt:2: " "two.txt:4: "
   undo
+  mkdir -p "$rkt_tmp/hook-tmp$repos"
+  echo fine >"$r/left.txt"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" env TMPDIR="$rkt_tmp/hook-tmp$repos" git commit -q -m "fix: x"
+  rkt_check "$with: a commit that reads its lines goes through, its folder under TMPDIR" went_through
+  echo "$phase 2" >>"$r/left.txt"
+  git -C "$r" add -A
+  before="$(at)"
+  rkt_run "$r" env TMPDIR="$rkt_tmp/hook-tmp$repos" git commit -q -m "fix: x"
+  rkt_check "$with: ...one more is refused" refused "left.txt:2: "
+  rkt_check "$with: neither leaves anything there" test -z "$(ls -A "$rkt_tmp/hook-tmp$repos")"
+  undo
 
   echo "git-hook, the check for private details ($with)"
   repo

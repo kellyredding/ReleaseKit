@@ -15,7 +15,8 @@
 # for its gate and the targets it covers, by tree (by commit too for a gate
 # RK_GATE_BY_COMMIT names), kit, toolchain and time, never for a tree with
 # changes; and bin/install-test trusting the real home's record for this tree,
-# and only that. PATH holds nothing but the system's, and HOME is a sandbox.
+# and only that. PATH holds nothing but the system's and a stand-in shellcheck,
+# and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-gate-record-spec.XXXXXX")"
@@ -36,7 +37,8 @@ fi
 rkt_part_snapshot "$rkt_tmp/snapshot"
 snapshot="$rkt_snapshot_dir"
 rkt_sandbox_home
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+rkt_fake_shellcheck "$rkt_tmp/tools"
+export PATH="$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT MAKELEVEL MAKEFLAGS
 app="$rkt_tmp/app"
 rkt_sample_app "$snapshot" "$app"
@@ -410,6 +412,10 @@ rkt_check "a record its group may write: 1" test "$rkt_status" = 1
 chmod 600 "$record"
 has check RK_TOOLS=tar
 rkt_check "another toolchain than the record's: 1" test "$rkt_status" = 1
+ln -sf /usr/bin/false "$rkt_tmp/tools/shellcheck"
+has check
+rkt_check "another shellcheck since the record, which RK_TOOLS doesn't name: 1" test "$rkt_status" = 1
+rkt_fake_shellcheck "$rkt_tmp/tools"
 rkt_run "$app" make historic
 rkt_git -C "$app" commit -q --amend -m "the spec's gates, amended"
 has check
@@ -447,6 +453,7 @@ it="$rkt_tmp/it"
 mkdir -p "$it/bin" "$it/no-record-home"
 printf '#!/bin/dash\n[ "$1 $2" = "auth status" ]\n' >"$it/bin/gh"
 chmod +x "$it/bin/gh"
+rkt_fake_shellcheck "$it/bin"
 cp -R "$app" "$it/dirty-app"
 : >"$it/dirty-app/untracked"
 cp -R "$app" "$it/later-app"

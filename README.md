@@ -135,6 +135,11 @@ An app moving from 0.11 changes what this touches:
   runs, where some apps left the second out, or half of it. An app deletes its
   own and sets `RK_WIRING_NAMES`, `RK_WIRING_APPROVES` and `RK_WIRING_REFUSES`.
   One that sets `RK_APPROVAL_OTHER_APPS` sets `RK_WIRING_OTHER_APPS` too.
+- **`make scripts-lint` is the kit's** ("In every app"), and finds the scripts
+  itself, where an app kept a list or had no such check. An app deletes its
+  own, adds the target to its `make check`, and fixes what `shellcheck` finds
+  in the scripts nobody linted before, in the commit that vendors the release.
+  Checks then need `shellcheck` wherever they run, and stop at once without it.
 - **A Swift app's `update` and `doctor` come from a library,
   `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
   forwarder and exec bash with it itself. The app depends on
@@ -998,6 +1003,7 @@ An app moving from 0.4 changes what each of these touches:
   source hook gets the key another way
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
+- `shellcheck` wherever an app's checks run, for `make scripts-lint`
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
 - `rg` (ripgrep) for a release, which checks the app's files, its archive and what
   it publishes with it for private details, and for an app that checks its
@@ -1075,8 +1081,8 @@ RK_WIRING_NAMES = Example Tool, example-tool
 RK_WIRING_APPROVES = release Example Tool
 RK_WIRING_REFUSES = release it now
 
-check: lint releasekit-check wiring-check
-	@$(RK_GATE_PASSED) lint releasekit-check wiring-check
+check: lint releasekit-check wiring-check scripts-lint
+	@$(RK_GATE_PASSED) lint releasekit-check wiring-check scripts-lint
 ```
 
 - **`make releasekit-check`** runs `vendor/ReleaseKit/bin/check`, and the
@@ -1138,6 +1144,16 @@ check: lint releasekit-check wiring-check
   turned on, and passes.
 - **`make wiring-check`** holds the app to its wiring to the kit ("An app's
   wiring check", below), and the app's `make check` runs it.
+- **`make scripts-lint`** runs `shellcheck` over every shell script git tracks,
+  and the app's `make check` runs it. It finds them by their first line, a
+  shell's `#!` or a `# shellcheck shell=bash`, and by the names `.sh` and
+  `.bash`, so `install.sh` and the git hooks are among them, and no app keeps a
+  list. It leaves out a folder named `vendor`, whose own repository lints it.
+  What a script may break says so in the script (`# shellcheck disable=…`): a
+  `.shellcheckrc` and `SHELLCHECK_OPTS` count for nothing. With no script found
+  it fails. Without `shellcheck`, `make check` and `make full-check` stop before
+  their first check, as does a release that runs one; a target that only builds
+  never asks for it.
 - **Everything make runs is marked a test** (`RK_SANDBOX=1`, exported to every
   target), so an install one reaches goes only into a sandboxed `HOME`, or is
   refused. So a target never runs `install.sh` to install the app on this
@@ -1169,8 +1185,10 @@ check: lint releasekit-check wiring-check
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
 
-An app's own target named `hooks` or `wiring-check` stops make, saying its line
-to delete, so neither stands in for the other unseen.
+An app's own target named `hooks`, `wiring-check` or `scripts-lint` stops make,
+saying its line to delete, so neither stands in for the other unseen. A
+Makefile in a folder below includes the fragment too, by its own path, for
+`GH_GIT` and `RK_CLEAN_ENV`.
 
 ### An app's wiring check
 
@@ -2845,10 +2863,11 @@ server-test:
   it: macOS's version and build, Xcode's folder (`DEVELOPER_DIR`, else
   `xcode-select -p`), `TOOLCHAINS`, the SDK's path and build, `swift
   --version`'s first line, and each of `RK_TOOLS`, then `make`, which the kit
-  runs every gate with, when `RK_TOOLS` leaves it out, where it resolves,
+  runs every gate with, and `shellcheck`, which `make scripts-lint` runs, when
+  `RK_TOOLS` leaves it out, where it resolves,
   links followed, with that file's size and time (`none` when it isn't
-  there); a tool named twice is held once. So no app names `make` in
-  `RK_TOOLS` for its records' sake.
+  there); a tool named twice is held once. So no app names `make` or
+  `shellcheck` in `RK_TOOLS` for its records' sake.
 - **Trusted only for its tree, as it is now.** `bin/release` trusts a gate
   of `RK_RELEASE_GATES`, and `bin/package` a gate of `RK_PACKAGE_GATES`, when
   a record for `HEAD`'s tree, the tree clean, is of that target or covers it
@@ -3805,8 +3824,9 @@ a build tool's daemon.
    why ("What a build is given").
 10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
     app"), set `RK_INSTALL_TEST_ARGS`, `RK_WIRING_NAMES`, `RK_WIRING_APPROVES`
-    and `RK_WIRING_REFUSES`, and wire `make check` to run `releasekit-check`
-    and `wiring-check` alongside the app's own checks, side by side through
+    and `RK_WIRING_REFUSES`, and wire `make check` to run `releasekit-check`,
+    `wiring-check` and `scripts-lint` alongside the app's own checks, side by
+    side through
     `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
     there are several, never a runner of its own (a Crystal app's specs
     through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
@@ -3925,7 +3945,7 @@ reaches ReleaseKit.
 | `RK_COMMIT_ID_EXAMPLES` | git hooks, set in the app's half | no (none) | made-up ids that pass, a bash array |
 | `RK_COMMIT_SKIP_FILES` | git hooks, set in the app's half | no (none) | globs of files whose added lines aren't read, a bash array |
 | `RK_COMMIT_COMMENT_FILES` | git hooks, set in the app's half | no (none) | globs of files whose added lines are read in their comments alone, a bash array |
-| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` too, which the kit runs gates with, listed or not ("A gate's record") |
+| `RK_TOOLS` | package | no | commands its checks and build need, beyond the core's; a gate's record holds where each resolves, and `make` and `shellcheck` too, which the kit runs gates with, listed or not ("A gate's record") |
 | `RK_PACKAGE_GATES` | package | no (none) | its checks before signing, make targets (words: letters, digits, `.`, `_`, `-`; never `build` or `releasekit-update`), each run as `make --no-print-directory TARGET` beside the build and `releasekit-update`, unless a gate's record says it passed on this very tree ("Packaging", "A gate's record"); `make` joins the tools the preflight checks |
 | `RK_PACKAGE_JOBS` | package | no (none) | its builds: a make target for each program and bundle it ships, whose paths `rk_build` prints, and for one only `rk_after_build` runs (a smoke test's, say), in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the others, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, named with its log, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |

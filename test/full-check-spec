@@ -21,7 +21,8 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 
 rkt_sandbox_home
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+rkt_fake_shellcheck "$rkt_tmp/tools"
+export PATH="$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT MAKELEVEL MAKEFLAGS MFLAGS
 
 # The stand-in app: the kit's scripts, the runner and the guard where

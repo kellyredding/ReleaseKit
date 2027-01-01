@@ -36,6 +36,16 @@ refuses "a variable the gates read, set empty in the environment" 1 \
 refuses "make told to ignore failing commands, in MAKEFLAGS" 1 \
   "bin/release: the checks wouldn't run as their Makefile says: make was told to ignore failing commands. Unset MAKEFLAGS, then release again." \
   "${signing[@]}" MAKEFLAGS=i bin/release --dry-run
+mv "$fakebin/shellcheck" "$rkt_tmp/shellcheck"
+: >"$RKT_HOOKS"
+refuses "no shellcheck, which make check needs" 1 \
+  "bin/release: shellcheck is missing, and the app's checks need it. Run: brew install shellcheck" \
+  "${signing[@]}" bin/release --dry-run
+rkt_check "...refused before the check beside it ran" \
+  eval 'test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every"'
+refuses "...and one that names it in RK_TOOLS" 1 "bin/package: 'shellcheck' is not installed. Run: brew install shellcheck" \
+  "${signing[@]}" RK_TOOLS=shellcheck bin/release --dry-run
+mv "$rkt_tmp/shellcheck" "$fakebin/shellcheck"
 rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one bin/release --dry-run
 rkt_check "a variable the Makefile doesn't name, set: the release goes on, every gate run" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'

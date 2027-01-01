@@ -482,6 +482,7 @@ rkt_fakes() {
   mkdir -p "$dir" "$rkt_tmp/logs"
   export RKT_LOGS="$rkt_tmp/logs"
   rkt_link_fakes "$dir" || rkt_write_fakes "$dir"
+  rkt_fake_shellcheck "$dir"
   export RKT_IDENTITY="Sample Tool Release Signing"
   export RKT_CERT="sample-tool's stand-in certificate"
   RKT_PIN="$(printf '%s' "$RKT_CERT" | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
@@ -493,6 +494,10 @@ rkt_fakes() {
   export RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/list"
   rkt_keychains_reset
 }
+
+# A shellcheck in DIR that passes anything: releasekit.mk stops an app's make
+# check without one. Usage: rkt_fake_shellcheck DIR
+rkt_fake_shellcheck() { mkdir -p "$1" && ln -sf /usr/bin/true "$1/shellcheck"; }
 
 # DIR's gh, op, security and codesign as hard links to RKT_SHARED_FAKES's; 1,
 # leaving none in DIR, when there are none to link or the volume can't.

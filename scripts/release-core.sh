@@ -441,6 +441,12 @@ else
     while IFS= read -r rkr_line; do rk_say "$rkr_line"; done <<<"$(rk_gate_said_trusted "${rkr_trusted[@]}")"
   fi
   if (( ${#rkr_run[@]} > 0 )); then
+    # releasekit.mk stops such a check at once, but not those started beside it.
+    case " ${rkr_run[*]} " in
+      *" check "* | *" full-check "* | *" scripts-lint "*)
+        command -v shellcheck >/dev/null \
+          || rk_die "shellcheck is missing, and the app's checks need it. Run: brew install shellcheck" ;;
+    esac
     rkr_named=()
     for rkr_word in "${rkr_run[@]}"; do rkr_named+=("make $rkr_word"); done
     if (( ${#rkr_trusted[@]} == 0 )); then rkr_which="every check"; else rkr_which="every other check"; fi

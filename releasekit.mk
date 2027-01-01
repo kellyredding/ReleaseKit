@@ -97,6 +97,22 @@ full-check:
 releasekit-xcode-components:
 	@$(RK_MK_DIR)/../../bin/package --xcode-components
 
+# A machine without shellcheck is told before an app's first check, not by
+# scripts-lint after the others. `make` alone is told at its first recipe
+# (RK_GATE_ENVIRONMENT), since its goal is known only once every line is read.
+RK_MK_LINTING := check full-check scripts-lint
+RK_MK_NO_SHELLCHECK :=
+ifeq ($(RK_MK_DIR),vendor/ReleaseKit)
+ifneq ($(if $(MAKECMDGOALS),$(filter $(RK_MK_LINTING),$(MAKECMDGOALS)),alone),)
+ifeq ($(shell command -v shellcheck 2>/dev/null),)
+RK_MK_NO_SHELLCHECK = $(error shellcheck is missing, and this app's checks need it. Run: brew install shellcheck)
+endif
+endif
+endif
+ifneq ($(MAKECMDGOALS),)
+$(RK_MK_NO_SHELLCHECK)
+endif
+
 # The tree as the first make here found it, read once, as it reads this file:
 # its commit and the tree's id when clean ("COMMIT TREE"). Exported, so the
 # makes a gate starts in this folder inherit it rather than read it again; a
@@ -119,7 +135,8 @@ endif
 # rather than take a default the Makefile exported as set from outside.
 # RK_SWEEP_FOLDERS counts as one of them, named or not.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_GATE_ENVIRONMENT = $(strip $(foreach rk_mk_var,$(RK_GATE_VARIABLES) $(filter-out $(RK_GATE_VARIABLES),RK_SWEEP_FOLDERS),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
+RK_GATE_ENVIRONMENT = $(if $(filter $(RK_MK_LINTING),$(.DEFAULT_GOAL)),$(if $(MAKECMDGOALS),,$(RK_MK_NO_SHELLCHECK)))$(strip \
+  $(foreach rk_mk_var,$(RK_GATE_VARIABLES) $(filter-out $(RK_GATE_VARIABLES),RK_SWEEP_FOLDERS),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
 endif
 export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names
@@ -143,19 +160,22 @@ releasekit-gate-why:
 # What each app once wrote for itself. Each is a :: rule, so make stops at an
 # app's own rule of the same name, wherever the include sits, where of two :
 # rules the later one wins with a warning.
-.PHONY: hooks wiring-check
+.PHONY: hooks wiring-check scripts-lint
 # make's own words for it ("both : and :: entries") name only the rule it read
 # last, so first a look at the text, which misses a name a variable holds.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check)( [^:=]*)?:([^=]|$$)' \
+RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check|scripts-lint)( [^:=]*)?:([^=]|$$)' \
   /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST)) | /usr/bin/cut -d : -f 1,2}
 ifneq ($(RK_MK_OWN),)
-$(error ReleaseKit makes hooks and wiring-check for every app. Delete the app's own, at $(RK_MK_OWN))
+$(error ReleaseKit makes hooks, wiring-check and scripts-lint for every app. Delete the app's own, at $(RK_MK_OWN))
 endif
 endif
 
 hooks::
 	@$(RK_MK_DIR)/scripts/hooks-on
+
+scripts-lint::
+	@$(RK_MK_DIR)/scripts/scripts-lint
 
 # The app's names, and a message that approves its release and one that
 # doesn't, each as it is, with no quotes ("An app's wiring check"):

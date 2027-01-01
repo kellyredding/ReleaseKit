@@ -62,9 +62,10 @@ rk_gate_kit() {
 
 # What the app's checks and build depend on beyond the commit, one fact a line:
 # macOS, Xcode's folder, TOOLCHAINS, the SDK, swift, and each of RK_TOOLS, then
-# each tool the kit itself runs a gate with (rk_gate_kit_tools) that RK_TOOLS
-# leaves out, where it resolves, links followed, with that file's size and
-# time; a tool named twice, once. A tool that isn't there is "none".
+# each tool the kit itself runs a gate with (rk_gate_kit_tools) and shellcheck,
+# where RK_TOOLS leaves it out: where it resolves, links followed, with that
+# file's size and time; a tool named twice, once. A tool that isn't there is
+# "none". shellcheck isn't in rk_gate_kit_tools, which a build's preflight needs.
 # Usage: rk_gate_toolchain
 rk_gate_kit_tools="make"
 rk_gate_toolchain() {
@@ -76,7 +77,7 @@ rk_gate_toolchain() {
   # Captured whole: piped to head, swift could die of SIGPIPE under pipefail.
   rkg_said="$(swift --version 2>/dev/null || true)"
   printf 'swift %s\n' "${rkg_said%%$'\n'*}"
-  for rkg_tool in ${RK_TOOLS:-} $rk_gate_kit_tools; do
+  for rkg_tool in ${RK_TOOLS:-} $rk_gate_kit_tools shellcheck; do
     [[ "$rkg_seen" != *" $rkg_tool "* ]] || continue
     rkg_seen+="$rkg_tool "
     rkg_path="$(command -v "$rkg_tool" 2>/dev/null || true)"

@@ -396,7 +396,9 @@ if $rkp_preflight || ! $rkp_preflighted; then
   (( ${#rkp_gates[@]} + ${#rkp_package_jobs[@]} == 0 )) || rkp_more_tools+=" $rk_gate_kit_tools"
   # shellcheck disable=SC2086 # RK_TOOLS is a list of words
   for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
-    command -v "$rkp_cmd" >/dev/null || rk_die "'$rkp_cmd' is not installed."
+    ! command -v "$rkp_cmd" >/dev/null || continue
+    [[ "$rkp_cmd" != shellcheck ]] || rk_die "'shellcheck' is not installed. Run: brew install shellcheck"
+    rk_die "'$rkp_cmd' is not installed."
   done
   # Asked every time, never trusting a stamp, though a pass is stamped for the
   # build targets that run --xcode-components.

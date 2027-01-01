@@ -782,7 +782,8 @@ says how in its README commit.
   from the same list, so a tool the kit adds never goes unfingerprinted for
   an app that leaves it out of `RK_TOOLS`; a tool named twice is held once,
   in `RK_TOOLS`'s order then the kit's, so an app that lists `make` keeps its
-  records. A record, its folder and the store are trusted and written only when they are
+  records. It holds `shellcheck` too, which isn't in that list, since a machine
+  that only builds needs none. A record, its folder and the store are trusted and written only when they are
   this user's alone and no link, as `releasekit-update`'s build folder is.
   `bin/install-test` packages under a sandboxed `HOME`, so it copies the
   real home's records for `HEAD`'s tree into the sandbox's store, checking the real
@@ -799,6 +800,12 @@ says how in its README commit.
   look at the Makefiles' text says the app's line first; add a new target's name
   there as well. An app can't give such a target a prerequisite, which
   `forwarder-test` needs, so the older targets stay `:` rules.
+- `make scripts-lint` runs `shellcheck` with `--norc` and no `SHELLCHECK_OPTS`,
+  since a `.shellcheckrc` in any folder above the checkout counts otherwise,
+  the person's home among them, and a gate would pass by it. That `shellcheck` is
+  there is asked as `releasekit.mk` is read, for an app's checks alone. The specs'
+  stand-in app runs `make check` too, so a spec that does has one on its `PATH`
+  (`rkt_fake_shellcheck`).
 - `bin/package` runs its gates, the app's builds (`RK_PACKAGE_JOBS`),
   `rk_build` and `releasekit-update` through `rk_side_by_side`, so it defines
   `rk_job`; an app's own `rk_job`, which an app may define at the top of

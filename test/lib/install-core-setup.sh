@@ -6,8 +6,30 @@
 # hooks and a fake lsregister, and (install_core_keeps_setup) builds signed with a
 # stand-in identity. The spec sets rkt_tmp and sources helpers.sh before this.
 
+# What it reads, as cat says it, without starting cat.
+rkt_text() {
+  local text=""
+  IFS= read -r -d '' text || true
+  printf '%s' "$text"
+}
+# A file of stand-ins for lib/in-shell.sh: those of BASE, and the functions it
+# reads, which come in their place. Usage: standing_in FILE BASE <<LINES
+standing_in() { { printf '%s\n' "$(<"$2")"; rkt_text; } >"$1"; }
+# What each such file here begins with: the file tools unpack into an empty folder
+# alone, and link only to a whole path, where the installer names a folder.
+IFS= read -r -d '' folder_forms <<'EOF' || true
+tar() {
+  [ "$#${1:-}${3:-}" = 4-xzf-C ] || { rkt_real tar "$@"; return; }
+  rkt_tool mkdir "$4/unpacked" && rkt_tool tar -xzf "$2" -C "$4/unpacked" \
+    && rkt_tool mv "$4/unpacked/example-tool" "$4/example-tool" && rkt_tool rmdir "$4/unpacked"
+}
+ln() { case "$#${!#}" in 2*/) rkt_tool ln "$1" "$2${1##*/}" ;; *) rkt_tool ln "$@" ;; esac; }
+EOF
+
 # The stand-in's installer, with LINEs of install.app.sh after its names.
 # Usage: assembled FILE [LINE]...
+install_core="$(<"$rkt_root/scripts/install-core.sh")"
+case "$install_core" in '#!'*) install_core="${install_core#*$'\n'}" ;; esac
 assembled() {
   local file="$1"
   shift
@@ -16,8 +38,7 @@ assembled() {
     printf '%s\n' 'RK_TOOL="example-tool"' 'RK_REPO="example/example-tool"' \
       'RK_ASSET="example-tool-darwin-arm64.tar.gz"' 'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14'
     [ $# -eq 0 ] || printf '%s\n' "$@"
-    sed '1{/^#!/d;}' "$rkt_root/scripts/install-core.sh"
-    printf '}\n'
+    printf '%s\n}\n' "$install_core"
   } >"$file"
 }
 install_sh="$rkt_tmp/install.sh"
@@ -134,7 +155,7 @@ install_core_release_setup() {
   full_archive "$rkt_tmp/full" one two
   stage="$rkt_tmp/full/stage/example-tool"
   for b in example-helper example-other; do cp "$stage/bin/example-tool" "$stage/bin/$b"; done
-  printf '#!/bin/sh\n' >"$stage/skills/one/run.sh"
+  printf '#!/bin/dash\n' >"$stage/skills/one/run.sh"
   chmod 755 "$stage/skills/one/run.sh"
   ln -s SKILL.md "$stage/skills/one/README.md"
   rearchive
@@ -172,32 +193,38 @@ releases() {
 stamps() { (cd "$h" && find . -exec stat -f '%N %i %Fm %Lp' {} +) | LC_ALL=C sort; }
 
 # Builds signed with a stand-in release identity, ad hoc ones, and what installs
-# them into $h under $shell, each a person's own way: takes, released, piped,
-# typed. The spec sets h and shell. A build is its commit, whose archive and
-# install.sh are in $builds/COMMIT. Usage: install_core_keeps_setup
+# them into $h under $shell, each a person's own way: takes, released, typed. Each
+# installer is a process of its own with its tools as functions, so the spec starts
+# lib/in-shell.sh before this; $signing is a file of the two it calls beside them,
+# codesign and gh, whose latest release is the build $HOME/latest names. The spec
+# sets h and shell. A build is its commit, whose archive and install.sh are in
+# $builds/COMMIT. Usage: install_core_keeps_setup
 install_core_keeps_setup() {
   builds="$rkt_tmp/builds"
   asset=example-tool-darwin-arm64.tar.gz
-  signing="$rkt_tmp/signing"
-  mkdir -p "$signing" "$builds"
-  cat >"$signing/codesign" <<'EOF'
-#!/bin/bash
-for a in "$@"; do
-  case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
-done
-case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+  signing="$rkt_tmp/signing.sh"
+  mkdir -p "$builds"
+  {
+    printf '%s\nrkt_builds=%q rkt_asset=%q\n' "$folder_forms" "$builds" "$asset"
+    rkt_text <<'EOF'
+codesign() {
+  local rkt_a
+  for rkt_a in "$@"; do
+    case "$rkt_a" in --extract-certificates=*) printf 'the stand-in certificate' >"${rkt_a#--extract-certificates=}0" ;; esac
+  done
+  case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+}
+gh() {
+  local rkt_f
+  case "$1 $2" in
+    "release view") echo v1.2.0 ;;
+    "release download")
+      while [ "$1" != --dir ]; do shift; done
+      for rkt_f in "$rkt_asset" "$rkt_asset.sha256"; do cp "$rkt_builds/$(<"$HOME/latest")/$rkt_f" "$2/$rkt_f"; done ;;
+  esac
+}
 EOF
-  # The latest release: the build $HOME/latest names.
-  { printf '#!/bin/bash\nbuilds=%q asset=%q\n' "$builds" "$asset"
-    cat <<'EOF'
-case "$1 $2" in
-  "auth status") ;;
-  "release view") echo v1.2.0 ;;
-  "release download") while [ $# -gt 0 ]; do [ "$1" != --dir ] || cp "$builds/$(cat "$HOME/latest")/$asset"* "$2/"; shift; done ;;
-esac
-EOF
-  } >"$signing/gh"
-  chmod +x "$signing/codesign" "$signing/gh"
+  } >"$signing"
   stand_in_pin="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
 }
 # COMMIT's build, its installer ending in a line of its own, so no two are the
@@ -221,18 +248,17 @@ build() {
   assembled "$dir/install.sh" "$@"
   echo "# the installer of $commit" >>"$dir/install.sh"
 }
-# Usage: runs COMMAND...: in the sandbox $h, `bash` there being $shell.
+# Usage: runs INSTALL-SH [OPTION]...: in the sandbox $h, under $shell, with what
+# $stand_ins names, or $signing, in place of a tool.
 runs() {
-  mkdir -p "$h" "$rkt_tmp/shell"
-  ln -sf "$shell" "$rkt_tmp/shell/bash"
-  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="${first_on_path:-}$rkt_tmp/shell:$signing:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
-    LANG=en_US.UTF-8 "$@"
+  mkdir -p "$h"
+  rkt_in_shell "$shell" "$h" /usr/bin:/bin:/usr/sbin:/sbin "${stand_ins:-$signing}" "$@"
 }
 # Usage: takes COMMIT [OPTION]...: its own installer, --from its archive.
 takes() {
   local commit="$1"
   shift
-  runs bash "$builds/$commit/install.sh" --from "$builds/$commit/$asset" --no-register "$@"
+  runs "$builds/$commit/install.sh" --from "$builds/$commit/$asset" --no-register "$@"
 }
 # Usage: released COMMIT [OPTION]...: it is the latest release, installed as one.
 released() {
@@ -240,15 +266,26 @@ released() {
   shift
   mkdir -p "$h"
   echo "$commit" >"$h/latest"
-  runs bash "$builds/$commit/install.sh" --no-register "$@"
+  runs "$builds/$commit/install.sh" --no-register "$@"
 }
 # Usage: way_back FOLDER WHAT [ROOT]: the line, by folder and "1.2.0 (…)"'s words.
 way_back() {
   local at="${3:-~/.example-tool}/packages/$1"
   printf 'To go back to 1.2.0 (%s), the app only and never its data: bash %s/install.sh --from %s/%s' "$2" "$at" "$at" "$asset"
 }
-# Runs the line the last output printed, as a person pastes it.
-typed() { runs bash -c "$(sed -n 's/^To go back to [^:]*: //p' "$rkt_tmp/out") --no-register"; }
+# Runs the command of a way-back line in a shell of its own, as a person pastes it,
+# `bash` there being $shell with what an install has here. Usage: pasted LINE
+pasted() {
+  printf '%s --no-register\n' "${1#*: }" >"$rkt_tmp/pasted.sh"
+  printf 'bash() { rkt_in_shell_exec %q "$HOME" "$PATH" %q "$@"; }\n' "$shell" "${stand_ins:-$signing}" >"$rkt_tmp/pasting.sh"
+  rkt_in_shell "$shell" "$h" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/pasting.sh" "$rkt_tmp/pasted.sh"
+}
+# The same of the line the last output printed.
+typed() {
+  local line said=""
+  while IFS= read -r line; do case "$line" in "To go back to "*) said="$line" ;; esac; done <"$rkt_tmp/out"
+  pasted "$said"
+}
 # What the packages folder $kept holds, "NAME=COMMIT" words, a folder with no
 # whole package of a build made here, and anything else there, by name alone.
 packages() {

@@ -10,9 +10,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-installer-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -24,16 +25,15 @@ echo "release-core: the installer's pin and names"
 installer_as_it_was="$(cat "$app/install.app.sh")"
 installer_pins() {
   printf '%s\n' "$installer_as_it_was" "$@" >"$app/install.app.sh"
-  "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-  rkt_git -C "$app" commit -qam "install.app.sh: $1"
-  rkt_git -C "$app" push -q origin main
+  rkt_assemble
+  rkt_landed "install.app.sh: $1"
   rm -rf "${app:?}/dist"
 }
 installer_pins 'RK_RELEASE_SHA1="0123456789ABCDEF0123456789ABCDEF01234567"'
 : >"$RKT_HOOKS"
 refuses "an install.sh pinned to another certificate than the release's" 1 \
   "bin/release: install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but this release is signed and verified against $RKT_PIN (RK_RELEASE_SHA1 in bin/lib/app.sh): point both at one certificate, then run vendor/ReleaseKit/bin/assemble." \
-  "${signing[@]}" bin/release --fresh --dry-run
+  "${signing[@]}" RKT_RELEASE_GATES="check spec-check" bin/release --dry-run
 rkt_check "an install.sh pinned to another certificate: refused before the checks" eval '! grep -q "^checks" "$RKT_HOOKS"'
 # One install.app.sh, one full run: the installer pinned to the release's
 # certificate, and the app's name set there alone, both read from that run.

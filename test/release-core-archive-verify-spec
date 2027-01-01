@@ -10,9 +10,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-verify-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -34,7 +35,7 @@ rkt_check "rk_verify refusing: the archive is not marked checked" test ! -e "$ap
 # The refused run left its archive unmarked, as just checked. Marked as checked
 # for HEAD, as a passing dry run marks it, the next run reuses the archive and
 # still runs rk_verify on it.
-rkt_git -C "$app" rev-parse HEAD >"$app/dist/.checked-commit"
+printf '%s\n' "$rkt_ready_commit" >"$app/dist/.checked-commit"
 : >"$RKT_HOOKS"
 refuses "a failing command in rk_verify" 1 "the app's own checks of the archive stopped the release" \
   "${signing[@]}" RKT_VERIFY=fail-first bin/release --dry-run

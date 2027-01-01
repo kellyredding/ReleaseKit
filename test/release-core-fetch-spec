@@ -9,9 +9,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-fetch-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -20,9 +21,9 @@ echo "release-core: the main binary's version, and fetch"
 # --- The main binary's version -------------------------------------------------
 
 refuses "the main binary at a version other than VERSION's" 1 "sample-tool reports 'sample-tool 9.9.9', not 'sample-tool 0.0.1'" \
-  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 9.9.9" bin/release --fresh --dry-run
+  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 9.9.9" bin/release --dry-run
 refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1', not 'sample-tool 0.0.1'" \
-  "${signing[@]}" RKT_TOOL_SAYS="0.0.1" bin/release --fresh --dry-run
+  "${signing[@]}" RKT_TOOL_SAYS="0.0.1" bin/release --dry-run
 
 # --- fetch=curl ----------------------------------------------------------------
 
@@ -30,8 +31,7 @@ refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1'
 conf_as_it_was="$(cat "$app/releasekit.conf")"
 conf_says() {
   printf '%s\n%s\n' "$conf_as_it_was" "$1" >"$app/releasekit.conf"
-  rkt_git -C "$app" commit -qam "releasekit.conf: $1"
-  rkt_git -C "$app" push -q origin main
+  rkt_landed "releasekit.conf: $1"
   rm -rf "${app:?}/dist"
 }
 conf_says fetch=curl

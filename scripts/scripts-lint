@@ -14,8 +14,11 @@ rksl_app="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 rksl_die() { echo "scripts-lint: $1" >&2; exit 1; }
 command -v shellcheck >/dev/null 2>&1 || rksl_die "shellcheck is missing. Run: brew install shellcheck"
 
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ended.sh"
 rksl_files="$(mktemp "${TMPDIR:-/tmp}/releasekit-scripts-lint.XXXXXX")"
-trap 'rm -f "${rksl_files:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -f "${rksl_files:?}"'
 cd "$rksl_app"
 # A shell that points git at another repository would have that one's scripts listed.
 # shellcheck disable=SC2046 # names, a word each
@@ -47,3 +50,4 @@ printf './%s\0' "${rksl_scripts[@]}" \
     /bin/dash -c 'said="$(shellcheck --norc -x "$@" 2>&1)" || { printf "%s\n" "$said"; exit 1; }' _ \
   || rksl_die "shellcheck didn't pass every one of ${#rksl_scripts[@]} scripts, as the lines above say"
 echo "scripts-lint: shellcheck passed all ${#rksl_scripts[@]} scripts"
+rk_done

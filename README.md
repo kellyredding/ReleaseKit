@@ -221,6 +221,15 @@ An app moving from 0.11 changes what this touches:
   for an app that reaches one copy of ReleaseKit by a link, as two apps in one
   repository do. An app with a repository to itself changes nothing: its
   `RK_ROOT` is followed as before.
+- **A script of the kit's that dies partway fails** ("A script that cleans up
+  after itself"), where macOS's own bash ended it with 0: packaging, a release,
+  an install, signing and every check, among them the installer and forwarder
+  tests. An app changes a hook of its own that ends one of them with `exit 0`,
+  an `rk_approve` above all, which now refuses: it returns instead. An
+  assembled `install.sh` holds `ended.sh` too, and a script of the app's that
+  sources `keystore-new.sh` ends with it, as `keystore-core.sh`'s always has.
+  The app's own scripts with an `EXIT` trap have the same fault until they end
+  the same way.
 
 What it adds, each additive:
 
@@ -2718,6 +2727,34 @@ With every job passing, the last line is
 `4 jobs passed side by side in 38 s`; after a stop it adds
 `; stopped: NAMES` before the logs.
 
+### A script that cleans up after itself
+
+Under macOS's own bash, a script with `set -e` and an `EXIT` trap that dies of
+an unset variable, a missing sourced file, a write to a readonly or a syntax
+error ends with 0: whatever ran it goes on as if it had passed. Every script of
+ReleaseKit's with a clean-up ends through `scripts/ended.sh`, and an app's own
+can:
+
+```bash
+. "$root/vendor/ReleaseKit/scripts/ended.sh"
+tmp=""
+rk_on_exit '[ -z "$tmp" ] || rm -rf "${tmp:?}"'   # in place of trap … EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/example.XXXXXX")"
+# …
+rk_done                                           # last of all
+```
+
+- **`rk_on_exit CLEANUP`** runs `CLEANUP`, a function or a line of commands,
+  however the script ends, with its status in `rk_end_status`. A second call
+  replaces the first. `CLEANUP`'s own status changes nothing, but an `exit` in
+  it is the script's.
+- **`rk_done [STATUS]`** ends the script, with 0 by default, and is the only way
+  to end one with 0 after `rk_on_exit`: a bare `exit 0`, or reaching the end
+  without it, is a failure, said in one line, so a forgotten one shows at the
+  first run. Any other status, Ctrl-C and a signal end it as they always did.
+- **A subshell** is judged by its own `rk_on_exit` when it calls one, and is as
+  it always was when it doesn't.
+
 ### Every check at once
 
 `make full-check`, from `releasekit.mk`, runs every check an app names in the
@@ -3224,10 +3261,16 @@ list under `HOME`.
 ReleaseKit's specs use, from `vendor/ReleaseKit/scripts/sandbox-home.sh`:
 
 ```bash
+. "$root/vendor/ReleaseKit/scripts/ended.sh"
 . "$root/vendor/ReleaseKit/scripts/sandbox-home.sh"
-trap 'rm -rf "${tmp:?}"; rk_sandbox_guard' EXIT
+rk_on_exit 'rm -rf "${tmp:?}"; rk_sandbox_guard'
 rk_sandbox_home "$tmp/home"
+# … the test, then, last of all:
+rk_done
 ```
+
+`ended.sh` is what keeps a test that dies partway from passing ("A script that
+cleans up after itself").
 
 - **`rk_sandbox_home DIR`** reads this machine's search list, makes `DIR` a
   home with `Library/Preferences` and an empty
@@ -3249,7 +3292,7 @@ rk_sandbox_home "$tmp/home"
 - **`rk_sandbox_list_same`** returns 0 when this machine's list is as it was
   read and still names its login keychain (or there is no sandbox), 1
   otherwise, saying nothing.
-- **`rk_sandbox_guard`**, last in the test's `EXIT` trap, exits 1 when it
+- **`rk_sandbox_guard`**, last in the test's clean-up, exits 1 when it
   isn't, saying so, whatever the test's own status; otherwise that status
   stands.
 
@@ -3318,7 +3361,7 @@ it got some other way.
   removes it with its folder. Give the script's `TMPDIR` back once it
   returns.
 - **After a `remote` key, `rk_signing_done SIGNING signed|failed [MESSAGE]`,**
-  once, last of all, from the script's EXIT trap once its key file and
+  once, last of all, from the script's clean-up once its key file and
   folder are gone, with how the signing ended. It runs the key source's
   `rk_key_done` in a subshell under `set -e`, ignores its status and leaves
   the script's `set -e` as it found it. After a `local` key there is nothing
@@ -3333,20 +3376,20 @@ it got some other way.
 
 ```bash
 . "$root/vendor/ReleaseKit/scripts/signing-env.sh"
+. "$root/vendor/ReleaseKit/scripts/ended.sh"
 example_fetch() {
   op read --account "$account" --out-file "$work/key.p12" "$item/key.p12" >/dev/null || return
   example_password="$(op read --account "$account" "$item/password")" || return
 }
 example_finish() {
-  local status=$?
   rm -rf "${work:?}"
   [[ "${RK_KEY_VIA:-}" == remote ]] || return 0
-  if (( status == 0 )); then rk_signing_done example-signing signed
+  if (( rk_end_status == 0 )); then rk_signing_done example-signing signed
   else rk_signing_done example-signing failed "the build failed"; fi
 }
 RK_KEY_VIA=""
 work="$(mktemp -d "${TMPDIR:-/tmp}/example-build.XXXXXX")"
-trap example_finish EXIT
+rk_on_exit example_finish
 example_tmpdir="${TMPDIR:-/tmp}"
 export TMPDIR="$work"
 rk_signing_obtain example-signing "example-tool for the other platform" "commit $commit" example_fetch "$work/key.p12"
@@ -3354,6 +3397,8 @@ TMPDIR="$example_tmpdir"
 if [[ "$RK_KEY_VIA" == remote ]]; then
   example_password="$RK_KEY_PASSWORD" RK_KEY_PASSWORD=""
 fi
+# … the build, then, last of all:
+rk_done
 ```
 
 Before anything slow, it may ask whether anything could sign at all

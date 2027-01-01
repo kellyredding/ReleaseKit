@@ -191,7 +191,7 @@ app="$rkt_tmp/app"
 kit="$app/vendor/ReleaseKit"
 mkdir -p "$app/bin" "$kit/bin" "$kit/scripts" "$kit/test"
 cp "$rkt_root/bin/install-test" "$kit/bin/install-test"
-for name in sandbox-home settings gates; do cp "$rkt_root/scripts/$name.sh" "$kit/scripts/$name.sh"; done
+for name in sandbox-home settings gates ended; do cp "$rkt_root/scripts/$name.sh" "$kit/scripts/$name.sh"; done
 echo "the app's installer" >"$app/install.sh"
 cat >"$app/bin/package" <<'EOF'
 #!/bin/dash

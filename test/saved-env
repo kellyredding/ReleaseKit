@@ -12,6 +12,8 @@
 # The value is found as it is, in UTF-16, and in a gzip file (an Xcode log).
 set -euo pipefail
 
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$(cd "$(dirname "$0")/.." && pwd)/scripts/ended.sh"
 rkse_folders=()
 while [[ $# -gt 0 && "$1" != -- ]]; do
   rkse_folders+=("$1")
@@ -21,7 +23,8 @@ done
 shift
 
 rkse_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-saved-env.XXXXXX")"
-trap 'rm -rf "${rkse_tmp:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkse_tmp:?}"'
 : >"$rkse_tmp/start"
 rkse_value="planted-$(uuidgen)"
 RELEASEKIT_PLANTED_VALUE="$rkse_value" "$@" || exit
@@ -83,3 +86,4 @@ for rkse_folder in "${rkse_folders[@]}"; do
 done
 if $rkse_failed; then exit 1; fi
 echo "saved-env: none holds the environment it was built in"
+rk_done

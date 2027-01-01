@@ -29,6 +29,8 @@ rkit_app="$(cd "$rkit_vendored/../.." && pwd)"
 . "$rkit_vendored/scripts/settings.sh"
 # shellcheck source=SCRIPTDIR/../scripts/gates.sh
 . "$rkit_vendored/scripts/gates.sh"
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$rkit_vendored/scripts/ended.sh"
 
 rkit_ready="${RK_INSTALL_TEST_ARCHIVE:-}"
 if [[ -n "$rkit_ready" ]]; then
@@ -56,7 +58,8 @@ rkit_real_home() {
 rkit_real="$(rkit_real_home)"
 
 rkit_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-test.XXXXXX")"
-trap 'rm -rf "${rkit_tmp:?}"; rk_sandbox_guard' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkit_tmp:?}"; rk_sandbox_guard'
 rk_sandbox_home "$rkit_tmp/home"
 # The kit's test marker, as every harness sets it: an install under it goes
 # only into a sandboxed HOME, which this is.
@@ -111,3 +114,4 @@ if [[ -n "$rkit_certificate" ]]; then
 fi
 "$rkit_vendored/test/installer" --install-sh "$rkit_app/install.sh" --archive "$rkit_archive" \
   --pass --no-register ${rkit_pinned[@]+"${rkit_pinned[@]}"} "$@"
+rk_done

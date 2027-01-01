@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034,SC2153 # the app's settings, and what its hook reads
-# The installer's core. bin/vendor assembles an app's install.sh from its
-# install.app.sh and this file, in that order, inside one { … }, so bash reads
+# The installer's core. bin/vendor assembles an app's install.sh from ended.sh,
+# its install.app.sh and this file, in that order, inside one { … }, so bash reads
 # all of it before running any: piped in, a cut-off download or a command
 # reading stdin would otherwise end the script partway through an install.
 #
@@ -492,7 +492,7 @@ rki_cleanup() {
   if $rki_locked && ! cmp -s "$rki_next/manifest.json" "$rki_record"; then rki_remove_kept "$rki_next" || true; fi
   rki_way_back "$rki_packages/installed" >&2 || rki_way_back "$rki_packages/previous" >&2 || true
 }
-trap rki_cleanup EXIT
+rk_on_exit rki_cleanup
 
 # This script, copied before anything can change the file it runs from. Piped
 # in, it has none, and its package isn't kept.
@@ -746,7 +746,7 @@ if [[ -z "$rki_from" && -z "$rki_repairs" ]] && ! $rki_force \
   if [[ -z "$rki_repairs" ]] && ! $rki_preview; then
     rk_say "${rki_green}$RK_DISPLAY_NAME is up to date: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")${rki_nc}"
     rki_installed=true
-    exit 0
+    rk_done
   fi
 fi
 
@@ -825,7 +825,7 @@ if $rki_preview; then
   else
     rk_say "Preview only: nothing was changed. Run without --preview to install."
   fi
-  exit 0
+  rk_done
 fi
 rk_say ""
 
@@ -1226,4 +1226,4 @@ if declare -F rk_next_step >/dev/null; then
   (set -e; export RK_INSTALL_OWNS_PRIVACY=true RK_RESTART_NEEDED="$rki_restart_needed"; rk_next_step)
   set -e
 fi
-exit 0
+rk_done

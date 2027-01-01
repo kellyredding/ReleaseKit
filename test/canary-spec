@@ -255,7 +255,7 @@ rkt_check "...shown with the compiler's words alone, none of the script's own" \
 # A kit with the var canary's program gone, and no more in it than is read.
 missing="$rkt_tmp/missing"
 mkdir -p "$missing/scripts" "$missing/Lint/Canary"
-ln "$canary" "$missing/scripts/canary"
+ln "$canary" "${canary%/*}/ended.sh" "$missing/scripts/"
 ln "$app/vendor/ReleaseKit/Lint/Canary/task-tuple.swift" "$missing/Lint/Canary/task-tuple.swift"
 stand_ins
 mv "$fake/task-tuple.run" "$fake/unused"

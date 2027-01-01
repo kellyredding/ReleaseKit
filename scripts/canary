@@ -15,6 +15,8 @@
 # Usage: canary
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$here/scripts/ended.sh"
 [[ $# -eq 0 ]] || { echo "usage: canary" >&2; exit 2; }
 
 # The seconds a compile and a run get: far past the second or so each takes, so
@@ -115,9 +117,11 @@ rkcn_within() {
 
 # The traps before the folder: a signal between the two would leave it behind.
 tmp=""
-trap '[[ -z "$tmp" ]] || rm -rf "${tmp:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit '[[ -z "$tmp" ]] || rm -rf "${tmp:?}"'
 # MEASURED (GNU Make 3.81): a stopped make signals its recipe a second time,
 # which ended the removal partway, so the first leaves the rest ignored.
+# shellcheck disable=SC2329 # run by the traps below
 rkcn_stop() {
   # TERM stands for any of the three: a perl that has only just started still
   # ignores the SIGINT bash started it with.
@@ -205,3 +209,4 @@ for shape in tuple var; do
 done
 
 [[ "$unknown" == 0 ]] || { echo "canary: whether this Swift is affected isn't known for every shape, so this is no pass." >&2; exit 1; }
+rk_done

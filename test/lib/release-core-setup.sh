@@ -62,6 +62,7 @@ printf '%s\n' \
   '  case "${RKT_APPROVE:-}" in' \
   '    refuse) return 1 ;;' \
   '    die) rk_die "the app says no" ;;' \
+  '    ends) exit 0 ;;' \
   '    record) RK_RECORD_LINE="Released on the app'"'"'s own check, by ${RKT_APPROVER:-no one}." ;;' \
   '    named) rk_refuse_unless_named "${RKT_MESSAGE-$RKT_WORDS}" "$RKT_WORDS" "message m-0001" ;;' \
   '    one-text) rk_words_name_app "$RKT_WORDS" || rk_refuse_unnamed "the question" "it approves another app'"'"'s release." ;;' \

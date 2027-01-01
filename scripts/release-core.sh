@@ -96,6 +96,8 @@ rkr_began="$(date +%s)"
 . "$rkr_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
 . "$rkr_dir/artifacts.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkr_dir/ended.sh"
 # shellcheck source=SCRIPTDIR/gates.sh
 . "$rkr_dir/gates.sh"
 # shellcheck source=SCRIPTDIR/side-by-side.sh
@@ -245,12 +247,10 @@ case "${RK_APPROVAL_SOURCE_STATE:-}" in
     fi ;;
 esac
 # Called bare, not in an if or a ||, so set -e holds inside the hook too; the
-# trap says why the run ended however the hook ends it.
+# clean-up says why the run ended however the hook ends it, an exit 0 included.
 if declare -F rk_approve >/dev/null; then
-  rkr_approving=true
-  trap '$rkr_approving && { echo "bin/release: not approved; nothing was tagged or published." >&2; }' EXIT
+  rk_on_exit 'echo "bin/release: not approved; nothing was tagged or published." >&2'
   rk_approve "$dry_run" "$RK_TOOL" "$version"
-  rkr_approving=false
   trap - EXIT
 else
   # Nothing else approves it: a person's yes at the terminal, never an agent.
@@ -324,7 +324,8 @@ rkr_put_right="Put right what it says above, then release again."$'\n'"    The a
 # The tag's message is whole once the approval has run, so it is searched before
 # the slow parts: the one to be made, or an earlier run's, not yet pushed.
 rkr_texts="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-release-text.XXXXXX")"
-trap 'rm -rf "${rkr_texts:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkr_texts:?}"'
 rkr_tag_message="$rkr_texts/tag-message"
 if [[ -z "$rkr_tag_commit" ]]; then
   {
@@ -363,7 +364,7 @@ fi
 
 if [[ "$rkr_release_state" == complete && "$rkr_tag_commit" == "$rkr_head" ]]; then
   rk_say "$RK_DISPLAY_NAME $version is already released from ${rkr_head:0:12}: https://github.com/$RK_REPO/releases/tag/$tag"
-  exit 0
+  rk_done
 fi
 
 # The platform, the tools and the signing settings, refused here rather than
@@ -484,7 +485,8 @@ fi
 
 rk_say "Verifying the archive"
 rkr_verify="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-verify.XXXXXX")"
-trap 'rm -rf "${rkr_verify:?}" "${rkr_texts:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkr_verify:?}" "${rkr_texts:?}"'
 (cd "$rkr_dist" && shasum -a 256 -c "$RK_ASSET.sha256" >/dev/null) || rk_die "checksum does not match"
 # Before it is unpacked, and for a dry run's and a reused archive too.
 bash scripts/check-disclosure.sh --archive "$rkr_dist/$RK_ASSET" </dev/null >&2 \
@@ -720,7 +722,7 @@ if $dry_run; then
   rk_say "The release description would be:"
   echo
   cat "$rkr_notes"
-  exit 0
+  rk_done
 fi
 
 # --- Tag and publish -------------------------------------------------------
@@ -746,4 +748,4 @@ else
 fi
 
 rk_say "Released $tag: https://github.com/$RK_REPO/releases/tag/$tag"
-exit 0
+rk_done

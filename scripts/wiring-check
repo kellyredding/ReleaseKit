@@ -51,6 +51,8 @@ rkw_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$rkw_dir/approval.sh"
 # shellcheck source=SCRIPTDIR/sandbox-home.sh
 . "$rkw_dir/sandbox-home.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkw_dir/ended.sh"
 
 rkw_usage() {
   [[ -z "${1:-}" ]] || echo "wiring-check: $1" >&2
@@ -97,7 +99,8 @@ done
 rkw_root="${rkw_root:-$PWD}"
 
 rkw_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-wiring-check.XXXXXX")"
-trap 'rm -rf "${rkw_tmp:?}"; rk_sandbox_guard' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkw_tmp:?}"; rk_sandbox_guard'
 if $rkw_sandbox; then
   # The caller's installed key and approval sources count here, as at a
   # release (the check loads a source, never asks it for anything), so they
@@ -254,3 +257,4 @@ if $rkw_release_wanted && rkw_reach release "$(rkw_path "$rkw_release")" "$rkw_r
 fi
 
 (( rkw_failed == 0 )) || exit 1
+rk_done

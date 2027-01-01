@@ -43,6 +43,8 @@ rkt_check "the approval hook refusing: no check ran" test "$(grep -c '^checks' "
 rkt_check "the refusal is the last line" \
   last_line_is "bin/release: not approved; nothing was tagged or published."
 tip_never_said NOT_APPROVED "not approved; nothing was tagged or published."
+refuses "the approval hook ending the run with 0" 1 "not approved; nothing was tagged or published" \
+  env RKT_APPROVE=ends bin/release
 refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
   env RKT_APPROVE=die bin/release
 : >"$RKT_HOOKS"

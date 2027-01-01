@@ -413,6 +413,22 @@ says how in its README commit.
   `PATH` at every call, never `SECONDS`: a test's fake `sleep` returns at once
   and never moves `SECONDS`, so a test on a made-up clock would sit out the
   whole real wait.
+- A script that cleans up calls `rk_on_exit` (`ended.sh`), never `trap … EXIT`,
+  and ends with `rk_done`: MEASURED (`/bin/bash` 3.2), under `set -e` a shell
+  with an `EXIT` trap that dies of an unset variable, a syntax error, a write to
+  a readonly or a missing sourced file ends with 0, and `$?` in the trap is 0
+  too, where bash 5.3 ends 1 or 2. So a status is never read back in a clean-up:
+  `rk_end_status` is 0 only when `rk_done` was reached. The message that it
+  ended partway comes after the clean-up, as a write to a closed terminal could
+  end the shell before it. `scripts/git-hook` and `disclosure-core.sh` keep a
+  guard of their own, one holding an app's half to setting no trap, the other
+  being taken as one lone file. `test/ended-spec` holds every other script an
+  app takes to this, and counts them.
+- A list a check or a signing acts on is taken whole, with its status, into a
+  variable of its own line, and split by `rk_list_whole`, never read from
+  `< <(…)`, whose status is lost, nor from a `<<<`: MEASURED (`/bin/bash` 3.2),
+  a here-string with no file to open for it says so and skips its loop, and
+  `set -e` goes on.
 - `op-ask.sh` holds only `rk_op_` and `RK_OP_` names, its locals' too, none
   after a letter, digit or `_`; reads none of the app's settings; calls
   nothing outside itself but `date`, `sleep`, `mktemp`, `tail` and `rm`; sets

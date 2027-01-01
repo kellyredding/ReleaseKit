@@ -179,6 +179,14 @@ rkt_check "a command failing inside the hook: set -e holds there, and the signin
 rkt_check "a command failing inside the hook: nothing was signed" \
   test "$(grep -c -- '--sign' "$rkt_tmp/logs/codesign" 2>/dev/null || true)" = 0
 
+# An unset name ends the signing's shell, which macOS's bash would then end 0, and
+# packaging would take for signed.
+: >"$rkt_tmp/logs/codesign"
+signs "a name no one set, once the key is here" dies --
+rkt_check "a name no one set, once the key is here: the signing ends 1, never 0" test "$rkt_status" = 1
+rkt_check "a name no one set, once the key is here: nothing was signed, and it is reported as failed, once" \
+  test "$(rkt_calls codesign)/$(grep -c '^key done' "$RKT_HOOKS")/$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 0/1/1
+
 # The report sees the caller's TMPDIR, never the signing's own folder, which
 # is gone by then, however the key source ended.
 caller_tmp="$rkt_tmp/caller-tmp"

@@ -100,7 +100,7 @@ kit="$app/vendor/ReleaseKit"
 small_app() {
   mkdir -p "$app/bin" "$kit/scripts" "$app/Sources/App" "$app/Tests/AppTests" "$app/Other"
   cp -R "$rkt_root/Lint" "$kit/Lint"
-  cp "$rkt_root/scripts/sweep" "$kit/scripts/sweep"
+  cp "$rkt_root/scripts/sweep" "$rkt_root/scripts/ended.sh" "$kit/scripts/"
   ln "$RKT_SWEEP_SHARED/package" "$app/bin/package"
   echo v0.0.0 >"$kit/VERSION"
   printf '%s\n' 'releasekit-sweep:' '	@vendor/ReleaseKit/scripts/sweep $(RK_SWEEP_FOLDERS)' >"$app/Makefile"

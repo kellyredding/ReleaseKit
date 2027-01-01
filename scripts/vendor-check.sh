@@ -81,8 +81,9 @@ rkv_pin_line() {
 }
 
 # The assembly: a header, then the app's fetch setting, its pin when
-# install.app.sh names a certificate, install.app.sh and install-core.sh, each
-# less its shebang, inside one { … }. Usage: rkv_assemble PIN-LINE > FILE
+# install.app.sh names a certificate, ended.sh, which the core ends by,
+# install.app.sh and install-core.sh, each less its shebang, inside one { … }.
+# Usage: rkv_assemble PIN-LINE > FILE
 rkv_assemble() {
   local tag
   tag="$(rkv_tag)"
@@ -95,6 +96,7 @@ rkv_assemble() {
     '{' \
     "rki_fetch=$(rk_setting fetch "$rkv_app")   # releasekit.conf's fetch"
   [[ -z "$1" ]] || printf '%s\n' "$1"
+  cat "$rkv_vendor/scripts/ended.sh"
   sed '1{/^#!/d;}' "$rkv_app/install.app.sh"
   sed '1{/^#!/d;}' "$rkv_vendor/scripts/install-core.sh"
   printf '}\n'
@@ -182,9 +184,12 @@ case "$rkv_mode" in
     rkv_sums="$rkv_vendor/SHA256SUMS"
     [[ -f "$rkv_sums" ]] || { echo "vendor-check: vendor/ReleaseKit/SHA256SUMS is missing; vendor again" >&2; exit 1; }
     rkv_tag="$(rkv_tag || true)"
+    # shellcheck source=SCRIPTDIR/ended.sh
+    . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ended.sh"
     rkv_listed="$(mktemp "${TMPDIR:-/tmp}/releasekit-listed.XXXXXX")"
     rkv_found="$(mktemp "${TMPDIR:-/tmp}/releasekit-found.XXXXXX")"
-    trap 'rm -f "${rkv_listed:?}" "${rkv_found:?}"' EXIT
+    # shellcheck disable=SC2016 # expanded as it ends
+    rk_on_exit 'rm -f "${rkv_listed:?}" "${rkv_found:?}"'
     # One shasum over every listed file that is there, its sums in the list's
     # order in $rkv_found; a process per file is the slow way. When it can't
     # read one, each file is summed alone below, so the refusal is the same.
@@ -291,6 +296,7 @@ case "$rkv_mode" in
     else
       echo "vendor-check: vendor/ReleaseKit is ReleaseKit $rkv_tag's; install.sh is the app's own"
     fi
+    rk_done
     ;;
   *) rkv_usage ;;
 esac

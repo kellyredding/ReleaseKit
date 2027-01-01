@@ -82,6 +82,8 @@ it_absolute() {
 }
 it_here="$(it_absolute "${BASH_SOURCE[0]}")"
 it_here="${it_here%/*}"
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$it_here/../scripts/ended.sh"
 while [ $# -gt 0 ]; do
   case "$1" in
     --wrapped) wrapped="${2:?--wrapped needs true or false}"; shift ;;
@@ -141,10 +143,11 @@ archive="$(it_absolute "$archive")"
 # Under TMPDIR by name: macOS's mktemp alone ignores it.
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-installer.XXXXXX")"
 it_passed=false
+# shellcheck disable=SC2329 # run as it ends
 it_cleanup() {
   if $it_passed; then rm -rf "${sandbox:?}"; fi
 }
-trap it_cleanup EXIT
+rk_on_exit it_cleanup
 
 home="$sandbox/home"
 fresh="$sandbox/fresh-home"
@@ -633,3 +636,4 @@ it_ok "7 every kept path is as seeded; launchctl, lsregister and security were n
 
 it_passed=true
 echo "installer: ${install_sh##*/} passes"
+rk_done

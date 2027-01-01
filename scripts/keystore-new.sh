@@ -27,6 +27,8 @@ rkkn_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$rkkn_dir/signing-env.sh"
 # shellcheck source=SCRIPTDIR/keystore.sh
 . "$rkkn_dir/keystore.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkkn_dir/ended.sh"
 
 rkkn_who="${0##*/}"
 [[ $# -eq 0 ]] || { echo "$rkkn_who: takes no arguments" >&2; exit 2; }
@@ -52,7 +54,8 @@ case "$rkkn_taken" in
 esac
 
 rkkn_work="$(mktemp -d "${TMPDIR:-/tmp}/${RK_TOOL:-releasekit}-new-key.XXXXXX")"
-trap 'rm -rf "${rkkn_work:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkkn_work:?}"'
 rkkn_keystore="$rkkn_work/keystore.p12"
 # Usage: rkkn_die MESSAGE
 rkkn_die() { echo "$rkkn_who: $*" >&2; exit 1; }
@@ -111,3 +114,4 @@ echo "SHA-256 certificate fingerprint:"
 echo "$rkkn_made"
 echo "lower case, no colons:"
 printf '%s\n' "$rkkn_made" | tr -d ':' | tr '[:upper:]' '[:lower:]'
+rk_done

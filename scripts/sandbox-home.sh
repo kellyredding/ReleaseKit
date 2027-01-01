@@ -5,7 +5,7 @@
 # machine's. This machine's list is read before the sandbox is made and again
 # by the guard; reading it is all the test does to it. Sourced by the test:
 #
-#   trap 'rm -rf "${tmp:?}"; rk_sandbox_guard' EXIT
+#   rk_on_exit 'rm -rf "${tmp:?}"; rk_sandbox_guard'      ended.sh's, with rk_done last
 #   rk_sandbox_home "$tmp/home"           before anything that signs
 #
 # Sets RK_SANDBOX_REAL_HOME (HOME as it was) and RK_SANDBOX_REAL_LIST (this
@@ -57,7 +57,7 @@ rk_sandbox_list_same() {
     && grep -qF "\"$RK_SANDBOX_REAL_HOME/Library/Keychains/login.keychain-db\"" <<<"$rk_sandbox_now"
 }
 
-# Last in the test's EXIT trap, so a test that ends early still checks: exits
+# Last in the test's clean-up, so a test that ends early still checks: exits
 # 1, saying so, when rk_sandbox_list_same fails, whatever the test's own
 # status; otherwise that status stands.
 rk_sandbox_guard() {

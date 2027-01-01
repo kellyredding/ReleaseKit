@@ -41,6 +41,8 @@ rksp_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$rksp_kit/scripts/side-by-side.sh"
 # shellcheck source=SCRIPTDIR/../scripts/lock.sh
 . "$rksp_kit/scripts/lock.sh"
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$rksp_kit/scripts/ended.sh"
 
 rksp_usage() {
   echo "usage: spec-split [--processes N] [--beside TARGET]... [--together FILE]... [--build-dir DIR] [--tmpdir DIR] [--build-only | --run-only]" >&2
@@ -176,10 +178,10 @@ rksp_interrupt() {
   trap '' INT TERM HUP
   if [ -n "$rksp_quiet" ]; then sed -n '/^Interrupted/p' "$rksp_quiet" >&2 || true; fi
   rksp_clean
-  trap - "$1"
+  trap - EXIT "$1"
   kill -s "$1" "$$"
 }
-trap rksp_clean EXIT
+rk_on_exit rksp_clean
 trap 'rksp_interrupt INT' INT
 trap 'rksp_interrupt TERM' TERM
 trap 'rksp_interrupt HUP' HUP
@@ -223,7 +225,7 @@ if [ "$rksp_half" != --run-only ]; then
 fi
 if [ "$rksp_half" = --build-only ]; then
   printf '%s\n' "${RK_CHECK_RUN:-}" >"$rksp_stamp"
-  exit 0
+  rk_done
 fi
 
 # A JUnit report's examples, a line each: FILE:LINE, a tab, its seconds (none
@@ -537,4 +539,4 @@ if [ -s "$rksp_run/mismatch" ]; then
   ' "$rksp_run/mismatch" >&2
   exit 1
 fi
-exit "$rksp_failed"
+rk_done "$rksp_failed"

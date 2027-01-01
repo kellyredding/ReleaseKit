@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329 # each check is run by its number, and the clean-up as it ends
 # Holds an app's update command to RULES.md's rule 13: a copy of the app's
 # built program, alone in a sandbox folder with a stand-in releasekit-update
 # beside it, is run as `PROGRAM update WORDS`. Nothing is installed, and
@@ -205,6 +206,8 @@ fi
 fw_here="${BASH_SOURCE[0]%/*}"
 [[ "${BASH_SOURCE[0]}" == */* ]] || fw_here=.
 fw_here="$(cd "${fw_here:-/}" && pwd)"
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$fw_here/../scripts/ended.sh"
 
 # The reader, `stand-in-reader TEST WAIT LOG SAID [alone|group SIGNAL]`, run by
 # the stand-in helper, waits for the program to settle: ended, or each process
@@ -579,7 +582,7 @@ fw_passed=false
 fw_cleanup() {
   if $fw_passed; then rm -rf "${fw_sandbox:?}"; fi
 }
-trap fw_cleanup EXIT
+rk_on_exit fw_cleanup
 
 fw_ok() { printf 'ok    %s\n' "$*"; }
 fw_fail() {
@@ -1104,3 +1107,4 @@ if [ "$fw_only" -le 1 ]; then
 else
   echo "forwarder: ${fw_program##*/} passes checks $fw_only to 10 only (--only-check)"
 fi
+rk_done

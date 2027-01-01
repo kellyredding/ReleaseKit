@@ -8,6 +8,8 @@
 # Usage: sweep FOLDER...   (releasekit.mk passes RK_SWEEP_FOLDERS)
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$here/scripts/ended.sh"
 rksw_die() { echo "sweep: $*" >&2; exit 1; }
 
 (( $# > 0 )) || rksw_die "no folder to look in: name the app's Swift folders in RK_SWEEP_FOLDERS, in its Makefile. Nothing was swept."
@@ -24,9 +26,11 @@ done
 
 # The traps before the folder: a signal between the two would leave it behind.
 tmp=""
-trap '[[ -z "$tmp" ]] || rm -rf "${tmp:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit '[[ -z "$tmp" ]] || rm -rf "${tmp:?}"'
 # A stopped make signals its recipe a second time, which would end the removal
 # partway, so the first leaves the rest ignored.
+# shellcheck disable=SC2329 # run by the traps below
 rksw_stop() { trap '' INT TERM HUP; exit "$1"; }
 trap 'rksw_stop 130' INT
 trap 'rksw_stop 143' TERM
@@ -143,3 +147,4 @@ if [[ -s "$tmp/missed" ]]; then
 fi
 (( status == 0 )) || rksw_die "the lines above hold a shape Swift miscompiles at -O."
 echo "sweep: ${#files[@]} Swift files hold neither shape Swift miscompiles at -O"
+rk_done

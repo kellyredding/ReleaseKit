@@ -38,7 +38,7 @@ assembled() {
     printf '%s\n' 'RK_TOOL="example-tool"' 'RK_REPO="example/example-tool"' \
       'RK_ASSET="example-tool-darwin-arm64.tar.gz"' 'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14'
     [ $# -eq 0 ] || printf '%s\n' "$@"
-    printf '%s\n}\n' "$install_core"
+    printf '%s\n%s\n}\n' "$(<"$rkt_root/scripts/ended.sh")" "$install_core"
   } >"$file"
 }
 install_sh="$rkt_tmp/install.sh"

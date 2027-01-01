@@ -36,6 +36,7 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 #   via X         the hook sets RK_KEY_VIA to X
 #   midfail       a command in the hook fails before it would answer remote
 #   remotefail    a command in the hook fails once it has answered remote
+#   dies          the hook reads a name no one set once it has answered remote
 #   machine       the hook runs rk_signing_at_machine, as a hook falling back does
 # rk_key_done first logs what it finds of the signing's keychain, on disk and
 # on the list ("at report: on disk no, listed 0"), and last the TMPDIR it sees
@@ -95,6 +96,7 @@ case "$RKT_HOOK" in
   via) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA="$RKT_HOOK_ARG" RK_KEY_PASSWORD=stand-in; } ;;
   midfail) rk_key_source() { false; printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
   remotefail) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; false; } ;;
+  dies) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; echo "$rkt_never_set"; } ;;
 esac
 . "$RKT_SCRIPTS/sign.sh"
 rk_sign "$@"

@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016,SC2034,SC2154 # each eval'd check, and each way to end, is expanded when it runs
 # scripts/ended.sh: a shell with a clean-up of its own that dies never ends 0, as
 # macOS's bash would have it, under /bin/bash and this bash; a deliberate end, a
-# signal and a subshell are as they were. Each way to end is a fork (lib/in-fork.sh)
+# signal and a subshell are as they were. Then that every script an app takes ends
+# by it, and an assembled install.sh too. Each way to end is a fork (lib/in-fork.sh)
 # but a syntax error and a signal, which need a shell of their own.
 set -euo pipefail
 unset BASH_ENV
@@ -94,5 +95,82 @@ done
 runs_alone "trap 'exit 130' INT; kill -INT \$\$; sleep 5; rk_done"
 rkt_check "a trap of the script's own for Ctrl-C: its status stands" \
   eval 'test "$rkt_status" = 130 && rkt_says "cleaned up after 130" && rkt_not_says "$died"'
+
+rkt_system_half_ends ended-spec
+
+echo "every script an app takes ends by it"
+
+# The two that guard themselves: a git hook, and the check for private details,
+# which an app may take as one lone file.
+own_guard=" scripts/git-hook scripts/disclosure-core.sh "
+taken=()
+while IFS= read -r rkt_path; do taken+=("$rkt_path"); done < <(cd "$rkt_root" && git ls-files -co --exclude-standard -- \
+  scripts bin test/installer test/forwarder test/saved-env)
+# What is wrong with the trap lines of FILE, a line each: a trap on EXIT set by
+# hand, no rk_done, or an exit 0 past the first rk_on_exit; not in the text of
+# another program the file holds. Usage: trap_faults FILE
+trap_faults() {
+  local line n=0 on="" ended="" until="" holds="<<-?'([A-Z]+)'" plain='(^|[;&|{(]|[[:space:]])trap[[:space:]].*[[:space:]](EXIT|0)([[:space:];)}]|$)'
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    if [ -n "$until" ]; then
+      [ "$line" != "$until" ] || until=""
+      continue
+    fi
+    [[ ! "$line" =~ ^[[:space:]]*# ]] || continue
+    [[ ! "$line" =~ $holds ]] || until="${BASH_REMATCH[1]}"
+    case "$line" in
+      *"trap - EXIT"* | *"trap rk_at_exit EXIT"*) ;;
+      *) [[ ! "$line" =~ $plain ]] || echo "$n: sets a trap on EXIT itself" ;;
+    esac
+    case "$line" in *rk_on_exit\ *) on=1 ;; esac
+    [[ -z "$on" || ! "$line" =~ (^|[[:space:];])rk_done([[:space:];]|$) ]] || ended=1
+    [[ -z "$on" || ! "$line" =~ ^[[:space:]]*exit([[:space:]]+0)?[[:space:]]*(\;\;)?$ ]] || echo "$n: ends with a bare exit, which is a failure there"
+  done <"$1"
+  [ -z "$on" ] || [ -n "$ended" ] || echo "never says it is done"
+}
+ending=0
+for rkt_path in "${taken[@]}"; do
+  case "$rkt_path" in scripts/ended.sh | *.cr | *.txt) continue ;; esac
+  [[ "$own_guard" != *" $rkt_path "* ]] || continue
+  faults="$(trap_faults "$rkt_root/$rkt_path")"
+  [ -z "$faults" ] || echo "        $rkt_path: ${faults//$'\n'/; }" >&2
+  # A call, not the usage a comment shows.
+  if [[ "$(<"$rkt_root/$rkt_path")" =~ $'\n'[[:blank:]]*"rk_on_exit " ]]; then
+    ending=$((ending + 1))
+    rkt_check "$rkt_path: its clean-up is ended.sh's, and it says when it is done" test -z "$faults"
+  elif [ -n "$faults" ]; then
+    rkt_check "$rkt_path: sets no trap on EXIT of its own" false
+  fi
+done
+rkt_check "...eighteen of them, so none is passed over" test "$ending" = 18
+# The look itself, held to a file with each fault.
+printf '%s\n' 'f() (' "  trap 'rm -f x' EXIT" ')' "# trap 'a comment' EXIT" 'trap - EXIT' 'trap f 0' "cat <<'EOF'" \
+  'trap f EXIT' 'EOF' >"$rkt_tmp/plain"
+rkt_check "...the look sees a trap set by hand, and passes over a comment and one put back" \
+  test "$(trap_faults "$rkt_tmp/plain" | tr '\n' '|')" = "2: sets a trap on EXIT itself|6: sets a trap on EXIT itself|"
+printf '%s\n' 'exit 0' 'rk_on_exit f' '  exit 0' 'exit 1' >"$rkt_tmp/bare"
+rkt_check "...and a bare exit 0 past the clean-up's start, with no rk_done" \
+  test "$(trap_faults "$rkt_tmp/bare" | tr '\n' '|')" = "3: ends with a bare exit, which is a failure there|never says it is done|"
+
+echo "an assembled install.sh"
+
+# The assembly of an app that is no more than it takes, then run with an app's half
+# that dies as the installer copies its archive, past the clean-up's start.
+made="$rkt_tmp/made"
+mkdir -p "$made/vendor/ReleaseKit" "$rkt_tmp/home"
+ln -s "$rkt_root/scripts" "$made/vendor/ReleaseKit/scripts"
+echo v0.0.0 >"$made/vendor/ReleaseKit/VERSION"
+printf '%s\n' 'RK_TOOL=example-tool' 'RK_REPO=example/example-tool' 'RK_ASSET=example-tool.tar.gz' \
+  'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14' 'cp() { echo "$rkt_never_set"; }' >"$made/install.app.sh"
+rkt_run "$made" /bin/bash "$rkt_root/scripts/vendor-check.sh" assemble "$made"
+rkt_check "assembles" test "$rkt_status" = 0
+: >"$rkt_tmp/archive.tar.gz"
+for shell in /bin/bash "$BASH"; do
+  rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 \
+    RK_ARCHS="arm64 x86_64" "$shell" -c '"$0" -s -- --from "$1" <"$2"' "$shell" "$rkt_tmp/archive.tar.gz" "$made/install.sh"
+  rkt_check "$shell: an install that dies partway fails, and never says it is installed" \
+    eval 'test "$rkt_status" = 1 && rkt_says "Working files kept for inspection" && rkt_not_says "is installed"'
+done
 
 rkt_done ended-spec

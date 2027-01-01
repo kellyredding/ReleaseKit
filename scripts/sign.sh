@@ -42,6 +42,8 @@ rks_dir="$(cd "${rks_dir:-/}" && pwd)"
 . "$rks_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
 . "$rks_dir/artifacts.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rks_dir/ended.sh"
 
 # A subshell, so its trap and its exits end the signing, not the caller.
 rk_sign() (
@@ -283,7 +285,7 @@ rk_sign() (
   # No key has come from anywhere yet: a RK_KEY_VIA the caller left set must not
   # make a refusal, or a signal, report to a key source that was never asked.
   RK_KEY_VIA=""
-  trap rks_cleanup EXIT
+  rk_on_exit rks_cleanup
 
   # signing-identity stores the file as field `p12` in section `signing`.
   # shellcheck disable=SC2329 # called by rk_signing_obtain
@@ -348,6 +350,7 @@ rk_sign() (
 
   rks_sign_all "$rks_identity" --keychain "$rks_kc"
   rks_outcome=(signed)
+  rk_done
 )
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

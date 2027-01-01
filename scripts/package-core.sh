@@ -146,6 +146,8 @@ RK_ROOT="${RK_ROOT:-$(cd "$rkp_bin/.." && pwd)}"
 . "$rkp_dir/settings.sh"
 # shellcheck source=SCRIPTDIR/artifacts.sh
 . "$rkp_dir/artifacts.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkp_dir/ended.sh"
 # shellcheck source=SCRIPTDIR/git-credentials.sh
 . "$rkp_dir/git-credentials.sh"
 # shellcheck source=SCRIPTDIR/gates.sh
@@ -810,7 +812,7 @@ rkp_cleanup() {
   $rkp_packaged && rm -rf "${RK_LOG_DIR:?}"
   return 0
 }
-trap rkp_cleanup EXIT
+rk_on_exit rkp_cleanup
 rkp_stage="$rkp_work/$RK_TOOL"
 mkdir -p "$rkp_stage/bin"
 rkp_staged=()
@@ -1073,4 +1075,4 @@ COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-
 rkp_packaged=true
 rk_say "Wrote $rkp_out/$RK_ASSET ($(du -h "$rkp_out/$RK_ASSET" | cut -f1 | tr -d ' '))"
 echo "$rkp_out/$RK_ASSET"
-exit 0
+rk_done

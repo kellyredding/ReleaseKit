@@ -35,6 +35,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/../scripts/ended.sh
+. "$root/scripts/ended.sh"
 rkvd_die() { echo "bin/vendor: $*" >&2; exit 1; }
 [[ $# -eq 2 ]] || { echo "usage: bin/vendor APP vX.Y.Z|COMMIT" >&2; exit 2; }
 app="$1"
@@ -76,7 +78,8 @@ app="$(cd "$app" && pwd)"
 [[ "$app" != "$root" ]] || rkvd_die "an app vendors ReleaseKit, not ReleaseKit itself."
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor.XXXXXX")"
-trap 'rm -rf "${stage:?}"' EXIT
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${stage:?}"'
 vendored="$stage/ReleaseKit"
 mkdir -p "$vendored/bin"
 # The paths this release vendors, from the list its own bin/check holds a
@@ -135,3 +138,4 @@ fi
 while IFS= read -r rkvd_hook; do
   echo "bin/vendor: .githooks/$rkvd_hook isn't one of ReleaseKit's hooks: vendor/ReleaseKit/bin/check fails until it is gone." >&2
 done < "$stage/hooks"
+rk_done

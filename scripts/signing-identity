@@ -32,6 +32,8 @@ set -euo pipefail
 RK_ROOT="${RK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rksi_dir/settings.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rksi_dir/ended.sh"
 rk_settings_own_root bin/signing-identity || exit 2
 rk_settings_shared_app bin/signing-identity || exit 2
 
@@ -114,7 +116,8 @@ case "$1" in
     esac
 
     rksi_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-identity.XXXXXX")"
-    trap 'rm -rf "${rksi_work:?}"' EXIT
+    # shellcheck disable=SC2016 # expanded as it ends
+    rk_on_exit 'rm -rf "${rksi_work:?}"'
 
     /usr/bin/openssl req -x509 -newkey rsa:3072 -nodes \
       -keyout "$rksi_work/key.pem" -out "$rksi_work/cert.pem" -days 3650 \
@@ -172,4 +175,4 @@ case "$1" in
     op item get "$rksi_title" --account "$rksi_account" ${rksi_in_vault[@]+"${rksi_in_vault[@]}"} --fields label=sha1
     ;;
 esac
-exit 0
+rk_done

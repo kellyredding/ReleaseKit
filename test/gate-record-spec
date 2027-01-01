@@ -194,6 +194,8 @@ unrecorded plus "$not_running" 1 make -q plus
 unrecorded plus "$not_running" 1 make --question plus
 unrecorded check "$variable" 0 make TOOLS=one check
 unrecorded check "$variable" 0 make check RKT_ANY=
+unrecorded check "$variable" 0 env MAKEFLAGS=TOOLS=one make check
+unrecorded nested "$variable" 0 env MAKEFLAGS="k TOOLS=one" make outer
 unrecorded nested "$assuming" 0 make -W inner outer
 unrecorded nested "$variable" 0 make TOOLS=one outer
 recorded plus make plus
@@ -201,6 +203,7 @@ recorded check make -s --no-print-directory check
 recorded check make -k check
 recorded check make -C "$app" check
 recorded check make -j2 check
+recorded check env MAKEFLAGS=-j8 make check
 recorded nested make outer
 rm -rf "${store:?}"
 rkt_run "$app" make -k failing
@@ -289,6 +292,7 @@ mkdir "$rkt_tmp/bare"
 printf 'check:;@:\n' >"$rkt_tmp/bare/Makefile"
 rkt_check "rk_gate_why, a Makefile without releasekit-gate-why: nothing" \
   test -z "$(cd "$rkt_tmp/bare" && bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_why' _ "$app")"
+why_says $'make was given a variable on its command line\nUnset MAKEFLAGS' env MAKEFLAGS=TOOLS=one make -s releasekit-gate-why
 rkt_check "rk_gate_why, nothing narrowing: nothing" \
   test -z "$(cd "$app" && bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why')"
 }

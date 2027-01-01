@@ -722,7 +722,12 @@ says how in its README commit.
   but `-f`, `-o` and `-W` down to every make below; those three are read from
   the top-level make's own command line (`ps`), found as the `MAKELEVEL`-th
   make up the chain of parents, and a chain that doesn't reach it records
-  nothing. This is macOS's make 3.81 alone: under 4.4.1, a `-o` given in
+  nothing. A variable a shell's own `MAKEFLAGS` holds is on no command line, and
+  `full-check` takes `MAKEFLAGS` off its checks while make still exports the
+  variable to them, so each make hands on the names it was given
+  (`RK_GATE_GIVEN`). They stay out of `RK_GATE_ENVIRONMENT`, since the sweep takes
+  its folders from a command line but never from the environment. This is
+  macOS's make 3.81 alone: under 4.4.1, a `-o` given in
   `MAKEFLAGS` skips its target and is in neither place, so the gate is recorded.
   `-k` is let through: MEASURED (GNU Make 3.81), a failing line still ends its
   recipe, and a target whose prerequisite failed is never started.

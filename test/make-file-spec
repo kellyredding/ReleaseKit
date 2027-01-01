@@ -476,6 +476,9 @@ rkt_check "...with the app's own libraries first, as a tool manager sets it in e
 gate_app top 'CRYSTAL_OPTS = --error-trace'
 makes CRYSTAL_OPTS=--no-codegen gate
 rkt_check "one the Makefile sets itself: recorded" eval 'ended 0 && rkt_says ": recorded"'
+gate_app top 'CRYSTAL_OPTS += --error-trace'
+makes gate
+rkt_check "one the Makefile adds to, which the shell doesn't set: recorded" eval 'ended 0 && rkt_says ": recorded"'
 gate_app top 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' 'kept:;@echo "kept: $$RK_CLEAN_KEEP"'
 makes RK_CLEAN_KEEP=RKT_ONE gate kept
 rkt_check "one the Makefile takes from the shell outright, as a test's copy does: recorded, and handed on" \

@@ -197,6 +197,9 @@ rm -rf "${store:?}"
 full_check RKT_FAILS=unit-b -i
 rkt_check "make -i full-check: the checks still run as their Makefile says, a failure failing" \
   eval 'not_ran "install-a started" && summary_says unit-b "FAILED in [0-9]+ s" && rkt_not_says "unit-a passed on"'
+rkt_run "$app" env MAKEFLAGS=RKT_ANY=one make full-check
+rkt_check "a variable in MAKEFLAGS, which make exports to every check: each passes, and none is recorded" \
+  eval 'test "$rkt_status" = 0 && summary_says unit-a "passed in [0-9]+ s" && test ! -e "$tree_records"'
 rkt_run "$app" env RKT_FAILS=unit-a "$BASH" vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a --install install-a
 rkt_check "run as itself, under this spec's bash: a failure exits 1" eval 'test "$rkt_status" = 1 && summary_says unit-a "FAILED in [0-9]+ s"'
 

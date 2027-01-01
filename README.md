@@ -2814,8 +2814,9 @@ server-test:
   ignore failing commands (`-i`), to let the environment override the
   Makefile (`-e`), to take targets as up to date or changed (`-o`, `-W`), to
   read a makefile it was named (`-f`) or not to run its commands (`-n`, `-t`,
-  `-q`), or given a variable on its command line (`make check TOOLS=one`),
-  may have run less than the gate or let a failure through, so nothing is
+  `-q`), or given a variable on its command line (`make check TOOLS=one`) or in
+  a shell's `MAKEFLAGS`, `make full-check`'s own make included, may have run
+  less than the gate or let a failure through, so nothing is
   recorded and one line says why: `check ran, but make was given a variable
   on its command line, so it wasn't recorded`. The make's status stands. The
   command reads what every make above it was told from `MAKEFLAGS`, and the

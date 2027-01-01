@@ -1077,8 +1077,8 @@ hold is refused. Every app words its commit of the copy the same way:
 `bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
 `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
-`bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules/`,
-`Lint/rule-tests/`, `Lint/Canary/`, `Package.swift` and `Sources/`
+`bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`,
+`Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`, `Package.swift` and `Sources/`
 (`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
 the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
@@ -2739,6 +2739,31 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
 - **Refused before anything runs,** saying why: no check named at all, a
   check named twice, or a word that can't name a make target. A group may be
   left empty, an app with no app checks of its own, say.
+
+### Ending a run with all it started
+
+`vendor/ReleaseKit/bin/test-limit` runs a command, for so long at most, and ends
+everything it started. It stands by itself, one file with nothing beside it:
+
+```text
+test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]...
+```
+
+- **COMMAND runs in a session of its own, with no input and no terminal,** so a
+  test that opens `/dev/tty` fails. One that makes a terminal of its own, as
+  `expect` does, works.
+- **It is stopped** at its limit, by an INT, TERM or HUP to `test-limit`, and by
+  the death of `test-limit` or of what started it, up to the first `make`.
+  What it started is ended then, and when it ends by itself.
+- **It exits as COMMAND did;** 124 when it went over its limit; by the signal it
+  was sent; 2 when it can't run it. Leave `--limit` out and there is none.
+- **`--running FILE`** gets a line for each process running when it was stopped.
+  **`--spare TEXT`** leaves running a process whose command line holds TEXT.
+- **What it can't reach:** a process that closed the files it was handed, began a
+  session of its own and lost its parent, all between two looks; another user's;
+  and what COMMAND asked another program to start, such as the tests under
+  a Gradle daemon that was there before the run. A full check runs Gradle with
+  `--no-daemon` for that.
 
 ### A Crystal app's specs, side by side
 

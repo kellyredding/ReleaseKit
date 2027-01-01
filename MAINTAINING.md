@@ -58,9 +58,9 @@ only one app takes, and never an app's name.
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
-  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/spec-split`,
-  `bin/clean-env`, `releasekit.mk`, `Lint/rules`, `Lint/rule-tests`,
-  `Lint/Canary`, `Package.swift` and `Sources/` into
+  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/test-limit`,
+  `bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules`,
+  `Lint/rule-tests`, `Lint/Canary`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
@@ -957,6 +957,11 @@ says how in its README commit.
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or
   the kit's caches, and are rewritten by rename, from a clean run alone.
+- `bin/test-limit` ends a process only on a proof, asked for again just before
+  it is ended, since a wrong kill costs someone else their work and a missed one
+  only a leftover. A new way to find a run's processes is one more such proof,
+  never a name or a command line. Its spec holds a case for each, and cases for
+  numbers that are used again.
 - `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
   9, and every child inherits it, on purpose: a build outlives a run that was
   killed, and goes on writing where the next one would. So what runs an app's

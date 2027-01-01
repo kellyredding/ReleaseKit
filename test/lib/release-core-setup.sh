@@ -6,8 +6,24 @@
 # to its origin on main, with gh, op, security, codesign, jq and rg as the only
 # tools beside the system's, and HOME a sandbox. The spec sets rkt_tmp, and
 # sources helpers.sh, before this.
+#
+# With rkt_ready=1 set too, the app comes with a dry run behind it, its archive kept,
+# and releases run answered, each program started once (lib/release-ready.sh): the
+# spec runs them with rkt_run all the same, and one with every program real with
+# rkt_really.
 
-rkt_snapshot_for_app "$rkt_tmp/snapshot"
+if [ -n "${rkt_ready:-}" ]; then
+  # The app brings the builds it was made with, each where its answers say it is.
+  unset RKT_PREBUILT_SHARED
+  # shellcheck source=SCRIPTDIR/prebuilt-setup.sh
+  . "$here/lib/prebuilt-setup.sh"
+  # shellcheck source=SCRIPTDIR/release-ready.sh
+  . "$here/lib/release-ready.sh"
+  rkt_ready_take
+  rkt_ready_answers
+else
+  rkt_snapshot_for_app "$rkt_tmp/snapshot"
+fi
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
@@ -29,6 +45,8 @@ export RKT_SKIP_INSTALL_TEST=1
 # RKT_CHECKS, its pin the fake certificate's, and a key source in place of
 # 1Password; committed and pushed to its origin on main.
 app="$rkt_tmp/app"
+origin="$rkt_tmp/origin.git"
+if [ -z "${rkt_ready:-}" ]; then
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
@@ -109,10 +127,18 @@ printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-check:' \
   '	@[ "$$RKT_CHECKS" != write ] || : >untracked-by-a-check' >>"$app/Makefile"
 rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "sample-tool's hooks for the spec"
-origin="$rkt_tmp/origin.git"
 rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
 rkt_git -C "$app" push -q origin main
+else
+  rkt_ready_commit="$(<"$app/.git/refs/heads/main")"
+  for rkt_ready_tree in "$HOME"/Library/Caches/ReleaseKit/gate-records/trees/*; do rkt_ready_tree="${rkt_ready_tree##*/}"; done
+  # make check passed on this commit, as its record says, and nothing else is a gate.
+  export RKT_RELEASE_GATES=check
+  rkt_run_as="$(declare -f rkt_run)"
+  eval "rkt_really ${rkt_run_as#rkt_run }"
+  rkt_run() { rkt_answered "$@"; }
+fi
 
 signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
 
@@ -170,9 +196,13 @@ tipped() {
   rkt_check "RK_TIP_$name set: the refusal, and never the tip" tip_unsaid "$text" "The app's tip for $name."
 }
 last_line_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ]; }
-# A dry run from scratch, with ASSIGNMENTS (VAR=value) set for it.
-# Usage: dry_run [ASSIGNMENT...]
-dry_run() { rkt_run "$app" "${signing[@]}" "$@" bin/release --fresh --dry-run; }
+# A dry run from scratch, with ASSIGNMENTS (VAR=value) set for it: a ready app's is
+# packaged anew, and its gate trusted by its record. Usage: dry_run [ASSIGNMENT...]
+dry_run() {
+  local fresh=(--fresh)
+  [ -z "${rkt_ready:-}" ] || { fresh=(); rm -rf "${app:?}/dist"; }
+  rkt_run "$app" "${signing[@]}" "$@" bin/release ${fresh[@]+"${fresh[@]}"} --dry-run
+}
 # The unpacked archive in DIR as the release's archive again, its checksum too,
 # recording no more of its files than bin/package does, or the check for private
 # details would refuse it first. Usage: repack DIR [TAR-OPTION]...
@@ -183,4 +213,4 @@ repack() {
 }
 # A PATH with every fake but op.
 mkdir -p "$rkt_tmp/no-op"
-for tool in gh security codesign; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done
+for tool in gh security codesign shellcheck; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done

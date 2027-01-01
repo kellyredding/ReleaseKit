@@ -1,0 +1,955 @@
+#!/usr/bin/env bash
+# lib/answers.sh, which gives a release each program's earlier answer: held to the
+# programs themselves. First each form it answers: the same lines run on copies of the
+# same small app with every program real, answered, and answered again in another
+# folder, where the app was unpacked from an archive, as a ready one is. What each says,
+# its status and every file and log line it leaves must be the same, and the last run
+# starts only what no form covers. Then the danger in it, an old answer given for
+# something that changed: for each form that is answered, each thing it reads, and for
+# each that isn't, what no key holds. Each question is asked, asked again, and asked once
+# more after the change, and then has to be what the real program says. Then the mode
+# that asks each kept answer again, which has to name one that was wrong, and a file no
+# form names. Last, one whole dry run: every program real, answered, and answered again.
+# It works the same whatever RKT_ANSWERS_AGAIN says: it counts what starts.
+# gh, op, security and codesign are fakes, and HOME is a sandbox.
+# shellcheck disable=SC2016,SC2034,SC2030,SC2031,SC2033 # the lines are the scripts' own; each side's settings are its own subshell's; find's own tools
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-answers-spec.XXXXXX")"
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+unset RKT_ANSWERS_AGAIN
+top="$rkt_tmp"
+rg_at="$(command -v rg)" || { echo "answers-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
+jq_at="$(command -v jq)" || { echo "answers-spec: jq is not installed: brew install jq" >&2; exit 1; }
+
+# --- A small app, and its origin ------------------------------------------------
+
+kept="$top/fixture"
+mkdir -p "$kept/home" "$kept/app/vendor/ReleaseKit" "$kept/app/t/deep/er" "$kept/app/dist" "$kept/app/t/Sample.app/Contents/MacOS" "$kept/app/t/Sample.app/Contents/Helpers"
+(cd "$rkt_root/test/sample-app" && tar -cf - .) | tar -xf - -C "$kept/app"
+(cd "$rkt_root" && tar -cf - scripts bin releasekit.mk) | tar -xf - -C "$kept/app/vendor/ReleaseKit"
+printf 'v0.0.0\n%040d\n' 0 >"$kept/app/vendor/ReleaseKit/VERSION"
+printf 'RK_GATE_VARIABLES = RKT_NARROW\n' >>"$kept/app/Makefile"
+(
+  cd "$kept/app/t"
+  printf 'alpha one\nbeta two\ngamma two\n\nalpha.three\ndelta\n' >words
+  printf 'b:2:x\na:1:y\nplain\na:1\n' >fields
+  printf 'one\ttwo\tthree\nplain\n' >tabbed
+  printf 'one\ntwo' >cut-short
+  : >empty
+  ln -s words to-words
+  ln -s deep/er/leaf to-leaf
+  echo leaf >deep/er/leaf
+  echo other >deep/other
+  cp ../src/viewer/Info.plist Info.plist
+  printf '{"version": "1.2.0", "update": {"command": "sample-tool update"}}\n' >manifest.json
+  printf '%s\n' '#include "said.h"' 'int main(void) { return SAID; }' >../src/said.c
+  printf '#define SAID 0\n' >../src/said.h
+  xcrun clang -o prog ../src/said.c
+  cp prog prog-two
+  cp prog Sample.app/Contents/MacOS/main
+  cp prog Sample.app/Contents/Helpers/one
+  cp prog Sample.app/Contents/Helpers/two
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>main</string>' \
+    '<key>CFBundleIdentifier</key><string>com.example.main</string></dict></plist>' >Sample.app/Contents/Info.plist
+  echo built >../dist/built
+)
+bash "$kept/app/vendor/ReleaseKit/scripts/vendor-check.sh" assemble "$kept/app" >/dev/null
+rkt_git -C "$kept/app" init -q
+rkt_git -C "$kept/app" add -A
+rkt_git -C "$kept/app" commit -qm "a small app"
+rkt_git init -q --bare "$kept/origin.git"
+rkt_git -C "$kept/app" remote add origin "$kept/origin.git"
+rkt_git -C "$kept/app" push -q origin main
+tar -cf "$top/fixture.tar" -C "$kept" .
+# The stand-ins written once, for every side to link, unless the whole run did.
+if [ ! -d "${RKT_SHARED_FAKES:-}" ]; then
+  RKT_SHARED_FAKES="$top/fakes"
+  rkt_write_fakes "$RKT_SHARED_FAKES"
+fi
+
+# --- A side: the app in a scratch folder of its own, and a script run in it --------
+
+# Runs SCRIPT in the app of a new scratch folder, at-NAME, by HOW: real, or answered, or
+# again, each answer then asked of the real program too, with the answers of the side
+# FROM, if any, to begin with. What it says is left in NAME.said and the programs it
+# started in NAME.started, each with that folder as TOP. It is given no input, which one
+# that may read it would wait for at a terminal. Usage: side NAME HOW FROM SCRIPT
+side() {
+  mkdir -p "$top/at-$1/tmp" "$top/at-$1/answers"
+  (
+    from="$3"
+    rkt_tmp="$top/at-$1"
+    tar -xf "$top/fixture.tar" -C "$rkt_tmp"
+    printf '%s\n' "$(sed "s|url = .*|url = $rkt_tmp/origin.git|" "$rkt_tmp/app/.git/config")" >"$rkt_tmp/app/.git/config"
+    [ -z "$from" ] || cp "$top/at-$from"/answers/* "$rkt_tmp/answers/"
+    rkt_fakes "$rkt_tmp/fakebin"
+    ln -s "$rg_at" "$rkt_tmp/fakebin/rg"
+    ln -s "$jq_at" "$rkt_tmp/fakebin/jq"
+    export PATH="$rkt_tmp/fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$rkt_tmp/home" RKT_TOP="$rkt_tmp"
+    # shellcheck source=SCRIPTDIR/lib/in-shell.sh
+    . "$here/lib/in-shell.sh"
+    # shellcheck source=SCRIPTDIR/lib/answers.sh
+    . "$here/lib/answers.sh"
+    rkt_in_shell_start
+    if [ "$2" = real ]; then
+      rkt_status=0
+      (cd "$rkt_tmp/app" && TMPDIR="$rkt_tmp/tmp" PATH="$rkt_tmp/own-rm:$PATH" exec /bin/bash "$4") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+    else
+      [ "$2" != again ] || export RKT_ANSWERS_AGAIN=1
+      rkt_answers_start "$rkt_tmp/answers"
+      rkt_answers_untidied "$rkt_tmp/app/.git"
+      export RKT_STARTED="$rkt_tmp/real-starts"
+      rkt_answered "$rkt_tmp/app" "$4"
+    fi
+    echo "ended with $rkt_status" >>"$rkt_tmp/out"
+    as_top <"$rkt_tmp/out" >"$top/$1.said"
+    as_top <"$rkt_tmp/real-starts" >"$top/$1.started"
+    if [ "$2" = again ]; then
+      : >>"$rkt_tmp/answers.wrong"
+      as_top <"$rkt_tmp/answers.wrong" >"$top/$1.wrong"
+    fi
+  ) </dev/null
+}
+# This side's own folder, as it is on disk, as it was given and as cd says it, as TOP.
+as_top() {
+  local on_disk once
+  on_disk="$(cd "$rkt_tmp" && pwd -P)"
+  once="$(cd "$rkt_tmp" && pwd)"
+  LC_ALL=C command sed -e "s|$on_disk|TOP|g" -e "s|$rkt_tmp|TOP|g" -e "s|$once|TOP|g"
+}
+# Every file the side NAME left in its app, its state, its keychains and its logs: its
+# mode and its bytes, or for a text its words, less what differs by itself.
+# Usage: left NAME
+left() {
+  (
+    rkt_tmp="$top/at-$1"
+    cd "$rkt_tmp"
+    find app/t app/src logs state keychains \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r at; do
+      echo "$at $(stat -f '%HT %Lp' "$at") $(as_top <"$at" | shasum)"
+    done
+  )
+}
+
+# --- Each form, as the real program answers it -------------------------------------
+
+# Each line: a name, then the command. What goes to stderr is said after the rest.
+cat >"$top/forms" <<'EOF'
+umask 022
+said="$TMPDIR/said-to-stderr"
+t() {
+  local name="$1" got line
+  shift
+  got="$("$@" 2>"$said"; printf 'x%s' "$?")"
+  printf '%s: %s [%s]\n' "$name" "${got##*x}" "${got%x*}"
+  while IFS= read -r line; do printf '%s: to stderr: %s\n' "$name" "$line"; done <"$said"
+}
+lines() { tr '\0' '\n' | LC_ALL=C sort; }
+sign() { codesign --force --identifier "$1" --sign "$2" --timestamp=none "$3"; }
+t "grep" grep two t/words
+t "grep, none" grep nothing t/words
+t "grep -q" grep -q alpha t/words
+t "grep -c" grep -c two t/words
+t "grep -c, none" grep -c nothing t/words
+t "grep -n" grep -n two t/words
+t "grep -F, a dot" grep -F alpha. t/words
+t "grep, a dot" grep alpha. t/words
+t "grep -x" grep -x delta t/words
+t "grep -xF" grep -xF "alpha one" t/words
+t "grep -v" grep -v two t/words
+t "grep -A1" grep -A1 alpha t/words
+t "grep -A 1 -x" grep -A 1 -x "alpha one" t/words
+t "grep -nA1" grep -n -A1 alpha t/words
+t "grep -E, one or the other" grep -E '^(beta|delta)' t/words
+t "grep -Eo" grep -Eo '[a-z]+ two' t/words
+t "grep, a + that stands for itself" grep 'two+' t/words
+t "grep, a dollar in the middle" grep 'a$b' t/words
+t "grep, a dollar at the end" grep 'two$' t/words
+t "grep of two patterns" grep -x -e delta -e "beta two" t/words
+t "grep of its input" eval 'grep -c a <t/words'
+t "grep of a pipe" eval 'cat t/words | grep -n t'
+t "grep, in a loop, for a text with a dash in it" eval 'printf "1\n2\n" | while IFS= read -r n; do echo "$n $(grep -c "one -two" t/words)"; done'
+t "grep of no file" grep -s x t/gone
+t "grep, no line break at the end" grep t t/cut-short
+t "cut -f1" cut -d: -f1 t/fields
+t "cut -f2-" cut -d: -f2- t/fields
+t "cut -f3" cut -d: -f3 t/fields
+t "cut -f2-, at tabs" cut -f2- t/tabbed
+t "cut, no line break at the end" cut -dw -f1 t/cut-short
+t "cut -c 1-3" cut -c 1-3 t/words
+t "cut -c 2-3" cut -c 2-3 t/words
+t "head -1" head -1 t/words
+t "head -n 2" head -n 2 t/words
+t "head -1 of nothing" head -1 t/empty
+t "head -c of a pipe" eval 'printf "one two" | head -c 3'
+t "tail -1" tail -1 t/words
+t "tail -n 2" tail -n 2 t/words
+t "tail -40" tail -40 t/words
+t "tail -c of a pipe" eval 'printf "one two" | tail -c 3'
+t "tail, no line break at the end" tail -1 t/cut-short
+t "tail of its input" eval 'tail -n 1 <t/words'
+t "tr to upper" eval 'tr "[:lower:]" "[:upper:]" <t/words'
+t "tr -d, all blanks" eval 'tr -d "[:space:]" <t/words'
+t "tr -d, a blank" eval 'tr -d " " <t/words'
+t "tr, lines into one" eval 'tr "\n" "|" <t/words'
+t "tr of another kind" eval 'tr a-c x <t/words'
+t "sort -z" eval 'printf "b\0a\0B\0a\0" | LC_ALL=C sort -z | tr "\0" "\n"'
+t "sort -k 2" eval 'LC_ALL=C sort -k 2 <t/words'
+t "sort by a field's number" eval 'printf "2\tb\n10\ta\n2\ta\n" | LC_ALL=C sort -t "$(printf "\t")" -k1,1nr -k2'
+t "cat two" cat t/words t/fields
+t "cat its input" eval 'cat <t/words'
+t "cat nothing" cat t/gone
+t "cat a folder" cat t
+t "sed" sed 's/two/2/' t/words
+t "sed -n p" sed -n 's/^\([a-z]*\) two$/\1/p' t/words
+t "sed of its input" eval 'sed -n "/beta/,/^$/p" <t/words'
+t "sed, a first line that is a comment" eval 'printf "#!x\ny\n" | sed "1{/^#!/d;}"'
+t "sed -i" sed -i '' 's/delta/DELTA/' t/words
+t "awk" awk '{ print NF "\t" $0 }' t/words
+t "awk -F of its input" eval 'awk -F: "{ print \$2 }" <t/fields'
+t "awk -v" eval 'printf "1) ab\n2) cd\n" | awk -v pin=AB "toupper(\$2) == pin { hit = 1 } END { exit !hit }"'
+t "awk's status" awk 'END { exit 3 }' t/words
+t "awk, how long a path of this folder is" eval 'test "$(printf "%s\n" "$PWD" | awk "{ print length(\$0) }")" = "${#PWD}"'
+t "shasum of its input" eval 'shasum -a 256 < "t/words"'
+t "shasum of a pipe" eval 'cat t/words | shasum -a 256'
+t "shasum -a 1" shasum -a 1 t/words
+t "readlink" readlink t/to-leaf
+t "readlink of no link" readlink t/words
+t "realpath" realpath t/to-leaf
+t "realpath of nothing" realpath t/gone/there
+t "find files and links" eval 'find t \( -type f -o -type l \) -print0 | lines'
+t "find files" eval 'find t/deep -type f -print0 | lines'
+t "find bundles in a folder" eval 'find t -mindepth 1 -type d \( -name "*.app" -o -name "*.framework" \) -print0 | lines'
+t "find, and their sums" eval 'find src -type f ! -name Info.plist -exec shasum -a 256 {} + | LC_ALL=C sort -k 2'
+t "find nothing" find t/gone -type f -print0
+t "PlistBuddy, a key" /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" t/Info.plist
+t "PlistBuddy, no such key" /usr/libexec/PlistBuddy -c "Print :Nothing" t/Info.plist
+t "PlistBuddy, keys written" /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 1.2.3" -c "Add :Extra string more" t/Info.plist
+t "PlistBuddy, two keys" /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" -c "Print :Extra" t/Info.plist
+t "plutil to its output" plutil -convert xml1 -o - t/manifest.json
+t "plutil of its input" eval 'cat t/Info.plist | plutil -convert json -o - -'
+t "plutil, a field of a field" plutil -extract update.command raw -expect string -o - -- t/manifest.json
+t "otool" otool -arch all -L t/prog
+t "otool of no program" otool -arch all -L t/words
+t "lipo -archs" lipo -archs t/prog
+t "lipo -verify_arch" lipo t/prog -verify_arch ppc
+t "vtool" eval 'vtool -arch "$(uname -m)" -show-build t/prog | grep minos'
+t "xcrun nm" xcrun nm -ap -arch all t/prog
+t "xcrun, the SDK" xcrun --show-sdk-path
+t "xcrun, the SDK's build" xcrun --show-sdk-build-version
+t "xcrun clang of its input" eval 'echo "int main(void) { return 4; }" | xcrun clang -x c -o t/piped - && t/piped'
+t "stat, its size and time" eval 'test "$(stat -f "%z %m" t/fields)" = "$(/usr/bin/stat -f "%z %m" t/fields)"'
+t "stat %Lp" stat -f %Lp t/words
+t "sw_vers" sw_vers -buildVersion
+t "xcode-select" xcode-select -p
+t "swift" swift --version
+t "a build's time" eval 'got="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "${got//[0-9]/N}"'
+t "the time" eval 'test "$(date +%s)" -gt 1700000000'
+t "sleep" sleep 0.1
+t "openssl, a random word" eval 'got="$(/usr/bin/openssl rand -hex 24)"; echo "${#got}"'
+t "mktemp" eval 'f="$(mktemp "$TMPDIR/one.XXXXXX")" && test -f "$f" && rm -f "$f" && f="${f##*/}" && echo "${#f} ${f%.*}"'
+t "mktemp -d, two" eval 'a="$(mktemp -d "$TMPDIR/two.XXXXXX")" && b="$(mktemp -d "$TMPDIR/two.XXXXXX")" && test "$a" != "$b" && test -d "$a" && test -d "$b" && rm -rf "$a" "$b"'
+t "tar, written by its path" eval 'COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$TMPDIR/made.tar.gz" -C t deep && /usr/bin/tar -xzOf "$TMPDIR/made.tar.gz" | LC_ALL=C sort'
+t "command -v" eval 'command -v otool; command -v no-such-tool || echo none'
+t "env -i, an installer's name" env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c 'set +eu; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"' _ "$PWD/install.app.sh" RK_ASSET
+t "env -i, an installer's names" eval 'env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c '\''set +eu; . "$1" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done'\'' _ "$PWD/install.app.sh" RK_TOOL RK_NONE RK_ROOT_DIR | tr "\0" "\n"'
+t "git rev-parse" git rev-parse HEAD
+t "git rev-parse of nothing" git rev-parse -q --verify 'refs/tags/gone^{commit}'
+t "git -C, the tree" git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}'
+t "git, the branch" git rev-parse --abbrev-ref HEAD
+t "git, origin's commit" git rev-parse origin/main
+t "git, a commit cut short" eval 'git rev-parse --short=12 "$(git rev-parse HEAD)"'
+t "git status, clean" git status --porcelain
+t "git status, all it says" git status --porcelain --untracked-files=normal
+t "git fetch" git fetch -q origin main --tags
+t "git fetch, and what it leaves" eval 'git fetch -q origin main --tags; cat .git/FETCH_HEAD | cut -f1'
+t "awk, how long the line is that names the origin" eval 'IFS= read -r line <.git/FETCH_HEAD; test "$(awk "{ print length(\$0) }" .git/FETCH_HEAD)" = "${#line}"'
+t "git tag -l" git tag -l
+t "git ls-remote, none" git ls-remote --exit-code -q --tags origin refs/tags/v0.0.1
+t "git for-each-ref" git for-each-ref --format='%(refname) %(objecttype)'
+t "git in another folder" git -C "${PWD%/*}/origin.git" tag -l
+t "make, its target there" eval 'make --no-print-directory -n install-test >/dev/null'
+t "make, why a gate wouldn't run" eval 'RK_GATE_WHY="$TMPDIR/why" make --no-print-directory -s releasekit-gate-why && cat "$TMPDIR/why"'
+t "make, why, with a setting" eval 'RKT_NARROW=one RK_GATE_WHY="$TMPDIR/why" make --no-print-directory -s releasekit-gate-why && cat "$TMPDIR/why"'
+t "the check for private details, as assembled" bash vendor/ReleaseKit/scripts/vendor-check.sh disclosure "$PWD"
+t "the check for private details, the repository" bash scripts/check-disclosure.sh --release
+t "the check for private details, a file" bash scripts/check-disclosure.sh --release t/manifest.json
+t "the check for private details, of a file's text" eval 'printf "see /Us%s/pat\n" ers >"$TMPDIR/found"; cd "$TMPDIR" && bash "$OLDPWD/scripts/check-disclosure.sh" --release found'
+t "the check for private details, an archive" bash scripts/check-disclosure.sh --archive "$TMPDIR/made.tar.gz"
+t "gh, signed in" gh auth status
+release=(gh release view v0.0.1 --repo example/sample-tool --json isDraft,assets --jq .)
+t "gh, no release" "${release[@]}"
+t "gh, a release made" gh release create v0.0.1
+t "gh, that release" "${release[@]}"
+t "security, the list" security list-keychains -d user
+t "security, a keychain from its input" eval 'printf "\"create-keychain\" \"-p\" \"word\" \"%s\" \n" "$PWD/t/made.keychain" | security -i'
+t "security by its path" eval 'at="$(type -P security)"; "$at" list-keychains -d user -s "$PWD/t/made.keychain" && "$at" list-keychains -d user'
+t "security, an identity" security find-identity -p codesigning "$PWD/t/made.keychain"
+t "security, a command that fails" security no-such-command
+t "security, a keychain removed" security delete-keychain "$PWD/t/made.keychain"
+t "codesign" sign com.example.prog "Sample Tool" "$PWD/t/prog"
+t "codesign, verified" codesign --verify --strict "$PWD/t/prog"
+t "codesign, what it says" codesign -dv --verbose=2 "$PWD/t/prog"
+t "codesign, a bundle" codesign --force --options runtime --sign "Sample Tool" --timestamp=none "$PWD/t/Sample.app"
+t "codesign, a bundle verified" codesign --verify --deep --strict "$PWD/t/Sample.app"
+t "codesign, its certificate" eval 'mkdir t/certs && cd t/certs && codesign -d --extract-certificates=cert "$OLDPWD/t/prog" && cat cert0'
+# A - that isn't its input, in a loop that reads one: the loop has to go on.
+each() { printf '%s\n' prog prog-two | while IFS= read -r name; do "$@" "$PWD/t/$name" >/dev/null 2>&1; echo "$name $?"; done; }
+t "a signing in a loop, ad hoc" each codesign --force --identifier com.example.each --sign - --timestamp=none
+t "the kit's own signing, ad hoc, of a bundle with two programs in it" \
+  eval '(RK_ROOT="$PWD" RK_BINARY_ID_PREFIX=com.example.main; . vendor/ReleaseKit/scripts/sign.sh; rk_sign adhoc "$PWD/t/Sample.app"); grep " --sign - " "$RKT_LOGS/codesign" | tr / "\n" | grep -c Sample.app'
+t "codesign to its output, in a loop" each codesign -d --entitlements - --xml
+t "plutil to its output, in a loop" eval 'printf "%s\n" Info.plist manifest.json | while IFS= read -r name; do plutil -convert xml1 -o - "t/$name" | grep -c plist; done'
+# What no form covers: the program itself, each time.
+t "git log" git log -1 --format=%s
+t "jq of its input" eval 'echo 7 | jq .'
+t "awk that reads a file of its own" awk 'BEGIN { while ((getline line <"t/fields") > 0) print line }'
+t "perl" /usr/bin/perl -e 'print "said\n"'
+t "lipo that writes" lipo -create -output t/joined t/prog
+t "find by time" eval 'find t -newer t/gone 2>/dev/null; echo "$?"'
+t "env of another kind" env RKT_ONE=1 printenv RKT_ONE
+# A stand-in that says the last name of the folder it is in, which hide doesn't know.
+own="$RKT_TOP/own-gh"
+printf '%s\n' '#!/bin/bash' 'echo "${RKT_LOGS%/logs}" | tr / "\n" | tail -n 1' >"$own"
+chmod 755 "$own"
+mkdir -p "$RKT_TOP/answers-stand-ins"
+rm -f "$RKT_TOP/answers-stand-ins/gh" "$RKT_TOP/fakebin/gh"
+cp "$own" "$RKT_TOP/answers-stand-ins/gh"
+cp "$own" "$RKT_TOP/fakebin/gh"
+t "an answer that says its folder's own name" eval 'test "$(gh auth status)" = "${RKT_TOP##*/}"'
+EOF
+forms="$(grep -c '^t "' "$top/forms")"
+# All the last run starts: what fails in the tool's own words, what no form covers, and
+# what is asked of a path of this folder's own, or answered with one.
+cat >"$top/always" <<'EOF'
+run awk { print length($0) }
+run awk -F/ { print NF "\t" $0 }
+run sort -t 	 -k1,1nr -k2
+real /usr/bin/tar -xzOf TOP/tmp/made.tar.gz
+real awk { print length($0) } .git/FETCH_HEAD
+real grep -x -e delta -e beta two t/words
+real grep -s x t/gone
+real cut -dw -f1 t/cut-short
+real cut -c 2-3 t/words
+real head -c 3
+real tail -c 3
+real tr a-c x
+real cat t/gone
+real cat t
+real sed -i  s/delta/DELTA/ t/words
+real readlink t/words
+real realpath t/gone/there
+real find src -type f ! -name Info.plist -exec shasum -a 256 {} +
+real find t/gone -type f -print0
+real /usr/libexec/PlistBuddy -c Set :CFBundleVersion 1.2.3 -c Add :Extra string more t/Info.plist
+plutil -convert xml1 -o - t/manifest.json
+plutil -convert json -o - -
+plutil -extract update.command raw -expect string -o - -- t/manifest.json
+real xcrun clang -x c -o t/piped -
+real git ls-remote --exit-code -q --tags origin refs/tags/v0.0.1
+real git for-each-ref --format=%(refname) %(objecttype)
+real gh release create v0.0.1
+real security no-such-command
+real codesign --force --identifier com.example.prog --sign Sample Tool --timestamp=none TOP/app/t/prog
+real codesign --force --options runtime --sign Sample Tool --timestamp=none TOP/app/t/Sample.app
+real codesign --force --identifier com.example.each --sign - --timestamp=none TOP/app/t/prog
+real codesign --force --identifier com.example.each --sign - --timestamp=none TOP/app/t/prog-two
+real codesign --force --options runtime --identifier com.example.main.one --sign - --timestamp=none TOP/app/t/Sample.app/Contents/Helpers/one
+real codesign --force --options runtime --identifier com.example.main.two --sign - --timestamp=none TOP/app/t/Sample.app/Contents/Helpers/two
+real codesign --force --options runtime --sign - --timestamp=none TOP/app/t/Sample.app
+real codesign -d --entitlements - --xml TOP/app/t/prog
+real codesign -d --entitlements - --xml TOP/app/t/prog-two
+plutil -convert xml1 -o - t/Info.plist
+plutil -convert xml1 -o - t/manifest.json
+real git log -1 --format=%s
+real lipo -create -output t/joined t/prog
+real awk BEGIN { while ((getline line <"t/fields") > 0) print line }
+real find t -newer t/gone
+real env RKT_ONE=1 printenv RKT_ONE
+run gh auth status
+EOF
+
+# --- The part a whole run takes --------------------------------------------------
+
+# All of this takes longer than the check it is in may, so the kit's whole run sets
+# RKT_ANSWERS_PART to its tree's name: the quick rows run, and one part of those quick
+# enough for it, by that name. A part's own name picks that part. Unset, all of it runs.
+parts=(forms filters programs standins scripts git again dryrun)
+picked=(filters)
+answers_part="${RKT_ANSWERS_PART:-}"
+if [ -n "$answers_part" ]; then
+  case " ${parts[*]} " in
+    *" $answers_part "*) ;;
+    *) answers_part="${picked[$(($(printf %s "$answers_part" | cksum | cut -d' ' -f1) % ${#picked[@]}))]}" ;;
+  esac
+  echo "answers-spec: only the quick rows and the part '$answers_part' run"
+fi
+# Whether one of the parts NAME... runs. Usage: takes NAME...
+takes() {
+  [ -n "$answers_part" ] || return 0
+  case " $* " in *" $answers_part "*) return 0 ;; esac
+  return 1
+}
+
+# The sections gated below aren't indented: their here-documents couldn't be.
+if takes forms again; then
+side real real "" "$top/forms"
+fi
+
+if takes forms; then
+echo "each form, as the real program answers it"
+side first answered "" "$top/forms"
+side second answered first "$top/forms"
+rkt_check "every line ran ($forms forms)" test "$(grep -c '^[^:]*: [0-9]* \[' "$top/real.said")" = "$forms"
+# Each form's own lines, to the next one's. Usage: of_form NAME FILE
+of_form() {
+  awk -v name="$1: " 'index($0, name) == 1 { on = 1 } on && index($0, name) != 1 && /^[a-zA-Z][^:]*: (-?[0-9]+ \[|to stderr: )/ { on = 0 } on' "$2"
+}
+# One comparison when all is as it should be, and one for each form when it isn't.
+for side in first second; do
+  how="answered"
+  [ "$side" = first ] || how="answered again, in another folder"
+  if cmp -s "$top/real.said" "$top/$side.said"; then
+    rkt_check "$how: each says what the real one says, with its status" true
+  else
+    while IFS= read -r line; do
+      name="${line#t \"}"
+      name="${name%%\"*}"
+      rkt_check "$how: $name" test "$(of_form "$name" "$top/$side.said")" = "$(of_form "$name" "$top/real.said")"
+    done < <(grep '^t "' "$top/forms")
+    diff "$top/real.said" "$top/$side.said" | head -40 >&2 || true
+    rkt_check "$how: in all, as the real ones" cmp -s "$top/real.said" "$top/$side.said"
+  fi
+  rkt_check "$how: every file, state and log line is what the real one left" diff <(left real) <(left "$side")
+done
+rkt_check "answered again: only what no form covers is started" \
+  diff <(LC_ALL=C sort "$top/always") <(LC_ALL=C sort "$top/second.started")
+fi # takes forms
+
+# --- What changed is asked anew -----------------------------------------------------
+
+# Usage: again NAME CHANGE QUESTION, of a form that is answered, or right NAME CHANGE
+# QUESTION, of one that isn't, all three in words of bash. Each says its kind, how many
+# programs the question started when asked a second time, and how many once the change was
+# made; then what was wrong, if anything: an answer that was not the real program's, or
+# the change no change to it, where the name says it should be.
+cat >"$top/changes" <<'EOF'
+# part: every
+umask 022
+tab="$(printf '\t')"
+started() { local n=0; while IFS= read -r _; do n=$((n + 1)); done <"$RKT_STARTED"; echo "$n"; }
+answer() { local got; got="$(eval "$1" 2>&1; printf 'x%s' "$?")"; printf '%s' "$got"; }
+# The same words with no function in their way.
+really() {
+  (
+    names="$(declare -F)"
+    while read -r _ _ name; do [ "$name" = answer ] || unset -f "$name"; done <<<"$names"
+    unset name names
+    answer "$1"
+  )
+}
+again() { asked_of answered "$@"; }
+right() { asked_of real "$@"; }
+asked_of() {
+  local kind="$1" was same now real before asked
+  shift
+  was="$(answer "$3")"
+  before="$(started)"
+  same="$(answer "$3")"
+  asked=$(($(started) - before))
+  eval "$2"
+  before="$(started)"
+  now="$(answer "$3")"
+  printf '%s%s%s: %s again, %s after' "$1" "$tab" "$kind" "$asked" "$(($(started) - before))"
+  [ "$same" = "$was" ] || printf '; the second answer was not the first: %s, not %s' "$same" "$was"
+  real="$(really "$3")"
+  [ "$now" = "$real" ] || printf '; said %s, and the real one %s' "$now" "$real"
+  case "$1" in *"(the same answer)") ;; *) [ "$now" != "$was" ] || printf '; no other answer after the change' ;; esac
+  printf '\n'
+}
+# What rows of more than one part are made of.
+pack='COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$TMPDIR/packed.tar.gz" -C t deep'
+release='gh release view v0.0.1 --repo example/sample-tool --json isDraft,assets --jq .'
+
+# The filters, their files and their input. The first rows of these, and a stand-in's
+# below, are the quick ones that every run takes.
+again "a file's bytes" 'echo more >>t/words' 'awk "END { print NR }" t/words'
+again "a file's mode (the same answer)" 'chmod 600 t/words' 'awk "END { print NR }" t/words'
+again "what a link leads to" 'echo more >>t/deep/er/leaf' 'awk "END { print NR }" t/to-leaf'
+again "a setting a stand-in reads" 'export RKT_GH_SIGNED_OUT=1' 'gh auth status'
+unset RKT_GH_SIGNED_OUT
+# part: filters
+again "where a link leads" 'ln -sfn deep/other t/to-leaf' 'awk "{ print }" t/to-leaf'
+word=2
+again "an argument" 'word=1' 'awk "{ print \$$word }" t/fields'
+again "the input" 'word=3' 'echo "$word" | awk "{ print \$1 + 1 }"'
+order=C
+again "a setting a tool reads" 'order=en_US.UTF-8' 'printf "b\na\nB\n" | LC_ALL="$order" sort'
+again "sed's file" 'echo beta three >>t/words' 'sed -n "s/^beta //p" t/words'
+again "grep's file" 'echo beta four >>t/words' 'grep -Eo "beta [a-z]+" t/words'
+right "a file where there was none" 'echo now >t/new' 'sed -n p t/new'
+right "a file gone" 'rm -f t/new' 'awk "{ print }" t/new'
+given=two
+right "another program's output, given as a file" 'given=three' 'awk "{ print }" <(echo "$given")'
+right "a setting awk's own words name" 'export RKT_SAID=more' 'awk "BEGIN { print ENVIRON[\"RKT_SAID\"] }"'
+right "a file sed reads besides" 'echo c:3 >>t/fields' 'sed "r t/fields" t/tabbed'
+right "a file sed writes (the same answer)" 'rm -f t/written' 'sed -n "w t/written" t/tabbed; cat t/written'
+shasum -a 256 t/tabbed >t/sums
+right "the files a list of sums names" 'echo more >>t/tabbed' 'shasum -a 256 -c t/sums 2>/dev/null'
+right "when a file was written, for stat" 'touch -t 200001010000 t/fields' 'stat -f "%z %m" t/fields'
+
+# part: programs
+# A program, a property list, and a folder.
+again "a file deep in a folder" 'echo one >t/deep/er/new' 'find t/deep -type f -print0 | tr "\0" "\n" | LC_ALL=C sort'
+again "what a name in a folder is" 'rm -f t/deep/er/new; mkdir t/deep/er/new' 'find t/deep -type f -print0 | tr "\0" "\n" | LC_ALL=C sort'
+right "a file's bytes, its sum asked by find" 'echo "// more" >>src/said.h' 'find src -type f -exec shasum -a 256 {} + | LC_ALL=C sort -k 2'
+again "a property list's key" '/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.example.other" t/Info.plist' '/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" t/Info.plist'
+copied='/usr/libexec/PlistBuddy -c "Copy :CFBundleIdentifier :Copied" t/Info.plist >/dev/null 2>&1; /usr/libexec/PlistBuddy -c "Print :Copied" t/Info.plist'
+right "a key copied in a property list (the same answer)" '/usr/libexec/PlistBuddy -c "Delete :Copied" t/Info.plist' "$copied"
+right "what a source includes" 'echo "#error no" >>src/said.h' 'xcrun clang -fsyntax-only src/said.c >/dev/null 2>&1'
+mkdir elsewhere
+printf '#include "near.h"\nint main(void) { return NEAR; }\n' >elsewhere/near.c
+echo '#define NEAR 0' >elsewhere/near.h
+right "what a source in another folder includes" 'echo "#error no" >>elsewhere/near.h' 'xcrun clang -fsyntax-only elsewhere/near.c >/dev/null 2>&1'
+for asked in "lipo -archs t/other" "lipo t/other -verify_arch arm64 x86_64" "otool -arch all -L t/other" "xcrun nm -ap -arch all t/other" 'vtool -arch "$(uname -m)" -show-build t/other'; do
+  cp t/prog t/other
+  asked="${asked% x86_64}"
+  again "a program's bytes, for ${asked%% t/*}" 'cp t/words t/other' "$asked"
+done
+again "a file's bytes, for tar" 'echo more >>t/deep/other' \
+  'rm -rf "$TMPDIR/packed.tar.gz" "$TMPDIR/out"; '"$pack"'; mkdir "$TMPDIR/out"; tar -xzf "$TMPDIR/packed.tar.gz" -C "$TMPDIR/out"; cat "$TMPDIR/out/deep/other"'
+right "a file's attributes, for a tar not told to leave them" 'xattr -w com.example.mark yes t/deep/other' \
+  'COPYFILE_DISABLE=1 /usr/bin/tar -czf "$TMPDIR/marked.tar.gz" -C t deep; /usr/bin/gzip -dc "$TMPDIR/marked.tar.gz" | LC_ALL=C grep -ac com.example.mark'
+right "...nor told so by the one setting that drops them" 'xattr -w com.example.more yes t/deep/other' \
+  'rm -rf "$TMPDIR/packed.tar.gz"; '"${pack#COPYFILE_DISABLE=1 }"'; /usr/bin/gzip -dc "$TMPDIR/packed.tar.gz" | /usr/bin/shasum -a 256'
+cp t/deep/other t/deep/twin
+again "a file with two names, for tar" 'rm -f t/deep/twin; ln t/deep/other t/deep/twin' \
+  'rm -rf "$TMPDIR/packed.tar.gz"; '"$pack"'; /usr/bin/gzip -dc "$TMPDIR/packed.tar.gz" | /usr/bin/shasum -a 256'
+rm -f t/deep/twin
+/usr/bin/perl -e 'open my $out, ">", $ARGV[0]; print $out "\0" x (1 << 20)' t/deep/twin
+again "a file with a hole in it, for tar" 'rm -f t/deep/twin; /usr/bin/perl -e '\''open my $out, ">", $ARGV[0]; truncate $out, 1 << 20'\'' t/deep/twin' \
+  'rm -rf "$TMPDIR/packed.tar.gz"; '"$pack"'; /usr/bin/gzip -dc "$TMPDIR/packed.tar.gz" | /usr/bin/shasum -a 256'
+rm -f t/deep/twin
+
+# part: standins
+# The stand-ins.
+again "what a stand-in keeps" 'echo other >"$RKT_STATE/released"' "$release"
+again "the keychains' list" 'echo "$PWD/t/another.keychain" >"$RKT_KEYCHAIN_LIST"' 'security list-keychains -d user'
+codesign --force --identifier com.example.prog --sign "Sample Tool" --timestamp=none "$PWD/t/prog" 2>/dev/null
+for name in Helpers/one Helpers/two; do codesign --force --identifier com.example.nested --sign "Sample Tool" --timestamp=none "$PWD/t/Sample.app/Contents/$name" 2>/dev/null; done
+codesign --force --sign "Sample Tool" --timestamp=none "$PWD/t/Sample.app" 2>/dev/null
+again "a program's bytes, for codesign" 'printf more >>t/prog-two' 'codesign --verify --strict "$PWD/t/prog-two"'
+again "the bundle a program is in" 'echo "<!-- more -->" >>t/Sample.app/Contents/Info.plist' 'codesign --verify --strict "$PWD/t/Sample.app/Contents/MacOS/main"'
+cp -R t/Sample.app t/plain
+codesign --force --sign "Sample Tool" --timestamp=none "$PWD/t/plain/Contents/MacOS/main" 2>/dev/null
+again "the bundle a program is in, its folder named as no bundle is" 'echo "<!-- more -->" >>t/plain/Contents/Info.plist' 'codesign --verify --strict "$PWD/t/plain/Contents/MacOS/main"'
+cp -R t/plain t/Linked.app
+codesign --force --sign "Sample Tool" --timestamp=none "$PWD/t/Linked.app/Contents/MacOS/main" 2>/dev/null
+mv t/Linked.app/Contents t/linked
+ln -s ../linked t/Linked.app/Contents
+right "what a link leads to out of a bundle" 'echo "<!-- more -->" >>t/linked/Info.plist' 'codesign --verify --strict "$PWD/t/Linked.app"'
+mkdir t/loose
+cp t/prog t/loose/main
+cp t/Sample.app/Contents/Info.plist t/loose/Info.plist
+codesign --force --sign "Sample Tool" --timestamp=none "$PWD/t/loose/main" 2>/dev/null
+right "a property list beside a program, which makes a bundle of their folder" 'echo "<!-- more -->" >>t/loose/Info.plist' 'codesign --verify --strict "$PWD/t/loose/main"'
+again "a program's attributes" 'xattr -wx com.apple.FinderInfo "$(printf "41%.0s" {1..32})" t/prog' 'codesign --verify --strict "$PWD/t/prog"'
+xattr -d com.apple.FinderInfo t/prog
+# What is there where it writes: the question has to find it there from the start.
+certificate='cd t && codesign -d --extract-certificates=cert "$OLDPWD/t/prog" && cat cert0'
+really "$certificate" >/dev/null
+again "what is there where a program writes (the same answer)" 'echo spoiled >t/cert0' "$certificate"
+again "a stand-in itself" 'at="$(type -P gh)"; sed "s/auth status/auth other/" "$at" >"$at.new"; chmod 755 "$at.new"; mv -f "$at.new" "$at"' 'gh auth status'
+rm -f "$RKT_TOP/fakebin/gh"
+cp "$RKT_TOP/answers-stand-ins/gh" "$RKT_TOP/fakebin/gh"
+
+# part: scripts
+# What a script reads, and the scripts themselves.
+named='env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c '\''set +eu; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"'\'' _ "$PWD/install.app.sh" RK_ASSET'
+again "an installer's name" 'echo RK_ASSET=other.tar.gz >>install.app.sh' "$named"
+echo one >t/printed
+printf '%s\n' 'printf() {' '  cat t/printed' '}' >>install.app.sh
+right "what a printf of the installer's own reads" 'echo two >t/printed' "$named"
+sed -i '' '/^printf() {$/,/^}$/d' install.app.sh
+echo RK_ASSET=more.tar.gz >t/more.sh
+echo '. t/more.sh' >>install.app.sh
+right "a file the installer's settings read" 'echo RK_ASSET=most.tar.gz >t/more.sh' "$named"
+why=': >"$TMPDIR/why"; RK_GATE_WHY="$TMPDIR/why" make --no-print-directory -s releasekit-gate-why && cat "$TMPDIR/why"'
+again "a setting the Makefile names" 'export RKT_NARROW=one' "$why"
+unset RKT_NARROW
+again "make's own options" 'export MAKEFLAGS=i' "$why"
+unset MAKEFLAGS
+echo 'RK_GATE_VARIABLES += $(shell /bin/cat t/variables)' >>Makefile
+export RKT_WIDE=one
+right "a file the Makefile's own command reads" 'echo RKT_WIDE >t/variables' "$why"
+unset RKT_WIDE
+sed -i '' '/^RK_GATE_VARIABLES +=/d' Makefile
+echo 'RK_GATE_VARIABLES += $(addprefix RKT_,WIDE)' >>Makefile
+right "a setting whose name the Makefile puts together" 'export RKT_WIDE=one' "$why"
+unset RKT_WIDE
+sed -i '' '/^RK_GATE_VARIABLES +=/d' Makefile
+plain="$(<Makefile)"
+printf 'RK_MORE = one\n\tRK_GATE_VARIABLES += $(addprefix RKT_,WIDE)\n' >>Makefile
+right "...on a line that only looks like a recipe's" 'export RKT_WIDE=one' "$why"
+unset RKT_WIDE
+printf '%s\n' "${plain//RK_GATE_VARIABLES = /RK_MORE = }" >Makefile
+export RK_GATE_VARIABLES=RKT_WIDE
+right "a setting that only another setting names" 'export RKT_WIDE=one' "$why"
+unset RKT_WIDE RK_GATE_VARIABLES
+printf '%s\n' "$plain" >Makefile
+# The sample Makefile makes RK_CLEAN_KEEP its own, which expands what it was given.
+echo one >t/kept
+export RK_CLEAN_KEEP='$(warning $(shell cat t/kept))'
+right "a setting the Makefile makes its own that is itself a command" 'echo two >t/kept' "$why"
+unset RK_CLEAN_KEEP
+export RKT_NARROW=one
+again "a script of ReleaseKit's that make can't run" 'chmod 644 vendor/ReleaseKit/scripts/gate-record' "$why"
+chmod 755 vendor/ReleaseKit/scripts/gate-record
+unset RKT_NARROW
+again "a script of ReleaseKit's that make runs" 'sed -i "" "s/^rkgr_core_why() {/rkgr_core_why() { echo changed; return 0;/" vendor/ReleaseKit/scripts/gate-record' "$why"
+sed -i '' 's/^rkgr_core_why() { echo changed; return 0;/rkgr_core_why() {/' vendor/ReleaseKit/scripts/gate-record
+again "the Makefile" 'printf "%s\n" "install-test: gone" >>Makefile' 'make --no-print-directory -n install-test >/dev/null 2>&1'
+printf '%s\n' "$plain" >Makefile
+# What it makes says not to make itself, or make would again for as long as the .sh is newer.
+again "what make would make the Makefile from" 'printf "%s\n" "Makefile: ;" "install-test: gone" >Makefile.sh; touch -t 203001010000 Makefile.sh' \
+  'make --no-print-directory -n install-test >/dev/null 2>&1'
+rm -f Makefile.sh
+printf '%s\n' "$plain" >Makefile
+chmod 644 Makefile
+whole='bash vendor/ReleaseKit/scripts/vendor-check.sh disclosure "$PWD"'
+again "releasekit.conf" 'echo nope=1 >>releasekit.conf' "$whole"
+sed -i '' '/^nope=/d' releasekit.conf
+again "the app's half of the check" 'echo "# more" >>scripts/check-disclosure.app.sh' "$whole"
+bash vendor/ReleaseKit/scripts/vendor-check.sh assemble "$PWD" >/dev/null
+again "a script of ReleaseKit's, assembled" 'echo "# changed" >>vendor/ReleaseKit/scripts/disclosure-core.sh' "$whole"
+sed -i '' '$d' vendor/ReleaseKit/scripts/disclosure-core.sh
+
+check='bash scripts/check-disclosure.sh --release t/searched'
+echo "an okapi" >t/searched
+echo zebrafish >"$HOME/words.txt"
+export RK_PRIVATE_LISTS="listed word|SAMPLE_TOOL_WORDS|~/words.txt|words|any-case"
+right "a list of private words that only a setting names" 'echo okapi >"$HOME/words.txt"' "$check"
+unset RK_PRIVATE_LISTS
+printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/words.txt|words|any-case")' 'rk_disclosure_kinds() { :; }' >scripts/check-disclosure.app.sh
+bash vendor/ReleaseKit/scripts/vendor-check.sh assemble "$PWD" >/dev/null
+echo zebrafish >"$HOME/words.txt"
+again "a list of private words in the home folder" 'echo okapi >"$HOME/words.txt"' "$check"
+again "the text searched" 'echo "no animal" >t/searched' "$check"
+echo 0 >"$TMPDIR/gives"
+right "what a function handed on reads" 'echo 2 >"$TMPDIR/gives"' \
+  '(rg() { if [ "$(<"$TMPDIR/gives")" = 0 ]; then command rg "$@"; else return 2; fi; }; export -f rg; '"$check"')'
+echo 0 >"$TMPDIR/gives"
+mkdir "$TMPDIR/own"
+printf '%s\n' '#!/bin/bash' '[ "$(<"$TMPDIR/gives")" = 0 ] || exit 2' 'exec "$RKT_RG" "$@"' >"$TMPDIR/own/rg"
+chmod 755 "$TMPDIR/own/rg"
+right "what a stand-in of a case's own reads, which a script starts" 'echo 2 >"$TMPDIR/gives"' '(PATH="$TMPDIR/own:$PATH"; '"$check"')'
+mkdir "$TMPDIR/short-lived"
+export TMPDIR="$TMPDIR/short-lived"
+again "the folder for what it makes" 'rmdir "$TMPDIR"' "$check 2>/dev/null"
+TMPDIR="${TMPDIR%/short-lived}"
+mkdir "$TMPDIR/shut"
+export TMPDIR="$TMPDIR/shut"
+again "a folder for what it makes that can't be entered" 'chmod 600 "$TMPDIR"' "$check 2>/dev/null"
+chmod 700 "$TMPDIR"
+TMPDIR="${TMPDIR%/shut}"
+again "the repository's text" 'echo "an okapi" >t/searched' 'bash scripts/check-disclosure.sh --release | grep searched'
+eval "$pack"
+again "an archive's bytes" 'echo okapi >t/deep/er/leaf; eval "$pack"' 'bash scripts/check-disclosure.sh --archive "$TMPDIR/packed.tar.gz"'
+again "the check's own script" 'sed -i "" "s/^echo \"clean\"/echo \"very clean\"/" scripts/check-disclosure.sh' "echo none >t/searched; $check"
+bash vendor/ReleaseKit/scripts/vendor-check.sh assemble "$PWD" >/dev/null
+# A tool outside this folder, as an installed one is, in two versions.
+mkdir -p "$RKT_OUTSIDE/1" "$RKT_OUTSIDE/2"
+cp "$(realpath "$(type -P rg)")" "$RKT_OUTSIDE/1/rg"
+printf '#!/bin/dash\nexit 2\n' >"$RKT_OUTSIDE/2/rg"
+chmod 755 "$RKT_OUTSIDE/2/rg"
+ln -sfn "$RKT_OUTSIDE/1/rg" "$(type -P rg)"
+again "another version of a tool that a script starts" 'ln -sfn "$RKT_OUTSIDE/2/rg" "$(type -P rg)"' "$check"
+ln -sfn "$RKT_OUTSIDE/1/rg" "$(type -P rg)"
+again "another version of it, in the same place" 'cp -f "$RKT_OUTSIDE/2/rg" "$RKT_OUTSIDE/1/rg"' "$check"
+ln -sfn "$RKT_RG" "$RKT_TOP/fakebin/rg"
+echo okapi >"$RKT_OUTSIDE/words"
+ln -sfn "$RKT_OUTSIDE/words" "$HOME/words.txt"
+echo "a zebrafish" >t/searched
+right "a list of private words that is a link out of here" 'echo zebrafish >"$RKT_OUTSIDE/words"' "$check"
+
+# part: git
+# git, and what is never kept.
+g() { git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=Example -c user.email=example@example.com "$@"; }
+g add -A
+g commit -qm "as it is now"
+again "a file not in git" ': >untracked' 'git status --porcelain'
+again "a file not in git, which the repository's own settings pass over" 'echo untracked >>.git/info/exclude' 'git status --porcelain'
+again "a file not in git, which the person's own settings pass over" 'printf "[status]\n\tshowUntrackedFiles = no\n" >"$HOME/.gitconfig"' ': >another; git status --porcelain'
+echo '[status]' >"$HOME/more"
+printf '[include]\n\tpath = more\n' >"$HOME/.gitconfig"
+right "a file the person's settings include" 'printf "\tshowUntrackedFiles = no\n" >>"$HOME/more"' 'git status --porcelain'
+printf '[core]\n\texcludesFile = ~/passed\n' >"$HOME/.gitconfig"
+right "a file the person's settings name" 'echo another >"$HOME/passed"' 'git status --porcelain'
+rm -f "$HOME/.gitconfig" another
+: >"$HOME/.gitconfig"
+again "the person's settings made a folder" 'rm -f "$HOME/.gitconfig"; mkdir "$HOME/.gitconfig"' 'git status --porcelain'
+rmdir "$HOME/.gitconfig"
+again "a file's mode, for git" 'chmod 755 VERSION' 'git status --porcelain'
+again "a file staged" 'g add VERSION' 'git status --porcelain'
+again "a commit" 'g commit -qm more' 'git rev-parse HEAD'
+again "the branch" 'g switch -qc elsewhere' 'git rev-parse --abbrev-ref HEAD'
+g switch -q main
+again "that git passes over dist" ': >.gitignore' 'git status --porcelain --untracked-files=normal'
+g checkout -q -- .gitignore
+again "dist a link, which /dist/ doesn't pass over" 'mv dist "$TMPDIR/dist-was"; ln -s "$TMPDIR/dist-was" dist' 'git status --porcelain --untracked-files=normal'
+rm -f dist
+mv .gitignore "$TMPDIR/ignores"
+ln -s "$TMPDIR/ignores" .gitignore
+mkdir dist
+echo built >dist/built
+right "a .gitignore that is a link, which git doesn't read" 'rm -f dist/built' 'git status --porcelain --untracked-files=normal'
+rm -rf .gitignore dist
+mv "$TMPDIR/ignores" .gitignore
+g init -q --separate-git-dir "$TMPDIR/kept-elsewhere" inside
+g -C inside commit -q --allow-empty -m one
+g add inside 2>/dev/null
+right "a repository inside this one, kept elsewhere" 'g -C inside commit -q --allow-empty -m two' 'git status --porcelain'
+g reset -q
+rm -rf inside
+g init -q inside
+g -C inside commit -q --allow-empty -m one
+g add inside 2>/dev/null
+printf '[core]\n\texcludesFile = ~/passed-inside\n' >>inside/.git/config
+: >inside/untracked
+right "a file the settings of a repository inside this one name" 'echo untracked >"$HOME/passed-inside"' 'git status --porcelain'
+g reset -q
+rm -rf inside
+g init -q dist
+g -C dist commit -q --allow-empty -m one
+g add -f dist 2>/dev/null
+again "a repository of its own in dist" 'g -C dist commit -q --allow-empty -m two' 'git status --porcelain'
+g reset -q
+rm -rf dist
+mv "$TMPDIR/dist-was" dist
+g add -f dist/built
+again "a file in dist that git holds" 'echo more >>dist/built' 'git status --porcelain'
+g reset -q
+again "a tag" 'g tag v0.0.1' 'git tag -l'
+right "a tag at the origin" 'g push -q origin v0.0.1' 'git ls-remote --tags origin'
+right "a tag at a repository named by its folder" 'g -C "$PWD/../origin.git" tag v0.0.2 v0.0.1' 'git ls-remote --tags "$PWD/../origin.git"'
+right "a tag at a repository named by an option" 'g -C "$PWD/../origin.git" tag v0.0.3 v0.0.1' 'git --git-dir="$PWD/../origin.git" tag -l'
+export GIT_DIR="$PWD/../origin.git"
+right "a tag at a repository a setting names" 'g tag v0.0.4 v0.0.1' 'git tag -l'
+unset GIT_DIR
+again "a setting git reads" 'export GIT_DIR="$PWD/gone"' 'git rev-parse HEAD'
+unset GIT_DIR
+
+# What is never kept: each starts every time, asked the same.
+never() {
+  local one two before
+  before="$(started)"
+  one="$(answer "$2")"
+  two="$(answer "$2")"
+  printf '%s%snever: %s in two' "$1" "$tab" "$(($(started) - before))"
+  case "$1" in *"(the same answer)") ;; *) [ "$one" != "$two" ] || printf '; the second answer was the first: %s' "$two" ;; esac
+  printf '\n'
+}
+mkdir -p "$TMPDIR/counts"
+printf '%s\n' '#!/bin/bash' 'echo x >>"$TMPDIR/counted"' 'echo $(($(wc -l <"$TMPDIR/counted")))' >"$TMPDIR/counts/otool"
+chmod 755 "$TMPDIR/counts/otool"
+was="$PATH"
+PATH="$TMPDIR/counts:$PATH"
+never "a stand-in of a case's own" 'otool -arch all -L t/prog'
+# In a folder of its own: swift is let through on PATH, so only its own stand-in tells.
+mkdir -p "$TMPDIR/swift-alone"
+cp "$TMPDIR/counts/otool" "$TMPDIR/swift-alone/swift"
+PATH="$TMPDIR/swift-alone:$was"
+never "a swift of a case's own" 'swift --version'
+PATH="$was"
+export RKT_EMPTY_FROM=2
+: >"$RKT_LOGS/security"
+never "a stand-in told to answer otherwise the next time" 'security list-keychains -d user'
+unset RKT_EMPTY_FROM
+# Three stand-ins taken for the ones helpers.sh writes, to do what those don't.
+known() { rm -f "$RKT_TOP/answers-stand-ins/$1" "$RKT_TOP/fakebin/$1"; cat >"$RKT_TOP/fakebin/$1"; chmod 755 "$RKT_TOP/fakebin/$1"; cp "$RKT_TOP/fakebin/$1" "$RKT_TOP/answers-stand-ins/$1"; }
+known gh <<'END'
+#!/bin/bash
+kill -KILL $$
+END
+never "a program that a signal ended (the same answer)" 'gh auth status 2>/dev/null'
+# One whose file is another's for as long as it runs, and is then put back.
+known gh <<'END'
+#!/bin/bash
+if [ -e "$RKT_STATE/meanwhile" ]; then rm -f "$RKT_STATE/meanwhile"; echo later >"$RKT_STATE/released"; fi
+cat "$RKT_STATE/released"
+END
+echo before >"$RKT_STATE/released"
+: >"$RKT_STATE/meanwhile"
+one="$(answer "$release")"
+echo before >"$RKT_STATE/released"
+two="$(answer "$release")"
+printf 'a file changed while its program ran%snever: 2 in two' "$tab"
+[ "$one $two" = "$(printf 'later\nx0 before\nx0')" ] || printf '; said %s, and then %s' "$one" "$two"
+printf '\n'
+g clone -q "$PWD/../origin.git" "$TMPDIR/clone"
+g -C "$TMPDIR/clone" commit -q --allow-empty -m "from another"
+g -C "$TMPDIR/clone" push -q origin HEAD:main
+# The second from where the first began, so that only a fetch brings it again.
+was="$(git rev-parse origin/main)"
+new="$(g -C "$TMPDIR/clone" rev-parse HEAD)"
+before="$(started)"
+git fetch -q origin main --tags
+one="$(g rev-parse origin/main)"
+g update-ref refs/remotes/origin/main "$was"
+git fetch -q origin main --tags
+two="$(g rev-parse origin/main)"
+printf 'a fetch that brings a commit%snever: %s in two' "$tab" "$(($(started) - before))"
+[ "$was" != "$new" ] && [ "$one $two" = "$new $new" ] || printf '; origin/main was %s, and then %s, not %s' "$one" "$two" "$new"
+printf '\n'
+EOF
+
+echo "what changed is asked anew"
+mkdir -p "$top/outside"
+# Five of one line, in a loop, for the tools that read a program. Usage: rows_of FILE
+rows_of() {
+  echo "$(($(grep -c -e '^again "' -e '^right "' -e '^never "' -e '^printf .a f' "$1") + 5 * $(grep -c '^for asked in ' "$1")))"
+}
+awk -v part="$answers_part" '/^# part: / { on = part == "" || $3 == "every" || $3 == part; next } on' "$top/changes" >"$top/changes.taken"
+RKT_OUTSIDE="$top/outside" RKT_RG="$rg_at" side changed answered "" "$top/changes.taken"
+rows="$(rows_of "$top/changes.taken")"
+rkt_check "every change was made, and every question asked ($rows of them)" \
+  eval 'test "$(grep -c "	" "$top/changed.said")" = "$rows" && test "$(tail -n 1 "$top/changed.said")" = "ended with 0"'
+[ "$(tail -n 1 "$top/changed.said")" = "ended with 0" ] || tail -n 20 "$top/changed.said" >&2
+was="$rkt_failed"
+while IFS=$'\t' read -r name said; do
+  case "$said" in
+    "answered: 0 again, "[1-9]*" after") rkt_check "$name: no start when nothing changed, then the program's own answer" true ;;
+    "real: "*" again, "*[0-9]" after") rkt_check "$name: the program's own answer, before and after" true ;;
+    "never: "[2-9]" in two") rkt_check "$name: never kept" true ;;
+    "") ;;
+    *) rkt_check "$name" false ;;
+  esac
+done <"$top/changed.said"
+[ "$rkt_failed" = "$was" ] || sed 's/^/        /' "$top/changed.said" >&2
+
+# --- Asked again ----------------------------------------------------------------------
+
+if takes again; then
+echo "RKT_ANSWERS_AGAIN: every answer kept, asked of the real program too"
+side kept-first answered "" "$top/forms"
+side kept-again again kept-first "$top/forms"
+rkt_check "every form, asked again: nothing differs, and no file is written that none names" diff /dev/null "$top/kept-again.wrong"
+rkt_check "...and the script is given the same answers" cmp "$top/real.said" "$top/kept-again.said"
+# A form that reads a file no row names, and writes another.
+cat >"$top/unnamed" <<'EOF'
+rm -f "$RKT_TOP/answers-stand-ins/gh" "$RKT_TOP/fakebin/gh"
+printf '%s\n' '#!/bin/bash' 'cat "$RKT_STATE/read"' 'cat "$RKT_STATE/read" >"$RKT_STATE/written"' \
+  'ln -f "$RKT_STATE/shared" "$RKT_TOP/../linked"' \
+  'echo two >"$RKT_STATE/rewritten"' 'touch -r "$RKT_TOP/../time-was" "$RKT_STATE/rewritten"' >"$RKT_TOP/fakebin/gh"
+# Two files with a link elsewhere, as the stand-ins have in every spec of a run: one only
+# gets another link, and one is rewritten in place, its size and time as they were.
+echo one >"$RKT_STATE/shared"
+ln "$RKT_STATE/shared" "$RKT_TOP/../held"
+echo one >"$RKT_STATE/rewritten"
+ln "$RKT_STATE/rewritten" "$RKT_TOP/../held-too"
+touch -r "$RKT_STATE/rewritten" "$RKT_TOP/../time-was"
+chmod 755 "$RKT_TOP/fakebin/gh"
+cp "$RKT_TOP/fakebin/gh" "$RKT_TOP/answers-stand-ins/gh"
+echo one >"$RKT_STATE/read"
+gh auth status
+lipo -archs t/prog
+echo two >"$RKT_STATE/read"
+gh auth status
+lipo -archs t/prog
+EOF
+side unnamed again "" "$top/unnamed"
+rkt_check "an answer that is no longer the program's: named, by the program and its words" \
+  grep -qx "gh auth status: its output is another" "$top/unnamed.wrong"
+rkt_check "a file it wrote that no form names: named too" \
+  grep -qx "gh auth status: it wrote TOP/state/written, which its form doesn't name" "$top/unnamed.wrong"
+rkt_check "...and nothing of a program whose answer was right" eval '! grep -q lipo "$top/unnamed.wrong"'
+rkt_check "...a file with links, rewritten in place at the same size and time: named" \
+  grep -qx "gh auth status: it wrote TOP/state/rewritten, which its form doesn't name" "$top/unnamed.wrong"
+rkt_check "...nor of a file that only got another link somewhere else" eval '! grep -q state/shared "$top/unnamed.wrong"'
+# Usage: judged NAME: rkt_answers_same on what the side NAME left.
+# shellcheck source=SCRIPTDIR/lib/answers.sh
+judged() { (rkt_tmp="$top/at-$1"; . "$here/lib/answers.sh"; rkt_answers_same) 2>/dev/null; }
+rkt_check "a spec whose answers were all right passes" judged kept-again
+rkt_check "...one that was given a wrong one fails" eval '! judged unnamed'
+rkt_check "...and so does one that asked nothing again" eval '! judged kept-first'
+echo 'grep -c two t/words' >"$top/worked-out"
+side worked-out again "" "$top/worked-out"
+rkt_check "...or nothing that was kept, only what is worked out here" eval '! judged worked-out'
+fi # takes again
+
+# --- The app kept -----------------------------------------------------------------------
+
+echo "the ready app's name, and one kept that won't unpack"
+spoiled_goes() {
+  (
+    rkt_cache="$top/cache"
+    rkt_cache_ready
+    printf 'no archive\n' >"$rkt_cache/spoiled.tar"
+    ! rkt_cache_take spoiled "$top/taken" && [ ! -e "$rkt_cache/spoiled.tar" ]
+  )
+}
+rkt_check "one that won't unpack goes, so that it is made again" spoiled_goes
+# shellcheck source=SCRIPTDIR/lib/prebuilt-setup.sh
+. "$here/lib/prebuilt-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/release-ready.sh
+. "$here/lib/release-ready.sh"
+rkt_check "this tree still goes by its own name" eval '(rkt_ready_key; rkt_ready_still)'
+rkt_check "...but not by one set by hand" eval '(export RKT_SNAPSHOT_KEY=by-hand; rkt_ready_key; ! rkt_ready_still)'
+rkt_check "another umask is another name" \
+  eval 'test "$(umask 022; rkt_ready_key; echo "$rkt_ready_entry")" != "$(umask 002; rkt_ready_key; echo "$rkt_ready_entry")"'
+
+# --- One whole dry run, three ways -----------------------------------------------------
+
+if takes dryrun; then
+echo "one whole dry run: every program real, answered, and answered again"
+rkt_ready=1
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+rkt_check "the ready app and its origin are never tidied in the background" \
+  eval 'test "$(git -C "$app" config maintenance.auto) $(git -C "$origin" config maintenance.auto)" = "false false" && test ! -e "$app/.git/info/refs"'
+# What differs from one run to the next: a time, an archive's sum and size, made anew
+# with it, a keychain's password and the end of a temporary folder's name.
+masked() {
+  LC_ALL=C sed -E -e 's#(/tmp/[A-Za-z-]+)\.[A-Za-z0-9]{6}#\1.XXXXXX#g' -e 's#[0-9a-f]{48}#WORD#g' -e 's# in [0-9]+ s$# in N s#' \
+    -e 's#\(([0-9.]+[KMB])\)#(SIZE)#g' -e 's#"[0-9]{4}-[0-9-]+T[0-9:]+Z"#DATE#' "$@"
+}
+# Usage: dry_run_by HOW NAME: what it said, and left, in NAME.*
+dry_run_by() {
+  rm -rf "${app:?}/dist"
+  : >"$RKT_HOOKS"
+  for rkt_log in gh security security-args codesign; do : >"$rkt_tmp/logs/$rkt_log"; done
+  : >"$rkt_tmp/real-starts"
+  "$1" "$app" "${signing[@]}" TMPDIR="$rkt_tmp/tmp" RKT_APPROVE=record bin/release --dry-run
+  # The release's own starts, before this shell's looking adds to them.
+  cp "$rkt_tmp/real-starts" "$top/$2.starts"
+  { masked "$rkt_tmp/out"; echo "ended with $rkt_status"; } >"$top/$2.run"
+  masked "$RKT_HOOKS" "$rkt_tmp/logs/gh" "$rkt_tmp/logs/security" "$rkt_tmp/logs/security-args" "$rkt_tmp/logs/codesign" >"$top/$2.logs"
+  mkdir "$top/$2.archive"
+  tar -xzf "$app/dist/$RKT_ASSET" -C "$top/$2.archive"
+  (cd "$top/$2.archive" && masked sample-tool/manifest.json && find . ! -name manifest.json -type f -exec shasum -a 256 {} + | LC_ALL=C sort -k 2) >"$top/$2.holds"
+}
+dry_run_by rkt_really whole
+dry_run_by rkt_run answered
+dry_run_by rkt_run once-more
+rkt_check "with every program real, it ends well" eval 'test "$(tail -n 1 "$top/whole.run")" = "ended with 0" && grep -q "Dry run: stopping before the tag" "$top/whole.run"'
+for how in answered once-more; do
+  rkt_check "$how: it says the same, word for word" diff "$top/whole.run" "$top/$how.run"
+  rkt_check "$how: the app's hooks and the stand-ins were asked the same, in the same order" diff "$top/whole.logs" "$top/$how.logs"
+  rkt_check "$how: its archive holds the same files, and its manifest the same words" diff "$top/whole.holds" "$top/$how.holds"
+done
+# What no form covers is started each time, and nothing that one does is.
+rkt_check "once more: no form that is answered starts" eval '! grep "^run " "$top/once-more.starts" >&2'
+rkt_check "once more: and few others do ($(grep -c . "$top/once-more.starts") started)" \
+  test "$(grep -c . "$top/once-more.starts")" -le 40
+fi # takes dryrun
+rkt_check "a spec's last look at the keychains, its folder gone, asks nothing of the answers" \
+  eval '(grep() { exit 70; }; rkt_exit_guard)'
+
+if [ -n "$answers_part" ]; then
+  left=""
+  for name in "${parts[@]}"; do takes "$name" || left="$left $name"; done
+  echo "answers-spec: left out $(($(rows_of "$top/changes") - rows)) of $(rows_of "$top/changes") rows, and the parts:$left. All of it: bin/clean-env bash test/answers-spec"
+fi
+rkt_done answers-spec

@@ -253,6 +253,10 @@ rkt_done() {
   if [ -n "${rkt_real_home:-}" ]; then
     rkt_check "this machine's keychain search list is as it was, its login keychain on it" rk_sandbox_list_same
   fi
+  # A spec given kept answers, each asked of the real program as well (lib/answers.sh).
+  if [ -n "${RKT_ANSWERS_AGAIN:-}" ] && [ -e "$rkt_tmp/answers-asked" ]; then
+    rkt_check "asked again, every kept answer is the real program's ($(rkt_answers_asked_again) of them)" rkt_answers_same
+  fi
   if [ -n "${RKT_PART:-}" ] && [ -n "${RKT_PARTS_DIR:-}" ]; then
     echo "$rkt_passed $rkt_failed" >"$RKT_PARTS_DIR/$RKT_PART.counts"
     echo "$1 ($RKT_PART): $rkt_passed passed, $rkt_failed failed"
@@ -304,8 +308,9 @@ rkt_parts() {
 # The real-list guard again, last in each spec's EXIT trap, so a spec that
 # ends before rkt_done, a failing command or a signal, still checks: the
 # sandbox's own guard (scripts/sandbox-home.sh), which an app's tests use too.
+# It asks the real grep: answers.sh's would ask in a folder that is gone by now.
 # Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-rkt_exit_guard() { rk_sandbox_guard; }
+rkt_exit_guard() { unset -f grep || true; rk_sandbox_guard; }
 
 # What rkt_snapshot and rkt_sample_app make, kept under TMPDIR between specs
 # and runs: each entry one tar file named for all it is made from, written by
@@ -317,7 +322,8 @@ rkt_cache_ready() {
   [ -d "$rkt_cache" ] && [ ! -L "$rkt_cache" ] && [ -O "$rkt_cache" ] && [ "$(stat -f %Lp "$rkt_cache")" = 700 ]
 }
 # DEST, a new folder, made from the entry NAME; 1, leaving no DEST, without
-# one. Usage: rkt_cache_take NAME DEST
+# one. One that won't unpack goes, or nothing would make it again.
+# Usage: rkt_cache_take NAME DEST
 rkt_cache_take() {
   rkt_cache_ready && [ -f "$rkt_cache/$1.tar" ] || return 1
   mkdir -p "$2"
@@ -326,6 +332,7 @@ rkt_cache_take() {
     return 0
   fi
   rm -rf "${2:?}"
+  rm -f "${rkt_cache:?}/${1:?}.tar"
   return 1
 }
 # Keeps DIR as the entry NAME. Usage: rkt_cache_keep NAME DIR

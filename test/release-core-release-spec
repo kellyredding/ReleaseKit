@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover a dry run and
-# a release end to end, a release already made, and the key source's status 4
-# passing through bin/release. Its own sample app, origin and scratch folder; the
-# setup is lib/release-core-setup.sh. gh, op, security and codesign are fakes,
-# PATH holds nothing else but the system's, and HOME is a sandbox, so no case can
-# reach GitHub, 1Password or a keychain.
+# a release end to end, and a release already made, with every program started: the
+# one whole release so, where most of the other release specs are given a program's
+# earlier answer. Its own sample app, origin and scratch folder; the setup is
+# lib/release-core-setup.sh. gh, op, security and codesign are fakes, PATH holds
+# nothing else but the system's, and HOME is a sandbox, so no case can reach GitHub,
+# 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-release-spec.XXXXXX")"
@@ -51,14 +52,5 @@ rkt_check "the release: never asked op" test "$(rkt_calls op)" = 0
 rkt_run "$app" "${signing[@]}" bin/release
 rkt_check "a release already made: exits 0" test "$rkt_status" = 0
 rkt_check "a release already made: says so" rkt_says "sample-tool 0.0.1 is already released"
-
-# --- The key source's status passes through bin/release ------------------------
-
-# A release whose GitHub release is gone again packages afresh, signing anew.
-rm -f "${RKT_STATE:?}/released"
-rkt_run "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --fresh --dry-run
-rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
-rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
-rkt_check "signing failed: its line is the last" last_line_is "bin/package: signing failed"
 
 rkt_done release-core-release-spec

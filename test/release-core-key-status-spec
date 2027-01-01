@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover the key
-# source's status passing through bin/package, and an app's RK_TIP_SIGNING_FAILED
-# no longer being said. Its own sample app, origin and scratch folder; the setup
-# is lib/release-core-setup.sh. gh, op, security and codesign are fakes, PATH
-# holds nothing else but the system's, and HOME is a sandbox, so no case can
-# reach GitHub, 1Password or a keychain.
+# source's status passing through bin/package, and through bin/release, and an
+# app's RK_TIP_SIGNING_FAILED no longer being said. Its own sample app, origin and
+# scratch folder; the setup is lib/release-core-setup.sh. gh, op, security and
+# codesign are fakes, PATH holds nothing else but the system's, and HOME is a
+# sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-key-status-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
-echo "release-core: the key source's status passes through bin/package"
+echo "release-core: the key source's status passes through bin/package and bin/release"
 
 # --- The key source's status passes through ------------------------------------
 
@@ -30,5 +31,10 @@ for code in 3 4 5 6; do
       eval 'test "$rkt_status" = 4 && tip_unsaid "bin/package: signing failed" "See SETUP.md about signing."'
   fi
 done
+# Every program started: this alone has a real bin/package fail under a real bin/release.
+rkt_really "$app" "${signing[@]}" RKT_KEY_STATUS=4 bin/release --dry-run
+rkt_check "bin/release: the key source's 4 passes through" test "$rkt_status" = 4
+rkt_check "bin/release: the key source's 4 passes through, and it says signing failed" rkt_says "bin/package: signing failed"
+rkt_check "signing failed: its line is the last" last_line_is "bin/package: signing failed"
 
 rkt_done release-core-key-status-spec

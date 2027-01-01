@@ -9,9 +9,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archs-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -38,10 +39,13 @@ refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes ar
 
 # --- A thin build, packaged and reused ------------------------------------------
 
+rm -rf "${app:?}/dist"
+: >"$RKT_HOOKS"
 refuses "RK_ARCHS, both, packaging a thin build" 1 \
   "bin/package: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
-  "${signing[@]}" RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --fresh --dry-run
-rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" test "$(rkt_calls op)" = 0
+  "${signing[@]}" RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --dry-run
+rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" \
+  eval 'test "$(rkt_calls op)" = 0 && ! grep -q "^key source" "$RKT_HOOKS"'
 dry_run RKT_THIN=1
 rkt_check "RK_ARCHS unset: a thin build verifies, as before" test "$rkt_status" = 0
 refuses "RK_ARCHS, both, verifying a reused thin archive" 1 \

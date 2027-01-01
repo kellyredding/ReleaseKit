@@ -238,6 +238,7 @@ finds_it home "under /home, where a path starts" 'cd /home''/pat'
 finds_it home "...and where it doesn't" '/mnt/disk/home''/pat /srv/home''/pat'
 finds_it home "a file where a person's folder would be" '/home''/Window.swift'
 finds_it home "one that starts like what is fine" "$s/examples"
+finds_it home "one plain letter, an initial" "$s/q"
 finds_it home "one beside what is fine" "$s/example $s/pat"
 leaves home "what is fine" '/Users/example/x /home/example. /users/example ui/ho''me/Screen.swift'
 finds_it home "one that starts with a line, or a digit" '/home''/_pat'

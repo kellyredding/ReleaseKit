@@ -739,6 +739,11 @@ the_rest() {
     rkt_check "...nor in any case or its own" refused no-case "says neither any-case nor exact-case"
     rkt_check "a bad pattern beside a good one, by its line" refused beside "line 2 of the list of private words, ~/private/bad.txt, isn't a pattern rg can search for"
     rkt_check "two that are one pattern only together" refused together "line 1 of the list of private words"
+    # rg quotes a pattern it can't read, which here is a private word.
+    rkt_check "the bad line beside a good one: never printed" \
+      eval '[[ "$(<"$rkt_tmp/again.beside")" != *"yak("* ]]'
+    rkt_check "...nor either of the two that are one only together" \
+      eval '[[ "$(<"$rkt_tmp/again.together")" != *"zebra("* && "$(<"$rkt_tmp/again.together")" != *"yak)"* ]]'
     rkt_check "a list that can't be read" refused unreadable "~/private/bad.txt, can't be read"
     rkt_check "a broken link where the list is: refused, not taken for no list" refused broken-link "~/private/bad.txt, can't be read"
     rkt_check "a variable naming no file, whose path isn't said" \

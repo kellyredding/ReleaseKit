@@ -54,10 +54,14 @@ final class ScriptsTests: XCTestCase {
             jobs = quick.toRun
             print(quick.line)
         }
-        let results = jobs.isEmpty ? [] : try Self.runEachSideBySide(jobs)
+        let results = jobs.isEmpty ? [] : try Self.runEachSideBySide(jobs, whole: quick == nil && jobs == every)
         quick?.record(results.map { ($0.job, $0.status) })
         for result in results.sorted(by: { $0.seconds > $1.seconds }) {
             print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")        }
+        // A spec that left part of itself out says so, though it passed.
+        for line in results.flatMap({ $0.output.split(separator: "\n") }) where line.hasPrefix("answers-spec: left out") {
+            print(line)
+        }
         for result in results where result.status != 0 {
             XCTFail("\(result.job) exited \(result.status):\n\(result.output)")
         }
@@ -97,7 +101,8 @@ final class ScriptsTests: XCTestCase {
             folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_"))
         }
 
-        /// Why a quick check must not stand in for this run, or nil. A release
+        /// Why a quick check must not stand in for this run, or nil. Nor may it
+        /// beside `RKT_ANSWERS_AGAIN`, which is for the very specs it skips. A release
         /// always runs every spec, so the quick check refuses when the release
         /// scripts' markers are in the environment (`RK_GATE_*`, which
         /// releasekit.mk exports to every gate; `RK_RELEASE_RUN`, which
@@ -106,6 +111,10 @@ final class ScriptsTests: XCTestCase {
         /// or is the README commit for a version not yet tagged. ReleaseKit's own
         /// `swift test` before that commit leaves no mark, so it stays a plain run.
         static func refusal() -> String? {
+            if ProcessInfo.processInfo.environment["RKT_ANSWERS_AGAIN"]?.isEmpty == false {
+                return "RKT_QUICK: refused: RKT_ANSWERS_AGAIN has each kept answer asked again, and a quick check "
+                    + "would pass over the specs that are given them; unset one of the two."
+            }
             func line(_ because: String) -> String {
                 "RKT_QUICK: refused: this run is part of a release (\(because)), which always runs every spec; unset RKT_QUICK."
             }
@@ -315,29 +324,56 @@ final class ScriptsTests: XCTestCase {
 
     /// The jobs that took 25 s or more in a whole run, in the order they start,
     /// the longest first; the rest follow by name. A job started last is one
-    /// the whole waits on alone.
+    /// the whole waits on alone. Those that begin from the ready app come last of
+    /// them: started before it is made, each would hold a slot only to wait for it.
     private static let slowOrder = [
         "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
         "test/install-core-record-spec", "test/install-core-keeps-spec", "test/op-ask-spec",
-        "test/release-core-refusals-spec",
-        "test/release-core-archive-reuse-spec", "test/release-core-archive-names-spec", "test/gate-record-spec",
-        "test/package-programs-spec",
+        "test/gate-record-spec", "test/package-programs-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
         "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
-        "test/compat-install-spec", "test/sweep-spec", "test/release-core-gate-records-spec", "test/release-core-install-test-spec",
-        "test/sign-settings-spec", "test/release-core-archs-spec", "test/vendor-own-spec", "test/canary-spec",
+        "test/compat-install-spec", "test/sweep-spec", "test/release-core-install-test-spec",
+        "test/sign-settings-spec", "test/vendor-own-spec", "test/canary-spec",
         "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
         "test/package-helper-kept-spec",
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
         "test/release-core-release-spec", "test/make-file-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
-        "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
+        "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",
-        "test/release-core-archive-verify-spec", "test/wiring-check-spec",
+        "test/wiring-check-spec",
+        "test/answers-spec", "test/release-core-refusals-spec", "test/release-core-archive-details-spec",
+        "test/release-core-archive-names-spec", "test/release-core-archive-reuse-spec", "test/release-core-gate-records-spec",
+        "test/release-core-archs-spec", "test/release-core-fetch-spec", "test/release-core-archive-verify-spec",
     ]
 
-    private static func slowestFirst(_ jobs: [String]) -> [String] {
-        let first = slowOrder.filter { jobs.contains($0) }
+    /// What makes the app several release specs begin from, started before all of
+    /// them when one of `jobs` does, so that they find it made. It is no check: one
+    /// that fails is said by each spec that needs it.
+    private static func readyApp(for jobs: [String]) -> [String] {
+        jobs.contains(where: beginsReady) ? ["test/lib/release-ready-make.sh"] : []
+    }
+
+    private static func beginsReady(_ job: String) -> Bool {
+        let text = try? String(contentsOf: packageRoot.appendingPathComponent(job), encoding: .utf8)
+        return text?.contains("\nrkt_ready=1\n") == true
+    }
+
+    /// The release spec a whole run has ask each answer it is given of the real
+    /// program too (`RKT_ANSWERS_AGAIN`): one of them by the tree's own name, so a
+    /// wrong answer doesn't wait for the next tag, each spec has its turn as the
+    /// tree changes, and the same tree asks the same one again. Nil when all do.
+    private static func askedAgain(of jobs: [String], tree: String?) -> String? {
+        guard ProcessInfo.processInfo.environment["RKT_ANSWERS_AGAIN"]?.isEmpty != false else { return nil }
+        let given = jobs.filter { $0 != "test/answers-spec" && beginsReady($0) }.sorted()
+        guard !given.isEmpty else { return nil }
+        return given[Int((tree.flatMap { UInt64($0.prefix(12), radix: 16) } ?? 0) % UInt64(given.count))]
+    }
+
+    /// The longest first. `again`, asked what the others are only given, starts
+    /// every program they don't, so it goes before all the rest.
+    private static func slowestFirst(_ jobs: [String], again: String?) -> [String] {
+        let first = [again].compactMap { $0 } + slowOrder.filter { jobs.contains($0) && $0 != again }
         return first + jobs.filter { !first.contains($0) }
     }
 
@@ -374,14 +410,18 @@ final class ScriptsTests: XCTestCase {
     /// Runs each script alone, side by side, from the package root, each with
     /// a log of its own; how it ended and for how long. Started through xargs
     /// and never a bare `&`, which leaves a job ignoring SIGINT, so a spec's
-    /// signal cases would fail every time.
-    private static func runEachSideBySide(_ scripts: [String]) throws -> [(job: String, status: Int32, seconds: Int, output: String)] {
+    /// signal cases would fail every time. In a `whole` run, one release spec
+    /// asks its answers again. `test/answers-spec` runs only its quick rows here,
+    /// with one quick part, unless every answer is asked again.
+    private static func runEachSideBySide(_ scripts: [String], whole: Bool) throws -> [(job: String, status: Int32, seconds: Int, output: String)] {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-kit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let script = #"""
         log="$1/$(printf %s "$2" | tr / _)"
+        [ "$2" != "$3" ] || export RKT_ANSWERS_AGAIN=1
+        [ "$2" != test/answers-spec ] || [ -n "${RKT_ANSWERS_AGAIN:-}" ] || export RKT_ANSWERS_PART="${RKT_SNAPSHOT_KEY:-unnamed}"
         "$2" >"$log.log" 2>&1 </dev/null
         status=$?
         echo "$status $SECONDS" >"$log.status"
@@ -413,9 +453,11 @@ final class ScriptsTests: XCTestCase {
                 environment["RKT_SDK_ID"] = id
             }
         }
+        let again = whole ? askedAgain(of: scripts, tree: environment["RKT_SNAPSHOT_KEY"]) : nil
+        if let again { print("ScriptsTests: \(again) asks the real program for each kept answer too (RKT_ANSWERS_AGAIN)") }
         print("ScriptsTests: \(scripts.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
-        _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}"],
-                      input: slowestFirst(scripts), output: FileHandle.nullDevice,
+        _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}", again ?? ""],
+                      input: readyApp(for: scripts) + slowestFirst(scripts, again: again), output: FileHandle.nullDevice,
                       environment: environment)
         return scripts.map { job in
             let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path

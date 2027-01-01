@@ -148,7 +148,8 @@ cases would fail every time.
   It refuses, failing with one line, when `RK_GATE_*`, `RK_RELEASE_RUN` or
   `RK_INSTALL_TEST[_RUN]` is set, or HEAD is tagged `vX.Y.Z` or is the README
   commit for a version not yet tagged; the `swift test` before that commit is
-  yours to run plain.
+  yours to run plain. Beside `RKT_ANSWERS_AGAIN` (below) it refuses too: it would
+  skip the specs that is for.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
@@ -221,6 +222,50 @@ cases would fail every time.
 - **A program a spec stopped partway would leave running** is started by
   `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
   all of it: a wait in it may be ten minutes long.
+- **A release run on the answers of the one before:** `test/lib/answers.sh` runs a
+  release or a package in a bash of its own, and gives it what each program it asks
+  (`git`, `codesign`, `make`, `otool`, the check for private details) answered when it
+  was asked the same about the same files, the files it wrote and its log lines with
+  it. A form is answered only when everything it reads is known to be in the answer's
+  key, and every other form starts its program. The forms are one list, at the top of
+  `test/fixtures/in-shell/answers.pl`, each with what it reads, and `test/answers-spec`
+  holds each to the real program, with a row for each thing it reads. A form in that list
+  that reads anything more isn't slower, it is wrong: it is given an old answer, and a
+  run of one spec never says so. So add one only with its rows, and only where it saves
+  many starts. A signing is never answered: it writes into the very thing it reads.
+- **A whole run takes only the quick rows of `test/answers-spec`:** comparing every form
+  and row with the real programs takes longer than the check it is in may, so `swift test`
+  runs a few quick rows and one part quick enough for it (only the filters' rows, so far),
+  and says how many rows and which parts it left out. The other parts (the forms, four
+  groups of rows, the asking again, the dry run) run only by hand. All of it is
+  `bin/clean-env bash test/answers-spec`: run that after any change to the spec,
+  `answers.pl` or `test/lib/answers.sh`, before a review of one, and before the kit is
+  tagged or taken into an app. `RKT_ANSWERS_AGAIN=1 swift test` runs all of it too, and
+  `bin/clean-env RKT_ANSWERS_PART=scripts bash test/answers-spec` one part.
+- **Each kept answer asked again:** `RKT_ANSWERS_AGAIN=1` has the release specs start
+  the real program behind every answer they are given, and fail on any difference, or on
+  a file it wrote that its form doesn't name, by the program and its words. Nothing else
+  finds a form that reads more than it says. A whole `swift test` does it for one of the
+  specs that set `rkt_ready=1`, picked by the tree's own name and said as the run starts,
+  so each has its turn as the tree changes. A picked spec that fails has to be run by name
+  after its fix (as below), since the changed tree may pick another. Run it for them all
+  after any change to `answers.pl`, `test/lib/answers.sh`, a script a release runs
+  (`scripts/`, `releasekit.mk`) or a case of a spec that sets `rkt_ready=1`, since what a
+  case changes may be what no key holds, and before every tag (below):
+  `bin/clean-env RKT_ANSWERS_AGAIN=1 RKT_ONLY_SPEC=release-core-refusals-spec,… swift
+  test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`, with
+  `compat-release-spec` and each spec that sets `rkt_ready=1`, or the whole `swift test`,
+  since the other specs pass over it. All of `test/answers-spec` has to pass first.
+- **The release specs' ready app:** a spec that sets `rkt_ready=1` before
+  `test/lib/release-core-setup.sh` begins with a dry run already made, its archive, its
+  gate's record and its answers, made once for the whole tree
+  (`test/lib/release-ready-make.sh`, which `swift test` starts before the specs) and
+  kept a day. It isn't kept when a file was edited as it was made, or under a name set by
+  hand in `RKT_SNAPSHOT_KEY`, which would go on testing the old tree. Its one gate is `check`, trusted by that record: a case that says no check
+  ran sets `RKT_RELEASE_GATES="check spec-check"`, or it would pass whatever happened.
+  `test/release-core-release-spec` makes a whole release with every program real, every
+  run, and has to stay so, since the rest lean on what real programs said. Only there
+  would a program show that took the script's own input: one that is answered has none.
 - **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at
@@ -265,7 +310,8 @@ cases would fail every time.
 
 Releases are tags only; there are no GitHub releases.
 
-1. `bin/clean-env swift test` passes from the repository root.
+1. `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test` passes from the repository root: the
+   whole run, with each kept answer of the release specs asked again (above).
 2. Commit to `main` and push.
 3. Point the README at the new version in a commit of its own,
    `docs(readme): point the installation example at X.Y.Z`: the status line,

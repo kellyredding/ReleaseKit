@@ -50,7 +50,7 @@ refused=(
   'tail1a2b3.ts''.net' 'https://build-box.acme-corp.ts''.net:8443' 'build-box.example.ts''.net'
   '/Us''ers/pat' '/Us''ers/pat/projects/app' '/Us''ers/examples' '/Users/example /Us''ers/pat' 'http://10.20.30''.40:80/'
   'sandbox/home''/pat' 'pat@2x.png''.acme.dev'
-  'BEGIN RSA PRIV''ATE KEY'
+  'BEGIN RSA PRIV''ATE KEY' 'gho''_Ab3dEf6hIj9kLm2nOp5q' 'sk''-ant-Ab3dEf6hIj9kLm2nOp5q'
 )
 # shellcheck disable=SC2016 # a placeholder may be a variable, kept literal
 passes=(

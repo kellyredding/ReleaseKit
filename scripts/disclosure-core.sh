@@ -15,8 +15,8 @@
 #   ... --release                    as with nothing, whatever the environment says
 #   ... --file PATH...               these files' text, tracked or not
 #   ... --archive ARCHIVE.tar.gz     a release's files, and what it records of them,
-#                                    for listed words, home folders and owners alone;
-#                                    with no app's half too
+#                                    for listed words, home folders, tokens, private
+#                                    keys and owners alone; with no app's half too
 #
 # A find prints its place and its kind, never the text; a file whose name is
 # itself a find is given by its number. Exit 0 for clean, 1 for a find, 2 for a
@@ -79,21 +79,95 @@ rk_disclosure_homes() {
 rkd_named() {
   local name allowed=()
   for name in "${@:4}"; do allowed+=("[.-]*(?:$name)(?i:$3)"); done
-  rk_disclosure_kind "$1" "" "$2$3\\b" ${allowed[@]+"${allowed[@]}"}
+  rk_disclosure_kind "$1" "" "$2$3" ${allowed[@]+"${allowed[@]}"}
 }
 
 # Usage: rk_disclosure_local_hosts KIND [HOST]...: a machine's name on its own
 # network, but these.
-rk_disclosure_local_hosts() { rkd_named "$1" '[a-z0-9-]+' '\.l[o]cal' "${@:2}"; }
+rk_disclosure_local_hosts() { rkd_named "$1" '[a-z0-9-]+' '\.l[o]cal\b' "${@:2}"; }
+
+# Usage: rk_disclosure_tailnets KIND [NAME]...: a tailnet, or a machine on one, but
+# these, each the whole of what stands before .ts.net.
+rk_disclosure_tailnets() { rkd_named "$1" '[a-z0-9.-]+' '\.ts\.n[e]t(\b|_)' "${@:2}"; }
+
+# Usage: rk_disclosure_op_accounts KIND [ACCOUNT]...: a 1Password sign-in address,
+# but these accounts'.
+rk_disclosure_op_accounts() { rkd_named "$1" '[a-z0-9_.-]+' '\.1passw[o]rd\.(com|ca|eu)(\b|_)' "${@:2}"; }
+
+# Usage: rkd_led KIND LEAD PATTERN [ALLOWED]...: PATTERN at a word's start or right
+# after LEAD, such as a \n written out, whose letter would hide that start. LEAD is
+# then part of the find, so each ALLOWED may have it too.
+rkd_led() {
+  local allow allowed=()
+  for allow in "${@:4}"; do allowed+=("(?:$2)?(?:$allow)"); done
+  rk_disclosure_kind "$1" "" "(\\b|$2)$3" ${allowed[@]+"${allowed[@]}"}
+}
+
+# Usage: rk_disclosure_op_ids KIND [ALLOWED]...: the shape of a 1Password ID. One of
+# letters or of digits alone is a word or a number, and the last two are pieces of
+# the program packed in test/forwarder, which every app vendors.
+rk_disclosure_op_ids() {
+  rk_disclosure_kind "$1" "" '\b[a-z0-9]{26}\b' \
+    '[A-Za-z]+' '[0-9]+' '[a]gIqPP72ciiDIufa8k2Vtaklxs' '[3]5ps3VFspWUdm8P1VtdHx7JFe0' "${@:2}"
+}
 
 # Usage: rk_disclosure_references KIND [VAULT]...: 1Password references but to
-# these vaults. A vault can hold a space, so one reference's can run into the
-# next: that is a find of its own.
+# these vaults, and as ReleaseKit's own scripts write them. A vault can hold a
+# space, so one reference's can run into the next: that is a find of its own.
 rk_disclosure_references() {
-  local vault allowed=()
+  local vault allowed=('o[p]://(VAULT|<vault>|\(\[\^|[$](rkkn_vault_id|rkkn_vault_name|rksi_vault))')
   for vault in "${@:2}"; do allowed+=("o[p]://(?:$vault)"); done
-  rk_disclosure_kind "$1" "" "o[p]://([^/\\s\"'\`)\\]},][^/\"'\`)\\]},]*)?" 'o[p]://' ${allowed[@]+"${allowed[@]}"}
+  rk_disclosure_kind "$1" "" "o[p]://([^/\\s\"'\`)\\]},][^/\"'\`)\\]},]*)?" 'o[p]://' "${allowed[@]}"
   rk_disclosure_kind "$1" "" "o[p]://[^/\"'\`)\\]},]*o[p]://"
+}
+
+# Usage: rk_disclosure_clouds KIND [ALLOWED]...: an account's number, a resource's
+# name, a host inside a company and a range of addresses, each after KIND. Part of a
+# UUID or of a decimal can be twelve digits too, so each of those is taken whole.
+rk_disclosure_clouds() {
+  rk_disclosure_kind "$1: account number" "" '\b([0-9a-f]{8}(-[0-9a-f]{4}){3}-|[0-9]+\.)?[0-9]{12}(\.[0-9]+)?\b' \
+    '(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9]{12}' '[0-9]+\.[0-9]{12}' '[0-9]{12}\.[0-9]+' "${@:2}"
+  rkd_led "$1: resource name" '_|%[0-9a-f]{2}|\\[nrt]' 'a[r]n:[a-z-]*:' "${@:2}"
+  rk_disclosure_kind "$1: internal host" "" '[a-z0-9.-]*\.(internal|corp|intranet)\b' "${@:2}"
+  rk_disclosure_kind "$1: range of addresses" "" '\b[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}\b' "${@:2}"
+}
+
+# Usage: rk_disclosure_machine_names KIND [ALLOWED]...: this machine's names, read as
+# it runs, since a path or a prompt copied from its terminal carries them. One under
+# four letters is in ordinary words, and the short host name can be one.
+rk_disclosure_machine_names() {
+  local key name
+  for key in ComputerName LocalHostName; do
+    name="$(scutil --get "$key" 2>/dev/null)" && [ -n "$name" ] \
+      || rkd_refuse "this machine's name couldn't be read, so nothing is proved clean"
+    # Here a length counts bytes.
+    [ "$(printf %s "$name" | LC_ALL=en_US.UTF-8 wc -m)" -ge 4 ] || continue
+    name="$(printf %s "$name" | sed 's/[][\.*^$+?(){}|#&~-]/\\&/g')"
+    # A kind's search folds the case of ASCII alone.
+    rk_disclosure_kind "$1" "" "(?u:$name)" "${@:2}"
+  done
+}
+
+# The next two are looked for in every app. Its half calls one only to name the kind,
+# or to say what is fine.
+rkd_tokens="" rkd_keys=""
+
+# Usage: rk_disclosure_tokens KIND [ALLOWED]...: an API token. Short words joined by
+# dashes, as a style sheet's or a key type's name is, are none. A GitHub app's has
+# the app's number and a "_" before the rest.
+rk_disclosure_tokens() {
+  rkd_tokens=1
+  rkd_led "$1" '\\[nrt]' \
+    '(sk-[a-z0-9_-]{20,}|gh[a-z]_([0-9]+_)?[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|(xox[a-z]|xapp|xwfp)-[a-z0-9-]{10,})' \
+    'sk(-[a-z]{1,14}[0-9]{0,5})+' "${@:2}"
+  rkd_reads[${#rkd_reads[@]} - 1]=secret
+}
+
+# Usage: rk_disclosure_keys KIND [ALLOWED]...: the first line of a private key.
+rk_disclosure_keys() {
+  rkd_keys=1
+  rk_disclosure_kind "$1" "" 'BEGIN [A-Z ]*PRIVATE KEY' "${@:2}"
+  rkd_reads[${#rkd_reads[@]} - 1]=secret
 }
 
 # --- One text of everything to search, and where each line is from ------------
@@ -575,23 +649,20 @@ rkd_archive() {
   rkd_lookup="COPYFILE_DISABLE=1 tar -tzf ARCHIVE | sed -n Np"
 }
 
-# In a compiled program an address's or a token's shape turns up by chance, so of
-# the app's kinds only its homes are looked for, or the kit's own where it has none.
-rkd_homes_alone() {
-  local i n=0
+# Of the kinds only the tokens, the keys and the homes, the kit's own where the app
+# has none. MEASURED (35 compiled programs): 7 hold an address's shape, and
+# none a token's or a key's.
+rkd_archive_kinds() {
+  local i n=0 homes=""
   for ((i = 0; i < ${#rkd_kinds[@]}; i++)); do
-    [ "${rkd_reads[i]}" = home ] || continue
-    rkd_kinds[n]="${rkd_kinds[i]}" rkd_patterns[n]="${rkd_patterns[i]}" rkd_allowed[n]="${rkd_allowed[i]}"
+    case "${rkd_reads[i]}" in home) homes=1 ;; secret) ;; *) continue ;; esac
+    rkd_kinds[n]="${rkd_kinds[i]}" rkd_files[n]="${rkd_files[i]}" rkd_patterns[n]="${rkd_patterns[i]}"
+    rkd_allowed[n]="${rkd_allowed[i]}" rkd_reads[n]="${rkd_reads[i]}"
     n=$((n + 1))
   done
-  if [ "$n" = 0 ]; then
-    rkd_kinds=() rkd_files=() rkd_patterns=() rkd_allowed=() rkd_reads=()
-    rk_disclosure_homes "home folder" 'me' 'you' 'someone' '[Ee]xample' 'Shared'
-    return 0
-  fi
-  rkd_kinds=("${rkd_kinds[@]:0:n}") rkd_patterns=("${rkd_patterns[@]:0:n}") rkd_allowed=("${rkd_allowed[@]:0:n}")
-  rkd_files=() rkd_reads=()
-  for ((i = 0; i < n; i++)); do rkd_files+=("") rkd_reads+=(home); done
+  rkd_kinds=("${rkd_kinds[@]:0:n}") rkd_files=("${rkd_files[@]:0:n}") rkd_patterns=("${rkd_patterns[@]:0:n}")
+  rkd_allowed=("${rkd_allowed[@]:0:n}") rkd_reads=("${rkd_reads[@]:0:n}")
+  [ -n "$homes" ] || rk_disclosure_homes "home folder" 'me' 'you' 'someone' '[Ee]xample' 'Shared'
 }
 
 # --- Searching it --------------------------------------------------------------
@@ -992,8 +1063,11 @@ case "$rkd_mode" in
 esac
 
 if [ "$rkd_mode" != --archive ] || declare -F rk_disclosure_kinds >/dev/null; then rk_disclosure_kinds; fi
-[ "$rkd_mode" != --archive ] || rkd_homes_alone
-[ "${#rkd_kinds[@]}" != 0 ] || [ -n "${RK_PRIVATE_LISTS[*]-}" ] || rkd_refuse "the app's half names no kind and no list to look for"
+[ "$rkd_mode" = --archive ] || [ "${#rkd_kinds[@]}" != 0 ] || [ -n "${RK_PRIVATE_LISTS[*]-}" ] \
+  || rkd_refuse "the app's half names no kind and no list to look for"
+[ -n "$rkd_tokens" ] || rk_disclosure_tokens "API token"
+[ -n "$rkd_keys" ] || rk_disclosure_keys "private key"
+[ "$rkd_mode" != --archive ] || rkd_archive_kinds
 rkd_find
 rkd_found="$(rkd_report)"
 case "$rkd_found" in *"$rkd_end"*) rkd_kept_lookup ;; esac

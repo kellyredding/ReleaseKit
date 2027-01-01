@@ -1,0 +1,20 @@
+#!/bin/bash
+# make dev, for test/lib/spec-split-setup.sh: the app's own program, built beside the
+# specs, waiting with RKT_BOTH until the spec build has started, then until it has
+# ended, so this ends last and the specs have it to wait for. With RKT_LEAVES it leaves
+# a process running, its pid and what left it in RKT_LEFT.
+set -eu
+echo "dev started" >>"$RKT_RUNS"
+[ -z "${CRYSTAL_OPTS:-}" ] || echo "dev was given CRYSTAL_OPTS" >>"$RKT_RUNS"
+if [ -n "${RKT_BOTH:-}" ]; then
+  echo 1<>"$RKT_PINGS.dev"
+  for awaited in "crystal started" "crystal ended"; do
+    IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_PINGS.crystal" || { echo "dev timed out waiting for $awaited" >>"$RKT_RUNS"; exit 1; }
+  done
+fi
+if [ -n "${RKT_LEAVES:-}" ]; then
+  (IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_LEFT_HOLD" || true) >/dev/null 2>&1 17>&- &
+  echo "$! the build beside" >>"$RKT_LEFT"
+fi
+echo "the program" >build/program
+echo "dev ended" >>"$RKT_RUNS"

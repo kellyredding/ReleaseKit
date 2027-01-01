@@ -1,0 +1,23 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034 # nested is for what sources this
+# Sourced, for test/lib/spec-split-setup.sh, by what a run of the splitter started: runs
+# the splitter again in this same folder (RKT_NEST, a script), started afresh, with
+# nothing of the first's in its environment. Prints what it says, and sets nested to
+# its status, or to "waited", having ended it, as soon as it says that it waits.
+nested="never ended"
+nested_pid=""
+while IFS= read -r nested_line; do
+  case "$nested_line" in
+    "the nested run is "*) nested_pid="${nested_line##* }" ;;
+    "the nested run ended "*) nested="${nested_line##* }" ;;
+    *) printf '%s\n' "$nested_line" ;;
+  esac
+  if [[ "$nested_line" == *"Waiting for another"* ]]; then
+    kill "$nested_pid"
+    nested=waited
+    break
+  fi
+done < <(
+  (exec -c "$RKT_BASH" "$RKT_NEST" </dev/null 2>&1)
+  echo "the nested run ended $?"
+)

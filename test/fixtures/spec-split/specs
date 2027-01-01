@@ -1,0 +1,155 @@
+#!/bin/bash
+# shellcheck disable=SC1091,SC2153,SC2154 # nested, found as it runs, sets nested
+# The spec program, for test/lib/spec-split-setup.sh, which the stand-in crystal leaves
+# its folder and spec files beside: as with Crystal, --location finds an example only
+# from a folder named the same. An example is each line holding `it "NAME"`, at its
+# FILE:LINE, and `# times=K` makes K of them there, as a loop does; each took 0.25 s, by
+# its report. Without --location it runs every example, with it those at the places
+# given; --dry-run lists them and runs none, its report without times. It notes how it
+# was run in RKT_NOTED/NAME, NAME being dry, shardN by its report, or plain.
+#   RKT_FAILS, RKT_SKIP, RKT_TWICE, RKT_CRASH   the place whose examples fail, never
+#              run, run twice, or die there with no report
+#   RKT_DRY_FAILS   the dry run fails
+#   RKT_HOLD, RKT_DRY_HOLD   every run but a dry one, or the dry run, says on RKT_HELD
+#              that it holds, until it is let go: only a stop ends it sooner
+#   RKT_LEAVES every run leaves a process running, its pid and what left it in RKT_LEFT
+#   RKT_NESTS  the first process, or the only one, runs the splitter again (nested)
+set -u
+me="${FUNCNAME[0]:-$0}"
+files=()
+{
+  IFS= read -r compiled
+  while IFS= read -r file; do files+=("$file"); done
+} <"$me.files"
+dry=false junit="" locations=" " name=plain
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry=true; shift ;;
+    --junit_output) junit="$2"; shift 2 ;;
+    --location) locations="$locations$2 "; shift 2 ;;
+    *) echo "Error: unknown option: $1" >&2; exit 1 ;;
+  esac
+done
+case "$junit" in */shard*.xml) name="${junit##*/}" name="${name%.xml}" ;; esac
+! $dry || name=dry
+[ "$locations" = " " ] || [ "$compiled" = "$PWD" ] || locations=" nowhere "
+program=no
+[ ! -f build/program ] || program=yes
+printf 'tmpdir=%s\nshared=%s\nsplit=%s\nprogram=%s\nlocations=%s\n' "${TMPDIR:-}" \
+  "${RK_SPEC_SHARED_DIR:-}" "${SPEC_SPLIT:-}" "$program" "$locations" >"$RKT_NOTED/$name"
+echo "ran $name" >>"$RKT_RUNS"
+if [ -n "${RKT_LEAVES:-}" ]; then
+  (IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_LEFT_HOLD" || true) >/dev/null 2>&1 17>&- &
+  echo "$! $name" >>"$RKT_LEFT"
+fi
+if [ -n "${RKT_NESTS:-}" ]; then
+  case "$name" in
+    shard0 | plain)
+      . "$RKT_FIXTURES/nested" >"$RKT_NESTED"
+      echo "nested $nested" >>"$RKT_RUNS" ;;
+  esac
+fi
+if { $dry && [ -n "${RKT_DRY_HOLD:-}" ]; } || { ! $dry && [ -n "${RKT_HOLD:-}" ]; }; then
+  echo 1<>"$RKT_HELD"
+  IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_RELEASE" || true
+  echo "let go $name" >>"$RKT_RUNS"
+fi
+if $dry && [ -n "${RKT_DRY_FAILS:-}" ]; then
+  echo "the stand-in's dry run failed"
+  exit 1
+fi
+count=0 failures=0
+names=() places=() failed=()
+for file in "${files[@]}"; do
+  n=0
+  while IFS= read -r text; do
+    n=$((n + 1))
+    case "$text" in *'it "'*) ;; *) continue ;; esac
+    place="$file:$n"
+    if [ "$locations" != " " ]; then
+      case "$locations" in *" $place "*) ;; *) continue ;; esac
+    fi
+    desc="${text#*it \"}"
+    desc="${desc%%\"*}"
+    times=1
+    case "$text" in *'times='*) times="${text##*times=}" times="${times%% *}" ;; esac
+    runs=1
+    if ! $dry; then
+      if [ "$place" = "${RKT_CRASH:-}" ]; then
+        echo "the stand-in died at $place" >&2
+        exit 3
+      fi
+      [ "$place" != "${RKT_SKIP:-}" ] || runs=0
+      [ "$place" != "${RKT_TWICE:-}" ] || runs=2
+    fi
+    k=1
+    while [ "$k" -le "$times" ]; do
+      name="$desc"
+      [ "$times" = 1 ] || name="$desc $k"
+      r=0
+      while [ "$r" -lt "$runs" ]; do
+        names[count]="$name" places[count]="$place" failed[count]=false
+        if ! $dry && [ "$place" = "${RKT_FAILS:-}" ]; then
+          failed[count]=true
+          failures=$((failures + 1))
+        fi
+        count=$((count + 1))
+        r=$((r + 1))
+      done
+      k=$((k + 1))
+    done
+  done <"$file"
+done
+i=0
+while [ "$i" -lt "$count" ]; do
+  if ${failed[i]}; then printf F; else printf .; fi
+  i=$((i + 1))
+done
+echo
+if [ "$failures" -gt 0 ]; then
+  echo
+  echo "Failures:"
+  i=0 f=0
+  while [ "$i" -lt "$count" ]; do
+    if ${failed[i]}; then
+      f=$((f + 1))
+      printf '\n  %s) %s\n\n       the stand-in failed it\n\n     # %s\n' "$f" "${names[i]}" "${places[i]}"
+    fi
+    i=$((i + 1))
+  done
+fi
+echo
+echo "Finished in 1.0 milliseconds"
+echo "$count examples, $failures failures, 0 errors, 0 pending"
+if [ "$failures" -gt 0 ]; then
+  echo
+  echo "Failed examples:"
+  echo
+  i=0
+  while [ "$i" -lt "$count" ]; do
+    if ${failed[i]}; then echo "crystal spec ${places[i]} # ${names[i]}"; fi
+    i=$((i + 1))
+  done
+fi
+if [ -n "$junit" ]; then
+  real="$(pwd -P)"
+  {
+    echo '<?xml version="1.0"?>'
+    printf '<testsuite tests="%s" skipped="0" errors="0" failures="%s" time="0.0" timestamp="2026-01-01T00:00:00Z" hostname="example">\n' \
+      "$count" "$failures"
+    i=0
+    while [ "$i" -lt "$count" ]; do
+      at=" line=\"${places[i]##*:}\""
+      $dry || at="$at time=\"0.25\""
+      printf '  <testcase file="%s" classname="%s" name="%s"%s' "$real/${places[i]%:*}" "${places[i]%.cr:*}" "${names[i]}" "$at"
+      if ${failed[i]}; then
+        printf '>\n    <failure message="the stand-in failed it"/>\n  </testcase>\n'
+      else
+        printf '/>\n'
+      fi
+      i=$((i + 1))
+    done
+    echo '</testsuite>'
+  } >"$junit"
+fi
+[ "$failures" = 0 ]

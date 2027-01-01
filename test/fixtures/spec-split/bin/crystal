@@ -1,0 +1,38 @@
+#!/bin/bash
+# crystal build -o OUT FILE..., for test/lib/spec-split-setup.sh: notes its start,
+# waits with RKT_BOTH until the build beside it has started, fails with
+# RKT_CRYSTAL_FAILS, then makes OUT, with OUT.files beside it holding its folder and
+# FILE...: a link to RKT_STANDIN where that is set, and otherwise a file no one runs, for
+# the function of its name. With --no-codegen in CRYSTAL_OPTS, or RKT_WRITES_NOTHING, it
+# passes and writes nothing, as Crystal does. RKT_BUILD_HOLD holds it until it is let go.
+set -eu
+echo "crystal $*" >>"$RKT_CALLS"
+[ "${1:-}" = build ] && [ "${2:-}" = -o ] && [ $# -ge 4 ] || { echo "stand-in crystal: no answer for: crystal $*" >&2; exit 2; }
+out="$3"
+shift 3
+echo "crystal started" >>"$RKT_RUNS"
+[ -z "${RKT_BOTH:-}" ] || echo 1<>"$RKT_PINGS.crystal"
+[ -z "${RKT_CACHE_SEEN:-}" ] || echo "${CRYSTAL_CACHE_DIR:-}" >"$RKT_CACHE_SEEN"
+if [ -n "${RKT_CRYSTAL_FAILS:-}" ]; then
+  echo "Error: the stand-in's own compile error"
+  exit 1
+fi
+if [ -n "${RKT_BOTH:-}" ]; then
+  IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_PINGS.dev" || { echo "crystal timed out waiting for dev to start" >>"$RKT_RUNS"; exit 1; }
+fi
+if [ -n "${RKT_BUILD_HOLD:-}" ]; then
+  echo 1<>"$RKT_HELD"
+  IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_RELEASE" || true
+fi
+case " ${CRYSTAL_OPTS:-} ${RKT_WRITES_NOTHING:+--no-codegen} " in *" --no-codegen "*) exit 0 ;; esac
+printf '%s\n' "$PWD" "$@" >"$out.files"
+if [ -n "${RKT_STANDIN:-}" ]; then
+  /bin/ln -sf "$RKT_STANDIN" "$out"
+elif [ -L "$out" ]; then
+  echo "an older run's spec program is still there" # written to, it would be the stand-in itself
+  exit 1
+else
+  echo "the spec program" >"$out"
+fi
+echo "crystal ended" >>"$RKT_RUNS"
+[ -z "${RKT_BOTH:-}" ] || echo 1<>"$RKT_PINGS.crystal"

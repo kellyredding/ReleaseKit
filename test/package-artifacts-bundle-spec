@@ -1,31 +1,49 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# shellcheck disable=SC2016 # each eval'd check, and the app's own lines, are expanded when they run
 # package-core.sh through the sample app, signing ad hoc, covers the artifacts,
 # the hardened runtime, a hook's own lines, a bundle's stamp, copies of a
 # binary, entitlements, and gh's sign-in lent to the build. The staged paths,
 # libraries, the build's macOS floor and each slice's macOS are
 # package-artifacts-system-spec's. Its own sample app and scratch folder; the
-# setup is lib/package-setup.sh. gh, op, security and codesign are fakes
-# (codesign signs ad hoc for real), PATH holds nothing else but the system's,
-# and HOME is a sandbox.
+# setup is lib/package-setup.sh.
+#
+# The first package is real: compiled, stamped, signed and archived by the system's
+# own tools, with gh, op and security alone as fakes (codesign signs ad hoc for
+# real), its app's settings chosen so that the one package shows each thing only a
+# real tool can. Every other case is about what bin/package reads and decides, so
+# its tools are functions of its shell (lib/package-in-shell.sh). What signing makes
+# of each hardened_runtime on a real bundle is sign-settings-spec's. HOME is a
+# sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-artifacts-bundle-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# No case here is about a gate: packaged without the sample's syntax gate.
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
+# No case here is about a gate: packaged without the sample's syntax gate. The one
+# build that compiles does so for itself (RKT_REAL_BUILD), and keeps nothing by it.
 rkt_default_gates=""
+export RKT_SDK_ID=none
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
+# An app RKT_BUNDLE names, beside what the build makes.
+printf '%s\n' 'eval "rkt_bundle_$(declare -f rk_build)"' \
+  'rk_build() { rkt_bundle_rk_build; [ -z "${RKT_BUNDLE:-}" ] || echo "$RKT_BUNDLE"; }' >>"$app/bin/lib/app.sh"
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
 
 echo "package-core: artifacts"
 
-# The canary: the one plain build through bin/package that really compiles.
-package RKT_REAL_BUILD=1
-rkt_check "a binary and a bundle: packages" test "$rkt_status" = 0
+# The app's build leaves its bundle at another version, with no CFBundleVersion.
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" -c "Delete :CFBundleVersion" "$plist"
+package RKT_REAL_BUILD=1 RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"
+rkt_check "a binary and a bundle, with entitlements for the bundle: packages" \
+  eval 'test "$rkt_status" = 0 || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
 rkt_check "the bundle at the archive folder's top" test -x "$viewer/Contents/MacOS/Sample Viewer"
-rkt_check "the bundle verifies, nested code and all" codesign --verify --deep --strict "$viewer"
+rkt_check "the bundle verifies, its stamp and its nested code and all" codesign --verify --deep --strict "$viewer"
 rkt_check "the bundle signed as its CFBundleIdentifier" test "$(identifier_of "$viewer")" = com.example.sample-tool.viewer
 rkt_check "the bundle's helper signed under the prefix" \
   test "$(identifier_of "$viewer/Contents/Helpers/sample-helper")" = com.example.sample-tool.sample-helper
@@ -38,57 +56,16 @@ viewer_sum="$(bash -c '. "$1/scripts/settings.sh"; . "$1/scripts/artifacts.sh"; 
 rkt_check "the manifest records the bundle: name, identifier, version and checksum" \
   manifest_has "    {\"name\": \"Sample Viewer.app\", \"identifier\": \"com.example.sample-tool.viewer\", \"version\": \"0.0.1\", \"sha256\": \"$viewer_sum\"}"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
-rkt_check "an ad hoc build: the manifest records no certificate pin" eval '! grep -q certificate_sha1 "$pkg/manifest.json"'
-rkt_check "rk_preflight ran" grep -qx preflight "$RKT_HOOKS"
-# From gh's sign-in below: the same plain packaging, which the spec once built
-# again for it.
-rkt_check "the build is given the three git pairs, gh's helper second" \
-  grep -qxF "build 3 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0" "$RKT_HOOKS"
+rkt_check "an ad hoc build: the manifest records no certificate pin" manifest_lacks certificate_sha1
+rkt_check "rk_preflight ran" has_line "$RKT_HOOKS" preflight
+# What the build is lent, as the app's build logs it. Usage: lent
+lent() { has_line "$RKT_HOOKS" "build 3 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0"; }
+rkt_check "the build is given the three git pairs, gh's helper second" lent
+rkt_check "...and the app's git config is untouched" test -z "$(git -C "$app" config --local --get-regexp '^credential' || true)"
 
-echo "package-core: a hook's own lines"
+echo "package-core: a bundle's stamp, and its entitlements"
 
-# The same plain packaging as the artifacts' above, where the spec once built
-# it a second time: nothing between them changes the app.
-rkt_check "rk_say in a logged step: reaches the terminal" rkt_says "==> lint passed in 0 s"
-rkt_check "rk_say in a logged step: as the step runs, before the signing" \
-  test "$(line_of 'lint passed in 0 s')" -lt "$(line_of '==> Signing')"
-rkt_check "a logged step writing to descriptor 3: reaches the terminal" rkt_says "lint, straight to the terminal"
-rkt_check "a logged step's other output: kept in its log" rkt_not_says "lint noise"
-rkt_check "rk_say in rk_build: reaches the terminal" rkt_says "==> Building sample-tool and Sample Viewer.app"
-rkt_check "rk_say in rk_manifest_fields: reaches the terminal" rkt_says "==> Adding the app's fields"
-rkt_check "rk_say in rk_manifest_fields: never a field" manifest_lacks "fields"
-package RKT_LINT_FAILS=1
-rkt_check "a logged step failing: its log is shown" rkt_says "lint noise on stderr"
-rkt_check "a logged step failing: its rk_say line shown once, not again from the log" \
-  test "$(grep -c 'lint passed in 0 s' "$rkt_tmp/out")" = 1
-
-echo "package-core: hardened_runtime"
-
-cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
-rm -f "${app:?}/releasekit.conf"
-package
-rkt_check "no releasekit.conf: packages" test "$rkt_status" = 0
-rkt_check "no releasekit.conf: the bundle without the hardened runtime" test "$(flags_of "$viewer")" = adhoc
-rkt_check "no releasekit.conf: nor its nested code" test "$(flags_of "$viewer/Contents/Helpers/sample-helper")" = adhoc
-printf 'hardened_runtime=all\n' >"$app/releasekit.conf"
-package
-rkt_check "hardened_runtime=all: the binary has it too" test "$(flags_of "$pkg/bin/sample-tool")" = "adhoc,runtime"
-printf 'hardened_runtime=none\n' >"$app/releasekit.conf"
-package
-rkt_check "hardened_runtime=none: the bundle has none" test "$(flags_of "$viewer")" = adhoc
-printf 'hardened_runtime=sometimes\n' >"$app/releasekit.conf"
-package
-rkt_check "a value it doesn't know: exits 2" test "$rkt_status" = 2
-rkt_check "a value it doesn't know: names the line" rkt_says "bin/package: releasekit.conf: not a setting: hardened_runtime=sometimes"
-rkt_check "a value it doesn't know: lists what it takes, the default first" rkt_says "hardened_runtime=none|bundles|all"
-cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
-
-echo "package-core: a bundle's stamp and identifier"
-
-# The app's build stamps nothing: another version, no CFBundleVersion.
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" -c "Delete :CFBundleVersion" "$plist" 2>/dev/null \
-  || /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.9" "$plist"
-package
+# Usage: stamp_of BUNDLE: its two versions and its commit.
 stamp_of() {
   local key out=""
   for key in CFBundleShortVersionString CFBundleVersion RKBuildCommit; do
@@ -97,64 +74,113 @@ stamp_of() {
   printf '%s' "${out% }"
 }
 commit="$(git -C "$app" rev-parse --short=12 HEAD)"
-rkt_check "a bundle the build left at another version: packages" test "$rkt_status" = 0
-rkt_check "a bundle the build left at another version: stamped with VERSION, twice, and the commit" \
+rkt_check "a bundle the build left at another version, and with one of the two: stamped with VERSION, twice, and the commit" \
   test "$(stamp_of "$viewer")" = "0.0.1 0.0.1 $commit"
-rkt_check "the stamp is the manifest's commit" grep -qF "\"commit\": \"$commit\"" "$pkg/manifest.json"
-rkt_check "the stamp is sealed in the bundle's signature" codesign --verify --deep --strict "$viewer"
+rkt_check "the stamp is the manifest's commit" manifest_has "  \"commit\": \"$commit\","
 rkt_check "the app's own Info.plist is left as it was" \
   test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 9.9.9
 cp "$rkt_tmp/Info.plist" "$plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.example.other" "$plist"
-package
-rkt_check "a bundle outside the prefix: refused" rkt_says "CFBundleIdentifier, 'com.example.other', is not com.example.sample-tool or under it"
-cp "$rkt_tmp/Info.plist" "$plist"
-
-echo "package-core: copies"
-
-package RKT_COPIES="sample-copy=sample-tool"
-rkt_check "a copy: packages" test "$rkt_status" = 0
-rkt_check "a copy: byte for byte its source" cmp -s "$pkg/bin/sample-copy" "$pkg/bin/sample-tool"
-rkt_check "a copy: carries its source's identifier" test "$(identifier_of "$pkg/bin/sample-copy")" = com.example.sample-tool.sample-tool
-rkt_check "a copy: never signed itself" test "$(grep -- '--sign' "$rkt_tmp/logs/codesign" | grep -c 'sample-copy' || true)" = 0
-rkt_check "a copy: both binaries in binaries_sha256" grep -q '"binaries_sha256": "sample-copy:[0-9a-f]* sample-tool:' "$pkg/manifest.json"
-package RKT_COPIES="sample-copy=nothing"
-rkt_check "a copy of no binary: refused" rkt_says "RK_BINARY_COPIES copies nothing, which the app's build made no binary of"
-package RKT_COPIES="a=b=c"
-rkt_check "a malformed copy: exits 2" test "$rkt_status" = 2
-
-echo "package-core: entitlements"
-
-package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/viewer.entitlements"
-rkt_check "entitlements for the bundle: packages, verified" test "$rkt_status" = 0
 has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q com.apple.security.cs.allow-jit; }
 lacks_jit() { ! has_jit "$1"; }
 rkt_check "entitlements for the bundle: it carries them" has_jit "$viewer"
 rkt_check "entitlements for the bundle: its helper none" lacks_jit "$viewer/Contents/Helpers/sample-helper"
-package RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/nothing.entitlements"
-rkt_check "entitlements from a file that isn't there: exits 2 before building" \
-  test "$rkt_status/$(grep -c '^build' "$RKT_HOOKS")" = 2/0
+# For a case below: each package takes the last one's files away.
+cp -R "$viewer" "$rkt_tmp/stand-in/Sample Viewer.app"
+
+echo "package-core: a hook's own lines"
+
+rkt_check "rk_say in a logged step: reaches the terminal" rkt_says "==> lint passed in 0 s"
+rkt_check "rk_say in a logged step: as the step runs, before the signing" \
+  test "$(line_of 'lint passed in 0 s')" -lt "$(line_of '==> Signing')"
+rkt_check "a logged step writing to descriptor 3: reaches the terminal" rkt_says "lint, straight to the terminal"
+rkt_check "a logged step's other output: kept in its log" rkt_not_says "lint noise"
+rkt_check "rk_say in rk_build: reaches the terminal" rkt_says "==> Building sample-tool and Sample Viewer.app"
+rkt_check "rk_say in rk_manifest_fields: reaches the terminal" rkt_says "==> Adding the app's fields"
+rkt_check "rk_say in rk_manifest_fields: never a field" manifest_lacks "fields"
+# Usage: said_once TEXT: the last output holds it, and not twice.
+said_once() { rkt_says "$1" && [[ "$(<"$rkt_tmp/out")" != *"$1"*"$1"* ]]; }
+package_in_shell RKT_LINT_FAILS=1
+rkt_check "a logged step failing: its log is shown, and nothing signed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "lint noise on stderr" && ! signed_any'
+rkt_check "a logged step failing: its rk_say line shown once, not again from the log" said_once "lint passed in 0 s"
+
+echo "package-core: hardened_runtime"
+
+# Usage: signed_flags FILE: the flags a stand-in program was last signed with.
+signed_flags() {
+  local kind flags as=""
+  while read -r kind _ flags; do [ "$kind" != signed ] || as="$flags"; done <"$1"
+  echo "$as"
+}
+conf="$(<"$app/releasekit.conf")"
+rm -f "${app:?}/releasekit.conf"
+package_in_shell
+rkt_check "no releasekit.conf: packages, without the hardened runtime" \
+  eval 'test "$rkt_status" = 0 && test "$(signed_flags "$pkg/bin/sample-tool")" = adhoc'
+printf 'hardened_runtime=all\n' >"$app/releasekit.conf"
+package_in_shell
+rkt_check "hardened_runtime=all: the binary has it too" \
+  eval 'test "$rkt_status" = 0 && test "$(signed_flags "$pkg/bin/sample-tool")" = "adhoc,runtime"'
+printf 'hardened_runtime=sometimes\n' >"$app/releasekit.conf"
+package_in_shell
+rkt_check "a value it doesn't know: exits 2" test "$rkt_status" = 2
+rkt_check "a value it doesn't know: names the line" rkt_says "bin/package: releasekit.conf: not a setting: hardened_runtime=sometimes"
+rkt_check "a value it doesn't know: lists what it takes, the default first" rkt_says "hardened_runtime=none|bundles|all"
+printf '%s\n' "$conf" >"$app/releasekit.conf"
+
+echo "package-core: a bundle's identifier"
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.example.other" "$rkt_tmp/stand-in/Sample Viewer.app/Contents/Info.plist"
+package_in_shell RKT_BUNDLE="$rkt_tmp/stand-in/Sample Viewer.app"
+rkt_check "a bundle outside the prefix: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "CFBundleIdentifier, '"'"'com.example.other'"'"', is not com.example.sample-tool or under it" && ! signed_any'
+
+echo "package-core: copies"
+
+package_in_shell RKT_COPIES="sample-copy=sample-tool"
+rkt_check "a copy: packages" test "$rkt_status" = 0
+rkt_check "a copy: byte for byte its source" cmp -s "$pkg/bin/sample-copy" "$pkg/bin/sample-tool"
+rkt_check "a copy: carries its source's identifier" test "$(signed_as "$pkg/bin/sample-copy")" = com.example.sample-tool.sample-tool
+# Usage: signed_path TEXT: whether codesign signed a path holding TEXT.
+signed_path() {
+  local line
+  while IFS= read -r line; do [[ "$line" != *"--sign "*"$1"* ]] || return 0; done <"$rkt_tmp/logs/codesign"
+  return 1
+}
+rkt_check "a copy: never signed itself" eval 'signed_path /bin/sample-tool && ! signed_path sample-copy'
+rkt_check "a copy: both binaries in binaries_sha256" \
+  eval '[[ "$(<"$pkg/manifest.json")" =~ \"binaries_sha256\":\ \"sample-copy:[0-9a-f]+\ sample-tool:[0-9a-f]+\" ]]'
+package_in_shell RKT_COPIES="sample-copy=nothing"
+rkt_check "a copy of no binary: refused" \
+  eval 'test "$rkt_status" = 1 && rkt_says "RK_BINARY_COPIES copies nothing, which the app'"'"'s build made no binary of"'
+package_in_shell RKT_COPIES="a=b=c"
+rkt_check "a malformed copy: exits 2, naming it" eval 'test "$rkt_status" = 2 && rkt_says "RK_BINARY_COPIES takes COPY=SOURCE words, not '"'"'a=b=c'"'"'"'
+
+echo "package-core: entitlements it can't give"
+
+package_in_shell RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/viewer/nothing.entitlements"
+rkt_check "entitlements from a file that isn't there: exits 2 before building" test "$rkt_status/$(builds)" = 2/0
 rkt_check "entitlements from a file that isn't there: names it" rkt_says "src/viewer/nothing.entitlements, which is no property list"
-package RKT_ENTITLEMENTS="com.example.sample-tool.sample-tool=src/viewer/viewer.entitlements"
-rkt_check "entitlements for the bare binary, which the sample signs without the runtime: exits 2" test "$rkt_status" = 2
+package_in_shell RKT_ENTITLEMENTS="com.example.sample-tool.sample-tool=src/viewer/viewer.entitlements"
+rkt_check "entitlements for the bare binary, which the sample signs without the runtime: exits 2, signing nothing" \
+  eval 'test "$rkt_status" = 2 && ! signed_any'
 
 echo "package-core: gh's sign-in, lent to the build"
 
-# Its first case, the three git pairs, is checked with the artifacts' above.
-# Every packaging so far asked gh, and the log holds them all.
-rkt_check "gh is asked only whether it is signed in" \
-  test "$(grep -c -v '^auth status$' "$rkt_tmp/logs/gh" || true)" = 0
-: >"$rkt_tmp/logs/gh"
-package RKT_GH_SIGNED_OUT=1
+package_in_shell RKT_GH_SIGNED_OUT=1
 rkt_check "gh signed out, a local package: goes on, saying so in one line, and lends the build the same" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "^bin/package: gh isn.t signed in, so this goes on" "$rkt_tmp/out")" = 1 && grep -q "^build 3 " "$RKT_HOOKS"'
-mkdir "$rkt_tmp/no-gh"
-for tool in "$fakebin"/*; do [ "${tool##*/}" = gh ] || ln -s "$tool" "$rkt_tmp/no-gh/"; done
-package PATH="$rkt_tmp/no-gh:/usr/bin:/bin:/usr/sbin:/sbin"
+  eval 'test "$rkt_status" = 0 && said_once "bin/package: gh isn'"'"'t signed in, so this goes on" && lent'
+package_in_shell RKT_NO_GH=1
 rkt_check "no gh at all, a local package: goes on, saying so" \
-  eval 'test "$rkt_status" = 0 && rkt_says "bin/package: gh isn'"'"'t installed, so this goes on with no GitHub sign-in"'
-rkt_run "$app" env PATH="$rkt_tmp/no-gh:/usr/bin:/bin:/usr/sbin:/sbin" bin/package --preflight
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/package: gh isn'"'"'t installed, so this goes on with no GitHub sign-in" && lent'
+package_in_shell RKT_NO_GH=1 -- --preflight
 rkt_check "...a release's preflight: refused" eval 'test "$rkt_status" = 1 && rkt_says "bin/package: '"'"'gh'"'"' is not installed."'
-rkt_check "the app's git config is untouched" test -z "$(git -C "$app" config --local --get-regexp '^credential' || true)"
+# Every packaging here but those two asked gh, and the log holds them all.
+only_asked_status() {
+  local line n=0
+  while IFS= read -r line; do [ "$line" = "auth status" ] || return 1; n=$((n + 1)); done <"$rkt_tmp/logs/gh"
+  [ "$n" -gt 0 ]
+}
+rkt_check "gh is asked only whether it is signed in" only_asked_status
 
 rkt_done package-artifacts-bundle-spec

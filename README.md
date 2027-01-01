@@ -248,6 +248,9 @@ An app moving from 0.11 changes what this touches:
     is the only copy.
   - **A second build in one checkout waits,** saying so, and waits too for a smoke
     test the first one is running.
+  - **A package refuses an app it didn't build itself** ("Packaging"): one that
+    another build took the place of meanwhile, or whose target isn't in
+    `RK_PACKAGE_JOBS`.
 
 What it adds, each additive:
 
@@ -2180,18 +2183,30 @@ stays when it fails.
   and refuses one that is no built binary or `.app` bundle then, naming it.
 - **Every path it prints needs its target in `RK_PACKAGE_JOBS`, and each
   target must be phony** (`.PHONY` in the Makefile, and in any Makefile it
-  hands the build to). The core can't tell a file built just now from one an
-  earlier build left: a path whose target isn't named, or whose target make
-  takes for up to date, as it does one with no `.PHONY` and a file or folder
-  of its name, ships that earlier build as this commit's.
+  hands the build to). Of a build that isn't the kit's, the core can't tell a file
+  built just now from one an earlier build left: a path whose target isn't named,
+  or whose target make takes for up to date, as it does one with no `.PHONY` and a
+  file or folder of its name, ships that earlier build as this commit's.
 - **Each build writes a folder of its own,** as any two jobs do.
 - **Two builds from one generated project** must see that it is generated once,
   before either reads it, since each job is a make of its own, so a target both
   depend on would write it under the other. `releasekit-xcode.mk` does so for an
   Xcode project ("An app built with Xcode").
-- **An app's bundle is copied only while no build is writing it,** when it is
-  `releasekit-xcode.mk`'s: another build of the checkout, run by hand say, is
-  waited for, and one that took the app away stops the package.
+- **What a build of the kit's made ships only if this very run built it**
+  (`releasekit-xcode.mk`). Each such build leaves a record beside its product,
+  `.Example Tool.app.made`, naming the package it ran under, or none when it was
+  run by hand, and the core reads it before it copies the product and after. So an
+  app that another build of the checkout has swapped in, or is still writing, stops
+  the package before anything is signed, and so does one whose target was left out
+  of the jobs or did nothing:
+
+  ```text
+  bin/package: Example Tool.app isn't the one this package built: another build in this checkout took it, so package again.
+    If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY.
+  ```
+
+  A build of another kind beside it, Debug say, changes nothing. What has no record
+  ships as it always did.
 - **A job is no gate's target and no gate is a job,** so a target runs once.
   Neither may be `build` or `releasekit-update`, the run's own jobs.
 

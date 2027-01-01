@@ -1027,6 +1027,18 @@ says how in its README commit.
   outside the app's folder is written from where the project is, so the two
   differ. Each is held to its own last time. A folder of links in place of the
   second would look for `../Shared` beside itself, and not find it.
+- Whose build a product is, its record says (`rk_made`, in `lock.sh`), which every
+  build of the kit's writes: emptied before the product is touched, and naming the
+  `bin/package` run, or none, once it has passed. `bin/package` holds each artifact
+  to it twice: once the jobs have ended, and again after the copy, where a record
+  that still names this run says no build touched the product before the copy was
+  whole. So the copy takes no lock and waits for nothing: an app another build is
+  writing would be that build's, not this one's. There is a record for each
+  product, not each folder, since a Debug build shares the folder and changes
+  nothing that ships. An empty one is never the same as none, which means no build
+  of the kit's made it; and one that was there before the copy and isn't after it
+  is a `make clean` under way, which takes the record away with the app. So a
+  build that removes a product empties its record first, a clean too.
 - A build folder from another checkout loses Xcode's files by name, never
   everything but the kit's: an app's own build may be writing beside them, a
   compiler's or its smoke test's, started before the first build that looks.
@@ -1106,7 +1118,8 @@ says how in its README commit.
   time, and what it printed is read only once `rk_side_by_side` has returned
   with every job passed: read sooner, a path would name a file still being
   made, or an earlier build's. It passes at once in an app whose builds are
-  all jobs, since the core can't tell printing from building. Nor can it tell
+  all jobs, since the core can't tell printing from building. Nor, where no
+  build of the kit's left a record (above), can it tell
   a path no job builds, or one whose target make took for up to date, from one
   built just now, since a build may rightly leave a file it didn't change: so
   the README holds the app to a job for every path, phony targets and its

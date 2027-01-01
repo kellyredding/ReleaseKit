@@ -97,7 +97,8 @@
 #               optimized, one a line, and nothing else on stdout: a binary, or
 #               a .app bundle, which the core stamps with VERSION and the commit
 #               (rk_stamp_bundle). Each path's target is one of those jobs, and
-#               phony, or an earlier build's file ships. It runs beside them, so
+#               phony, or an earlier build's file ships, or, from a build of
+#               ReleaseKit's, is refused (rkp_own). It runs beside them, so
 #               it doesn't look at the files: the core does, once every job has
 #               passed. An app with one short build may run it here instead
 #
@@ -150,6 +151,8 @@ RK_ROOT="${RK_ROOT:-$(cd "$rkp_bin/.." && pwd)}"
 . "$rkp_dir/ended.sh"
 # shellcheck source=SCRIPTDIR/git-credentials.sh
 . "$rkp_dir/git-credentials.sh"
+# shellcheck source=SCRIPTDIR/lock.sh
+. "$rkp_dir/lock.sh"
 # shellcheck source=SCRIPTDIR/gates.sh
 . "$rkp_dir/gates.sh"
 # shellcheck source=SCRIPTDIR/side-by-side.sh
@@ -298,6 +301,10 @@ if [[ -n "${RK_INSTALL_TEST_RUN:-}" && "$RK_INSTALL_TEST_RUN" == "$PPID" ]] && $
 fi
 unset RK_INSTALL_TEST_RUN
 export RK_INSTALL_TEST
+# This run, in the record each shared build leaves beside what it made (lock.sh,
+# rk_made). Always set here, whatever the environment said.
+RK_PACKAGE_RUN="$$-$(date +%s)"
+export RK_PACKAGE_RUN
 # Every build here aims at the oldest macOS the app runs on, not the one that
 # builds it: clang reads MACOSX_DEPLOYMENT_TARGET when its command line names
 # no macOS, and so does every build that links through it. An inherited value
@@ -740,12 +747,32 @@ if (( rkp_status != 0 )); then
   rk_die "$(rkp_join "${RK_FAILED[@]}") failed; nothing was packaged or signed."
 fi
 
+# Refuses what a shared build made at PATH unless it was this run's: an app
+# another build has taken since, or is writing, or an earlier one's, when no job
+# built it. Asked as soon as the builds end and again once PATH is copied: a build
+# empties the record before it touches PATH, so one that names this run even then
+# says the copy is whole. One that had a record and has none is being cleaned
+# away. With none at all, no shared build made it, and it is taken as it is: how
+# old it is could be asked there. Usage: rkp_own PATH
+rkp_recorded=$'\n'
+rkp_own() {
+  local rkp_record
+  rkp_record="$(rk_made_record "$1")"
+  if [[ -f "$rkp_record" ]]; then
+    [[ "$(cat "$rkp_record" 2>/dev/null || true)" != "$RK_PACKAGE_RUN" ]] || { rkp_recorded+="$1"$'\n'; return 0; }
+  elif [[ "$rkp_recorded" != *$'\n'"$1"$'\n'* ]]; then
+    return 0
+  fi
+  rk_die "$(basename "$1") isn't the one this package built: another build in this checkout took it, so package again."$'\n'"  If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY."
+}
+
 rkp_build_prints="  (rk_build prints each artifact's path, one a line, and nothing else on stdout.)"
 rkp_binaries=()
 rkp_bundles=()
 rkp_printed=()
 while IFS= read -r rkp_line; do
   [[ -n "$rkp_line" ]] || continue
+  rkp_own "$rkp_line"
   rkp_printed+=("$rkp_line")
   if rk_is_bundle "$rkp_line"; then
     rkp_bundles+=("$rkp_line")
@@ -789,6 +816,7 @@ fi
 
 # A bundle's name, version and identifier, refused before anything is staged.
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
+  rkp_own "$rkp_bundle"
   rkp_name="${rkp_bundle##*/}"
   [[ "$rkp_name" != *[\"\\]* ]] || rk_die "the bundle $rkp_name has a quote or a backslash in its name"
   rkp_plist="$rkp_bundle/Contents/Info.plist"
@@ -819,13 +847,19 @@ rkp_staged=()
 for rkp_binary in ${rkp_binaries[@]+"${rkp_binaries[@]}"}; do
   rkp_name="${rkp_binary##*/}"
   [[ ! -e "$rkp_stage/bin/$rkp_name" ]] || rk_die "the app's build made two binaries named $rkp_name"
-  cp "$rkp_binary" "$rkp_stage/bin/$rkp_name"
+  rkp_copied=true
+  cp "$rkp_binary" "$rkp_stage/bin/$rkp_name" || rkp_copied=false
+  rkp_own "$rkp_binary"
+  $rkp_copied || rk_die "$rkp_name couldn't be copied for the archive"
   rkp_staged+=("$rkp_stage/bin/$rkp_name")
 done
 for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
   rkp_name="${rkp_bundle##*/}"
   [[ ! -e "$rkp_stage/$rkp_name" ]] || rk_die "the app's build made two bundles named $rkp_name"
-  ditto "$rkp_bundle" "$rkp_stage/$rkp_name"
+  rkp_copied=true
+  ditto "$rkp_bundle" "$rkp_stage/$rkp_name" || rkp_copied=false
+  rkp_own "$rkp_bundle"
+  $rkp_copied || rk_die "$rkp_name couldn't be copied for the archive"
   # The staged copy is stamped, never the build's own, before it is signed.
   rk_stamp_bundle "$rkp_stage/$rkp_name" "$rkp_version" "$rkp_commit"
   rkp_staged+=("$rkp_stage/$rkp_name")

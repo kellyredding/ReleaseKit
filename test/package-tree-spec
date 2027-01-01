@@ -5,7 +5,8 @@
 # naming what changed, before anything is signed, whatever the person's git
 # settings hide; a local package marked as built with uncommitted changes, on
 # the commit it began on; and a build that writes only what git ignores, or a
-# tracked file's own bytes again, neither. Its own sample app and scratch
+# tracked file's own bytes again, neither; and an app or a program shipped only
+# when its record says this very run built it. Its own sample app and scratch
 # folder; the setup is lib/package-setup.sh. gh, op, security and codesign are
 # fakes (codesign signs ad hoc for real), PATH holds nothing else but the
 # system's, and HOME is a sandbox.
@@ -23,9 +24,23 @@ rkt_default_gates=""
 # The sample app, its build ending with the command RKT_DURING, run in the
 # checkout as someone else's would be, rk_after_build with RKT_DURING_AFTER,
 # and, with RKT_KEY_SOURCE, a key source that logs what it is told and refuses.
+# With RKT_SHARED a folder, what it makes is put there as a shared build leaves
+# it, each with its record; and with RKT_NOT_BUILT that folder's are named again,
+# none of them built.
 printf '%s\n' \
   'eval "rkt_tree_$(declare -f rk_build)"' \
-  'rk_build() { rkt_tree_rk_build; eval "${RKT_DURING:-:}" >&2; }' \
+  'rkt_tree_moved() {' \
+  '  local line put' \
+  '  while IFS= read -r line; do' \
+  '    if [ -n "${RKT_SHARED:-}" ]; then' \
+  '      put="$RKT_SHARED/${line##*/}"' \
+  '      [ -n "${RKT_NOT_BUILT:-}" ] || { rk_made "$put"; rm -rf "${put:?}"; mv "$line" "$put"; rk_made "$put" passed; }' \
+  '      line="$put"' \
+  '    fi' \
+  '    echo "$line"' \
+  '  done' \
+  '}' \
+  'rk_build() { rkt_tree_rk_build | rkt_tree_moved; eval "${RKT_DURING:-:}" >&2; }' \
   '[ -z "${RKT_DURING_AFTER:-}" ] || rk_after_build() { eval "$RKT_DURING_AFTER"; }' \
   '[ -z "${RKT_KEY_SOURCE:-}" ] || rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
   >>"$app/bin/lib/app.sh"
@@ -132,5 +147,65 @@ rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_D
   bin/package --local --sign op --out "$out"
 rkt_check "signed with the release identity: the key source told of the changes" \
   eval 'test "$rkt_status" = 3 && grep -qx "key source told: sample-tool 0.0.1 (${began:0:12}, uncommitted changes)" "$RKT_HOOKS"'
+
+echo "package-core: what a shared build made"
+
+put_back
+shared="$rkt_tmp/the app/Release"
+built="$shared/Sample Viewer.app"
+# What another build of the checkout does, in a shell of its own, as the app is
+# copied: begins, ends by hand or under another package, or cleans. Its app says
+# so in a file no check looks for.
+cat >"$rkt_tmp/another" <<'EOF'
+#!/bin/bash
+set -eu
+. "$RKT_KIT/scripts/lock.sh"
+case "$2" in
+  clean) rm -rf "${1:?}/Contents/Resources"; rm -f "$(rk_made_record "$1")"; exit ;;
+esac
+rk_made "$1"
+case "$2" in
+  begins) rm -rf "${1:?}/Contents/Resources" ;;
+  takes) rm -rf "${1:?}" ;;
+  hand | package) echo swapped >"$1/Contents/swapped"; [ "$2" = package ] || unset RK_PACKAGE_RUN; RK_PACKAGE_RUN="${RK_PACKAGE_RUN:+another}" rk_made "$1" passed ;;
+esac
+EOF
+chmod +x "$rkt_tmp/another"
+export RKT_KIT="$app/vendor/ReleaseKit"
+# Usage: beside_it WHAT: packages, another build doing WHAT as the app is copied.
+beside_it() { package RKT_SHARED="$shared" RKT_DURING_COPY="'$rkt_tmp/another' '$built' $1"; }
+# Usage: taken NAME: refused, naming NAME, nothing packaged.
+taken() {
+  [ "$rkt_status" = 1 ] && rkt_says "bin/package: $1 isn't the one this package built: another build in this checkout took it, so package again." \
+    && rkt_says "  If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY." && [ ! -e "$out/$RKT_ASSET" ]
+}
+package RKT_SHARED="$shared"
+rkt_check "built by this run: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer" && test -n "$(cat "$shared/.Sample Viewer.app.made")"'
+beside_it hand
+rkt_check "another build's, by hand, in its place as it is copied: refused, saying to package again" taken "Sample Viewer.app"
+beside_it package
+rkt_check "...another package's: refused" taken "Sample Viewer.app"
+beside_it begins
+rkt_check "...another build still at it: refused, and not waited for" eval 'taken "Sample Viewer.app" && rkt_not_says "Waiting for"'
+beside_it takes
+rkt_check "...the app gone: refused in the same words" taken "Sample Viewer.app"
+beside_it clean
+rkt_check "...part of it gone, its record too, as make clean leaves them: refused" taken "Sample Viewer.app"
+package RKT_SHARED="$shared" RKT_DURING_COPY=". '$RKT_KIT/scripts/lock.sh'; mkdir -p '$rkt_tmp/the app/Debug'; rk_made '$rkt_tmp/the app/Debug/Sample Viewer.app'"
+rkt_check "a build of another kind beside it: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer"'
+
+package RKT_SHARED="$shared" RKT_NOT_BUILT=1
+rkt_check "a build left out of the jobs, or one that did nothing, over the last package's: refused, saying what to name" taken "sample-tool"
+# shellcheck source=SCRIPTDIR/../scripts/lock.sh
+. "$rkt_root/scripts/lock.sh"
+(unset RK_PACKAGE_RUN; for one in "$shared"/*; do rk_made "$one" passed; done)
+package RKT_SHARED="$shared" RKT_NOT_BUILT=1
+rkt_check "...over a build by hand: refused" taken "sample-tool"
+(export RK_PACKAGE_RUN=mine; for one in "$shared"/*; do rk_made "$one" passed; done)
+package RKT_SHARED="$shared" RKT_NOT_BUILT=1 RK_PACKAGE_RUN=mine
+rkt_check "...and a RK_PACKAGE_RUN the shell holds is never taken for this run's" taken "sample-tool"
+rm -f "${shared:?}"/.*.made
+package RKT_SHARED="$shared" RKT_NOT_BUILT=1
+rkt_check "no record, from a build that isn't shared: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer"'
 
 rkt_done package-tree-spec

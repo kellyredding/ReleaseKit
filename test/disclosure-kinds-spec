@@ -314,6 +314,58 @@ printf '%s\n' "$host" "$desk" >"$app/a"
 look
 rkt_check "a name said to be fine: left alone, and the other found" eval 'under "this machine" a:2 && not_under "this machine" a:1'
 
+echo "disclosure: email addresses in files alone"
+
+who='pat@''acme.dev'
+printf '%s\n' "$who" >>"$rkt_tmp/planted"
+# Usage: halved LINE...: LINE... is the check's half now, over the same repository.
+halved() { { echo '#!/usr/bin/env bash'; printf '%s\n' "$@"; cat "$rkt_root/scripts/disclosure-core.sh"; } >"$app/scripts/check-disclosure.sh"; }
+# Usage: sent MESSAGE: a contributor's commit of what is staged, its short id in id.
+sent() {
+  GIT_AUTHOR_NAME=Quagga GIT_AUTHOR_EMAIL="$who" GIT_COMMITTER_NAME=Quagga GIT_COMMITTER_EMAIL="$who" \
+    git -C "$app" commit -qm "$1"
+  id="$(git -C "$app" rev-parse --short HEAD)"
+}
+fresh 'rk_disclosure_kinds() { rk_disclosure_emails_in_files "email" "[^@]*@example\.com"; }'
+finds email "one in a file" "ask $who"
+finds email "...beside what is fine" "pat@example.com, $who"
+leaves email "what is said to be fine" 'pat@example.com'
+leaves email "an image's name, with none said to be fine" 'icon@2x.png'
+judge
+: >"$app/$who"
+look
+rkt_check "email, one that is a file's name: found, and shown by its number" under email "file 2: its name"
+rm -f "${app:?}/${who:?}"
+git -C "$app" add -A
+git -C "$app" commit -qm "the cases"
+echo fine >"$app/a"
+git -C "$app" add a
+sent "from $who"
+theirs="$id"
+look --commits HEAD~1..HEAD
+rkt_check "a contributor's commit, their address its author's, committer's and message's: passes" clean
+printf 'from %s\n' "$who" >"$rkt_tmp/message"
+look --message "$rkt_tmp/message"
+rkt_check "...and their message, as the commit is made" clean
+echo "$who" >"$app/b"
+git -C "$app" add b
+look --staged
+rkt_check "an address in a file they add: found as staged" under email b:1
+sent "add"
+look --commits HEAD~1..HEAD
+rkt_check "...and in their commit" under email "$id b:1"
+git -C "$app" tag -a v1 -m "for $who"
+git -C "$app" update-ref "refs/remotes/origin/$who" HEAD
+look --history
+rkt_check "one in a branch's name: found, as in a file's" under email "ref 1: its name"
+rkt_check "...and in a tag's message" under email "message of ref v1:6"
+rkt_check "...and no commit's people or message, in all of history" eval '! grep -qE "the (author|committer|message):" "$rkt_tmp/out"'
+halved 'rk_disclosure_kinds() { rk_disclosure_emails "email" "[^@]*@example\.com"; }'
+look --commits "$theirs~1..$theirs"
+# Usage: refused_all: the contributor's commit refused at each of the three.
+refused_all() { under email "$theirs the author:1" && under email "$theirs the committer:1" && under email "$theirs the message:1"; }
+rkt_check "the same commit under the full form: refused at all three" refused_all
+
 echo "disclosure: tokens and private keys, in every app"
 
 token="${gh}p_$b$b" key="${e}BEGIN $p$of$e"

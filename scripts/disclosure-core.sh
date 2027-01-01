@@ -62,8 +62,15 @@ rk_disclosure_addresses() {
 # check may read this file, so none is written out.
 
 # Usage: rk_disclosure_emails KIND [ALLOWED]...
-rk_disclosure_emails() {
-  rk_disclosure_kind "$1" "" '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}' '(?i)[^@]*@[0-9]x\.(png|jpe?g|gif|tiff?|pdf)' "${@:2}"
+rk_disclosure_emails() { rkd_emails "" "$@"; }
+
+# Usage: rk_disclosure_emails_in_files KIND [ALLOWED]...: not in a commit's people or
+# message, where a contributor's own stands. A ref's name, and a tag, are still read.
+rk_disclosure_emails_in_files() { rkd_emails . "$@"; }
+
+# Usage: rkd_emails FILES KIND [ALLOWED]...
+rkd_emails() {
+  rk_disclosure_kind "$2" "$1" '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}' '(?i)[^@]*@[0-9]x\.(png|jpe?g|gif|tiff?|pdf)' "${@:3}"
 }
 
 # Usage: rk_disclosure_homes KIND [FOLDER]...: a folder in /Users or /home, in any

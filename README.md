@@ -95,13 +95,13 @@ An app moving from 0.11 changes what this touches:
   another case, or for those names, goes. A release's archive is held to the
   homes too.
 - **The general rules an app's half spelled out are ReleaseKit's to keep:**
-  `rk_disclosure_op_accounts`, `_op_ids`, `_tailnets`, `_clouds` and
-  `_machine_names` ("Private details"). An app calls one in place of its own
-  rule, and a test of its own looks for the kind it then names. Until it does,
-  its own rule works as before. What an app allowed for ReleaseKit's own files,
-  two pieces of `test/forwarder` and three variables of its scripts, it drops:
-  the kit allows them to `_op_ids` and `_references` itself, though a rule of
-  the app's own for IDs still needs the first two.
+  `rk_disclosure_op_accounts`, `_op_ids`, `_tailnets`, `_clouds`,
+  `_machine_names` and `_emails_in_files` ("Private details"). An app calls one
+  in place of its own rule, and a test of its own looks for the kind it then
+  names. Until it does, its own rule works as before. What an app allowed for
+  ReleaseKit's own files, two pieces of `test/forwarder` and three variables of
+  its scripts, it drops: the kit allows them to `_op_ids` and `_references`
+  itself, though a rule of the app's own for IDs still needs the first two.
 - **A Swift app's `update` and `doctor` come from a library,
   `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
   forwarder and exec bash with it itself. The app depends on
@@ -1298,6 +1298,7 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
 | `tokens` | GitHub's (`ghp_`, `gho_` and the like, an app's `ghs_` with its number first, `github_pat_`), `sk-` keys with dashes in them or none, Slack's `xox?-`, `xapp-` and `xwfp-`; each right after a `_`, a percent code such as `%0A` or a written `\n` too | short words joined by dashes, `sk-fading-circle-before` | the whole token |
 | `keys` | the first line of a private key, of any kind | a public key, a certificate | the whole of `BEGIN … KEY` |
 | `emails` | any address | an image's name with its scale, `icon@2x.png` | the whole address |
+| `emails_in_files` | any address in a file or its name, in a branch's name, and in a tag's name, message and tagger; none in a commit's author, committer or message, so a contributor's commits pass | as `emails` | the whole address |
 | `addresses` | IPv4 | a version, a drawing's numbers | the whole address |
 | `homes` | a folder in `/Users` or `/home`, in any case, wherever in a path; in `/Users`, one whose name starts with `.`, `$` or an accented letter too | `/Users/<name>`, `/Users/$USER`, a pattern such as `/Users/[^/]+`, a sandbox's `home/.config` | the folder's name |
 | `local_hosts` | a name ending in `.local` | `~/.local/bin` | the name before `.local` |

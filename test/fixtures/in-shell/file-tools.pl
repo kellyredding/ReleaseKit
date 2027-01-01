@@ -31,6 +31,7 @@ use Cwd ();
 use Digest::SHA;
 use Fcntl qw(:mode O_CREAT O_EXCL O_WRONLY);
 use POSIX ();
+use Time::HiRes ();
 
 $| = 1;
 binmode $_ for *STDIN, *STDOUT;
@@ -134,6 +135,40 @@ sub copy_tree {
   chmod $mode & ~umask, $to;
   return $bad;
 }
+# As ditto copies: each mode as it was, whatever the umask.
+sub copy_exactly {
+  my ($from, $to) = @_;
+  my $mode = (lstat $from)[2] & 07777;
+  if (-l _) {
+    my $was = umask ~$mode & 0777;
+    my $made = symlink readlink($from), $to;
+    my $why = $!;
+    umask $was;
+    return $made ? 0 : fails("ditto: $to: $why");
+  }
+  my $bad = 0;
+  if (-d _) {
+    mkdir $to, 0700 or return fails("ditto: $to: $!");
+    opendir my $d, $from or return fails("ditto: $from: $!");
+    for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { $bad |= copy_exactly("$from/$name", "$to/$name") }
+  } else { $bad = copy_bytes($from, $to, 0600, 1) }
+  chmod $mode, $to unless $bad;
+  return $bad;
+}
+# Calls EACH with every path at and under AT, a folder before what it holds, and
+# what stat calls its kind.
+my @kinds = ([S_IFREG, 'Regular File'], [S_IFDIR, 'Directory'], [S_IFLNK, 'Symbolic Link'], [S_IFIFO, 'Fifo File'], [S_IFSOCK, 'Socket']);
+sub walk {
+  my ($at, $each) = @_;
+  my @held = lstat $at or return fails("$at: $!");
+  my ($kind) = map { $_->[1] } grep { S_IFMT($held[2]) == $_->[0] } @kinds;
+  $each->($at, $kind // 'Something Else');
+  return 0 unless S_ISDIR($held[2]);
+  opendir my $d, $at or return fails("$at: $!");
+  my $bad = 0;
+  for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { $bad |= walk("$at/$name", $each) }
+  return $bad;
+}
 sub remove_tree {
   my ($at) = @_;
   return unlink($at) ? 0 : fails("rm: $at: $!") if -l $at || !-d $at;
@@ -210,6 +245,15 @@ sub unpack_archive {
   return 0;
 }
 
+# An XML property list that is one dictionary of plain strings, or nothing.
+sub flat_plist {
+  my ($text) = @_;
+  my %held;
+  return undef unless $text =~ s{\A<\?xml[^>]*\?>\s*(?:<!DOCTYPE[^>]*>\s*)?<plist version="1\.0">\s*<dict>}{};
+  while ($text =~ s{\A\s*<key>([^<&]*)</key>\s*<string>([^<&]*)</string>}{}) { $held{$1} = $2 }
+  return $text =~ m{\A\s*</dict>\s*</plist>\s*\z} ? \%held : undef;
+}
+
 # What `plutil -extract KEY raw` says of a JSON file's own field, or nothing.
 sub json_field {
   my ($key, $at, $string) = @_;
@@ -217,7 +261,8 @@ sub json_field {
   require JSON::PP;
   open my $in, '<:raw', $at or return 1;
   local $/;
-  my $held = eval { JSON::PP->new->decode(scalar <$in>) };
+  my $text = <$in> // '';
+  my $held = $text =~ /\A<\?xml/ ? flat_plist($text) : eval { JSON::PP->new->decode($text) };
   # plutil reads property lists and looser JSON too: the real one answers those.
   return undef unless ref $held eq 'HASH';
   return 1 unless exists $held->{$key};
@@ -362,8 +407,32 @@ my %tool = (
     return undef unless @_ >= 6 && $_[0] eq '-extract' && $_[1] =~ /\A\w+\z/ && $_[2] eq 'raw';
     my (undef, $key, undef, @rest) = @_;
     my $string = $rest[0] eq '-expect' ? splice(@rest, 0, 2) eq 'string' : 0;
-    return undef unless @rest == 4 && "@rest[0 .. 2]" eq '-o - --';
-    return json_field($key, $rest[3], $string);
+    return undef unless @rest >= 3 && "@rest[0, 1]" eq '-o -';
+    splice @rest, 0, $rest[2] eq '--' ? 3 : 2;
+    return undef unless @rest == 1 && $rest[0] !~ /\A-/;
+    return json_field($key, $rest[0], $string);
+  },
+  ditto => sub {
+    return undef unless @_ == 2 && $_[0] !~ /\A-/ && !-l $_[0] && !there($_[1]) && plain($_[1]);
+    my ($up) = $_[1] =~ m{\A(.+)/[^/]+\z};
+    return undef unless !defined $up || -d $up;
+    unless (-e $_[0]) { return fails("ditto: can't get real path for source '$_[0]'") }
+    return copy_exactly(@_);
+  },
+  readlink => sub {
+    return undef unless @_ == 1 && $_[0] !~ /\A-/;
+    my $to = readlink $_[0];
+    return 1 unless defined $to;
+    $said = "$to\n";
+    return 0;
+  },
+  # A line for each, which in-shell.sh's find ends with a NUL as an answer can't
+  # hold one: a name with a line break is the real one's.
+  find => sub {
+    return undef unless @_ == 5 && "@_[1 .. 4]" eq '! -type d -print0' && $_[0] !~ /\A-/ && readable($_[0]);
+    my $odd = 0;
+    my $bad = walk($_[0], sub { my ($at, $kind) = @_; $odd = 1 if $at =~ /\n/; $said .= "$at\n" if $kind ne 'Directory' });
+    return $odd ? undef : $bad;
   },
   stat => sub {
     return undef unless @_ == 3 && $_[0] eq '-f' && $_[1] =~ /\A%(?:m|Lp)\z/;
@@ -388,6 +457,26 @@ my %tool = (
       $said .= $line;
     }
     return 0;
+  },
+  # Not a tool: a line for FOLDER and each path in it, FORMAT with stat's words
+  # filled in (%N from the folder, as find in it says it) and %sum, a file's
+  # SHA-256, sorted by their bytes.
+  listed => sub {
+    my ($format, $folder) = @_;
+    return undef unless @_ == 2 && readable($folder);
+    $folder =~ s{(?<=.)/+\z}{};
+    my @line;
+    my $bad = walk($folder, sub {
+      my ($at, $kind) = @_;
+      my @held = Time::HiRes::lstat($at);
+      my %is = (N => '.' . substr($at, length $folder), i => $held[1], Fm => sprintf('%.9f', $held[9]), z => $held[7],
+        Lp => sprintf('%o', $held[2] & 0777), HT => $kind, Y => $kind eq 'Symbolic Link' ? readlink $at : '');
+      $is{sum} = $kind eq 'Regular File' ? sum_of(256, $at) // 'unreadable' : '' if $format =~ /%sum/;
+      (my $line = $format) =~ s/%(sum|N|i|Fm|z|Lp|HT|Y)/$is{$1}/g;
+      push @line, "$line\n";
+    });
+    $said = join '', sort @line;
+    return $bad;
   },
   # Not a tool: the first COUNT bytes of FROM as TO, a copy cut short. So "real"
   # fails, no program having that name.

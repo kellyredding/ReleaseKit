@@ -77,6 +77,21 @@ mkdir -p "$fixture"
   printf '{\n  "version": "1.2.0"' >manifest-cut
   printf '    {"name": "One.app"}' >whole-cut
   printf 'first\nsecond\n' >two-lines
+  mkdir -p ditto/tree/{in,shut} ditto/there find/{a/b,c} $'find-odd/\3' 'find-odd/a
+b'
+  for f in ditto/tree/{f,in/run} ditto/file find/{1,a/2,a/b/3} $'find-odd/\3/'{5,6} 'find-odd/a
+b/4'; do printf 'the bytes of %s\n' "$f" >"$f"; done
+  chmod 664 ditto/tree/f ditto/file
+  chmod 775 ditto/tree/in ditto/tree/in/run
+  chmod 700 ditto/tree/shut
+  ln -s in/run ditto/tree/to-run
+  ln -s tree ditto/to-tree
+  ln -s nowhere find/c/soft
+  mkfifo find/c/pipe
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>CFBundleExecutable</key><string>One Two</string>' \
+    '<key>CFBundleIdentifier</key><string>com.example.one</string></dict></plist>' >flat.plist
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>CFBundleExecutable</key><string>One Two</string>' \
+    '<key>Deep</key><dict><key>CFBundleIdentifier</key><string>inner</string></dict></dict></plist>' >deep.plist
 )
 
 # Each line: a name, then the command, run from the copy's own folder.
@@ -199,9 +214,25 @@ t "sed, a checksum's file with no line break" sed "s/[^ ]*$/other-name.tar.gz/" 
 for f in whole.json damaged.json; do
   t "sed, outside the strings of $f" sed -E 's/"([^"\[:cntrl:]]|\\["\/bfnrtu])*"//g; s/true|false|null//g' "$f"
 done
+t "ditto a folder" ditto ditto/tree ditto/tree-new
+t "ditto a file" ditto ditto/file ditto/file-new
+t "ditto nothing" ditto ditto/gone ditto/new
+t "dirname" dirname "a b/c/d.app"
+t "dirname, no folder above" dirname /a
+t "dirname, a slash doubled further up" dirname /a//b/c
+t "readlink" readlink ditto/to-tree
+t "readlink of no link" readlink ditto/tree
+t "readlink nothing" readlink ditto/gone
+names() { find "$1" ! -type d -print0 | while IFS= read -r -d '' f; do printf '<%s>\n' "$f"; done | LC_ALL=C sort; }
+t "find all but folders" names find
+t "find all but folders in a file" names find/1
+t "find in nothing" find find-gone ! -type d -print0
+for k in CFBundleExecutable gone; do t "plutil $k of a property list" plutil -extract "$k" raw -o - flat.plist; done
+t "plutil of a property list, a string" plutil -extract CFBundleIdentifier raw -expect string -o - -- flat.plist
 umask 077
 t "mkdir under another umask" mkdir mkdir/private
 t "cp under another umask" cp cp/1 cp/private
+t "ditto under another umask" ditto ditto/tree ditto/tree-private
 umask 022
 # Forms no function answers: the real tool does.
 t "uname -p" uname -p
@@ -209,6 +240,14 @@ t "basename, a slash at its end" basename a/b/
 t "sed of another kind" sed 's/first/1st/' two-lines
 t "tr of another kind" tr a b <two-lines
 t "plutil of looser JSON" plutil -extract a raw -o - -- loose.json
+t "plutil of a deeper property list" plutil -extract CFBundleIdentifier raw -o - deep.plist
+t "ditto into a folder that is there" ditto ditto/tree ditto/there
+t "ditto a link" ditto ditto/to-tree ditto/of-link
+t "dirname, a slash at its end" dirname a/b/
+t "dirname, its own slash doubled" dirname a//b
+t "find a name with a line break" names find-odd
+t "find of another kind" find find -type l
+t "find in a folder that can't be asked about" names $'find-odd/\3'
 EOF
 forms="$(grep -c '^ *t "\|^for ' "$rkt_tmp/lines")"
 # Each one of them the real tool does, and no more: paths that aren't plain, a file
@@ -240,12 +279,20 @@ basename a/b/
 sed s/first/1st/ two-lines
 tr a b
 plutil -extract a raw -o - -- loose.json
+plutil -extract CFBundleIdentifier raw -o - deep.plist
+ditto ditto/tree ditto/there
+ditto ditto/to-tree ditto/of-link
+dirname a/b/
+dirname a//b
+find find-odd ! -type d -print0
+find find -type l
 EOF
+printf 'find find-odd/\3 ! -type d -print0\n' >>"$rkt_tmp/real-ones"
 
 # Every file left: what it is, its mode, what a link names, how many names it has,
 # and its bytes. Usage: left FOLDER
 left() {
-  (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y %l' {} + | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
+  (cd "$1" && command find . -exec stat -f '%N %HT %Lp %Y %l' {} + | LC_ALL=C sort && command find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
 }
 
 cp -pR "$fixture" "$rkt_tmp/real"
@@ -312,6 +359,21 @@ for shell in "${rkt_shells[@]}"; do
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
   rkt_check "the case's own stand-ins are there for it" rkt_says "the stand-in"
 done
+
+echo "what a folder holds, asked of the file tools"
+
+# A line to a path, which one whose name has a line break hasn't.
+rm -rf "${rkt_tmp:?}/real/find-odd"
+rkt_check "listed: a folder as find and stat say it" eval 'rkt_tool listed "%N %HT %Lp %Y %i %z" "$rkt_tmp/real" \
+  | diff <(cd "$rkt_tmp/real" && command find . -exec stat -f "%N %HT %Lp %Y %i %z" {} + | LC_ALL=C sort) -'
+rkt_check "...and the sum of each file's bytes" eval 'rkt_tool listed "%sum  %N" "$rkt_tmp/real" | LC_ALL=C grep "^[0-9a-f]" \
+  | diff <(cd "$rkt_tmp/real" && command find . -type f -print0 | xargs -0 shasum -a 256 | LC_ALL=C sort) -'
+echo "the same bytes" >"$rkt_tmp/real/written"
+was="$(rkt_tool listed "%N %Fm" "$rkt_tmp/real")"
+rkt_check "...the same each time it is asked" eval 'test "$(rkt_tool listed "%N %Fm" "$rkt_tmp/real")" = "$was"'
+echo "the same bytes" >"$rkt_tmp/real/written"
+rkt_check "...but for the time of a file written again" eval 'test "$(rkt_tool listed "%N %Fm" "$rkt_tmp/real")" != "$was"'
+rkt_check "...and of a folder that isn't there, it fails" eval '! rkt_tool listed %N "$rkt_tmp/gone" 2>/dev/null'
 
 # A second scratch folder, whose name only begins as the spec's own does.
 outside="$rkt_tmp-outside"
@@ -391,6 +453,12 @@ mktemp way-out/new.XXXXXX
 tar -xzf $archives/folder.tar.gz -C way-out
 tar -xzf $archives/folder.tar.gz -C unpacked
 tar -xzf $archives/link-first.tar.gz -C blank
+ditto tree way-out
+ditto tree way-out/new
+ditto tree to-nothing
+ditto tree to-nothing/
+ditto f to-file
+ditto way-out new
 rkt_tool cut-short 1 f to-file
 rkt_tool cut-short 1 f hard
 cp -R tree tree/copy

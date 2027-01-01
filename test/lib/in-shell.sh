@@ -24,6 +24,8 @@
 #   rkt_check "it installs" eval 'test "$rkt_status" = 0 && rkt_says "Installed"'
 #
 # A case's stand-in program is a function in the STAND-INS file: op() { … }.
+# What a folder holds, to compare with what it held, starts nothing either:
+#   rkt_tool listed '%N %HT %Lp' "$folder" # for find . -exec stat -f … {} + | sort
 #
 # What it can't do, where the real tool or a real start is still right:
 #   - Two callers at once. One asks at a time, so two scripts going at once each
@@ -166,6 +168,20 @@ rkt_in_shell_tools() {
   plutil() { rkt_tool plutil "$@"; }
   stat() { rkt_tool stat "$@"; }
   date() { rkt_tool date "$@"; }
+  ditto() { rkt_tool ditto "$@"; }
+  readlink() { rkt_tool readlink "$@"; }
+  find() {
+    local rkt_f rkt_s=99
+    if [ "$#${*:2}" = "5! -type d -print0" ]; then
+      # The real one's NULs would be lost in here, so it is only started below.
+      rkt_f="$(rkt_real() { return 99; }; rkt_s=0; rkt_tool find "$@" || rkt_s=$?; echo "x$rkt_s")"
+      rkt_s="${rkt_f##*x}"
+      rkt_f="${rkt_f%x*}"
+    fi
+    [ "$rkt_s" != 99 ] || { rkt_real find "$@"; return; }
+    while [ -n "$rkt_f" ]; do printf '%s\0' "${rkt_f%%$'\n'*}"; rkt_f="${rkt_f#*$'\n'}"; done
+    return "$rkt_s"
+  }
 
   # The file tools make what they make under the caller's own.
   # shellcheck disable=SC2120 # the script under test gives it one
@@ -184,6 +200,19 @@ rkt_in_shell_tools() {
     case "$#$rkt_p" in
       1?*[!/]) printf '%s\n' "${rkt_p##*/}" ;;
       *) rkt_real basename "$@" ;;
+    esac
+  }
+  dirname() {
+    local rkt_p="${1:-}"
+    case "$#$rkt_p" in
+      1*/*[!/]) ;;
+      *) rkt_real dirname "$@"; return ;;
+    esac
+    rkt_p="${rkt_p%/*}"
+    # A slash doubled further up, as after a TMPDIR that ends in one, stays as it is.
+    case "$rkt_p" in
+      */) rkt_real dirname "$@" ;;
+      *) printf '%s\n' "${rkt_p:-/}" ;;
     esac
   }
   head() {

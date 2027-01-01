@@ -5,7 +5,8 @@
 # --xcode-components, which releasekit.mk's releasekit-xcode-components runs
 # for a build target that depends on it, trusts a pass already stamped for this
 # Xcode, so a build pays for xcodebuild's start-up once an Xcode, not once a
-# build. Every name here starts with rk_xcode_ or rkx_, its locals' too.
+# build. Not so a build of releasekit-xcode.mk's, which marks all it runs a test
+# (RK_SANDBOX, below), and can't be told from one: it pays each time. Every name here starts with rk_xcode_ or rkx_, its locals' too.
 #
 # A pass is stamped, one file a component, in a folder for the Xcode it passed
 # on:

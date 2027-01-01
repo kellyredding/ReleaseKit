@@ -285,8 +285,9 @@ final class ScriptsTests: XCTestCase {
     }
 
     private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
-        // scripts/ holds a data file (.txt) and a Crystal one (.cr) beside the scripts: no shell.
-        var scripts = try files(in: "scripts").filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".cr") } + files(in: "bin")
+        // scripts/ holds a data file (.txt), a Crystal one (.cr) and a Perl one beside the scripts: no shell.
+        let noShell = { (path: String) in path.hasSuffix(".txt") || path.hasSuffix(".cr") || path == "scripts/xcode-outside" }
+        var scripts = try files(in: "scripts").filter { !noShell($0) } + files(in: "bin")
             + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
             "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
@@ -327,7 +328,7 @@ final class ScriptsTests: XCTestCase {
     /// the whole waits on alone. Those that begin from the ready app come last of
     /// them: started before it is made, each would hold a slot only to wait for it.
     private static let slowOrder = [
-        "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
+        "test/xcode-build-spec", "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
         "test/install-core-record-spec", "test/install-core-keeps-spec", "test/op-ask-spec",
         "test/gate-record-spec", "test/package-programs-spec", "test/two-stage-spec", "test/test-limit-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
@@ -337,7 +338,7 @@ final class ScriptsTests: XCTestCase {
         "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
         "test/package-helper-kept-spec",
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
-        "test/release-core-release-spec", "test/make-file-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
+        "test/release-core-release-spec", "test/make-file-spec", "test/xcode-app-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
         "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",

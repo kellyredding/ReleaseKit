@@ -179,6 +179,8 @@ rkt_check "vendors: the side-by-side runner, its script and its library" \
 rkt_fork "$app" -- rkt_with_list rkt_runs "$kit/bin/keychain-list-guard" true
 rkt_check "vendors: the keychain guard, which runs from vendor/ReleaseKit/bin" \
   test -x "$kit/bin/keychain-list-guard" -a "$rkt_status" = 0
+rkt_check "vendors: releasekit-xcode.mk, and the script it runs, which xcode-build-spec runs from there" \
+  test -f "$kit/releasekit-xcode.mk" -a -x "$kit/scripts/xcode-build"
 rkt_check "vendors: bin/install-test and releasekit.mk, which an app runs from there" \
   test -x "$kit/bin/install-test" -a -f "$kit/releasekit.mk"
 rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$kit/bin/full-check"

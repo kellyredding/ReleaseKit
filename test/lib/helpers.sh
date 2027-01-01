@@ -209,10 +209,11 @@ rkt_await() {
 # COMMAND's own, 128 and the signal's number for one that ended it. After an hour
 # it is killed all the same, so none outlives a spec for good, one killed outright
 # included. It takes no INT, TERM or HUP itself, which a terminal sends to COMMAND
-# too. Usage: rkt_unless FILE TEXT COMMAND...
+# too. With RKT_EXEC set it takes its shell's place, for one a spec signals by pid.
+# Usage: rkt_unless FILE TEXT COMMAND...
 rkt_unless() {
   # shellcheck disable=SC2016 # perl's own
-  /usr/bin/perl -e '
+  ${RKT_EXEC:+exec} /usr/bin/perl -e '
     my ($file, $text) = splice @ARGV, 0, 2;
     my $says = sub { open(my $in, "<", $file) or return 0; my @all = <$in>; return index(join("", @all), $text) >= 0 };
     defined(my $pid = fork) or exit 125;

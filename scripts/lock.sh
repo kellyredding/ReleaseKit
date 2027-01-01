@@ -55,3 +55,9 @@ rk_lock() {
     syswrite($f, getppid() . "\n") or exit 1;' "$1" "$2" \
     || { [ $? = 2 ] || echo "couldn't lock $1" >&2; return 1; }
 }
+
+# Whose build is at PATH, in a record beside it: the bin/package run that made
+# it, or nothing. A build calls it before it touches PATH, and with "passed" as
+# its last step. Usage: rk_made PATH [passed]
+rk_made_record() { printf '%s/.%s.made\n' "$(dirname "$1")" "$(basename "$1")"; }
+rk_made() { mkdir -p "$(dirname "$1")" && printf '%s\n' "${2:+${RK_PACKAGE_RUN:-}}" >"$(rk_made_record "$1")"; }

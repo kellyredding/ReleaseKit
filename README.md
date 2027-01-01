@@ -233,6 +233,21 @@ An app moving from 0.11 changes what this touches:
   sources `keystore-new.sh` ends with it, as `keystore-core.sh`'s always has.
   The app's own scripts with an `EXIT` trap have the same fault until they end
   the same way.
+- **The Makefile of an app built with Xcode is the kit's** ("An app built with
+  Xcode"), where each app had its own `xcodebuild`, `xcodegen` and `lsregister`
+  lines. The Makefile beside `project.yml` becomes the app's name and an
+  `include`, and keeps its smoke test and its icon. make stops at an app's own `build`,
+  `release`, `generate` or `clean` beside it. Each root line that runs that
+  Makefile gains `-f Makefile`. What a person notices:
+  - **A build that fails or is stopped leaves no app to open,** where the last
+    one stayed. The failure says so.
+  - **A build, or `make clean`, is refused while the app it would remove is
+    running from that folder.** Quit it first. An installed copy is never meant.
+  - **The first build starts over:** Xcode's files in `build/` go, once. Copy the
+    last release's `*.dSYM` out of `build/Build/Products/Release` first, where that
+    is the only copy.
+  - **A second build in one checkout waits,** saying so, and waits too for a smoke
+    test the first one is running.
 
 What it adds, each additive:
 
@@ -1100,7 +1115,7 @@ hold is refused. Every app words its commit of the copy the same way:
 `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
 `bin/two-stage`, `bin/test-limit`, `bin/spec-split`, `bin/clean-env`,
-`releasekit.mk`, `Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`,
+`releasekit.mk`, `releasekit-xcode.mk`, `Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`,
 `Package.swift` and `Sources/`
 (`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
 the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
@@ -1182,7 +1197,9 @@ check: lint releasekit-check wiring-check scripts-lint
   `xcodebuild` once an Xcode, not once a build, and another Xcode, or this
   one updated, asks again; the preflight asks every time, and stamps a pass
   too. Under `RK_SANDBOX`, nothing is stamped or trusted unless `HOME` is a
-  sandbox. An app that sets no components has no use for it.
+  sandbox, so a build of `releasekit-xcode.mk`'s, which marks all it runs that
+  way, asks every time, two or three seconds. An app that sets no components has
+  no use for it.
 - **`make releasekit-sweep`** and **`make releasekit-canary`** are for an app
   with Swift ("Code Swift miscompiles").
 - **`make hooks`** turns on the git hooks in `.githooks/` for this checkout,
@@ -2072,8 +2089,12 @@ and its Makefile holds the builds, phony, each into a folder of its own:
 tool-release:
 	$(GH_GIT) $(RK_CLEAN_ENV) swift build --package-path tool -c release --product example-tool
 app-release:
-	$(MAKE) -C app release
+	$(MAKE) -C app -f Makefile release
 ```
+
+`-f Makefile` stays in each line that runs another folder's: without it, in a
+folder that lost its Makefile and kept a build, make takes the `build` folder for
+the target, already made, and passes.
 
 An artifact is a bare binary or a `.app` bundle. `rk_build` prints each one's
 path; a bundle's `CFBundleIdentifier` must be `RK_BINARY_ID_PREFIX` or under
@@ -2164,11 +2185,13 @@ stays when it fails.
   takes for up to date, as it does one with no `.PHONY` and a file or folder
   of its name, ships that earlier build as this commit's.
 - **Each build writes a folder of its own,** as any two jobs do.
-- **Two builds from one generated project** (an Xcode project written from a
-  spec file, say) must see that it is generated once, before either reads it,
-  since each job is a make of its own, so a target both depend on would write
-  it under the other: under a lock, or by one job that generates it, then
-  builds both.
+- **Two builds from one generated project** must see that it is generated once,
+  before either reads it, since each job is a make of its own, so a target both
+  depend on would write it under the other. `releasekit-xcode.mk` does so for an
+  Xcode project ("An app built with Xcode").
+- **An app's bundle is copied only while no build is writing it,** when it is
+  `releasekit-xcode.mk`'s: another build of the checkout, run by hand say, is
+  waited for, and one that took the app away stops the package.
 - **A job is no gate's target and no gate is a job,** so a target runs once.
   Neither may be `build` or `releasekit-update`, the run's own jobs.
 
@@ -2366,6 +2389,163 @@ machine is x86_64. Nothing was installed."). With `releasekit-update` among `RK_
 settings, one line of JSON ("`releasekit-update`, every app's
 `update`"); then come the app's own fields, then `bundles`.
 
+### An app built with Xcode
+
+An app with an XcodeGen `project.yml` keeps no build lines of its own. The whole
+Makefile beside `project.yml`, for an app that only builds:
+
+```make
+RK_XCODE_APP = Example Tool
+include ../vendor/ReleaseKit/releasekit-xcode.mk
+```
+
+and with a smoke test, whose own target says how it is run:
+
+```make
+RK_XCODE_APP = Example Tool
+RK_XCODE_SCHEME = ExampleApp
+include ../vendor/ReleaseKit/releasekit-xcode.mk
+
+.PHONY: smoke check
+smoke:
+	$(call rk_xcode_build,ExampleSmoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/ExampleSmoke "$(abspath ../fixtures/export.json)"
+check: build smoke
+```
+
+| Target | What it does |
+|---|---|
+| `build` (the default) | the app, Debug, for this machine |
+| `release` | the app, Release, for the architectures `install.app.sh`'s `RK_ARCHS` lists |
+| `generate` | the Xcode project alone, to open in Xcode. A build does it too |
+| `clean` | takes the built apps out of Launch Services, then removes `build` |
+
+| Setting | Default | What it is |
+|---|---|---|
+| `RK_XCODE_APP` | required | the bundle's name, without `.app` |
+| `RK_XCODE_SCHEME` | `RK_XCODE_APP` | the app's scheme |
+
+Each goes before or after the `include`, and the environment sets neither. There
+are no others, since the rest is said once already: the version in `VERSION`, the
+architectures in `install.app.sh`, Xcode's components in `bin/package`
+(`RK_XCODE_COMPONENTS`), and whether packages are fetched in the project XcodeGen
+makes.
+
+- **Another scheme:** `$(call rk_xcode_build,SCHEME,Debug|Release[,PRODUCT...[,FOLDER]])`.
+  `PRODUCT` is each program it makes (by default one named as the scheme), and
+  `FOLDER` a folder under `build/`, for a build that runs beside another.
+  `$(RK_XCODE_PRODUCTS)` is `build/Build/Products`, and a `FOLDER`'s is
+  `build/FOLDER/Build/Products`.
+- **`--run COMMAND` runs what was built, on the same line,** and the next build in
+  that folder waits until it has ended. On a line of its own it isn't waited for,
+  and that build, which removes what it is about to make, can take the program
+  away from under it. `COMMAND` can't build into its own folder, nor can anything a
+  build of its own runs. Several commands
+  go in a target of their own: `--run make --no-print-directory smoke-run`.
+  A target that only runs what an earlier one built starts
+  `$(call rk_xcode_run[,FOLDER])`.
+- **Name such a target in `.PHONY`:** beside a folder named `Smoke`, make takes
+  `smoke` for a file that is up to date, and runs nothing.
+
+**What is at a product's path is this build's, or nothing.** The last one is
+removed first, and what a failed or stopped build left goes too:
+
+```text
+xcode-build: the last build's Example Tool.app was removed before this one began, and this one didn't pass, so there's none in ExampleApp/build/Build/Products/Debug until a build passes.
+```
+
+- **Each app is out of Launch Services** before it is removed and again as soon as
+  Xcode, which registers each one it builds, is done, so a development build is
+  never opened in the installed copy's place. One killed outright (`kill -9`)
+  stays until the next build or `make clean`.
+- **A build that passes and made nothing, or another name, fails.**
+- **A running app is never removed:** the build is refused, naming it, its path and
+  the process. Any program in it counts, a helper too, but only one running from
+  that very folder.
+- **Xcode's files in `build` are this checkout's own.** In a folder with no record
+  of its checkout, or another's, they are removed once, the apps among them
+  named. A folder of the app's own in `build` stays.
+- **Nothing outside `build` is touched:** a link where a build would write, `build`
+  itself or a folder Xcode makes in it, refuses the build, and one in place of the
+  app is removed by itself, what it leads to left as it is.
+- **It saves no credential:** every build is behind `bin/clean-env` and looked
+  through by `test/saved-env` ("What a build is given").
+
+**Sources and packages beside the app's folder** go in `project.yml` by their path
+(`../Shared`, `path: ../SharedKit`). The project is made again when a file there
+comes or goes, and Xcode compiles what changed. A gate's record is of the whole
+repository, so a change there ends it. **A package outside the repository**
+(`path: ../../OtherPackage`, to try a change in it) is in neither: git sees no
+change there, so a check's record still holds, and a package is marked as a clean
+commit though it holds code no commit has. Every build says so, on a package's
+terminal too:
+
+```text
+xcode-build: this builds from ../../OtherPackage, outside this repository: no check's record and no package's commit says what was in it
+```
+
+It says the same of a source file or folder there, of a link to one, in the app's
+sources or in a package of the repository's, and of a package that one of those
+takes in turn, which is known once Xcode has built. The repository is git's, so a
+folder higher in it than the one that holds `vendor` is within. A file that only a
+build setting or a script of the app's names isn't seen.
+
+**A tracked `Package.resolved`:** Xcode rewrites it when `project.yml` asks for
+another version, so a commit that moves a package carries that file too. One left
+out stops the package once it is built, before anything is signed ("Packaging").
+
+**A new app's first files,** from which `make -C ExampleApp` builds before there is a
+`bin/package`:
+
+```text
+VERSION                       0.1.0
+install.app.sh                RK_TOOL, RK_ARCHS and the rest ("The installer")
+vendor/ReleaseKit/            written by bin/vendor
+ExampleApp/project.yml        below
+ExampleApp/ExampleApp/        the Swift
+ExampleApp/Makefile           the two lines above, and RK_XCODE_SCHEME = ExampleApp
+.gitignore                    ExampleApp/build/ and ExampleApp/*.xcodeproj/
+```
+
+```yaml
+name: ExampleApp
+options:
+  deploymentTarget:
+    macOS: "15.0"
+targets:
+  ExampleApp:
+    type: application
+    platform: macOS
+    sources: [ExampleApp]
+    info:
+      path: ExampleApp/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+    settings:
+      base:
+        PRODUCT_NAME: Example Tool
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.example-tool
+```
+
+Then the root Makefile, beside `releasekit.mk`'s `include`:
+
+```make
+.PHONY: app-build app-release app-clean app-check
+app-build app-release app-clean: app-%: ; $(MAKE) -C ExampleApp -f Makefile $*
+app-check:                                  # with a smoke test: its check, not its build
+	$(MAKE) -C ExampleApp -f Makefile build
+	@$(RK_GATE_PASSED)
+```
+
+Keep each `-f Makefile` ("Packaging").
+
+and `bin/package`:
+
+```bash
+RK_TOOLS="xcodebuild xcodegen"
+RK_PACKAGE_JOBS="app-release"
+rk_build() { echo "$root/ExampleApp/build/Build/Products/Release/Example Tool.app"; }
+```
+
 ### Fetching private packages
 
 A build borrows `gh`'s GitHub sign-in for itself alone, and this is the one
@@ -2415,17 +2595,19 @@ nothing else:
 
 ```make
 build:
-	$(GH_GIT) $(RK_CLEAN_ENV) xcodebuild -scheme Example build
+	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
 ```
 
-`RK_CLEAN_ENV` is `releasekit.mk`'s; a script, or a Makefile that doesn't
-include it, names `vendor/ReleaseKit/bin/clean-env` itself. It goes right in
-front of the tool, after `GH_GIT`, whose sign-in it passes on, and never
-earlier: every bash script started on the way loads `BASH_ENV`'s file, which
-may export the credentials again. It is started as a command of its own, never
-as `bash clean-env`, which it refuses for the same reason. `bin/package`
-builds `releasekit-update` behind it. Signing, installing and releasing run
-outside it and keep their variables.
+An app on `releasekit-xcode.mk` writes none of this: its builds start behind
+it already ("An app built with Xcode"). `RK_CLEAN_ENV` is `releasekit.mk`'s; a
+script, or a Makefile that doesn't include it, names
+`vendor/ReleaseKit/bin/clean-env` itself. It goes right in front of the tool,
+after `GH_GIT`, whose sign-in it passes on, and never earlier: every bash
+script started on the way loads `BASH_ENV`'s file, which may export the
+credentials again. It is started as a command of its own, never as `bash
+clean-env`, which it refuses for the same reason. `bin/package` builds
+`releasekit-update` behind it. Signing, installing and releasing run outside
+it and keep their variables.
 
 It keeps, each as given:
 
@@ -2505,13 +2687,12 @@ outside is taken at its word. `vendor/ReleaseKit/scripts/build-lines --list .`
 prints every build line it sees, and how each is covered.
 
 **The app's check of its build proves it,** through
-`vendor/ReleaseKit/test/saved-env FOLDER... -- COMMAND`:
+`vendor/ReleaseKit/test/saved-env FOLDER... -- COMMAND`, which every build of
+`releasekit-xcode.mk`'s goes through:
 
 ```make
-app-check:
-	@$(GH_GIT) vendor/ReleaseKit/test/saved-env ExampleApp/build -- \
-	  $(RK_CLEAN_ENV) xcodebuild -project ExampleApp/ExampleApp.xcodeproj -scheme ExampleApp \
-	  -derivedDataPath ExampleApp/build build
+program-check:
+	@$(GH_GIT) vendor/ReleaseKit/test/saved-env .build -- $(RK_CLEAN_ENV) swift build
 ```
 
 It goes around the build itself, never a `$(MAKE)`: make runs a line that holds
@@ -4027,6 +4208,8 @@ a build tool's daemon.
    app that wrote its version or commit into a bundle's `Info.plist` itself
    stops, since the core stamps each bundle (`RKBuildCommit` for the commit).
    Have git ignore what the builds and the checks write, or no release goes on.
+   A build with Xcode is `releasekit-xcode.mk`'s, whose two lines are the app's
+   Makefile ("An app built with Xcode"), never `xcodebuild` lines of its own.
 5. Write `bin/release`: name every check the release runs, make targets, in
    `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
    needed (never to say how to update, which the description says itself),
@@ -4272,6 +4455,8 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
 | `RK_SWEEP_FOLDERS` | `make releasekit-sweep` (`releasekit.mk`) | for the sweep | a Makefile variable: the folders of the app's Swift, words, that the sweep reads for the shapes Swift miscompiles; with none the sweep fails. Never taken from the environment: set there, it is ignored, and counts as one of `RK_GATE_VARIABLES` ("Code Swift miscompiles") |
+| `RK_XCODE_APP` | `releasekit-xcode.mk` | for an app built with Xcode | a Makefile variable: the bundle's name, without `.app` ("An app built with Xcode") |
+| `RK_XCODE_SCHEME` | `releasekit-xcode.mk` | no (`RK_XCODE_APP`) | a Makefile variable: the app's scheme |
 | `RK_WIRING_NAMES`, `RK_WIRING_APPROVES`, `RK_WIRING_REFUSES` | `make wiring-check` (`releasekit.mk`) | for the check | Makefile variables, each the words themselves with no quotes: the app's names, comma-separated, as `RK_APPROVAL_NAMES` (or `RK_DISPLAY_NAME` and `RK_TOOL`) gives them, a message that approves its release and one that doesn't ("An app's wiring check") |
 | `RK_WIRING_OTHER_APPS` | `make wiring-check` (`releasekit.mk`) | with `RK_APPROVAL_OTHER_APPS` | a Makefile variable: the same names, comma-separated; without it, the app is held to naming none |
 | `RK_WIRING_KEY_SOURCE`, `RK_WIRING_APPROVAL_SOURCE` | `make wiring-check` (`releasekit.mk`) | no (`none`, then `missing` with one named that isn't there) | Makefile variables: the state a key source or an approval source of the app's own loads in, whatever a profile names, `ready` or `own` |
@@ -5712,7 +5897,8 @@ last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,
 read from a private list; without one, `bin/clean-env RK_NO_PRIVATE_LIST=1 swift test`).
-It needs `ast-grep`, `crystal`, `ripgrep` and `shellcheck` (`brew install ast-grep crystal ripgrep shellcheck`),
+It needs `ast-grep`, `crystal`, `ripgrep`, `shellcheck` and `xcodegen`
+(`brew install ast-grep crystal ripgrep shellcheck xcodegen`),
 and fails without any one of them: nothing but `test/forwarder-crystal-spec` compiles
 `scripts/update-forward.cr` before an app's own build does.
 

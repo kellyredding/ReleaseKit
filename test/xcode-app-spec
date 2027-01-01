@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs
+# releasekit-xcode.mk over the real xcodebuild, xcodegen and Launch Services, in
+# an app made of the first files README.md gives one, so a new Xcode or XcodeGen
+# that behaves another way shows here: the app builds, and is made again after it
+# was removed, its date new; Launch Services knows none of it afterwards; and
+# source files and a package beside the app's folder build, a second look leaving
+# the project alone, a file edited and one added there reaching the next build,
+# the app's and its smoke test's; a source that is a link out of the repository,
+# and a package there that one of the repository's own takes, are found; and nothing either tool leaves running holds a
+# lock the next build would wait for. What xcode-build decides for itself is
+# xcode-build-spec's.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-xcode-app-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+app="$rkt_tmp/repo/ExampleApp"
+built="$app/build/Build/Products/Debug/Example Tool.app"
+# shellcheck disable=SC2317 # run by the trap
+ends() {
+  [ ! -d "$built" ] || "$lsregister" -u "$built" >/dev/null 2>&1 || true
+  rm -rf "${rkt_tmp:?}"
+  rkt_exit_guard
+}
+trap ends EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES BASH_ENV
+command -v xcodegen >/dev/null || { echo "xcode-app-spec: xcodegen is missing. Run: brew install xcodegen" >&2; exit 1; }
+
+kit="$rkt_tmp/repo/vendor/ReleaseKit"
+mkdir -p "$kit/test" "$app/ExampleApp" "$rkt_tmp/home"
+cp -R "$rkt_root/scripts" "$rkt_root/bin" "$rkt_root/releasekit-xcode.mk" "$kit/"
+cp "$rkt_root/test/saved-env" "$kit/test/"
+echo 0.1.0 >"$rkt_tmp/repo/VERSION"
+printf '%s\n' 'RK_TOOL=example-tool' 'RK_ARCHS="arm64"' >"$rkt_tmp/repo/install.app.sh"
+
+# The first block of KIND in README.md's section. Usage: block KIND
+block() {
+  awk -v kind="\`\`\`$1" '/^### /{ here = ($0 == "### An app built with Xcode") } !here || seen { next }
+    $0 == kind { on = 1; next } /^```/ { if (on) seen = 1; on = 0 } on' "$rkt_root/README.md"
+}
+{ block make; echo 'RK_XCODE_SCHEME = ExampleApp'; } >"$app/Makefile"
+block yaml >"$app/project.yml"
+echo '@main struct Example { static func main() { print("first") } }' >"$app/ExampleApp/Example.swift"
+
+# Usage: builds [TARGET]: make in the app, its log shown when it fails.
+builds() {
+  rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" make "$@"
+  [ "$rkt_status" = 0 ] || tail -40 "$rkt_tmp/out" | sed 's/^/        /' >&2
+}
+says() { [ "$("$built/Contents/MacOS/Example Tool")" = "$1" ]; }
+unknown() { ! "$lsregister" -dump | grep -F "$rkt_tmp" >&2; }
+
+echo "xcode-app: a new app's first files"
+builds
+rkt_check "README.md's own: builds, and runs" eval 'test "$rkt_status" = 0 && says first'
+rkt_check "...at VERSION's version" test "$(plutil -extract CFBundleShortVersionString raw "$built/Contents/Info.plist")" = 0.1.0
+rkt_check "...and Launch Services doesn't know it" unknown
+
+echo "xcode-app: beside the app's folder"
+mkdir -p "$rkt_tmp/repo/Shared" "$rkt_tmp/repo/SharedKit/Sources/SharedKit" "$app/ExampleSmoke"
+sed -i '' 's|sources: \[ExampleApp\]|sources: [ExampleApp, ../Shared]|' "$app/project.yml"
+cat >>"$app/project.yml" <<'EOF'
+    dependencies:
+      - package: SharedKit
+  ExampleSmoke:
+    type: tool
+    platform: macOS
+    sources: [ExampleSmoke, ../Shared]
+packages:
+  SharedKit:
+    path: ../SharedKit
+EOF
+printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' \
+  'let package = Package(name: "SharedKit", products: [.library(name: "SharedKit", targets: ["SharedKit"])], targets: [.target(name: "SharedKit")])' \
+  >"$rkt_tmp/repo/SharedKit/Package.swift"
+echo 'public let kit = "kit"' >"$rkt_tmp/repo/SharedKit/Sources/SharedKit/SharedKit.swift"
+echo 'let shared = "shared"' >"$rkt_tmp/repo/Shared/Shared.swift"
+printf '%s\n' 'import SharedKit' '@main struct Example { static func main() { print(shared, kit) } }' >"$app/ExampleApp/Example.swift"
+echo 'print("smoke", shared, added)' >"$app/ExampleSmoke/main.swift"
+printf '%s\n' '.PHONY: smoke' 'smoke:' \
+  '	$(call rk_xcode_build,ExampleSmoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/ExampleSmoke' >>"$app/Makefile"
+was="$(stat -f '%i %B' "$built")"
+builds
+rkt_check "source files and a package there: builds, over an app it removed" eval 'test "$rkt_status" = 0 && says "shared kit"'
+rkt_check "...its folder a new one, with a new date" test "$(stat -f '%i %B' "$built")" != "$was"
+rkt_check "...and Launch Services doesn't know it" unknown
+project="$(stat -f '%i %m' "$app/ExampleApp.xcodeproj/project.pbxproj")"
+builds generate
+rkt_check "looked at again, nothing changed: the project is left alone" \
+  eval 'test "$rkt_status" = 0 && test "$(stat -f "%i %m" "$app/ExampleApp.xcodeproj/project.pbxproj")" = "$project"'
+
+echo 'let shared = "edited " + added' >"$rkt_tmp/repo/Shared/Shared.swift"
+echo 'let added = "added"' >"$rkt_tmp/repo/Shared/Added.swift"
+echo 'public let kit = "kit edited"' >"$rkt_tmp/repo/SharedKit/Sources/SharedKit/SharedKit.swift"
+builds
+rkt_check "a file edited there, one added, and one in the package: in the next build" eval 'test "$rkt_status" = 0 && says "edited added kit edited"'
+builds smoke
+rkt_check "...and in the smoke test, built and run on one line" eval 'test "$rkt_status" = 0 && grep -qx "smoke edited added added" "$rkt_tmp/out"'
+rkt_check "...nothing of it said to be from outside" rkt_not_says "outside this repository"
+
+echo "xcode-app: from outside the repository"
+rkt_git -C "$rkt_tmp/repo" init -q
+mkdir -p "$rkt_tmp/Outside" "$rkt_tmp/OutsideKit/Sources/OutsideKit"
+echo 'let linked = "linked"' >"$rkt_tmp/Outside/Linked.swift"
+ln -s ../../../Outside/Linked.swift "$app/ExampleApp/Linked.swift"
+printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' \
+  'let package = Package(name: "OutsideKit", products: [.library(name: "OutsideKit", targets: ["OutsideKit"])], targets: [.target(name: "OutsideKit")])' \
+  >"$rkt_tmp/OutsideKit/Package.swift"
+echo 'public let other = "other"' >"$rkt_tmp/OutsideKit/Sources/OutsideKit/OutsideKit.swift"
+printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' \
+  'let package = Package(name: "SharedKit", products: [.library(name: "SharedKit", targets: ["SharedKit"])], dependencies: [.package(path: "../../OutsideKit")], targets: [.target(name: "SharedKit", dependencies: ["OutsideKit"])])' \
+  >"$rkt_tmp/repo/SharedKit/Package.swift"
+printf '%s\n' 'import OutsideKit' 'public let kit = other' >"$rkt_tmp/repo/SharedKit/Sources/SharedKit/SharedKit.swift"
+printf '%s\n' 'import SharedKit' '@main struct Example { static func main() { print(linked, kit) } }' >"$app/ExampleApp/Example.swift"
+from() { rkt_says "xcode-build: this builds from $1, outside this repository$2"; }
+builds
+rkt_check "a source that is a link there, and a package that one of the repository's takes: builds, and says so of each" \
+  eval 'test "$rkt_status" = 0 && says "linked other" && from ExampleApp/Linked.swift ": no check" && from ../../OutsideKit ": no check"'
+
+for lock in .releasekit.lock .releasekit/project.lock; do
+  rkt_check "nothing left running holds $lock" /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, 6) ? 0 : 1)' "$app/build/$lock"
+done
+
+rkt_done xcode-app-spec

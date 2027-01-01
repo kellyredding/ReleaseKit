@@ -59,8 +59,8 @@ only one app takes, and never an app's name.
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
   `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/two-stage`,
-  `bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules`,
-  `Lint/rule-tests`, `Lint/Canary`, `Package.swift` and `Sources/` into
+  `bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`,
+  `releasekit-xcode.mk`, `Lint/rules`, `Lint/rule-tests`, `Lint/Canary`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
@@ -1014,6 +1014,50 @@ says how in its README commit.
   `test/lock-spec` holds each. A spec of what could wait for ever starts it through
   `rkt_unless`, which ends it, and all it started, by the line that says it waits:
   how long a thing takes is the machine's load's to say, so no case turns on it.
+- `scripts/xcode-build` removes a product before it builds it, and again unless
+  the build passes: `xcodebuild` can pass and write nothing, and a package can't
+  tell an app built just now from an earlier one. It takes the folder's lock
+  first, and holds it while `--run`'s command runs, or a second build would
+  remove the programs under the first one's check. That command is started with
+  `8>&-`, so what it leaves running holds nothing up.
+- The Xcode project is made in a folder of its own and looked at first, since
+  XcodeGen removes the old one before it writes, under a build that may be reading
+  it. Never through its `--use-cache`, which MEASURED (2.45.4) keeps a project
+  edited by hand. Nor is the one made there held to the one in place: a path
+  outside the app's folder is written from where the project is, so the two
+  differ. Each is held to its own last time. A folder of links in place of the
+  second would look for `../Shared` beside itself, and not find it.
+- A build folder from another checkout loses Xcode's files by name, never
+  everything but the kit's: an app's own build may be writing beside them, a
+  compiler's or its smoke test's, started before the first build that looks.
+- Xcode registers each app it builds with Launch Services, and has no setting
+  not to (read, in Apple's `swift-build`), so the app is taken out after, and
+  before it is removed: MEASURED, `lsregister -u` won't take one whose files are
+  gone.
+- A running app is found by the file its process runs, never by its name, which an
+  installed copy and another checkout's share: the first `txt` entry `lsof` gives
+  the process, by its disk and inode. MEASURED (macOS 26.6): the entries after it
+  are files it only has mapped; and asking it of one file takes as long as of
+  every process, so it is asked once, which finds a helper elsewhere in the app
+  too.
+- `scripts/xcode-build` refuses a link at each folder it writes in or removes from,
+  and passes by one it only looks through, since `rm -rf` of a path beyond a link
+  removes what another checkout, or an install, holds there. `lsregister -u` is
+  never given a link: MEASURED (macOS 26.6), it takes the app it leads to off the
+  list.
+- What comes from outside the repository is read from the generated project, whose
+  groups give every source its path, whatever file `project.yml` names it in, and
+  from `SourcePackages/workspace-state.json`: MEASURED (Xcode 27.3, XcodeGen
+  2.45.4), the project names its own packages alone, and that file alone those
+  they take in turn, once Xcode has resolved them. So the second look comes after
+  the build.
+- `RK_XCODE_COMPONENTS` is asked at every build of `releasekit-xcode.mk`'s, no
+  stamp trusted: the make file marks all it runs a test, and the script can't tell
+  that mark from a harness's, whose stand-in `xcodebuild` would stamp a pass in
+  the real store.
+- `test/xcode-app-spec` alone runs the real `xcodebuild`, `xcodegen` and
+  `lsregister`, and `test/xcode-build-spec`'s stand-ins are held to nothing else:
+  a case about what one of them does goes there.
 - `rk_after_build` runs once `rk_side_by_side` has returned with every job
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and

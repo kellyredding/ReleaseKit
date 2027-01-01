@@ -5,18 +5,24 @@
 # of a program compiled here with both in it, and records no owner, attribute or
 # flag; then artifacts.sh's rk_remove_build_paths alone. The homes are folders of
 # the spec's own. Its own sample app and scratch folder; the setup is
-# lib/package-setup.sh. gh, op, security and codesign are fakes (codesign signs
-# ad hoc for real), PATH holds nothing else but the system's, and HOME is a sandbox.
+# lib/package-setup.sh. The one package is real, by the system's own tools: gh, op,
+# security and codesign are fakes (codesign signs ad hoc for real), PATH holds
+# nothing else but the system's, and HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-build-paths-spec.XXXXXX")"
 # As the app's own pwd gives it: a TMPDIR that ends in a "/" leaves two here.
 rkt_tmp="$(cd "$rkt_tmp" && pwd)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# No case here is about a gate: packaged without the sample's syntax gate.
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
+# No case here is about a gate: packaged without the sample's syntax gate. The app's
+# build is one program of the spec's own, so no build of the sample's is kept.
 rkt_default_gates=""
+export RKT_SDK_ID=none
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
 
@@ -27,33 +33,43 @@ on_disk="$(cd "$app" && pwd -P)"
 
 # A program and a library that say the paths they hold, a line each, linked from
 # object files built with -g, so the linker lists those files' folders too.
-cat >"$app/src/paths.c" <<'EOF'
-#include <stdio.h>
-int main(void) { puts(__FILE__); puts(ON_DISK "/src/b.c"); puts(HOME "/kit/c.c"); puts(HOME "uel/d.c"); puts(HOME); return 0; }
-EOF
+printf '%s\n' '#include <stdio.h>' \
+  'int main(void) { puts(__FILE__); puts(ON_DISK "/src/b.c"); puts(HOME "/kit/c.c"); puts(HOME "uel/d.c"); puts(HOME); return 0; }' \
+  >"$app/src/paths.c"
 printf '%s\n' \
-  'eval "rkt_paths_$(declare -f rk_build)"' \
   'rk_build() {' \
-  '  rkt_paths_rk_build' \
+  '  mkdir -p "$RK_LOG_DIR/build"' \
   '  xcrun clang -g -arch arm64 -arch x86_64 "-DHOME=\"$RK_REAL_HOME\"" "-DON_DISK=\"$(pwd -P)\"" -c -o "$RK_LOG_DIR/build/paths.o" "$RK_ROOT/src/paths.c"' \
   '  xcrun clang -arch arm64 -arch x86_64 -o "$RK_LOG_DIR/build/sample-paths" "$RK_LOG_DIR/build/paths.o"' \
   '  cp "$RK_LOG_DIR/build/sample-paths" "$RKT_LOGS/as-built"' \
   '  echo "$RK_LOG_DIR/build/sample-paths"' \
   '}' >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "a program that says its paths"
 # What macOS keeps of a file beside its bytes, on one the app stages.
 xattr -w com.example.note hello "$app/src/version.h"
 chflags hidden "$app/src/version.h"
 
-# Usage: holds FILE TEXT: whether any byte of FILE, in any slice, is TEXT's.
-holds() { LC_ALL=C grep -qaF -- "$2" "$1"; }
+# Usage: holding FILE TEXT...: "yes" or "no" for each TEXT, whether any byte of
+# FILE, in any slice, is its.
+holding() {
+  /usr/bin/perl -e '
+    open my $in, "<:raw", shift or die "no file\n";
+    my $held = do { local $/; <$in> };
+    print join " ", map { index($held, $_) < 0 ? "no" : "yes" } @ARGV;' "$@"
+}
 # Usage: under NUMBER: a "/" and as many "_" as make a path NUMBER long.
-under() { printf '/%s' "$(printf '_%.0s' $(seq $(($1 - 1))))"; }
+under() {
+  local path=/
+  while [ "${#path}" -lt "$1" ]; do path="${path}_"; done
+  printf '%s' "$path"
+}
 # Usage: slices FILE: each architecture's slice alone, in FILE.ARCH.
 slices() { local arch; for arch in arm64 x86_64; do lipo "$1" -thin "$arch" -output "$1.$arch"; done; }
 # Usage: debug_entries FILE: how many sources and object files the linker names in it.
-debug_entries() { xcrun nm -ap -arch all "$1" | grep -cE '^[0-9a-f]+ - .* O?SO ' || true; }
+debug_entries() {
+  local line n=0
+  while IFS= read -r line; do [[ ! "$line" =~ ^[0-9a-f]+\ -\ .*\ O?SO\  ]] || n=$((n + 1)); done < <(xcrun nm -ap -arch all "$1")
+  echo "$n"
+}
 
 echo "package-core: the folders a program was built in"
 
@@ -70,41 +86,43 @@ cp "$shipped" "$rkt_tmp/shipped"
 slices "$rkt_tmp/shipped"
 for arch in arm64 x86_64; do
   rkt_check "$arch, as it was built: both folders in it, and the linker's own entries" \
-    eval 'holds "$built.$arch" "$app/" && holds "$built.$arch" "$RK_REAL_HOME/" && test "$(debug_entries "$built.$arch")" -gt 0'
+    eval 'test "$(holding "$built.$arch" "$app/" "$RK_REAL_HOME/")" = "yes yes" && test "$(debug_entries "$built.$arch")" -gt 0'
   rkt_check "$arch, as it ships: neither, by either of the app's two names, and no such entry" \
-    eval '! holds "$rkt_tmp/shipped.$arch" "$app" && ! holds "$rkt_tmp/shipped.$arch" "$on_disk" && ! holds "$rkt_tmp/shipped.$arch" "$RK_REAL_HOME/" \
+    eval 'test "$(holding "$rkt_tmp/shipped.$arch" "$app" "$on_disk" "$RK_REAL_HOME/")" = "no no no" \
       && test "$(debug_entries "$rkt_tmp/shipped.$arch")" = 0'
   rkt_check "$arch: its signature verifies" /usr/bin/codesign --verify --strict --arch "$arch" "$shipped"
 done
 rkt_run "$rkt_tmp" "$shipped"
 rkt_check "it runs, each path as long as it was, one that only starts like the home left alone" \
-  test "$rkt_status:$(cat "$rkt_tmp/out")" = "0:$(under ${#app})/src/paths.c
+  test "$rkt_status:$(<"$rkt_tmp/out")" = "0:$(under ${#app})/src/paths.c
 $(under ${#on_disk})/src/b.c
 $(under ${#RK_REAL_HOME})/kit/c.c
 ${RK_REAL_HOME}uel/d.c
 $(under ${#RK_REAL_HOME})"
-rkt_check "its functions keep their names, for a crash report" eval 'xcrun nm -arch arm64 "$shipped" | grep -q " T _main$"'
+names="$(xcrun nm -arch arm64 "$shipped")"
+rkt_check "its functions keep their names, for a crash report" eval '[[ "$names"$'"'"'\n'"'"' == *" T _main"$'"'"'\n'"'"'* ]]'
 
 echo "package-core: what the archive records of its files"
 
-# Usage: records: each header in the archive, the extra ones too: its type and
-# the owner's and group's name and number.
-records() {
-  gzip -dc "$out/$RKT_ASSET" | /usr/bin/perl -e '
-    binmode STDIN;
-    my $head;
-    while (read(STDIN, $head, 512) == 512 && $head ne "\0" x 512) {
-      my ($uid, $gid, $size, $type, $uname, $gname) = unpack("x108 a8 a8 a12 x20 a1 x108 a32 a32", $head);
-      s/[\0 ].*//s for $uid, $gid, $size, $uname, $gname;
-      print join(" ", $type, $uname, $gname, oct $uid, oct $gid), "\n";
-      read(STDIN, my $data, 512 * int((oct($size) + 511) / 512));
-    }'
-}
+# Each header in the archive, the extra ones too, told apart: its type and the
+# owner's and group's name and number.
+recorded="$(gzip -dc "$out/$RKT_ASSET" | /usr/bin/perl -e '
+  binmode STDIN;
+  my ($head, %said);
+  while (read(STDIN, $head, 512) == 512 && $head ne "\0" x 512) {
+    my ($uid, $gid, $size, $type, $uname, $gname) = unpack("x108 a8 a8 a12 x20 a1 x108 a32 a32", $head);
+    s/[\0 ].*//s for $uid, $gid, $size, $uname, $gname;
+    $said{join " ", $type, $uname, $gname, oct $uid, oct $gid} = 1;
+    read(STDIN, my $data, 512 * int((oct($size) + 511) / 512));
+  }
+  print join("|", sort keys %said);')"
+entries=$'\n'"$(tar -tzf "$out/$RKT_ASSET")"$'\n'
+attributes="$(xattr "$app/src/version.h")"
 rkt_check "a file with an attribute and a hidden flag: staged with both" \
-  eval 'tar -tzf "$out/$RKT_ASSET" | grep -qx "sample-tool/lib/version.h" && xattr "$app/src/version.h" | grep -qx com.example.note'
+  eval '[[ "$entries" == *$'"'"'\nsample-tool/lib/version.h\n'"'"'* && "$attributes" == *com.example.note* ]]'
 rkt_check "every entry's owner root, its group wheel, their numbers 0, and only files, folders and links" \
-  test "$(records | sort -u | tr '\n' '|')" = "0 root wheel 0 0|5 root wheel 0 0|"
-rkt_check "no ._ file" eval '! tar -tzf "$out/$RKT_ASSET" | grep -q "/\._"'
+  test "$recorded" = "0 root wheel 0 0|5 root wheel 0 0"
+rkt_check "no ._ file" eval '[[ "$entries" == *sample-paths* && "$entries" != */._* ]]'
 
 echo "artifacts: rk_remove_build_paths alone"
 
@@ -117,25 +135,25 @@ removes() {
     rk_remove_build_paths "$1"' "$rkt_root" "$2"
 }
 # Usage: as_it_is FILE: the file on disk, not only what is in it.
-as_it_is() { stat -f '%i %m %Lp %z' "$1"; shasum -a 256 <"$1"; }
+as_it_is() { stat -f '%i %m %Lp %z' "$1"; shasum -a 256 "$1"; }
 library="$rkt_tmp/Sample.app/Contents/Frameworks/libpaths.dylib"
-mkdir -p "$(dirname "$library")"
+mkdir -p "${library%/*}"
 printf 'int main(void) { return 0; }\n' >"$rkt_tmp/plain.c"
+xcrun clang -arch arm64 -arch x86_64 -o "$rkt_tmp/plain" "$rkt_tmp/plain.c"
+xcrun clang -g "-DHOME=\"$RK_REAL_HOME\"" "-DON_DISK=\"$on_disk\"" -dynamiclib -o "$rkt_tmp/libpaths.dylib" "$app/src/paths.c"
+touch -t 202001010000 "$rkt_tmp/plain"
+was="$(as_it_is "$rkt_tmp/plain")"
 for shell in /bin/bash "$BASH"; do
-  xcrun clang -arch arm64 -arch x86_64 -o "$rkt_tmp/plain" "$rkt_tmp/plain.c"
-  touch -t 202001010000 "$rkt_tmp/plain"
-  was="$(as_it_is "$rkt_tmp/plain")"
   removes "$shell" "$rkt_tmp/plain"
   rkt_check "$shell: a program with nothing to take out: not rewritten" \
     eval 'test "$rkt_status" = 0 && test "$(as_it_is "$rkt_tmp/plain")" = "$was"'
   rm -f "${library:?}"
-  xcrun clang -g "-DHOME=\"$RK_REAL_HOME\"" "-DON_DISK=\"$on_disk\"" -dynamiclib -o "$rkt_tmp/libpaths.dylib" "$app/src/paths.c"
   cp "$rkt_tmp/libpaths.dylib" "$library"
   chmod 444 "$library"
   removes "$shell" "$rkt_tmp/Sample.app"
   rkt_check "$shell: a read-only library in a bundle: taken out of it too, still read-only, nothing left beside it" \
-    eval 'test "$rkt_status" = 0 && ! holds "$library" "$RK_REAL_HOME/" && ! holds "$library" "$app" && test "$(debug_entries "$library")" = 0 \
-      && test "$(stat -f %Lp "$library")/$(ls "$(dirname "$library")")" = 444/libpaths.dylib'
+    eval 'test "$rkt_status" = 0 && test "$(holding "$library" "$RK_REAL_HOME/" "$app")" = "no no" && test "$(debug_entries "$library")" = 0 \
+      && test "$(stat -f %Lp "$library")/$(echo "${library%/*}"/*)" = "444/$library"'
   printf '#!/bin/dash\necho %s/a\n' "$RK_REAL_HOME" >"$rkt_tmp/script"
   chmod 755 "$rkt_tmp/script"
   removes "$shell" "$rkt_tmp/script"

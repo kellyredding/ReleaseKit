@@ -790,7 +790,19 @@ printf '%s\n' 'RK_XCODE_APP = Example Tool' 'include ../vendor/ReleaseKit/releas
   'smoke:;$(call rk_xcode_build,Smoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/Smoke "it ran"' >"$app/Makefile"
 printf '%s\n' 'packages:' '  Shared:' '    path: ../Shared' >>"$app/project.yml"
 mkdir -p "$repo/Shared"
+echo one >"$repo/Shared/Shared.swift"
+# A folder of links in place of the one link: gate-record finds its app by its
+# folder's real path, as it is where bin/vendor puts it.
+rm -f "${repo:?}/vendor/ReleaseKit"
+mkdir -p "$repo/vendor/ReleaseKit/scripts"
+ln -s "$rkt_root"/scripts/* "$repo/vendor/ReleaseKit/scripts/"
+ln -s "$rkt_root/bin" "$rkt_root/test" "$rkt_root/releasekit.mk" "$rkt_root/releasekit-xcode.mk" "$repo/vendor/ReleaseKit/"
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' '.PHONY: app-check' 'app-check:' \
+  '	$(MAKE) -C "Example App" -f Makefile smoke' '	@$(RK_GATE_PASSED)' >"$repo/Makefile"
+printf '%s\n' 'Example App/build/' 'Example App/*.xcodeproj/' >"$repo/.gitignore"
 rkt_git -C "$repo" init -q
+rkt_git -C "$repo" add -A
+rkt_git -C "$repo" commit -qm "a stand-in app"
 makes() {
   : >"$RKT_CALLS"
   rkt_run "$app" env "$@"
@@ -803,9 +815,17 @@ rkt_check "$v: make release: the app, for both architectures, lent gh's sign-in,
 rkt_check "$v: ...the settings, RK_ROOT, RK_ARCHS, ARCHS and XCODE_XCCONFIG_FILE set outside: no effect, and none reaches xcodebuild" not_called "was given"
 rkt_check "$v: ...what it saves of its environment, looked for and found to be clean-env's short list" \
   eval 'rkt_says "saved-env: none holds the environment it was built in" && grep -q "^RKT_CALLS=" "$app/build/Build/saved"'
-makes /usr/bin/make smoke
-rkt_check "$v: make smoke: built, the project left alone, and run with its words" eval 'ended 0 && written 0 && says_line "it ran"'
+: >"$RKT_CALLS"
+rkt_run "$repo" /usr/bin/make app-check
+rkt_check "$v: make smoke, from the root: built, the project left alone, and run with its words" eval 'ended 0 && written 0 && says_line "it ran"'
+rkt_check "$v: ...a gate, so what it built left the tree clean, and it is recorded" rkt_says ": recorded, so its release won't run it again"
 if [ "$shell" = /bin/bash ]; then
+  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-check
+  rkt_check "$v: ...so nothing runs it again" ended 0
+  echo two >"$repo/Shared/Shared.swift"
+  rkt_git -C "$repo" commit -qam "a change beside the app"
+  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-check
+  rkt_check "$v: ...until a package beside the app's folder changes" ended 1
   makes RKT_XCODE=saves RK_CLEAN_KEEP="$RK_CLEAN_KEEP RELEASEKIT_PLANTED_VALUE" /usr/bin/make
   rkt_check "$v: a secret let through to a build that saves it: fails, naming the file, and no app is left" \
     eval 'test "$rkt_status" != 0 && rkt_says "holds the environment it was built in: build/Build/saved" && none_left'

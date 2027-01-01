@@ -962,6 +962,11 @@ says how in its README commit.
   only a leftover. A new way to find a run's processes is one more such proof,
   never a name or a command line. Its spec holds a case for each, and cases for
   numbers that are used again.
+- Each signal `bin/test-limit` sends asks, in the same step, when the process at
+  that number started, and passes over one that isn't the one a look saw:
+  a number can come round again as soon as its process has gone, since macOS's
+  count may already be just below it. No process of a run's is signalled any
+  other way.
 - `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
   9, and every child inherits it, on purpose: a build outlives a run that was
   killed, and goes on writing where the next one would. So what runs an app's

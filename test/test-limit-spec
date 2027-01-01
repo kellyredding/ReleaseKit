@@ -15,7 +15,9 @@
 # the run's own mark open, but never was the run's; and so must a Gradle daemon
 # that was there before. Then the one look, over a made-up table with made-up
 # sessions: a number used again, for a process, a group or a session, is never
-# the run's. And the words README.md and MAINTAINING.md hold it to.
+# the run's. Then the signals, over real processes: none reaches a number that
+# another process has by then, and no file the stop writes holds a command line.
+# And the words README.md and MAINTAINING.md hold it to.
 #
 # The runs start together, their processes come from one program that forks
 # (test/fixtures/test-limit/runs.pl), and each ends by itself once its case has
@@ -78,10 +80,10 @@ none() {
     }
   done
 }
-# Usage: lives CASE NAME N: N of NAME's still run.
+# Usage: lives CASE NAME N: N of NAME's still run. One held suspended doesn't.
 lives() {
-  local n=0
-  while read -r _; do n=$((n + 1)); done <"$d/$1/left/$2"
+  local n=0 how
+  while read -r _ how; do [ "$how" = stopped ] || n=$((n + 1)); done <"$d/$1/left/$2"
   [ "$n" = "$3" ] || { echo "        $2: $n still run, not $3" >&2; return 1; }
 }
 no_folder() {
@@ -517,6 +519,108 @@ EOF
   rkt_check "$v, the run's own, once empty: never taken for its again" \
     eval 'takes run-empty "" && takes run-forgotten ""'
   rkt_check "$v, no table: no answer, not none left" takes no-table "no answer"
+
+  # --- What a signal reaches, and what a stop writes ----------------------------
+  # Real processes, each leading a group of its own, and lists that hold them
+  # under another start, as once their numbers have been used again. In one shell.
+  mkdir -p "$d"/signals/{pids,began}
+  writes "$d/signals/run" <<'EOF'
+set -uo pipefail
+. "$1"
+rkl_dir="$2" rkl_run=0 rkl_runner=10 rkl_self=11 rkl_origin=1 rkl_fd=200 rkl_running="" rkl_blind=false
+rkl_first=0 rkl_second=0
+export RKT_CASE="$2"
+: >"$rkl_dir/mark"
+# Usage: bystander SHAPE NAME [WORD]: its id in $one.
+bystander() {
+  set -m
+  /usr/bin/perl "$RKT_RUNS" "$@" >/dev/null 2>&1 &
+  one=$!
+  set +m
+  disown "$one"
+}
+state() { case "$(/bin/ps -o stat= -p "$1")" in '' | Z*) echo ended ;; T*) echo stopped ;; *) echo running ;; esac; }
+bystander deaf failed; failed=$one
+bystander deaf again; again=$one
+bystander rest whole; whole=$one
+secret="made-up-secret-$$-$RANDOM$RANDOM"
+bystander rest secretly "$secret"; secretly=$one
+/usr/bin/perl "$RKT_RUNS" ready pids "$2" 8
+
+# What a stop writes of a process with a secret among its arguments.
+printf '%s 1 %s\n' "$secretly" "$secretly" >"$rkl_dir/found"
+rkl_part
+rkl_list "$rkl_dir/end" >"$rkl_dir/running"
+rkl_names "$rkl_dir/end" >"$rkl_dir/names"
+held=""
+for file in "$rkl_dir"/*; do
+  [ ! -f "$file" ] || [[ "$(<"$file")" != *"$secret"* ]] || held+="${file##*/} "
+done
+echo "secret-held=$held"
+echo "secret-named=$(<"$rkl_dir/names")"
+
+# Usage: listed PID START: a look's lists, with PID as one of the run's.
+listed() {
+  printf 'seen %s %s\n' "$1" "$2" >"$rkl_dir/seen"
+  printf '%s 1 %s\n' "$1" "$1" >"$rkl_dir/found"
+  echo "$1" >"$rkl_dir/end"
+  : >"$rkl_dir/left"
+  echo "$1 00:01 sleep" >"$rkl_dir/commands"
+}
+other=Fri_Jan_1_00:00:00_2027
+
+# A number used again since a look that went well.
+listed "$again" "$other"
+rkl_signal STOP "$rkl_dir/end"
+rkl_signal TERM "$rkl_dir/end"
+rkl_signal TERM "$rkl_dir/found" "$again"
+first="$(state "$again")"
+rkl_signal KILL "$rkl_dir/end"
+echo "again=$first $(state "$again")"
+
+# The same start, so the run's: its group gets the TERM, all of it.
+read -r -a words <<<"$(LC_ALL=C TZ=UTC0 /bin/ps -o lstart= -p "$whole")"
+listed "$whole" "$(IFS=_; echo "${words[*]}")"
+rkl_signal TERM "$rkl_dir/found" "$whole"
+total=0 left="" deadline=$((SECONDS + 300))
+while read -r pid; do
+  total=$((total + 1))
+  # Five minutes: a guard against a hang alone.
+  while [ "$(state "$pid")" != ended ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+  [ "$(state "$pid")" = ended ] || left+="$pid "
+done <"$2/pids/whole"
+echo "whole=$total:$left"
+
+# Every look fails from here, so the stop has only the last one's list.
+rkl_table() { :; }
+rkl_holders() { :; }
+rkl_look() { return 1; }
+rkl_part() { :; }
+listed "$failed" "$other"
+rkl_run="$failed"
+rkl_close stop 2>"$rkl_dir/said"
+echo "failed=$(state "$failed") $rkl_blind"
+
+# A look that takes longer than the run had left, with the run's end said
+# meanwhile: not over its limit.
+mkfifo "$rkl_dir/line"
+exec 210<>"$rkl_dir/line" 212<"$rkl_dir/line"
+echo ended >&210
+rkl_look() { SECONDS=$((SECONDS + 100)); rkl_state=here; }
+rkl_close() { :; }
+rkl_limit=50
+(rkl_guard) 2>"$rkl_dir/late"
+[ ! -e "$rkl_dir/over" ] && echo "late=ended" || echo "late=over $(<"$rkl_dir/late")"
+EOF
+  looked="$("$shell" "$d/signals/run" "$script" "$d/signals" 2>&1 || true)"
+  rkt_check "$v, a look that fails: the stop signals none of the last one's list that isn't that process still" \
+    takes failed "running true"
+  rkt_check "$v, a number used again since the look: no STOP, TERM or KILL reaches it, nor its group" \
+    takes again "running running"
+  rkt_check "$v, one that started when the look says: its whole group gets the TERM" takes whole "2:"
+  rkt_check "$v, a secret in an argument: in no file the stop writes, though the process is named" \
+    eval 'takes secret-held "" && [[ "$looked" == *"secret-named=perl $RKT_RUNS (pid "* ]]'
+  rkt_check "$v, a run that ended in a look that ran past its limit: not over it" takes late ended
 done
 
 # --- The words it is held to ----------------------------------------------------
@@ -537,6 +641,7 @@ rkt_check "README.md: how test-limit is called, what it exits with and what it c
   'a session of its own, with no input and no terminal' \
   'a Gradle daemon that was there before the run'
 rkt_check "MAINTAINING.md: the proofs a process is ended on" says_in MAINTAINING.md \
-  '`bin/test-limit` ends a process only on a proof'
+  '`bin/test-limit` ends a process only on a proof' \
+  'a number can come round again as soon as its process has gone'
 
 rkt_done test-limit-spec

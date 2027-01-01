@@ -20,7 +20,8 @@
 #                                  fails once three looks have not; "gone CASE",
 #                                  none but the bystanders runs; "file PATH";
 #                                  "empty DIR"; "says FILE TEXT"
-#   runs.pl left CASE...           CASE/left/NAME: what still runs of each NAME
+#   runs.pl left CASE...           CASE/left/NAME: what still runs of each NAME,
+#                                  "stopped" after one held suspended
 #
 # The case's folder is RKT_CASE, and a process notes itself in its pids/NAME.
 use strict;
@@ -187,7 +188,7 @@ if ($what eq 'case') {
   for my $of (@words) {
     for my $name (names($of)) {
       open my $out, '>', "$of/left/$name" or exit 1;
-      print $out "$_\n" for living($of, $name, $at);
+      print $out $_, ($at->{$_}[0] =~ /^T/ ? ' stopped' : ''), "\n" for living($of, $name, $at);
     }
   }
 } elsif ($shape{$what}) {

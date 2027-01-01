@@ -109,6 +109,9 @@ rkt_check "vendors: ReleaseUpdate's package and source, for bin/package to build
   -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
 rkt_check "vendors: SHA256SUMS covers the package and its source" \
   eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
+rkt_check "vendors: ReleaseForward's source, each file in SHA256SUMS" \
+  eval 'test "$(ls "$app/vendor/ReleaseKit/Sources/ReleaseForward")" = "$(ls "$rkt_root/Sources/ReleaseForward")" \
+    && test "$(grep -c "  Sources/ReleaseForward/" "$app/vendor/ReleaseKit/SHA256SUMS")" = "$(ls "$rkt_root/Sources/ReleaseForward" | wc -l | tr -d " ")"'
 rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
 rkt_check "the tag holds the repository's own tooling at its root" \
   eval 'git -C "$snapshot" cat-file -e "v0.0.0:.k""x" && git -C "$snapshot" cat-file -e "v0.0.0:.k""x.local" && git -C "$snapshot" cat-file -e v0.0.0:.gitignore'

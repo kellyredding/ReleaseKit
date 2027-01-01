@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check, and the stand-in helper, is expanded when it runs
+# An app whose update and doctor are the ReleaseForward library's
+# (fixtures/forwarder/forward.swift), built against a vendored copy by its path,
+# with the network out of reach: it builds that library alone, leaves the copy
+# as vendored, and passes the vendored test/forwarder. Then what that test
+# doesn't look at: what the app printed before it hands over, and how its own
+# checks and ReleaseKit's exit together.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+
+echo "ReleaseForward: an app built with it, from vendor/ReleaseKit"
+
+app="$rkt_tmp/app"
+vendored_app "$app"
+mkdir -p "$app/tool/Sources/example-tool"
+cp "$here/fixtures/forwarder/forward.swift" "$app/tool/Sources/example-tool/main.swift"
+cat >"$app/tool/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "example-tool",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../vendor/ReleaseKit")],
+    targets: [
+        .executableTarget(name: "example-tool", dependencies: [.product(name: "ReleaseForward", package: "ReleaseKit")]),
+    ],
+    swiftLanguageModes: [.v5]
+)
+EOF
+build="$rkt_tmp/build"
+rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build"
+rkt_check "a program depending on vendor/ReleaseKit by path builds with the network out of reach" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...with nothing of ReleaseUpdate's in its build" \
+  eval 'test -n "$(find "$build" -name "ReleaseForward*" -print -quit)" && test -z "$(find "$build" -name "ReleaseUpdate*" -print -quit)"'
+rkt_check "...and no lock file for it" test ! -e "$app/tool/Package.resolved"
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "...and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
+
+program="$build/release/example-tool"
+mkdir -p "$rkt_tmp/tmp"
+rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+  --app "Example Tool" --doctor "$program"
+rkt_check "it passes the vendored forwarder test, every check but 9, the step after an update that the library has none of" \
+  eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9 \
+    && test "$(grep "not checked" "$rkt_tmp/out" | cut -c1-20)" = "ok    9 not checked:"; } \
+    || { cat "$rkt_tmp/out" >&2; false; }'
+
+echo "ReleaseForward: what it printed, and its own checks"
+
+root="$rkt_tmp/root/bin"
+mkdir -p "$root" "$rkt_tmp/home/.local/bin"
+cp "$program" "$root/example-tool"
+ln -s "$root/example-tool" "$rkt_tmp/home/.local/bin/example-tool"
+printf '%s\n' '#!/bin/bash' '[ "$*" != --start-check ] || { echo "releasekit-update starts"; exit 0; }' \
+  '[ "${1:-}" != --doctor ] || { echo "ok   the install record"; exit "${HELPER_STATUS:-0}"; }' \
+  'echo "the helper: $*"' 'exit "${HELPER_STATUS:-0}"' >"$root/releasekit-update"
+chmod +x "$root/releasekit-update"
+# Usage: tool [NAME=VALUE]... WORD...: the program, through its link on PATH,
+# its output to a file, so its own stdout is buffered.
+tool() {
+  local envs=()
+  while [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
+  rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/home" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp/tmp" \
+    ${envs[@]+"${envs[@]}"} "$rkt_tmp/home/.local/bin/example-tool" "$@"
+}
+printed() { test "$rkt_status/$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+
+tool EXAMPLE_TOOL_SAYS="before the update" HELPER_STATUS=3 update --version 1.2.3
+rkt_check "update: what it printed before, then the helper's, and the helper's status" \
+  printed "3/before the update
+the helper: --version 1.2.3"
+tool EXAMPLE_TOOL_SAYS="before the doctor" doctor
+rkt_check "doctor: what it printed before, then ReleaseKit's checks, then its own, a warning failing nothing" \
+  printed "0/before the doctor
+ok   the install record
+
+ok   the app's own check
+warn the cache is large"
+tool EXAMPLE_TOOL_OFF=1 doctor
+rkt_check "doctor: one of its own off, ReleaseKit's all ok: 1" \
+  printed "1/ok   the install record
+
+off  the app's own check
+warn the cache is large"
+tool EXAMPLE_TOOL_OFF=1 HELPER_STATUS=4 doctor
+rkt_check "doctor: one of its own off, and ReleaseKit's 4: 4" test "$rkt_status" = 4
+tool EXAMPLE_TOOL_OFF=1 doctor --json
+rkt_check "doctor --json: both parts in ReleaseKit's one object, exiting 1 the same" \
+  printed '1/{"schema": 1, "app": "Example Tool", "ok": false, "checks": [
+  {"part": "install", "level": "ok", "detail": "the install record"},
+  {"part": "app", "level": "off", "detail": "the app'"'"'s own check"},
+  {"part": "app", "level": "warn", "detail": "the cache is large"}]}'
+
+rkt_done forwarder-swift-spec

@@ -5,7 +5,7 @@
 # bin/full-check, bin/spec-split, bin/clean-env, releasekit.mk (the app's
 # Makefile's five targets, releasekit-xcode-components among them), Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
-# releasekit-update from) into
+# releasekit-update from, and ReleaseForward's, which a Swift app links) into
 # APP/vendor/ReleaseKit/, with VERSION holding the
 # tag (or the word main) and, on its second line, the commit, and SHA256SUMS
 # every file's checksum, and writes vendor/ReleaseKit/bin/check for the app's

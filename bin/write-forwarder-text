@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Writes the forwarder's text into the ReleaseForward library, as Swift source:
+# scripts/update-forward.sh and scripts/update-forward-no-bash.txt. Run it after
+# a change to either; the package's specs fail until the two are the same.
+#
+# Usage: bin/write-forwarder-text
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+script="$root/scripts/update-forward.sh"
+no_bash="$root/scripts/update-forward-no-bash.txt"
+swift="$root/Sources/ReleaseForward/ForwarderText.swift"
+
+# A raw string literal ends, or interpolates, only at as many # as it opens
+# with: one more than the longest run in the text, so neither can occur in it.
+longest="$(cat "$script" "$no_bash" | { grep -oE '#+' || true; } | awk 'length > n { n = length } END { print n + 0 }')"
+hashes="$(printf '#%.0s' $(seq $((longest + 1))))"
+
+# Usage: wft_literal NAME FILE
+wft_literal() {
+  printf 'let %s = %s"""\n' "$1" "$hashes"
+  cat "$2"
+  printf '\n"""%s\n' "$hashes"
+}
+{
+  echo "// Written by bin/write-forwarder-text from scripts/update-forward.sh and"
+  echo "// scripts/update-forward-no-bash.txt. Change those, then run it."
+  echo
+  wft_literal forwarderScript "$script"
+  echo
+  wft_literal forwarderNoBash "$no_bash"
+} >"$swift.new"
+mv -f "$swift.new" "$swift"
+echo "bin/write-forwarder-text: wrote Sources/ReleaseForward/ForwarderText.swift"

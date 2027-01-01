@@ -71,9 +71,12 @@ only one app takes, and never an app's name.
   `update` of its own or depends on `ReleaseUpdate` itself, whatever its
   program is written in: its `update` only forwards to the helper, through
   ReleaseKit's forwarder and never a copy of it or its lines, as a child,
-  exiting with its status. `Package.swift` declares the specs' target
+  exiting with its status. `Package.swift` declares the specs' targets
   only where `Tests/` is, since a vendored copy has none and SwiftPM fails a
   package with a target missing its folder.
+- **`ReleaseForward`**, the library a Swift app's program forwards with, by
+  the path of its vendored copy (`README.md`, "A Swift program"). It is no part
+  of `ReleaseUpdate` and depends on nothing, so no app links the update itself.
 
 Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
@@ -140,7 +143,9 @@ cases would fail every time.
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
   specs fourteen, the signing spec three, the compat spec five, the forwarder
-  spec three, the vendor spec three and the install-core spec eight,
+  spec three (and `test/forwarder-swift-spec`, which builds an app with
+  `ReleaseForward` from a vendored copy), the vendor spec three and the
+  install-core spec eight,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
@@ -190,8 +195,14 @@ Releases are tags only; there are no GitHub releases.
 3. Point the README at the new version in a commit of its own,
    `docs(readme): point the installation example at X.Y.Z`: the status line,
    since an app pins a release by vendoring its tag (`bin/vendor APP
-   vX.Y.Z`), not by a package's `exact:` requirement. Its body says why the
-   bump is major, minor or patch, and a minor's says how it breaks an app,
+   vX.Y.Z`), not by a package's `exact:` requirement, and the release
+   `update-forward.sh` names, then `bin/write-forwarder-text`. Then
+   `bin/clean-env swift test --filter ForwarderTests` and
+   `test/update-forward-spec` pass, before the commit: step 1's run came
+   before this change, and nothing else sees a forgotten rewrite, or a
+   forgotten release in `update-forward.sh`, before the tag, whose forwarder
+   every Swift app then ships. The commit's body says why the bump is major, minor or patch, and a
+   minor's says how it breaks an app,
    as the README's "What X.Y.Z breaks" lists. It lands before the tag, because a tag is immutable once anything
    has vendored or resolved it.
 4. Tag that commit with a lightweight tag `vX.Y.Z`, push the tag, and confirm
@@ -455,6 +466,15 @@ says how in its README commit.
   reads it from the `update-forward.sh` beside it, which `bin/check` holds to
   the same tag, and `test/update-forward-spec` holds it to the README's status
   line, so pointing the README at a new version changes it too.
+- `ReleaseForward` holds the script's text as Swift source, since SwiftPM gives
+  a package no way to read a file outside its target short of a plugin, which
+  every app would then build and trust. So any change to `update-forward.sh` or
+  `update-forward-no-bash.txt`, its release included, is followed by
+  `bin/write-forwarder-text`; the package's specs hold the two to each other,
+  byte for byte.
+- `ReleaseForward` sets back an ignored `SIGPIPE` and no other signal: an exec
+  keeps each one ignored, and it can't tell the app's from one the app was
+  started with, as `nohup` starts it with `SIGHUP` ignored.
 - What the installer checks before it says "up to date" (`rki_needs_repair`)
   is exactly what its install step writes from the archive it has just read,
   which is the recorded commit's: anything it can name that an install

@@ -1,0 +1,6 @@
+#!/bin/bash
+# The stand-in named as the link this was started by: xcodebuild, xcodegen,
+# lsregister, gh or package (stand-ins.sh). RKT_STAND_INS is that file.
+# shellcheck source=SCRIPTDIR/stand-ins.sh
+. "$RKT_STAND_INS"
+"${0##*/}" "$@"

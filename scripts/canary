@@ -21,7 +21,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 
 # The seconds a compile and a run get: far past the second or so each takes, so
 # only a hang meets one. The kit's specs alone shorten them, under their marker.
-build_limit=120 run_limit=30
+build_limit=120 run_limit=120
 if [[ "${RK_SANDBOX:-}" == 1 ]]; then
   build_limit="${RKT_CANARY_BUILD_LIMIT:-$build_limit}"
   run_limit="${RKT_CANARY_RUN_LIMIT:-$run_limit}"

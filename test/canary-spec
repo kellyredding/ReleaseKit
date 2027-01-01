@@ -293,8 +293,8 @@ printf '%s\n' "$hang" >"$fake/task-tuple.build"
 run_canary "${clock[@]}" RK_SANDBOX= RKT_CANARY_BUILD_LIMIT=1 RKT_CANARY_RUN_LIMIT=1
 rkt_check "a compile that hangs: unknown once its 120 s are up, which no variable shortens outside the kit's specs" \
   unknown tuple "it did not compile within 120 s"
-rkt_check "...the other shape still asked, and one that hangs as it runs: unknown once its 30 s are up, the same" \
-  unknown var "it did not finish within 30 s"
+rkt_check "...the other shape still asked, and one that hangs as it runs: unknown once its 120 s are up, the same" \
+  unknown var "it did not finish within 120 s"
 rkt_check "...the compiler, the canary and their children stopped" gone 4
 # "outlived" is written only by a stand-in left to sleep its time out.
 stand_ins "$fixed" '. "$RKT_RECORD"; trap "" INT TERM; : >"$RKT_FAKE/stubborn"; sleep 7200 & rkt_record "$RKT_PIDS" $$ $!; wait; : >"$RKT_FAKE/outlived"'
@@ -304,7 +304,7 @@ run_canary "${clock[@]}"
 rkt_check "asked with SIGINT before it is killed, which it can act on" \
   eval 'unknown tuple "it did not compile within 120 s" && test -e "$fake/asked"'
 rkt_check "one that ignores being asked to stop: killed, not waited out" \
-  eval 'unknown var "it did not finish within 30 s" && gone 4 && test ! -e "$fake/outlived"'
+  eval 'unknown var "it did not finish within 120 s" && gone 4 && test ! -e "$fake/outlived"'
 stand_ins
 printf '%s\n' '. "$RKT_RECORD"; (trap "" INT; exec sleep 7200) & rkt_record "$RKT_PIDS" $$ $!; wait' >"$fake/task-tuple.build"
 printf '%s\n' '. "$RKT_RECORD"; rkt_record "$RKT_PIDS" $$; (sleep 7200 & rkt_record "$RKT_PIDS" $!); sleep 7200' >"$fake/task-var.build"

@@ -2978,7 +2978,7 @@ RK_PACKAGE_GATES="releasekit-sweep releasekit-canary"
   terminal from a package's gate too. The `var` shape crashing by SIGSEGV,
   SIGBUS, SIGILL, SIGTRAP or SIGABRT is affected. It exits non-zero when one
   couldn't tell: it didn't build, crashed elsewhere, took more than 120 s to
-  build or 30 s to run, or answered anything else, or the `swift` on `PATH` is
+  build or to run, or answered anything else, or the `swift` on `PATH` is
   another compiler than `xcrun swiftc`, which it asks. Each such shape it
   calls unknown, never fixed.
 

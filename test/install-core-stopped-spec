@@ -31,7 +31,9 @@ build eee adhoc
 
 # What every installer here calls beside its tools: the stand-in release identity.
 signed="$rkt_tmp/signed.sh"
-cat >"$signed" <<'EOF'
+{
+  printf '%s\n' "$folder_forms"
+  cat <<'EOF'
 codesign() {
   local a
   for a in "$@"; do
@@ -40,6 +42,7 @@ codesign() {
   case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
 }
 EOF
+} >"$signed"
 
 # The tools a step is made with: the step whose number stop-at holds isn't taken,
 # but for half of a copy, and the signal stopped names ends the installer, and the
@@ -294,6 +297,22 @@ for shell in "${rkt_shells[@]}"; do
   # shellcheck disable=SC2016 # expanded by rkt_check's eval
   rkt_check "killed just after its record, then an older line pasted: back, and kept, though what it ran from was being pushed out" \
     eval 'test "$left" = "137 recorded installed=bbb previous=aaa .next=ccc" && rkt_says "$(way_back previous ccc)" && holding "installed=aaa previous=ccc" aaa'
+  # aaa pushed out and nothing yet in its place. Then an installer that keeps nothing
+  # puts aaa back, so .next/ names another build than the record, and isn't gone on
+  # with: aaa's package is what ddd replaces, and only .last/ has it.
+  for n in {1..60}; do
+    afresh "$n"
+    echo KILL >"$run/stopped"
+    here_runs "$stops" "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+    if whole "$kept/.last" aaa && [ ! -e "$kept/previous" ]; then break; fi
+  done
+  # shellcheck disable=SC2034 # read in the eval'd check
+  left="$rkt_status $(packages)"
+  cp "$builds/aaa/stage/example-tool/manifest.json" "$h/.example-tool/installed-manifest.json"
+  takes ddd
+  # shellcheck disable=SC2016 # expanded by rkt_check's eval
+  rkt_check "killed with the oldest pushed out, then that build put back by an installer that keeps nothing: it is the way back" \
+    eval 'test "$left" = "137 installed=bbb .last=aaa .next=ccc" && rkt_says "$(way_back previous aaa)" && holding "installed=ddd previous=aaa" ddd'
   rkt_check "two installs at once, one begun and ended within the other: both install, and no package is part one build and part the other" \
     overlapped whole "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
   rkt_check "...one begun within the other and ended after it" overlapped halfway "$builds/ccc/install.sh" --from "$builds/ccc/$asset"

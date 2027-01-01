@@ -57,6 +57,7 @@ rk_sign() (
       || { echo "sign.sh: not a binary or a .app bundle: $path" >&2; exit 2; }
   done
   [[ -n "${RK_BINARY_ID_PREFIX:-}" ]] || { echo "sign.sh: RK_BINARY_ID_PREFIX is not set" >&2; exit 2; }
+  rk_settings_own_root sign.sh || exit 2
   # The app's releasekit.conf, at the root rk_settings_app_root finds, refused
   # for a line it doesn't know as bin/package refuses it.
   rk_settings_check sign.sh "$(rk_settings_app_root)" || exit 2

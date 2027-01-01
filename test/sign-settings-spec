@@ -651,6 +651,33 @@ if bundles_here; then
 fi
 rm -f "${vendored:?}/releasekit.conf"
 
+# Two apps in one repository, each reaching its one copy by a link: an RK_ROOT that
+# names the other is refused before anything of that app's is read, and one that
+# names its own, by any path to it, is followed. An app with a copy of its own, above,
+# follows RK_ROOT wherever it points.
+together="$rkt_tmp/together"
+mkdir -p "$together/vendor/ReleaseKit" "$together/one/vendor" "$together/other/vendor" "$together/one/bin"
+cp -R "$scripts" "$together/vendor/ReleaseKit/scripts"
+ln -s ../../vendor/ReleaseKit "$together/one/vendor/ReleaseKit"
+ln -s ../../vendor/ReleaseKit "$together/other/vendor/ReleaseKit"
+ln -s one "$together/one-again"
+printf 'hardened_runtime=all\n' >"$together/other/releasekit.conf"
+one_scripts="$together/one/vendor/ReleaseKit/scripts"
+# Usage: one_signs [NAME=VALUE]...: a binary signed ad hoc by the first app's sign.sh.
+one_signs() {
+  : >"$rkt_tmp/logs/codesign"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RKT_SCRIPTS="$one_scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    -- rkt_rk_sign adhoc "$rkt_tmp/stand-in"
+}
+one_signs RK_ROOT="$together/other"
+rkt_check "an app sharing its repository, RK_ROOT the other app's: sign.sh refuses, exit 2, naming both, nothing signed" \
+  eval 'test "$rkt_status/$(rkt_calls codesign)" = 2/0 && rkt_says "sign.sh: RK_ROOT is $together/other, but this is the ReleaseKit of the app in $(cd "$together/one" && pwd), so nothing was signed: unset RK_ROOT."'
+for own_root in "" "$together/one" "$together/one-again" "$together/other/../one"; do
+  one_signs RK_ROOT="$own_root"
+  rkt_check "...RK_ROOT '${own_root#"$together/"}', its own folder or none: signs, by its own choices" \
+    test "$rkt_status/$(asked_of "$rkt_tmp/stand-in")" = 0/adhoc
+done
+
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait and lines as sign.sh, and an
@@ -926,6 +953,12 @@ printf '%s\n' '#!/usr/bin/env bash' 'RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNI
 rkt_own "$rkt_tmp/elsewhere" -i PATH="$program_path" RKT_SCRIPTS="$scripts" -- "$BASH" "$rkt_tmp/identity-root/bin/signing-identity" pin
 rkt_check "signing-identity, no RK_ROOT, run from another folder: the names and the certificate of the app its script is in" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$der_sha1"
+
+identity pin RKT_SCRIPTS="$one_scripts" RK_ROOT="$together/other" RK_RELEASE_SHA1="$der_sha1"
+rkt_check "signing-identity, an app sharing its repository, RK_ROOT the other app's: refused, exit 2, its pin never given" \
+  eval 'test "$rkt_status" = 2 && rkt_says "bin/signing-identity: RK_ROOT is $together/other, but this is the ReleaseKit of the app in" && rkt_not_says "$der_sha1"'
+identity pin RKT_SCRIPTS="$one_scripts" RK_ROOT="$together/one" RK_RELEASE_SHA1="$der_sha1"
+rkt_check "...RK_ROOT its own folder: its pin" test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$der_sha1"
 
 # On the made-up clock again: the fake op's second is the clock's, so the wait
 # runs out without anyone waiting.

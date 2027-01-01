@@ -166,6 +166,22 @@ rk_settings_app_root() {
   printf '%s' "${rksa_dir%/vendor/ReleaseKit/scripts}"
 }
 
+# Returns 2, saying so as WHO, where RK_ROOT names another folder than the app's
+# own and the app shares its repository, whose one copy of ReleaseKit it reaches by
+# a link, APP/vendor/ReleaseKit: the other app beside it would lend its name, its
+# certificate and its choices to what is signed. An app with a repository to itself
+# has no link, and its RK_ROOT is followed wherever it points.
+# Usage: rk_settings_own_root WHO
+rk_settings_own_root() {
+  local rkso_app
+  rkso_app="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" && [[ -n "$rkso_app" ]] || return 2
+  [[ "$rkso_app" == */vendor/ReleaseKit/scripts ]] || return 0
+  rkso_app="${rkso_app%/vendor/ReleaseKit/scripts}"
+  [[ -n "${RK_ROOT:-}" && -L "$rkso_app/vendor/ReleaseKit" && ! "$RK_ROOT" -ef "$rkso_app" ]] || return 0
+  printf '%s: RK_ROOT is %s, but this is the ReleaseKit of the app in %s, so nothing was signed: unset RK_ROOT.\n' "$1" "$RK_ROOT" "$rkso_app" >&2
+  return 2
+}
+
 # PATH, a file of the app's that its settings name (RK_CERTIFICATE,
 # RK_ENTITLEMENTS' plists): as it is when absolute; else under the root
 # rk_settings_app_root finds, never the working directory, wherever the

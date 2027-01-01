@@ -211,6 +211,10 @@ An app moving from 0.11 changes what this touches:
   signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
   what it had found, and so is a program `otool` can't read. An app changes
   nothing.
+- **Signing refuses another app's `RK_ROOT`,** as `bin/signing-identity` does,
+  for an app that reaches one copy of ReleaseKit by a link, as two apps in one
+  repository do. An app with a repository to itself changes nothing: its
+  `RK_ROOT` is followed as before.
 
 What it adds, each additive:
 

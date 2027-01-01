@@ -136,10 +136,12 @@ stopped() {
 # Installs over aaa and bbb by HOW, ddd being installed WHEN, whole or halfway, at
 # each step in turn until there is no more, then fff. Both install; no folder ever
 # holds parts of two builds; installed/ is what the record names, or not there;
-# and what is behind fff is that one, or the last one kept.
+# and what is behind fff is that one, or the last one kept. But nothing looks at the
+# record after the last command, which RKT_EVERY_STEP stops at too: ddd recorded
+# there leaves installed/ unlike it, and fff then drops both (MAINTAINING.md).
 # Usage: overlapped WHEN HOW...
 overlapped() {
-  local when="$1" n=0 wrong="" why now behind
+  local when="$1" n=0 wrong="" unlike="" why now behind
   shift
   while :; do
     n=$((n + 1))
@@ -152,6 +154,8 @@ overlapped() {
     runs bash "$@" --no-register
     first_on_path=""
     [ -e "$run/beside-ran" ] || break
+    wrong="$wrong$unlike"
+    unlike=""
     : >"$run/go-on"
     if ! rkt_await test -s "$run/beside-status"; then wrong="$wrong step $n: the other never ends;"; break; fi
     if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
@@ -159,16 +163,18 @@ overlapped() {
     if [ "$rkt_status/$(cat "$run/beside-status")" != 0/0 ]; then why="one of the two failed"; fi
     now="$(packages | tr ' ' '\n')"
     if grep -qv = <<<"$now"; then why="$why a folder is no one build's: $(packages)"; fi
-    if [ -e "$kept/installed" ] && ! cmp -s "$kept/installed/manifest.json" "$h/.example-tool/installed-manifest.json"; then
-      why="$why installed/ isn't what the record names: $(packages)"
-    fi
     # installed/ comes before previous/ there.
     behind="$(sed -n 's/^[ip][a-z]*=//p' <<<"$now" | head -1)"
+    if [ -e "$kept/installed" ] && ! cmp -s "$kept/installed/manifest.json" "$h/.example-tool/installed-manifest.json"; then
+      unlike=" step $n: installed/ isn't what the record names: $(packages);"
+      behind=""
+    fi
     takes fff
-    if [ "$(packages)" != "installed=fff previous=$behind" ]; then why="$why the next install keeps $(packages)"; fi
+    if [ "$(packages)" != "installed=fff${behind:+ previous=$behind}" ]; then why="$why the next install keeps $(packages)"; fi
     [ -z "$why" ] || wrong="$wrong step $n: $why;"
   done
   steps=$((n - 1))
+  [ -n "${RKT_EVERY_STEP:-}" ] || wrong="$wrong$unlike"
   [ -z "$wrong" ] || echo "        $wrong" >&2
   echo "        another install at each of $steps steps"
   [ -z "$wrong" ] && [ "$steps" -ge 5 ]
@@ -190,15 +196,19 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "the same commit packaged again, killed at every step" \
     stopped KILL bbb-again "$builds/bbb-again/install.sh" --from "$builds/bbb-again/$asset"
   rkt_check "a package signed ad hoc, killed at every step" stopped KILL eee "$builds/eee/install.sh" --from "$builds/eee/$asset"
-  # The first step after ccc's record; the line is the one bbb's install printed.
-  rm -rf "${run:?}"
-  cp -R "$template" "$run"
-  echo 0 >"$run/steps"
-  echo 4 >"$run/stop-at"
-  first_on_path="$stops:"
-  # shellcheck disable=SC2016 # expanded by the installer's own shell
-  { runs bash -c 'echo "KILL $$" >"$HOME/../stopped"; exec bash "$@"' _ "$builds/ccc/install.sh" --from "$builds/ccc/$asset" --no-register; } 2>/dev/null
-  first_on_path=""
+  # The first step after ccc's record, which is the first to find it there; the
+  # line is the one bbb's install printed.
+  for n in {1..60}; do
+    rm -rf "${run:?}"
+    cp -R "$template" "$run"
+    echo 0 >"$run/steps"
+    echo "$n" >"$run/stop-at"
+    first_on_path="$stops:"
+    # shellcheck disable=SC2016 # expanded by the installer's own shell
+    { runs bash -c 'echo "KILL $$" >"$HOME/../stopped"; exec bash "$@"' _ "$builds/ccc/install.sh" --from "$builds/ccc/$asset" --no-register; } 2>/dev/null
+    first_on_path=""
+    if recorded ccc; then break; fi
+  done
   # shellcheck disable=SC2034 # read in the eval'd check
   left="$rkt_status $(recorded ccc && echo recorded) $(packages)"
   runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register

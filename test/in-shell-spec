@@ -24,7 +24,7 @@ mkdir -p "$fixture"
 (
   cd "$fixture"
   mkdir -p mv/{into,tree/in,tree2/in,full/tree3,tree3,linked} rm/{tree/a/b,folder,linked} mkdir/there rmdir/{empty,full,linked} \
-    ln/{into,linked,real} cp/{into,tree/in,tree2,there} chmod/{tree/in,a,b} install/into tar/{to,to2,src/tool/bin} many
+    ln/{into,linked,real} cp/{into,tree/in,tree2,there} chmod/{tree/in,a,b} install/into mktemp tar/{to,to2,src/tool/bin} many
   for f in mv/{1,2,3,4,5,6,7,8,9,10,tree/in/f,tree2/in/f,onto} rm/{1,2,3,tree/a/b/f,tree/f} rmdir/full/f mkdir/file \
     ln/{1,2,3,4,there,real/f} cp/{1,2,3,over,behind,tree/in/f,tree/run} chmod/{1,2,3,tree/in/f} install/{1,2,3,behind} cmp-a; do
     printf 'the bytes of %s\n' "$f" >"$f"
@@ -63,6 +63,9 @@ mkdir -p "$fixture"
   printf "{'a': 'b'}" >loose.json
   printf 'bundled  a b.tar.gz\n' >one.sha256
   printf 'no newline' >no-newline
+  printf 'no-blank' >no-blank
+  printf '{\n  "version": "1.2.0"' >manifest-cut
+  printf '    {"name": "One.app"}' >whole-cut
   printf 'first\nsecond\n' >two-lines
 )
 
@@ -114,6 +117,9 @@ t "cp a folder" cp cp/tree cp/tree-new
 t "cp nothing" cp cp/gone cp/new2
 t "cp -R to a new name" cp -R cp/tree cp/tree-new
 t "cp -R into a folder" cp -R cp/tree cp/there
+t "cp -R of a folder with a slash" cp -R cp/tree/ cp/slash
+t "cp over a file of two names" cp cp/1 ln/new
+t "chmod a file of two names" chmod 600 ln/new
 t "chmod 600" chmod 600 chmod/1
 t "chmod 700, two" chmod 700 chmod/a chmod/b
 t "chmod go-w" chmod go-w chmod/2
@@ -130,6 +136,9 @@ t "install -m over a file" install -m 700 install/2 install/new
 t "install -m over a link" install -m 755 install/3 install/to-file
 t "install -m into a folder" install -m 755 install/1 install/into
 t "install -m nothing" install -m 755 install/gone install/new2
+t "mktemp -d" eval 'd="$(mktemp -d mktemp/folder.XXXXXXXX)" && test -d "$d" && echo "${#d} ${d%.*}" && mv "$d" mktemp/made'
+t "mktemp" eval 'f="$(mktemp mktemp/file.XXXXXX)" && test -f "$f" && echo "${#f} ${f%.*}" && mv "$f" mktemp/made-file'
+t "mktemp under nothing" mktemp mktemp/gone/file.XXXXXX
 t "tar -xzf" tar -xzf tar/archive.tar.gz -C tar/to
 t "tar -xzf twice" tar -xzf tar/archive.tar.gz -C tar/to
 t "tar -xzf no archive" tar -xzf tar/text.gz -C tar/to2
@@ -157,6 +166,8 @@ t "basename, no folder" basename c.app
 for f in two-lines no-newline empty; do t "head -1 of $f" head -1 <"$f"; done
 t "cut" cut -d' ' -f1 <one.sha256
 t "cut, no blank" cut -d' ' -f1 <two-lines
+t "cut, no line break at its end" cut -d' ' -f1 <no-newline
+t "cut, no blank and no line break" cut -d' ' -f1 <no-blank
 t "tr to upper" tr '[:lower:]' '[:upper:]' <one.sha256
 t "tr -d" tr -d '][{}:,0-9.eE+ \t\r\n-' <whole.json
 for k in version commit dirty size signing odd gone; do
@@ -166,6 +177,10 @@ t "sed, a field of nothing" sed -n "s/^  \"k\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{
 t "sed, the bundles" sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' whole.json
 t "sed, who signed" sed -n 's/^Authority=//p' <<<$'Identifier=x\nAuthority=One\nAuthority=Two'
 t "sed, a checksum's file" sed "s/[^ ]*$/other-name.tar.gz/" one.sha256
+t "sed, a field with no line break" sed -n "s/^  \"version\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" manifest-cut
+t "sed, a bundle with no line break" sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' whole-cut
+t "sed, who signed, with no line break" eval 'printf Authority=One | sed -n "s/^Authority=//p"'
+t "sed, a checksum's file with no line break" sed "s/[^ ]*$/other-name.tar.gz/" no-newline
 for f in whole.json damaged.json; do
   t "sed, outside the strings of $f" sed -E 's/"([^"\[:cntrl:]]|\\["\/bfnrtu])*"//g; s/true|false|null//g' "$f"
 done
@@ -182,6 +197,28 @@ t "tr of another kind" tr a b <two-lines
 t "plutil of looser JSON" plutil -extract a raw -o - -- loose.json
 EOF
 forms="$(grep -c '^ *t "\|^for ' "$rkt_tmp/lines")"
+# Each one of them the real tool does, and no more: paths that aren't plain, a file
+# of two names, what is there already, and the forms above.
+cat >"$rkt_tmp/real-ones" <<'EOF'
+mv mv/6 mv/to-folder
+mv mv/7 mv/to-file
+mv mv/to-folder mv/link-new
+rmdir rmdir/to-folder
+ln ln/2 ln/into/
+ln -sfn elsewhere ln/real
+cp cp/3 cp/to-file
+cp -R cp/tree/ cp/slash
+cp cp/1 ln/new
+chmod 600 ln/new
+install -m 755 install/3 install/to-file
+tar -xzf tar/archive.tar.gz -C tar/to
+uname -p
+basename a/b/
+rm -r many
+sed s/first/1st/ two-lines
+tr a b
+plutil -extract a raw -o - -- loose.json
+EOF
 
 # Every file left: what it is, its mode, what a link names, how many names it has,
 # and its bytes. Usage: left FOLDER
@@ -190,14 +227,15 @@ left() {
 }
 
 cp -pR "$fixture" "$rkt_tmp/real"
-# The real tools, each started: the lines once, since they are no bash's own.
-(cd "$rkt_tmp/real" && PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 /bin/bash "$rkt_tmp/lines") >"$rkt_tmp/real.said"
-left "$rkt_tmp/real" >"$rkt_tmp/real.left"
 for shell in "${rkt_shells[@]}"; do cp -pR "$fixture" "$rkt_tmp/as-functions${shell//\//-}"; done
 
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 rkt_in_shell_start
+
+# The real tools, each started: the lines once, since they are no bash's own.
+(cd "$rkt_tmp/real" && PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 /bin/bash "$rkt_tmp/lines") >"$rkt_tmp/real.said"
+left "$rkt_tmp/real" >"$rkt_tmp/real.left"
 
 # A line of each: what is the same for both is counted one at a time.
 for shell in "${rkt_shells[@]}"; do
@@ -214,10 +252,7 @@ for shell in "${rkt_shells[@]}"; do
   done 5<"$rkt_tmp/out" 6<"$rkt_tmp/real.said"
   left "$at" >"$rkt_tmp/left"
   rkt_check "every file they leave: as the real ones leave it" diff "$rkt_tmp/real.left" "$rkt_tmp/left"
-  # Nothing above but the last six starts a program.
-  while read -r name _; do echo "$name"; done <"$rkt_tmp/real-starts" | LC_ALL=C sort | xargs echo >"$rkt_tmp/started"
-  rkt_check "the real tool is started only for a form none answers" \
-    eval 'test "$(cat "$rkt_tmp/started")" = "basename plutil rm sed tr uname" || { cat "$rkt_tmp/real-starts" >&2; false; }'
+  rkt_check "the real tool is started only for what none answers" diff "$rkt_tmp/real-ones" "$rkt_tmp/real-starts"
 
   echo "a script run so ($shell)"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" /dev/stdin one
@@ -225,8 +260,8 @@ for shell in "${rkt_shells[@]}"; do
   printf '%s\n' 'set -euo pipefail' 'echo "$HOME $PATH ${RKT_LEAKS:-none} ${1} ${2} ${BASH_SOURCE[0]##*/} ${BASH_VERSINFO[0]}"' >"$rkt_tmp/script"
   RKT_LEAKS=leaked rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script" one "two words"
   major="$("$shell" -c 'echo "${BASH_VERSINFO[0]}"')"
-  rkt_check "its HOME, PATH and arguments as given, its own file, that bash, and nothing of this environment" \
-    rkt_says "$rkt_tmp/home /usr/bin:/bin none one two words script $major"
+  rkt_check "its HOME, PATH and arguments as given, the spec's own rm first, its own file, that bash, and nothing of this environment" \
+    rkt_says "$rkt_tmp/home $rkt_tmp/own-rm:/usr/bin:/bin none one two words script $major"
   printf '%s\n' 'set -e' 'false' 'echo "went on"' >"$rkt_tmp/script"
   if rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"; then :; fi
   rkt_check "its set -e holds, though run in an if" eval 'test "$rkt_status" = 1 && rkt_not_says "went on"'
@@ -250,21 +285,124 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "the case's own stand-ins are there for it" rkt_says "the stand-in"
 done
 
-echo "what is outside the spec's own folder"
+# A second scratch folder, whose name only begins as the spec's own does.
+outside="$rkt_tmp-outside"
+trap 'rm -rf "${outside:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+in="$rkt_tmp/in"
+archives="$rkt_tmp/archives"
+mkdir -p "$archives/1/tool" "$archives/2" "$archives/3/way"
+echo inside | tee "$archives/1/tool/f" >"$archives/3/way/f"
+ln -s "$outside/folder" "$archives/2/way"
+COPYFILE_DISABLE=1 tar -czf "$archives/folder.tar.gz" -C "$archives/1" tool
+COPYFILE_DISABLE=1 tar -czf "$archives/link-first.tar.gz" -C "$archives/2" way -C "$archives/3" way/f
 
-outside="$(command mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-outside.XXXXXX")"
-trap 'rmdir "${outside:?}" 2>/dev/null; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-mkdir -p "$rkt_tmp/asked" "$rkt_tmp/inside"
-ln -s "$outside" "$rkt_tmp/inside/way-out"
-printf '#!/bin/bash\necho "the rm on PATH: $*"\n' >"$rkt_tmp/asked/rm"
-chmod +x "$rkt_tmp/asked/rm"
-printf '%s\n' "rm -rf '$outside'" "rm -rf '$rkt_tmp/inside/way-out/a'" "rm -rf '$rkt_tmp/inside/../../elsewhere'" \
-  "rm -rf '$rkt_tmp/inside/way-out'" >"$rkt_tmp/script"
-rkt_in_shell /bin/bash "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "" "$rkt_tmp/script"
-rkt_check "removing there: the rm on PATH is asked, by its path, through a link or through a .." \
-  test "$(cat "$rkt_tmp/out")" = "the rm on PATH: -rf $outside
-the rm on PATH: -rf $rkt_tmp/inside/way-out/a
-the rm on PATH: -rf $rkt_tmp/inside/../../elsewhere"
-rkt_check "...and a link to it, here, is removed as a link" eval 'test -d "$outside" && test ! -L "$rkt_tmp/inside/way-out"'
+# Both folders as they begin, the links in $in leading to what is in $outside.
+both_folders() {
+  rm -rf "${in:?}"
+  rm -rf "${outside:?}"
+  mkdir -p "$outside/folder" "$outside/empty" "$in/tree/sub" "$in/into" "$in/holds/tree" "$in/linked" "$in/unpacked" "$in/blank" "$in/spot"
+  echo outside | tee "$outside/file" >"$outside/folder/f"
+  chmod 755 "$outside/folder" "$outside/empty"
+  chmod 644 "$outside/file" "$outside/folder/f"
+  echo inside | tee "$in/f" >"$in/tree/sub/f"
+  ln -s "$outside/folder" "$in/way-out"
+  ln -s "$outside/folder" "$in/holds/tree/sub"
+  ln -s "$outside/folder" "$in/unpacked/tool"
+  ln -s "$outside/empty" "$in/to-empty"
+  ln -s "$outside/file" "$in/to-file"
+  ln -s "$outside/file" "$in/into/f"
+  ln -s "$outside/new" "$in/to-nothing"
+  ln "$outside/file" "$in/hard"
+  ln "$outside/file" "$in/linked/hard"
+}
+untouched() {
+  test "$(cd "$outside" && echo * */*)" = "empty file folder folder/f" && test "$(<"$outside/file") $(<"$outside/folder/f")" = "outside outside" \
+    && test "$(for at in file folder/f folder empty; do stat -f %Lp "$outside/$at"; done)" = $'644\n644\n755\n755'
+}
+# The real tool only says it was asked, so what changes out there, the file tools
+# changed. Usage: real_one LINE...: run in $in, the last is the real tool's.
+echo 'rkt_real() { echo "real: $*"; }' >"$rkt_tmp/says-real"
+real_one() {
+  local line="${!#}"
+  [ -z "$changed" ] || both_folders
+  changed=""
+  printf '%s\n' "cd '$in'" "$@" >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
+  if test "$(<"$rkt_tmp/out")" = "real: ${line#rkt_tool }" && untouched; then :; else
+    changed=1
+    sed 's/^/        said: /' "$rkt_tmp/out" >&2
+  fi
+  rkt_check "the real one's: ${line//"$rkt_tmp"/…}" test -z "$changed"
+}
+
+for shell in "${rkt_shells[@]}"; do
+  echo "what isn't plainly in the spec's own folder ($shell)"
+  changed=1
+  while IFS= read -r line <&5; do real_one "$line"; done 5<<EOF
+rm -rf way-out/
+rm -rf way-out/f
+rm -rf $outside/folder
+rm -rf ../../${outside##*/}/folder
+rmdir to-empty/
+mv f way-out
+mv way-out/ new
+mv way-out/f new
+ln -s f way-out
+ln f way-out
+ln -sfn f way-out/
+ln way-out/f new
+cp f way-out
+cp f to-file
+cp f to-nothing
+cp f into
+cp f hard
+cp -R tree way-out
+cp -R tree holds
+install -m 755 f way-out
+chmod 600 to-file
+chmod 700 way-out
+chmod 600 hard
+chmod -R 700 way-out
+chmod -R 700 linked
+chmod 700 $rkt_tmp
+mkdir way-out/new
+mkdir -p way-out/a/b
+mkdir -p to-nothing/
+mktemp -d way-out/new.XXXXXX
+mktemp way-out/new.XXXXXX
+tar -xzf $archives/folder.tar.gz -C way-out
+tar -xzf $archives/folder.tar.gz -C unpacked
+tar -xzf $archives/link-first.tar.gz -C blank
+rkt_tool cut-short 1 f to-file
+rkt_tool cut-short 1 f hard
+EOF
+  real_one "cd way-out" "rm -f f"
+  changed=1
+  real_one "cd spot" "mv '$in/spot' '$in/moved'" "(cd '$in' && ln -s '$outside/folder' spot)" "rm -f f"
+
+  both_folders
+  printf '%s\n' "cd '$in'" "chmod -R 700 holds" "cp -R holds copy" "test -L copy/tree/sub" "rm -rf holds copy" \
+    "ln -sfn f way-out" 'test "$(<way-out)" = inside' "rm -f way-out" "rm -rf to-file to-empty" "echo *" >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
+  rkt_check "a link out is put in place, copied, left by chmod -R and removed as a link, with no real tool" \
+    eval 'test "$(<"$rkt_tmp/out")" = "blank f hard into linked spot to-nothing tree unpacked" && untouched'
+
+  mkdir -p "$rkt_tmp/asked"
+  printf '#!/bin/dash\necho "the rm the case put on PATH: $*"\n' >"$rkt_tmp/asked/rm"
+  printf '#!/bin/dash\necho "the own rm: $*"\n' >"$rkt_tmp/asked/own"
+  chmod +x "$rkt_tmp/asked/rm" "$rkt_tmp/asked/own"
+  echo "rkt_own_rm='$rkt_tmp/asked/own'" >"$rkt_tmp/stand-ins"
+  echo "rm -rf '$outside/folder'" >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+  rkt_check "a real rm is the spec's own, not one on the case's PATH" rkt_says "the own rm: -rf $outside/folder"
+  printf '%s\n' 'echo "$rkt_own_rm"' 'type -P rm' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "" "$rkt_tmp/script"
+  rkt_check "...which is the one the spec's PATH finds, and the first that find, xargs or env would" \
+    eval 'test "$(<"$rkt_tmp/out")" = "$(type -P rm)"$'"'\n'"'"$rkt_tmp/own-rm/rm" && test "$rkt_tmp/own-rm/rm" -ef "$(type -P rm)"'
+done
+
+tools_end() { (cd "$rkt_tmp/tmp" && ! /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$@" </dev/null 2>/dev/null); }
+rkt_check "the file tools don't start without a folder's whole path" \
+  eval 'tools_end && tools_end "" && tools_end . && tools_end / && tools_end "$rkt_tmp/gone"'
 
 rkt_done in-shell-spec

@@ -32,8 +32,16 @@
 #     function isn't handed on, so there each tool is a program again.
 #   - A tool called by its path (/usr/bin/tar), and one a case puts on PATH, which
 #     the function comes before: make that stand-in a function too.
-#   - A file outside rkt_tmp: removing or writing one is always the real tool's,
-#     the one PATH finds, with whatever checks it.
+#   - A change to a path that isn't plainly below rkt_tmp: one through a link or ..,
+#     ending in a slash, to rkt_tmp itself, to a file with a second name (ln), or
+#     copied or unpacked over what is there. file-tools.pl says it exactly. It is
+#     the real tool's, and rm is then the one the spec's own PATH found as it
+#     called rkt_in_shell_start, not one the case's PATH has, so a wrapper put first
+#     on PATH to check what rm removes still does. It is also first on the script's
+#     PATH, in $rkt_tmp/own-rm, for what find, xargs or env starts: a spec that
+#     starts a script without rkt_in_shell puts that folder first itself.
+#   - A script's own redirect (>FILE) is bash's, and follows a link out of rkt_tmp
+#     as it would in any script: nothing here sees it.
 #   - Another tool's own work: git, codesign, make, otool and the compilers.
 #   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
 
@@ -42,26 +50,30 @@ rkt_in_shell_lib="${BASH_SOURCE[0]}"
 # Starts the file tools, and reads what this machine says of itself once.
 # Usage: rkt_in_shell_start
 rkt_in_shell_start() {
-  local rkt_to="$rkt_tmp/tools-asked" rkt_from="$rkt_tmp/tools-said"
+  local rkt_to="${rkt_tmp:?}/tools-asked" rkt_from="$rkt_tmp/tools-said"
+  rkt_own_rm="$(type -P rm)"
+  mkdir "$rkt_tmp/own-rm"
+  ln -s "$rkt_own_rm" "$rkt_tmp/own-rm/rm"
   mkfifo "$rkt_to" "$rkt_from"
   /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$rkt_tmp" <"$rkt_to" >"$rkt_from" &
   # They end when the last process holding this does, however the spec ends.
   exec 18>"$rkt_to" 19<"$rkt_from"
   # What every script's shell is given before the script: its functions, and these.
-  rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_real_starts=%q' \
-    "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_tmp/real-starts")"
+  rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_own_rm=%q rkt_real_starts=%q' \
+    "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_own_rm" "$rkt_tmp/real-starts")"
   : >"$rkt_tmp/real-starts"
   eval "$rkt_in_shell_given"
   rkt_umask="$(builtin umask)"
   rkt_in_shell_tools
 }
 
-# Runs SCRIPT under SHELL with the tools as functions, HOME and PATH as given and
-# nothing else of this environment, as `env -i` would leave it, what it says in
-# $rkt_tmp/out; sets rkt_status. STAND-INS is a file of the case's own functions,
-# sourced after these, or "". It returns once every process the script started has
-# ended too, by the end of a pipe they hold, so none still holds a lock or writes
-# a file as the next step begins; one meant to outlive it closes fd 17.
+# Runs SCRIPT under SHELL with the tools as functions, HOME and PATH as given, but
+# for the spec's own rm before all else there (rkt_tmp/own-rm), and nothing else of
+# this environment, as `env -i` would leave it, what it says in $rkt_tmp/out; sets
+# rkt_status. STAND-INS is a file of the case's own functions, sourced after these,
+# or "". It returns once every process the script started has ended too, by the end
+# of a pipe they hold, so none still holds a lock or writes a file as the next step
+# begins; one meant to outlive it closes fd 17.
 # Usage: rkt_in_shell SHELL HOME PATH STAND-INS SCRIPT [ARG]...
 rkt_in_shell() {
   local rkt_held
@@ -75,8 +87,8 @@ rkt_in_shell_exec() {
   shift
   # shellcheck disable=SC2016 # expanded by the script's own shell
   exec -c "$rkt_shell" -c '
-    export HOME="$4" PATH="$5" TMPDIR="$3" LANG=en_US.UTF-8
     eval "$2"
+    export HOME="$4" PATH="$rkt_tmp/own-rm:$5" TMPDIR="$3" LANG=en_US.UTF-8
     rkt_umask="$(builtin umask)" rkt_in_shell_lib="$1" rkt_in_shell_given="$2"
     . "$1"
     rkt_in_shell_tools
@@ -107,7 +119,7 @@ rkt_tool() {
 # The real tool, its start noted, so a spec can say how many there were.
 rkt_real() {
   echo "$*" >>"$rkt_real_starts"
-  command "$@"
+  if [ "$1" = rm ]; then shift; "$rkt_own_rm" "$@"; else command "$@"; fi
 }
 
 # The functions themselves, in a shell of a case's own or the spec's.
@@ -156,7 +168,9 @@ rkt_in_shell_tools() {
   cut() {
     local rkt_l
     [ "$*" = "-d  -f1" ] || { rkt_real cut "$@"; return; }
-    while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do printf '%s\n' "${rkt_l%% *}"; done
+    while IFS= read -r rkt_l; do printf '%s\n' "${rkt_l%% *}"; done
+    # A last line with no line break gets one only where there was a blank to cut at.
+    case "$rkt_l" in *' '*) printf '%s\n' "${rkt_l%% *}" ;; *) printf '%s' "$rkt_l" ;; esac
   }
   tr() {
     local LC_ALL=C rkt_t="" rkt_o="" rkt_i rkt_c rkt_b=abcdefghijklmnopqrstuvwxyz rkt_u=ABCDEFGHIJKLMNOPQRSTUVWXYZ
@@ -181,30 +195,33 @@ rkt_in_shell_tools() {
   # The installer's five: a field of a manifest, the bundles it lists, who signed,
   # a checksum's file by another name, and what a record holds outside its strings.
   sed() {
-    local rkt_l rkt_k rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
+    # rkt_n ends each line but a last one that has no line break.
+    local rkt_l rkt_k rkt_n=$'\n' rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
     case "$#$1 ${2:-}" in
       '3-n s/^  "'*"$rkt_field")
         rkt_k="${2#'s/^  "'}"
         rkt_k="  \"${rkt_k%"$rkt_field"}\": "
-        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
+        while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
           [ "${rkt_l#"$rkt_k"}" != "$rkt_l" ] || continue
           rkt_l="${rkt_l#"$rkt_k"}"
           rkt_l="${rkt_l%,}"
           rkt_l="${rkt_l#\"}"
           rkt_l="${rkt_l%\"}"
-          case "$rkt_l" in *[\",]*) ;; *) printf '%s\n' "$rkt_l" ;; esac
+          case "$rkt_l" in *[\",]*) ;; *) printf '%s%s' "$rkt_l" "$rkt_n" ;; esac
         done <"$3" ;;
       '3-n s/^    {"name": "\([^"]*\)".*/\1/p')
-        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
-          case "$rkt_l" in '    {"name": "'*\"*) rkt_l="${rkt_l#'    {"name": "'}"; printf '%s\n' "${rkt_l%%\"*}" ;; esac
+        while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
+          case "$rkt_l" in '    {"name": "'*\"*) rkt_l="${rkt_l#'    {"name": "'}"; printf '%s%s' "${rkt_l%%\"*}" "$rkt_n" ;; esac
         done <"$3" ;;
       '2-n s/^Authority=//p')
-        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
-          case "$rkt_l" in Authority=*) printf '%s\n' "${rkt_l#Authority=}" ;; esac
+        while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
+          case "$rkt_l" in Authority=*) printf '%s%s' "${rkt_l#Authority=}" "$rkt_n" ;; esac
         done ;;
       '2s/[^ ]*$/'[A-Za-z]*[A-Za-z]/*)
         rkt_k="${1#'s/[^ ]*$/'}"
-        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do printf '%s\n' "${rkt_l%"${rkt_l##* }"}${rkt_k%/}"; done <"$2" ;;
+        while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
+          printf '%s%s' "${rkt_l%"${rkt_l##* }"}${rkt_k%/}" "$rkt_n"
+        done <"$2" ;;
       '3-E '*) rkt_tool sed "$@" ;;
       *) rkt_real sed "$@" ;;
     esac

@@ -9,10 +9,18 @@
 #
 # It does only the forms it knows, as macOS's own tools do them, and answers
 # "real" to any other, for the caller to start the tool itself. in-shell-spec
-# holds each form to the tool. It removes and writes only in FOLDER, the spec's own
-# scratch folder: any other place is "real" too, so the rm on PATH, and whatever a
-# person or a tool has put before it to check what is removed, still has its say.
-# Usage: file-tools.pl FOLDER
+# holds each form to the tool.
+#
+# What it removes, makes or changes is always below FOLDER, the spec's own scratch
+# folder, and only where the path says so plainly (`plain`): no part of it below
+# FOLDER is a link, . or .., and it ends in no slash. A file it writes to or chmods
+# has one name alone, since a hard link's other may be outside. Anything else is
+# "real", so a wrapper put first on PATH to check what rm removes has its say.
+#   - In a tree, a link is removed or copied as a link, and chmod -R leaves it.
+#   - cp -R makes a new folder, and tar fills an empty one: no other.
+#   - rm, and ln -sfn in a link's place, take a path that is a link itself.
+# What it only reads may be anywhere.
+# Usage: file-tools.pl FOLDER, its whole path
 use strict;
 use warnings;
 use Cwd ();
@@ -27,29 +35,54 @@ my $said;
 my $err;
 
 sub fails { $err .= "$_[0]\n"; return 1 }
-sub in_folder { my ($from, $to) = @_; return $to unless -d $to; $from =~ s{/+\z}{}; $from =~ s{.*/}{}; $to =~ s{/+\z}{}; return "$to/$from" }
-my $own = Cwd::abs_path($ARGV[0]) or die "file-tools.pl: no folder $ARGV[0]\n";
-# Whether each path is in that folder, or is it, by where its own folder really is.
-sub ours {
-  for my $at (@_) {
-    my ($up, $name) = $at =~ m{\A(?:(.*)/)?([^/]+)/*\z}s or return 0;
-    return 0 if $name eq '.' || $name eq '..';
-    $up = !defined $up ? '.' : length $up ? $up : '/';
-    # A folder that isn't there: the nearest one above it that is.
-    while (!-d $up) { return 0 unless $up =~ s{/+[^/]*\z}{} && length $up && $up !~ m{(?:\A|/)\.\.\z} }
-    my $real = Cwd::abs_path($up) // return 0;
-    return 0 unless "$real/$name" eq $own || "$real/" =~ m{\A\Q$own\E/};
+sub in_folder { my ($from, $to) = @_; return $to unless -d $to; $from =~ s{/+\z}{}; $from =~ s{.*/}{}s; $to =~ s{/+\z}{}; return "$to/$from" }
+sub there { return defined((lstat $_[0])[0]) }
+
+# FOLDER as given and as it really is, since a caller's own folder may be either.
+my ($folder, $given) = ('', $ARGV[0] // '');
+$given =~ tr{/}{}s;
+$given =~ s{/\z}{};
+# abs_path takes an empty path for the current folder.
+my $own = $given =~ m{\A/} ? Cwd::abs_path($given) : undef;
+die "file-tools.pl: needs the spec's own scratch folder, by its whole path\n" unless defined $own && $own ne '/' && -d $own;
+my $own_is = join ' ', (stat $own)[0, 1];
+
+# Usage: plain(PATH, whether PATH may itself be a link)
+sub plain {
+  my ($at, $link_too) = @_;
+  $at = "$folder/$at" unless $at =~ m{\A/};
+  $at =~ tr{/}{}s;
+  my ($top) = grep { 0 == index $at, "$_/" } $given, $own;
+  return 0 unless defined $top && $own_is eq join ' ', map { $_ // '' } (stat $top)[0, 1];
+  my @part = split m{/}, substr($at, 1 + length $top), -1;
+  return 0 if !@part || grep { $_ eq '' || $_ eq '.' || $_ eq '..' } @part;
+  while (@part) {
+    $top .= '/' . shift @part;
+    # Nothing is there yet, so nothing below it is either.
+    return $!{ENOENT} || $!{ENOTDIR} ? 1 : 0 unless there($top);
+    return $link_too && !@part if -l _;
   }
   return 1;
 }
-sub there { return defined((lstat $_[0])[0]) }
+# Usage: one_name(PATH): plain, and a file there has no second name.
+sub one_name { my ($at) = @_; return plain($at) && (!there($at) || -d _ || 1 == (lstat _)[3]) }
+# Usage: one_name_each(PATH): the files below it too, but for links.
+sub one_name_each {
+  my ($at) = @_;
+  return 1 if -l $at;
+  return 1 == (lstat _)[3] unless -d _;
+  opendir my $d, $at or return 0;
+  for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { return 0 unless one_name_each("$at/$name") }
+  return 1;
+}
 
+# NEW: TO must not be there yet, not even as a link.
 sub copy_bytes {
-  my ($from, $to, $mode) = @_;
+  my ($from, $to, $mode, $new) = @_;
   open my $in, '<:raw', $from or return fails("cp: $from: $!");
   return fails("cp: $from is a directory (not copied).") if -d $in;
   $mode = (stat $in)[2] & 0777 unless defined $mode;
-  sysopen my $out, $to, O_WRONLY | O_CREAT, $mode or return fails("cp: $to: $!");
+  sysopen my $out, $to, O_WRONLY | O_CREAT | ($new ? O_EXCL : 0), $mode or return fails("cp: $to: $!");
   truncate $out, 0;
   local $/;
   print {$out} scalar <$in>;
@@ -59,14 +92,13 @@ sub copy_bytes {
 sub copy_tree {
   my ($from, $to) = @_;
   if (-l $from) { return symlink(readlink $from, $to) ? 0 : fails("cp: $to: $!") }
-  return copy_bytes($from, $to) unless -d $from;
+  return copy_bytes($from, $to, undef, 1) unless -d $from;
   my $mode = (stat $from)[2] & 07777;
-  my $made = mkdir $to, 0700;
-  return fails("cp: $to: $!") unless $made || -d $to;
+  mkdir $to, 0700 or return fails("cp: $to: $!");
   opendir my $d, $from or return fails("cp: $from: $!");
   my $bad = 0;
   for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { $bad |= copy_tree("$from/$name", "$to/$name") }
-  chmod $mode & ~umask, $to if $made;
+  chmod $mode & ~umask, $to;
   return $bad;
 }
 sub remove_tree {
@@ -81,7 +113,7 @@ sub remove_tree {
 sub make_parents {
   my ($at) = @_;
   return 0 if -d $at;
-  my ($up) = $at =~ m{\A(.+)/[^/]+/*\z};
+  my ($up) = $at =~ m{\A(.+)/[^/]+/*\z}s;
   if (defined $up) { my $bad = make_parents($up); return $bad if $bad }
   return mkdir($at, 0777) || -d $at ? 0 : fails("mkdir: $at: $!");
 }
@@ -122,10 +154,13 @@ sub unpack_archive {
     $name =~ s{/+\z}{};
     ($mode) = map { oct($_) & 0777 & ~umask } $mode =~ /([0-7]+)/;
     my $put = "$to/$name";
+    # A link this archive has just made is one too. The real tar then unpacks it
+    # all again, over what is there.
+    return undef unless plain($put);
     if ($kind eq '5') { make_parents($put); chmod $mode, $put; next }
-    my ($up) = $put =~ m{\A(.*)/}; make_parents($up); unlink $put;
+    my ($up) = $put =~ m{\A(.*)/}s; make_parents($up); unlink $put;
     if ($kind eq '2') { symlink $link, $put or return fails("tar: $put: $!"); next }
-    open my $out, '>:raw', $put or return fails("tar: $put: $!");
+    sysopen my $out, $put, O_WRONLY | O_CREAT | O_EXCL or return fails("tar: $put: $!");
     print {$out} $body; close $out; chmod $mode, $put;
   }
   return 0;
@@ -157,14 +192,14 @@ my $outside = q{s/"([^"\[:cntrl:]]|\\\\["\/bfnrtu])*"//g; s/true|false|null//g};
 my %tool = (
   mv => sub {
     shift @_ if @_ && $_[0] eq '-f';
-    return undef unless @_ == 2 && $_[0] !~ /\A-/ && ours(@_);
+    return undef unless @_ == 2 && $_[0] !~ /\A-/ && plain($_[0]) && plain($_[1]);
     my ($from, $to) = ($_[0], in_folder(@_));
     return fails("mv: rename $from to $to: No such file or directory") unless there($from);
     return rename($from, $to) ? 0 : fails("mv: rename $from to $to: $!");
   },
   rm => sub {
     my $how = shift;
-    return undef unless $how =~ /\A-(?:f|rf|fr)\z/ && !grep({ /\A-|\A\z/ } @_) && ours(@_);
+    return undef unless $how =~ /\A-(?:f|rf|fr)\z/ && !grep { /\A-/ || !plain($_, 1) } @_;
     my $bad = 0;
     for my $at (@_) {
       next unless there($at);
@@ -175,36 +210,38 @@ my %tool = (
   },
   mkdir => sub {
     my $parents = $_[0] eq '-p' ? shift : '';
-    return undef if !@_ || grep { /\A-|\A\z/ } @_;
+    return undef if !@_ || grep { /\A-/ || !plain($_) } @_;
     my $bad = 0;
     for my $at (@_) { $bad |= $parents ? make_parents($at) : mkdir($at, 0777) ? 0 : fails("mkdir: $at: $!") }
     return $bad;
   },
   rmdir => sub {
-    return undef if !@_ || grep({ /\A-|\A\z/ } @_) || !ours(@_);
+    return undef if !@_ || grep { /\A-/ || !plain($_) } @_;
     my $bad = 0;
     for my $at (@_) { $bad |= rmdir($at) ? 0 : fails("rmdir: $at: $!") }
     return $bad;
   },
   ln => sub {
     my $how = $_[0] =~ /\A-(.*)/ ? do { shift; $1 } : '';
-    return undef unless @_ == 2 && $how =~ /\A(?:|s|sfn)\z/ && ours($_[1]);
+    return undef unless @_ == 2 && $how =~ /\A(?:|s|sfn)\z/ && plain($_[1], $how eq 'sfn');
     my ($from, $to) = @_;
-    $to = in_folder($from, $to) unless $how eq 'sfn' && -l $to;
-    unlink $to if $how eq 'sfn' && there($to) && !-d _;
+    return undef if (there($to) && -d _) || (!$how && !plain($from));
+    unlink $to if $how eq 'sfn' && there($to);
     return ($how ? symlink($from, $to) : link($from, $to)) ? 0 : fails("ln: $to: $!");
   },
   cp => sub {
     my $deep = $_[0] =~ /\A-c?R\z/ ? shift : '';
-    return undef unless @_ == 2 && $_[0] !~ /\A-/ && ours($_[1]);
+    return undef unless @_ == 2 && $_[0] !~ /\A-/ && plain($_[1]);
     my $to = in_folder(@_);
+    # With a slash after it, cp -R copies what is in the folder, not the folder.
+    return undef if $deep ? $_[0] =~ m{/\z} || !plain($to) || there($to) : !one_name($to);
     return fails("cp: $_[0]: No such file or directory") unless there($_[0]);
     return $deep ? copy_tree($_[0], $to) : copy_bytes($_[0], $to);
   },
   chmod => sub {
     my $deep = $_[0] eq '-R' ? shift : '';
     my $how = shift;
-    return undef unless defined $how && $how =~ /\A(?:[0-7]{3}|go-w|\+x)\z/ && @_ && !grep({ /\A-|\A\z/ } @_) && ours(@_);
+    return undef unless defined $how && $how =~ /\A(?:[0-7]{3}|go-w|\+x)\z/ && @_ && !grep { /\A-/ || !one_name($_) || $deep && there($_) && !one_name_each($_) } @_;
     my $bad = 0;
     for my $at (@_) { $bad |= change_mode($how, $at, $deep) }
     return $bad;
@@ -221,24 +258,33 @@ my %tool = (
     return $held[0] eq $held[1] ? 0 : 1;
   },
   install => sub {
-    return undef unless @_ == 4 && $_[0] eq '-m' && $_[1] =~ /\A[0-7]{3}\z/ && ours($_[3]);
+    return undef unless @_ == 4 && $_[0] eq '-m' && $_[1] =~ /\A[0-7]{3}\z/ && plain($_[3]);
     my (undef, $mode, $from, $to) = @_;
     $to = in_folder($from, $to);
+    return undef unless one_name($to);
     unless (-f $from) { fails("install: $from: No such file or directory"); return 71 }
     unlink $to;
-    my $bad = copy_bytes($from, $to, 0600);
+    my $bad = copy_bytes($from, $to, 0600, 1);
     return $bad || (chmod(oct $mode, $to) ? 0 : fails("install: $to: $!"));
   },
   mktemp => sub {
-    return undef unless @_ == 2 && $_[0] eq '-d' && $_[1] =~ /\A(.*?)X{6,}\z/s;
+    my $folder_too = $_[0] eq '-d' ? shift : '';
+    return undef unless @_ == 1 && $_[0] =~ /\A([^-].*?)(X{6,})\z/s;
+    my ($start, $random) = ($1, length $2);
+    return undef unless plain($_[0]);
     my @letters = ('a' .. 'z', 'A' .. 'Z', 0 .. 9);
     for (1 .. 100) {
-      my $at = $1 . join '', map { $letters[rand @letters] } 1 .. 6;
-      if (mkdir $at, 0700) { $said = "$at\n"; return 0 }
+      my $at = $start . join '', map { $letters[rand @letters] } 1 .. $random;
+      if ($folder_too ? mkdir $at, 0700 : sysopen my $out, $at, O_WRONLY | O_CREAT | O_EXCL, 0600) { $said = "$at\n"; return 0 }
     }
-    return fails("mktemp: mkdtemp failed on $_[1]: $!");
+    return fails("mktemp: " . ($folder_too ? 'mkdtemp' : 'mkstemp') . " failed on $_[0]: $!");
   },
-  tar => sub { return @_ == 4 && $_[0] eq '-xzf' && $_[2] eq '-C' && ours($_[3]) ? unpack_archive($_[1], $_[3]) : undef },
+  tar => sub {
+    return undef unless @_ == 4 && $_[0] eq '-xzf' && $_[2] eq '-C' && plain($_[3]);
+    opendir my $d, $_[3] or return undef;
+    return undef if grep { $_ ne '.' && $_ ne '..' } readdir $d;
+    return unpack_archive($_[1], $_[3]);
+  },
   shasum => sub {
     return undef unless @_ >= 3 && $_[0] eq '-a' && $_[1] =~ /\A(?:1|256)\z/ && !grep { /\A-./ } $_[-1];
     my (undef, $bits, @rest) = @_;
@@ -293,8 +339,10 @@ my %tool = (
     }
     return 0;
   },
-  # Not a tool: the first COUNT bytes of FROM as TO, a copy cut short.
+  # Not a tool: the first COUNT bytes of FROM as TO, a copy cut short. So "real"
+  # fails, no program having that name.
   'cut-short' => sub {
+    return undef unless @_ == 3 && one_name($_[2]);
     open my $in, '<:raw', $_[1] or return fails("$_[1]: $!");
     read $in, my $held, $_[0];
     open my $out, '>:raw', $_[2] or return fails("$_[2]: $!");
@@ -306,10 +354,10 @@ my %tool = (
 while (defined(my $count = <STDIN>)) {
   chomp $count;
   my @word = map { my $w = <STDIN>; exit unless defined $w; chomp $w; $w } 1 .. $count;
-  my ($folder, $umask, $name, @args) = @word;
+  ($folder, my ($umask, $name, @args)) = @word;
   ($said, $err) = ('', '');
   my $status;
-  if ($tool{$name} && @args && chdir $folder) {
+  if ($tool{$name} && @args && $folder =~ m{\A/} && chdir $folder) {
     umask oct $umask;
     $status = $tool{$name}->(@args);
   }

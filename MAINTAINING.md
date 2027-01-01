@@ -726,8 +726,9 @@ says how in its README commit.
   `full-check` takes `MAKEFLAGS` off its checks while make still exports the
   variable to them, so each make hands on the names it was given
   (`RK_GATE_GIVEN`). They stay out of `RK_GATE_ENVIRONMENT`, since the sweep takes
-  its folders from a command line but never from the environment. This is
-  macOS's make 3.81 alone: under 4.4.1, a `-o` given in
+  its folders from a command line but never from the environment. Both lists are
+  set with `override`: MEASURED (GNU Make 3.81), `MAKEFLAGS` naming one, or `-e`
+  with one in the shell, blanks it otherwise. This is macOS's make 3.81 alone: under 4.4.1, a `-o` given in
   `MAKEFLAGS` skips its target and is in neither place, so the gate is recorded.
   `-k` is let through: MEASURED (GNU Make 3.81), a failing line still ends its
   recipe, and a target whose prerequisite failed is never started.

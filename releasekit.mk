@@ -149,16 +149,17 @@ RK_MK_GATE_VARIABLES = BUILDDIR SPEC_SPLIT SPEC_FOCUS_NO_FAIL CRYSTAL CRYSTAL_OP
 # Recursive, so it is read when a recipe runs, the whole Makefile read, and
 # exported, so a make a gate starts here hands on that first make's view
 # rather than take a default the Makefile exported as set from outside.
-# RK_SWEEP_FOLDERS counts as one of them, named or not.
+# RK_SWEEP_FOLDERS counts as one of them, named or not. Here and below, without
+# override, this name set empty in MAKEFLAGS, or in the shell under -e, wins.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_GATE_ENVIRONMENT = $(if $(filter $(RK_MK_LINTING),$(.DEFAULT_GOAL)),$(if $(MAKECMDGOALS),,$(RK_MK_NO_SHELLCHECK)))$(strip \
+override RK_GATE_ENVIRONMENT = $(if $(filter $(RK_MK_LINTING),$(.DEFAULT_GOAL)),$(if $(MAKECMDGOALS),,$(RK_MK_NO_SHELLCHECK)))$(strip \
   $(foreach rk_mk_var,$(sort $(RK_GATE_VARIABLES) $(RK_MK_GATE_VARIABLES)),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
 endif
 export RK_GATE_ENVIRONMENT
 # The variables this make or one above it was given on its command line or in
 # MAKEFLAGS: make exports them, so full-check's checks still see them with
 # MAKEFLAGS off. Not in RK_GATE_ENVIRONMENT, which the sweep takes no folders from.
-RK_GATE_GIVEN := $(sort $(RK_GATE_GIVEN) $(foreach rk_mk_var,$(.VARIABLES),$(if $(filter command,$(origin $(rk_mk_var))),$(rk_mk_var))))
+override RK_GATE_GIVEN := $(sort $(RK_GATE_GIVEN) $(foreach rk_mk_var,$(.VARIABLES),$(if $(filter command,$(origin $(rk_mk_var))),$(rk_mk_var))))
 export RK_GATE_GIVEN
 # A gate target's last line: records the target, and the targets it names
 # after it, as passed on that clean tree, trusted by commit when one of them

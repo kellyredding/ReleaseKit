@@ -200,6 +200,14 @@ rkt_check "make -i full-check: the checks still run as their Makefile says, a fa
 rkt_run "$app" env MAKEFLAGS=RKT_ANY=one make full-check
 rkt_check "a variable in MAKEFLAGS, which make exports to every check: each passes, and none is recorded" \
   eval 'test "$rkt_status" = 0 && summary_says unit-a "passed in [0-9]+ s" && test ! -e "$tree_records"'
+# What full-check's checks go by, blanked by its own name as the variable is given.
+for blanked in "MAKEFLAGS=RK_GATE_GIVEN= RKT_ANY=one" "RK_GATE_GIVEN=|MAKEFLAGS=e RKT_ANY=one" \
+  "RK_GATE_ENVIRONMENT=|MAKEFLAGS=e|SPEC_SPLIT=0%4"; do
+  IFS='|' read -r -a vars <<<"$blanked"
+  rkt_run "$app" env "${vars[@]}" make full-check
+  rkt_check "...$blanked: the same" \
+    eval 'test "$rkt_status" = 0 && summary_says unit-a "passed in [0-9]+ s" && test ! -e "$tree_records"'
+done
 rkt_run "$app" env RKT_FAILS=unit-a "$BASH" vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a --install install-a
 rkt_check "run as itself, under this spec's bash: a failure exits 1" eval 'test "$rkt_status" = 1 && summary_says unit-a "FAILED in [0-9]+ s"'
 

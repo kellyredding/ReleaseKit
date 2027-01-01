@@ -27,8 +27,8 @@ final class ScriptsTests: XCTestCase {
     }
 
     func testEveryScriptSpecAndCheckRunsSideBySide() throws {
-        // Shellcheck is pure CPU, so it runs niced beside the pool and
-        // testShellcheckPassesEveryScript collects its result.
+        // Shellcheck runs beside the pool, and testShellcheckPassesEveryScript
+        // collects its result.
         if ProcessInfo.processInfo.environment["RKT_QUICK"] == "1", let refusal = QuickCheck.refusal() {
             XCTFail(refusal)
             return
@@ -219,7 +219,7 @@ final class ScriptsTests: XCTestCase {
     }
 
     /// The one `shellcheck -x` pass over every script, started in the
-    /// background (at nice 10) by whichever test needs it first.
+    /// background by whichever test needs it first.
     private static let shellcheck = BackgroundShellcheck()
 
     private struct ShellcheckRun {
@@ -285,7 +285,7 @@ final class ScriptsTests: XCTestCase {
             "test/sample-app/scripts/check-disclosure.app.sh",
         ]
         scripts += try files(in: ".githooks")
-        let run = try runSideBySide(["nice", "-n", "10", "shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)
+        let run = try runSideBySide(["shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)
         return ShellcheckRun(status: run.status, output: run.output, count: scripts.count)
     }
 

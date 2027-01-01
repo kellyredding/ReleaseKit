@@ -158,13 +158,8 @@ rkt_split_tools() {
     esac
   }
   sed() {
-    local rkt_l rkt_shown="" rkt_own="'rk_sbs_interrupt [A-Z]*'" rkt_tab=$'\t'
+    local rkt_l rkt_shown=""
     case "$#$1 ${2:-}" in
-      "1/$rkt_own/d ")
-        while IFS= read -r rkt_l; do [[ "$rkt_l" =~ $rkt_own ]] || printf '%s\n' "$rkt_l"; done ;;
-      "2s/^/"[a-z]*"$rkt_tab/ "*)
-        rkt_shown="${1#"s/^/"}"
-        while IFS= read -r rkt_l; do printf '%s\n' "${rkt_shown%/}$rkt_l"; done <"$2" ;;
       '3-n /^Interrupted/p')
         while IFS= read -r rkt_l; do case "$rkt_l" in Interrupted*) printf '%s\n' "$rkt_l" ;; esac; done <"$3" ;;
       '3-n /^Failures:/,$p')
@@ -192,28 +187,17 @@ rkt_split_tools() {
     done
     return "$rkt_s"
   }
-  # A file's last N lines, or all of stdin's last one.
+  # A file's last 40 lines.
   tail() {
     local rkt_l rkt_n rkt_all=()
-    case "$#$1 ${2:-}" in
-      "2-n 1") while IFS= read -r rkt_l; do rkt_all[0]="$rkt_l"; done ;;
-      "3-n 40") [ -r "$3" ] || { rkt_real tail "$@"; return; }
-        while IFS= read -r rkt_l; do rkt_all+=("$rkt_l"); done <"$3" ;;
-      *) rkt_real tail "$@"; return ;;
-    esac
+    if [ "$#$1 ${2:-}" != "3-n 40" ] || [ ! -r "$3" ]; then rkt_real tail "$@"; return; fi
+    while IFS= read -r rkt_l; do rkt_all+=("$rkt_l"); done <"$3"
     rkt_n=$((${#rkt_all[@]} - $2))
     [ "$rkt_n" -gt 0 ] || rkt_n=0
     while [ "$rkt_n" -lt "${#rkt_all[@]}" ]; do printf '%s\n' "${rkt_all[rkt_n]}"; rkt_n=$((rkt_n + 1)); done
   }
   grep() {
-    local rkt_text="" rkt_took="" rkt_s=0 rkt_l rkt_counts='^[0-9]+ examples, '
-    if [ "$#$1 ${2:-}" = "3-E $rkt_counts" ] && [ -r "$3" ]; then
-      rkt_s=1
-      while IFS= read -r rkt_l; do
-        if [[ "$rkt_l" =~ $rkt_counts ]]; then rkt_s=0; printf '%s\n' "$rkt_l"; fi
-      done <"$3"
-      return "$rkt_s"
-    fi
+    local rkt_text="" rkt_took="" rkt_s=0
     rkt_fork_grep "$@" || rkt_s=$?
     [ "$rkt_s" = 70 ] || return "$rkt_s"
     if [ -n "$rkt_took" ]; then printf '%s' "$rkt_text" | rkt_real grep "$@"; else rkt_real grep "$@"; fi
@@ -551,10 +535,11 @@ left_hold_no_lock() {
   fi
   [ "$rkt_bad" = 0 ]
 }
-# Ends what was left running. Usage: left_end
+# Lets what was left running end, a line for each, never by its process number: once it
+# has ended, that may be somebody else's. Usage: left_end
 left_end() {
-  local rkt_pid
-  while read -r rkt_pid _; do kill "$rkt_pid" 2>/dev/null || true; done <"$RKT_LEFT"
+  [ -p "$RKT_LEFT_HOLD" ] || return 0
+  { while read -r _; do echo go; done <"$RKT_LEFT"; } 1<>"$RKT_LEFT_HOLD"
   : >"$RKT_LEFT"
 }
 

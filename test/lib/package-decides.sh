@@ -53,6 +53,11 @@ decided_tools() {
     esac
   }
   gh() { [ "$*" = "auth status" ]; }
+  # gh is asked through it, and the real env would look for a gh on PATH.
+  env() {
+    [ "${*:1:5}" = "-u GH_TOKEN -u GITHUB_TOKEN gh" ] || { command env "$@"; return; }
+    (unset -v GH_TOKEN GITHUB_TOKEN; shift 4; "$@")
+  }
   # Found as one on PATH is, in the cases that have it, and never called by then.
   if [ -n "${RKT_OP_HERE:-}" ]; then op() { echo "op was called: $*" >&2; exit 97; }; fi
   swift() { echo "Swift version ${RKT_SWIFT_VERSION:-6.4.4} (stand-in)"; }

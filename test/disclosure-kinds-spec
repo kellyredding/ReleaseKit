@@ -352,6 +352,9 @@ done < <(bash "$rkt_root/scripts/vendor-check.sh" paths)
 look
 rkt_check "all an app vendors passes every kind, with nothing said to be fine" clean
 
+rkt_check "README.md says a token is still found after what hides a word's start" \
+  grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
+
 rkt_check "nothing found was ever printed" eval '! grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
 rkt_check "nothing left in the temporary folder" test -z "$(ls "$TMPDIR")"
 

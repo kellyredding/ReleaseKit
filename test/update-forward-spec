@@ -380,6 +380,13 @@ rkt_check "the README's Crystal example reads the file, not the words" \
 release="$(. "$forward" && echo "$rkuf_release")"
 rkt_check "the release it hands the helper ($release) is the README's status line's, so a forwarder embedded from another release names another" \
   eval 'test "$(sed -n "s/^v\([0-9][0-9.]*\)\. Holds .*/\1/p" "$rkt_root/README.md")" = "$release"'
+# Each as one line, since a sentence in them wraps.
+rkt_check "MAINTAINING.md's release steps want a clean tree before the tag, and say why" \
+  grep -qF -- "Before tagging, \`git status --porcelain\` prints nothing: a rewritten \`Sources/ReleaseForward/ForwarderText.swift\` left out of the release's commit would pass every check." \
+  <<<"$(sed -n '/^## Releasing$/,/^## Rules/p' "$rkt_root/MAINTAINING.md" | tr -s ' \n' '  ')"
+rkt_check "RULES.md's rule 13 says a Swift program's library has no step after the update" \
+  grep -qF -- "(a Swift program through ReleaseKit's library \`ReleaseForward\`, which has no step after the update)" \
+  <<<"$(tr -s ' \n' '  ' <"$rkt_root/RULES.md")"
 rkt_check "sourcing it runs nothing and says nothing" \
   test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
 rkt_check "...sourced by a program called releasekit-forward, nothing either" \

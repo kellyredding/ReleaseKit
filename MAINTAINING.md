@@ -211,8 +211,10 @@ Releases are tags only; there are no GitHub releases.
    minor's says how it breaks an app,
    as the README's "What X.Y.Z breaks" lists. It lands before the tag, because a tag is immutable once anything
    has vendored or resolved it.
-4. Tag that commit with a lightweight tag `vX.Y.Z`, push the tag, and confirm
-   with `git ls-remote --tags origin vX.Y.Z`.
+4. Before tagging, `git status --porcelain` prints nothing: a rewritten
+   `Sources/ReleaseForward/ForwarderText.swift` left out of the release's commit
+   would pass every check. Tag that commit with a lightweight tag `vX.Y.Z`, push
+   the tag, and confirm with `git ls-remote --tags origin vX.Y.Z`.
 
 The five `test/compat-*-spec` files (`package`, `signing`, `key-source`,
 `release` and `install`) hold an app on the last minor's names, choices and

@@ -1293,7 +1293,7 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
 
 | `rk_disclosure_…` | Finds | Leaves alone by itself | `FINE` is |
 |---|---|---|---|
-| `tokens` | GitHub's (`ghp_`, `gho_` and the like, an app's `ghs_` with its number first, `github_pat_`), `sk-` keys with dashes in them or none, Slack's `xox?-`, `xapp-` and `xwfp-`; each right after a written `\n` too | short words joined by dashes, `sk-fading-circle-before` | the whole token |
+| `tokens` | GitHub's (`ghp_`, `gho_` and the like, an app's `ghs_` with its number first, `github_pat_`), `sk-` keys with dashes in them or none, Slack's `xox?-`, `xapp-` and `xwfp-`; each right after a `_`, a percent code such as `%0A` or a written `\n` too | short words joined by dashes, `sk-fading-circle-before` | the whole token |
 | `keys` | the first line of a private key, of any kind | a public key, a certificate | the whole of `BEGIN … KEY` |
 | `emails` | any address | an image's name with its scale, `icon@2x.png` | the whole address |
 | `addresses` | IPv4 | a version, a drawing's numbers | the whole address |

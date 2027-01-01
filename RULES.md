@@ -196,9 +196,10 @@ is not checked there.
     `rk_after_update`; a program in another language execs
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS`, `TEXT`
     that file's text, embedded when it is built, exactly as the README gives
-    it (a Swift program through ReleaseKit's library `ReleaseForward`), its
-    step after the update an `rk_after_update` in `TEXT` ahead of
-    the file's. One that runs it, and finds `/bin/bash`
+    it (a Swift program through ReleaseKit's library `ReleaseForward`, which
+    has no step after the update), its step after the update an
+    `rk_after_update` in `TEXT` ahead of the file's. One that runs it, and
+    finds `/bin/bash`
     itself can't be started (its update's exec, or its doctor's, fails), runs
     nothing and exits 1, saying only this line, word for word, for its update
     and its doctor alike, never the system's words for why (the line is

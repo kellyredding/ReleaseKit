@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034,SC2154 # each eval'd check, and each way to end, is expanded when it runs
+# scripts/ended.sh: a shell with a clean-up of its own that dies never ends 0, as
+# macOS's bash would have it, under /bin/bash and this bash; a deliberate end, a
+# signal and a subshell are as they were. Each way to end is a fork (lib/in-fork.sh)
+# but a syntax error and a signal, which need a shell of their own.
+set -euo pipefail
+unset BASH_ENV
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-ended-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_halves ended-spec
+rkt_in_fork_start
+
+ended="$rkt_root/scripts/ended.sh"
+died="it ended partway, so this is a failure"
+
+echo "ended.sh, $rkt_bash"
+
+# A script that cleans up, and ends as WAYS say. Usage, in a fork: rkt_ends WAYS
+# shellcheck disable=SC2329 # run in the fork
+rkt_ends() {
+  set -euo pipefail
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$rkt_ended"
+  clean() { echo "cleaned up after $rk_end_status"; }
+  rk_on_exit clean
+  eval "$1"
+}
+rkt_ended="$ended"
+# Usage: ends NAME STATUS SAYS-IT-DIED WAYS [WHAT-IT-PRINTS]
+ends() {
+  local want_status="$2" says="$3" want="${5-cleaned up after $2}"
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin -- rkt_ends "$4"
+  rkt_check "$1: ends $2, cleaned up first$([ "$3" = no ] || echo ', saying it ended partway')" \
+    eval 'test "$rkt_status" = "$want_status" && printed_all "$want" && case "$says" in yes) rkt_says "$died" ;; no) rkt_not_says "$died" ;; esac'
+}
+# Whether the output holds each line of TEXT, whole. Usage: printed_all TEXT
+printed_all() {
+  local line out
+  out=$'\n'"$(<"$rkt_tmp/out")"$'\n'
+  while IFS= read -r line; do
+    [[ "$out" == *$'\n'"$line"$'\n'* ]] || { echo "        not printed: $line" >&2; rkt_says "$line"; return 1; }
+  done <<<"$1"
+}
+# What macOS's bash ends 0 on. The newer one knows it for a failure by itself, and
+# says so in its own words alone.
+says_died=no
+[ "${BASH_VERSINFO[0]}" != 3 ] || says_died=yes
+ends "an unset variable" 1 "$says_died" 'echo "$rkt_never_set"; rk_done'
+ends "an unset variable in a function called in an if" 1 "$says_died" 'f() { echo "$rkt_never_set"; }; if f; then :; fi; rk_done'
+ends "a variable required and empty" 1 "$says_died" 'e=""; : "${e:?}"; rk_done'
+ends "a write to a readonly" 1 "$says_died" 'readonly r=1; r=2; rk_done'
+ends "a file to source that isn't there" 1 "$says_died" '. ./not-there.sh; rk_done'
+ends "a command that fails" 1 no 'false; rk_done'
+ends "a refusal" 2 no 'exit 2'
+ends "rk_done, last" 0 no 'rk_done'
+ends "rk_done, partway" 0 no 'if true; then rk_done; fi; exit 3'
+ends "rk_done with a status" 4 no 'rk_done 4'
+ends "no rk_done, as when one is forgotten" 1 yes ':'
+ends "a bare exit 0" 1 yes 'exit 0'
+ends "a clean-up with a failing command, on a good end" 0 no \
+  'clean() { false; echo "the rest of it"; }; rk_done' "the rest of it"
+ends "a clean-up that exits" 7 no 'clean() { echo guarding; exit 7; }; rk_done' "guarding"
+ends "a subshell that ends by exit 0" 0 no '(exit 0); got="$(echo fine; exit 0)"; echo "$got"; rk_done' "fine"
+ends "a subshell with a clean-up of its own that dies" 0 "$says_died" \
+  'set +e; (set -e; rk_on_exit "echo within"; echo "$rkt_never_set"; rk_done); s=$?; set -e; echo "it ended $s"; rk_done' \
+  $'within\nit ended 1\ncleaned up after 0'
+ends "a subshell's rk_done, then a death" 1 "$says_died" '(rk_done); echo "$rkt_never_set"'
+
+# Usage: runs_alone TEXT: TEXT after the same start, as a script of this bash's.
+runs_alone() {
+  printf '%s\n' 'set -euo pipefail' ". '$ended'" 'clean() { echo "cleaned up after $rk_end_status"; }' \
+    'rk_on_exit clean' "$1" >"$rkt_tmp/alone.sh"
+  rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin "$BASH" "$rkt_tmp/alone.sh"
+}
+runs_alone 'if then; rk_done'
+rkt_check "a syntax error past the clean-up's start: never 0, cleaned up" \
+  eval 'test "$rkt_status" != 0 && rkt_says "cleaned up after $rkt_status"'
+for signal in TERM:143 HUP:129 INT:130; do
+  runs_alone "true; kill -${signal%:*} \$\$; sleep 5; rk_done"
+  rkt_check "${signal%:*}: ends by it, its clean-up told of a failure" \
+    eval 'test "$rkt_status" = "${signal#*:}" && rkt_says "cleaned up after 1"'
+done
+runs_alone "trap 'exit 130' INT; kill -INT \$\$; sleep 5; rk_done"
+rkt_check "a trap of the script's own for Ctrl-C: its status stands" \
+  eval 'test "$rkt_status" = 130 && rkt_says "cleaned up after 130" && rkt_not_says "$died"'
+
+rkt_done ended-spec

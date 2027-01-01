@@ -38,6 +38,8 @@ rkks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$rkks_dir/signing-env.sh"
 # shellcheck source=SCRIPTDIR/keystore.sh
 . "$rkks_dir/keystore.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkks_dir/ended.sh"
 
 rkks_who="${0##*/}"
 RK_KEYSTORE_THROWAWAY=false
@@ -77,17 +79,16 @@ RK_KEY_VIA=""
 # build ended, without the password in its environment.
 # shellcheck disable=SC2329 # run by the trap below
 rkks_finish() {
-  local status=$?
   [[ -z "$rkks_work" ]] || rm -rf "${rkks_work:?}"
   [[ "$RK_KEY_VIA" == remote ]] || return 0
   unset "$RK_KEYSTORE_PASSWORD_VAR" rkks_password
-  if (( status == 0 )); then
+  if (( rk_end_status == 0 )); then
     rk_signing_done "$RK_KEYSTORE_SIGNING_NAME" signed
   else
     rk_signing_done "$RK_KEYSTORE_SIGNING_NAME" failed "$rkks_failure"
   fi
 }
-trap rkks_finish EXIT
+rk_on_exit rkks_finish
 rkks_work="$(mktemp -d "${TMPDIR:-/tmp}/${RK_TOOL:-releasekit}-keystore.XXXXXX")"
 rkks_keystore="$rkks_work/keystore.p12"
 
@@ -148,4 +149,4 @@ set +e
 (set -e; rk_keystore_build)
 rkks_status=$?
 set -e
-exit "$rkks_status"
+rk_done "$rkks_status"

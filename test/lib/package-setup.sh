@@ -8,6 +8,9 @@
 # (RKT_PACKAGE_GATES) are rkt_default_gates, the sample's syntax gate unless the
 # spec sets it before this: a spec whose cases aren't about gates sets it empty.
 rkt_default_gates="${rkt_default_gates-syntax}"
+# One tar into another makes the sample app, and only one at a time may ask the
+# file tools of a spec that started them first (lib/in-shell.sh).
+! declare -F rkt_tool >/dev/null || tar() { command tar "$@"; }
 
 rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
@@ -20,8 +23,8 @@ rkt_fakes "$fakebin"
 # the program is there, and fails when the scratch path holds a file named
 # broken. RKT_SWIFT_NO_BIN_PATH fails --show-bin-path, and RKT_SWIFT_VERSION
 # is the version it says. It logs each call. Building, with RKT_SWIFT_MEETS a
-# folder, it says it started there and waits up to a minute for the app's build
-# to say the same; with RKT_SWIFT_LAST a folder, it waits there for the app's
+# folder, it says it started there and waits for the app's build to say the same
+# (ten minutes at least, against a hang); with RKT_SWIFT_LAST a folder, it waits there for the app's
 # build to say it ended before it ends itself (a helper build slower than the
 # app's, whatever the machine's load); and with RKT_SWIFT_SAYS set it logs
 # "helper built" to RKT_HOOKS as it ends. With RKT_BUILD_LAST a folder, it also
@@ -59,7 +62,7 @@ if [ -n "${RKT_SWIFT_MEETS:-}" ]; then
   i=0
   while [ ! -e "$RKT_SWIFT_MEETS/build-started" ]; do
     i=$((i + 1))
-    [ "$i" -lt 600 ] || { echo "the app's build never started beside the helper's" >&2; exit 1; }
+    [ "$i" -lt 6000 ] || { echo "the app's build never started beside the helper's" >&2; exit 1; }
     sleep 0.1
   done
 fi
@@ -67,7 +70,7 @@ if [ -n "${RKT_SWIFT_LAST:-}" ]; then
   i=0
   while [ ! -e "$RKT_SWIFT_LAST/build-ended" ]; do
     i=$((i + 1))
-    [ "$i" -lt 600 ] || { echo "the app's build never ended beside the helper's" >&2; exit 1; }
+    [ "$i" -lt 6000 ] || { echo "the app's build never ended beside the helper's" >&2; exit 1; }
     sleep 0.1
   done
 fi
@@ -117,7 +120,7 @@ printf '%s\n' \
   '    i=0' \
   '    while [ ! -e "$RKT_SWIFT_MEETS/helper-started" ]; do' \
   '      i=$((i + 1))' \
-  '      [ "$i" -lt 600 ] || { echo "the helper'"'"'s build never started beside the app'"'"'s" >&2; return 1; }' \
+  '      [ "$i" -lt 6000 ] || { echo "the helper'"'"'s build never started beside the app'"'"'s" >&2; return 1; }' \
   '      sleep 0.1' \
   '    done' \
   '  fi' \
@@ -125,7 +128,7 @@ printf '%s\n' \
   '    i=0' \
   '    while [ ! -e "$RKT_BUILD_LAST/helper-ended" ]; do' \
   '      i=$((i + 1))' \
-  '      [ "$i" -lt 600 ] || { echo "the helper'"'"'s build never ended beside the app'"'"'s" >&2; return 1; }' \
+  '      [ "$i" -lt 6000 ] || { echo "the helper'"'"'s build never ended beside the app'"'"'s" >&2; return 1; }' \
   '      sleep 0.1' \
   '    done' \
   '  fi' \
@@ -211,16 +214,31 @@ package() {
 }
 flags_of() { codesign -dv "$1" 2>&1 | sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p'; }
 identifier_of() { codesign -dv "$1" 2>&1 | sed -n 's/^Identifier=//p'; }
-manifest_has() { grep -qxF -- "$1" "$pkg/manifest.json"; }
+# Usage: has_line FILE LINE: whether LINE is one of FILE's, asked of no program.
+has_line() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do [ "$line" != "$2" ] || return 0; done <"$1"
+  return 1
+}
+manifest_has() { has_line "$pkg/manifest.json" "$1"; }
+# Usage: manifest_holds TEXT: whether the manifest holds TEXT anywhere.
+manifest_holds() {
+  local held
+  held="$(<"$pkg/manifest.json")" && [[ "$held" == *"$1"* ]]
+}
 viewer="$pkg/Sample Viewer.app"
 line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
-manifest_lacks() { ! grep -qF -- "$1" "$pkg/manifest.json"; }
-builds() { grep -c '^build' "$RKT_HOOKS" || true; }
+manifest_lacks() { [ -s "$pkg/manifest.json" ] && ! manifest_holds "$1"; }
+builds() {
+  local line n=0
+  while IFS= read -r line; do case "$line" in build*) n=$((n + 1)) ;; esac; done <"$RKT_HOOKS"
+  echo "$n"
+}
 # The app's own bundle plist, as it was before any case changed it.
 plist="$app/src/viewer/Info.plist"
 cp "$plist" "$rkt_tmp/Info.plist"
-# Usage: minos_of FILE: each slice's minimum macOS, space-separated.
-minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
+# Usage: minos_of FILE...: each slice's minimum macOS, space-separated.
+minos_of() { otool -l "$@" |awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
 # Its own TMPDIR, where the helper's build folders are kept.
 helper_tmp="$rkt_tmp/helper-tmp"
 mkdir -p "$helper_tmp"

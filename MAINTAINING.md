@@ -196,6 +196,14 @@ cases would fail every time.
   installer that is `test/install-core-harness-spec`, which holds one real install to
   the same one with functions, word for word and file for file:
   `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it.
+- **A package made so:** `test/lib/package-in-shell.sh` runs the sample app's
+  whole `bin/package` that way, its jobs still processes side by side, with git,
+  codesign, `lipo`, `otool` and the rest answering for a stand-in program: two
+  starts, not about a hundred. A case about what `bin/package` reads and decides
+  is one of those. What a real tool says is the real packages' to prove, those of
+  `package-artifacts-system-spec`, `package-build-paths-spec`,
+  `package-artifacts-bundle-spec` and `compat-package-spec`, so a stand-in's answer
+  that changes is held to one of them.
 - **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at

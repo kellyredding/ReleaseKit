@@ -1,130 +1,137 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, its variables read then
-# package-core.sh's package jobs (RK_PACKAGE_JOBS) through the sample app,
-# signing ad hoc: each a make target run beside the build every time, what one
-# built run by rk_after_build, which waits for a slow package gate, a failing
-# one stopping the package before anything is signed, an app whose whole build
-# is package jobs, and the words RK_PACKAGE_JOBS refuses. Its own sample app and
-# scratch folder; the setup is lib/package-jobs-setup.sh. gh, op, security and
-# codesign are fakes (codesign signs ad hoc for real), PATH holds nothing else
-# but the system's, and HOME is a sandbox.
+# package-core.sh's package jobs (RK_PACKAGE_JOBS): the words it refuses and
+# what it would run, up to where its build would start (lib/package-decides.sh);
+# then, through the sample app, signing ad hoc, each a make target run beside
+# the build, what one built run by rk_after_build, which waits for a slow
+# package gate, a failing one stopping the package before anything is signed,
+# and an app whose whole build is package jobs. The setup of those is
+# lib/package-jobs-setup.sh: gh, op, security and codesign are fakes (codesign
+# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is
+# a sandbox.
 set -euo pipefail
+unset BASH_ENV
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-run-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-jobs-run-spec.XXXXXX")"
+trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+machine_home="$HOME"
+# shellcheck source=SCRIPTDIR/lib/package-decides.sh
+. "$here/lib/package-decides.sh"
+
+echo "package-core: what RK_PACKAGE_JOBS takes and refuses"
+
+decide RKT_PACKAGE_JOBS=smoke-build RKT_PACKAGE_GATES=""
+rkt_check "no gate, a job alone beside the build" eval 'would_build && rkt_says "==> Building: make smoke-build" && rkt_not_says "Checking beside the build"'
+decide RKT_PACKAGE_JOBS=""
+rkt_check "no job: none named" eval 'would_build && rkt_says "==> Checking beside the build: make syntax" && rkt_not_says "==> Building: make"'
+for bad in build releasekit-update "-n" "a/b"; do
+  decide RKT_PACKAGE_JOBS="smoke-build $bad"
+  rkt_check "RK_PACKAGE_JOBS naming '$bad': refused, exit 2, nothing built" \
+    eval 'refused 2 && rkt_says "bin/package: RK_PACKAGE_JOBS takes make targets other than build and releasekit-update, not '"'"'$bad'"'"'" && test ! -s "$RKT_HOOKS"'
+done
+decide RKT_PACKAGE_JOBS="smoke-build smoke-build"
+rkt_check "a job named twice: refused, exit 2" \
+  eval 'refused 2 && rkt_says "bin/package: RK_PACKAGE_JOBS names smoke-build twice, or as one of RK_PACKAGE_GATES too"'
+decide RKT_PACKAGE_JOBS="syntax"
+rkt_check "a job that is also a gate: refused, exit 2" \
+  eval 'refused 2 && rkt_says "bin/package: RK_PACKAGE_JOBS names syntax twice, or as one of RK_PACKAGE_GATES too"'
+
+# This machine's own HOME again, whose keychain list the sandbox below guards.
+export HOME="$machine_home"
+unset RK_REAL_HOME
 # shellcheck source=SCRIPTDIR/lib/package-jobs-setup.sh
 . "$here/lib/package-jobs-setup.sh"
 
-echo "package-core: a package job, beside the build"
-
-package
-rkt_check "a job: packages, named before it runs" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make syntax" && rkt_says "==> Building: make smoke-build"'
-rkt_check "...a job of the run, beside the gate and the build" \
-  eval 'grep -qx "    smoke-build passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
-rkt_check "...its own output kept in its log" rkt_not_says "the job's own words"
-rkt_check "...what it built run by rk_after_build, after it" \
-  eval 'test -n "$(hook_line "smoke ran")" && test "$(hook_line "smoke-build ran")" -lt "$(hook_line "after build")" && test -f "$out/$RKT_ASSET"'
-mkdir -p "$rkt_tmp/meets"
-package RKT_MEETS="$rkt_tmp/meets"
-rkt_check "the job and the build side by side, each waiting to see the other start: packages" \
-  eval 'test "$rkt_status" = 0 && test -e "$rkt_tmp/meets/job-started" && test -e "$rkt_tmp/meets/build-started"'
-package RKT_PACKAGE_JOBS=""
-rkt_check "no job: none named, none run" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "==> Building: make" && test -z "$(hook_line "smoke-build ran")"'
-
-echo "package-core: rk_after_build waits for a slow package gate"
+echo "package-core: a package job beside the build, and rk_after_build after a slow gate"
 
 # The package runs in the background, its only gate slow-gate, which ends once
-# this spec creates its file. The spec does that only after the build and the
-# job have ended, the gate has started, and rk_after_build has not run, so
-# nothing here depends on how long anything takes. Usage: slow_gate_ready.
-slow_started="$rkt_tmp/slow-gate-started" slow_go="$rkt_tmp/slow-gate-go"
-slow_gate_ready() {
-  local i=0
-  until grep -qx "build ended" "$RKT_HOOKS" && [ -x "$RKT_SMOKE_DIR/smoke" ] && [ -e "$slow_started" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 600 ] || return 1
-    sleep 0.1
-  done
-}
-: >"$RKT_HOOKS"
-: >"$rkt_tmp/logs/codesign"
-rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}" "${slow_started:?}" "${slow_go:?}"
-(cd "$app" && env RKT_PACKAGE_GATES=slow-gate RKT_GATE_STARTED="$slow_started" RKT_GATE_GO="$slow_go" \
-  bin/package --local --sign adhoc --out "$out") >"$rkt_tmp/out" 2>&1 &
-slow_pid=$!
-slow_ready=true slow_early=false
-slow_gate_ready || slow_ready=false
-[ -z "$(hook_line "after build")" ] || slow_early=true
-: >"$slow_go"
+# this spec says go. The spec does that only once the build and the job have
+# both ended, the gate has started, and rk_after_build has not run, so nothing
+# here depends on how long anything takes. A package that ends first says so.
+package_afresh
+set -m
+(cd "$app" && {
+  status=0
+  env RKT_PACKAGE_GATES=slow-gate RKT_MEETS=1 RKT_TELLS=1 bin/package --local --sign adhoc --out "$out" || status=$?
+  echo ended >&12
+  exit "$status"
+}) </dev/null >"$rkt_tmp/out" 2>&1 &
+rkt_held_run=$!
+set +m
+heard=""
+for _ in 1 2 3; do
+  read -r -t 600 word <&12 || break
+  heard="$heard$word "
+  [ "$word" != ended ] || break
+done
+early="$(hook_line "after build")"
+echo go >&13
 rkt_status=0
-wait "$slow_pid" || rkt_status=$?
+wait "$rkt_held_run" || rkt_status=$?
+rkt_held_run=""
+rkt_check "a job: packages, named before it runs, beside the gate and the build" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make slow-gate" && rkt_says "==> Building: make smoke-build" && test -f "$out/$RKT_ASSET"'
+rkt_check "...a job of the one run with them" eval 'out_line "    smoke-build passed in [0-9]* s" && out_line "3 jobs passed side by side in [0-9]* s"'
+rkt_check "...side by side with the build, each having waited for the other to start" \
+  eval 'test -n "$(hook_line "the job met the build")" && test -n "$(hook_line "the build met the job")"'
+rkt_check "...its own output kept in its log" rkt_not_says "the job's own words"
+rkt_check "...what it built run by rk_after_build, after it" \
+  eval 'test -n "$(hook_line "smoke ran")" && test "$(hook_line "smoke-build ran")" -lt "$(hook_line "after build")"'
 rkt_check "rk_after_build waits for a slow package gate: run once, only after the gate ended" \
-  eval 'test "$slow_ready/$slow_early/$rkt_status" = true/false/0 && test -n "$(hook_line "slow-gate ended")" \
-    && test "$(hook_line "slow-gate ended")" -lt "$(hook_line "after build")" && test "$(grep -c "^after build$" "$RKT_HOOKS")" = 1 \
-    && test "$(hook_line "build ended")" -lt "$(hook_line "after build")" \
-    || { sed "s/^/        /" "$rkt_tmp/out" "$RKT_HOOKS" >&2; false; }'
+  eval 'case "$heard" in *build*) ;; *) false ;; esac && case "$heard" in *job*gate* | *gate*job*) ;; *) false ;; esac \
+    && test -z "$early" && test -n "$(hook_line "slow-gate ended")" && test "$(hook_line "slow-gate ended")" -lt "$(hook_line "after build")" \
+    && test "$(hook_line "build ended")" -lt "$(hook_line "after build")" && test "$(hooked "after build")" = 1'
 
 echo "package-core: a package job that fails"
 
-package RKT_JOB_FAILS=1
+package RKT_PACKAGE_GATES="" RKT_JOB_FAILS=1
 rkt_check "a failing job: exits 1, naming it" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: smoke-build failed; nothing was packaged or signed."'
 rkt_check "...its log shown" rkt_says "the job's own words"
 rkt_check "...rk_after_build never run" eval 'test -z "$(hook_line "after build")"'
-rkt_check "...nothing signed, nothing written" \
-  eval '! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
+unsigned() { [[ "$(<"$rkt_tmp/logs/codesign")" != *--sign* ]] && test ! -e "$out/$RKT_ASSET"; }
+rkt_check "...nothing signed, nothing written" unsigned
 
 echo "package-core: an app whose whole build is package jobs"
 
 whole=(RKT_WHOLE=1 RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS="build-tool build-viewer")
 # Whether the archive holds what the two builds made, and nothing changed.
 whole_archive() {
-  tar -tzf "$out/$RKT_ASSET" >"$rkt_tmp/listed" && grep -qx "sample-tool/bin/sample-tool" "$rkt_tmp/listed" \
-    && grep -qx "sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper" "$rkt_tmp/listed" \
-    && tar -xzOf "$out/$RKT_ASSET" sample-tool/manifest.json | grep -qx '  "dirty": false,'
+  tar -xzf "$out/$RKT_ASSET" -C "$rkt_tmp/$1" && test -f "$rkt_tmp/$1/sample-tool/bin/sample-tool" \
+    && test -f "$rkt_tmp/$1/sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper" \
+    && [[ "$(<"$rkt_tmp/$1/sample-tool/manifest.json")" == *'"dirty": false,'* ]]
 }
+mkdir -p "$rkt_tmp/listed" "$rkt_tmp/nested"
 package "${whole[@]}"
 rkt_check "rk_build only printing their paths: packages what they made" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer" && whole_archive'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer" && whole_archive listed'
 rkt_check "...each a job of the one run, with rk_build's" \
-  eval 'grep -qx "    build-tool passed in [0-9]* s" "$rkt_tmp/out" && grep -qx "    build-viewer passed in [0-9]* s" "$rkt_tmp/out" \
-    && grep -qx "3 jobs passed side by side in [0-9]* s" "$rkt_tmp/out"'
-mkdir -p "$rkt_tmp/hold"
-package "${whole[@]}" RKT_HOLD="$rkt_tmp/hold" RKT_VIEWER_FAILS=1
+  eval 'out_line "    build-tool passed in [0-9]* s" && out_line "    build-viewer passed in [0-9]* s" && out_line "3 jobs passed side by side in [0-9]* s"'
+package "${whole[@]}" RKT_HOLD=1 RKT_VIEWER_FAILS=1
+# The output's last line, and how many of its lines are like PATTERN.
+last_line() { local line last=""; while IFS= read -r line; do last="$line"; done <"$rkt_tmp/out"; echo "$last"; }
+# shellcheck disable=SC2053 # a pattern
+how_many() { local line n=0; while IFS= read -r line; do [[ $line != $1 ]] || n=$((n + 1)); done <"$rkt_tmp/out"; echo "$n"; }
 rkt_check "one failing: exits 1, naming it, not rk_build" \
-  eval 'test "$rkt_status" = 1 && test "$(tail -1 "$rkt_tmp/out")" = "bin/package: build-viewer failed; nothing was packaged or signed."'
+  eval 'test "$rkt_status" = 1 && test "$(last_line)" = "bin/package: build-viewer failed; nothing was packaged or signed."'
 rkt_check "...the other stopped at once, never run to its end" \
-  eval 'grep -qx "    build-tool stopped after [0-9]* s" "$rkt_tmp/out" && test -z "$(hook_line "build-tool held to its end")"'
+  eval 'out_line "    build-tool stopped after [0-9]* s" && test -z "$(hook_line "build-tool held to its end")"'
 rkt_check "...named once with its log, and no other log shown" \
-  eval 'test "$(grep -c "^--- .* failed; its log" "$rkt_tmp/out")" = 1 && grep -q "^--- build-viewer failed; its log, " "$rkt_tmp/out" \
-    && test "$(grep -c "the viewer'"'"'s own words" "$rkt_tmp/out")" = 1'
+  eval 'test "$(how_many "--- * failed; its log*")/$(how_many "--- build-viewer failed; its log, *")/$(how_many "*the viewer'"'"'s own words*")" = 1/1/1'
 rkt_check "...rk_after_build never run, nothing signed or written" \
-  eval 'test -z "$(hook_line "after build")" && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"'
-package "${whole[@]}" RKT_STRAY=build/nothing
+  eval 'test -z "$(hook_line "after build")" && unsigned'
+# Its job builds something else than the paths it prints.
+package RKT_WHOLE=1 RKT_PACKAGE_GATES=""
 rkt_check "rk_build naming a path no job made: refused once the jobs have ended, nothing written" \
-  eval 'test "$rkt_status" = 1 && rkt_says "    build-viewer passed in" && test ! -e "$out/$RKT_ASSET" \
-    && rkt_says "bin/package: the app'"'"'s build named build/nothing, which is no built binary or .app bundle."'
+  eval 'test "$rkt_status" = 1 && rkt_says "    smoke-build passed in" && test ! -e "$out/$RKT_ASSET" \
+    && rkt_says "bin/package: the app'"'"'s build named build/sample-tool, which is no built binary or .app bundle."'
 package RKT_WHOLE=nested RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS=""
 rkt_check "an app that runs its builds through a runner of its own inside rk_build: packages as before" \
-  eval 'test "$rkt_status" = 0 && whole_archive && grep -qx "2 jobs passed side by side in [0-9]* s" "$rkt_tmp/out" \
-    && grep -qx "1 job passed side by side in [0-9]* s" "$rkt_tmp/out"'
-
-echo "package-core: what RK_PACKAGE_JOBS refuses"
-
-for bad in build releasekit-update "-n" "a/b"; do
-  package RKT_PACKAGE_JOBS="smoke-build $bad"
-  rkt_check "RK_PACKAGE_JOBS naming '$bad': refused, exit 2, nothing built" \
-    eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_PACKAGE_JOBS takes make targets other than build and releasekit-update, not '"'"'$bad'"'"'" && test ! -s "$RKT_HOOKS"'
-done
-package RKT_PACKAGE_JOBS="smoke-build smoke-build"
-rkt_check "a job named twice: refused, exit 2" \
-  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_PACKAGE_JOBS names smoke-build twice, or as one of RK_PACKAGE_GATES too"'
-package RKT_PACKAGE_JOBS="syntax"
-rkt_check "a job that is also a gate: refused, exit 2" \
-  eval 'test "$rkt_status" = 2 && rkt_says "bin/package: RK_PACKAGE_JOBS names syntax twice, or as one of RK_PACKAGE_GATES too"'
+  eval 'test "$rkt_status" = 0 && whole_archive nested && out_line "2 jobs passed side by side in [0-9]* s" && out_line "1 job passed side by side in [0-9]* s"'
 
 rkt_done package-jobs-run-spec

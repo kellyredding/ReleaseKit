@@ -11,7 +11,9 @@
 # its real path, and the run's shared folder, gone after; SPEC_SPLIT reaching
 # no process; the times kept from a clean run alone, five at most; a failing
 # example, a process that dies, and a run that ran other than every listed
-# example once, each failing the run though the count matches; one process a
+# example once, each failing the run though the count matches; no spec program
+# but the one this run built, whatever the shell sets, and one run at a time in
+# a build folder, which nothing a spec leaves running holds up; one process a
 # plain run once its dry run listed an example, and failing when none is; a
 # TERM or a HUP to the splitter alone, mid-run or mid-dry-run, and a Ctrl-C,
 # each stopping every process, removing the run's folder, saying what it
@@ -50,13 +52,14 @@ app="$rkt_tmp/app"
 tool="$app/tool"
 splitter="../vendor/ReleaseKit/bin/spec-split"
 mkdir -p "$app/vendor/ReleaseKit/bin" "$app/vendor/ReleaseKit/scripts" "$tool/spec/nested"
-cp "$rkt_root/bin/spec-split" "$app/vendor/ReleaseKit/bin/"
-cp "$rkt_root/scripts/side-by-side.sh" "$app/vendor/ReleaseKit/scripts/"
+cp "$rkt_root/bin/spec-split" "$rkt_root/bin/clean-env" "$app/vendor/ReleaseKit/bin/"
+cp "$rkt_root"/scripts/*.sh "$app/vendor/ReleaseKit/scripts/"
 printf '%s\n' 'describe "a" do' '  it "one"' '  it "two"' '  it "looped" # times=3' 'end' >"$tool/spec/a_spec.cr"
 printf '%s\n' 'describe "b" do' '  it "uno"' '  it "dos"' 'end' >"$tool/spec/b_spec.cr"
 printf '%s\n' 'describe "c" do' '  it "eins"' 'end' >"$tool/spec/nested/c_spec.cr"
 printf '%s\n' '.PHONY: dev broken' 'dev:' $'\t@"$(RKT_BESIDE)"' 'broken:' $'\t@echo "broken\'s own words"; exit 3' \
   >"$tool/Makefile"
+ln -s tool "$app/linked"
 # Folders with no examples, and with no spec file at all.
 mkdir -p "$app/empty/spec" "$app/nospecs/spec" "$app/nospecfolder"
 printf '%s\n' 'describe "nothing" do' 'end' >"$app/empty/spec/empty_spec.cr"
@@ -64,7 +67,9 @@ durations="$tool/build/spec-split/durations.tsv"
 
 # crystal build -o OUT FILE...: notes its start, fails with RKT_CRYSTAL_FAILS,
 # waits with RKT_BOTH until the build beside it has started (30 s at most,
-# against a hang), then writes OUT, the stand-in spec binary for FILE....
+# against a hang), then writes OUT, the stand-in spec binary for FILE.... With
+# --no-codegen in CRYSTAL_OPTS, or RKT_WRITES_NOTHING, it passes and writes
+# nothing, as Crystal does. RKT_BUILD_HOLD holds it as RKT_HOLD does a spec.
 cat >"$rkt_tmp/bin/crystal" <<'EOF'
 #!/bin/bash
 set -eu
@@ -73,6 +78,7 @@ echo "crystal $*" >>"$RKT_CALLS"
 out="$3"
 shift 3
 echo "crystal started" >>"$RKT_RUNS"
+[ -z "${RKT_CACHE_SEEN:-}" ] || echo "${CRYSTAL_CACHE_DIR:-}" >"$RKT_CACHE_SEEN"
 if [ -n "${RKT_CRYSTAL_FAILS:-}" ]; then
   echo "Error: the stand-in's own compile error"
   exit 1
@@ -84,9 +90,14 @@ if [ -n "${RKT_BOTH:-}" ]; then
     sleep 0.1
   done
 fi
+if [ -n "${RKT_BUILD_HOLD:-}" ]; then
+  deadline=$((SECONDS + 60))
+  while [ ! -e "$RKT_RELEASE" ] && [ -e "$RKT_RUNS" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.1; done
+fi
+case " ${CRYSTAL_OPTS:-} ${RKT_WRITES_NOTHING:+--no-codegen} " in *" --no-codegen "*) exit 0 ;; esac
 {
   echo '#!/bin/bash'
-  printf 'exec %q' "$RKT_STANDIN"
+  printf 'exec %q %q' "$RKT_STANDIN" "$PWD"
   printf ' %q' "$@"
   echo ' -- "$@"'
 } >"$out"
@@ -100,6 +111,7 @@ cat >"$rkt_tmp/beside" <<'EOF'
 #!/bin/bash
 set -eu
 echo "dev started" >>"$RKT_RUNS"
+[ -z "${CRYSTAL_OPTS:-}" ] || echo "dev was given CRYSTAL_OPTS" >>"$RKT_RUNS"
 if [ -n "${RKT_BOTH:-}" ]; then
   deadline=$((SECONDS + 30))
   for awaited in "crystal started" "crystal ended"; do
@@ -109,12 +121,14 @@ if [ -n "${RKT_BOTH:-}" ]; then
     done
   done
 fi
+if [ -n "${RKT_LEAVES:-}" ]; then sleep 60 >/dev/null 2>&1 & echo "$!" >>"$RKT_LEFT"; fi
 mkdir -p build
 echo "the program" >build/program
 echo "dev ended" >>"$RKT_RUNS"
 EOF
-# The spec binary, run as FILE... -- WORD..., as the stand-in crystal writes
-# it. An example is each line holding `it "NAME"`, at its FILE:LINE, and
+# The spec binary, run as FOLDER FILE... -- WORD..., as the stand-in crystal
+# writes it, FOLDER where it was compiled: as with Crystal, --location finds an
+# example only from a folder named the same. An example is each line holding `it "NAME"`, at its FILE:LINE, and
 # `# times=K` makes K of them there, as a loop does; each took 0.25 s, by its
 # report. Without --location it runs every example, with it those at the
 # places given; --dry-run lists them and runs none, its report without times.
@@ -124,9 +138,13 @@ EOF
 # RKT_HOLD holds every run but a dry one, and RKT_DRY_HOLD the dry run, each
 # noting "held" first, until RKT_RELEASE is there or RKT_RUNS has gone with
 # the spec's folder (60 s at most, against a hang): only a stop ends it sooner.
+# With RKT_LEAVES every run, and the build beside it, leaves a process running,
+# its pid in RKT_LEFT.
 cat >"$rkt_tmp/standin" <<'EOF'
 #!/bin/bash
 set -u
+compiled="$1"
+shift
 files=()
 while [ "$1" != -- ]; do
   files+=("$1")
@@ -142,11 +160,13 @@ while [ $# -gt 0 ]; do
     *) echo "Error: unknown option: $1" >&2; exit 1 ;;
   esac
 done
+[ "$locations" = " " ] || [ "$compiled" = "$PWD" ] || locations=" nowhere "
 program=no
 [ ! -f build/program ] || program=yes
 printf 'dry=%s\ntmpdir=%s\nshared=%s\nsplit=%s\nprogram=%s\nlocations=%s\n' "$dry" "${TMPDIR:-}" \
   "${RK_SPEC_SHARED_DIR:-}" "${SPEC_SPLIT:-}" "$program" "$locations" >"$RKT_STANDIN_LOGS/$$.run"
 echo "spec ran" >>"$RKT_RUNS"
+if [ -n "${RKT_LEAVES:-}" ]; then sleep 60 >/dev/null 2>&1 & echo "$!" >>"$RKT_LEFT"; fi
 if { $dry && [ -n "${RKT_DRY_HOLD:-}" ]; } || { ! $dry && [ -n "${RKT_HOLD:-}" ]; }; then
   echo held >>"$RKT_RUNS"
   deadline=$((SECONDS + 60))
@@ -256,7 +276,9 @@ EOF
 chmod +x "$rkt_tmp/bin/crystal" "$rkt_tmp/beside" "$rkt_tmp/standin"
 export RKT_RUNS="$rkt_tmp/runs" RKT_CALLS="$rkt_tmp/calls" RKT_STANDIN="$rkt_tmp/standin" \
   RKT_STANDIN_LOGS="$rkt_tmp/standin-logs" RKT_BESIDE="$rkt_tmp/beside" RKT_RELEASE="$rkt_tmp/release" \
-  TMPDIR="$rkt_short"
+  RKT_LEFT="$rkt_tmp/left" TMPDIR="$rkt_short"
+# What the stand-in crystal reads, let through clean-env.
+export RK_CLEAN_KEEP="RKT_RUNS RKT_CALLS RKT_STANDIN RKT_RELEASE RKT_BOTH RKT_CRYSTAL_FAILS RKT_WRITES_NOTHING RKT_BUILD_HOLD"
 # TMPDIR as written, through the link /tmp is, and its real path, which each
 # process's TMPDIR is made under.
 real_tmp="$(cd "$TMPDIR" && pwd -P)"
@@ -388,6 +410,30 @@ split_signalled() {
   done
 }
 
+# The splitter in the background, its output in the file OUT; sets split_pid.
+# Usage: split_behind OUT [VAR=VALUE]... -- WORD...
+split_behind() {
+  local out="$1" vars=()
+  shift
+  while [ "$1" != -- ]; do
+    vars+=("$1")
+    shift
+  done
+  shift
+  (cd "$tool" && exec env ${vars[@]+"${vars[@]}"} "$shell" "$splitter" "$@") >"$out" 2>&1 &
+  split_pid=$!
+}
+# Whether no process holds the run's lock.
+lock_free() { /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, 6) ? 0 : 1)' "$tool/build/.spec-split.lock"; }
+# One process's lock is let go a moment after it ends.
+lock_soon_free() {
+  local n
+  for n in $(seq 50); do ! lock_free || return 0; sleep 0.1; done
+  return 1
+}
+builds_started() { test "$(grep -cx "crystal started" "$RKT_RUNS")" -ge "$1"; }
+waits() { grep -qx "Waiting for another spec run in this checkout" "$rkt_tmp/second"; }
+
 for shell in "${rkt_shells[@]}"; do
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
   rm -rf "${tool:?}/build"
@@ -443,6 +489,11 @@ for shell in "${rkt_shells[@]}"; do
   split -- --processes 2
   rkt_check "$v: five runs kept at most, the oldest dropped" \
     eval 'test "$rkt_status" = 0 && test "$(kept spec/a_spec.cr:2)" = "0.25 1 2 3 4"'
+
+  echo "spec-split ($v): the tool's folder reached through a link"
+  split_at "$app/linked" -- --processes 2
+  rkt_check "$v: passes, each example where --location looks for it" \
+    eval 'test "$rkt_status" = 0 && rkt_says "8 examples in 2 processes, "'
 
   echo "spec-split ($v): a file kept whole"
   rm -f "${durations:?}"
@@ -516,6 +567,93 @@ for shell in "${rkt_shells[@]}"; do
   # The spec build may end first, or be stopped by the failure.
   rkt_check "$v: ...the builds' last line naming it" \
     grep -qE '^1 of 2 jobs failed side by side in [0-9]+ s: broken(; stopped: spec-binary)?\. Logs: ' "$rkt_tmp/out"
+
+  echo "spec-split ($v): no old spec program, whatever the shell sets"
+  split -- --processes 2
+  printf '%s\n' 'describe "later" do' '  it "added since"' 'end' >"$tool/spec/later_spec.cr"
+  split CRYSTAL_OPTS=--no-codegen CC=/usr/bin/false -- --processes 2
+  rkt_check "$v: CRYSTAL_OPTS=--no-codegen and a spec added since the last run: built and run, never the last build passing" \
+    eval 'test "$rkt_status" = 0 && rkt_says "==> Running 9 examples as 2 processes side by side"'
+  split CRYSTAL_OPTS=--no-codegen -- --processes 2 --beside dev
+  rkt_check "$v: ...nor does the build beside it get it, whose old program the specs would run" \
+    eval 'test "$rkt_status" = 0 && grep -qx "dev ended" "$RKT_RUNS" && ! grep -q "given CRYSTAL_OPTS" "$RKT_RUNS"'
+  for n in 2 1; do
+    split -- --processes 2
+    split RKT_WRITES_NOTHING=1 -- --processes "$n"
+    rkt_check "$v: a crystal that passes and writes nothing, --processes $n: fails, 1, saying so, no spec run" \
+      eval 'test "$rkt_status" = 1 && rkt_says "crystal passed but wrote no spec program" && test "$(runs)" = 0'
+  done
+  split -- --processes 2
+  split RKT_CRYSTAL_FAILS=1 -- --processes 2
+  rkt_check "$v: a build that fails leaves no spec program" test "$rkt_status" = 1 -a ! -e "$tool/build/spec-all"
+  rm -f "${tool:?}/spec/later_spec.cr"
+  split CRYSTAL_CACHE_DIR="$rkt_tmp/own-cache" RK_CLEAN_KEEP="$RK_CLEAN_KEEP RKT_CACHE_SEEN" RKT_CACHE_SEEN="$rkt_tmp/cache-seen" -- --processes 2
+  rkt_check "$v: the compiler's cache is the caller's" \
+    eval 'test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/cache-seen")" = "$rkt_tmp/own-cache"'
+
+  echo "spec-split ($v): one run at a time in a build folder"
+  : >"$RKT_RUNS"
+  rm -rf "${RKT_RELEASE:?}"
+  split_behind "$rkt_tmp/first" RKT_BUILD_HOLD=1 -- --processes 2
+  first=$split_pid
+  rkt_await builds_started 1
+  split_behind "$rkt_tmp/second" RKT_BUILD_HOLD=1 -- --processes 2
+  second=$split_pid
+  rkt_await eval 'waits || builds_started 2'
+  rkt_check "$v: a second run says it waits, and builds nothing meanwhile" eval 'waits && ! builds_started 2'
+  printf '%s\n' 'describe "later" do' '  it "added while it waits"' 'end' >"$tool/spec/later_spec.cr"
+  : >"$RKT_RELEASE"
+  rkt_check "$v: ...both pass" eval 'wait "$first" && wait "$second"'
+  rkt_check "$v: ...the second's build after the first's last spec" \
+    awk '/^crystal started$/ { b++ } /^spec ran$/ { if (b == 1) a++ } END { exit !(b == 2 && a == 3) }' "$RKT_RUNS"
+  rkt_check "$v: ...of the spec files there are by then, one added as it waited among them" \
+    grep -qx "==> Running 9 examples as 2 processes side by side" "$rkt_tmp/second"
+  rm -f "${tool:?}/spec/later_spec.cr"
+  : >"$RKT_RUNS"
+  rm -rf "${RKT_RELEASE:?}"
+  split_behind "$rkt_tmp/first" RKT_HOLD=1 -- --processes 1
+  first=$split_pid
+  rkt_await grep -qx held "$RKT_RUNS"
+  split_behind "$rkt_tmp/second" -- --processes 1
+  second=$split_pid
+  rkt_await eval 'waits || builds_started 2'
+  rkt_check "$v: one process: a second waits while the first's specs run, never building under them" \
+    eval 'waits && ! builds_started 2'
+  : >"$RKT_RELEASE"
+  rkt_check "$v: ...and both pass" eval 'wait "$first" && wait "$second"'
+  # Killed, a run can't stop its build, which goes on writing.
+  : >"$RKT_RUNS"
+  rm -rf "${RKT_RELEASE:?}"
+  split_behind "$rkt_tmp/first" RKT_BUILD_HOLD=1 -- --processes 2
+  first=$split_pid
+  rkt_await builds_started 1
+  { kill -KILL "$first"; wait "$first" || true; } 2>/dev/null
+  split_behind "$rkt_tmp/second" RKT_BUILD_HOLD=1 -- --processes 2
+  second=$split_pid
+  rkt_await eval 'waits || builds_started 2'
+  rkt_check "$v: a run killed outright: its build, still going, holds the next one up" eval 'waits && ! builds_started 2'
+  kill -TERM "$second"
+  status=0
+  { wait "$second" || status=$?; } 2>/dev/null
+  rkt_check "$v: TERM as it waits: ends by it (143), nothing built" eval 'test "$status" = 143 && ! builds_started 2'
+  : >"$RKT_RELEASE"
+  rkt_await lock_free
+  rm -f "${tool:?}/build/.spec-split.lock"
+  mkdir "$tool/build/.spec-split.lock"
+  split -- --processes 2
+  rkt_check "$v: a lock that can't be taken: refused, 2, nothing built" \
+    eval 'test "$rkt_status" = 2 && rkt_says "couldn'"'"'t lock build/.spec-split.lock" && nothing_built'
+  split -- --processes 2 8>"$rkt_tmp/another-lock"
+  rkt_check "$v: ...though the caller holds a descriptor 8 of its own" \
+    eval 'test "$rkt_status" = 2 && rkt_says "couldn'"'"'t lock build/.spec-split.lock" && nothing_built'
+  rmdir "$tool/build/.spec-split.lock"
+  for n in 2 1; do
+    : >"$RKT_LEFT"
+    split RKT_LEAVES=1 -- --processes "$n" --beside dev
+    rkt_check "$v: what a spec, its dry run and the build beside it leave running doesn't hold the next run up, --processes $n" \
+      eval 'test "$rkt_status" = 0 && test "$(awk "END { print NR }" "$RKT_LEFT")" -ge 3 && lock_soon_free'
+    while IFS= read -r left; do kill "$left" 2>/dev/null || true; done <"$RKT_LEFT"
+  done
 
   echo "spec-split ($v): one process"
   rm -f "${durations:?}"

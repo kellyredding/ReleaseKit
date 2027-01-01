@@ -19,8 +19,9 @@
 #   vendor/ReleaseKit/bin/spec-split [--processes N] [--beside TARGET]...
 #       [--together FILE]... [--build-dir DIR] [--tmpdir DIR]
 #
-# Builds, the dry run and processes run through scripts/side-by-side.sh, each
-# in a process group of its own. Exit 0 every process passed and every listed
+# Another run in the same build folder waits its turn. Builds, the dry run and
+# processes run through scripts/side-by-side.sh, each in a process group of its
+# own. Exit 0 every process passed and every listed
 # example ran once; 1 a build or a process failed, the processes ran other
 # than every listed example once, or the dry run failed or listed none; 2 it
 # couldn't run them; one process, the spec binary's own status; an interrupt
@@ -32,6 +33,8 @@ set -euo pipefail
 rksp_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/../scripts/side-by-side.sh
 . "$rksp_kit/scripts/side-by-side.sh"
+# shellcheck source=SCRIPTDIR/../scripts/lock.sh
+. "$rksp_kit/scripts/lock.sh"
 
 rksp_usage() {
   echo "usage: spec-split [--processes N] [--beside TARGET]... [--together FILE]... [--build-dir DIR] [--tmpdir DIR]" >&2
@@ -79,9 +82,14 @@ rksp_build="${rksp_build%/}"
 [ -n "$rksp_build" ] || rksp_refuse "the build folder can't be empty or /"
 command -v crystal >/dev/null 2>&1 || rksp_refuse "crystal isn't on PATH, so the specs can't be built"
 [ -d spec ] || rksp_refuse "there's no spec folder in $(pwd): run it from the folder that holds spec/"
-rksp_files=()
-while IFS= read -r rksp_file; do rksp_files+=("$rksp_file"); done < <(find spec -name '*_spec.cr' | LC_ALL=C sort)
-[ "${#rksp_files[@]}" -gt 0 ] || rksp_refuse "spec/ in $(pwd) holds no *_spec.cr file"
+# Every spec file there now, in rksp_files. Usage: rksp_find
+rksp_find() {
+  local rksp_file
+  rksp_files=()
+  while IFS= read -r rksp_file; do rksp_files+=("$rksp_file"); done < <(find spec -name '*_spec.cr' | LC_ALL=C sort)
+  [ "${#rksp_files[@]}" -gt 0 ] || rksp_refuse "spec/ in $(pwd) holds no *_spec.cr file"
+}
+rksp_find
 for rksp_file in ${rksp_together[@]+"${rksp_together[@]}"}; do
   rksp_found=false
   for rksp_spec in "${rksp_files[@]}"; do
@@ -109,6 +117,11 @@ rksp_binary="$rksp_build/spec-all"
 rksp_logs="$rksp_build/spec-split"
 rksp_durations="$rksp_logs/durations.tsv"
 mkdir -p "$rksp_logs"
+rk_lock "$rksp_build/.spec-split.lock" "spec run" || exit 2
+# Again, since the files may have changed while it waited.
+rksp_find
+# Gone first, so no spec runs on an older one.
+rm -f "${rksp_binary:?}"
 rm -f "${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out"
 
 # The run's folder, once made, goes however the run ends: at its exit, and on
@@ -156,12 +169,17 @@ rksp_quietly() {
 
 # The builds, side by side: the spec binary, and each --beside target. A spec
 # binary only names the program it runs, so no spec starts until both are
-# built, and none runs a stale one.
+# built, and none runs a stale one. Crystal gets clean-env's short list: with
+# --no-codegen in CRYSTAL_OPTS, say, it passes and writes nothing, here and in
+# the app's own build. PWD too, since it names each spec by the folder PWD
+# gives, as --location then looks for it: without, a run through a link finds none.
 rk_job() {
   if [ "$1" = spec-binary ]; then
-    crystal build -o "$rksp_binary" "${rksp_files[@]}"
+    "$rksp_kit/bin/clean-env" PWD="$PWD" ${CRYSTAL_CACHE_DIR:+CRYSTAL_CACHE_DIR="$CRYSTAL_CACHE_DIR"} \
+      crystal build -o "$rksp_binary" "${rksp_files[@]}"
+    [ -s "$rksp_binary" ] || { echo "crystal passed but wrote no spec program"; return 1; }
   else
-    make --no-print-directory "$1"
+    env -u CRYSTAL_OPTS make --no-print-directory "$1" 8>&-
   fi
 }
 rksp_said="==> Building the specs (${#rksp_files[@]} files) into $rksp_binary"
@@ -274,9 +292,9 @@ if [ "$rksp_n" != 1 ]; then
 fi
 rk_job() {
   if [ -n "$rksp_run" ]; then
-    TMPDIR="$rksp_run/list/" "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml"
+    TMPDIR="$rksp_run/list/" "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml" 8>&-
   else
-    "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml"
+    "$rksp_binary" --dry-run --junit_output "$rksp_logs/examples.xml" 8>&-
   fi
 }
 rksp_quietly dry-run
@@ -304,6 +322,12 @@ fi
 
 if [ "$rksp_n" = 1 ]; then
   echo "==> Running the specs as one process: $rksp_binary"
+  # The specs run in this process, which gives the lock up, so that nothing they
+  # leave running holds it: a process beside it, no child of theirs, keeps it
+  # until this one ends.
+  (/bin/sh -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done' _ "$$" </dev/null >/dev/null 2>&1 &)
+  # Closed on its own: MEASURED, bash 3.2 hands `exec PROGRAM 8>&-` a copy, as fd 10.
+  exec 8>&-
   exec "$rksp_binary"
 fi
 cut -f1 "$rksp_run/listed" >"$rksp_run/places"
@@ -368,7 +392,7 @@ rk_job() {
     echo "0 examples, 0 failures, 0 errors, 0 pending (none dealt)"
     return 0
   fi
-  TMPDIR="$rksp_run/$rksp_shard/" "$rksp_binary" --junit_output "$rksp_logs/shard$rksp_shard.xml" "${rksp_args[@]}"
+  TMPDIR="$rksp_run/$rksp_shard/" "$rksp_binary" --junit_output "$rksp_logs/shard$rksp_shard.xml" "${rksp_args[@]}" 8>&-
 }
 rksp_names=()
 rksp_i=0

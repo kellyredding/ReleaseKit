@@ -743,6 +743,15 @@ says how in its README commit.
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or
   the kit's caches, and are rewritten by rename, from a clean run alone.
+- `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
+  9, and every child inherits it, on purpose: a build outlives a run that was
+  killed, and goes on writing where the next one would. So what runs an app's
+  own code from under it, a spec or another make target, is started with
+  `8>&-`: a service that code leaves running would hold every later run up. One
+  process's specs run in the splitter's own process, by `exec`, for its status,
+  its signals and its terminal, so a small loop beside it holds the lock until
+  that process ends; started from a subshell, it is no child of the specs' to
+  find.
 - `rk_after_build` runs once `rk_side_by_side` has returned with every job
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and

@@ -115,6 +115,13 @@ An app moving from 0.11 changes what this touches:
   never lost when its output is a file or a pipe, and the helper starts with
   `SIGPIPE` at its default even when whatever started the app ignores it. An
   app in another language changes nothing.
+- **`bin/spec-split` never runs a spec program from an earlier run** ("Splitting
+  a Crystal app's specs"). Under 0.11, with `CRYSTAL_OPTS=--no-codegen` set,
+  Crystal built nothing and passed, and so did the specs, on the program the
+  last run left. Crystal is now given `bin/clean-env`'s short list, and a second
+  run in the same build folder waits for the first. A build that reads a
+  variable of the app's own names it in `RK_CLEAN_KEEP`; any other app changes
+  nothing.
 
 ### What 0.11.0 breaks
 
@@ -4139,7 +4146,13 @@ In order:
    side by side"), each with a log of its own in `DIR/spec-split/`, the
    first failure stopping the rest and its log shown. No spec runs until
    every one has passed, so a spec that runs the app's own program never
-   runs one older than the sources.
+   runs one older than the sources. The last run's `DIR/spec-all` is removed
+   first, and a `crystal` that passes and writes none fails the run. Crystal
+   is given `bin/clean-env`'s short list and the caller's `CRYSTAL_CACHE_DIR`,
+   so a `CRYSTAL_OPTS` in the shell changes nothing it builds, and each `TARGET`
+   is made without one. A second run in the same `DIR` says `Waiting for another
+   spec run in this checkout` before any of this, waits until the first has
+   ended, and then runs the spec files there are by then.
 2. **The listing:** a dry run, `DIR/spec-all --dry-run --junit_output
    DIR/spec-split/examples.xml`, through the kit's runner, its output in
    `DIR/spec-split/dry-run.log`, lists every example, its place `FILE:LINE`

@@ -322,6 +322,67 @@ holding() {
   return 1
 }
 
+# rkt_in_shell and rkt_in_shell_exec with no bash started: the script in a fork of
+# this shell made like a new one (in-fork.sh), since an install apiece is hundreds
+# of starts. For a spec that sources that and calls rkt_half_shell, so its shell
+# is the bash a case names. The installer's lock is answered without its perl
+# too, but while $rkt_tmp/two is there: another install may hold it then.
+# Usage: install_core_forks, after install_core_keeps_setup
+install_core_forks() {
+  rkt_fork_dir="" rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
+  mkfifo "$rkt_tmp/pid"
+  exec 14<>"$rkt_tmp/pid"
+  printf 'rkt_two=%q\n' "$rkt_tmp/two" >>"$signing"
+  rkt_text >>"$signing" <<'EOF'
+# Where no other holds it, what the real one answers on an open fd 9.
+/usr/bin/perl() {
+  if [ ! -e "$rkt_two" ] && [ "$*" = '-e open(my $d, "<&=", 9) or exit 2; exit(flock($d, 6) ? 0 : 1)' ]; then
+    { : <&9; } 2>/dev/null
+  else
+    rkt_real /usr/bin/perl "$@"
+  fi
+}
+EOF
+  # What the fork runs once it is like a new shell: the stand-ins, then the script.
+  # shellcheck disable=SC2329 # rkt_fork_as_new calls it
+  rkt_installs() {
+    # The one the file tools make files under.
+    rkt_umask="$(builtin umask)"
+    # shellcheck source=/dev/null
+    [ -z "$1" ] || . "$1"
+    rkt_script="$2"
+    shift 2
+    # shellcheck source=/dev/null
+    . "$rkt_script" "$@"
+  }
+  # shellcheck disable=SC2329 # the specs call it
+  rkt_in_shell_exec() {
+    [ "$1" -ef "$BASH" ] || { echo "install_core_forks: $1 is not the bash forked" >&2; exit 70; }
+    local rkt_home="$2" rkt_path="$3"
+    shift 3
+    rkt_fork_as_new "$PWD" -i HOME="$rkt_home" PATH="$rkt_tmp/own-rm:$rkt_path" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+      -- rkt_installs "$@"
+    exit
+  }
+  # As in-shell.sh's, returning once every process the script started has ended,
+  # by the end of a pipe they hold (17). rkt_self is the script's pid, which a
+  # stop kills, read from a fifo since bash 3.2 can't name a fork's own.
+  # shellcheck disable=SC2034,SC2329 # rkt_self is for a stand-in, and the specs call it
+  rkt_in_shell() {
+    rkt_status="$({
+      (read -r rkt_self <&14; rkt_in_shell_exec "$@") >"$rkt_tmp/out" 2>&1 </dev/null &
+      echo "$!" >&14
+      ended=0
+      wait "$!" 2>/dev/null || ended=$?
+      echo "$ended"
+    } 17>&1)"
+    # One killed as it waited never took its mark back, and what it asked of the
+    # file tools last is done once they answer this.
+    : >|"$rkt_waiting"
+    rkt_tool stat -f %Lp "$rkt_tmp" >/dev/null
+  }
+}
+
 # Each path, what it is, its mode and what a link names, so nothing is left
 # over and nothing is of another kind. Usage: shapes FOLDER
 shapes() { rkt_tool listed '%N %HT %Lp %Y' "$1"; }

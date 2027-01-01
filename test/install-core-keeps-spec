@@ -5,14 +5,17 @@
 # Which installs keep one, push one out or leave both; going back, forward and
 # back again; an install that fails; packages kept by hand; an installer that
 # keeps nothing in between; another install running; no room; and the names an
-# app can't list. Every installer runs under /bin/bash and the bash running this, a
-# process of its own with its tools as functions (lib/in-shell.sh), but for the one
-# piped in, which every real tool serves. An install stopped partway, or beside
-# another at each step, is install-core-stopped-spec's. The setup is
-# lib/install-core-setup.sh.
+# app can't list. Every installer runs under /bin/bash and the bash running this,
+# its tools as functions (lib/in-shell.sh), in a fork of the half that is that
+# bash (lib/in-fork.sh), but for the one piped in, which every real tool serves.
+# An install stopped partway, or beside another at each step, is
+# install-core-stopped-spec's. The setup is lib/install-core-setup.sh.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-keeps-spec.XXXXXX")"
 # `command`, since the function ends this shell when the file tools have ended.
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -28,6 +31,7 @@ rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 install_core_keeps_setup
+install_core_forks
 
 failing='rk_before_record() { [ ! -e "$HOME/fail" ]; }'
 for b in aaa bbb ccc; do build "$b" signed "$failing"; done
@@ -138,15 +142,17 @@ linked() {
 # Everything in a folder, to tell whether it was touched. Usage: as_it_is FOLDER
 as_it_is() { rkt_tool listed '%N %i %Fm %z %Lp' "$1"; }
 # Holds the lock an install takes, as one still running does, until let_go, or the
-# word to end that $ends gives. Usage: another_runs
+# word to end that $ends gives; ran_out waits for that end. Usage: another_runs
 another_runs() {
+  : >"$rkt_tmp/two"
   /usr/bin/perl -e '$| = 1; alarm 600; my ($d, $end);
     unless (open($d, "<", $ARGV[0]) && flock($d, 6) && open($end, "<", $ARGV[1])) { print "no lock\n"; exit 1 }
     print "held\n"; my $word = <$end>; close $d; print "gone\n"' "$h/.example-tool" "$rkt_tmp/end" >&15 15>&- 16>&- &
   another=$!
   heard held
 }
-let_go() { echo end >&16; heard gone; wait "$another"; }
+ran_out() { wait "$another"; rm -f "${rkt_tmp:?}/two"; }
+let_go() { echo end >&16; heard gone; ran_out; }
 
 for shell in "${rkt_shells[@]}"; do
   label="${shell//\//-}"
@@ -351,7 +357,7 @@ for shell in "${rkt_shells[@]}"; do
   another_runs
   stand_ins="$ends"
   takes bbb
-  wait "$another"
+  ran_out
   rkt_check "...and done before this one is: what is kept agrees with the record" \
     eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "previous=aaa" bbb'
   fresh another-ends-link "$one"
@@ -359,14 +365,17 @@ for shell in "${rkt_shells[@]}"; do
   another_runs
   takes bbb
   stand_ins=""
-  wait "$another"
+  ran_out
   rkt_check "...with a link where the installer works: moved aside, never taken for the package installed" \
     eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "by-hand-1=ccc previous=aaa" bbb'
   # fd 17 is what an install here is waited for by, which a person's hasn't.
   build jjj signed 'rk_after_install() { { read -r -t 600 _; echo gone; } <"$rkt_tmp/end" >&15 2>/dev/null 15>&- 16>&- 17>&- & echo "$!" >"$HOME/left"; }'
   fresh leaves-one-running
+  # What it leaves could hold the lock, so these take the real one.
+  : >"$rkt_tmp/two"
   takes jjj
   takes aaa
+  rm -f "${rkt_tmp:?}/two"
   rkt_check "something a hook left running holds up no later install" \
     eval 'kill -0 "$(<"$h/left")" && offers "$(way_back previous jjj)" && holding "installed=aaa previous=jjj" aaa'
   echo end >&16
@@ -471,7 +480,7 @@ for shell in "${rkt_shells[@]}"; do
   takes bbb
   rm -rf "${h:?}/.example-tool"
   rkt_check "the app's folder removed: nothing kept is left anywhere else" \
-    test "$(rkt_tool listed '%HT %N' "$h" | while IFS= read -r line; do case "$line" in Directory*) ;; *) echo "$line" ;; esac; done)" \
+    test "$(rkt_tool listed '%HT %N' "$h" | while IFS= read -r line; do [[ "$line" == Directory* ]] || echo "$line"; done)" \
       = $'Regular File ./latest\nSymbolic Link ./.local/bin/example-tool'
   takes ccc
   rkt_check "...and an install after it has no way back to say" eval 'offers_none && holding "installed=ccc" ccc'

@@ -29,35 +29,17 @@ rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 install_core_keeps_setup
-# What rkt_fork_as_new asks of the spec: no stand-in programs, and where its own files are.
-rkt_fork_dir="" rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
+install_core_forks
 
 for b in aaa bbb bbb-again ccc ddd fff; do build "$b"; done
 build eee adhoc
 # The kept copy of one is then 600 as it is made, as the installer would set it.
 chmod 600 "$builds"/*/"$asset"
 
-# What every installer here calls beside its tools: the stand-in release identity.
-signed="$rkt_tmp/signed.sh"
+# What every installer here calls beside its tools: the setup's, and these.
+signed="$signing"
 {
-  printf '%s\n' "$folder_forms"
   cat <<'EOF'
-codesign() {
-  local a
-  for a in "$@"; do
-    case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
-  done
-  case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
-}
-# The installer's lock: where no other install runs, what the real one would
-# answer, without its start. Any other perl, and the lock of two at once, is real.
-/usr/bin/perl() {
-  if [ ! -e "$HOME/../beside" ] && [ "$*" = '-e open(my $d, "<&=", 9) or exit 2; exit(flock($d, 6) ? 0 : 1)' ]; then
-    { : <&9; } 2>/dev/null
-  else
-    rkt_real /usr/bin/perl "$@"
-  fi
-}
 # rkt_tool, for the two forms it would start the real tool for: a link into a
 # folder, which takes its whole path, and the chmod of the kept archive, a second
 # name for the work folder's, left out where it is 600 already.
@@ -71,7 +53,7 @@ rkt_does() {
 }
 chmod() { rkt_does chmod "$@"; }
 EOF
-} >"$signed"
+} >>"$signed"
 
 # The tools a step is made with: the step whose number stop-at holds isn't taken,
 # but for half of a copy, and the signal stopped names ends the installer, and the
@@ -118,8 +100,8 @@ EOF
 # it writes its record until the other has ended. Each waits for the other's word,
 # with its step's number, in a fifo, so which comes first is never the machine's to
 # say, and only one of them runs at any time; ten minutes without a word is a hang.
-mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on" "$rkt_tmp/begin" "$rkt_tmp/pid"
-exec 13<>"$rkt_tmp/begin" 14<>"$rkt_tmp/pid" 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
+mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on" "$rkt_tmp/begin"
+exec 13<>"$rkt_tmp/begin" 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
 # heard FD STEP: the word for that step, in said; those of a step before are left.
 # It looks up every 2 s, so that none is left waiting once the spec has been stopped
 # and its folder, with this fifo, is gone.
@@ -158,37 +140,12 @@ EOF
 cat "$signed" "$rkt_tmp/heard.sh" >>"$rkt_tmp/halfway.sh"
 cat "$rkt_tmp/heard.sh" >>"$stops"
 
-# What a fork runs once it is like a new shell: the stand-ins, then the installer.
-rkt_installs() {
-  # shellcheck source=/dev/null
-  . "$1"
-  rkt_script="$2"
-  shift 2
-  # shellcheck source=/dev/null
-  . "$rkt_script" "$@"
-}
-# Usage: as_installer STAND-INS INSTALL-SH [ARG]..., in a subshell, $h its HOME
-as_installer() {
-  rkt_fork_as_new "$PWD" -i HOME="$h" PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" \
-    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 -- rkt_installs "$@" --no-register
-}
-# Runs an installer in $h, and returns once it and all it started have ended, by
-# the end of a pipe they hold (17). rkt_self is its pid, which a stop kills, read
-# from a fifo since bash 3.2 can't name a fork's own.
+# Runs an installer in $h under $shell, its tools and STAND-INS as functions.
 # Usage: here_runs STAND-INS INSTALL-SH [ARG]...
 here_runs() {
-  # shellcheck disable=SC2034 # the stops file kills rkt_self
-  rkt_status="$({
-    (read -r rkt_self <&14; as_installer "$@") >"$rkt_tmp/out" 2>&1 </dev/null &
-    echo "$!" >&14
-    ended=0
-    wait "$!" 2>/dev/null || ended=$?
-    echo "$ended"
-  } 17>&1)"
-  # One killed as it waited never took its mark back, and what it asked of the
-  # file tools last is done once they answer this.
-  : >|"$rkt_waiting"
-  rkt_tool stat -f %Lp "$rkt_tmp" >/dev/null
+  local stand_ins="$1"
+  shift
+  rkt_in_shell "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" "$@" --no-register
 }
 # The other of two installs: forked before the one it runs beside, so it has
 # neither that one's lock nor its errexit, it waits for the step, or for none.
@@ -200,7 +157,8 @@ waits_beside() {
     stand_ins="$signed"
     [ "$1" != halfway ] || stand_ins="$rkt_tmp/halfway.sh"
     set +e
-    (as_installer "$stand_ins" "$builds/ddd/install.sh" --from "$builds/ddd/$asset")
+    (rkt_in_shell_exec "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" \
+      "$builds/ddd/install.sh" --from "$builds/ddd/$asset" --no-register)
     echo "$said ended $?" >&15
   ) </dev/null >/dev/null 2>&1 &
 }
@@ -283,12 +241,14 @@ overlapped() {
     n=$((n + 1))
     afresh "$n"
     : >"$run/beside"
+    : >"$rkt_tmp/two"
     waits_beside "$when"
     other=$!
     here_runs "$stops" "$@"
     if [ ! -e "$run/beside-ran" ]; then
       echo "beside none" >&13
       wait "$other"
+      rm -f "${rkt_tmp:?}/two"
       break
     fi
     wrong="$wrong$unlike"
@@ -300,7 +260,7 @@ overlapped() {
       heard 15 "$n"
     elif [ "$when" = halfway ]; then why="the other ended before this one"; fi
     wait "$other"
-    if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
+    if [ "$n" = 60 ]; then wrong="it never ends"; rm -f "${rkt_tmp:?}/two"; break; fi
     if [ "$rkt_status/$said" != "0/ended 0" ]; then why="$why one of the two failed"; fi
     now="$(packages)"
     # installed/ comes before previous/ there.
@@ -316,7 +276,7 @@ overlapped() {
       unlike=" step $n: installed/ isn't what the record names: $(packages);"
       behind=""
     fi
-    rm -f "${run:?}/beside"
+    rm -f "${rkt_tmp:?}/two"
     takes fff
     if [ "$(packages)" != "installed=fff${behind:+ previous=$behind}" ]; then why="$why the next install keeps $(packages)"; fi
     [ -z "$why" ] || wrong="$wrong step $n: $why;"

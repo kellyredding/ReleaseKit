@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016,SC2034,SC2154 # each eval'd check is expanded when it runs, and reads what the setup set
+# shellcheck disable=SC2016,SC2034,SC2154,SC2329 # each eval'd check is expanded, and calls what it calls, when it runs
 # bin/spec-split, run from a stand-in app's vendor/ReleaseKit/ on stand-ins for
 # Crystal: a crystal whose `build -o OUT FILE...` makes a stand-in spec program, which
 # takes Crystal's --dry-run, --junit_output and --location and writes its JUnit report
@@ -32,21 +32,33 @@ rkt_half_shell "$0"
 # In /tmp, as the folder an app's specs run under is: under macOS's own temp folder, no
 # process's TMPDIR leaves a spec the 64 bytes of a socket's path the splitter keeps for
 # it. /tmp is a link there, so the splitter is given it as written and takes its real path.
-rkt_tmp="$(mktemp -d /tmp/rkss.XXXXXX)"
-trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# Each job's folder is in the spec's own (RKT_ONCE, where they keep awk's and sort's
+# answers for one another too), which the spec alone removes, once: that can take seconds.
+rkt_mine=""
+if [ -n "${RKT_ONCE:-}" ]; then
+  rkt_tmp="$RKT_ONCE/${RKT_HALF:0:1}"
+else
+  rkt_mine="$(mktemp -d /tmp/rk.XXXXXX)"
+  rkt_tmp="$rkt_mine"
+fi
+ends() {
+  if [ -n "${RKT_RUNS:-}" ]; then rkt_split_end; fi
+  [ -z "$rkt_mine" ] || command rm -rf "${rkt_mine:?}"
+  rkt_exit_guard
+}
+trap ends EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
-# Where the three jobs keep awk's and sort's answers for one another (rkt_once).
 export RKT_ONCE="${RKT_ONCE:-$rkt_tmp}"
+[ -n "${RKT_HALF:-}" ] || mkdir "$rkt_tmp/w" "$rkt_tmp/s" "$rkt_tmp/o"
 rkt_halves spec-split-spec whole
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 # shellcheck source=SCRIPTDIR/lib/spec-split-setup.sh
 . "$here/lib/spec-split-setup.sh"
 unset SPEC_SPLIT MAKELEVEL MAKEFLAGS MFLAGS
-trap 'rkt_split_end; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_split_start
 v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
 durations="$tool/build/spec-split/durations.tsv"
@@ -165,8 +177,6 @@ else
   fi
 fi
 
-# --- The examples, dealt ------------------------------------------------------------
-
 # Folders whose real path takes the longest TMPDIR of two processes, ROOT/rks.XXXX/1/,
 # 12 bytes past ROOT, to 39 bytes, leaving a spec 64 of the 103 a socket's path may take,
 # and to 40, leaving it 63.
@@ -176,6 +186,9 @@ edge_fits="$rkt_tmp/${edge_fits// /x}"
 edge_over="${edge_fits}x"
 mkdir "$edge_fits" "$edge_over"
 
+# --- The examples, dealt ------------------------------------------------------------
+
+part_dealt() {
 echo "spec-split ($v): dealt by the kept times, the folder reached through a link, a TMPDIR that just fits"
 # Figures 5, 8 (the lower of 8 and 9), 9 and 3: the 9 goes first, to process 0, the 8 and
 # the 5 to process 1 and the 3 back to 0, then the untimed round them in turn. By the
@@ -212,8 +225,11 @@ rkt_check "$v: --build-dir: the spec binary, the logs and the times there" \
   eval 'test "$(<"$RKT_CALLS")" = "crystal build -o out/spec-all spec/a_spec.cr spec/b_spec.cr spec/nested/c_spec.cr" \
     && test -s "$tool/out/spec-all" -a -f "$tool/out/spec-split/shard1.log" -a -s "$tool/out/spec-split/durations.tsv"'
 
+}
+
 # --- A run that fails ---------------------------------------------------------------
 
+part_fails() {
 # Every place 1 s, so the deal is the round's: b:2 and c:2 go to process 1.
 even=("spec/a_spec.cr:2 1" "spec/a_spec.cr:3 1" "spec/a_spec.cr:4 1" "spec/b_spec.cr:2 1" "spec/b_spec.cr:3 1" "spec/nested/c_spec.cr:2 1")
 keep_times "$durations" "${even[@]}"
@@ -281,8 +297,11 @@ rkt_check "$v: a build beside it that fails: fails, 1, its log shown, no spec ru
 ended='(^|'$'\n'')1 of 2 jobs failed side by side in [0-9]+ s: broken(; stopped: spec-binary)?\. Logs: '
 rkt_check "$v: ...the builds' last line naming it" eval '[[ "$(<"$rkt_tmp/out")" =~ $ended ]]'
 
+}
+
 # --- One run at a time, and an interrupt --------------------------------------------
 
+part_turns() {
 # What a run started inside its own says, which would wait for the run that waits for it.
 nested_says="couldn't lock build/.spec-split.lock for a spec run: one that started it holds that until it ends (process "
 # The last signal's, mid-run. Usage: stopped_mid_run SIGNAL STATUS
@@ -405,8 +424,11 @@ rkt_check "$v: TERM mid-dry-run of one process: ends by it (143), the dry run st
   eval 'test "$rkt_status" = 143 && test -z "$let_go" && test "$(ran)" = "dry " \
     && rkt_says "Interrupted: stopped dry-run. Logs: build/spec-split"'
 
+}
+
 # --- Refusals -----------------------------------------------------------------------
 
+part_refused() {
 echo "spec-split ($v): refusals, each before anything is built"
 split -- --processes 0
 rkt_check "$v: --processes 0" refused "spec-split: the number of processes must be a whole number above 0, not '0'"
@@ -443,5 +465,14 @@ rkt_check "$v: no spec folder" \
   refused "spec-split: there's no spec folder in $app/nospecfolder: run it from the folder that holds spec/"
 split_at "$app/nospecs" -- --processes 2
 rkt_check "$v: a spec folder with no spec file" refused "spec-split: spec/ in $app/nospecs holds no *_spec.cr file"
+}
+
+# No part needs another's, so each bash takes them in an order of its own, and mostly
+# finds there what the other asked of awk and sort.
+if [ "${RKT_HALF:-}" = own ]; then
+  for part in turns refused fails dealt; do "part_$part"; done
+else
+  for part in dealt fails turns refused; do "part_$part"; done
+fi
 
 rkt_done spec-split-spec

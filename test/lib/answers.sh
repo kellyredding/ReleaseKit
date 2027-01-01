@@ -163,6 +163,18 @@ rkt_answers_input() {
   rkt_in+=("$rkt_piece")
 }
 
+# NAME's program as PATH finds it, into rkt_program, as type -P does but with no fork.
+rkt_path_of() {
+  local rkt_rest="$PATH:" rkt_at
+  while [ -n "$rkt_rest" ]; do
+    rkt_at="${rkt_rest%%:*}"
+    rkt_rest="${rkt_rest#*:}"
+    rkt_program="${rkt_at:-.}/$1"
+    [ ! -f "$rkt_program" ] || [ ! -x "$rkt_program" ] || return 0
+  done
+  return 1
+}
+
 # Asks for NAME's answer, with the input it is given when INPUT is 1, or runs it, with
 # this shell's own input otherwise: one that isn't said to read it is never answered as
 # if it did. Usage: rkt_ask INPUT NAME [ARG]...
@@ -172,7 +184,7 @@ rkt_ask() {
   shift 2
   case "$rkt_name" in
     /*) rkt_program="$rkt_name" ;;
-    *) rkt_program="$(builtin type -P "$rkt_name")" || { (exec "$rkt_name" "$@"); return; } ;;
+    *) rkt_path_of "$rkt_name" || { (exec "$rkt_name" "$@"); return; } ;;
   esac
   # A trap run as this shell asks would read past the answer it waits for.
   if [ -n "$rkt_turn$rkt_waits" ]; then
@@ -181,11 +193,16 @@ rkt_ask() {
     return
   fi
   [ "$rkt_has" = 0 ] || rkt_answers_input
-  # A function handed on is a setting too, which compgen doesn't name: as it is now, and
-  # by a name that no setting can have.
-  rkt_env=("functions()=$(export -f)")
-  for rkt_n in $(compgen -e); do rkt_env+=("$rkt_n=${!rkt_n-}"); done
   rkt_answers_turn "$rkt_name" "$@"
+  # What is handed on goes through a file, which one asker writes at a time, the turn
+  # its own: a $(...) would fork at every ask. A function handed on is a setting too,
+  # which compgen doesn't name, here by a name that no setting can have.
+  export -f >|"$rkt_tmp/answers.handed"
+  rkt_word=""
+  IFS= read -r -d '' rkt_word <"$rkt_tmp/answers.handed" || :
+  rkt_env=("functions()=$rkt_word")
+  compgen -e >|"$rkt_tmp/answers.handed"
+  while IFS= read -r rkt_n; do rkt_env+=("$rkt_n=${!rkt_n-}"); done <"$rkt_tmp/answers.handed"
   rkt_answers_say "$((10 + ${#rkt_in[@]} + ${#rkt_env[@]} + $# - 1))" ask "$PWD" "$rkt_umask" "${rkt_name##*/}" "$rkt_program" "$rkt_has" \
     "$((${#rkt_in[@]} - 1))" "${rkt_in[@]}" "${#rkt_env[@]}" ${rkt_env[@]+"${rkt_env[@]}"} "$#" "$@"
   rkt_answers_hear

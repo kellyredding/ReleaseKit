@@ -1019,7 +1019,10 @@ says how in its README commit.
   tell an app built just now from an earlier one. It takes the folder's lock
   first, and holds it while `--run`'s command runs, or a second build would
   remove the programs under the first one's check. That command is started with
-  `8>&-`, so what it leaves running holds nothing up.
+  `8>&-`, so what it leaves running holds nothing up. So is `lsregister`, asked while
+  the project's lock is held, which the same build takes again: MEASURED (a stand-in
+  that left a process running), `rk_lock` then refused the build as one that would
+  wait for itself.
 - The Xcode project is made in a folder of its own and looked at first, since
   XcodeGen removes the old one before it writes, under a build that may be reading
   it. Never through its `--use-cache`, which MEASURED (2.45.4) keeps a project

@@ -130,10 +130,13 @@ rkxb_remove() {
   local path
   for path in "$@"; do
     rk_made "$path"
-    [[ "$path" != *.app || -L "$path" ]] || "$rkxb_lsregister" -u "$rkxb_here/$path" </dev/null >/dev/null 2>&1 || true
+    [[ "$path" != *.app || -L "$path" ]] || rkxb_forget "$path"
     rm -rf "${path:?}"
   done
 }
+# The app at PATH out of Launch Services, asked without the lock, which a process it
+# left running would hold over this very build. Usage: rkxb_forget PATH
+rkxb_forget() { "$rkxb_lsregister" -u "$rkxb_here/$1" </dev/null >/dev/null 2>&1 8>&- || true; }
 
 # Notes each product that is there now, by name, in rkxb_had.
 rkxb_had=""
@@ -315,7 +318,7 @@ fi
 for rkxb_path in "${rkxb_made[@]}"; do
   rkxb_program="$rkxb_path"
   if [[ "$rkxb_path" == *.app && ! -L "$rkxb_path" ]]; then
-    "$rkxb_lsregister" -u "$rkxb_here/$rkxb_path" </dev/null >/dev/null 2>&1 || true
+    rkxb_forget "$rkxb_path"
     rkxb_program+="/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$rkxb_path/Contents/Info.plist" 2>/dev/null || true)"
   fi
   [[ ! -L "$rkxb_path" && -f "$rkxb_program" && -s "$rkxb_program" && -x "$rkxb_program" ]] \

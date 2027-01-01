@@ -221,6 +221,9 @@ An app moving from 0.11 changes what this touches:
   for an app that reaches one copy of ReleaseKit by a link, as two apps in one
   repository do. An app with a repository to itself changes nothing: its
   `RK_ROOT` is followed as before.
+- **A second Ctrl-C can't leave a key on disk:** the folder that holds one goes
+  first, whatever comes meanwhile, in `bin/signing-identity create` and the two
+  scripts for another platform's key too, as in signing. An app changes nothing.
 - **A script of the kit's that dies partway fails** ("A script that cleans up
   after itself"), where macOS's own bash ended it with 0: packaging, a release,
   an install, signing and every check, among them the installer and forwarder

@@ -115,9 +115,16 @@ case "$1" in
       *) exit 1 ;;
     esac
 
+    # The run's own folder alone, whatever the environment named so, and no
+    # second Ctrl-C leaves the new identity's key on disk.
+    rksi_work=""
+    # shellcheck disable=SC2329 # run as it ends
+    rksi_clean() {
+      trap '' INT TERM HUP PIPE
+      [[ -z "$rksi_work" ]] || rm -rf "${rksi_work:?}"
+    }
+    rk_on_exit rksi_clean
     rksi_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-identity.XXXXXX")"
-    # shellcheck disable=SC2016 # expanded as it ends
-    rk_on_exit 'rm -rf "${rksi_work:?}"'
 
     /usr/bin/openssl req -x509 -newkey rsa:3072 -nodes \
       -keyout "$rksi_work/key.pem" -out "$rksi_work/cert.pem" -days 3650 \

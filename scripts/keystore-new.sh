@@ -53,9 +53,16 @@ case "$rkkn_taken" in
   *) exit 1 ;;
 esac
 
+# The run's own folder alone, whatever the environment named so, and no second
+# Ctrl-C leaves the new key on disk.
+rkkn_work=""
+# shellcheck disable=SC2329 # run as it ends
+rkkn_clean() {
+  trap '' INT TERM HUP PIPE
+  [[ -z "$rkkn_work" ]] || rm -rf "${rkkn_work:?}"
+}
+rk_on_exit rkkn_clean
 rkkn_work="$(mktemp -d "${TMPDIR:-/tmp}/${RK_TOOL:-releasekit}-new-key.XXXXXX")"
-# shellcheck disable=SC2016 # expanded as it ends
-rk_on_exit 'rm -rf "${rkkn_work:?}"'
 rkkn_keystore="$rkkn_work/keystore.p12"
 # Usage: rkkn_die MESSAGE
 rkkn_die() { echo "$rkkn_who: $*" >&2; exit 1; }

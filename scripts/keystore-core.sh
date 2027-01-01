@@ -75,11 +75,14 @@ rkks_work=""
 rkks_password=""
 rkks_failure="the build failed"
 RK_KEY_VIA=""
-# The folder goes first, then a key source that brought the key hears how the
-# build ended, without the password in its environment.
+# The folder goes first, no second Ctrl-C leaving the release key on disk, then a
+# key source that brought the key hears how the build ended, without the password
+# in its environment, and with Ctrl-C back, so one that hangs can be stopped.
 # shellcheck disable=SC2329 # run by the trap below
 rkks_finish() {
+  trap '' INT TERM HUP PIPE
   [[ -z "$rkks_work" ]] || rm -rf "${rkks_work:?}"
+  trap - INT TERM HUP PIPE
   [[ "$RK_KEY_VIA" == remote ]] || return 0
   unset "$RK_KEYSTORE_PASSWORD_VAR" rkks_password
   if (( rk_end_status == 0 )); then

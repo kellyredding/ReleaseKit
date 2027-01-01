@@ -16,7 +16,8 @@
 # than waiting for it; one process a plain run once its dry run listed an example, and
 # failing when none is; a TERM or a HUP to the splitter alone, mid-run or mid-dry-run,
 # and a Ctrl-C, each stopping every process, removing the run's folder, saying what it
-# stopped and ending the splitter by that signal; the build folder moved; and the
+# stopped and ending the splitter by that signal; the build folder moved; a build
+# and its run taken apart, the run refusing another check's build; and the
 # refusals, before anything builds, a --tmpdir that leaves a spec under 64 bytes of a
 # socket's path among them.
 #
@@ -426,6 +427,39 @@ rkt_check "$v: TERM mid-dry-run of one process: ends by it (143), the dry run st
 
 }
 
+# --- The two halves -----------------------------------------------------------------
+
+part_halves() {
+local not_built="build/spec-all isn't what this check's --build-only built, so no spec runs" readme
+echo "spec-split ($v): built in one half of a check, run in the other"
+split RK_CHECK_RUN=one -- --processes 2 --beside dev --build-only
+rkt_check "$v: --build-only: builds the specs and what is beside them, runs nothing, not even a dry run" \
+  eval 'test "$rkt_status" = 0 && has_line "$RKT_RUNS" "crystal ended" && has_line "$RKT_RUNS" "dev ended" && test -z "$(ran)"'
+split RK_CHECK_RUN=one -- --processes 2 --beside dev --run-only
+rkt_check "$v: --run-only in the same check: runs every example, building nothing" \
+  eval 'test "$rkt_status" = 0 && test ! -s "$RKT_CALLS" && ! has_line "$RKT_RUNS" "dev ended" && rkt_says "8 examples in 2 processes, "'
+split RK_CHECK_RUN=two -- --processes 2 --run-only
+rkt_check "$v: --run-only in another check: refused, 2, nothing run" refused "$not_built"
+split -- --processes 2 --run-only
+rkt_check "$v: --run-only with no RK_CHECK_RUN to name the check: refused" \
+  refused "and RK_CHECK_RUN, which names the check, isn't set"
+split -- --processes 2
+split RK_CHECK_RUN=one -- --processes 2 --run-only
+rkt_check "$v: ...after a plain run since, which built its own: refused" refused "$not_built"
+split RK_CHECK_RUN=one -- --processes 2 --build-only
+split RK_CHECK_RUN=one RKT_CRYSTAL_FAILS=1 -- --processes 2 --build-only
+split RK_CHECK_RUN=one -- --processes 2 --run-only
+rkt_check "$v: ...after a --build-only that failed: refused" refused "$not_built"
+split RK_CHECK_RUN=three -- --processes 2 --build-only
+split -u crystal RK_CHECK_RUN=three -- --processes 2 --run-only
+rkt_check "$v: --run-only needs no crystal" eval 'test "$rkt_status" = 0 && rkt_says "8 examples in 2 processes, "'
+split -- --build-only --run-only
+rkt_check "$v: both halves at once: its usage" refused "usage: spec-split "
+readme="$(<"$rkt_root/README.md")"
+rkt_check "$v: README.md says both halves, and what --run-only refuses" \
+  eval '[[ "$readme" == *"| \`--build-only\` |"* && "$readme" == *"| \`--run-only\` |"* && "$readme" == *"another check'"'"'s build"* ]]'
+}
+
 # --- Refusals -----------------------------------------------------------------------
 
 part_refused() {
@@ -470,9 +504,9 @@ rkt_check "$v: a spec folder with no spec file" refused "spec-split: spec/ in $a
 # No part needs another's, so each bash takes them in an order of its own, and mostly
 # finds there what the other asked of awk and sort.
 if [ "${RKT_HALF:-}" = own ]; then
-  for part in turns refused fails dealt; do "part_$part"; done
+  for part in turns refused fails dealt halves; do "part_$part"; done
 else
-  for part in dealt fails turns refused; do "part_$part"; done
+  for part in dealt fails turns refused halves; do "part_$part"; done
 fi
 
 rkt_done spec-split-spec

@@ -18,6 +18,12 @@
 #
 #   vendor/ReleaseKit/bin/spec-split [--processes N] [--beside TARGET]...
 #       [--together FILE]... [--build-dir DIR] [--tmpdir DIR]
+#       [--build-only | --run-only]
+#
+# A check that builds before it tests takes the two halves apart (bin/two-stage):
+# --build-only builds and stops, and --run-only runs what that built, building
+# nothing. RK_CHECK_RUN names the check, and --run-only runs no program another
+# check's build made.
 #
 # Another run in the same build folder waits its turn. Builds, the dry run and
 # processes run through scripts/side-by-side.sh, each in a process group of its
@@ -37,7 +43,7 @@ rksp_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$rksp_kit/scripts/lock.sh"
 
 rksp_usage() {
-  echo "usage: spec-split [--processes N] [--beside TARGET]... [--together FILE]... [--build-dir DIR] [--tmpdir DIR]" >&2
+  echo "usage: spec-split [--processes N] [--beside TARGET]... [--together FILE]... [--build-dir DIR] [--tmpdir DIR] [--build-only | --run-only]" >&2
   exit 2
 }
 # Usage: rksp_refuse MESSAGE: it can't run them, so nothing is built.
@@ -52,7 +58,15 @@ rksp_beside=()
 rksp_together=()
 rksp_build=build
 rksp_tmp="${TMPDIR:-/tmp}"
+rksp_half=""
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --build-only | --run-only)
+      [ -z "$rksp_half" ] || [ "$rksp_half" = "$1" ] || rksp_usage
+      rksp_half="$1"
+      shift
+      continue ;;
+  esac
   case "$1" in
     --processes | --beside | --together | --build-dir | --tmpdir) [ $# -ge 2 ] || rksp_usage ;;
     *) rksp_usage ;;
@@ -80,7 +94,11 @@ for rksp_target in ${rksp_beside[@]+"${rksp_beside[@]}"}; do
 done
 rksp_build="${rksp_build%/}"
 [ -n "$rksp_build" ] || rksp_refuse "the build folder can't be empty or /"
-command -v crystal >/dev/null 2>&1 || rksp_refuse "crystal isn't on PATH, so the specs can't be built"
+if [ "$rksp_half" = --run-only ]; then
+  [ -n "${RK_CHECK_RUN:-}" ] || rksp_refuse "--run-only runs what this check's --build-only built, and RK_CHECK_RUN, which names the check, isn't set"
+else
+  command -v crystal >/dev/null 2>&1 || rksp_refuse "crystal isn't on PATH, so the specs can't be built"
+fi
 [ -d spec ] || rksp_refuse "there's no spec folder in $(pwd): run it from the folder that holds spec/"
 # Every spec file there now, in rksp_files. Usage: rksp_find
 rksp_find() {
@@ -120,8 +138,20 @@ mkdir -p "$rksp_logs"
 rk_lock "$rksp_build/.spec-split.lock" "spec run" || exit 2
 # Again, since the files may have changed while it waited.
 rksp_find
-# Gone first, so no spec runs on an older one.
-rm -f "${rksp_binary:?}" "${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out"
+# The check whose --build-only made the spec program, beside it.
+rksp_stamp="$rksp_binary.run"
+rksp_old=("${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out")
+if [ "$rksp_half" = --run-only ]; then
+  # Asked under the lock: any build since would have taken the stamp with it.
+  rksp_built=""
+  [ ! -f "$rksp_stamp" ] || read -r rksp_built <"$rksp_stamp" || true
+  [ -s "$rksp_binary" ] && [ "$rksp_built" = "$RK_CHECK_RUN" ] \
+    || rksp_refuse "$rksp_binary isn't what this check's --build-only built, so no spec runs"
+else
+  # Gone first, so no spec runs on an older one.
+  rksp_old+=("${rksp_binary:?}" "${rksp_stamp:?}")
+fi
+rm -f "${rksp_old[@]}"
 
 # The run's folder, once made, goes however the run ends: at its exit, and on
 # an interrupt (INT, TERM or HUP), which then ends it by that same signal.
@@ -181,14 +211,20 @@ rk_job() {
     env -u CRYSTAL_OPTS make --no-print-directory "$1" 8>&-
   fi
 }
-rksp_said="==> Building the specs (${#rksp_files[@]} files) into $rksp_binary"
-[ "${#rksp_beside[@]}" = 0 ] || rksp_said+=", beside make ${rksp_beside[*]}"
-echo "$rksp_said"
-set +e
-rk_side_by_side --stop-on-failure "$rksp_logs" spec-binary ${rksp_beside[@]+"${rksp_beside[@]}"}
-rksp_status=$?
-set -e
-[ "$rksp_status" = 0 ] || exit "$rksp_status"
+if [ "$rksp_half" != --run-only ]; then
+  rksp_said="==> Building the specs (${#rksp_files[@]} files) into $rksp_binary"
+  [ "${#rksp_beside[@]}" = 0 ] || rksp_said+=", beside make ${rksp_beside[*]}"
+  echo "$rksp_said"
+  set +e
+  rk_side_by_side --stop-on-failure "$rksp_logs" spec-binary ${rksp_beside[@]+"${rksp_beside[@]}"}
+  rksp_status=$?
+  set -e
+  [ "$rksp_status" = 0 ] || exit "$rksp_status"
+fi
+if [ "$rksp_half" = --build-only ]; then
+  printf '%s\n' "${RK_CHECK_RUN:-}" >"$rksp_stamp"
+  exit 0
+fi
 
 # A JUnit report's examples, a line each: FILE:LINE, a tab, its seconds (none
 # in a dry run's), a tab, its name as the report writes it. FILE is relative

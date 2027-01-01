@@ -2,8 +2,9 @@
 # shellcheck disable=SC2016,SC2034 # the app's lines and each eval'd check are expanded, and read what they name, when they run
 # What an archive says of the machine that made it: package-core.sh through the
 # sample app, signing ad hoc, takes the app's folder and the account's home out
-# of a program compiled here with both in it, and records no owner, attribute or
-# flag; then artifacts.sh's rk_remove_build_paths alone. The homes are folders of
+# of programs compiled here with both in them (a lone one, an app's, a copy and
+# releasekit-update), and records no owner, attribute or flag; then
+# artifacts.sh's rk_remove_build_paths alone. The homes are folders of
 # the spec's own. Its own sample app and scratch folder; the setup is
 # lib/package-setup.sh. The one package is real, by the system's own tools: gh, op,
 # security and codesign are fakes (codesign signs ad hoc for real), PATH holds
@@ -43,7 +44,16 @@ printf '%s\n' \
   '  xcrun clang -arch arm64 -arch x86_64 -o "$RK_LOG_DIR/build/sample-paths" "$RK_LOG_DIR/build/paths.o"' \
   '  cp "$RK_LOG_DIR/build/sample-paths" "$RKT_LOGS/as-built"' \
   '  echo "$RK_LOG_DIR/build/sample-paths"' \
+  '  local contents="$RK_LOG_DIR/build/Sample Viewer.app/Contents"' \
+  '  mkdir -p "$contents/MacOS"' \
+  '  cp src/viewer/Info.plist "$contents/Info.plist"' \
+  '  cp "$RK_LOG_DIR/build/sample-paths" "$contents/MacOS/Sample Viewer"' \
+  '  cp "$RK_LOG_DIR/build/sample-paths" "$contents/MacOS/sample-second"' \
+  '  echo "$RK_LOG_DIR/build/Sample Viewer.app"' \
   '}' >>"$app/bin/lib/app.sh"
+# releasekit-update's stand-in, holding both folders too.
+printf '%s\n' '#include <stdio.h>' \
+  "int main(void) { puts(\"$app/d.c\"); puts(\"$RK_REAL_HOME/e.c\"); return 0; }" >"$rkt_tmp/helper.c"
 # What macOS keeps of a file beside its bytes, on one the app stages.
 xattr -w com.example.note hello "$app/src/version.h"
 chflags hidden "$app/src/version.h"
@@ -77,7 +87,8 @@ echo "package-core: the folders a program was built in"
 mkdir "$rkt_tmp/other-tar"
 printf '%s\n' '#!/bin/dash' 'case "$*" in *--uid*) echo "tar: unrecognized option --uid" >&2; exit 64 ;; esac' 'exec /usr/bin/tar "$@"' >"$rkt_tmp/other-tar/tar"
 chmod 755 "$rkt_tmp/other-tar/tar"
-package RKT_STAGED="src/version.h=lib/version.h" PATH="$rkt_tmp/other-tar:$PATH"
+package RKT_STAGED="src/version.h=lib/version.h" PATH="$rkt_tmp/other-tar:$PATH" \
+  "${update[@]}" RKT_SWIFT_SOURCE="$rkt_tmp/helper.c" RKT_COPIES="sample-copy=sample-paths"
 rkt_check "a program with the app's folder and the home folder in it, another tar on PATH: packages" \
   eval 'test "$rkt_status" = 0 || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
 built="$rkt_tmp/logs/as-built" shipped="$pkg/bin/sample-paths"
@@ -101,6 +112,17 @@ ${RK_REAL_HOME}uel/d.c
 $(under ${#RK_REAL_HOME})"
 names="$(xcrun nm -arch arm64 "$shipped")"
 rkt_check "its functions keep their names, for a crash report" eval '[[ "$names"$'"'"'\n'"'"' == *" T _main"$'"'"'\n'"'"'* ]]'
+
+# The other kinds of program an app ships. The app's are copies of the program
+# above, both folders in them.
+helper_built="$(<"$rkt_tmp/logs/swift-compiled")/out/Products/Release/releasekit-update"
+rkt_check "releasekit-update, as it was built: both folders in it" \
+  eval 'test "$(holding "$helper_built" "$app/" "$RK_REAL_HOME/")" = "yes yes"'
+for each in "an app's program|$viewer/Contents/MacOS/Sample Viewer" "the app's second program|$viewer/Contents/MacOS/sample-second" \
+  "a copy of a program|$pkg/bin/sample-copy" "releasekit-update|$pkg/bin/releasekit-update"; do
+  rkt_check "${each%%|*}, as it ships: neither folder" \
+    eval 'test "$(holding "${each#*|}" "$app" "$on_disk" "$RK_REAL_HOME/")" = "no no no"'
+done
 
 echo "package-core: what the archive records of its files"
 

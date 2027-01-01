@@ -18,11 +18,12 @@ fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
 # A swift that builds releasekit-update as a stand-in, a C program compiled for
 # the triple it is given (RKT_SWIFT_TRIPLE's instead, to build for another),
-# where Swift 6.4's build puts it under the scratch path, logging the scratch
-# path to swift-compiled. As an incremental build, it compiles nothing when
-# the program is there, and fails when the scratch path holds a file named
-# broken. RKT_SWIFT_NO_BIN_PATH fails --show-bin-path, and RKT_SWIFT_VERSION
-# is the version it says. It logs each call. Building, with RKT_SWIFT_MEETS a
+# from RKT_SWIFT_SOURCE's file when a case names one, where Swift 6.4's build
+# puts it under the scratch path, logging the scratch path to swift-compiled.
+# As an incremental build, it compiles nothing when the program is there, and
+# fails when the scratch path holds a file named broken. RKT_SWIFT_NO_BIN_PATH
+# fails --show-bin-path, and RKT_SWIFT_VERSION is the version it says. It logs
+# each call. Building, with RKT_SWIFT_MEETS a
 # folder, it says it started there and waits for the app's build to say the same
 # (ten minutes at least, against a hang); with RKT_SWIFT_LAST a folder, it waits there for the app's
 # build to say it ended before it ends itself (a helper build slower than the
@@ -77,12 +78,13 @@ fi
 mkdir -p "$bin"
 [ ! -e "$scratch/broken" ] || { echo "error: a stand-in failure in $scratch" >&2; exit 1; }
 [ ! -x "$bin/releasekit-update" ] || exit 0
-printf 'int main(void) { return 0; }\n' | xcrun clang -target "${RKT_SWIFT_TRIPLE:-$triple}" -x c -o "$bin/releasekit-update" -
+if [ -n "${RKT_SWIFT_SOURCE:-}" ]; then cat "$RKT_SWIFT_SOURCE"; else printf 'int main(void) { return 0; }\n'; fi |
+  xcrun clang -target "${RKT_SWIFT_TRIPLE:-$triple}" -x c -o "$bin/releasekit-update" -
 printf '%s\n' "$scratch" >>"$RKT_LOGS/swift-compiled"
 EOF
 chmod +x "$fakebin/swift"
 # What it reads, which clean-env, in front of the helper's build, would drop.
-export RK_CLEAN_KEEP="RKT_LOGS RKT_HOOKS RKT_SWIFT_TRIPLE RKT_SWIFT_NO_BIN_PATH RKT_SWIFT_MEETS RKT_SWIFT_LAST RKT_SWIFT_SAYS RKT_BUILD_LAST"
+export RK_CLEAN_KEEP="RKT_LOGS RKT_HOOKS RKT_SWIFT_TRIPLE RKT_SWIFT_NO_BIN_PATH RKT_SWIFT_MEETS RKT_SWIFT_LAST RKT_SWIFT_SAYS RKT_BUILD_LAST RKT_SWIFT_SOURCE"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RKT_HOOKS="$rkt_tmp/hooks.log"

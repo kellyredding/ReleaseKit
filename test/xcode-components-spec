@@ -7,7 +7,9 @@
 # names a stand-in Xcode whose version.plist a case changes. A pass is stamped
 # for the Xcode it was asked of and trusted there alone; a refusal stamps
 # nothing. HOME is a sandbox, RK_REAL_HOME a stand-in for this account's own
-# home, and PATH holds nothing else but the system's.
+# home, and PATH holds nothing else but the system's. Each bin/package is a bash
+# of its own, macOS's and the one running this in turn, with its tools as
+# functions (lib/package-in-shell.sh); make's has every tool a program.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-xcode-components-spec.XXXXXX")"
@@ -49,27 +51,55 @@ export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 store="$HOME/Library/Caches/ReleaseKit/xcode-components"
 refusal="bin/package: this machine can't build sample-tool: Xcode's MetalToolchain component isn't installed. Run: xcodebuild -downloadComponent MetalToolchain."
 
-# Usage: checks [ENV]...: bin/package --xcode-components, the asks logged
-# afresh.
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
+# Beside the packaging specs' tools: this spec's xcode-select, and a checksum of
+# what shasum is given on stdin.
+cat >"$rkt_tmp/tools.sh" <<'EOF'
+xcode-select() ( . "$rkt_fakebin/xcode-select" )
+shasum() {
+  local rkt_t=""
+  [ "$*" = "-a 256" ] || { rkt_tool shasum "$@"; return; }
+  IFS= read -r -d '' rkt_t || true
+  printf '%s' "$rkt_t" >"$rkt_tmp/summed"
+  rkt_t="$(rkt_tool shasum -a 256 "$rkt_tmp/summed")"
+  echo "${rkt_t%% *}  -"
+}
+EOF
+
+# Usage: checks [NAME=VALUE]...: bin/package --xcode-components, the asks logged
+# afresh, under each bash in turn, a check at a time.
+shells=(/bin/bash "$BASH")
 checks() {
+  local name
   : >"$asked"
-  rkt_run "$app" env "$@" bin/package --xcode-components
+  shells=("${shells[1]}" "${shells[0]}")
+  {
+    for name in RK_SANDBOX RK_REAL_HOME RKT_ASKED; do printf 'export %s=%q\n' "$name" "${!name}"; done
+    for name in "$@"; do printf 'export %s=%q\n' "${name%%=*}" "${name#*=}"; done
+    printf '. %q\n. %q\ncd %q\n' "$rkt_package_tools" "$rkt_tmp/tools.sh" "$app/bin"
+  } >"$rkt_tmp/case.sh"
+  rkt_in_shell "${shells[0]}" "$HOME" "$PATH" "$rkt_tmp/case.sh" "$app/bin/package" --xcode-components
 }
 # Usage: asks: how many times xcodebuild was asked.
-asks() { wc -l <"$asked" | tr -d ' '; }
+asks() { local n=0; while IFS= read -r _; do n=$((n + 1)); done <"$asked"; echo "$n"; }
 # Usage: stamps COMPONENT: how many Xcodes COMPONENT is stamped for.
 stamps() {
   local n=0 f
   for f in "$store"/*/"$1"; do [ ! -f "$f" ] || n=$((n + 1)); done
   echo "$n"
 }
-last_is() { [ "$(tail -1 "$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+last_is() {
+  local said
+  said="$(<"$rkt_tmp/out")"
+  [ "${said##*$'\n'}" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+}
 
 echo "xcode-components: bin/package --xcode-components"
 
 checks
 rkt_check "no RK_XCODE_COMPONENTS: passes, saying nothing, never asking xcodebuild" \
-  eval 'test "$rkt_status:$(cat "$rkt_tmp/out"):$(asks)" = "0::0"'
+  eval 'test "$rkt_status:$(<"$rkt_tmp/out"):$(asks)" = "0::0"'
 checks RK_XCODE_COMPONENTS="Metal;Toolchain"
 rkt_check "a word that is no component's name: exits 2, asking nothing" \
   eval 'test "$rkt_status:$(asks)" = "2:0" && rkt_says "bin/package: RK_XCODE_COMPONENTS takes the names of Xcode'"'"'s components, not '"'"'Metal;Toolchain'"'"'"'
@@ -83,20 +113,20 @@ rkt_check "still missing after a refusal: asked again, and refused again" \
   eval 'test "$rkt_status:$(asks)" = "1:1" && last_is "$refusal"'
 checks RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_HAS="MetalToolchain"
 rkt_check "an installed component: passes, saying nothing, having asked" \
-  eval 'test "$rkt_status:$(cat "$rkt_tmp/out"):$(asks)" = "0::1"'
+  eval 'test "$rkt_status:$(<"$rkt_tmp/out"):$(asks)" = "0::1"'
 rkt_check "an installed component: stamped for this Xcode" test "$(stamps MetalToolchain)" = 1
 stamp="$(printf '%s\n' "$store"/*/MetalToolchain)"
 rkt_check "the stamp names this Xcode's folder and its version.plist's checksum" \
-  eval 'test "$(cat "$stamp")" = "xcode $xcode/Developer
+  eval 'test "$(<"$stamp")" = "xcode $xcode/Developer
 version.plist $(shasum -a 256 <"$xcode/version.plist" | cut -d " " -f 1)"'
 rkt_check "the stamp is this user's alone, in folders that are too" \
-  eval 'test "$(stat -f %Lp "$stamp") $(stat -f %Lp "${stamp%/*}") $(stat -f %Lp "$store") $(stat -f %Lp "${store%/*}")" = "600 700 700 700"'
+  eval 'test "$(stat -n -f "%Lp " "$stamp" "${stamp%/*}" "$store" "${store%/*}")" = "600 700 700 700 "'
 checks RK_XCODE_COMPONENTS="MetalToolchain"
 rkt_check "stamped for this Xcode: passes without asking, whatever xcodebuild would say" \
   eval 'test "$rkt_status:$(asks)" = "0:0"'
 checks RK_XCODE_COMPONENTS="MetalToolchain OtherKit"
 rkt_check "one stamped, another missing: only the other asked, and refused naming it" \
-  eval 'test "$rkt_status:$(cat "$asked")" = "1:-showComponent OtherKit" && last_is "${refusal//MetalToolchain/OtherKit}"'
+  eval 'test "$rkt_status:$(<"$asked")" = "1:-showComponent OtherKit" && last_is "${refusal//MetalToolchain/OtherKit}"'
 
 echo "version 2" >"$xcode/version.plist"
 checks RK_XCODE_COMPONENTS="MetalToolchain"
@@ -137,10 +167,10 @@ rkt_check "a build target depending on it, a component missing: refused in the s
 : >"$asked"
 rkt_run "$app" env RK_XCODE_COMPONENTS="NewKit" RKT_XCODE_HAS="NewKit" make --no-print-directory -s app-build
 rkt_check "a build target depending on it, the component installed: the build runs, having asked" \
-  eval 'test "$rkt_status:$(cat "$rkt_tmp/out"):$(asks)" = "0:the app'"'"'s build ran:1"'
+  eval 'test "$rkt_status:$(<"$rkt_tmp/out"):$(asks)" = "0:the app'"'"'s build ran:1"'
 : >"$asked"
 rkt_run "$app" env RK_XCODE_COMPONENTS="NewKit" make --no-print-directory -s app-build
 rkt_check "a build target depending on it, stamped for this Xcode: the build runs without asking" \
-  eval 'test "$rkt_status:$(cat "$rkt_tmp/out"):$(asks)" = "0:the app'"'"'s build ran:0"'
+  eval 'test "$rkt_status:$(<"$rkt_tmp/out"):$(asks)" = "0:the app'"'"'s build ran:0"'
 
 rkt_done xcode-components-spec

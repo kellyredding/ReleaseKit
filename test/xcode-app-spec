@@ -5,8 +5,8 @@
 # that behaves another way shows here: the app builds, and is made again after it
 # was removed, its date new; Launch Services knows none of it afterwards; and
 # source files and a package beside the app's folder build, a second look leaving
-# the project alone, a file edited and one added there reaching the next build,
-# the app's and its smoke test's; a source that is a link out of the repository,
+# the project alone, a file edited, one added and one removed there reaching the
+# next build, the app's and its smoke test's; a source that is a link out of the repository,
 # and a package there that one of the repository's own takes, are found, and
 # refused for a release; and nothing either tool leaves running holds a
 # lock the next build would wait for. What xcode-build decides for itself is
@@ -79,6 +79,7 @@ printf '%s\n' '// swift-tools-version: 6.0' 'import PackageDescription' \
   >"$rkt_tmp/repo/SharedKit/Package.swift"
 echo 'public let kit = "kit"' >"$rkt_tmp/repo/SharedKit/Sources/SharedKit/SharedKit.swift"
 echo 'let shared = "shared"' >"$rkt_tmp/repo/Shared/Shared.swift"
+echo 'let gone = "gone"' >"$rkt_tmp/repo/Shared/Gone.swift"
 printf '%s\n' 'import SharedKit' '@main struct Example { static func main() { print(shared, kit) } }' >"$app/ExampleApp/Example.swift"
 echo 'print("smoke", shared, added)' >"$app/ExampleSmoke/main.swift"
 printf '%s\n' '.PHONY: smoke' 'smoke:' \
@@ -95,9 +96,14 @@ rkt_check "looked at again, nothing changed: the project is left alone" \
 
 echo 'let shared = "edited " + added' >"$rkt_tmp/repo/Shared/Shared.swift"
 echo 'let added = "added"' >"$rkt_tmp/repo/Shared/Added.swift"
+rm -f "${rkt_tmp:?}/repo/Shared/Gone.swift"
 echo 'public let kit = "kit edited"' >"$rkt_tmp/repo/SharedKit/Sources/SharedKit/SharedKit.swift"
+named="$(grep -c 'Gone.swift' "$app/ExampleApp.xcodeproj/project.pbxproj" || true)"
 builds
 rkt_check "a file edited there, one added, and one in the package: in the next build" eval 'test "$rkt_status" = 0 && says "edited added kit edited"'
+# Xcode fails for a source its project names that isn't there.
+rkt_check "...and one removed there, which the project named: no longer named, or built" \
+  eval 'test "$named" -gt 0 && ! grep -q "Gone.swift" "$app/ExampleApp.xcodeproj/project.pbxproj"'
 builds smoke
 rkt_check "...and in the smoke test, built and run on one line" eval 'test "$rkt_status" = 0 && grep -qx "smoke edited added added" "$rkt_tmp/out"'
 rkt_check "...nothing of it said to be from outside" rkt_not_says "outside this repository"

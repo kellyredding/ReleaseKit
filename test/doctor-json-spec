@@ -100,8 +100,8 @@ usual() {
 # Usage: runs AS FORM [WORD]...: FORM bash (example-tool's doctor) or other (the
 # embedded text, then own-tool's checks; missing, of a program not there), run
 # in a process group of its own, as at a terminal; its stdout, stderr and
-# status in $rkt_tmp/AS.out, AS.err and AS.status. Its environment is what
-# `env -i` would leave, with no env started for it.
+# status in $rkt_tmp/AS.out, AS.err and AS.status. env is not started: bash keeps
+# a name it can't hold and 3.2 adds SHLVL, which nothing here reads.
 runs() {
   local as="$1" form="$2" status=0 command given
   shift 2

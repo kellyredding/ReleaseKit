@@ -4,31 +4,39 @@
 # sample app: a Makefile without the target refused before anything is signed;
 # a dry run's install run once, on the very archive the release verified,
 # after rk_verify and before the stamp, packaging nothing of its own; the
-# specs' skip honoured under the harness marker; and that archive reused by a
-# real release without the marker, the skip set all the same, and tested
-# again, its failure stopping the release before the stamp and the tag, its
-# log shown. One build, the dry run's, serves every case. Every other release
-# spec skips the step (lib/release-core-setup.sh),
-# so the suite pays for it here alone. Its own
-# sample app, origin and scratch folder; gh, op, security and codesign are
-# fakes and HOME is a sandbox, so no case can reach GitHub, 1Password or a
-# keychain.
+# specs' skip honoured under the harness marker; and that archive reused, with
+# make's options in the shell and by a real release without the marker, the skip
+# set all the same, and tested again, a failure stopping the release before the
+# stamp and the tag, its log shown. One build, the dry run's, serves every case.
+# The dry run's install test is the kit's own, and the only one a release runs
+# in these specs: every other release spec skips the step
+# (lib/release-core-setup.sh), and the cases after it stand in for it
+# (fixtures/release-install-test/installer), behind the real make and
+# bin/install-test. Its own scratch folder; the setup is that one, with the
+# ready app of lib/release-ready.sh. gh, op, security and codesign are fakes and
+# HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-install-test-spec.XXXXXX")"
 # Resolved: the install test's keychain guard reads HOME's list, which
 # security names by the resolved path.
 rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# Every temporary folder the release makes lands here, where a case can look
-# for what it left; the snapshot cache stays where helpers.sh found it.
-mkdir -p "$rkt_tmp/tmp"
-export TMPDIR="$rkt_tmp/tmp"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 unset RKT_SKIP_INSTALL_TEST
+# Where the install test is stood in for, so are the release's looks for private
+# details and its fetch, which other specs hold: each new setting of make's
+# would otherwise start every program of theirs again.
+cat >>"$rkt_tmp/answers.given" <<'EOF'
+if [ -n "${RKT_STOOD_IN:-}" ]; then
+  bash() { case "$*" in *"check-disclosure.sh --"* | *"vendor-check.sh disclosure "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
+  git() { case "$1" in fetch) ;; *) rkt_ask 0 git "$@" ;; esac; }
+fi
+EOF
 
 echo "release-core: the installer test of the release's own archive"
 
@@ -51,32 +59,39 @@ printf '%s\n' \
   'eval "rkt_seen_$(declare -f rk_build)"' \
   'rk_build() { echo "build, install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"; rkt_seen_rk_build; }' \
   >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool's installer test, seen"
-rkt_git -C "$app" push -q origin main
+mv "$app/vendor/ReleaseKit/test/installer" "$app/vendor/ReleaseKit/test/installer.real"
+# Through a link of the spec's own: one the app commits would name this
+# machine's home.
+ln -s "$rkt_root/test/fixtures/release-install-test/installer" "$rkt_tmp/stand-in-installer"
+ln -s ../../../../stand-in-installer "$app/vendor/ReleaseKit/test/installer"
+rkt_committed "sample-tool's installer test, seen"
 # shellcheck disable=SC2034 # read by the checks' evals
 archive="$app/dist/$RKT_ASSET"
 # Usage: hooked PATTERN: how many lines of the hooks' log match PATTERN.
 hooked() { grep -cF -- "$1" "$RKT_HOOKS" || true; }
 # Usage: seen_first FIRST THEN: the hooks' log has a FIRST line before a THEN one.
 seen_first() { awk -v a="$1" -v b="$2" 'index($0, a) == 1 && !x { x = NR } index($0, b) == 1 && x { ok = 1 } END { exit !ok }' "$RKT_HOOKS"; }
-# Nothing under TMPDIR of the step's own once the release has ended.
-left_nothing() { test -z "$(find "$TMPDIR" -maxdepth 1 \( -name 'sample-tool-release-install-test.*' -o -name 'releasekit-install-test.*' -o -name 'release-installer.*' \) | head -1)"; }
+# Nothing under the release's TMPDIR of the step's own once it has ended.
+left_nothing() {
+  local left
+  for left in "$rkt_tmp"/tmp/{sample-tool-release-install-test,releasekit-install-test,release-installer}.*; do
+    [ ! -e "$left" ] || return 1
+  done
+}
 
 # --- A Makefile without the target, refused before anything is signed --------
 
 cp "$app/Makefile" "$rkt_tmp/Makefile"
-printf '%s\n' 'check:' '	@true' 'spec-check:' '	@true' >"$app/Makefile"
-rkt_git -C "$app" commit -qam "a Makefile without ReleaseKit's targets"
-rkt_git -C "$app" push -q origin main
+printf '%s\n' 'check:' '	@true' 'spec-check:' '	@echo checks >>"$$RKT_HOOKS"' >"$app/Makefile"
+rkt_committed "a Makefile without ReleaseKit's targets"
 : >"$RKT_HOOKS"
 refuses "no install-test target" 1 \
   "bin/release: the Makefile has no install-test target, which every release runs on its signed archive before the tag." \
-  "${signing[@]}" bin/release --dry-run
+  "${signing[@]}" RKT_STOOD_IN=1 RKT_RELEASE_GATES="check spec-check" bin/release --dry-run
 rkt_check "no install-test target: refused before any check, build or signing" \
   eval 'test "$(hooked checks)" = 0 && test "$(hooked build)" = 0 && test "$(rkt_calls codesign)" = 0'
 cp "$rkt_tmp/Makefile" "$app/Makefile"
-rkt_git -C "$app" commit -qam "the Makefile as it was"
-rkt_git -C "$app" push -q origin main
+rkt_landed "the Makefile as it was"
 
 # --- A dry run's install: once, on the release's own archive ------------------
 
@@ -98,18 +113,18 @@ rkt_check "a dry run: nothing of the step's left under TMPDIR" left_nothing
 
 for option in n t; do
   : >"$RKT_HOOKS"
-  rkt_run "$app" "${signing[@]}" MAKEFLAGS="$option" bin/release --dry-run
+  rkt_run "$app" "${signing[@]}" RKT_STOOD_IN=1 MAKEFLAGS="$option" bin/release --dry-run
   rkt_check "MAKEFLAGS=$option, which tells make to run nothing: the reused archive is still installed" \
     eval 'test "$rkt_status" = 0 && rkt_says "Reusing the archive" && test "$(hooked "install test of $archive ")" = 1'
 done
 refuses "MAKEFLAGS=i, which lets a failing command pass: an install that fails" 1 \
   "bin/release: the app's installer test failed on the signed archive" \
-  "${signing[@]}" MAKEFLAGS=i RKT_INSTALL_EXTRA="--expect .sample-tool/bin/nothing-installs-this" bin/release --dry-run
+  "${signing[@]}" RKT_STOOD_IN=1 MAKEFLAGS=i RKT_INSTALL_EXTRA="--expect .sample-tool/bin/nothing-installs-this" bin/release --dry-run
 
 # --- The specs' skip: only under the harness marker ---------------------------
 
 : >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" RKT_SKIP_INSTALL_TEST=1 bin/release --dry-run
+rkt_run "$app" "${signing[@]}" RKT_STOOD_IN=1 RKT_SKIP_INSTALL_TEST=1 bin/release --dry-run
 rkt_check "the specs' skip, under RK_SANDBOX: the reused archive verified, the step skipped" \
   eval 'test "$rkt_status" = 0 && rkt_says "Reusing the archive" && test "$(hooked "install test of")" = 0 && rkt_not_says "Installing the archive"'
 
@@ -122,12 +137,12 @@ touch -t 200001010000 "$app/dist/.checked-commit"
 : >"$RKT_HOOKS"
 refuses "an install that fails" 1 \
   "bin/release: the app's installer test failed on the signed archive; nothing was tagged or published. Fix it, then release again." \
-  env -u RK_SANDBOX "${signing[@]:1}" RKT_SKIP_INSTALL_TEST=1 RKT_INSTALL_EXTRA="--expect .sample-tool/bin/nothing-installs-this" bin/release
+  env -u RK_SANDBOX "${signing[@]:1}" RKT_STOOD_IN=1 RKT_SKIP_INSTALL_TEST=1 RKT_INSTALL_EXTRA="--expect .sample-tool/bin/nothing-installs-this" bin/release
 rkt_check "an install that fails: the skip not honoured without RK_SANDBOX" rkt_says "==> Installing the archive in a throwaway home"
 rkt_check "an install that fails: the reused archive tested again, after the app's own verification, no build" \
   eval 'rkt_says "Reusing the archive" && test "$(hooked "install test of $archive ")" = 1 && seen_first verify "install test of" && test "$(hooked build)" = 0'
 rkt_check "an install that fails: its log shown, the installer test's FAIL in it" \
-  eval 'rkt_says "--- make install-test failed on the signed archive; its log, $TMPDIR/sample-tool-release-install-test." && rkt_says "FAIL  "'
+  eval 'rkt_says "--- make install-test failed on the signed archive; its log, $rkt_tmp/tmp/sample-tool-release-install-test." && rkt_says "FAIL  "'
 rkt_check "an install that fails: the line says neither a hook's name nor a status" \
   eval '! grep "^bin/release: " "$rkt_tmp/out" | grep -qE "rk_|exit [0-9]|status"'
 rkt_check "an install that fails: the stamp not written" test "$(stat -f %Sm -t %Y "$app/dist/.checked-commit")" = 2000

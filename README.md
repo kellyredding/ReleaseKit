@@ -258,8 +258,8 @@ An app moving from 0.11 changes what this touches:
   - **The first build starts over:** Xcode's files in `build/` go, once. Copy the
     last release's `*.dSYM` out of `build/Build/Products/Release` first, where that
     is the only copy.
-  - **A second build in one checkout waits,** saying so, and waits too for a smoke
-    test the first one is running.
+  - **A second build in one checkout waits,** saying so, on a package's terminal
+    too, and waits for a smoke test the first one is running as well.
   - **A package refuses an app it didn't build itself** ("Packaging"): one that
     another build took the place of meanwhile, or whose target isn't in
     `RK_PACKAGE_JOBS`.
@@ -2476,7 +2476,13 @@ makes.
   build of its own runs. Several commands
   go in a target of their own: `--run make --no-print-directory smoke-run`.
   A target that only runs what an earlier one built starts
-  `$(call rk_xcode_run[,FOLDER])`.
+  `$(call rk_xcode_run[,FOLDER])`. A build that waits says so, on a package's
+  terminal too, where its log isn't shown:
+
+  ```text
+  Waiting for another build into ExampleApp/build in this checkout
+  ```
+
 - **Name such a target in `.PHONY`:** beside a folder named `Smoke`, make takes
   `smoke` for a file that is up to date, and runs nothing.
 

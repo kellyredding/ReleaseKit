@@ -47,7 +47,13 @@ rk_lock() {
         print STDERR "couldn\x27t lock $file for a $what: one that started it holds that until it ends (process $holder), so this would wait for ever\n";
         exit 2;
       }
-      print STDERR "Waiting for another $what in this checkout\n" if !$said++;
+      if (!$said++) {
+        my $line = "Waiting for another $what in this checkout\n";
+        # A job of bin/package says it on descriptor 3 too, its terminal, since a log is
+        # shown only once it fails. By number: a handle on it would close it after.
+        if ($ENV{RK_PACKAGE_RUN}) { local $SIG{PIPE} = "IGNORE"; require POSIX; POSIX::write(3, $line, length $line) }
+        print STDERR $line;
+      }
       select(undef, undef, undef, 0.2);
     }
     truncate($f, 0);

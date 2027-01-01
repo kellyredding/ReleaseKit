@@ -658,11 +658,12 @@ to_say "$rkt_tmp/given" RKT_LOCKS=never
 rkt_in_shell "$shell" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given" "$tool" "${of_smoke[@]}" Release --folder beside Smoke
 rkt_check "$v: while one builds, another into a folder of its own: builds from start to end, and the project is left alone" \
   eval 'ended 0 && written 1 && times 2 "xcodebuild -project" && times 1 "xcodebuild ended"'
-behind "$rkt_tmp/second" "${of_app[@]}" Debug
+behind "$rkt_tmp/second" RK_PACKAGE_RUN=one-run "${of_app[@]}" Debug 3>"$rkt_tmp/terminal"
 second=$behind_pid
 comes "$second" "$rkt_tmp/second" "$waits" || true
 rkt_check "$v: ...and into the same one: says it waits, and removes and builds nothing" \
   eval 'test "$(<"$rkt_tmp/second")" = "$waits" && times 2 "xcodebuild -project" && test -d "$debug"'
+rkt_check "$v: ...a package's, so on its terminal too, where its log isn't shown" test "$(<"$rkt_tmp/terminal")" = "$waits"
 : >"$RKT_RELEASE"
 rkt_check "$v: ...both pass" eval 'both_end'
 rkt_check "$v: ...one after the other" \
@@ -678,11 +679,12 @@ for how in build run; do
   first=$behind_pid
   comes "$first" "$RKT_HELD" || true
   : >"$RKT_CALLS"
-  behind "$rkt_tmp/second" "${of_smoke[@]}" Debug Smoke
+  behind "$rkt_tmp/second" "${of_smoke[@]}" Debug Smoke 3>"$rkt_tmp/terminal"
   second=$behind_pid
   comes "$second" "$rkt_tmp/second" "$waits" || true
   rkt_check "$v: $how --run: another build waits while it runs, its program still there" \
     eval 'test "$(<"$rkt_tmp/second")" = "$waits" && not_called xcodebuild && test -x "$program"'
+  rkt_check "$v: ...and under no package writes nothing on a descriptor 3 that isn't its own" test ! -s "$rkt_tmp/terminal"
   : >"$RKT_RELEASE"
   rkt_check "$v: ...and both pass" eval 'both_end && grep -qx "still there" "$rkt_tmp/first"'
 done

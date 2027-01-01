@@ -42,8 +42,8 @@ rkt_check "an ad hoc build: the manifest records no certificate pin" eval '! gre
 rkt_check "rk_preflight ran" grep -qx preflight "$RKT_HOOKS"
 # From gh's sign-in below: the same plain packaging, which the spec once built
 # again for it.
-rkt_check "the build is given the two git pairs, gh's helper last" \
-  grep -qxF "build 2 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0" "$RKT_HOOKS"
+rkt_check "the build is given the three git pairs, gh's helper second" \
+  grep -qxF "build 3 credential.https://github.com.helper !HOME='$RK_REAL_HOME' gh auth git-credential prompt=0" "$RKT_HOOKS"
 
 echo "package-core: a hook's own lines"
 
@@ -140,16 +140,21 @@ rkt_check "entitlements for the bare binary, which the sample signs without the 
 
 echo "package-core: gh's sign-in, lent to the build"
 
-# Its first case, the two git pairs, is checked with the artifacts' above.
+# Its first case, the three git pairs, is checked with the artifacts' above.
 # Every packaging so far asked gh, and the log holds them all.
 rkt_check "gh is asked only whether it is signed in" \
   test "$(grep -c -v '^auth status$' "$rkt_tmp/logs/gh" || true)" = 0
 : >"$rkt_tmp/logs/gh"
 package RKT_GH_SIGNED_OUT=1
-rkt_check "gh signed out: exits 1" test "$rkt_status" = 1
-rkt_check "gh signed out: one line, saying to sign gh in" \
-  test "$(grep -c . "$rkt_tmp/out")/$(grep -c 'Run: gh auth login' "$rkt_tmp/out")" = "1/1"
-rkt_check "gh signed out: nothing is built" test "$(grep -c '^build' "$RKT_HOOKS")" = 0
+rkt_check "gh signed out, a local package: goes on, saying so in one line, and lends the build the same" \
+  eval 'test "$rkt_status" = 0 && test "$(grep -c "^bin/package: gh isn.t signed in, so this goes on" "$rkt_tmp/out")" = 1 && grep -q "^build 3 " "$RKT_HOOKS"'
+mkdir "$rkt_tmp/no-gh"
+for tool in "$fakebin"/*; do [ "${tool##*/}" = gh ] || ln -s "$tool" "$rkt_tmp/no-gh/"; done
+package PATH="$rkt_tmp/no-gh:/usr/bin:/bin:/usr/sbin:/sbin"
+rkt_check "no gh at all, a local package: goes on, saying so" \
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/package: gh isn'"'"'t installed, so this goes on with no GitHub sign-in"'
+rkt_run "$app" env PATH="$rkt_tmp/no-gh:/usr/bin:/bin:/usr/sbin:/sbin" bin/package --preflight
+rkt_check "...a release's preflight: refused" eval 'test "$rkt_status" = 1 && rkt_says "bin/package: '"'"'gh'"'"' is not installed."'
 rkt_check "the app's git config is untouched" test -z "$(git -C "$app" config --local --get-regexp '^credential' || true)"
 
 rkt_done package-artifacts-bundle-spec

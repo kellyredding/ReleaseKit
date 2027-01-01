@@ -677,7 +677,8 @@ rkt_write_fakes() {
 #!/bin/bash
 printf '%s\n' "$*" >>"$RKT_LOGS/gh"
 case "${1:-} ${2:-}" in
-  "auth status") [ -z "${RKT_GH_SIGNED_OUT:-}" ] ;;
+  "auth status")
+    [ -z "${RKT_GH_SIGNED_OUT:-}" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; } ;;
   "release view")
     if [ -e "$RKT_STATE/released" ]; then cat "$RKT_STATE/released"; exit 0; fi
     echo "release not found" >&2; exit 1 ;;

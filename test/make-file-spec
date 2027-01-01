@@ -29,11 +29,13 @@ rkt_sandbox_home
 unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH BASH_ENV
 
 # The tools the targets run that macOS lacks, and a gh that is signed in unless
-# RKT_SIGNED_OUT is set.
+# RKT_SIGNED_OUT is set, when it says so in gh's own words.
 tools="$rkt_tmp/tools"
 mkdir -p "$tools" "$rkt_tmp/real home"
 for tool in jq shellcheck; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
-printf '%s\n' '#!/bin/dash' '[ "$1 $2" = "auth status" ] && [ -z "$RKT_SIGNED_OUT" ]' >"$tools/gh"
+printf '%s\n' '#!/bin/dash' \
+  '[ -z "$RKT_SIGNED_OUT" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; }' \
+  '[ "$1 $2" = "auth status" ]' >"$tools/gh"
 chmod +x "$tools/gh"
 system=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH="$tools:$system"
@@ -93,6 +95,8 @@ echo "the test marker and the sign-in"
 start_read
 
 lent='!HOME='"'$rkt_tmp/real home'"' gh auth git-credential'
+# All three helpers, as git lists them: the emptying, gh's, and what says to sign in.
+all_lent=$'\n'"$lent"$'\n''!f() { [ "$1" = store ] || echo "GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login" >&2; }; f'
 for place in top middle end; do
   makefile "$place" 'first:;@echo "marked: $$RK_SANDBOX"; $(MAKE) -s below' 'below:;@echo "below: $$RK_SANDBOX"' \
     'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper' \
@@ -102,11 +106,12 @@ for place in top middle end; do
     eval 'ended 0 && said_alone "marked: 1"$'"'"'\n'"'"'"below: 1"'
   makes GH_GIT= RK_REAL_HOME="$rkt_tmp/real home" -s signed
   rkt_check "$place: GH_GIT lends gh's sign-in, and the shell's own GH_GIT never replaces it" \
-    eval 'ended 0 && said_alone $'"'"'\n'"'"'"$lent"'
+    eval 'ended 0 && said_alone "$all_lent"'
   makes RK_REAL_HOME="$rkt_tmp/real home" -s built
   rkt_check "$place: ...through RK_CLEAN_ENV too" eval 'ended 0 && said_alone 1'
   makes RK_REAL_HOME="$rkt_tmp/real home" RKT_SIGNED_OUT=1 -s signed
-  rkt_check "$place: ...signed out, the command never runs" eval 'failed && rkt_says "gh is not signed in"'
+  rkt_check "$place: ...signed out, the command runs, lent the same, and it says so" \
+    eval 'ended 0 && rkt_says "make: gh isn'"'"'t signed in, so this goes on with no GitHub sign-in" && rkt_says "$lent"'
 done
 printf '%s\n' 'include ../vendor/ReleaseKit/releasekit.mk' \
   'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper; echo "marked: $$RK_SANDBOX"' >"$app/Example App/Makefile"

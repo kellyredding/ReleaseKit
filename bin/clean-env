@@ -45,14 +45,17 @@ done
 
 # A git setting given as variables can hold a token (a header, a URL), so only
 # the sign-in git-credentials.sh lends is kept, a command and never a token;
-# every one is with GIT_CONFIG_COUNT in RK_CLEAN_KEEP.
+# every one is with GIT_CONFIG_COUNT in RK_CLEAN_KEEP. Its last helper, which only
+# says to sign gh in, is held to its whole text.
+# shellcheck disable=SC2016 # expanded by the shell git runs it in
+rkc_asks='!f() { [ "$1" = store ] || echo "GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login" >&2; }; f'
 rkc_n=0
 rkc_left=0
 [[ "${GIT_CONFIG_COUNT:-0}" =~ ^[0-9]{1,4}$ ]] || rkc_refuse "GIT_CONFIG_COUNT isn't a count of git settings"
 for (( rkc_i = 0; rkc_i < 10#${GIT_CONFIG_COUNT:-0}; rkc_i++ )); do
   rkc_key="GIT_CONFIG_KEY_$rkc_i" rkc_value="GIT_CONFIG_VALUE_$rkc_i"
   if $rkc_all_git || [[ "${!rkc_key-}" == credential.https://github.com.helper \
-      && ( -z "${!rkc_value-}" || "${!rkc_value-}" == "!HOME='"*"' gh auth git-credential" ) ]]; then
+      && ( -z "${!rkc_value-}" || "${!rkc_value-}" == "!HOME='"*"' gh auth git-credential" || "${!rkc_value-}" == "$rkc_asks" ) ]]; then
     rkc_kept+=("GIT_CONFIG_KEY_$rkc_n=${!rkc_key-}" "GIT_CONFIG_VALUE_$rkc_n=${!rkc_value-}")
     rkc_n=$((rkc_n + 1))
   else

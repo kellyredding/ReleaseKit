@@ -233,6 +233,12 @@ An app moving from 0.11 changes what this touches:
   sources `keystore-new.sh` ends with it, as `keystore-core.sh`'s always has.
   The app's own scripts with an `EXIT` trap have the same fault until they end
   the same way.
+- **A build goes on without `gh`'s sign-in** ("Fetching private packages"), saying
+  so in one line, where 0.11 refused it, and `bin/package --local` with no `gh` at
+  all. One that needs a private package fails at the fetch, and says to run
+  `gh auth login`. `bin/release` still refuses. Three entries are lent where there
+  were two, so an app changes nothing unless a test of its own counts them, or
+  holds a signed-out build to being refused.
 - **A `--local` package signed with the release identity is refused when the
   checkout changes while it is being built** ("Packaging"), where 0.11 marked it
   as built with uncommitted changes and asked for the key all the same. Package,
@@ -1069,8 +1075,8 @@ An app moving from 0.4 changes what each of these touches:
 ## Requirements
 
 - macOS 14+ on Apple Silicon, with Xcode's command-line tools
-- `gh`, signed in, for builds and releases, and for installs unless the app
-  says `fetch=curl`
+- `gh`, signed in, for releases, for a build that fetches a private package, and
+  for installs unless the app says `fetch=curl`
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
 - `jq` for an app whose approval holds words to naming it
@@ -2573,16 +2579,17 @@ rk_build() { echo "$root/ExampleApp/build/Build/Products/Release/Example Tool.ap
 ### Fetching private packages
 
 A build borrows `gh`'s GitHub sign-in for itself alone, and this is the one
-way it does. Before the app's checks and build, `bin/package` asks
-`gh auth status` and, signed in, exports for that process only, after any
-`GIT_CONFIG_COUNT` entries already set, which stay:
+way it does. Before the app's checks and build, `bin/package` exports for that
+process only, after any `GIT_CONFIG_COUNT` entries already set, which stay:
 
 ```bash
-GIT_CONFIG_COUNT=2                                      # with none set before
+GIT_CONFIG_COUNT=3                                      # with none set before
 GIT_CONFIG_KEY_0=credential.https://github.com.helper
 GIT_CONFIG_VALUE_0=                                     # no keychain helper
 GIT_CONFIG_KEY_1=credential.https://github.com.helper
 GIT_CONFIG_VALUE_1="!HOME='/Users/name' gh auth git-credential"  # the real home
+GIT_CONFIG_KEY_2=credential.https://github.com.helper
+GIT_CONFIG_VALUE_2="!f() { …; }; f"                     # asked when gh gave none: says to sign in
 GIT_TERMINAL_PROMPT=0                                   # fail, never prompt
 ```
 
@@ -2594,9 +2601,23 @@ real home comes from the password database (bash's `~name` for the name
 the rest of `gh`'s environment is the build's. `RK_REAL_HOME` replaces it for
 ReleaseKit's own tests only; no app sets it. A home it can't find refuses,
 as does a user name that starts with `-` or is all digits, which bash would
-read as another folder. Called again when its two helper entries are already
-the last ones, it adds nothing. Signed out, or
-with no `gh`, it refuses in one line saying to run `gh auth login`. No git
+read as another folder. Called again when its three entries are already the last
+ones, it adds nothing.
+
+**Signed in, the sign-in is always lent,** and no app, setting or variable turns
+that off. **Without one the build goes on all the same,** so anyone can build an
+app whose packages are public, and anyone offline who has them already. It is said
+in one line, and GitHub is asked with no sign-in, never the keychain:
+
+| | What is said, and what happens |
+|---|---|
+| Signed in | Nothing. A package that wants the sign-in gets it |
+| Signed out, or no `gh` | `make: gh isn't signed in, so this goes on with no GitHub sign-in: a private package can't be fetched` (or `gh isn't installed`). Then a package GitHub won't give fails the build, and the error holds `GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login` |
+| Signed in through `GH_TOKEN` or `GITHUB_TOKEN` alone | As signed out: no build is given either, so `gh` would have none to lend |
+| Signed in, and GitHub no longer takes it | The same error, where a package wants it |
+| Offline | Nothing of a sign-in. What isn't here already fails with git's own words, `Could not resolve host` |
+
+A release still needs `gh` signed in ("Releasing"). No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is
 printed. The helper is `rk_git_credentials_from_gh` in
 `scripts/git-credentials.sh`, and needs bash. `releasekit.mk` sets `GH_GIT` to
@@ -2641,7 +2662,7 @@ It keeps, each as given:
   since a build without them quietly makes something else;
 - `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `GIT_TERMINAL_PROMPT` and the entries of
   `GIT_CONFIG_COUNT` that lend `gh`'s sign-in ("Fetching private packages"),
-  which hold a command, never a token. Any other entry may hold one (a
+  which hold commands, never a token. Any other entry may hold one (a
   header, a URL), so it is left out, and one line says how many were.
   `GIT_CONFIG_COUNT` in `RK_CLEAN_KEEP` keeps them all;
 - `RK_SANDBOX`, the marker that keeps a test's install out of this account's

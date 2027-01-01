@@ -76,6 +76,10 @@ rkt_run "$rkt_tmp" /usr/bin/env -i PATH=/usr/bin:/bin "${lent[@]}" /bin/bash -px
 rkt_check "...nor with shell tracing on" eval 'test "$rkt_status" = 0 && rkt_says "+ set +x" && rkt_not_says hush'
 given PATH=/usr/bin:/bin HOME="$rkt_tmp" RK_CLEAN_KEEP=GIT_CONFIG_COUNT "${lent[@]}" -- git config http.https://github.com/.extraheader
 rkt_check "...and kept with GIT_CONFIG_COUNT in RK_CLEAN_KEEP" said hush
+for like in '!f() { echo password=hush; }; f' '!f() { [ "$1" = store ] || echo "GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login" >&2; }; f; echo password=hush'; do
+  given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0="$like" -- /bin/dash -c 'echo "${GIT_CONFIG_COUNT-unset}"'
+  rkt_check "one like what says to sign in, but for what it does: left out" eval 'test "$(tail -1 "$rkt_tmp/out")" = unset && rkt_not_says hush'
+done
 given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0='!echo password=hush' -- /bin/dash -c 'echo "${GIT_CONFIG_COUNT-unset}"'
 rkt_check "a helper that isn't gh's: left out" eval 'test "$(tail -1 "$rkt_tmp/out")" = unset && rkt_not_says hush'
 given PATH=/bin GIT_CONFIG_COUNT=many -- /usr/bin/true
@@ -88,7 +92,7 @@ printf '%s\n' "GH_GIT = . $rkt_root/scripts/git-credentials.sh && rk_git_credent
 rkt_run "$rkt_tmp" /usr/bin/env -i PATH="$rkt_tmp/fakebin:/usr/bin:/bin" HOME="$rkt_tmp" RKT_LOGS="$RKT_LOGS" \
   RK_REAL_HOME="$rkt_tmp/real home" RK_CLEAN_ENV=/usr/bin/false make build
 rkt_check "after a Makefile's GH_GIT, by releasekit.mk's RK_CLEAN_ENV, which the environment can't replace" \
-  said "$(printf '\n%s' "!HOME='$rkt_tmp/real home' gh auth git-credential")"
+  eval 'test "$rkt_status" = 0 && test "$(sed -n 2p "$rkt_tmp/out")" = "!HOME='"'"'$rkt_tmp/real home'"'"' gh auth git-credential" && test "$(grep -c "" "$rkt_tmp/out")" = 3 && rkt_not_says "left out"'
 
 echo "clean-env: its command"
 

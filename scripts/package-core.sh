@@ -398,13 +398,15 @@ if $rkp_preflight || ! $rkp_preflighted; then
   rkp_build_macos="${RK_BUILD_MIN_MACOS:-$RK_MIN_MACOS}"
   (( ${rkp_macos%%.*} >= rkp_build_macos )) || rk_die "macOS $rkp_build_macos or later is required (this machine runs $rkp_macos)."
   rkp_more_tools=""
-  ! $rkp_update_helper || rkp_more_tools=swift
+  # A local package goes on without a sign-in, so without gh (git-credentials.sh).
+  $rkp_local || rkp_more_tools=" gh"
+  ! $rkp_update_helper || rkp_more_tools+=" swift"
   [[ -z "${RK_XCODE_COMPONENTS:-}" ]] || rkp_more_tools+=" xcodebuild"
   [[ -z "${RK_ARCHS:-}" ]] || rkp_more_tools+=" vtool"
   # The tools the kit runs a gate with, which a gate's record holds too.
   (( ${#rkp_gates[@]} + ${#rkp_package_jobs[@]} == 0 )) || rkp_more_tools+=" $rk_gate_kit_tools"
   # shellcheck disable=SC2086 # RK_TOOLS is a list of words
-  for rkp_cmd in git gh xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
+  for rkp_cmd in git xcrun tar shasum otool lipo codesign ditto $rkp_more_tools ${RK_TOOLS:-}; do
     ! command -v "$rkp_cmd" >/dev/null || continue
     [[ "$rkp_cmd" != shellcheck ]] || rk_die "'shellcheck' is not installed. Run: brew install shellcheck"
     rk_die "'$rkp_cmd' is not installed."
@@ -564,7 +566,8 @@ rkp_built_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 rkp_built_from="$rkp_commit"
 $rkp_dirty && rkp_built_from+=", uncommitted changes"
 
-# Private packages are fetched with gh's sign-in, lent to this build alone.
+# Private packages are fetched with gh's sign-in, lent to this build alone; one
+# without it goes on, and bin/release has refused already.
 rk_git_credentials_from_gh bin/package || exit 1
 
 rk_say "Packaging $RK_DISPLAY_NAME $rkp_version ($rkp_built_from), signing: $rkp_sign"

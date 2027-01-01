@@ -209,7 +209,8 @@ EOF
 cat >"$bins/gh" <<'EOF'
 #!/bin/sh
 echo "gh $*" >>"$RKT_CALLS"
-[ "$1 $2" = "auth status" ] && [ -z "${RKT_SIGNED_OUT:-}" ]
+[ -z "${RKT_SIGNED_OUT:-}" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; }
+[ "$1 $2" = "auth status" ]
 EOF
 chmod +x "$bins/xcodebuild" "$bins/xcodegen" "$bins/lsregister" "$bins/gh"
 
@@ -334,16 +335,16 @@ project_yml 'packages:' '  Kit:' '    path: ../Shared'
 makefile "$settings" 'RK_XCODE_SCHEME = ExampleApp' '.PHONY: smoke' \
   'smoke:;$(call rk_xcode_build,Smoke,Debug) --run /bin/sh -c '"'"'echo "run with $${GIT_CONFIG_COUNT:-none}"'"'"
 makes
-rkt_check "$v: packages: lent" eval 'ended 0 && called "git entries 2" && called "gh auth status"'
+rkt_check "$v: packages: lent" eval 'ended 0 && called "git entries 3" && called "gh auth status"'
 makes smoke
-rkt_check "$v: ...to the build, and not to what it runs" eval 'ended 0 && called "git entries 2" && grep -qx "run with none" "$rkt_tmp/out"'
+rkt_check "$v: ...to the build, and not to what it runs" eval 'ended 0 && called "git entries 3" && grep -qx "run with none" "$rkt_tmp/out"'
 makes RKT_SIGNED_OUT=1
-rkt_check "$v: packages and gh signed out: refused, nothing built" \
-  eval 'failed && rkt_says "xcode-build: gh is not signed in" && not_called "^xcodebuild"'
+rkt_check "$v: packages and gh signed out: says so, and builds, lent the same" \
+  eval 'ended 0 && rkt_says "xcode-build: gh isn'"'"'t signed in, so this goes on with no GitHub sign-in" && called "git entries 3" && test -d "$debug"'
 project_yml 'include: more.yml'
 printf '%s\n' 'packages:' '  Kit:' '    path: ../Shared' >"$app/more.yml"
 makes
-rkt_check "$v: packages in a file project.yml includes: lent" eval 'ended 0 && called "git entries 2"'
+rkt_check "$v: packages in a file project.yml includes: lent" eval 'ended 0 && called "git entries 3"'
 
 echo "xcode-build ($v): words it doesn't take"
 for words in "" "other" "generate more" "build" "build --scheme S" "build --scheme S --configuration Fast P" "build --scheme S --configuration Debug" \

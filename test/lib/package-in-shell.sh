@@ -14,7 +14,8 @@
 # libraries RKT_LINKS names. The helper's build makes one of the same kind. The
 # checkout has no changes unless RKT_CHANGED is set; make has nothing to say against
 # a gate, and a gate passes unless RKT_GATE_FAILS names it. gh, swift and
-# xcodebuild are the spec's own stand-ins, in $fakebin. codesign's calls and vtool's
+# xcodebuild are the spec's own stand-ins, in $fakebin; with RKT_NO_GH set, this
+# machine has no gh. codesign's calls and vtool's
 # are in $rkt_tmp/logs. The archive is an empty file, what would be in it copied to
 # $rkt_tmp/unpacked.
 #
@@ -61,6 +62,7 @@ rkt_tool() {
 for rkt_name in gh swift xcodebuild; do
   [ ! -f "$rkt_fakebin/$rkt_name" ] || eval "$rkt_name() ( . \"\$rkt_fakebin/$rkt_name\" \"\$@\" )"
 done
+[ -z "${RKT_NO_GH:-}" ] || { unset -f gh; PATH="${PATH//"$rkt_fakebin:"/}"; }
 
 git() {
   case "$*" in
@@ -78,10 +80,14 @@ make() {
     *) rkt_real make "$@" ;;
   esac
 }
-# install.app.sh read with nothing of this shell's settings or functions, as a
-# shell of its own reads it.
+# gh asked with no token of this environment's; and install.app.sh read with nothing
+# of this shell's settings or functions, as a shell of its own reads it.
 env() (
-  case "${*:1:5}" in "-i HOME="*" PATH="*" bash -c") ;; *) rkt_real env "$@"; exit ;; esac
+  case "${*:1:5}" in
+    "-u GH_TOKEN -u GITHUB_TOKEN gh") unset -v GH_TOKEN GITHUB_TOKEN; shift 4; "$@"; exit ;;
+    "-i HOME="*" PATH="*" bash -c") ;;
+    *) rkt_real env "$@"; exit ;;
+  esac
   unset -v $(compgen -v RK)
   unset -f $(compgen -A function rk_)
   export HOME="${2#HOME=}" PATH="${3#PATH=}"
@@ -213,6 +219,7 @@ cp() {
 date() {
   case "$*" in
     "-u +%Y-%m-%dT%H:%M:%SZ") echo 2001-02-03T04:05:06Z ;;
+    +%s) echo $((981173106 + SECONDS)) ;;
     *) rkt_tool date "$@" ;;
   esac
 }

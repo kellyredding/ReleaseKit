@@ -104,8 +104,8 @@ package_in_shell RKT_CHANGED=1 RK_TIP_DIRTY_TREE="Commit first." -- --sign adhoc
 rkt_check "RK_TIP_DIRTY_TREE set: never printed, the refusal's own hint last" \
   last_is "bin/package: the working tree has changes. Commit them, or use --local."
 package_in_shell RKT_GH_SIGNED_OUT=1 RK_TIP_GH_SIGNED_OUT="Sign gh in as the release account."
-rkt_check "RK_TIP_GH_SIGNED_OUT set, building: never printed, the refusal last" \
-  last_is "bin/package: gh is not signed in; the build borrows gh's GitHub sign-in to fetch packages. Run: gh auth login"
+rkt_check "RK_TIP_GH_SIGNED_OUT set, building: never printed, and the build goes on, saying so in the kit's own line" \
+  eval 'test "$rkt_status" = 0 && rkt_says "bin/package: gh isn'"'"'t signed in, so this goes on with no GitHub sign-in" && rkt_not_says "Sign gh in as the release account."'
 rkt_check "no core defines rk_tip or rk_die_tip any more" \
   eval '! grep -rqE "rk_tip|rk_die_tip|RK_TIP_" "$rkt_root/scripts"'
 

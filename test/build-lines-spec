@@ -335,6 +335,15 @@ rkt_check "a name with a space, quotes, a newline or a leading dash: read, a new
 rkt_check "...a file that can't be read refused, one deleted, untracked or a link passed over" \
   eval 'rkt_says "unread.sh:1: can'"'"'t be read" && rkt_not_says gone.sh && rkt_not_says link.sh && rkt_not_says untracked'
 
+app="$apps/caffè"
+mkdir "$app"
+put t.sh 'swift build'
+rkt_git -C "$app" add -A .
+for asked in PERL_UNICODE=SD PERL5OPT=-CSD; do
+  rkt_run "$rkt_tmp" env "$asked" /bin/bash "$rkt_root/scripts/build-lines" --list "$app"
+  rkt_check "an app whose path has an accent, Perl asked for characters by ${asked%%=*}: its files read" listed t.sh:1
+done
+
 echo "build-lines: a line left out"
 
 fresh

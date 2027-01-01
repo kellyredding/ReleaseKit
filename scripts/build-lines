@@ -538,6 +538,9 @@ if (!$git) {
   { no warnings 'exec'; exec 'git', '-C', $app, 'ls-files', '-z' }
   exit 3;
 }
+# As bytes, as $app is, though PERL_UNICODE or PERL5OPT asks for characters: the
+# two joined would name no file, and every one would be passed over.
+binmode $names;
 {
   local $/ = "\0";
   my @listed = <$names>;

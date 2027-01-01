@@ -68,18 +68,15 @@ if [ -z "${RKT_PART:-}" ]; then
   rkt_done xcode-build-spec
   exit
 fi
-left=()
-# PID..., or a group's -PID, has ended, and its number may be another's next, so it
-# is no longer the spec's to end. Usage: over PID...
-over() {
-  local one kept=()
-  for one in ${left[@]+"${left[@]}"}; do case " $* " in *" $one "*) ;; *) kept+=("$one") ;; esac; done
-  left=(${kept[@]+"${kept[@]}"})
-}
-# Waits for those alone: the file tools end only once this shell does.
+# Its jobs still running, the file tools among them, and what a build left running,
+# noted for rkt_end_noted in left.noted. They are waited for, or one could write in
+# the folder as it goes.
 # shellcheck disable=SC2317 # run by the trap
 ends() {
-  [ "${#left[@]}" = 0 ] || { kill -KILL "${left[@]}" || true; wait "${left[@]#-}" || true; } 2>/dev/null
+  local jobs
+  jobs="$(jobs -rp)"
+  # shellcheck disable=SC2086 # a job a word
+  { rkt_end_left "$rkt_tmp/left"; wait $jobs || true; } 2>/dev/null
   command rm -rf "${rkt_tmp:?}"
   rkt_exit_guard
 }
@@ -163,7 +160,6 @@ behind() {
     >"$out" 2>&1 </dev/null 17>/dev/null &
   behind_pid=$!
   set +m
-  left+=("-$behind_pid")
 }
 # Waits, in one process, until FILE is there, and holds TEXT where it is given; 1
 # once PID has ended without that. Usage: comes PID FILE [TEXT]
@@ -613,7 +609,6 @@ real_runs() {
   local maps=$!
   "$installed/Contents/MacOS/Example Tool" &
   local copy=$!
-  left+=("$first" "$second" "$maps" "$copy")
   comes "$maps" "$rkt_tmp/maps" "mapped" || true
   local low=$first high=$second
   [ "$low" -lt "$high" ] || low=$second high=$first
@@ -622,7 +617,6 @@ real_runs() {
     eval 'grep -qx mapped "$rkt_tmp/maps" && ended 1 && rkt_says "(process $low, $high), which this would remove" && test -e "$debug/last" && kill -0 "$first" "$second" "$maps" "$copy"'
   : >"$RKT_RELEASE-app"
   wait "$first" "$second"
-  over "$first" "$second"
   builds RKT_LSOF=real "${of_app[@]}" Debug
   rkt_check "$v: ...those two ended: builds" eval 'ended 0 && kill -0 "$maps" "$copy"'
   builds RKT_LSOF=real clean
@@ -630,7 +624,6 @@ real_runs() {
     eval 'ended 0 && test ! -e "$app/build" && kill -0 "$copy" && test -x "$installed/Contents/MacOS/Example Tool"'
   : >"$RKT_RELEASE"
   wait "$maps" "$copy"
-  over "$maps" "$copy"
 }
 
 # --- More than one process ---------------------------------------------------
@@ -645,7 +638,6 @@ both_end() {
   local passed=0
   wait "$first" || passed=1
   wait "$second" || passed=1
-  over "-$first" "-$second"
   return "$passed"
 }
 
@@ -696,14 +688,13 @@ builds RKT_RAN=7 "${of_smoke[@]}" Debug Smoke --run ran it
 rkt_check "$v: it fails: so does the build, with its status, and the program stays, its record too" eval 'ended 7 && test -x "$program" && made_by "" "$program"'
 rm -f "$RKT_RELEASE"
 builds RKT_LOCKS=real "${of_smoke[@]}" Debug Smoke --run leaves "$rkt_tmp/left-pid"
-left+=("$(<"$rkt_tmp/left-pid")")
+rkt_note "$rkt_tmp/left" "$(<"$rkt_tmp/left-pid")"
 rkt_check "$v: what it leaves running holds nothing up" eval 'ended 0 && kill -0 "$(<"$rkt_tmp/left-pid")" && lock_free'
 # What a build left running ends, which is no child of this shell's, to wait for.
 # Usage: left_ends PID
 left_ends() {
   : >"$RKT_RELEASE"
   /usr/bin/perl -e 'select(undef, undef, undef, 0.05) while kill 0, $ARGV[0]' "$1"
-  over "$1"
 }
 left_ends "$(<"$rkt_tmp/left-pid")"
 builds run --folder beside --run ran it
@@ -713,7 +704,7 @@ rkt_check "$v: a run in another folder: builds nothing" eval 'ended 0 && called 
 as_built
 rm -f "$RKT_RELEASE" "$app/build/.releasekit/checkout"
 builds RKT_LOCKS=never RKT_LS_LEAVES="$rkt_tmp/ls-pid" "${of_app[@]}" Debug
-left+=("$(<"$rkt_tmp/ls-pid")")
+rkt_note "$rkt_tmp/left" "$(<"$rkt_tmp/ls-pid")"
 rkt_check "$v: what Launch Services' tool leaves running holds nothing up, this very build least of all" \
   eval 'ended 0 && kill -0 "$(<"$rkt_tmp/ls-pid")" && lock_free'
 left_ends "$(<"$rkt_tmp/ls-pid")"
@@ -752,7 +743,6 @@ comes "$second" "$rkt_tmp/paused" || true
 ) && waited=true || waited=false
 rkt_check "$v: another build is writing the project: waits, and looks at nothing until then" "$waited"
 rkt_check "$v: ...then builds" wait "$second"
-over "-$second"
 
 echo "xcode-build ($v): a build that is stopped"
 for signal in INT TERM HUP KILL; do
@@ -761,7 +751,7 @@ for signal in INT TERM HUP KILL; do
   behind "$rkt_tmp/out" RKT_XCODE=hold "${of_app[@]}" Debug
   comes "$behind_pid" "$RKT_HELD" || true
   rkt_check "$v: $signal: the app is there and registered as it comes" eval 'test "$(<"$RKT_LS")" = "$debug" && test -d "$debug" && test ! -e "$debug/last"'
-  kill "-$signal" "-$behind_pid"
+  rkt_signal "$signal" "-$behind_pid"
   status=0
   { wait "$behind_pid" || status=$?; } 2>/dev/null
   locks_go
@@ -773,8 +763,6 @@ for signal in INT TERM HUP KILL; do
     builds RKT_XCODE=fails "${of_app[@]}" Debug
     rkt_check "$v: ...until the next build, whatever becomes of it" eval 'ended 65 && none_left'
   fi
-  # Each that held its lock has ended, so its group is gone.
-  over "-$behind_pid"
 done
 }
 

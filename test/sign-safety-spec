@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check, and the driver, are expanded when they run
+# shellcheck disable=SC2016,SC2034,SC2153 # each eval'd check is expanded when it runs, and reads what is set for it
 # sign.sh's safety where an app once kept checks of its own: no password ever
 # an argument of a program, whatever characters it holds, one security can't be
 # given refused, and security's failures said as they always were, with the
@@ -10,84 +10,133 @@
 # reported to the key source as failed, the throwaway keychain deleted and the
 # search list put back; a key source that refuses leaving no keychain made,
 # nothing signed and no report sent back to it; and each malformed 1Password
-# item refused before 1Password or a keychain is reached. op, security and
-# codesign are fakes (codesign signs ad hoc), the keychains are files the fake
-# security names, PATH holds nothing else but the system's, and HOME is a
-# sandbox, so no case reaches 1Password, a real identity or this machine's
-# keychains.
+# item refused before 1Password or a keychain is reached. Every case runs under
+# /bin/bash and this bash, in a fork (lib/in-fork.sh) where op, security and
+# codesign are functions, the keychains are files they name, PATH holds nothing
+# else but the system's, and HOME is a sandbox, so no case reaches 1Password, a
+# real identity or this machine's keychains.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-safety-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+
+# What `security -i` is given to read, each as it is, with its name: unknown
+# names alone, starting zz as no command does, so the real security does
+# nothing but say how it read them. Usage: lines_of CASE
+readings=("quotes, backslashes and blanks" "an empty line after a failure" "a last line with no line break"
+  "a word of 4091 bytes" "a word of 4092 bytes" "a word of 4093 bytes" "a word of 4095 bytes" "a word of 9000 bytes")
+lines_of() {
+  local word
+  case "$1" in
+    quotes*) printf '%s\n' '"zz a"' '"zz\"b\\c"' "'zz d' e" 'zz"f g"h' 'zz\ i' '   zz j' $'"zz\tk\rl"' $'zz\rm' '"zz$n#o`p"' '"zz é€"' '"zz unclosed' ;;
+    "an empty"*) printf 'zz1\n\n' ;;
+    "a last"*) printf 'zz1\nzz2' ;;
+    *)
+      word="${1#a word of }"
+      printf -v word '%0*d' "${word% bytes}" 0
+      printf '"%s"\n' "${word//0/z}" ;;
+  esac
+}
+# The real one's answers and statuses, asked for once for the two halves.
+if [ -z "${RKT_REAL_READINGS:-}" ]; then
+  export RKT_REAL_READINGS="$rkt_tmp/real-readings"
+  mkdir "$RKT_REAL_READINGS"
+  for i in "${!readings[@]}"; do
+    status=0
+    lines_of "${readings[i]}" >"$RKT_REAL_READINGS/$i.lines"
+    HOME="$rkt_tmp" /usr/bin/security -i <"$RKT_REAL_READINGS/$i.lines" >"$RKT_REAL_READINGS/$i.said" 2>&1 || status=$?
+    echo "$status" >"$RKT_REAL_READINGS/$i.status"
+  done
+fi
+rkt_halves sign-safety-spec
+rkt_half_shell "$0"
+rkt_in_fork_start
 rkt_sandbox_home
 
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+rkt_fork_fakes "$fakebin"
 system_path="/usr/bin:/bin:/usr/sbin:/sbin"
-unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM
 export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0 RKT_SCRIPTS="$scripts"
-# A codesign that fails whatever it is asked to sign, and passes the rest to
-# the fake.
-mkdir -p "$rkt_tmp/failing-codesign"
-printf '%s\n' '#!/bin/bash' \
-  'case " $* " in *" --sign "*) echo "codesign: a stand-in failure" >&2; exit 1 ;; esac' \
-  "exec '$fakebin/codesign' \"\$@\"" >"$rkt_tmp/failing-codesign/codesign"
-chmod +x "$rkt_tmp/failing-codesign/codesign"
+echo "$rkt_bash"
 
 # The app's settings, its key source as RKT_HOOK says (none: 1Password at
 # this machine; remote: a key and its password, RKT_PASSWORD; status: refuses
 # with 3), and an rk_key_done that logs what it finds of the signing's
-# keychain, on disk and on the list, then how the signing ended.
-driver="$rkt_tmp/driver.sh"
-cat >"$driver" <<'EOF'
-set -euo pipefail
-RK_TOOL=sample-tool
-RK_BINARY_ID_PREFIX=com.example.sample-tool
-RK_IDENTITY="Sample Tool Release Signing"
-RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
-RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
-RK_RELEASE_SHA1="$RKT_PIN"
-rk_key_done() {
-  kc="$(LC_ALL=C sed -n 's/^create-keychain -p [^ ]* //p' "$RKT_LOGS/security" | tail -1)"
-  printf 'at report: on disk %s, listed %s\n' "$([ -n "$kc" ] && [ -e "$kc" ] && echo yes || echo no)" \
-    "$(grep -c 'release-signing' "$RKT_KEYCHAIN_LIST" || true)" >>"$RKT_HOOKS"
-  echo "key done $1 $2" >>"$RKT_HOOKS"
+# keychain, on disk and on the list, then how the signing ended; with
+# RKT_CODESIGN_FAILS, a codesign that fails whatever it is asked to sign.
+# shellcheck disable=SC2329 # run in the fork, its hooks by sign.sh
+rkt_signing() {
+  set -euo pipefail
+  RK_TOOL=sample-tool
+  RK_BINARY_ID_PREFIX=com.example.sample-tool
+  RK_IDENTITY="Sample Tool Release Signing"
+  RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT
+  RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
+  RK_RELEASE_SHA1="$RKT_PIN"
+  if [ "$RKT_HOOK" != none ]; then
+    rk_key_done() {
+      local line kc=""
+      while IFS= read -r line; do
+        case "$line" in "create-keychain -p "*) kc="${line#create-keychain -p * }" ;; esac
+      done <"$RKT_LOGS/security"
+      printf 'at report: on disk %s, listed %s\n' "$([ -n "$kc" ] && [ -e "$kc" ] && echo yes || echo no)" \
+        "$(grep -c 'release-signing' "$RKT_KEYCHAIN_LIST" || true)" >>"$RKT_HOOKS"
+      echo "key done $1 $2" >>"$RKT_HOOKS"
+    }
+  fi
+  case "$RKT_HOOK" in
+    remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; } ;;
+    status) rk_key_source() { echo "key source asked" >>"$RKT_HOOKS"; return 3; } ;;
+  esac
+  [ -z "${RKT_CODESIGN_FAILS:-}" ] || codesign() { echo "codesign: a stand-in failure" >&2; return 1; }
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$RKT_SCRIPTS/sign.sh"
+  rk_sign "$@"
 }
-case "$RKT_HOOK" in
-  none) unset -f rk_key_done ;;
-  remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; } ;;
-  status) rk_key_source() { echo "key source asked" >>"$RKT_HOOKS"; return 3; } ;;
-esac
-. "$RKT_SCRIPTS/sign.sh"
-rk_sign "$@"
-EOF
 
 account=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
-# Usage: signs HOOK [ENV]...: signs a fresh stand-in binary with the release
+cp /usr/bin/true "$rkt_tmp/stand-in"
+# Usage: signs HOOK [ENV]...: signs the stand-in binary with the release
 # identity, all it prints in $rkt_tmp/out.
 signs() {
   local hook="$1"
   shift
-  cp /usr/bin/true "$rkt_tmp/stand-in"
   : >"$RKT_HOOKS"
   : >"$rkt_tmp/logs/codesign"
   rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security" "${rkt_tmp:?}/logs/security-args"
   rkt_keychains_reset
-  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" \
-    "${account[@]}" "$@" "${RKT_SHELL:-bash}" "$driver" op "$rkt_tmp/stand-in"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" \
+    "${account[@]}" "$@" -- rkt_signing op "$rkt_tmp/stand-in"
 }
 login="$rkt_tmp/keychains/login.keychain-db"
 nothing_signed() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign"; }
-no_keychain_made() { ! grep -q '^create-keychain' "$rkt_tmp/logs/security" 2>/dev/null; }
+no_keychain_made() { test ! -e "$rkt_tmp/logs/security" || ! grep -q '^create-keychain' "$rkt_tmp/logs/security"; }
+# What the signing printed, whole: $(…) alone would drop a blank last line.
+# Usage: printed TEXT
+printed() {
+  local text=""
+  IFS= read -r -d '' text <"$rkt_tmp/out" || true
+  [ "$text" = "${1:+$1$'\n'}" ] || { cat "$rkt_tmp/out" >&2; return 1; }
+}
 
 echo "sign.sh: no password in what a signing prints"
 
 signs remote
 rkt_check "a remote key: signs" test "$rkt_status" = 0
 rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
+rkt_check "...nor a word of shell tracing, which is off" rkt_not_says "Shell tracing"
 signs remote RKT_IMPORT_FAILS=1
 rkt_check "a remote key whose password fails: refused" test "$rkt_status" = 1
 rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
@@ -98,203 +147,238 @@ signs none RKT_IMPORT_FAILS=1
 rkt_check "1Password's password failing: refused, the password nowhere in what it printed" \
   eval 'test "$rkt_status" != 0 && rkt_not_says "stand-in-password"'
 
-keychain_password() { LC_ALL=C sed -n 's/^create-keychain -p \([^ ]*\) .*/\1/p' "$rkt_tmp/logs/security"; }
-sign_shells=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || sign_shells+=("$BASH")
+# The password of the last signing's throwaway keychain.
+keychain_password() {
+  local LC_ALL=C line
+  while IFS= read -r line; do
+    case "$line" in "create-keychain -p "*) line="${line#create-keychain -p }"; echo "${line%% *}" ;; esac
+  done <"$rkt_tmp/logs/security"
+}
 
 echo "sign.sh: no password an argument, which the process list shows"
 
 # Nothing security was started with holds TEXT, though it was started.
-no_argument() { test -s "$rkt_tmp/logs/security-args" && ! LC_ALL=C grep -qF -- "$1" "$rkt_tmp/logs/security-args"; }
+no_argument() { test -s "$rkt_tmp/logs/security-args" && ! grep -qF -- "$1" "$rkt_tmp/logs/security-args"; }
+# The last signing's import, as the stand-in logged it, into import_line, which
+# no password matches where there was more than one.
+read_import() {
+  local LC_ALL=C line
+  import_line=""
+  while IFS= read -r line; do
+    case "$line" in "import "*) if [ -z "$import_line" ]; then import_line="$line"; else import_line="two imports"; fi ;; esac
+  done <"$rkt_tmp/logs/security"
+}
 # The last signing's import was given the password TEXT, byte for byte.
 imported_with() {
   local LC_ALL=C line
-  line="$(LC_ALL=C grep '^import ' "$rkt_tmp/logs/security")" && line="${line#* -P }"
-  [ "${line% -T /usr/bin/codesign}" = "$1" ]
+  read_import
+  line="${import_line#* -P }"
+  [ -n "$import_line" ] && [ "${line% -T /usr/bin/codesign}" = "$1" ]
 }
 for hook in remote none; do
   signs "$hook"
-  # shellcheck disable=SC2034 # read by the eval'd checks below
   key_password=rkt-remote-secret-0451
-  # shellcheck disable=SC2034 # as above
   [ "$hook" = remote ] || key_password=stand-in-password
   rkt_check "key source $hook: signs, the import given the password" eval 'test "$rkt_status" = 0 && imported_with "$key_password"'
   rkt_check "...neither it nor the keychain's an argument of security's" \
     eval 'no_argument "$key_password" && test -n "$(keychain_password)" && no_argument "$(keychain_password)"'
 done
-rkt_check "no script gives a program a password as an argument" test -z "$(awk '
-  !/^[[:space:]]*#/ && (/pass:[$"]/ || /"password=/ || /-(store|key)pass [^ ]/ || (/rks_security" / && / -[pPk] "\$rks_(kc|p12)pass/)) {
-    print FILENAME ":" FNR }' "$scripts"/* | tee /dev/stderr)"
+if rkt_runs_unlooped; then
+  found="$(awk '
+    !/^[[:space:]]*#/ && (/pass:[$"]/ || /"password=/ || /-(store|key)pass [^ ]/ || (/rks_security" / && / -[pPk] "\$rks_(kc|p12)pass/)) {
+      print FILENAME ":" FNR }' "$scripts"/*)"
+  rkt_check "no script gives a program a password as an argument${found:+: $found}" test -z "$found"
+fi
 
-for shell in "${sign_shells[@]}"; do
-  ver="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}"')"
-  # shellcheck disable=SC1003 # backslashes as they are
-  for password in ' two  "a"b" it'"'"'s back\slash\\"\' '#$HOME`id`$(id)!&;|<>*?~%s\' '-T' \
-    $'p\xc3\xa4ss\xe2\x82\xac\xf0\x9f\x94\x91 tab\tCR\rnot\377UTF-8'; do
-    RKT_SHELL="$shell" signs remote RKT_PASSWORD="$password"
-    shown="$(printf '%.24s' "$password" | LC_ALL=C tr -c ' -~' '?')"
-    rkt_check "$ver, a password of $shown: signs, reaching the import as it is, printed nowhere" \
-      eval 'test "$rkt_status" = 0 && imported_with "$password" && test ! -s "$rkt_tmp/out"'
-  done
-  # What one line can't carry: its rest would be a command of its own.
-  for case in "a line break" "a line break at its end" "more than a line holds" "quotes that no longer fit"; do
-    case "$case" in
-      "a line break") password=$'rkt-first\nhelp\nrkt-second' ;;
-      "a line break at its end") password=$'rkt-first\n' ;;
-      "more than a line holds") password="rkt-first$(printf '%04094d' 0)" ;;
-      *) password="rkt-first$(printf '%02100d' 0 | tr 0 '"')" ;;
-    esac
-    RKT_SHELL="$shell" signs remote RKT_PASSWORD="$password"
-    rkt_check "$ver, a password with $case: refused before a keychain is made, in one line showing nothing of it" \
-      eval 'test "$rkt_status" = 1 && no_keychain_made && nothing_signed && test "$(cat "$rkt_tmp/out")" = "Nothing was signed: The key source'"'"'s password holds a line break or is too long, so macOS'"'"'s security command can'"'"'t be given it safely."'
-    rkt_check "...reported to the key source as failed" grep -qx "key done sample-tool failed" "$RKT_HOOKS"
-    RKT_SHELL="$shell" signs remote RKT_PASSWORD="$password" SHELLOPTS=xtrace
-    rkt_check "...nothing of it printed with tracing on" \
-      eval 'test "$rkt_status" = 1 && rkt_not_says rkt-first && rkt_not_says rkt-second && rkt_not_says 00000 && rkt_not_says "\"\"\"\"\""'
-  done
-  # The longest that fits, to the byte: the line is the import as logged, two
-  # quotes for each of its 8 words and a blank more, 4094 bytes in all.
-  RKT_SHELL="$shell" signs remote RKT_PASSWORD=x
-  fits=$((4094 - $(grep '^import ' "$rkt_tmp/logs/security" | tr -d '\n' | wc -c) - 17 + 1))
-  password="$(printf "%0${fits}d" 0)"
-  RKT_SHELL="$shell" signs remote RKT_PASSWORD="$password"
-  rkt_check "$ver, a password that just fits: signs" eval 'test "$rkt_status" = 0 && imported_with "$password"'
-  RKT_SHELL="$shell" signs remote RKT_PASSWORD="${password}0"
-  rkt_check "$ver, one byte more: refused before a keychain is made" eval 'test "$rkt_status" = 1 && no_keychain_made'
-  mkdir -p "$rkt_tmp/line"$'\n'"break"
-  RKT_SHELL="$shell" signs status TMPDIR="$rkt_tmp/line"$'\n'"break"
-  rkt_check "$ver, a TMPDIR with a line break: refused before the key source is asked, saying so" \
-    eval 'test "$rkt_status" = 1 && test ! -s "$RKT_HOOKS" && test "$(cat "$rkt_tmp/out")" = "Nothing was signed: the path of the folder for temporary files, TMPDIR, holds a line break or is too long, so macOS'"'"'s security command can'"'"'t be given it."'
+# shellcheck disable=SC1003 # backslashes as they are
+for password in ' two  "a"b" it'"'"'s back\slash\\"\' '#$HOME`id`$(id)!&;|<>*?~%s\' '-T' \
+  $'p\xc3\xa4ss\xe2\x82\xac\xf0\x9f\x94\x91 tab\tCR\rnot\377UTF-8'; do
+  case "$password" in
+    ' two'*) shown="blanks, quotes and backslashes" ;;
+    '#'*) shown="what a shell would expand" ;;
+    -T) shown="an option's name, -T" ;;
+    *) shown="letters past ASCII, a tab, a CR and a byte that isn't UTF-8" ;;
+  esac
+  signs remote RKT_PASSWORD="$password"
+  rkt_check "a password of $shown: signs, reaching the import as it is, printed nowhere" \
+    eval 'test "$rkt_status" = 0 && imported_with "$password" && test ! -s "$rkt_tmp/out"'
+done
+# What one line can't carry: its rest would be a command of its own.
+quote='"'
+for case in "a line break" "a line break at its end" "more than a line holds" "quotes that no longer fit"; do
+  case "$case" in
+    "a line break") password=$'rkt-first\nhelp\nrkt-second' ;;
+    "a line break at its end") password=$'rkt-first\n' ;;
+    "more than a line holds") printf -v password 'rkt-first%04094d' 0 ;;
+    *) printf -v password 'rkt-first%02100d' 0; password="${password//0/$quote}" ;;
+  esac
+  signs remote RKT_PASSWORD="$password"
+  rkt_check "a password with $case: refused before a keychain is made, in one line showing nothing of it" \
+    eval 'test "$rkt_status" = 1 && no_keychain_made && nothing_signed && printed "Nothing was signed: The key source'"'"'s password holds a line break or is too long, so macOS'"'"'s security command can'"'"'t be given it safely."'
+  rkt_check "...reported to the key source as failed" grep -qx "key done sample-tool failed" "$RKT_HOOKS"
+  signs remote RKT_PASSWORD="$password" SHELLOPTS=xtrace
+  rkt_check "...nothing of it printed with tracing on" \
+    eval 'test "$rkt_status" = 1 && rkt_says "Shell tracing is off" && rkt_not_says rkt-first && rkt_not_says rkt-second && rkt_not_says 00000 && rkt_not_says "\"\"\"\"\""'
+done
+# The longest that fits, to the byte: the line is the import as logged, two
+# quotes for each of its 8 words and a blank more, 4094 bytes in all.
+signs remote RKT_PASSWORD=x
+read_import
+fits=$((4094 - ${#import_line} - 17 + 1))
+printf -v password '%0*d' "$fits" 0
+signs remote RKT_PASSWORD="$password"
+rkt_check "a password that just fits: signs" eval 'test "$rkt_status" = 0 && imported_with "$password"'
+signs remote RKT_PASSWORD="${password}0"
+rkt_check "one byte more: refused before a keychain is made" eval 'test "$rkt_status" = 1 && no_keychain_made'
+mkdir -p "$rkt_tmp/line"$'\n'"break"
+signs status TMPDIR="$rkt_tmp/line"$'\n'"break"
+rkt_check "a TMPDIR with a line break: refused before the key source is asked, saying so" \
+  eval 'test "$rkt_status" = 1 && test ! -s "$RKT_HOOKS" && printed "Nothing was signed: the path of the folder for temporary files, TMPDIR, holds a line break or is too long, so macOS'"'"'s security command can'"'"'t be given it."'
 
-  # A failure of security's: its status and its words alone, as by argument.
-  RKT_SHELL="$shell" signs remote RKT_IMPORT_FAILS=1
-  rkt_check "$ver, a password that doesn't open the key: security's line, then the refusal, and no more" \
-    test "$rkt_status/$(cat "$rkt_tmp/out")" = "1/security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)
-Nothing was signed: the password from the key source didn't open its identity file."
-  RKT_SHELL="$shell" signs none RKT_IMPORT_FAILS=1
-  rkt_check "$ver, 1Password's doesn't open it: security's line alone" \
-    test "$rkt_status/$(cat "$rkt_tmp/out")" = "1/security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)"
-  for failing in "create-keychain 48" "unlock-keychain 51" "set-key-partition-list 50"; do
-    RKT_SHELL="$shell" signs remote RKT_SECURITY_FAILS="$failing"
-    rkt_check "$ver, ${failing% *} failing: ends the signing with its status, its line alone, nothing signed" \
-      eval 'nothing_signed && test "$rkt_status/$(cat "$rkt_tmp/out")" = "${failing#* }/security: ${failing% *}: a stand-in failure"'
-    rkt_check "...the list put back, no keychain left" \
-      eval 'test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login" && grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"'
-  done
+# A failure of security's: its status and its words alone, as by argument.
+signs remote RKT_IMPORT_FAILS=1
+rkt_check "a password that doesn't open the key: security's line, then the refusal, and no more" \
+  eval 'test "$rkt_status" = 1 && printed "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)
+Nothing was signed: the password from the key source didn'"'"'t open its identity file."'
+signs none RKT_IMPORT_FAILS=1
+rkt_check "1Password's doesn't open it: security's line alone" \
+  eval 'test "$rkt_status" = 1 && printed "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)"'
+for failing in "create-keychain 48" "unlock-keychain 51" "set-key-partition-list 50"; do
+  signs remote RKT_SECURITY_FAILS="$failing"
+  rkt_check "${failing% *} failing: ends the signing with its status, its line alone, nothing signed" \
+    eval 'nothing_signed && test "$rkt_status" = "${failing#* }" && printed "security: ${failing% *}: a stand-in failure"'
+  rkt_check "...the list put back, no keychain left" \
+    eval 'test "$(<"$RKT_KEYCHAIN_LIST")" = "$login" && grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"'
 done
 
 echo "the stand-in security reads a line as the real one does"
 
-# Unknown names alone, starting zz as no command does, so the real security
-# does nothing but say how it read them. Usage: reads_as_real NAME, the lines
-# on stdin
-reads_as_real() {
-  local real=0 fake=0
-  cat >"$rkt_tmp/lines"
-  /usr/bin/security -i <"$rkt_tmp/lines" >"$rkt_tmp/real" 2>&1 || real=$?
-  # shellcheck disable=SC2034 # read by the eval'd check below
-  "$fakebin/security" -i <"$rkt_tmp/lines" >"$rkt_tmp/out" 2>&1 || fake=$?
-  rkt_check "$1: the same words, the same status ($real)" eval 'test "$fake" = "$real" && cmp "$rkt_tmp/real" "$rkt_tmp/out"'
-}
-printf '%s\n' '"zz a"' '"zz\"b\\c"' "'zz d' e" 'zz"f g"h' 'zz\ i' '   zz j' $'"zz\tk\rl"' $'zz\rm' '"zz$n#o`p"' '"zz é€"' '"zz unclosed' \
-  | reads_as_real "quotes, backslashes and blanks"
-printf 'zz1\n\n' | reads_as_real "an empty line after a failure"
-printf 'zz1\nzz2' | reads_as_real "a last line with no line break"
-for n in 4091 4092 4093 4095 9000; do
-  printf '"%s"\n' "$(printf "%0${n}d" 0 | tr 0 z)" | reads_as_real "a word of $n bytes"
+for i in "${!readings[@]}"; do
+  real="$(<"$RKT_REAL_READINGS/$i.status")"
+  fake=0
+  security -i <"$RKT_REAL_READINGS/$i.lines" >"$rkt_tmp/out" 2>&1 || fake=$?
+  rkt_check "${readings[i]}: the same words, the same status ($real)" \
+    eval 'test "$fake" = "$real" && test -s "$RKT_REAL_READINGS/$i.said" && cmp -s "$RKT_REAL_READINGS/$i.said" "$rkt_tmp/out"'
 done
 
 echo "shell tracing on, as bash -x or SHELLOPTS in the environment turns it on"
 
-rkt_check "off, as above: nothing said of it" rkt_not_says "Shell tracing"
 # Traced up to the first password, then saying once why it stopped.
 traced_until() { rkt_says "+ rk_no_trace" && test "$(grep -c '^Shell tracing is off from here' "$rkt_tmp/out")" = 1; }
+for hook in remote none; do
+  signs "$hook" SHELLOPTS=xtrace
+  rkt_check "sign.sh, key source $hook: signs, traced until the first password" eval 'test "$rkt_status" = 0 && traced_until'
+  rkt_check "...neither the key's password nor the keychain's in what it printed" \
+    eval 'rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password" && test -n "$(keychain_password)" && rkt_not_says "$(keychain_password)"'
+done
+signs remote SHELLOPTS=xtrace RKT_IMPORT_FAILS=1
+rkt_check "sign.sh, the password failing: neither in what it printed, through the cleanup" \
+  eval 'test "$rkt_status" = 1 && traced_until && rkt_not_says "rkt-remote-secret-0451" && test -n "$(keychain_password)" && rkt_not_says "$(keychain_password)"'
+
 # An app's script that takes the key without sign.sh, and holds its password after.
-own='. "$RKT_SCRIPTS/signing-env.sh"
-own_fetch() { own_password="$(op read --account x op://Vault/Item/password)" || return; }
-if [ "$RKT_HOOK" = remote ]; then rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; }; fi
-if [ "$RKT_HOOK" = machine ]; then rk_signing_at_machine "the other build" own_fetch
-else rk_signing_obtain own "the other build" what own_fetch "$PWD/key"; fi
-[ "${RK_KEY_VIA:-local}" = local ] || own_password="$RK_KEY_PASSWORD"
-[ -n "$own_password" ] && echo "held"'
+# shellcheck disable=SC2329 # run in the fork, its hooks by signing-env.sh
+rkt_own_script() {
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  own_fetch() { own_password="$(op read --account x op://Vault/Item/password)" || return; }
+  if [ "$RKT_HOOK" = remote ]; then rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_PASSWORD"; }; fi
+  if [ "$RKT_HOOK" = machine ]; then rk_signing_at_machine "the other build" own_fetch
+  else rk_signing_obtain own "the other build" what own_fetch "$PWD/key"; fi
+  [ "${RK_KEY_VIA:-local}" = local ] || own_password="$RK_KEY_PASSWORD"
+  [ -n "$own_password" ] && echo "held"
+}
+for hook in remote none machine; do
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" SHELLOPTS=xtrace -- rkt_own_script
+  rkt_check "an app's own script, $hook: holds the password, never printed, though it guards nothing" \
+    eval 'test "$rkt_status" = 0 && rkt_says held && traced_until && rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password"'
+done
+
+# A bash started anew, its tracing from its environment, as the cases above
+# have it from set -x: one it starts in turn, as op or an app's helper may be,
+# is handed none once rk_no_trace has run.
+# shellcheck disable=SC1091 # read for the one function alone
+no_trace="$(. "$scripts/signing-env.sh" && declare -f rk_no_trace)"
+rkt_run "$rkt_tmp" env SHELLOPTS=xtrace "$BASH" -c "$no_trace"'
+  echo "traced"; rk_no_trace; "$BASH" -c '"'"'held=rkt-handed-secret; : "$held"; echo ended'"'"
+rkt_check "tracing from the environment: on in a bash started with it, and off in one started after" \
+  eval 'test "$rkt_status" = 0 && traced_until && rkt_says "+ echo traced" && rkt_says ended && rkt_not_says "rkt-handed-secret"'
+
 # op for signing-identity create, whose reply holds the password, as op's does:
 # it takes the item from 1Password's template on its standard input, as the
 # real one does given -, and keeps its arguments, its password and its key file.
-mkdir -p "$rkt_tmp/identity-bin"
-ln -s "$(command -v jq)" "$rkt_tmp/identity-bin/jq"
-cat >"$rkt_tmp/identity-bin/op" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >>"$RKT_STATE/op-args"
-case "$1 $2" in
-  "vault list") ;;
-  "item get") cat "$RKT_STATE/sha1" 2>/dev/null ;;
-  "item template")
-    [ -z "${RKT_NO_FIELD:-}" ] || { echo '{"title": "", "category": "PASSWORD", "fields": []}'; exit 0; }
-    echo '{"title": "", "category": "PASSWORD", "fields": [{"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": ""}, {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain"}]}' ;;
-  "item create")
-    [[ " $* " == *" - "* ]] || exit 1
-    item="$(cat)"
-    [ "$(jq -r '.title + "/" + .category' <<<"$item")" = "Sample Tool Release Signing/PASSWORD" ] || exit 1
-    jq -j '.fields[] | select(.id == "password").value' <<<"$item" >"$RKT_STATE/password"
-    for word in "$@"; do
-      case "$word" in
-        "signing.p12[file]="*) cp "${word#*=}" "$RKT_STATE/stored.p12" ;;
-        "sha1[text]="*) printf '%s' "${word#*=}" >"$RKT_STATE/sha1" ;;
-      esac
-    done
-    printf '{"vault": {"id": "v1", "name": "Vault"}, "fields": [{"value": "%s"}]}\n' "$(cat "$RKT_STATE/password")" ;;
-  *) exit 1 ;;
-esac
-EOF
-chmod +x "$rkt_tmp/identity-bin/op"
-for shell in "${sign_shells[@]}"; do
-  ver="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}"')"
-  for hook in remote none; do
-    RKT_SHELL="$shell" signs "$hook" SHELLOPTS=xtrace
-    rkt_check "$ver, sign.sh, key source $hook: signs, traced until the first password" eval 'test "$rkt_status" = 0 && traced_until'
-    rkt_check "...neither the key's password nor the keychain's in what it printed" \
-      eval 'rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password" && rkt_not_says "$(keychain_password)"'
-  done
-  RKT_SHELL="$shell" signs remote SHELLOPTS=xtrace RKT_IMPORT_FAILS=1
-  rkt_check "$ver, sign.sh, the password failing: neither in what it printed, through the cleanup" \
-    eval 'test "$rkt_status" = 1 && traced_until && rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "$(keychain_password)"'
-  for hook in remote none machine; do
-    rm -f "${rkt_tmp:?}/logs/op"
-    rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_PASSWORD="rkt-remote-secret-0451" SHELLOPTS=xtrace "$shell" -c "$own"
-    rkt_check "$ver, an app's own script, $hook: holds the password, never printed, though it guards nothing" \
-      eval 'test "$rkt_status" = 0 && rkt_says held && traced_until && rkt_not_says "rkt-remote-secret-0451" && rkt_not_says "stand-in-password"'
-  done
-  rm -f "${RKT_STATE:?}/password" "${RKT_STATE:?}/sha1" "${RKT_STATE:?}/op-args"
-  rkt_run "$rkt_tmp" env PATH="$rkt_tmp/identity-bin:$system_path" SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SHELLOPTS=xtrace "$shell" -c \
-    'RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" create'
-  rkt_check "$ver, signing-identity create: stores it, traced until the first password" \
-    eval 'test "$rkt_status" = 0 && rkt_says "Stored \"Sample Tool Release Signing\"" && traced_until'
-  identity_password="$(cat "$RKT_STATE/password")"
-  rkt_check "...the new password nowhere in what it printed" eval 'test -n "$identity_password" && rkt_not_says "$identity_password"'
-  rkt_check "...nor an argument of op's" \
-    eval 'grep -q "^item create " "$RKT_STATE/op-args" && ! grep -qF "$identity_password" "$RKT_STATE/op-args"'
-  rkt_check "...and it opens the key file stored beside it, whose certificate is the SHA-1 stored" \
-    test "$(RKT_OPENS="$identity_password" /usr/bin/openssl pkcs12 -in "$RKT_STATE/stored.p12" -nokeys -passin env:RKT_OPENS 2>/dev/null \
-      | /usr/bin/openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')" = "$(cat "$RKT_STATE/sha1")"
-done
-rm -f "${RKT_STATE:?}/password" "${RKT_STATE:?}/sha1" "${RKT_STATE:?}/op-args"
-rkt_run "$rkt_tmp" env PATH="$rkt_tmp/identity-bin:$system_path" SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_NO_FIELD=1 /bin/bash -c \
-  'RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" create'
-rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
-  eval 'test "$rkt_status/$(cat "$rkt_tmp/out")" = "1/bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'
-rkt_check "every script that makes or reads a password turns tracing off first" test -z "$(awk 'FNR == 1 { off = 0 }
-  /^[[:space:]]*rk_no_trace$/ { off = 1 }
-  !/^[[:space:]]*#/ && /openssl rand|op read / && !off { print FILENAME ":" FNR }' "$scripts"/* | tee /dev/stderr)"
+# shellcheck disable=SC2329 # run in the fork
+rkt_identity_create() {
+  # By its path, as its folder may hold a real op.
+  jq() { printf '%s\n' "$*" >>"$RKT_STATE/jq-args"; "$RKT_JQ" "$@"; }
+  op() {
+    local item word
+    printf '%s\n' "$*" >>"$RKT_STATE/op-args"
+    case "$1 $2" in
+      "vault list") ;;
+      "item get") cat "$RKT_STATE/sha1" 2>/dev/null ;;
+      "item template")
+        [ -z "${RKT_NO_FIELD:-}" ] || { echo '{"title": "", "category": "PASSWORD", "fields": []}'; return 0; }
+        echo '{"title": "", "category": "PASSWORD", "fields": [{"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": ""}, {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain"}]}' ;;
+      "item create")
+        [[ " $* " == *" - "* ]] || return 1
+        item="$("$RKT_JQ" -r '.title, .category, (.fields[] | select(.id == "password").value)')"
+        [ "${item%$'\n'*}" = "Sample Tool Release Signing"$'\n'"PASSWORD" ] || return 1
+        printf '%s' "${item##*$'\n'}" >"$RKT_STATE/password"
+        for word in "$@"; do
+          case "$word" in
+            "signing.p12[file]="*) cp "${word#*=}" "$RKT_STATE/stored.p12" ;;
+            "sha1[text]="*) printf '%s' "${word#*=}" >"$RKT_STATE/sha1" ;;
+          esac
+        done
+        printf '{"vault": {"id": "v1", "name": "Vault"}, "fields": [{"value": "%s"}]}\n' "${item##*$'\n'}" ;;
+      *) return 1 ;;
+    esac
+  }
+  RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing"
+  RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-identity" create
+}
+mkdir -p "$rkt_tmp/no-app"
+identity_creates() {
+  rm -f "${RKT_STATE:?}/password" "${RKT_STATE:?}/sha1" "${RKT_STATE:?}/op-args" "${RKT_STATE:?}/jq-args"
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_JQ="$(type -P jq)" RK_ROOT="$rkt_tmp/no-app" \
+    SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com "$@" -- rkt_identity_create
+}
+identity_creates SHELLOPTS=xtrace
+rkt_check "signing-identity create: stores it, traced until the first password" \
+  eval 'test "$rkt_status" = 0 && rkt_says "Stored \"Sample Tool Release Signing\"" && traced_until'
+identity_password="$(cat "$RKT_STATE/password")"
+rkt_check "...the new password nowhere in what it printed" eval 'test -n "$identity_password" && rkt_not_says "$identity_password"'
+rkt_check "...nor an argument of op's" \
+  eval 'grep -q "^item create " "$RKT_STATE/op-args" && ! grep -qF "$identity_password" "$RKT_STATE/op-args"'
+rkt_check "...nor of jq's, which puts it in the item" \
+  eval 'grep -q -- "--arg title " "$RKT_STATE/jq-args" && ! grep -qF "$identity_password" "$RKT_STATE/jq-args"'
+opened="$(RKT_OPENS="$identity_password" command /usr/bin/openssl pkcs12 -in "$RKT_STATE/stored.p12" -nokeys -passin env:RKT_OPENS 2>/dev/null \
+  | command /usr/bin/openssl x509 -noout -fingerprint -sha1)" || opened="not opened"
+opened="${opened#*=}"
+rkt_check "...and it opens the key file stored beside it, whose certificate is the SHA-1 stored" \
+  test "${opened//:/}" = "$(cat "$RKT_STATE/sha1")"
+if rkt_runs_unlooped; then
+  identity_creates RKT_NO_FIELD=1
+  rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
+    eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'
+  found="$(awk 'FNR == 1 { off = 0 }
+    /^[[:space:]]*rk_no_trace$/ { off = 1 }
+    !/^[[:space:]]*#/ && /openssl rand|op read / && !off { print FILENAME ":" FNR }' "$scripts"/*)"
+  rkt_check "every script that makes or reads a password turns tracing off first${found:+: $found}" test -z "$found"
+fi
 
 echo "sign.sh: codesign failing after a remote key"
 
-signs remote PATH="$rkt_tmp/failing-codesign:$fakebin:$system_path"
+signs remote RKT_CODESIGN_FAILS=1
 rkt_check "codesign failing: the signing fails, past the key's keychain and codesign's try" \
   eval 'test "$rkt_status" != 0 && ! no_keychain_made && rkt_says "a stand-in failure"'
 rkt_check "...reported to the key source once, as failed" \
   test "$(grep -c '^key done' "$RKT_HOOKS")/$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1/1
 rkt_check "...once the throwaway keychain is deleted and off the list" grep -qx "at report: on disk no, listed 0" "$RKT_HOOKS"
-rkt_check "...the search list put back exactly" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "...the search list put back exactly" test "$(<"$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
 
 echo "sign.sh: a key source that refuses"
@@ -302,9 +386,9 @@ echo "sign.sh: a key source that refuses"
 signs status
 rkt_check "a key source refusing with 3: the signing ends 3" test "$rkt_status" = 3
 rkt_check "...the key source asked once" test "$(grep -c '^key source asked' "$RKT_HOOKS")" = 1
-rkt_check "...no keychain made, the search list as it was" eval 'no_keychain_made && test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"'
+rkt_check "...no keychain made, the search list as it was" eval 'no_keychain_made && test "$(<"$RKT_KEYCHAIN_LIST")" = "$login"'
 rkt_check "...nothing signed, 1Password never asked" eval 'nothing_signed && test "$(rkt_calls op)" = 0'
-rkt_check "...rk_key_done never called" eval '! grep -q -e "^key done" -e "^at report" "$RKT_HOOKS"'
+rkt_check "...rk_key_done never called" eval '! grep -q "^key done" "$RKT_HOOKS" && ! grep -q "^at report" "$RKT_HOOKS"'
 
 echo "sign.sh: a malformed 1Password item"
 

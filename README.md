@@ -123,6 +123,13 @@ An app moving from 0.11 changes what this touches:
   variable of the app's own names it in `RK_CLEAN_KEEP`; any other app changes
   nothing.
 
+What it adds, each additive:
+
+- **The check for code Swift miscompiles** ("Code Swift miscompiles"): the
+  vendored copy brings the two lint rules, their tests and the two canaries,
+  with `make releasekit-sweep` and `make releasekit-canary`. An app with copies
+  of its own drops them as it takes these.
+
 ### What 0.11.0 breaks
 
 An app moving from 0.10 changes what each of these touches:
@@ -936,6 +943,7 @@ An app moving from 0.4 changes what each of these touches:
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
 - `rg` (ripgrep) for a release, which checks its archive for private details,
   and for an app that checks its repository for them
+- `ast-grep` for an app that sweeps its Swift ("Code Swift miscompiles")
 - Crystal only where an app's Makefile runs `bin/spec-split`: nothing else
   of the kit's, its own checks included, asks for it
 
@@ -978,7 +986,8 @@ hold is refused. Every app words its commit of the copy the same way:
 `bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
 `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
-`bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Package.swift` and `Sources/`
+`bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules/`,
+`Lint/rule-tests/`, `Lint/Canary/`, `Package.swift` and `Sources/`
 (`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
 the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
@@ -1057,6 +1066,8 @@ check: lint releasekit-check
   one updated, asks again; the preflight asks every time, and stamps a pass
   too. Under `RK_SANDBOX`, nothing is stamped or trusted unless `HOME` is a
   sandbox. An app that sets no components has no use for it.
+- **`make releasekit-sweep`** and **`make releasekit-canary`** are for an app
+  with Swift ("Code Swift miscompiles").
 - **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
   targets it ran: on a clean tree it records the gate as passed on that
   commit, so the release and its package step don't run it, or what it
@@ -2554,6 +2565,65 @@ several processes side by side, dealt by the time each example took before,
 and keeps no splitter of its own. "Splitting a Crystal app's specs", under
 "Settings and hooks", has its words and all it does.
 
+### Code Swift miscompiles
+
+Built with optimization, Swift loses a value in two shapes of closure
+([swiftlang/swift#92698](https://github.com/swiftlang/swift/issues/92698)),
+which an unoptimized build runs right:
+
+- a closure that returns a tuple built around a throwing `await` in
+  `do`/`catch`
+- an async closure that returns a `var` it reassigns on one path
+
+ReleaseKit vendors both halves of the answer: the two ast-grep rules that
+refuse the shapes (`Lint/rules/`), with their tests (`Lint/rule-tests/`), and a
+canary for each, a small program that shows whether this compiler still does
+it (`Lint/Canary/`). An app keeps no copy of either, and no script or test of
+its own for them. In its Makefile:
+
+```make
+RK_SWEEP_FOLDERS = Sources Tests
+
+check: releasekit-sweep releasekit-canary
+	@$(RK_GATE_PASSED) releasekit-sweep releasekit-canary
+```
+
+and in `bin/package`, so no package goes without them:
+
+```bash
+RK_TOOLS="ast-grep"   # with any other tools it names
+RK_PACKAGE_GATES="releasekit-sweep releasekit-canary"
+```
+
+- **`make releasekit-sweep`** refuses either shape in every Swift file git
+  keeps, or would, under each folder of `RK_SWEEP_FOLDERS` (words, from the
+  folder make runs in), the kit's own canaries aside. The folders come from
+  the Makefile or make's command line, never from the environment. Code of the
+  app's own in a folder named `Canary` is refused, naming the file, since the
+  rules leave such a folder alone. It needs `ast-grep`, which the app names in
+  `RK_TOOLS`, so a gate's record holds it. The sweep refuses without it there:
+  a record would outlive a change of `ast-grep`.
+- **The sweep fails, saying why, rather than pass without having looked:** with
+  no folder named, one that doesn't exist or holds no Swift file it reads, a
+  submodule or another repository inside one or a link to a folder there (git
+  lists none of their files), a file ast-grep passed over, an ast-grep that no
+  longer finds the shapes, or rules that no longer pass their own tests. What
+  git ignores isn't read, and none of git's `*_PATHSPECS` settings changes what
+  is. An app with ast-grep rules of its own keeps its `sgconfig.yml` and its
+  target for those alone.
+- **`make releasekit-canary`** builds each canary at `-O` and runs it, and says
+  of each shape whether this Swift is fixed or affected.
+  It exits 0 when each is fixed or affected: an affected one only warns, on the
+  terminal from a package's gate too. The `var` shape crashing by SIGSEGV,
+  SIGBUS, SIGILL, SIGTRAP or SIGABRT is affected. It exits non-zero when one
+  couldn't tell: it didn't build, crashed elsewhere, took more than 120 s to
+  build or 30 s to run, or answered anything else, or the `swift` on `PATH` is
+  another compiler than `xcrun swiftc`, which it asks. Each such shape it
+  calls unknown, never fixed.
+
+The rules and the canaries change together, here: once a compiler says fixed,
+an app still sweeps until ReleaseKit drops the rule.
+
 ### A gate's record
 
 A check that passed on a clean tree isn't run again by the release of a
@@ -2600,12 +2670,13 @@ server-test:
   the recipe runs, the whole Makefile read: one the Makefile sets with `=`,
   `:=` or `override` wins over the environment and records, as one nobody
   set does, while one it sets with `?=` loses to the environment and
-  doesn't. The first make's answer is handed down (`RK_GATE_ENVIRONMENT`),
-  so a make a gate starts in the app's folder doesn't take a default the
-  Makefile exported for set from outside. One that changes nothing checked or
-  built isn't named, nor one `bin/package` sets itself ("In every app"). An
-  app that names none records as before: the kit can't know what a Makefile,
-  or a script it runs, reads.
+  doesn't. `RK_SWEEP_FOLDERS` counts as one of them, named or not ("Code
+  Swift miscompiles"). The first make's answer is handed down
+  (`RK_GATE_ENVIRONMENT`), so a make a gate starts in the app's folder doesn't
+  take a default the Makefile exported for set from outside. One that changes
+  nothing checked or built isn't named, nor one `bin/package` sets itself ("In
+  every app"). An app that names none records as before: the kit can't know
+  what a Makefile, or a script it runs, reads.
 - **Only for the clean tree make started on.** `releasekit.mk` reads the
   tree once, as the first make in the app's folder reads the Makefile: the
   commit and its tree's id (`git rev-parse 'HEAD^{tree}'`) when the tree is
@@ -3686,6 +3757,8 @@ a build tool's daemon.
     each folder of the live install, `--writes-home` if it writes under
     `HOME`, its name and each destination ("The guard on an agent's
     developer install"), keeping no guard of its own.
+18. If the app has Swift, take the sweep and the canaries ("Code Swift
+    miscompiles"), keeping no copy of either.
 
 ## Settings and hooks
 
@@ -3777,6 +3850,7 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_UNIT` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's unit checks, make targets, run side by side with `RK_FULL_CHECK_APP`'s, each unless a gate's record says it passed on this clean tree ("Every check at once") |
 | `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
+| `RK_SWEEP_FOLDERS` | `make releasekit-sweep` (`releasekit.mk`) | for the sweep | a Makefile variable: the folders of the app's Swift, words, that the sweep reads for the shapes Swift miscompiles; with none the sweep fails. Never taken from the environment: set there, it is ignored, and counts as one of `RK_GATE_VARIABLES` ("Code Swift miscompiles") |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates and builds, or the scripts they run, read and the environment could set to change what is checked or built, and no other: never one `bin/package` sets itself (`MACOSX_DEPLOYMENT_TARGET`), nor `CRYSTAL_CACHE_DIR`, which moves only Crystal's cache ("In every app"). A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |

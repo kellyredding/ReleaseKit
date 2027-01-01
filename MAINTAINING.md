@@ -640,12 +640,15 @@ says how in its README commit.
   exported as `RK_GATE_ENVIRONMENT` for the makes below it, MEASURED (GNU
   Make 3.81): a default the Makefile exports with `export VAR ?=` reaches a
   make below as `environment`, so a sub-make asking for itself would refuse
-  every gate it records. An app that names none records as 0.7.0 did: the
-  kit can't know what a Makefile reads, and refusing it would change every
-  such app's release. A gate `bin/release` or `bin/package` runs itself is
-  trusted as a record is, so before running anything, each calls
-  `rk_gate_why` (`gates.sh`), which runs `releasekit-gate-why` under a make
-  of its own, in the same environment the gates get, and refuses on any
+  every gate it records. An app that names none is still asked about
+  `RK_SWEEP_FOLDERS`, which `releasekit.mk` counts named or not: set in the
+  environment, it stops the record and refuses a package or release, whether or
+  not the app sweeps. Of the rest the kit can't know what a Makefile reads, and
+  refusing every app that names none would change its release. A gate
+  `bin/release` or `bin/package` runs itself is trusted as a record is, so
+  before running anything, each calls `rk_gate_why` (`gates.sh`), which runs
+  `releasekit-gate-why` under a make of its own, in the same environment the
+  gates get, and refuses on any
   answer: that target's `gate-record --why` gives the reasons the last line
   would, from the same functions, so the two never disagree. It asks make
   rather than require each run gate's record afterwards, since a gate

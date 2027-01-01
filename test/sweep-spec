@@ -1,0 +1,538 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# `make releasekit-sweep` (scripts/sweep), from the copy vendored into the
+# sample app: what it refuses, what it leaves out, each way it could pass
+# without having looked, and README's lines for taking it and its canaries.
+# Its parts run side by side (rkt_parts), each this spec again with RKT_PART
+# naming it, with a sample app of its own.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sweep-spec.XXXXXX")"
+trap 'chmod -R u+rwX "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/sweep-spec" shapes repositories folders ast-grep tests settings readme
+  rkt_done sweep-spec
+  exit
+fi
+
+rkt_snapshot_for_app "$rkt_tmp/snapshot"
+rkt_sandbox_home
+app="$rkt_tmp/app"
+rkt_sample_app "$rkt_tmp/snapshot" "$app"
+printf 'RK_TOOLS=ast-grep\n' >>"$app/bin/lib/app.sh"
+
+var_shape='let r = await Task { () async -> String in
+    var value = await fetch()
+    if value.isEmpty { value = "x" }
+    return value
+}.value'
+tuple_shape='let r = await Task { () async -> (Int, Bool) in
+    do { return (42, try await probe()) } catch { return (42, false) }
+}.value'
+
+# A Swift file in the app holding TEXT. Usage: swift_file PATH [TEXT]
+swift_file() {
+  mkdir -p "$(dirname "$app/$1")"
+  printf '%s\n' "${2-let answer = 42}" >"$app/$1"
+}
+# The app's Swift folders as they start: two, holding neither shape.
+fresh_swift() {
+  rm -rf "${app:?}/Sources" "${app:?}/Tests" "${app:?}/Other"
+  swift_file Sources/App/Main.swift
+  swift_file Tests/AppTests/MainTests.swift
+}
+# Usage: sweep [FOLDER]...: the app's `make releasekit-sweep` of those folders.
+sweep() { rkt_run "$app" make releasekit-sweep RK_SWEEP_FOLDERS="$*"; }
+passed() { test "$rkt_status" = 0 && rkt_says "sweep: $1 Swift files hold neither shape Swift miscompiles at -O"; }
+refused() { test "$rkt_status" != 0 && rkt_says "$1" && rkt_not_says "hold neither shape"; }
+
+# For the parts that stand in for ast-grep or change the rules.
+real_ast_grep="$(command -v ast-grep)"
+mkdir -p "$rkt_tmp/stand-in"
+rules="$app/vendor/ReleaseKit/Lint/rules"
+cp -R "$rules" "$rkt_tmp/rules"
+
+part_shapes() {
+echo "releasekit-sweep: the two shapes"
+
+fresh_swift
+sweep Sources Tests
+rkt_check "neither shape: passes, counting what it read" passed 2
+swift_file Sources/App/Var.swift "$var_shape"
+sweep Sources Tests
+rkt_check "a var a task closure reassigns and returns: refused, naming file and line" \
+  eval 'refused "Sources/App/Var.swift:4:5" && rkt_says "error[task-closure-reassigned-var]" && rkt_says "sweep: the lines above hold a shape Swift miscompiles at -O."'
+fresh_swift
+swift_file Tests/AppTests/Tuple.swift "$tuple_shape"
+sweep Sources Tests
+rkt_check "a tuple a closure builds around an await: refused, in the second folder too" \
+  eval 'refused "Tests/AppTests/Tuple.swift:2:10" && rkt_says "error[task-closure-tuple-await]"'
+fresh_swift
+swift_file Sources/App/.Hidden.swift "$var_shape"
+sweep Sources
+rkt_check "a hidden file, not yet added to git: read" refused "Sources/App/.Hidden.swift:4:5"
+fresh_swift
+swift_file "Sources/App Views/Odd ünï.swift" "$var_shape"
+sweep ./Sources/
+rkt_check "spaces and other letters in a path, the folder written ./Sources/: read" refused "Odd ünï.swift:4:5"
+fresh_swift
+sweep Sources Sources/App Tests
+rkt_check "folders that overlap: each file read once" passed 2
+
+rkt_run "$app" /bin/bash vendor/ReleaseKit/scripts/sweep Sources Tests
+rkt_check "under the system's bash 3.2 too: passes" passed 2
+
+echo "releasekit-sweep: what it leaves out"
+
+fresh_swift
+swift_file Sources/CanaryViews/Break.swift "$var_shape"
+swift_file Sources/App/Canary.swift "$var_shape"
+sweep Sources
+rkt_check "a folder or a file by a name like Canary: read as any other" \
+  eval 'refused "Sources/CanaryViews/Break.swift:4:5" && rkt_says "Sources/App/Canary.swift:4:5"'
+fresh_swift
+swift_file Sources/Canary/Break.swift "$var_shape"
+swift_file Sources/Deep/Canary/More/Break.swift "$tuple_shape"
+sweep Sources
+rkt_check "the app's own code in a folder named Canary, at any depth: refused, naming each file" \
+  eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "one in a folder named Canary, which the rules leave alone" \
+    && rkt_says "    Sources/Canary/Break.swift" && rkt_says "    Sources/Deep/Canary/More/Break.swift"'
+fresh_swift
+sweep .
+rkt_check "the whole app, the vendored canaries in it: passes, leaving them out" \
+  eval 'test "$rkt_status" = 0 && rkt_says "hold neither shape" && test -f "$app/vendor/ReleaseKit/Lint/Canary/task-var.swift"'
+rkt_run "$rkt_root" "$rkt_root/scripts/sweep" .
+rkt_check "the kit's own tree, its canaries in it: passes" \
+  eval 'test "$rkt_status" = 0 && rkt_says "hold neither shape" && test -f "$rkt_root/Lint/Canary/task-var.swift"'
+fresh_swift
+swift_file Sources/build/Built.swift "$var_shape"
+printf 'build/\n' >"$app/Sources/.gitignore"
+sweep Sources
+rkt_check "what git ignores, a build's output: left out" passed 1
+}
+
+part_repositories() {
+echo "releasekit-sweep: another repository in a folder"
+
+# A repository of its own at PATH in the app, holding a shape. Usage: repository PATH
+repository() {
+  swift_file "$1/Inside.swift" "$var_shape"
+  rkt_git -C "$app/$1" init -q
+  rkt_git -C "$app/$1" add -A
+  rkt_git -C "$app/$1" commit -qm inside
+}
+fresh_swift
+repository Sources/Deep/Nested
+sweep Sources Tests
+rkt_check "a repository nested in a folder, not in git: refused, naming it" \
+  refused "sweep: Sources/Deep/Nested is a repository of its own"
+fresh_swift
+repository Sources/Deep/Sub
+rkt_git -C "$app" add Sources/Deep/Sub 2>/dev/null
+rkt_check "(the app's git holds it as a submodule)" \
+  eval 'git -C "$app" ls-files -s Sources/Deep/Sub | grep -q "^160000 "'
+sweep Sources
+rkt_check "a submodule in a folder: refused, naming it" refused "sweep: Sources/Deep/Sub is a repository of its own"
+rkt_git -C "$app" reset -q -- Sources
+fresh_swift
+repository Sources/ignored/Nested
+printf 'ignored/\n' >"$app/Sources/.gitignore"
+sweep Sources
+rkt_check "one in a folder git ignores: left out with the rest of it" passed 1
+
+echo "releasekit-sweep: a link in a folder"
+
+fresh_swift
+swift_file Other/Shared/Inside.swift "$var_shape"
+ln -s ../Other/Shared "$app/Sources/Shared"
+sweep Sources
+rkt_check "a link to a folder, not in git: refused, naming it" \
+  refused "sweep: Sources/Shared is a link to a folder"
+rkt_git -C "$app" add Sources/Shared
+rkt_check "(the app's git holds it as a link)" \
+  eval 'git -C "$app" ls-files -s Sources/Shared | grep -q "^120000 "'
+sweep ./Sources/
+rkt_check "a link to a folder, in git: refused, naming it" refused "sweep: Sources/Shared is a link to a folder"
+rkt_git -C "$app" reset -q -- Sources
+fresh_swift
+swift_file Other/One.swift
+ln -s ../../Other/One.swift "$app/Sources/App/One.swift"
+ln -s ../Nowhere "$app/Sources/Gone"
+sweep Sources
+rkt_check "a link to a file, and one to nothing: not refused" passed 2
+ln -s ../Sources "$app/Other/Linked"
+sweep Other/Linked
+rkt_check "a folder named that is itself a link: read" passed 2
+}
+
+part_folders() {
+echo "releasekit-sweep: git's own settings of how a pathspec matches"
+
+fresh_swift
+swift_file Sources/Top.swift
+swift_file Sources/App/Var.swift "$var_shape"
+for setting in GIT_GLOB_PATHSPECS GIT_LITERAL_PATHSPECS GIT_NOGLOB_PATHSPECS; do
+  rkt_run "$app" env "$setting=1" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+  rkt_check "with $setting set: every depth still listed" refused "Sources/App/Var.swift:4:5"
+done
+fresh_swift
+swift_file Sources/App/Notes.SWIFT
+rkt_run "$app" env GIT_ICASE_PATHSPECS=1 make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+rkt_check "with GIT_ICASE_PATHSPECS set: the same files listed as without" passed 1
+
+echo "releasekit-sweep: never a pass without having looked"
+
+fresh_swift
+rkt_run "$app" make releasekit-sweep
+rkt_check "no folder named: refused, saying where to name one" \
+  refused "sweep: no folder to look in: name the app's Swift folders in RK_SWEEP_FOLDERS, in its Makefile. Nothing was swept."
+sweep
+rkt_check "the setting empty: refused the same way" refused "sweep: no folder to look in"
+sweep Sources Nowhere
+rkt_check "a folder that doesn't exist, beside one that does: refused, naming it" \
+  refused "sweep: no such folder: Nowhere (RK_SWEEP_FOLDERS). Nothing was swept."
+sweep Sources/App/Main.swift
+rkt_check "a file in a folder's place: refused" refused "sweep: no such folder: Sources/App/Main.swift"
+sweep Sources src
+rkt_check "a folder with no Swift, beside one that has some: refused, naming it" \
+  refused "sweep: no Swift file to look at in src "
+mkdir -p "$app/Other/Canary" "$app/Other/Empty" "$app/Other/ignored"
+swift_file Other/Canary/Only.swift
+sweep Other/Canary
+rkt_check "a Canary folder named: refused, naming its file, which the rules don't read" \
+  eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Other/Canary/Only.swift"'
+: >"$app/Other/Empty/Empty.swift"
+sweep Other/Empty
+rkt_check "empty Swift files alone: refused" refused "no Swift file to look at in Other/Empty "
+swift_file Other/ignored/Only.swift
+printf 'ignored/\n' >"$app/Other/.gitignore"
+sweep Other/ignored
+rkt_check "a folder git ignores: refused" refused "no Swift file to look at in Other/ignored "
+mkdir -p "$rkt_tmp/loose"
+cp "$app/Sources/App/Main.swift" "$rkt_tmp/loose/Main.swift"
+sweep "$rkt_tmp/loose"
+rkt_check "a folder in no git checkout, which git can't list: refused" refused "sweep: git can't list $rkt_tmp/loose: "
+
+# A hook's GIT_DIR, for a repository that ignores the file with the shape: git
+# would list the folder without it.
+fresh_swift
+swift_file Sources/App/Skipped.swift "$var_shape"
+rkt_git -C "$rkt_tmp/loose" init -q
+printf 'Skipped.swift\n' >"$rkt_tmp/loose/.git/info/exclude"
+rkt_run "$app" env GIT_DIR="$rkt_tmp/loose/.git" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+rkt_check "with a hook's GIT_DIR set: the folder's own files still listed" refused "Sources/App/Skipped.swift:4:5"
+
+fresh_swift
+swift_file Sources/App/Locked.swift "$var_shape"
+chmod 000 "$app/Sources/App/Locked.swift"
+sweep Sources
+rkt_check "a file that can't be read: refused, naming it" \
+  eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Sources/App/Locked.swift"'
+rm -f "${app:?}/Sources/App/Locked.swift"
+perl -e 'print "let a = 1\n" x 400000' >"$app/Sources/App/Big.swift"
+sweep Sources
+rkt_check "a file too big for ast-grep: refused, naming it" \
+  eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Sources/App/Big.swift"'
+}
+
+# An ast-grep of the case's own in front of the real one: BODY runs for the
+# sweep of the app's files, the only run given --inspect. Usage: stand_in BODY
+stand_in() {
+  printf '%s\n' '#!/bin/bash' "case \" \$* \" in *\" --inspect \"*) $1 ;; esac" "exec '$real_ast_grep' \"\$@\"" \
+    >"$rkt_tmp/stand-in/ast-grep"
+  chmod +x "$rkt_tmp/stand-in/ast-grep"
+  rkt_run "$app" env PATH="$rkt_tmp/stand-in:$PATH" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+}
+
+part_ast_grep() {
+fresh_swift
+rkt_run "$app" env PATH=/usr/bin:/bin make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+rkt_check "no ast-grep: refused, saying how to install it" refused "sweep: ast-grep is missing. Run: brew install ast-grep"
+stand_in 'exit 0'
+rkt_check "an ast-grep that passes having read nothing: refused, naming each file" \
+  eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Sources/App/Main.swift"'
+stand_in 'exit 134'
+rkt_check "an ast-grep that crashes: refused" refused "sweep: ast-grep ended with 134, so the sweep didn't finish."
+printf '#!/bin/sh\nexit 0\n' >"$rkt_tmp/stand-in/ast-grep"
+rkt_run "$app" env PATH="$rkt_tmp/stand-in:$PATH" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+rkt_check "an ast-grep that finds nothing in the samples: refused, nothing swept" \
+  refused "sweep: this ast-grep doesn't find the shape task-closure-reassigned-var refuses, so a pass would mean nothing."
+
+for rule in task-closure-reassigned-var task-closure-tuple-await; do
+  sed 's/kind: control_transfer_statement/kind: comment/' "$rkt_tmp/rules/$rule.yml" >"$rules/$rule.yml"
+  sweep Sources
+  rkt_check "$rule no longer matching its shape: refused, naming it" \
+    refused "sweep: this ast-grep doesn't find the shape $rule refuses"
+  rm -f "${rules:?}/$rule.yml"
+  sweep Sources
+  rkt_check "$rule gone: refused, naming it" refused "Lint/rules/$rule.yml is missing. Nothing was swept."
+  cp "$rkt_tmp/rules/$rule.yml" "$rules/$rule.yml"
+  perl -pe 's{^(  - "\*\*/Canary/\*\*")$}{$1\n  - "**/App/**"}' "$rkt_tmp/rules/$rule.yml" >"$rules/$rule.yml"
+  sweep Sources
+  rkt_check "$rule leaving a folder out by an ignore of its own: refused, its file read by one rule alone" \
+    eval 'refused "sweep: ast-grep didn'"'"'t read these with both rules" && rkt_says "    Sources/App/Main.swift"'
+  cp "$rkt_tmp/rules/$rule.yml" "$rules/$rule.yml"
+done
+}
+
+part_tests() {
+echo "releasekit-sweep: the rules' own tests"
+
+fresh_swift
+tests="$app/vendor/ReleaseKit/Lint/rule-tests"
+for rule in task-closure-reassigned-var task-closure-tuple-await; do
+  mv "$tests/$rule-test.yml" "$rkt_tmp/held-test.yml" 2>/dev/null || true
+  sweep Sources
+  rkt_check "$rule's test gone: refused, naming it" refused "Lint/rule-tests/$rule-test.yml is missing. Nothing was swept."
+  mv "$rkt_tmp/held-test.yml" "$tests/$rule-test.yml" 2>/dev/null || true
+done
+printf '%s\n' '#!/bin/bash' '[ "$1" != test ] || exit 0' "exec '$real_ast_grep' \"\$@\"" >"$rkt_tmp/stand-in/ast-grep"
+chmod +x "$rkt_tmp/stand-in/ast-grep"
+rkt_run "$app" env PATH="$rkt_tmp/stand-in:$PATH" make releasekit-sweep RK_SWEEP_FOLDERS=Sources
+rkt_check "an ast-grep that runs no test and says nothing of it: refused" \
+  refused "sweep: the rules don't pass their own tests"
+
+# Three of the shape, each matched through one kind of node: a task's call, its
+# labelled argument, its generic initializer.
+three=''
+for opening in 'Task {' 'Task(operation: {' 'Task<String, Never> {'; do
+  closing='}'
+  [[ "$opening" != 'Task(operation: {' ]] || closing='})'
+  three+="let r = await $opening
+    var label = nameSync()
+    if label.isEmpty { label = \"none\" }
+    return label
+$closing.value
+"
+done
+fresh_swift
+swift_file Sources/App/Three.swift "$three"
+sweep Sources
+rkt_check "three shapes by a task's call, argument and initializer: refused" \
+  eval 'refused "Sources/App/Three.swift:4:5" && rkt_says "Sources/App/Three.swift:9:5" && rkt_says "Sources/App/Three.swift:14:5"'
+sed -E 's/kind: (call_suffix|value_argument|constructor_suffix)$/kind: comment/' \
+  "$rkt_tmp/rules/task-closure-reassigned-var.yml" >"$rules/task-closure-reassigned-var.yml"
+sweep Sources
+rkt_check "...and with those kinds renamed in the rule, its sample still found: refused by its tests" \
+  refused "sweep: the rules don't pass their own tests"
+cp "$rkt_tmp/rules/task-closure-reassigned-var.yml" "$rules/task-closure-reassigned-var.yml"
+
+# Stopped as a runner stops a job, its whole group, make and all, while the
+# files are being read.
+own_tmp="$rkt_tmp/sweep-tmp"
+mkdir -p "$own_tmp"
+printf '%s\n' '#!/bin/bash' "case \" \$* \" in *\" --inspect \"*) : >'$rkt_tmp/reading'; exec sleep 60 ;; esac" \
+  "exec '$real_ast_grep' \"\$@\"" >"$rkt_tmp/stand-in/ast-grep"
+set -m
+(cd "$app" && exec env PATH="$rkt_tmp/stand-in:$PATH" TMPDIR="$own_tmp" make releasekit-sweep RK_SWEEP_FOLDERS=Sources) \
+  >"$rkt_tmp/out" 2>&1 &
+running=$!
+set +m
+rkt_await test -e "$rkt_tmp/reading"
+kill -TERM -- "-$running"
+rkt_status=0
+wait "$running" 2>/dev/null || rkt_status=$?
+rkt_check "stopped while it reads: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "hold neither shape"'
+rkt_check "...and nothing left under TMPDIR" \
+  eval 'rkt_await eval "! kill -0 -- -$running 2>/dev/null" && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-sweep.*")"'
+
+# Told to stop again while it removes its folder, as a stopped make tells its
+# recipe: an rm of the case's own holds the removal open for the second TERM.
+mkdir -p "$rkt_tmp/slow-rm"
+printf '%s\n' '#!/bin/bash' "case \"\$*\" in *releasekit-sweep.*) : >'$rkt_tmp/removing'; sleep 2 ;; esac" \
+  'exec /bin/rm "$@"' >"$rkt_tmp/slow-rm/rm"
+chmod +x "$rkt_tmp/slow-rm/rm"
+rm -f "${rkt_tmp:?}/reading"
+set -m
+(cd "$app" && exec env PATH="$rkt_tmp/slow-rm:$rkt_tmp/stand-in:$PATH" TMPDIR="$own_tmp" make releasekit-sweep RK_SWEEP_FOLDERS=Sources) \
+  >"$rkt_tmp/out" 2>&1 &
+running=$!
+set +m
+rkt_await test -e "$rkt_tmp/reading"
+kill -TERM -- "-$running"
+rkt_await test -e "$rkt_tmp/removing"
+kill -TERM -- "-$running"
+wait "$running" 2>/dev/null || true
+rkt_check "told to stop again while it removes its folder: removed all the same" \
+  eval 'rkt_await eval "! kill -0 -- -$running 2>/dev/null" && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-sweep.*")"'
+
+# Stopped as its folder is made: an mktemp of the case's own makes it, then
+# signals the sweep's group before the sweep has its name.
+mkdir -p "$rkt_tmp/early"
+printf '%s\n' '#!/bin/bash' 'case "$*" in' \
+  '  *releasekit-sweep.*) trap "" TERM; /usr/bin/mktemp "$@"; kill -TERM 0 ;;' \
+  '  *) exec /usr/bin/mktemp "$@" ;;' 'esac' >"$rkt_tmp/early/mktemp"
+chmod +x "$rkt_tmp/early/mktemp"
+set -m
+(cd "$app" && exec env PATH="$rkt_tmp/early:$PATH" TMPDIR="$own_tmp" vendor/ReleaseKit/scripts/sweep Sources) \
+  >"$rkt_tmp/out" 2>&1 &
+running=$!
+set +m
+rkt_status=0
+wait "$running" 2>/dev/null || rkt_status=$?
+rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" \
+  eval 'test "$rkt_status" != 0 && rkt_not_says "hold neither shape" \
+    && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-sweep.*")"'
+rkt_run "$app" env TMPDIR="$rkt_tmp/none-there" /bin/bash vendor/ReleaseKit/scripts/sweep Sources
+rkt_check "no temp folder to be had: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "hold neither shape"'
+}
+
+part_settings() {
+echo "releasekit-sweep: the folders are the Makefile's, never the environment's"
+
+# An app that forgot the setting, with a gate that names the sweep and one that
+# doesn't.
+forgot="$rkt_tmp/forgot"
+rkt_sample_app "$rkt_tmp/snapshot" "$forgot"
+printf 'RK_TOOLS=ast-grep\n' >>"$forgot/bin/lib/app.sh"
+mkdir -p "$forgot/Sources"
+printf 'let answer = 42\n' >"$forgot/Sources/Main.swift"
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'swept: releasekit-sweep' '	@$(RK_GATE_PASSED) releasekit-sweep' \
+  'other:' '	@$(RK_GATE_PASSED)' 'nested:' '	@$(MAKE) releasekit-sweep' >"$forgot/Makefile"
+rkt_git -C "$forgot" add -A
+rkt_git -C "$forgot" commit -qm "forgets the setting"
+rkt_run "$forgot" env RK_SWEEP_FOLDERS=Sources make swept
+rkt_check "the setting forgotten, set in the environment: nothing swept" refused "sweep: no folder to look in"
+rkt_run "$forgot" vendor/ReleaseKit/scripts/gate-record --has releasekit-sweep
+rkt_check "...and nothing recorded" test "$rkt_status" = 1
+rkt_run "$forgot" env RK_SWEEP_FOLDERS=Sources make nested
+rkt_check "...nor is it swept by a make inside a make" refused "sweep: no folder to look in"
+rkt_run "$forgot" env RK_SWEEP_FOLDERS=Sources make other
+rkt_check "set in the environment, it counts among RK_GATE_VARIABLES though unnamed: no gate is recorded" \
+  rkt_says "other ran, but RK_SWEEP_FOLDERS was set in its environment, so it wasn't recorded"
+printf 'RK_GATE_VARIABLES = RK_SWEEP_FOLDERS\n' >>"$forgot/Makefile"
+rkt_git -C "$forgot" commit -qam "names it too"
+rkt_run "$forgot" env RK_SWEEP_FOLDERS=Sources make other
+rkt_check "...and named there too, it is said once" \
+  rkt_says "other ran, but RK_SWEEP_FOLDERS was set in its environment, so it wasn't recorded"
+printf 'RK_SWEEP_FOLDERS = Sources\n' >>"$forgot/Makefile"
+rkt_git -C "$forgot" commit -qam "sets it"
+rkt_run "$forgot" env RK_SWEEP_FOLDERS=Nowhere make swept
+rkt_check "set in the Makefile with =, the environment's changes nothing: swept and recorded" \
+  eval 'passed 1 && rkt_says "swept passed on "'
+
+cp "$app/Makefile" "$rkt_tmp/Makefile"
+printf '%s\n' 'export RK_SWEEP_FOLDERS ?= Sources' 'nested:' '	@$(MAKE) releasekit-sweep' >>"$app/Makefile"
+fresh_swift
+rkt_run "$app" make nested
+rkt_check "set in the Makefile with export ?=: a make inside a make sweeps it" passed 1
+cp "$rkt_tmp/Makefile" "$app/Makefile"
+
+echo "releasekit-sweep: ast-grep among RK_TOOLS"
+
+cp "$app/bin/lib/app.sh" "$rkt_tmp/app.sh"
+fresh_swift
+sed -i '' 's/^RK_TOOLS=ast-grep$/RK_TOOLS="swift"/' "$app/bin/lib/app.sh"
+sweep Sources
+rkt_check "ast-grep left out of RK_TOOLS: refused, saying where to add it" \
+  refused "sweep: add ast-grep to RK_TOOLS in bin/package"
+sed -i '' '/^RK_TOOLS=/d' "$app/bin/lib/app.sh"
+sweep Sources
+rkt_check "no RK_TOOLS at all: refused the same way" refused "sweep: add ast-grep to RK_TOOLS in bin/package"
+printf 'RK_TOOLS="swift ast-grep"\n' >>"$app/bin/lib/app.sh"
+sweep Sources
+rkt_check "ast-grep among others: passes" passed 1
+printf 'PATH=/usr/bin:/bin\n' >>"$app/bin/lib/app.sh"
+rkt_run "$app" bin/package --toolchain
+rkt_check "(a bin/package with no ast-grep on its PATH holds it as none)" rkt_says "tool ast-grep none"
+sweep Sources
+rkt_check "ast-grep named but held as none: refused, no record holding its version" \
+  refused "sweep: add ast-grep to RK_TOOLS in bin/package"
+printf 'echo "a broken package script" >&2; exit 3\n' >>"$app/bin/lib/app.sh"
+sweep Sources
+rkt_check "a bin/package that can't say what a record holds: refused, with its words" \
+  refused "sweep: bin/package --toolchain failed, so whether a gate's record would hold ast-grep isn't known: a broken package script."
+cp "$rkt_tmp/app.sh" "$app/bin/lib/app.sh"
+}
+
+part_readme() {
+echo "the vendored rules, named by an app's own sgconfig.yml"
+
+fresh_swift
+printf 'ruleDirs:\n  - vendor/ReleaseKit/Lint/rules\n' >"$app/sgconfig.yml"
+rkt_run "$app" ast-grep scan
+rkt_check "a scan of the whole app passes over the vendored canaries" \
+  eval 'test "$rkt_status" = 0 && test -f "$app/vendor/ReleaseKit/Lint/Canary/task-var.swift"'
+swift_file Sources/App/Var.swift "$var_shape"
+rkt_run "$app" ast-grep scan
+rkt_check "...and still refuses the app's own" eval 'test "$rkt_status" != 0 && rkt_says "task-closure-reassigned-var"'
+rm -f "${app:?}/sgconfig.yml"
+
+echo "README: how an app takes the sweep and the canaries"
+
+readme="$rkt_root/README.md"
+# The fenced blocks of README that name releasekit-canary, in LANGUAGE.
+readme_block() {
+  awk -v fence="\`\`\`$1" '$0 == fence { inside = 1; block = ""; next }
+    /^```$/ { if (inside && block ~ /releasekit-canary/) printf "%s", block; inside = 0; next }
+    inside { block = block $0 "\n" }' "$readme"
+}
+makefile_lines="$(readme_block make)"
+rkt_check "README has the Makefile's lines, naming the setting and both targets" \
+  eval 'grep -q "^RK_SWEEP_FOLDERS = " <<<"$makefile_lines" && grep -q "releasekit-sweep" <<<"$makefile_lines"'
+bash_lines="$(readme_block bash)"
+rkt_check "README has bin/package's lines, naming ast-grep as a tool and both as gates" \
+  test "$bash_lines" = 'RK_TOOLS="ast-grep"   # with any other tools it names
+RK_PACKAGE_GATES="releasekit-sweep releasekit-canary"'
+# README's words on this, its lines joined.
+section="$(awk '/^### Code Swift miscompiles$/ { inside = 1; next } /^### / { inside = 0 } inside' "$readme" | tr '\n' ' ' | tr -s ' ')"
+# Usage: readme_says WORDS...: the section holds each.
+# shellcheck disable=SC2329 # run by rkt_check
+readme_says() {
+  local words
+  for words in "$@"; do
+    [[ "$section" == *"$words"* ]] || { echo "        README doesn't say: $words" >&2; return 1; }
+  done
+}
+rkt_check "README: the rules' tests are vendored, and the sweep runs them" \
+  readme_says '(`Lint/rule-tests/`)' 'rules that no longer pass their own tests'
+rkt_check "README lists the rules' tests among what bin/vendor copies, never as left behind" \
+  eval 'grep -qF "\`Lint/rule-tests/\`," "$readme" && ! grep -qF "without the rules" "$readme"'
+rkt_check "README: a submodule or a nested repository is refused" \
+  readme_says 'a submodule or another repository inside one'
+rkt_check "README: a link to a folder is refused" readme_says 'or a link to a folder there'
+rkt_check "README: code in a folder named Canary is refused, the kit's own canaries aside" \
+  readme_says "the kit's own canaries aside" 'in a folder named `Canary` is refused'
+rkt_check "README: the folders are never the environment's" \
+  eval 'readme_says "never from the environment" && grep -qF "counts as one of them, named or not" "$readme"'
+rkt_check "README: ast-grep left out of RK_TOOLS is refused, and why" \
+  readme_says 'The sweep refuses without it' 'would outlive a change of `ast-grep`'
+rkt_check "README: git's pathspec settings change nothing" readme_says 'none of git'"'"'s `*_PATHSPECS` settings'
+rkt_check "README: which crashes mean affected" \
+  readme_says 'SIGSEGV, SIGBUS, SIGILL, SIGTRAP or SIGABRT'
+rkt_check "README: another compiler's swift on PATH is unknown" \
+  readme_says '`swift` on `PATH` is another compiler'
+rkt_check "README lists the setting with the others, and both vendored folders" \
+  eval 'grep -q "^| \`RK_SWEEP_FOLDERS\` |" "$readme" && grep -qF "\`Lint/rules/\`" "$readme" && grep -qF "\`Lint/Canary/\`" "$readme"'
+rkt_check "README says what the canaries' exit status means" \
+  grep -qF "It exits 0 when each is fixed or affected" "$readme"
+# MAINTAINING's words on the one variable asked about unnamed, its lines joined.
+# shellcheck disable=SC2034 # read by the eval'd check
+maintaining="$(tr '\n' ' ' <"$rkt_root/MAINTAINING.md" | tr -s ' ')"
+rkt_check "MAINTAINING: an app that names no gate variables still has the sweep's folders asked about" \
+  eval '[[ "$maintaining" == *"An app that names none is still asked about \`RK_SWEEP_FOLDERS\`"* \
+    && "$maintaining" != *"records as 0.7.0 did"* ]]'
+# Those lines as they are, in an app of their own: they run, pass and record.
+taken="$rkt_tmp/taken"
+rkt_sample_app "$rkt_tmp/snapshot" "$taken"
+mkdir -p "$taken/Sources" "$taken/Tests"
+printf 'let answer = 42\n' >"$taken/Sources/Main.swift"
+printf 'let answer = 42\n' >"$taken/Tests/MainTests.swift"
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' "$makefile_lines" >"$taken/Makefile"
+printf '%s\n' "$bash_lines" >>"$taken/bin/lib/app.sh"
+rkt_git -C "$taken" add -A
+rkt_git -C "$taken" commit -qm "takes the sweep and the canaries"
+rkt_run "$taken" make check
+rkt_check "README's lines, taken as they are: make check passes, both having run" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sweep: 2 Swift files hold neither shape" && rkt_says "canary: tuple shape: " && rkt_says "canary: var shape: "'
+for target in releasekit-sweep releasekit-canary; do
+  rkt_run "$taken" vendor/ReleaseKit/scripts/gate-record --has "$target"
+  rkt_check "...and records $target as passed, so a package doesn't run it again" test "$rkt_status" = 0
+done
+}
+
+"part_${RKT_PART//-/_}"
+rkt_done sweep-spec

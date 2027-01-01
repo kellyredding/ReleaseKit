@@ -12,6 +12,8 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-gates-run-spec.XXXXXX")
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# Found before the setup narrows PATH, for releasekit-sweep's cases below.
+ast_grep="$(command -v ast-grep)"
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
 # shellcheck source=SCRIPTDIR/lib/package-gates-setup.sh
@@ -93,5 +95,42 @@ rkt_check "--toolchain: a tool named twice, and make, the kit's own, named too: 
 rkt_run "$app" env RK_TOOLS="" bin/package --toolchain
 rkt_check "--toolchain: make, which the kit runs gates with, though RK_TOOLS lacks it" \
   grep -qE "^tool make $(realpath /usr/bin/make) [0-9]+ [0-9]+$" "$rkt_tmp/out"
+
+echo "package-core: releasekit-sweep and releasekit-canary as gates"
+
+# The app with a Swift folder of its own, and stand-in canaries, so what they
+# say doesn't turn on this machine's compiler.
+ln -s "$ast_grep" "$fakebin/ast-grep"
+mkdir -p "$app/swift"
+printf 'let answer = 42\n' >"$app/swift/Answer.swift"
+printf 'RK_SWEEP_FOLDERS = swift\n' >>"$app/Makefile"
+printf 'RK_TOOLS=ast-grep\n' >>"$app/bin/lib/app.sh"
+for name in task-tuple task-var; do
+  printf 'import Foundation\nprint("canary: affected: a stand-in")\nexit(3)\n' >"$app/vendor/ReleaseKit/Lint/Canary/$name.swift"
+done
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "a Swift folder, swept"
+kit_gates=(RKT_PACKAGE_GATES="releasekit-sweep releasekit-canary")
+package "${kit_gates[@]}"
+rkt_check "the stand-in swift, another compiler than the canaries ask: refused, naming them" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: releasekit-canary failed; nothing was packaged or signed."'
+# The system's swift from here, which is the compiler xcrun's is.
+rm -f "${fakebin:?}/swift"
+package "${kit_gates[@]}"
+rkt_check "both named in RK_PACKAGE_GATES: each a job of the run, both passing" \
+  eval 'test "$rkt_status" = 0 && grep -qx "    releasekit-sweep passed in [0-9]* s" "$rkt_tmp/out" \
+    && grep -qx "    releasekit-canary passed in [0-9]* s" "$rkt_tmp/out"'
+rkt_check "...and an affected canary still says so, past its gate's log" \
+  eval 'rkt_says "    canary: tuple shape: affected: a stand-in" && rkt_says "    canary: var shape: affected: a stand-in"'
+printf '%s\n' 'let r = await Task { () async -> (Int, Bool) in' \
+  '    do { return (42, try await probe()) } catch { return (42, false) }' '}.value' >"$app/swift/Shape.swift"
+package "${kit_gates[@]}"
+rkt_check "a shape in the app's Swift: the package is refused, naming the sweep" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: releasekit-sweep failed; nothing was packaged or signed."'
+rm -f "${app:?}/swift/Shape.swift"
+printf 'import Foundation\nexit(1)\n' >"$app/vendor/ReleaseKit/Lint/Canary/task-var.swift"
+package "${kit_gates[@]}"
+rkt_check "a canary that can't tell: refused, naming the canaries" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: releasekit-canary failed; nothing was packaged or signed."'
 
 rkt_done package-gates-run-spec

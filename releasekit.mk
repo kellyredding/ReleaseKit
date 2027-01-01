@@ -1,8 +1,8 @@
 # ReleaseKit's four targets, under the same names in every app (README.md,
-# "In every app"), the check a build target that needs Xcode's components
-# depends on (releasekit-xcode-components), the line that ends each of the
-# app's gates, and the target the cores ask before they run one
-# (releasekit-gate-why). The app's
+# "In every app"), the two for code Swift miscompiles, the check a build target
+# that needs Xcode's components depends on (releasekit-xcode-components), the
+# line that ends each of the app's gates, and the target the cores ask before
+# they run one (releasekit-gate-why). The app's
 # Makefile includes it, wherever it likes, and sets what its installer test
 # expects, what its forwarder test runs, and what its full check runs:
 #
@@ -57,6 +57,20 @@ install-test:
 forwarder-test:
 	$(RK_MK_DIR)/test/forwarder $(RK_FORWARDER_TEST_ARGS)
 
+# The shapes Swift miscompiles at -O (Lint/): refused in the Swift under each
+# folder of RK_SWEEP_FOLDERS, and whether this compiler still miscompiles them.
+#
+#   RK_SWEEP_FOLDERS = Sources Tests
+#
+# Never the environment's, which would stand in for a setting an app forgot. Not
+# $(origin): a make below takes a default the Makefile exported for set outside.
+.PHONY: releasekit-sweep releasekit-canary
+releasekit-sweep:
+	@$(RK_MK_DIR)/scripts/sweep $(if $(filter RK_SWEEP_FOLDERS,$(RK_GATE_ENVIRONMENT)),,$(RK_SWEEP_FOLDERS))
+
+releasekit-canary:
+	@$(RK_MK_DIR)/scripts/canary
+
 # Every check the app names: its unit and app checks side by side, then its
 # install test once they all passed, then a line for each, inside the keychain
 # guard. Each runs as its Makefile says, as from a shell: make's options to this
@@ -97,8 +111,9 @@ endif
 # Recursive, so it is read when a recipe runs, the whole Makefile read, and
 # exported, so a make a gate starts here hands on that first make's view
 # rather than take a default the Makefile exported as set from outside.
+# RK_SWEEP_FOLDERS counts as one of them, named or not.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_GATE_ENVIRONMENT = $(strip $(foreach rk_mk_var,$(RK_GATE_VARIABLES),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
+RK_GATE_ENVIRONMENT = $(strip $(foreach rk_mk_var,$(RK_GATE_VARIABLES) $(filter-out $(RK_GATE_VARIABLES),RK_SWEEP_FOLDERS),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
 endif
 export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names

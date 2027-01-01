@@ -6,7 +6,7 @@
 # machine's list and nothing more, and clearing its installed key and
 # approval sources but no setting of the app's; bin/install-test on the sample app, packaged
 # by it or handed a ready archive (RK_INSTALL_TEST_ARCHIVE); and
-# releasekit.mk's three targets under macOS's make.
+# releasekit.mk's targets under macOS's make.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"
@@ -188,7 +188,11 @@ printf '#!/bin/sh\necho "install-test ran $*"\n' >"$mk/vendor/ReleaseKit/bin/ins
 mkdir -p "$mk/vendor/ReleaseKit/test"
 printf '#!/bin/sh\nfor w in "$@"; do printf "forwarder ran <%%s>\\n" "$w"; done\n' >"$mk/vendor/ReleaseKit/test/forwarder"
 chmod +x "$mk/vendor/ReleaseKit/bin/check" "$mk/vendor/ReleaseKit/bin/install-test" "$mk/vendor/ReleaseKit/test/forwarder"
-printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' \
+mkdir -p "$mk/vendor/ReleaseKit/scripts"
+printf '#!/bin/sh\nfor w in "$@"; do printf "sweep ran <%%s>\\n" "$w"; done\n' >"$mk/vendor/ReleaseKit/scripts/sweep"
+printf '#!/bin/sh\necho "canary ran $#"\n' >"$mk/vendor/ReleaseKit/scripts/canary"
+chmod +x "$mk/vendor/ReleaseKit/scripts/sweep" "$mk/vendor/ReleaseKit/scripts/canary"
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'RK_SWEEP_FOLDERS = Sources Tests' \
   'RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --keep .example-tool/state' \
   'RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool' '' \
   'all:' '	@echo "the app'"'"'s own first target ran"' >"$mk/Makefile"
@@ -207,5 +211,11 @@ rkt_check "make forwarder-test runs test/forwarder with RK_FORWARDER_TEST_ARGS, 
   test "$(grep '^forwarder ran' "$rkt_tmp/out")" = "forwarder ran <--app>
 forwarder ran <Example Tool>
 forwarder ran <.build/release/example-tool>"
+rkt_run "$mk" /usr/bin/make releasekit-sweep
+rkt_check "make releasekit-sweep runs scripts/sweep with RK_SWEEP_FOLDERS, a word a folder" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/sweep ran <Sources>
+sweep ran <Tests>"
+rkt_run "$mk" /usr/bin/make releasekit-canary
+rkt_check "make releasekit-canary runs scripts/canary" test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/canary ran 0"
 
 rkt_done check-tooling-spec

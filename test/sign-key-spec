@@ -390,7 +390,7 @@ set +m
 ctrlc_errors="op never asked"
 if comes_to "$rkt_tmp/op-holds.met" "$ctrlc_pid"; then
   ctrlc_errors="$(shopt -s nullglob; set -- "$run_tmp"/releasekit-sign.*/releasekit-op.*; echo "$#")"
-  kill -INT -- "-$ctrlc_pid" || true
+  rkt_signal INT "-$ctrlc_pid" || true
 fi
 exec 15<>"$rkt_tmp/op-holds"
 echo "go on" >&15

@@ -418,8 +418,8 @@ split_ends() {
   rkt_status=0
   case "${1:-}" in
     "") hold_release "$held_waits" ;;
-    INT) kill -INT -- "-$held_pid" 2>/dev/null || true ;;
-    *) kill -s "$1" "$held_pid" 2>/dev/null || true ;;
+    INT) rkt_signal INT "-$held_pid" 2>/dev/null || true ;;
+    *) rkt_signal "$1" "$held_pid" 2>/dev/null || true ;;
   esac
   { wait "$held_pid" || rkt_status=$?; } 2>/dev/null
   [ -z "${1:-}" ] || hold_release "$held_waits"

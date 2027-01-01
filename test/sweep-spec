@@ -367,9 +367,9 @@ echo "sweep: stopped by a signal"
 # tells its recipe: the removal is held open until that is sent.
 started slow-rm make releasekit-sweep RK_SWEEP_FOLDERS=Sources
 rkt_check "(it is reading the files)" rkt_hears reading
-kill -TERM -- "-$running"
+rkt_signal TERM "-$running"
 rkt_check "(stopped while it reads: it starts removing its folder)" rkt_hears removing
-kill -TERM -- "-$running"
+rkt_signal TERM "-$running"
 rkt_go_on
 rkt_check "stopped while it reads: no pass" ends
 rkt_check "...and told to stop again while it removes its folder: removed all the same" \

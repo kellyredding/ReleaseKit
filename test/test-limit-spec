@@ -277,10 +277,10 @@ EOF
   ready pids "$d/says" 6 file "$d/says/held" pids "$d/killed" 8 file "$d/killed/held"
   ready pids "$d/made" 6 file "$d/made/held" looked "$d/made" "script plain"
 
-  kill -TERM "$stop" 2>/dev/null || true
-  kill -INT "$says" 2>/dev/null || true
-  kill -KILL "$killed" 2>/dev/null || true
-  kill -KILL "$made" 2>/dev/null || true
+  rkt_signal TERM "$stop" 2>/dev/null || true
+  rkt_signal INT "$says" 2>/dev/null || true
+  rkt_signal KILL "$killed" 2>/dev/null || true
+  rkt_signal KILL "$made" 2>/dev/null || true
   # shellcheck disable=SC2034 # the checks' eval strings read them
   {
     ended "$stop"; stop_status=$rkt_status

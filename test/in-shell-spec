@@ -511,7 +511,8 @@ for shell in "${rkt_shells[@]}"; do
   done 5<"$rkt_tmp/not-plain" 6<"$rkt_tmp/out"
   rkt_check "...and nothing outside is changed by any of them" untouched
   # The writer is for file tools that would read the pipe: they come to its end.
-  printf '%s\n' "echo x >'$archives/piped/pipe' & writer=\$!" "cp -R '$archives/piped' '$in/new'" "ditto '$archives/piped' '$in/new'" 'kill "$writer" 2>/dev/null' 'wait "$writer"' >"$rkt_tmp/script"
+  # shellcheck disable=SC2016 # the script expands its own
+  printf '%s\n' "echo x >'$archives/piped/pipe' & writer=\$!" "cp -R '$archives/piped' '$in/new'" "ditto '$archives/piped' '$in/new'" '[ -z "$(jobs -rp)" ] || kill "$writer" 2>/dev/null' 'wait "$writer"' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
   rkt_check "the real one's: cp -R of a folder that holds a pipe" rkt_says "real: cp -R $archives/piped $in/new"
   rkt_check "the real one's: ditto of a folder that holds a pipe" rkt_says "real: ditto $archives/piped $in/new"

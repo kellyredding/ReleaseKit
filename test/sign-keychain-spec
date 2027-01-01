@@ -263,12 +263,12 @@ twice_pid="$started"
 twice_kc="" twice_began=no
 if comes_to "$gate.waiting" "$twice_pid"; then
   twice_kc="$(kc_of_run)"
-  kill -INT -- "-$twice_pid" || true
+  rkt_signal INT "-$twice_pid" || true
 fi
 let_go "$gate"
 if comes_to "$rkt_tmp/logs/set-begun" "$twice_pid"; then
   twice_began=yes
-  kill -INT -- "-$twice_pid" || true
+  rkt_signal INT "-$twice_pid" || true
 fi
 let_go "$rkt_tmp/logs/set-goes-on"
 twice_status=0
@@ -299,7 +299,7 @@ report_pid="$started"
 report_kc="" report_began=no
 if comes_to "$gate.waiting" "$report_pid"; then
   report_kc="$(kc_of_run)"
-  kill -INT -- "-$report_pid" || true
+  rkt_signal INT "-$report_pid" || true
 fi
 let_go "$gate"
 if comes_to "$done_holds.waiting" "$report_pid"; then report_began=yes; fi
@@ -307,7 +307,7 @@ if comes_to "$done_holds.waiting" "$report_pid"; then report_began=yes; fi
 report_kc_before="$(test -n "$report_kc" -a ! -e "$report_kc" && echo gone || echo "on disk")"
 report_list_before="$(cat "$RKT_KEYCHAIN_LIST")"
 report_work_before="$(test -n "$report_kc" -a ! -e "${report_kc%/*}" && echo gone || echo there)"
-[ "$report_began" = no ] || kill -INT -- "-$report_pid" || true
+[ "$report_began" = no ] || rkt_signal INT "-$report_pid" || true
 let_go "$done_holds"
 report_status=0
 wait "$report_pid" || report_status=$?

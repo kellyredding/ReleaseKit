@@ -7,6 +7,10 @@
 #
 # The caller sets rkt_tmp (a scratch folder it removes) before using any.
 
+# Every bash script a spec starts loads the file BASH_ENV names, which an
+# agent's shell sets and which can put real programs ahead of the stand-ins.
+unset BASH_ENV
+
 rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
 . "$rkt_root/scripts/sandbox-home.sh"

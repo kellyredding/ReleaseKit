@@ -1,92 +1,70 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each stand-in, and each eval'd check, is expanded when it runs
+# shellcheck disable=SC2016,SC2154 # each stand-in, and each eval'd check, is expanded when it runs; the setup's own
 # install-core.sh's check of a privacy grant after an install: for an app whose
 # install.app.sh says its bundle holds one (RK_PRIVACY_GRANTS), one line when
 # the privacy log shows macOS failing to match the grant to the bundle's
 # signature, saying to renew it in System Settings, before the closing line;
 # nothing when it doesn't, when the log can't be read, under --no-register, or
 # for an app that holds none. The log is a stand-in (RK_PRIVACY_LOG), and a
-# stand-in tccutil on PATH shows the grant itself is never touched. The
-# installer is a stand-in app's, assembled as bin/vendor assembles one, run on
-# a local archive in a sandboxed HOME.
+# stand-in tccutil shows the grant itself is never touched. The installer is a
+# stand-in app's, assembled as bin/vendor assembles one, run on a local archive
+# in a sandboxed HOME. The setup is lib/install-in-shell.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-privacy-grant-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-rkt_sandbox_home
+# shellcheck source=SCRIPTDIR/lib/install-in-shell.sh
+. "$here/lib/install-in-shell.sh"
 
-# The stand-in's installer, with LINEs of install.app.sh after its names.
-# Usage: assembled FILE [LINE]...
-assembled() {
-  local file="$1"
+# The plain archive with each BUNDLE too, NAME:IDENTIFIER. Usage: bundled DIR BUNDLE...
+bundled() {
+  local dir="$1" pkg="$1/stage/example-tool" app
   shift
-  {
-    printf '%s\n' '#!/usr/bin/env bash' '{' 'rki_fetch=gh'
-    printf '%s\n' 'RK_TOOL="example-tool"' 'RK_REPO="example/example-tool"' \
-      'RK_ASSET="example-tool-darwin-arm64.tar.gz"' 'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14'
-    [ $# -eq 0 ] || printf '%s\n' "$@"
-    sed '1{/^#!/d;}' "$rkt_root/scripts/install-core.sh"
-    printf '}\n'
-  } >"$file"
-}
-
-# An archive of a binary and, unless BUNDLE is no, a bundle identified as
-# com.example.example-tool, and with BUNDLE two, Viewer.app as well,
-# com.example.viewer, each signed ad hoc. Usage: archived DIR [BUNDLE]
-archived() {
-  local dir="$1" pkg="$1/stage/example-tool" app id
-  rm -rf "${dir:?}"
-  mkdir -p "$pkg/bin"
-  cp /usr/bin/true "$pkg/bin/example-tool"
-  codesign --force --sign - "$pkg/bin/example-tool" 2>/dev/null
-  for app in Example:com.example.example-tool Viewer:com.example.viewer; do
-    id="${app#*:}" app="${app%%:*}"
-    [ "${2:-yes}" != no ] || break
-    [ "$app" = Example ] || [ "${2:-yes}" = two ] || break
-    mkdir -p "$pkg/$app.app/Contents/MacOS"
-    cp /usr/bin/true "$pkg/$app.app/Contents/MacOS/$app"
+  mkdir -p "$dir"
+  cp -R "$rkt_tmp/plain/stage" "$dir/stage"
+  for app in "$@"; do
+    mkdir -p "$pkg/${app%%:*}.app/Contents/MacOS"
+    cp "$pkg/bin/example-tool" "$pkg/${app%%:*}.app/Contents/MacOS/${app%%:*}"
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
-      "<key>CFBundleExecutable</key><string>$app</string>" \
-      "<key>CFBundleIdentifier</key><string>$id</string></dict></plist>" \
-      >"$pkg/$app.app/Contents/Info.plist"
-    codesign --force --sign - "$pkg/$app.app" 2>/dev/null
+      "<key>CFBundleExecutable</key><string>${app%%:*}</string>" \
+      "<key>CFBundleIdentifier</key><string>${app#*:}</string></dict></plist>" \
+      >"$pkg/${app%%:*}.app/Contents/Info.plist"
   done
-  printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$pkg/manifest.json"
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
 }
-archived "$rkt_tmp/bundle"
+bundled "$rkt_tmp/bundle" Example:com.example.example-tool
 bundle="$rkt_tmp/bundle/example-tool-darwin-arm64.tar.gz"
-archived "$rkt_tmp/bare" no
-bare="$rkt_tmp/bare/example-tool-darwin-arm64.tar.gz"
-archived "$rkt_tmp/two" two
+bundled "$rkt_tmp/two" Example:com.example.example-tool Viewer:com.example.viewer
 two="$rkt_tmp/two/example-tool-darwin-arm64.tar.gz"
 
 # The stand-in log: logs its words, exits RKT_LOG_STATUS, and shows a header,
 # RKT_LOG_LINE as tccd's message at 10:00, and each of RKT_LOG_LINES, one a
 # line, as TIME|MESSAGE, at that time that day. tccutil, which resets a grant,
 # logs.
-fakes="$rkt_tmp/fakes"
-mkdir -p "$fakes"
-cat >"$fakes/log" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >>"$HOME/log.calls"
-[ "${RKT_LOG_STATUS:-0}" = 0 ] || { echo "log: Cannot run while sandboxed" >&2; exit "$RKT_LOG_STATUS"; }
-echo "Timestamp               Ty Process[PID:TID]"
-[ -z "${RKT_LOG_LINE:-}" ] || printf '2026-12-15 10:00:00.000 E  tccd[123:456] %s\n' "$RKT_LOG_LINE"
-while IFS='|' read -r at message; do
-  [ -z "$at" ] || printf '2026-12-15 %s.000 Df tccd[123:456] %s\n' "$at" "$message"
-done <<<"${RKT_LOG_LINES:-}"
+cat "$ins_stand_ins" - >"$rkt_tmp/privacy.sh" <<'EOF'
+privacy_log() {
+  local at message
+  printf '%s\n' "$*" >>"$HOME/log.calls"
+  [ "${RKT_LOG_STATUS:-0}" = 0 ] || { echo "log: Cannot run while sandboxed" >&2; return "$RKT_LOG_STATUS"; }
+  echo "Timestamp               Ty Process[PID:TID]"
+  [ -z "${RKT_LOG_LINE:-}" ] || printf '2026-12-15 10:00:00.000 E  tccd[123:456] %s\n' "$RKT_LOG_LINE"
+  while IFS='|' read -r at message; do
+    [ -z "$at" ] || printf '2026-12-15 %s.000 Df tccd[123:456] %s\n' "$at" "$message"
+  done <<<"${RKT_LOG_LINES:-}"
+}
+tccutil() { echo "$*" >>"$HOME/../tccutil.calls"; }
 EOF
-printf '%s\n' '#!/bin/dash' 'echo "$*" >>"$HOME/tccutil.calls"' >"$fakes/tccutil"
-chmod +x "$fakes/log" "$fakes/tccutil"
+ins_stand_ins="$rkt_tmp/privacy.sh"
 
 stale_line="Failed to match existing code requirement for subject com.example.example-tool and service kTCCServiceSystemPolicyAllFiles"
 # The stale line for Example Tool's one bundle, ~/Applications/Example.app:
 # the doctor's test (DoctorTests) holds releasekit-update --doctor to this
 # same file, so the two say one line.
-renew="$(cat "$here/fixtures/privacy-grant/stale-line")"
+renew="$(<"$here/fixtures/privacy-grant/stale-line")"
 
 # Usage: installs HOME INSTALL-SH ARCHIVE [NAME=VALUE]... [-- OPTION...]: an
 # install in an environment of nothing else, the stand-in log in place, in a
@@ -96,17 +74,16 @@ installs() {
   installs_over "$@"
 }
 installs_over() {
-  local run_home="$1" script="$2" from="$3" envs=()
+  local run_home="$1" script="$2" from="$3"
   shift 3
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
+  ins_env=(RK_PRIVACY_LOG=privacy_log)
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do ins_env+=("$1"); shift; done
   [ $# -eq 0 ] || shift
   rm -f "${run_home:?}/log.calls"
-  mkdir -p "$run_home" "$rkt_tmp/tmp"
-  rkt_run "$rkt_tmp" env -i HOME="$run_home" PATH="$fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" \
-    LANG=en_US.UTF-8 RK_PRIVACY_LOG="$fakes/log" ${envs[@]+"${envs[@]}"} bash "$script" --from "$from" "$@"
+  ins_runs "$run_home" "$script" --from "$from" "$@"
 }
 asked() { [ -f "$h/log.calls" ]; }
-untouched() { [ ! -e "$h/tccutil.calls" ]; }
+untouched() { [ ! -e "$rkt_tmp/tccutil.calls" ]; }
 
 grants_sh="$rkt_tmp/grants.sh"
 assembled "$grants_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_PRIVACY_GRANTS="full-disk-access"'
@@ -118,21 +95,19 @@ echo "install-core.sh: a privacy grant the app holds"
 h="$rkt_tmp/home"
 installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINE="$stale_line"
 rkt_check "a stale grant: the install exits 0" test "$rkt_status" = 0
-rkt_check "a stale grant: one line saying to renew it in System Settings" \
-  test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1
+rkt_check "a stale grant: one line saying to renew it in System Settings" test "$(count_like "$renew")" = 1
 rkt_check "a stale grant: the line after the record, and the closing line still last" \
-  eval 'test "$(sed -n -e "s/.* is installed\.$/record/p" -e "s/^Full Disk Access .*/grant/p" -e "s/^Open .*/open/p" "$rkt_tmp/out" \
-    | tr "\n" " ")" = "record grant open " \
-    && test "$(tail -1 "$rkt_tmp/out")" = "Open Example Tool with: open ~/Applications/Example.app"'
+  eval 'test "$(lines_like "* is installed.")" -lt "$(lines_like "Full Disk Access *")" && test "$(count_like "Open *")" = 1 \
+    && test "$(last_lines 1)" = "Open Example Tool with: open ~/Applications/Example.app"'
 rkt_check "a stale grant: the log asked about the bundle's identifier and the grant's failed match, the last half hour" \
-  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\")"
+  test "$(<"$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\")"
 rkt_check "a stale grant: the grant itself never touched" untouched
 
 installs "$h" "$grants_sh" "$bundle"
 rkt_check "no failure in the log: no line" eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'
 installs "$h" "$grants_sh" "$bundle" \
   RKT_LOG_LINE="Failed to match existing code requirement for subject com.example.other and service kTCCServiceSystemPolicyAllFiles"
-rkt_check "another app's failure in the log: no line" eval 'test "$rkt_status" = 0 && rkt_not_says "is stale"'
+rkt_check "another app's failure in the log: no line" eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'
 installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINE="$stale_line" RKT_LOG_STATUS=1
 rkt_check "a log that can't be read: no line, and the install done" \
   eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale" && rkt_not_says "Cannot run" && rkt_says "is installed."'
@@ -140,41 +115,42 @@ installs "$h" "$grants_sh" "$bundle" RKT_LOG_LINE="$stale_line" -- --no-register
 rkt_check "--no-register: the log never asked" eval 'test "$rkt_status" = 0 && ! asked && rkt_not_says "is stale"'
 installs "$h" "$plain_sh" "$bundle" RKT_LOG_LINE="$stale_line"
 rkt_check "an app that holds no grant: the log never asked, as before" eval 'test "$rkt_status" = 0 && ! asked'
-installs "$h" "$grants_sh" "$bare" RKT_LOG_LINE="$stale_line"
+installs "$h" "$grants_sh" "$archive" RKT_LOG_LINE="$stale_line"
 rkt_check "an archive without a bundle: the log never asked" eval 'test "$rkt_status" = 0 && ! asked'
 viewer_line="${stale_line/com.example.example-tool/com.example.viewer}"
 installs "$h" "$grants_sh" "$two" RKT_LOG_LINE="$viewer_line"
 rkt_check "two bundles: the log asked once, about both" \
-  test "$(cat "$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$viewer_line\")"
+  test "$(<"$h/log.calls")" = "show --last 30m --style compact --predicate process == \"tccd\" AND (eventMessage CONTAINS \"$stale_line\" OR eventMessage CONTAINS \"$viewer_line\")"
 rkt_check "two bundles: one line, for the bundle whose grant is stale, by its own name" \
-  eval 'test "$rkt_status" = 0 && test "$(grep -c "is stale" "$rkt_tmp/out")" = 1 \
-    && rkt_says "Full Disk Access for Viewer is stale: macOS no longer matches it to Viewer'"'"'s signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Viewer, add ~/Applications/Viewer.app back, and switch it on."'
+  eval 'test "$rkt_status" = 0 && test "$(count_like "*is stale*")" = 1 \
+    && has_line "Full Disk Access for Viewer is stale: macOS no longer matches it to Viewer'"'"'s signature. Renew it in System Settings › Privacy & Security › Full Disk Access: remove Viewer, add ~/Applications/Viewer.app back, and switch it on."'
 
 # One owner: a doctor an install's hook runs leaves the grants to the install,
-# which says the line once, after its hooks, reading the log once.
+# which says the line once, after its hooks, reading the log once. What a hook
+# runs is a program, so its environment is asked of one.
 hooked_sh="$rkt_tmp/hooked.sh"
 assembled "$hooked_sh" 'RK_DISPLAY_NAME="Example Tool"' 'RK_PRIVACY_GRANTS="full-disk-access"' \
   'rk_before_record() { /bin/dash -c '"'"'echo "before: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }' \
   'rk_after_install() { /bin/dash -c '"'"'echo "after: ${RK_INSTALL_OWNS_PRIVACY:-unset}"'"'"'; }'
-for flag in "" --no-register; do
+for flag in --no-register ""; do
   installs "$h" "$hooked_sh" "$bundle" RKT_LOG_LINE="$stale_line" -- ${flag:+"$flag"}
   rkt_check "${flag:-an install}: what each hook runs is told the install owns the privacy line" \
-    eval 'test "$rkt_status" = 0 && rkt_says "before: true" && rkt_says "after: true"'
+    eval 'test "$rkt_status" = 0 && has_line "before: true" && has_line "after: true"'
 done
-installs "$h" "$hooked_sh" "$bundle" RKT_LOG_LINE="$stale_line"
 rkt_check "...and the install says the line itself, once, after its hooks, reading the log once" \
-  eval 'test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1 && test "$(wc -l <"$h/log.calls" | tr -d " ")" = 1 \
-    && test "$(grep -n "^after: " "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -nF -- "$renew" "$rkt_tmp/out" | cut -d: -f1)"'
+  eval 'test "$(count_like "$renew")/$(count_like "*" "$h/log.calls")" = 1/1 \
+    && test "$(lines_like "after: *")" -lt "$(lines_like "$renew")"'
 
 # The half hour, cut at the install before.
+before_this_one() { touch -t 202612151030.00 "$h/.example-tool/installed-manifest.json"; }
 installs "$h" "$grants_sh" "$bundle"
-touch -t 202612151030.00 "$h/.example-tool/installed-manifest.json"
+before_this_one
 installs_over "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"
 rkt_check "a failure before the install before this one: no line, it was about that one's signature" \
   eval 'test "$rkt_status" = 0 && asked && rkt_not_says "is stale"'
-touch -t 202612151030.00 "$h/.example-tool/installed-manifest.json"
+before_this_one
 installs_over "$h" "$grants_sh" "$bundle" RKT_LOG_LINES="10:00:00|$stale_line"$'\n'"10:45:00|$stale_line"
-rkt_check "a failure after the install before this one: the line, once" test "$(grep -cxF -- "$renew" "$rkt_tmp/out")" = 1
+rkt_check "a failure after the install before this one: the line, once" test "$(count_like "$renew")" = 1
 
 tool_sh="$rkt_tmp/tool.sh"
 assembled "$tool_sh" 'RK_PRIVACY_GRANTS="full-disk-access"'
@@ -186,6 +162,6 @@ assembled "$bad_sh" 'RK_PRIVACY_GRANTS="full-disk-access camera"'
 installs "$h" "$bad_sh" "$bundle" RKT_LOG_LINE="$stale_line"
 rkt_check "a grant it doesn't know: refused before anything is installed, naming it" \
   eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" && rkt_says "RK_PRIVACY_GRANTS takes full-disk-access, not camera"'
-rkt_check "no run touched a grant" eval '! find "$rkt_tmp" -name tccutil.calls | grep -q .'
+rkt_check "no run touched a grant" untouched
 
 rkt_done privacy-grant-spec

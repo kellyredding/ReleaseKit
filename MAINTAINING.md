@@ -192,7 +192,10 @@ cases would fail every time.
   programs and not about ninety. `test/in-shell-spec` holds each form it answers to the real
   tool, and a form it doesn't know starts the real one. A case whose subject is a
   real tool (`codesign`'s own verdict, `tar` on a real archive's flags) runs it, and
-  each script keeps one case at least that runs it with every real tool.
+  each script keeps one case at least that runs it with every real tool. For the
+  installer that is `test/install-core-harness-spec`, which holds one real install to
+  the same one with functions, word for word and file for file:
+  `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

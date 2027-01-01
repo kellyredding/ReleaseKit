@@ -18,6 +18,16 @@
 # "this app". Usage: rk_app_name
 rk_app_name() { printf '%s' "${RK_DISPLAY_NAME:-${RK_TOOL:-this app}}"; }
 
+# What COMMAND prints, into rk_answer as $( ) gives it; 1, and no answer, when it
+# fails or can't be asked. A $( ) alone won't do where an empty answer lets something
+# by: MEASURED (bash 3.2 and 5.3), one bash has no pipe to open for is empty, with
+# status 0. Never for a hook, as set -e is off in COMMAND. Usage: rk_ask COMMAND ARGUMENT...
+rk_ask() {
+  rk_answer="$("$@" && echo .)" && [[ "$rk_answer" == *. ]] || { rk_answer=""; return 1; }
+  rk_answer="${rk_answer%.}"
+  while [[ "$rk_answer" == *$'\n' ]]; do rk_answer="${rk_answer%$'\n'}"; done
+}
+
 # Each setting, then every value it takes, its default first.
 rk_settings_known() {
   printf '%s\n' \

@@ -167,6 +167,7 @@ while IFS= read -r rkt_jq; do
     eval '[[ "$rkt_one" == "5:jq: error "* ]] && test "$rkt_one" = "$rkt_status:$(<"$rkt_tmp/out")"'
   rkt_names="Q+, Sample Tools, R&D"
   rkt_others="q+ viewer"
+  rkt_as_started "release the viewer for q plus" "release Q+"
   rkt_as_started $'Notes look good,\n\trelease q plus now' "release Q+"
   rkt_as_started "Go ahead" "Go ahead"
   rkt_as_started "release q+ viewer" "release Q+"
@@ -238,9 +239,17 @@ while IFS= read -r rkt_jq; do
   rkt_names_it "with a space for its hyphen" "release sample tool"
   rkt_names_it "with an underscore for its hyphen" "release sample_tool"
   rkt_names_it "run together" "release sampletool."
-  rkt_names_it "with spaces around its hyphen" "release sample - tool now"
+  rkt_names_it "with a run of spaces for its hyphen" "release sample   tool"
   rkt_names_it "with spaces around an underscore" "release sample _ tool now"
-  rkt_names_it "with a run of spaces and a line break for its hyphen" $'release sample  \n tool'
+  # Where one thing ends and another may begin, no name runs on.
+  rkt_doesnt "over a line break" $'ship sample\nTool can wait until next week'
+  rkt_doesnt "over a run of spaces and a line break" $'release sample  \n tool'
+  rkt_doesnt "over a Windows line break" $'ship sample\r\ntool can wait'
+  rkt_doesnt "over the end of a sentence" "Ship sample. Tool can wait."
+  rkt_doesnt "over a comma" "ship sample, tool can wait"
+  rkt_doesnt "over a dash with spaces around it" "release sample - tool now"
+  rkt_doesnt "over a dash with a space on one side" "release sample- tool now"
+  rkt_names_it "on a line of its own, after one that ends in its first word" $'ship the sample\nsample tool can go'
   rkt_names_it "split at another boundary between its characters" "release sam ple tool"
   rkt_doesnt "with a space for its hyphen, only as an owner" "Sample Tool's notes look good"
   rkt_doesnt "with a space for its hyphen, inside another word" "release mysample tool"
@@ -257,7 +266,7 @@ while IFS= read -r rkt_jq; do
   rkt_names_it "a name with a +, in single quotation marks" "release 'Q+' now"
   rkt_names_it "a name with a +, in parentheses" "the notes (Q+) look good"
   rkt_names_it "a name of two words" "Release Q Plus"
-  rkt_names_it "a name of two words, with a line break and spaces between" $'release q\n  plus now'
+  rkt_doesnt "a name of two words, with a line break and spaces between" $'release q\n  plus now'
   rkt_doesnt "a hyphenated name, in capitals, only as an owner" "Q-PLUS's notes look good"
   rkt_names_it "a name of two words, run together" "release qplus"
   rkt_doesnt "only a name's first letter" "release Q"
@@ -353,7 +362,8 @@ while IFS= read -r rkt_jq; do
   rkt_names="x.y"
   rkt_names_it "a name with a full stop" "release x.y now"
   rkt_names_it "a name with a full stop, spoken" "release x dot y now"
-  rkt_names_it "a name with a full stop, with spaces around it" "release x . y now"
+  rkt_names_it "a name with a full stop, with a space before it" "release x .y now"
+  rkt_doesnt "a name with a full stop, over the end of a sentence" "release x. Y can wait"
   rkt_doesnt "a name with a full stop, any character in its place" "release xay now"
   rkt_doesnt "a name with a full stop, none in its place" "release x y now"
 
@@ -430,6 +440,191 @@ while IFS= read -r rkt_jq; do
   rkt_named ab "" "release ab cd" "release ab" "message m-0001"
   rkt_check "${rkt_jq_label}...a quote naming the app, from a message naming only the other: refused as the message is" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$other_named"
+  # The two parts of the other app's name said apart, right by each other: nothing
+  # tells them from that app, so they approve neither.
+  maybe="bin/release: message m-0001 may mean ab-cd, another app, and not ab, so it approves no release of ab: ask again for approval in words that name ab alone, such as \"release ab\", from whoever approves it."
+  for rkt_text in "release ab, cd" "release ab/cd" "release ab / cd" "release ab sync cd" "release the cd for ab" "release the CD of AB" \
+      "release ab. cd too" "release ab (cd)" $'release ab\ncd' "release ab+cd" "release ab, cds" "release the new cd for the ab" \
+      "release cd, ab" "release ab - cd" $'ship ab\nCd can wait until next week' "Ship ab. Cd can wait." "release ab cds" "release ab cdrom" \
+      "release the cd 0.15.1 for ab" "release ab 0.15.1 cd" "release ab 0.15.1, cd next" "release the cd for \`ab\`" 'release the cd for "ab"' \
+      "release the cd for **ab**" "release the cd for (ab)" $'release the cd\nfor ab'; do
+    rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}'${rkt_text//$'\n'/ | }' may mean the other app: exits 1, saying so" \
+      test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$maybe"
+  done
+  for rkt_text in "release ab" "Release AB 1.2.3." "Notes look good, release ab now" "release ab, and restart it" "release ab cd today, ab too" \
+      "release ab, not ab-cd" "release ab, ab cd too" "release ab, cdrom next" "release ab from the cdrom" "the abcd is done, release ab" "the cds look good, release ab" \
+      "release ab, not the cd" "release ab. Then the cd" "release ab, cd. Release ab alone" \
+      "Do you approve the release notes for ab 1.2.3, so the release can go ahead?"; do
+    rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}'$rkt_text' names the app plainly: goes on" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+  done
+  # Another app of the list, named between the two, parts them no more than "and" does.
+  rkt_others="ab-cd, xy, xy-cd"
+  for rkt_text in "release the cds for xy and ab" "release the ab and xy cds" "release ab, xy and cd"; do
+    rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}'$rkt_text', another app named between them: exits 1, saying so" \
+      test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$maybe"
+  done
+  for rkt_text in "release xy and ab" "release ab, then xy, then see to the cd"; do
+    rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}'$rkt_text', another app named too: goes on" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+  done
+  rkt_others="ab-cd"
+  rkt_named ab "" "release ab, not ab cd" "release ab, not cd" "message m-0001"
+  rkt_check "${rkt_jq_label}...a quote that may mean the other app, from a message that doesn't: exits 1, saying how to quote" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: the quoted words may mean ab-cd, another app, and not ab, though message m-0001 names ab: quote the words that name ab, e.g. \"release ab, not ab cd\", with no need to ask again."
+  rkt_named ab "" "release ab. Then cd" "release ab" "message m-0001"
+  rkt_check "${rkt_jq_label}...a quote cut before the rest of it, from a message that may: refused as the message is" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$maybe"
+  rkt_named ab "" "release ab, cd. Then release ab alone" "release it" "message m-0001"
+  rkt_check "${rkt_jq_label}...the example the first place that names the app plainly, never one that may mean the other" \
+    rkt_says "e.g. \"Then release ab alone\""
+  # The other app is named only by whole words: a refusal never names one no one said.
+  rkt_named sample-tool "" "Mend the crab cdrom, then release it" "release it" "message m-0001"
+  rkt_check "${rkt_jq_label}letters running through two words name no other app: refused as naming none" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:bin/release: message m-0001 doesn't name sample-tool as a word of its own, so it approves no release of sample-tool: ask again for approval in words that name sample-tool."
+  # A list on two lines, as a long one is written, is read whole.
+  rkt_others=$'other-app,\n  ab-cd'
+  rkt_named ab "" "release ab cd" "release ab cd" "message m-0001"
+  rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS over two lines: the second line's app is known too" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "1:$other_named"
+  # A name of several words, one with a symbol, and the other app's rest before it.
+  rkt_others="my q+ viewer"
+  for rkt_text in "release the viewer of Q plus" "release q+, viewer" "release my Q+" "release Q+ viewers"; do
+    rkt_named "" "Q+, Sample Viewer" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS=$rkt_others: '$rkt_text' may mean it: refused" \
+      eval 'test "$rkt_status" = 1 && rkt_says "message m-0001 may mean my q+ viewer, another app, and not Q+"'
+  done
+  rkt_named "" "Q+, Sample Viewer" "release Q+, Sample Viewer" "release Q+" "message m-0001"
+  rkt_check "${rkt_jq_label}...the rest of it inside another of the app's own names: goes on" \
+    test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+  # What people type and dictate, for four shapes of an app with a sister app of a
+  # longer name: two letters; a short word said letter by letter; its neighbour, one
+  # letter away; and a name many others hold. Each goes on at once, or asks again:
+  # the app being released, which, and the words, <br> a line break.
+  while IFS='|' read -r rkt_tool rkt_want rkt_text; do
+    rkt_display="" rkt_others=""
+    case "$rkt_tool" in
+      garden) rkt_display=Garden rkt_others=garden-cd,garden-pages,garden-draft,garden-helpers,garden-planner,garden-prints ;;
+      ab | wxyz | vxyz) rkt_others="$rkt_tool-cd" ;;
+    esac
+    rkt_text="${rkt_text//<br>/$'\n'}"
+    rkt_named "$rkt_tool" "" "$rkt_text" "$rkt_text" "message m-0001"
+    if [ "$rkt_want" = goes ]; then
+      rkt_check "${rkt_jq_label}releasing $rkt_tool, '${rkt_text//$'\n'/ | }': goes on" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
+      continue
+    fi
+    rkt_check "${rkt_jq_label}releasing $rkt_tool, '${rkt_text//$'\n'/ | }': asks again" \
+      eval 'test "$rkt_status" = 1 && rkt_says "ask again for approval" && rkt_not_says "went on"'
+    # The words such a refusal gives, said back, go on at once.
+    rkt_said="$(<"$rkt_tmp/out")"
+    case "$rkt_said" in *" may mean "*) ;; *) continue ;; esac
+    rkt_text="${rkt_said#*'such as "'}"
+    rkt_text="${rkt_text%%'"'*}"
+    rkt_named "$rkt_tool" "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}...and the words it gives, '$rkt_text': go on" \
+      eval 'test "$rkt_text" != "$rkt_said" && test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"'
+  done <<'TABLE'
+ab|goes|release ab
+ab|goes|Yes, release ab.
+ab|goes|release AB 0.15.1
+ab|goes|Notes look good, go ahead and release ab
+ab|goes|Ship ab
+ab|goes|ab is good to release
+ab|asks|Release ab, the cd can wait
+ab|goes|release ab first and then the cd
+ab|goes|The cd is already out, so release ab
+ab|goes|A B is good, release it
+ab|goes|Release ab. I'll do the cd tomorrow.
+ab|goes|Go ahead with ab, not the cd
+ab|goes|Looks good on GitHub, release ab
+ab|goes|release ab and restart it
+ab|goes|Yes release ab once the cd is deployed
+ab|goes|ok ab can go
+ab|goes|approved, ab 0.15.1
+ab|asks|Release ab now, cd stays where it is
+ab|goes|I tested it against the cd and it works. Release ab
+ab|goes|please release ab tonight
+ab|goes|yes, ship ab 0.15.1
+ab|goes|release ab and ab cd
+ab|asks|yes, ship ab cd 0.15.1
+ab|asks|ship ab, cd can wait
+ab-cd|goes|release ab cd
+ab-cd|goes|yes, ship ab cd 0.15.1
+ab-cd|goes|release ab and ab cd
+ab-cd|asks|yes, ship ab 0.15.1
+ab-cd|asks|release ab, cd
+ab-cd|asks|release ab/cd
+ab-cd|asks|release ab. cd
+ab-cd|asks|release ab - cd
+ab-cd|asks|ship ab. Cd can wait.
+ab-cd|asks|ship ab, cd can wait
+ab-cd|asks|ship ab<br>Cd can wait until next week
+ab-cd|asks|release the cd for ab
+wxyz|goes|release wxyz
+wxyz|goes|Yes, release wxyz
+wxyz|goes|release WXYZ 0.3.0
+wxyz|goes|W X Y Z looks good, release it
+wxyz|goes|Notes look good, ship wxyz
+wxyz|goes|go ahead and release wxyz now
+wxyz|asks|Release wxyz, the cd is next
+wxyz|goes|release wxyz and then the cd
+wxyz|goes|the cd went out fine, release wxyz
+wxyz|goes|Release wxyz but not the cd
+wxyz|goes|wxyz is approved
+wxyz|goes|ok release wxyz and update it here
+wxyz|goes|I tried it at home with the cd, all good, release wxyz
+wxyz|asks|Release wxyz. The cd's notes need work.
+wxyz|goes|yes, wxyz looks good, ship it
+wxyz|goes|release wxyz tonight
+wxyz|goes|Release wxyz, leave the cd alone
+wxyz|goes|you can release wxyz when the cd is back up
+wxyz|goes|approved for wxyz 0.3.0
+wxyz|asks|wxyz yes, cd no
+wxyz|goes|yes, ship wxyz 0.15.1
+wxyz|asks|yes, ship vxyz 0.15.1
+wxyz-cd|goes|yes, ship wxyz cd 0.15.1
+wxyz-cd|asks|ship wxyz<br>Cd can wait
+vxyz|goes|yes, ship vxyz 0.15.1
+vxyz|goes|V X Y Z looks good, release it
+vxyz|asks|release vxyz, cd
+vxyz|asks|yes, ship wxyz 0.15.1
+vxyz-cd|goes|yes, ship vxyz cd 0.15.1
+vxyz-cd|asks|yes, ship wxyz cd 0.15.1
+garden|goes|release Garden
+garden|goes|Yes, release Garden.
+garden|goes|Notes look good, release Garden now
+garden|goes|Ship it, Garden 0.9 is good to go
+garden|goes|go ahead and release garden
+garden|goes|The pages panel looks great. Release Garden.
+garden|goes|I read the draft and it's fine, release Garden
+garden|goes|Release Garden, and have your helpers pick it up after
+garden|asks|Release Garden. The planner fix can wait for the next one.
+garden|goes|ok the helpers are all idle so go ahead and release Garden
+garden|goes|Approved, release Garden 0.9.1 and restart it
+garden|goes|Looks right to me, the draft view is so much faster now. Release Garden
+garden|goes|release Garden but hold off on the cd
+garden|goes|Yes to Garden, no to the cd for now
+garden|goes|Release Garden please, then tell the other helpers
+garden|goes|garden release is approved
+garden|goes|You can release Garden once the pages are pushed
+garden|goes|Release garden and then we will look at the prints
+garden|goes|Notes are good. Garden can go out.
+garden|goes|Yes release Garden, I want that planner tonight
+garden|goes|yes, ship Garden 0.15.1
+garden|asks|release garden page
+garden|asks|release the draft tool for garden
+garden-cd|goes|yes, ship Garden cd 0.15.1
+garden-cd|asks|ship Garden<br>Cd can wait
+TABLE
+  rkt_tool="" rkt_display=""
+  rkt_others="ab-tools"
+  for rkt_text in "release ab tool" "release the tool for ab"; do
+    rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
+    rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS=$rkt_others: '$rkt_text', its rest in the singular: refused" \
+      eval 'test "$rkt_status" = 1 && rkt_says "message m-0001 may mean ab-tools, another app, and not ab"'
+  done
   rkt_others="ab, AB"
   rkt_named ab "" "release ab" "release ab" "message m-0001"
   rkt_check "${rkt_jq_label}RK_APPROVAL_OTHER_APPS naming the app itself: that name left out" \
@@ -458,7 +653,7 @@ if rkt_runs_unlooped; then
   }
   rkt_offers "the name first" "Sample Tool can go now, thanks" "Sample Tool can go"
   rkt_offers "the name last, with a full stop" "The notes look good, so release sample-tool." "so release sample-tool."
-  rkt_offers "a name of two words across a line break" $'Notes are fine.\nRelease   sample\n tool now please' "fine. Release sample tool now please"
+  rkt_offers "a name of two words, line breaks around it" $'Notes are fine.\nRelease   sample  tool\n now please' "fine. Release sample tool now please"
   rkt_offers "past a longer name holding it" "sample-tool-extras is fixed; release sample-tool today" "fixed; release sample-tool today"
   rkt_offers "past the name as an owner" "Sample-Tool's notes look good, release Sample-Tool today" "good, release Sample-Tool today"
   rkt_offers "in single quotation marks, an owner before it" "Sample Tool’s good: release 'Sample Tool' now please" "good: release 'Sample Tool' now please"

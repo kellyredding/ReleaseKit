@@ -13,7 +13,20 @@
 #                       the app's names could be taken for a word of ("ab-cd"
 #                       for an app named "ab"): where the app's name stands
 #                       only inside one of them, however spelled ("ab cd",
-#                       "AB-CD"), it doesn't name the app (optional; none)
+#                       "AB-CD"), it doesn't name the app (optional; none);
+#                       and where the rest of one ("cd", "cds") stands right by
+#                       the app's name every time it is named, they may mean that
+#                       app, so they approve nothing. Right by it: after it with
+#                       one word between at most ("ab, cd", "ab/cd", "ab sync
+#                       cd"), right before it, or said to be for, of or from it
+#                       ("the cd for ab"). A version is one word, and another of
+#                       those apps named between the two is none ("the cds for xy
+#                       and ab"). Further off it is another matter
+#                       ("the cd looks good, release ab"). Where nothing tells
+#                       the two apart, they approve neither
+#
+# It looks only for the name: "don't release ab" and "ab can wait" name ab too. So
+# whoever passes a person's words on still reads what they mean.
 #
 #   rk_refuse_unless_named MESSAGE QUOTED [WHAT]
 #       Returns 0 when the whole message approving the release and the words
@@ -26,6 +39,11 @@
 #         app only inside it: exit 1, "bin/release: WHAT names OTHER, another
 #         app, not APP, so it approves no release of APP: ask again for
 #         approval in words that name APP.";
+#       - the message names the app, and may mean another of those instead: exit 1,
+#         "bin/release: WHAT may mean OTHER, another app, and not APP, so it
+#         approves no release of APP: ask again for approval in words that name
+#         APP alone, such as "release APP", from whoever approves it.", those
+#         being words that pass;
 #       - the message does, the quoted words don't: exit 1, "bin/release: the
 #         quoted words don't name APP as a word of its own, though WHAT does:
 #         quote the words that name APP, e.g. "…", with no need to ask
@@ -67,12 +85,15 @@
 # A name counts however speech-to-text spells it, every form derived from the
 # name itself, so no app lists its spoken forms:
 # - in any case: "SAMPLE-tool", "sAmPlE-ToOl";
-# - with any run of whitespace, a "-" or a "_" (spaces around either too), or
-#   nothing, wherever the name has a space, a "-", a "_" or a boundary between
-#   two of its characters: "sample tool", "sample_tool", "sampletool",
-#   "sample - tool";
+# - with any run of spaces, a "-", a "_" (spaces around it too) or nothing,
+#   wherever the name has a space, a "-", a "_" or a boundary between two of its
+#   characters: "sample tool", "sample_tool", "sampletool";
 # - with a symbol's spoken word in its place, from the one table below
 #   (rka_symbol_words): "Q plus", "Q +" and "Q+" each name Q+.
+# Never over a line break, a comma, the end of a sentence or a "-" with a space
+# beside it, where one thing ends and another may begin: "ship sample" and "Tool
+# can wait" on two lines, "sample, tool", "sample. Tool" and "sample - tool" don't
+# name sample-tool.
 # It must still name the app as a whole, beside neither a letter, a digit,
 # "_" or "-", nor any other character one of the names holds: "sample-tool-x",
 # "mysample-tool" and "sample" don't name sample-tool, and with "Q+" among the
@@ -102,20 +123,27 @@ fi
 # without it RK_DISPLAY_NAME's and RK_TOOL's, in that order. A name of
 # nothing but spaces, "-" and "_" names nothing, so it is left out.
 rka_names() {
-  local names=()
-  if [[ -n "${RK_APPROVAL_NAMES:-}" ]]; then
-    IFS=, read -r -a names <<<"$RK_APPROVAL_NAMES"
-  else
-    names=("${RK_DISPLAY_NAME:-}" "${RK_TOOL:-}")
-  fi
-  rka_name_lines ${names[@]+"${names[@]}"}
+  local rka_parts=("${RK_DISPLAY_NAME:-}" "${RK_TOOL:-}")
+  [[ -z "${RK_APPROVAL_NAMES:-}" ]] || rka_split "$RK_APPROVAL_NAMES"
+  rka_name_lines ${rka_parts[@]+"${rka_parts[@]}"}
 }
 
 # Other apps' names, from RK_APPROVAL_OTHER_APPS, one a line, the same way.
 rka_other_apps() {
-  local names=()
-  [[ -z "${RK_APPROVAL_OTHER_APPS:-}" ]] || IFS=, read -r -a names <<<"$RK_APPROVAL_OTHER_APPS"
-  rka_name_lines ${names[@]+"${names[@]}"}
+  local rka_parts=()
+  rka_split "${RK_APPROVAL_OTHER_APPS:-}"
+  rka_name_lines ${rka_parts[@]+"${rka_parts[@]}"}
+}
+
+# LIST cut at its commas and line breaks into the caller's rka_parts, by bash alone:
+# a here-string bash has no file for is skipped, and its names with it. Usage: rka_split LIST
+rka_split() {
+  local IFS=$',\n' globs=true
+  [[ $- != *f* ]] || globs=false
+  set -f
+  # shellcheck disable=SC2206 # cut on purpose
+  rka_parts=($1)
+  if $globs; then set +f; fi
 }
 
 # Each NAME trimmed, once, one a line. Usage: rka_name_lines [NAME]...
@@ -157,17 +185,19 @@ rka_first_name() {
 
 # Whether TEXT names the app as a word of its own: 0 when it does, 1 when it
 # doesn't, 2 when it can't tell, leaving why in rka_why, and 3 when it names
-# the app only inside another app's name, leaving that name in rka_other. A
-# name standing anywhere inside another app's, however spelled, isn't one
-# naming the app. With "example", it prints instead the first place it names
-# the app, with up to two words on each side and every run of whitespace one
-# space. Usage: rka_names_app TEXT [example]
+# the app only inside another app's name, and 4 when each place it names the app
+# may mean another app, each leaving that name in rka_other. With "example", it
+# prints instead the first place it plainly names the app, with up to two words on
+# each side and every run of whitespace one space. Usage: rka_names_app TEXT [example]
 rka_names_app() {
   local names others status=0 out
   rka_why=""
   rka_other=""
-  names="$(rka_names)"
-  others="$(rka_other_apps)"
+  # Not known isn't none: words that name another app would then pass.
+  if ! rk_ask rka_names; then rka_why="the app's names couldn't be read"; return 2; fi
+  names="$rk_answer"
+  if ! rk_ask rka_other_apps; then rka_why="the other apps' names couldn't be read"; return 2; fi
+  others="$rk_answer"
   if [[ -z "$names" ]]; then
     rka_why="RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name"
     return 2
@@ -192,15 +222,31 @@ rka_names_app() {
     | ([$n[] | scan("[^[:alnum:][:space:]_-]")] | unique | join("") | esc) as $more
     | ("[^[:alnum:]_\\-" + $more + "]") as $edge
     | ("(?:" + ([$n[] | spoken] | join("|")) + ")") as $name
-    # Where each name of another app stands in the text, however spelled, any
-    # that is also one of the names of this app aside.
+    # A name is looked for loosely, over line breaks, dashes and the edges of words,
+    # and each find is then held to more, so what is found loosely alone still puts
+    # the words in doubt. First, where each name of another app stands, any that is
+    # also one of the names of this app aside.
     | [$others | splits("\n") | select(length > 0)
        | select(ascii_downcase as $o | any($n[]; ascii_downcase == $o) | not)] as $o
     | [$o[] as $other | $text | match($other | spoken; "gi")
        | {s: .offset, e: (.offset + .length), name: $other}] as $taken
-    # The name of another app that a span naming this one stands inside, or
-    # null.
-    | def inside: . as $m | first($taken[] | select(.s <= $m.s and $m.e <= .e)) // null;
+    # What is left of each name of another app once a name of this one is taken
+    # out of it, where that stands in the text, a plural or not: the words may mean
+    # the other, said apart.
+    | [$o[] as $other | $n[] | spoken as $own
+       | $other | match("(?:^|[^[:alnum:]])(" + $own + ")(?=$|[^[:alnum:]])"; "gi") | .captures[0]
+       | $other[:.offset], $other[(.offset + .length):]
+       | gsub("^[^[:alnum:]]+|[^[:alnum:]]+$"; "") | sub("(?<=..)s$"; ""; "i") | select(length > 0) | spoken as $rest
+       | $text | match("(?:^|[^[:alnum:]])(" + $rest + ")s?(?=$|[^[:alnum:]])"; "gi") | .captures[0]
+       | {s: .offset, e: (.offset + .length), name: $other}] as $rests
+    # Whether a find is a name said in one go: no line break, sentence end or dash
+    # with a space beside it in it.
+    | def joined: $text[.s:.e] | test("[\\n\\r\\x0b\\x0c\u0085\u2028\u2029]|[.,;:!?]\\s|\\s-|-\\s") | not;
+    # Whether it is whole words: "crab cdrom" holds no "ab cd".
+    def whole: . as $m | ($m.s == 0 or ($text[$m.s - 1:$m.s] | test($edge))) and ($text[$m.e:$m.e + 1] | . == "" or test($edge));
+    [$taken[] | select(joined and whole)] as $others_named
+    # The name of another app that a span naming this one stands inside, or null.
+    | def inside: . as $m | first($others_named[] | select(.s <= $m.s and $m.e <= .e)) // null;
     # Whether a span ends inside the name of another app, at either end.
     def cuts: . as $w | any($taken[]; (.s < $w.s and $w.s < .e) or (.s < $w.e and $w.e < .e));
     [$text | match("(?:^|" + $edge + ")(" + $name + ")(?=$|" + $edge + ")"; "gi")
@@ -214,12 +260,25 @@ rka_names_app() {
        | .captures[0] | {s: .offset, e: (.offset + .length)}
        | select(($text[.e:] | test("^" + $mark + "s"; "i"))
                 or (($text[:.e] | test("s$"; "i")) and ($text[:.s] | test("[\u0027\u2018]$") | not)))] as $owners
-    | [$all[] | select(. as $m | any($owners[]; .s <= $m.s and $m.e <= .e) | not)] as $spans
+    | [$all[] | select(joined) | select(. as $m | any($owners[]; .s <= $m.s and $m.e <= .e) | not)] as $spans
+    | [$spans[] | select(inside == null)] as $own
+    | [$rests[] | select(. as $r | any($others_named[], ($all[] | select(joined)); .s <= $r.s and $r.e <= .e) | not)] as $loose
+    # Whether the rest $r stands right by a place the app is named, a version one word,
+    # and no other app named between the two counted: "the cds for xy and ab".
+    | def words: [scan("[[:alnum:]]+(?:\\.[[:alnum:]]+)*")] | length;
+    def between($from; $to): reduce ($others_named | sort_by(.s)[] | select(.s >= $from and .e <= $to)) as $t
+        ({at: $from, said: ""}; if $t.s < .at then . else {at: $t.e, said: (.said + $text[.at:$t.s])} end)
+      | .said + $text[.at:$to];
+    def near($r): if $r.s >= .e then (between(.e; $r.s) | words) <= 1
+      else between($r.e; .s) | words == 0
+        or test("^(?:[^.!?;\n]|[.!?;](?=\\S))*\\s*\\b(?:for|of|from)\\s+(?:(?:and|the)\\b|[^[:alnum:]])*$"; "i") end;
+    # The other app that such a place may mean, or null where it plainly means this one.
+    def doubt: . as $m | first(($taken[] | select(.s <= $m.s and $m.e <= .e)), ($loose[] | select(. as $r | $m | near($r)))) // null;
+    [$own[] | select(doubt == null)] as $plain
     | if $want == "example" then
-        # The first place the name stands of its own, with up to two words on
-        # each side, widened to the whole words of any other name of an app
-        # those words cut into, so the quote offered is never cut short.
-        (first($spans[] | select(inside == null)) // null)
+        # Widened to the whole words of any other name of an app those words cut
+        # into, so the quote offered is never cut short.
+        (first($plain[]) // null)
         | if . == null then "" else
             {s: (.s - ($text[:.s] | match("(?:\\S+\\s+){0,2}\\S*$") | .length)),
              e: (.e + ($text[.e:] | match("^\\S*(?:\\s+\\S+){0,2}") | .length))}
@@ -231,11 +290,11 @@ rka_names_app() {
                 | .e += ($text[.e:] | match("^\\S*") | .length))
             | $text[.s:.e] | gsub("\\s+"; " ")
           end
-      else
-        if any($spans[]; inside == null) then "names"
-          elif $spans != [] then "other\t" + ($spans[0] | inside | .name)
-          elif $taken != [] then "other\t" + $taken[0].name
-          else "no" end
+      elif $plain != [] then "names"
+      elif $own != [] then "maybe\t" + ($own[0] | doubt | .name)
+      elif $spans != [] then "other\t" + ($spans[0] | inside | .name)
+      elif $others_named != [] then "other\t" + $others_named[0].name
+      else "no"
       end')" || status=$?
   if (( status != 0 )); then
     rka_why="jq failed matching words against the app's names"
@@ -249,6 +308,7 @@ rka_names_app() {
     names) return 0 ;;
     no) return 1 ;;
     other$'\t'*) rka_other="${out#*$'\t'}"; return 3 ;;
+    maybe$'\t'*) rka_other="${out#*$'\t'}"; return 4 ;;
     *) rka_why="jq failed matching words against the app's names"; return 2 ;;
   esac
 }
@@ -261,14 +321,14 @@ rk_refuse_unless_named() {
     printf '  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both.\n' >&2
     exit 2
   fi
-  # The message's answer, then the quote's: 1 and 3 the message's refusals,
-  # 4 and 5 the quote's.
+  # The message's answer, then the quote's: 1, 3 and 4 the message's refusals,
+  # 5, 6 and 7 the quote's.
   rka_names_app "$1" || status=$?
   if (( status == 0 )); then
     rka_names_app "$2" || status=$?
-    case "$status" in 1) status=4 ;; 3) status=5 ;; esac
+    case "$status" in 1) status=5 ;; 3) status=6 ;; 4) status=7 ;; esac
   fi
-  if (( status == 4 || status == 5 )); then
+  if (( status >= 5 )); then
     example="$(rka_names_app "$1" example)" || example=""
     [[ -z "$example" ]] || example=", e.g. \"$example\""
   fi
@@ -283,11 +343,19 @@ rk_refuse_unless_named() {
         "$what" "$rka_other" "$app" "$app" "$app" >&2
       exit 1 ;;
     4)
+      printf "bin/release: %s may mean %s, another app, and not %s, so it approves no release of %s: ask again for approval in words that name %s alone, such as \"release %s\", from whoever approves it.\n" \
+        "$what" "$rka_other" "$app" "$app" "$app" "$app" >&2
+      exit 1 ;;
+    5)
       printf "bin/release: the quoted words don't name %s as a word of its own, though %s does: quote the words that name %s%s, with no need to ask again.\n" \
         "$app" "$what" "$app" "$example" >&2
       exit 1 ;;
-    5)
+    6)
       printf "bin/release: the quoted words name %s, another app, not %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
+        "$rka_other" "$app" "$what" "$app" "$app" "$example" >&2
+      exit 1 ;;
+    7)
+      printf "bin/release: the quoted words may mean %s, another app, and not %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
         "$rka_other" "$app" "$what" "$app" "$app" "$example" >&2
       exit 1 ;;
     *)

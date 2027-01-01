@@ -192,6 +192,13 @@ An app moving from 0.11 changes what this touches:
   exits 2 and says so. A build that reads a
   variable of the app's own names it in `RK_CLEAN_KEEP`; any other app changes
   nothing.
+- **An approval that may mean another app is refused** ("Words that name the
+  app"): with `RK_APPROVAL_OTHER_APPS="ab-cd"`, "release ab, cd" and "the cd for
+  ab" released `ab`, and "ship ab" on one line with "Cd can wait" on the next
+  released `ab-cd`. Now words with the rest of such a name right by the app's
+  approve nothing and are asked for again, and no name is read over a line break,
+  a comma, the end of a sentence or a dash with a space beside it. An app whose
+  wiring check has such words under `--approves` takes them out.
 
 What it adds, each additive:
 
@@ -4245,12 +4252,17 @@ lists no spoken forms of its own:
 
 - **In any case:** "SAMPLE-tool", "sAmPlE-ToOl".
 - **With any spacing** wherever the name has a space, a `-`, a `_` or a
-  boundary between two of its characters: any run of whitespace, one `-` or
-  `_` (with spaces around it or not), or nothing. "sample tool",
-  "sample_tool", "sampletool" and "sample - tool" each name `sample-tool`.
+  boundary between two of its characters: any run of spaces, one `-`, one `_`
+  (with spaces around it or not), or nothing. "sample tool", "sample_tool" and
+  "sampletool" each name `sample-tool`.
 - **With a symbol's spoken word in its place,** from ReleaseKit's one table:
   `+` plus, `&` and, `@` at, `#` sharp or hash, `.` dot, `/` slash. "Q plus",
   "Q +", "Q+", "q_plus" and "Q-PLUS" each name `Q+`.
+
+**A name never runs on** over a line break, a comma, the end of a sentence or a
+`-` with a space beside it, where one thing ends and another may begin: "ship
+sample" on one line and "Tool can wait" on the next don't name `sample-tool`,
+nor do "sample, tool", "sample. Tool" and "sample - tool".
 
 It must still name the app as a whole: beside punctuation or in quotation
 marks, but not beside a letter, a digit, `_`, `-` or any other character
@@ -4277,6 +4289,21 @@ ab", "release ab, not ab cd"). The message and the quote are held to it
 alike, and a name listed there that is also one of the app's is left out.
 Unset, nothing is taken for another app's name.
 
+**The rest of that name said right by the app's may mean it too:** "ab, cd",
+"ab/cd", "ab sync cd" and "the cd for ab" may each mean `ab-cd`. So words approve
+nothing when that rest ("cd", or "cds") stands right by the app's name every time
+they name the app: after it with one word between them at most, right before it,
+or said to be for, of or from it, whatever marks or line break stand between. A
+version is one word ("release ab 1.2.3 cd"), and another app of the list named
+between the two is none ("the cds for xy and ab"). Further off it is another
+matter, and they approve: "the cd looks good, release ab", "release ab, not the
+cd". A dictated pause is a comma or a full stop, so nothing tells "release ab, cd"
+from "ship ab. Cd can wait.": in doubt the release is refused, which costs asking
+again in words that name the app alone, where a wrong release can't be taken back.
+
+**The check looks only for the name.** "Don't release ab" and "ab can wait" name
+`ab` too, so whoever passes a person's words on still has to read what they mean.
+
 Otherwise it refuses the release, in plain words naming no
 person, `NAME` the first of those names (`RK_DISPLAY_NAME`, when it is
 set and `RK_APPROVAL_NAMES` isn't) and `WHAT` the message as the
@@ -4288,6 +4315,10 @@ app names it (`the approving message` when it doesn't):
 - **The message names another app of `RK_APPROVAL_OTHER_APPS`,** the app's
   name only inside it: exit 1, and the approval must be asked for again.
   `bin/release: WHAT names OTHER, another app, not NAME, so it approves no release of NAME: ask again for approval in words that name NAME.`
+- **The message names the app and may mean one of those,** the rest of its name
+  said by it: exit 1, and the approval must be asked for again. The line gives
+  words that pass, so the answer can be as short.
+  `bin/release: WHAT may mean OTHER, another app, and not NAME, so it approves no release of NAME: ask again for approval in words that name NAME alone, such as "release NAME", from whoever approves it.`
 - **The message does, the quote doesn't** (an empty quote included): exit 1,
   saying how to quote better, with the message's own words around the first
   place it names the app, and that nothing need be asked again.
@@ -4295,6 +4326,8 @@ app names it (`the approving message` when it doesn't):
   When the quote names another app of `RK_APPROVAL_OTHER_APPS`, the app's
   name only inside it, the line says so, the same way:
   `bin/release: the quoted words name OTHER, another app, not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
+  A quote that may mean it says so, the same way:
+  `bin/release: the quoted words may mean OTHER, another app, and not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
 - **It can't tell** (no names, or no `jq`): exit 2, never saying the words
   don't name it.
   `bin/release: couldn't tell whether WHAT and the quoted words name NAME: REASON.`

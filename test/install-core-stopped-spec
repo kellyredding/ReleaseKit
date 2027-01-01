@@ -5,11 +5,15 @@
 # install finishes what was left, one build behind the other, and offers the
 # right one. Then two installs at once, the second run whole at each of those
 # steps of the first. RKT_EVERY_STEP=1 stops at every command there instead.
-# Every installer runs under /bin/bash and the bash running this, each a process
-# of its own with its tools as functions (lib/in-shell.sh), since this spec alone
-# is hundreds of installs. The setup is lib/install-core-setup.sh.
+# Every installer runs under /bin/bash and the bash running this, its tools as
+# functions (lib/in-shell.sh), each in a fork of the half that is that bash
+# (lib/in-fork.sh), since this spec alone is hundreds of installs. The setup is
+# lib/install-core-setup.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-stopped-spec.XXXXXX")"
 # `command`, since the function ends this shell when the file tools have ended.
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -25,6 +29,8 @@ rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 install_core_keeps_setup
+# What rkt_fork_as_new asks of the spec: no stand-in programs, and where its own files are.
+rkt_fork_dir="" rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
 
 for b in aaa bbb bbb-again ccc ddd fff; do build "$b"; done
 build eee adhoc
@@ -41,6 +47,15 @@ codesign() {
   done
   case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
 }
+# The installer's lock: where no other install runs, what the real one would
+# answer, without its start. Any other perl, and the lock of two at once, is real.
+/usr/bin/perl() {
+  if [ ! -e "$HOME/../beside" ] && [ "$*" = '-e open(my $d, "<&=", 9) or exit 2; exit(flock($d, 6) ? 0 : 1)' ]; then
+    { : <&9; } 2>/dev/null
+  else
+    rkt_real /usr/bin/perl "$@"
+  fi
+}
 EOF
 } >"$signed"
 
@@ -51,7 +66,7 @@ EOF
 stops="$rkt_tmp/stops.sh"
 {
   cat "$signed"
-  printf 'rkt_every=%q rkt_beside=%q\n' "${RKT_EVERY_STEP:-}" "$rkt_tmp/beside.sh"
+  printf 'rkt_every=%q\n' "${RKT_EVERY_STEP:-}"
   cat <<'EOF'
 for t in mv rm mkdir rmdir ln cp chmod; do eval "$t() { rkt_step $t \"\$@\"; }"; done
 rkt_step() {
@@ -70,13 +85,16 @@ rkt_step() {
     if [ ! -e "$HOME/../beside" ]; then
       if [ "$tool" = cp ]; then rkt_tool cut-short 40 "$1" "$2"; fi
       read -r signal <"$HOME/../stopped"
-      kill "-$signal" "$$"
+      kill "-$signal" "${rkt_self:?}"
       # Only a shell of the installer's own is left here: bash 3.2 can't name
       # itself to kill, but it has no trap and takes no other step.
       [ -z "${BASHPID:-}" ] || kill -KILL "$BASHPID"
       exit 137
     fi
-    . "$rkt_beside"
+    : >"$HOME/../beside-ran"
+    echo "beside $n" >&13
+    heard 15 "$n"
+    echo "$said" >"$HOME/../beside-said"
   fi
   rkt_tool "$tool" "$@"
 }
@@ -86,10 +104,8 @@ EOF
 # it writes its record until the other has ended. Each waits for the other's word,
 # with its step's number, in a fifo, so which comes first is never the machine's to
 # say, and only one of them runs at any time; ten minutes without a word is a hang.
-# Without the other's fd 9, its lock, which it wouldn't have if a person had
-# started it, and without 17, or the other would wait for it.
-mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on"
-exec 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
+mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on" "$rkt_tmp/begin" "$rkt_tmp/pid"
+exec 13<>"$rkt_tmp/begin" 14<>"$rkt_tmp/pid" 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
 # heard FD STEP: the word for that step, in said; those of a step before are left.
 # It looks up every 2 s, so that none is left waiting once the spec has been stopped
 # and its folder, with this fifo, is gone.
@@ -126,30 +142,53 @@ rm() {
 }
 EOF
 cat "$signed" "$rkt_tmp/heard.sh" >>"$rkt_tmp/halfway.sh"
-{
-  printf 'archive=%q install=%q signed=%q halfway=%q shell=%%SHELL%%\n' \
-    "$builds/ddd/$asset" "$builds/ddd/install.sh" "$signed" "$rkt_tmp/halfway.sh"
-  cat "$rkt_tmp/heard.sh"
-  cat <<'EOF'
-: >"$HOME/../beside-ran"
-read -r when <"$HOME/../beside"
-if [ "$when" = halfway ]; then signed="$halfway"; fi
-{
-  ended=0
-  (rkt_in_shell_exec "$shell" "$HOME" "$PATH" "$signed" "$install" --from "$archive" --no-register) || ended=$?
-  echo "$n ended $ended" >&15
-} </dev/null >/dev/null 2>&1 9<&- 17>&- &
-heard 15 "$n"
-echo "$said" >"$HOME/../beside-said"
-EOF
-} >"$rkt_tmp/beside-any.sh"
+cat "$rkt_tmp/heard.sh" >>"$stops"
 
-# Runs an installer in $h under $shell, its tools and STAND-INS as functions.
+# What a fork runs once it is like a new shell: the stand-ins, then the installer.
+rkt_installs() {
+  # shellcheck source=/dev/null
+  . "$1"
+  rkt_script="$2"
+  shift 2
+  # shellcheck source=/dev/null
+  . "$rkt_script" "$@"
+}
+# Usage: as_installer STAND-INS INSTALL-SH [ARG]..., in a subshell, $h its HOME
+as_installer() {
+  rkt_fork_as_new "$PWD" -i HOME="$h" PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" \
+    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 -- rkt_installs "$@" --no-register
+}
+# Runs an installer in $h, and returns once it and all it started have ended, by
+# the end of a pipe they hold (17). rkt_self is its pid, which a stop kills, read
+# from a fifo since bash 3.2 can't name a fork's own.
 # Usage: here_runs STAND-INS INSTALL-SH [ARG]...
 here_runs() {
-  local stand_ins="$1"
-  shift
-  rkt_in_shell "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" "$@" --no-register
+  # shellcheck disable=SC2034 # the stops file kills rkt_self
+  rkt_status="$({
+    (read -r rkt_self <&14; as_installer "$@") >"$rkt_tmp/out" 2>&1 </dev/null &
+    echo "$!" >&14
+    ended=0
+    wait "$!" 2>/dev/null || ended=$?
+    echo "$ended"
+  } 17>&1)"
+  # One killed as it waited never took its mark back, and what it asked of the
+  # file tools last is done once they answer this.
+  : >|"$rkt_waiting"
+  rkt_tool stat -f %Lp "$rkt_tmp" >/dev/null
+}
+# The other of two installs: forked before the one it runs beside, so it has
+# neither that one's lock nor its errexit, it waits for the step, or for none.
+# Usage: waits_beside whole|halfway
+waits_beside() {
+  (
+    heard 13 beside
+    case "$said" in nothing | none) exit 0 ;; esac
+    stand_ins="$signed"
+    [ "$1" != halfway ] || stand_ins="$rkt_tmp/halfway.sh"
+    set +e
+    (as_installer "$stand_ins" "$builds/ddd/install.sh" --from "$builds/ddd/$asset")
+    echo "$said ended $?" >&15
+  ) </dev/null >/dev/null 2>&1 &
 }
 # Usage: takes COMMIT: its own installer, --from its archive, in place of the
 # setup's, which starts each tool.
@@ -188,7 +227,8 @@ left_wrong() {
 # when the install stopped, or bbb, when that one is never kept.
 # Usage: stopped SIGNAL NEW HOW...
 stopped() {
-  local signal="$1" new="$2" n=0 wrong="" why behind
+  local signal="$1" new="$2" n=0 why behind
+  wrong=""
   shift 2
   while :; do
     n=$((n + 1))
@@ -210,8 +250,10 @@ stopped() {
   steps=$((n - 1))
   [ -z "$wrong" ] || echo "        $wrong" >&2
   echo "        stopped at each of $steps steps"
-  [ -z "$wrong" ] && [ "$steps" -ge 5 ]
 }
+# What stopped or overlapped found. Each runs outside rkt_check, whose `if` would
+# have bash ignore set -e in every installer forked under it.
+held() { [ -z "$wrong" ] && [ "$steps" -ge 5 ]; }
 # Installs over aaa and bbb by HOW, ddd being installed WHEN, whole or halfway, at
 # each step in turn until there is no more, then fff. Both install; no folder ever
 # holds parts of two builds; installed/ is what the record names, or not there;
@@ -220,14 +262,21 @@ stopped() {
 # there leaves installed/ unlike it, and fff then drops both (MAINTAINING.md).
 # Usage: overlapped WHEN HOW...
 overlapped() {
-  local when="$1" n=0 wrong="" unlike="" why now behind kept_as said
+  local when="$1" n=0 unlike="" why now behind kept_as said other
+  wrong=""
   shift
   while :; do
     n=$((n + 1))
     afresh "$n"
-    echo "$when" >"$run/beside"
+    : >"$run/beside"
+    waits_beside "$when"
+    other=$!
     here_runs "$stops" "$@"
-    [ -e "$run/beside-ran" ] || break
+    if [ ! -e "$run/beside-ran" ]; then
+      echo "beside none" >&13
+      wait "$other"
+      break
+    fi
     wrong="$wrong$unlike"
     unlike=""
     why=""
@@ -236,6 +285,7 @@ overlapped() {
       echo "$n go on" >&16
       heard 15 "$n"
     elif [ "$when" = halfway ]; then why="the other ended before this one"; fi
+    wait "$other"
     if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
     if [ "$rkt_status/$said" != "0/ended 0" ]; then why="$why one of the two failed"; fi
     now="$(packages)"
@@ -252,6 +302,7 @@ overlapped() {
       unlike=" step $n: installed/ isn't what the record names: $(packages);"
       behind=""
     fi
+    rm -f "${run:?}/beside"
     takes fff
     if [ "$(packages)" != "installed=fff${behind:+ previous=$behind}" ]; then why="$why the next install keeps $(packages)"; fi
     [ -z "$why" ] || wrong="$wrong step $n: $why;"
@@ -260,15 +311,12 @@ overlapped() {
   [ -n "${RKT_EVERY_STEP:-}" ] || wrong="$wrong$unlike"
   [ -z "$wrong" ] || echo "        $wrong" >&2
   echo "        another install at each of $steps steps"
-  [ -z "$wrong" ] && [ "$steps" -ge 5 ]
 }
 
 for shell in "${rkt_shells[@]}"; do
   echo "install-core.sh, stopped while it keeps a package ($shell)"
+  rkt_check "...each installer a fork of that bash" test "$BASH" -ef "$shell"
   template="$rkt_tmp/template-${shell//\//-}"
-  printf -v said '%q' "$shell"
-  beside="$(cat "$rkt_tmp/beside-any.sh")"
-  printf '%s\n' "${beside/\%SHELL\%/$said}" >"$rkt_tmp/beside.sh"
   h="$template/home"
   mkdir -p "$h"
   takes aaa
@@ -276,13 +324,16 @@ for shell in "${rkt_shells[@]}"; do
   run="$rkt_tmp/run-${shell//\//-}"
   h="$run/home"
   kept="$h/.example-tool/packages"
-  rkt_check "a third build, killed at every step: both kept ones whole, and the next install finishes" \
-    stopped KILL ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
-  rkt_check "...ended by a TERM at every step" stopped TERM ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
-  rkt_check "going back, killed at every step" stopped KILL aaa "$kept/previous/install.sh" --from "$kept/previous/$asset"
-  rkt_check "the same commit packaged again, killed at every step" \
-    stopped KILL bbb-again "$builds/bbb-again/install.sh" --from "$builds/bbb-again/$asset"
-  rkt_check "a package signed ad hoc, killed at every step" stopped KILL eee "$builds/eee/install.sh" --from "$builds/eee/$asset"
+  stopped KILL ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "a third build, killed at every step: both kept ones whole, and the next install finishes" held
+  stopped TERM ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "...ended by a TERM at every step" held
+  stopped KILL aaa "$kept/previous/install.sh" --from "$kept/previous/$asset"
+  rkt_check "going back, killed at every step" held
+  stopped KILL bbb-again "$builds/bbb-again/install.sh" --from "$builds/bbb-again/$asset"
+  rkt_check "the same commit packaged again, killed at every step" held
+  stopped KILL eee "$builds/eee/install.sh" --from "$builds/eee/$asset"
+  rkt_check "a package signed ad hoc, killed at every step" held
   # The first step after ccc's record, which is the first to find it there; the
   # line is the one bbb's install printed.
   for n in {1..60}; do
@@ -313,10 +364,12 @@ for shell in "${rkt_shells[@]}"; do
   # shellcheck disable=SC2016 # expanded by rkt_check's eval
   rkt_check "killed with the oldest pushed out, then that build put back by an installer that keeps nothing: it is the way back" \
     eval 'test "$left" = "137 installed=bbb .last=aaa .next=ccc" && rkt_says "$(way_back previous aaa)" && holding "installed=ddd previous=aaa" ddd'
-  rkt_check "two installs at once, one begun and ended within the other: both install, and no package is part one build and part the other" \
-    overlapped whole "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
-  rkt_check "...one begun within the other and ended after it" overlapped halfway "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
-  rkt_check "...within one going back" overlapped halfway "$kept/previous/install.sh" --from "$kept/previous/$asset"
+  overlapped whole "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "two installs at once, one begun and ended within the other: both install, and no package is part one build and part the other" held
+  overlapped halfway "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  rkt_check "...one begun within the other and ended after it" held
+  overlapped halfway "$kept/previous/install.sh" --from "$kept/previous/$asset"
+  rkt_check "...within one going back" held
 done
 
 rkt_done install-core-stopped-spec

@@ -9,8 +9,8 @@
 # only when it would differ, whatever is beside the app's folder; what a build
 # folder from another checkout loses; that a link leads no build outside its
 # checkout; that a running app is never removed; whose build each product's
-# record says it is; what is said of sources and packages from outside the
-# repository; and how make stops at an app's own target
+# record says it is; what is said, and for a release refused, of sources and
+# packages from outside the repository; and how make stops at an app's own target
 # of one of its names, and a root line at a folder with no Makefile.
 #
 # xcodebuild, xcodegen, lsregister and gh are stand-ins, so Xcode builds nothing
@@ -613,12 +613,26 @@ rkt_run "$app" rkt_limit /bin/sh -c 'make 3>"$0" >/dev/null 2>&1' "$rkt_tmp/term
 rkt_check "$v: ...on the package's terminal too, where its log isn't shown" grep -qF "$outside" "$rkt_tmp/terminal"
 rkt_run "$app" rkt_limit /bin/sh -c 'make 3</dev/null'
 rkt_check "$v: ...and builds where descriptor 3 is open for reading alone" eval 'ended 0 && rkt_says "$outside" && test -d "$debug"'
+# Usage: refuses NAME WHAT [ENV]...: under a package that takes nothing from
+# outside, it is refused, naming WHAT, and no app is left.
+refuses() {
+  local name="$1" what="$2"
+  shift 2
+  makes RK_PACKAGE_OUTSIDE=refused "$@"
+  rkt_check "$v: ...in a release: refused, naming $name, and no app is left" \
+    eval 'failed && rkt_says "xcode-build: this builds from $what, outside this repository, and a release, or a build signed ahead for one, takes nothing from there" && test ! -e "$debug"'
+}
+refuses "it" ../../Outside
+rkt_check "$v: ...before anything is built" not_called "^xcodebuild"
+makes RK_PACKAGE_OUTSIDE=allowed
+rkt_check "$v: ...in a package from a checkout: builds, saying so" eval 'ended 0 && rkt_says "$outside"'
 
 project_yml '  - ../Shared' 'packages:' '  Kit:' '    path: ../Kit'
 makes RKT_TAKES="$rkt_tmp/Outside"
 rkt_check "$v: a package of the repository's that takes one from outside: builds, and says so" eval 'ended 0 && test "$(grep -cF "$outside" "$rkt_tmp/out")" = 1'
-makes RKT_TAKES="$repo/Shared"
-rkt_check "$v: ...that takes another of the repository's: builds, saying nothing" eval 'ended 0 && rkt_not_says "outside this repository"'
+refuses "the one from outside" ../../Outside RKT_TAKES="$rkt_tmp/Outside"
+makes RK_PACKAGE_OUTSIDE=refused RKT_TAKES="$repo/Shared"
+rkt_check "$v: ...that takes another of the repository's: builds in a release, saying nothing" eval 'ended 0 && rkt_not_says "outside this repository"'
 ln -s "$rkt_tmp/Outside" "$repo/Kit/Sources/Linked"
 makes
 rkt_check "$v: a package of the repository's with a link to outside: says so" eval 'ended 0 && rkt_says "this builds from ../Kit/Sources/Linked, outside this repository: no check"'
@@ -629,6 +643,7 @@ ln -s ../../Shared/Shared.swift "$app/Sources/Within.swift"
 makes
 rkt_check "$v: a source that is a link to outside: says so, and nothing of one to the repository's own" \
   eval 'ended 0 && rkt_says "this builds from Sources/Lié.swift, outside this repository: no check" && rkt_not_says "Within.swift"'
+refuses "the link" Sources/Lié.swift
 rm -f "${app:?}/Sources/Lié.swift" "${app:?}/Sources/Within.swift"
 
 # The repository is git's, which may reach higher than the folder above vendor.
@@ -639,8 +654,8 @@ echo one >"$rkt_tmp/top/Higher/Higher.swift"
 printf '%s\n' 'name: ExampleApp' 'sources:' '  - Sources' '  - Smoke' '  - ../../Higher' >"$rkt_tmp/top/apps/Example App/project.yml"
 rkt_git -C "$rkt_tmp/top" init -q
 : >"$RKT_CALLS"
-rkt_run "$rkt_tmp/top/apps/Example App" rkt_limit make
-rkt_check "$v: sources higher in the same repository: builds, saying nothing" eval 'ended 0 && rkt_not_says "outside this repository"'
+rkt_run "$rkt_tmp/top/apps/Example App" rkt_limit env RK_PACKAGE_OUTSIDE=refused make
+rkt_check "$v: sources higher in the same repository: builds in a release, saying nothing" eval 'ended 0 && rkt_not_says "outside this repository"'
 }
 
 part_links() {

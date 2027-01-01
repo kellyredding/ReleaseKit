@@ -1062,7 +1062,10 @@ says how in its README commit.
   from `SourcePackages/workspace-state.json`: MEASURED (Xcode 27.3, XcodeGen
   2.45.4), the project names its own packages alone, and that file alone those
   they take in turn, once Xcode has resolved them. So the second look comes after
-  the build.
+  the build. Whether it is refused is `bin/package`'s to say, in
+  `RK_PACKAGE_OUTSIDE`, by whether it was given `--local` and by nothing else: a
+  build signed ahead and `APP update --local` of a clean checkout run alike but for
+  that word. It is refused in the build, since only the build knows its sources.
 - `RK_XCODE_COMPONENTS` is asked at every build of `releasekit-xcode.mk`'s, no
   stamp trusted: the make file marks all it runs a test, and the script can't tell
   that mark from a harness's, whose stand-in `xcodebuild` would stamp a pass in

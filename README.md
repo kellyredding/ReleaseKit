@@ -263,6 +263,9 @@ An app moving from 0.11 changes what this touches:
   - **A package refuses an app it didn't build itself** ("Packaging"): one that
     another build took the place of meanwhile, or whose target isn't in
     `RK_PACKAGE_JOBS`.
+  - **A release refuses a package or a source from outside the repository,** and
+    so does a build signed ahead for one, which leaves `--local` out. A script that
+    signs ahead with `--local` takes it out. `APP update --local` allows one still.
 
 What it adds, each additive:
 
@@ -2120,7 +2123,8 @@ built from, the manifest's `commit`. It checks the stamp after signing, and
 the release checks it again, against `VERSION` and the commit it releases. The core writes one
 archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
 `RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
-`--local` allows a dirty tree, and signs with the release identity, through
+`--local` allows a dirty tree, and a source or a package from outside the
+repository ("An app built with Xcode"), and signs with the release identity, through
 `op` or a key source, never falling back to ad hoc (`local_sign=op`, the
 default), unless `local_sign=auto` lets it sign ad hoc without either;
 `--sign op|adhoc` picks the signing, `--preflight` checks only the
@@ -2519,6 +2523,20 @@ takes in turn, which is known once Xcode has built. The repository is git's, so 
 folder higher in it than the one that holds `vendor` is within. A file that only a
 build setting or a script of the app's names isn't seen.
 
+**A release takes none of it,** nor does a build signed ahead for one: the package
+stops before the approval is asked for, naming each.
+
+```text
+xcode-build: this builds from ../../OtherPackage, outside this repository, and a release, or a build signed ahead for one, takes nothing from there: no commit says what was in it. Bring it into the repository, or name a version of it that is published.
+```
+
+What tells them apart is `--local`. `bin/package --local`, which `APP update
+--local` runs, packages a person's checkout and lets it through, saying so;
+without `--local` a package is a release's, or signed ahead for one. So a script
+that signs a build ahead leaves `--local` out. `bin/package` tells its builds
+which it is in `RK_PACKAGE_OUTSIDE`, `refused` or `allowed`, whatever the shell
+says; no app sets it.
+
 **A tracked `Package.resolved`:** Xcode rewrites it when `project.yml` asks for
 another version, so a commit that moves a package carries that file too. One left
 out stops the package once it is built, before anything is signed ("Packaging").
@@ -2777,7 +2795,8 @@ stops it, naming the files, and one that wouldn't run as its Makefile says
 (one of `RK_GATE_VARIABLES` set in the environment, a make option in
 `MAKEFLAGS`) is refused before any runs, a trusted record or not. A checkout
 that changes while it is packaged stops it too, naming what changed, before
-anything is signed ("Packaging").
+anything is signed ("Packaging"), and so does a source or a package from outside
+the repository ("An app built with Xcode").
 
 ```text
 ==> Releasing example-tool 1.2.0

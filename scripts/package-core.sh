@@ -302,9 +302,14 @@ fi
 unset RK_INSTALL_TEST_RUN
 export RK_INSTALL_TEST
 # This run, in the record each shared build leaves beside what it made (lock.sh,
-# rk_made). Always set here, whatever the environment said.
+# rk_made), and whether those builds may take a source or a package from outside
+# the repository, which no commit holds. Only a package from a checkout may: one
+# without --local is a release's, or signed ahead for one. Each is always set
+# here, whatever the environment said.
 RK_PACKAGE_RUN="$$-$(date +%s)"
-export RK_PACKAGE_RUN
+RK_PACKAGE_OUTSIDE=refused
+! $rkp_local || RK_PACKAGE_OUTSIDE=allowed
+export RK_PACKAGE_RUN RK_PACKAGE_OUTSIDE
 # Every build here aims at the oldest macOS the app runs on, not the one that
 # builds it: clang reads MACOSX_DEPLOYMENT_TARGET when its command line names
 # no macOS, and so does every build that links through it. An inherited value

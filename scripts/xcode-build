@@ -207,20 +207,27 @@ rkxb_packages() { grep -qE 'isa = XC(Local|Remote)SwiftPackageReference' "$rkxb_
 # Says, once each, what the project takes from outside the repository, git's own
 # idea of it where there is one: git sees no change there, so neither does a
 # check's record, nor a package's mark of an unclean checkout. On descriptor 3 too,
-# bin/package's terminal, when it can be written. Usage: rkxb_outside [WORKSPACE-STATE]
+# bin/package's terminal, when it can be written. Where bin/package says nothing
+# may come from there, refuses. Usage: rkxb_outside [WORKSPACE-STATE]
 rkxb_said=$'\n'
 rkxb_outside() {
-  local top all path line
+  local top all path line refused=false
   top="$(env -u GIT_DIR -u GIT_WORK_TREE git -C "$rkxb_root" rev-parse --show-toplevel 2>/dev/null)" || top="$rkxb_root"
   all="$("$rkxb_kit/scripts/xcode-outside" "$top" "$rkxb_project" "$@")" \
     || rkxb_die "what $rkxb_project takes from outside this repository couldn't be told"
   while IFS= read -r path; do
     [[ -n "$path" && "$rkxb_said" != *$'\n'"$path"$'\n'* ]] || continue
     rkxb_said+="$path"$'\n'
+    if [[ "${RK_PACKAGE_OUTSIDE:-}" == refused ]]; then
+      refused=true
+      echo "xcode-build: this builds from $path, outside this repository, and a release, or a build signed ahead for one, takes nothing from there: no commit says what was in it. Bring it into the repository, or name a version of it that is published." >&2
+      continue
+    fi
     line="xcode-build: this builds from $path, outside this repository: no check's record and no package's commit says what was in it"
     echo "$line" >&2
     (echo "$line" >&3) 2>/dev/null || true
   done <<<"$all"
+  ! $refused || exit 1
 }
 
 case "$rkxb_verb" in

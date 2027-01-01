@@ -215,4 +215,11 @@ rm -f "${shared:?}"/.*.made
 package RKT_SHARED="$shared" RKT_NOT_BUILT=1
 rkt_check "no record, from a build that isn't shared: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer"'
 
+echo "package-core: what is from outside the repository"
+release_package RKT_DURING='echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' RK_PACKAGE_OUTSIDE=allowed
+rkt_check "a release, or a build signed ahead for one: its builds are told to refuse it, whatever the shell says" \
+  eval 'test "$rkt_status" = 0 && grep -qx "outside is refused" "$RKT_HOOKS"'
+package RKT_DURING='echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' RK_PACKAGE_OUTSIDE=refused
+rkt_check "a local package: to allow it" eval 'test "$rkt_status" = 0 && grep -qx "outside is allowed" "$RKT_HOOKS"'
+
 rkt_done package-tree-spec

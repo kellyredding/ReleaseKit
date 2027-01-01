@@ -7,7 +7,8 @@
 # source files and a package beside the app's folder build, a second look leaving
 # the project alone, a file edited and one added there reaching the next build,
 # the app's and its smoke test's; a source that is a link out of the repository,
-# and a package there that one of the repository's own takes, are found; and nothing either tool leaves running holds a
+# and a package there that one of the repository's own takes, are found, and
+# refused for a release; and nothing either tool leaves running holds a
 # lock the next build would wait for. What xcode-build decides for itself is
 # xcode-build-spec's.
 set -euo pipefail
@@ -119,6 +120,13 @@ from() { rkt_says "xcode-build: this builds from $1, outside this repository$2";
 builds
 rkt_check "a source that is a link there, and a package that one of the repository's takes: builds, and says so of each" \
   eval 'test "$rkt_status" = 0 && says "linked other" && from ExampleApp/Linked.swift ": no check" && from ../../OutsideKit ": no check"'
+rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" RK_PACKAGE_OUTSIDE=refused make
+rkt_check "...in a release: refused, naming the link, no app left" eval 'test "$rkt_status" != 0 && from ExampleApp/Linked.swift ", and a release" && test ! -e "$built"'
+rm -f "${app:?}/ExampleApp/Linked.swift"
+echo 'let linked = "here"' >"$app/ExampleApp/Linked.swift"
+rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" RK_PACKAGE_OUTSIDE=refused make
+rkt_check "...the package alone: refused once Xcode has found it, no app left" \
+  eval 'test "$rkt_status" != 0 && from ../../OutsideKit ", and a release" && test ! -e "$built" && unknown'
 
 for lock in .releasekit.lock .releasekit/project.lock; do
   rkt_check "nothing left running holds $lock" /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, 6) ? 0 : 1)' "$app/build/$lock"

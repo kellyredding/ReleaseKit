@@ -455,7 +455,8 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
 # RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
 # leaves logs/set-begun, then waits for a line in the fifo logs/set-goes-on,
-# which the case makes. It takes one command as its
+# which the case makes; after ten minutes without one, its spec gone, it fails,
+# as codesign does below. It takes one command as its
 # arguments or, given -i, one a line on its standard input, read as the real
 # one reads them (test/sign-safety-spec holds the two to each other). It logs
 # each command, however it came, in logs/security, and the arguments it was
@@ -632,7 +633,7 @@ case "$1" in
       shift 4
       if [ "$(grep -c '^list-keychains -d user -s' "$RKT_LOGS/security")" = "${RKT_SLOW_SET:-}" ]; then
         : >"$RKT_LOGS/set-begun"
-        read -r _ <"$RKT_LOGS/set-goes-on"
+        read -r -t 600 _ <>"$RKT_LOGS/set-goes-on" || exit 1
       fi
       if [ $# -eq 0 ]; then : >"$RKT_KEYCHAIN_LIST"; else printf '%s\n' "$@" >"$RKT_KEYCHAIN_LIST"; fi
     fi
@@ -661,7 +662,7 @@ case " $* " in
   *" --sign "*)
     if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
       : >"$RKT_CODESIGN_GATE.waiting"
-      read -r _ <"$RKT_CODESIGN_GATE"
+      read -r -t 600 _ <>"$RKT_CODESIGN_GATE" || exit 1
     fi
     if [ -n "${RKT_CODESIGN_REMOVES:-}" ]; then
       while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_CODESIGN_REMOVES"

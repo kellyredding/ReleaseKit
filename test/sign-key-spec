@@ -353,14 +353,14 @@ rkt_check "providing after a retry: signs, leaving nothing in TMPDIR" test "$rkt
 # Ctrl-C, as a terminal sends it: SIGINT to the signing's whole process group,
 # while op's first ask is running, held on a fifo. The fifo is written only once
 # the signal is sent, so an op that goes on is one that Ctrl-C never reached,
-# and nothing waits for ever. A signing of its own process, its every tool a
-# program, as only that is a group; it holds none of the file tools' pipe. The
-# search list reading empty once the check before the ask has passed, as a 0.3.0
-# signing once read it and put the empty list back.
+# and one whose spec is gone fails after ten minutes. A signing of its own
+# process, its every tool a program, as only that is a group; it holds none of
+# the file tools' pipe. The search list reading empty once the check before the
+# ask has passed, as a 0.3.0 signing once read it and put the empty list back.
 holding="$rkt_tmp/holding"
 mkdir -p "$holding"
-printf '%s\n' '#!/bin/dash' 'echo "$*" >>"$RKT_LOGS/op"' '[ ! -e "$RKT_OP_HOLDS.met" ] || exit 1' ': >"$RKT_OP_HOLDS.met"' \
-  'read -r held <"$RKT_OP_HOLDS"' ': >"$RKT_OP_HOLDS.outlived"' 'exit 1' >"$holding/op"
+printf '%s\n' '#!/bin/bash' 'echo "$*" >>"$RKT_LOGS/op"' '[ ! -e "$RKT_OP_HOLDS.met" ] || exit 1' ': >"$RKT_OP_HOLDS.met"' \
+  'read -r -t 600 held <>"$RKT_OP_HOLDS" || exit 1' ': >"$RKT_OP_HOLDS.outlived"' 'exit 1' >"$holding/op"
 chmod +x "$holding/op"
 rm -rf "${run_tmp:?}"
 mkdir "$run_tmp"

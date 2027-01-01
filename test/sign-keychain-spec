@@ -182,7 +182,8 @@ mkfifo "$pipe"
 printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/pipe-list"
 : >"$RKT_HOOKS"
 : >"$rkt_tmp/logs/security"
-/bin/cat "$pipe" >"$rkt_tmp/pipe.out" 18>&- 19<&- &
+# Its alarm is for a spec stopped before the signing has opened the pipe.
+/usr/bin/perl -e 'alarm 3600; exec @ARGV' /bin/cat "$pipe" >"$rkt_tmp/pipe.out" 18>&- 19<&- &
 pipe_reader=$!
 starts "$pipe" "$rkt_tmp/stand-in" RKT_CODESIGN_GATE="$gate" \
   RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/pipe-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db"

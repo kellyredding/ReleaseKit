@@ -42,7 +42,8 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 # ("tmpdir: PATH, exists", "…, gone" or "tmpdir: unset"). With RKT_DONE_FAILS set, it
 # fails before its last line; with RKT_DONE_HOLDS set, a fifo the case makes, it
 # leaves HOLDS.waiting and reports once a line is written there, or at once
-# where Ctrl-C is ignored, which then could never stop it; with
+# where Ctrl-C is ignored, which then could never stop it, and fails after ten
+# minutes without one, its spec gone; with
 # RKT_FETCH_HINT set, the app still defines rk_fetch_failed, a hook 0.6.0 had
 # and 0.7.0 took away, which would log its call and give advice:
 # nothing calls it now. With RKT_NO_OP set, op is as the shell says of one that
@@ -70,6 +71,7 @@ rk_key_done() {
     open my $waiting, ">", "$ARGV[0].waiting" or die;
     close $waiting;
     exit if $ignored;
+    alarm 600;
     open my $holds, "<", $ARGV[0] or die;
     my $line = <$holds>;' "$RKT_DONE_HOLDS"
   echo "key done $*" >>"$RKT_HOOKS"

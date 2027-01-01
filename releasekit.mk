@@ -143,18 +143,49 @@ releasekit-gate-why:
 # What each app once wrote for itself. Each is a :: rule, so make stops at an
 # app's own rule of the same name, wherever the include sits, where of two :
 # rules the later one wins with a warning.
-.PHONY: hooks
+.PHONY: hooks wiring-check
 # make's own words for it ("both : and :: entries") name only the rule it read
 # last, so first a look at the text, which misses a name a variable holds.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks)( [^:=]*)?:([^=]|$$)' \
+RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check)( [^:=]*)?:([^=]|$$)' \
   /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST)) | /usr/bin/cut -d : -f 1,2}
 ifneq ($(RK_MK_OWN),)
-$(error ReleaseKit makes hooks for every app. Delete the app's own, at $(RK_MK_OWN))
+$(error ReleaseKit makes hooks and wiring-check for every app. Delete the app's own, at $(RK_MK_OWN))
 endif
 endif
 
 hooks::
 	@$(RK_MK_DIR)/scripts/hooks-on
+
+# The app's names, and a message that approves its release and one that
+# doesn't, each as it is, with no quotes ("An app's wiring check"):
+#
+#   RK_WIRING_NAMES = Example Tool, example-tool
+#   RK_WIRING_APPROVES = release Example Tool
+#   RK_WIRING_REFUSES = release it now
+#
+# Two runs: no source of keys or approvals named, then one that isn't there. A
+# source of the app's own loads in the state it says, the same both times.
+RK_MK_WIRING := RK_WIRING_NAMES RK_WIRING_APPROVES RK_WIRING_REFUSES
+# One the app leaves out is empty, never the environment's.
+$(foreach rk_mk_var,$(RK_MK_WIRING) RK_WIRING_OTHER_APPS RK_WIRING_KEY_SOURCE RK_WIRING_APPROVAL_SOURCE,\
+  $(if $(filter environment%,$(origin $(rk_mk_var))),$(eval $(rk_mk_var) :=)))
+# A setting's words as one word to the shell, whatever is in them.
+RK_MK_QUOTED = '$(subst ','\'',$(strip $(1)))'
+# The state $(1), or $(2) without one. Usage: $(call RK_MK_STATE,STATE,ELSE)
+RK_MK_STATE = $(call RK_MK_QUOTED,$(or $(filter-out none,$(1)),$(2)))
+RK_MK_WIRING_UNSET = $(strip $(foreach rk_mk_var,$(RK_MK_WIRING),$(if $(strip $($(rk_mk_var))),,$(rk_mk_var))))
+wiring-check::
+	@$(if $(RK_MK_WIRING_UNSET),echo "make wiring-check: nothing was checked. The Makefile doesn't set $(RK_MK_WIRING_UNSET)" >&2; exit 1)
+	@env -u RK_KEY_SOURCE_PATH -u RK_APPROVAL_SOURCE_PATH $(RK_MK_DIR)/scripts/wiring-check --sandbox \
+	  --key-source $(call RK_MK_STATE,$(RK_WIRING_KEY_SOURCE),none) \
+	  --approval-source $(call RK_MK_STATE,$(RK_WIRING_APPROVAL_SOURCE),none) \
+	  --names $(call RK_MK_QUOTED,$(RK_WIRING_NAMES)) --other-apps $(call RK_MK_QUOTED,$(RK_WIRING_OTHER_APPS)) \
+	  --approves $(call RK_MK_QUOTED,$(RK_WIRING_APPROVES)) --refuses $(call RK_MK_QUOTED,$(RK_WIRING_REFUSES))
+	@echo "With a key source and an approval source named that aren't there:"
+	@env RK_KEY_SOURCE_PATH=/nonexistent/key-source.sh RK_APPROVAL_SOURCE_PATH=/nonexistent/approval-source.sh \
+	  $(RK_MK_DIR)/scripts/wiring-check --sandbox \
+	  --key-source $(call RK_MK_STATE,$(RK_WIRING_KEY_SOURCE),missing) \
+	  --approval-source $(call RK_MK_STATE,$(RK_WIRING_APPROVAL_SOURCE),missing)
 
 .DEFAULT_GOAL := $(RK_MK_DEFAULT_GOAL)

@@ -3,8 +3,9 @@
 # What releasekit.mk gives every app beside its checks, under macOS's make 3.81
 # in a stand-in app, with the include at the top, in the middle and at the end
 # of its Makefile: the marker that keeps an install out of this account's home,
-# the sign-in for private packages, from a folder below too, and make hooks;
-# and how make stops at an app's own target of one of its names.
+# the sign-in for private packages, from a folder below too, make hooks and
+# make wiring-check, both its runs; and how make stops at an app's own target
+# of one of their names.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
@@ -16,7 +17,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # Its parts side by side (rkt_parts), each this spec again with an app and a
 # HOME of its own.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/make-file-spec" given hooks names
+  rkt_parts "$here/make-file-spec" given hooks names wiring
   rkt_done make-file-spec
   exit
 fi
@@ -198,7 +199,7 @@ rkt_check "...taken away by git_hooks=none: the plain word, and nothing set" \
 part_names() {
 echo "an app's own target of the same name"
 
-kit_names=(hooks)
+kit_names=(hooks wiring-check)
 for taken in "${kit_names[@]}"; do
   for place in top middle end; do
     makefile "$place" "# $taken: the app's own" '.PHONY: first '"$taken" 'first:;@echo first' "other $taken:" '	@echo "the app'"'"'s own ran"'
@@ -221,6 +222,93 @@ done
 makefile end 'first:;@echo first' 'hooks:;@echo "the app'"'"'s own ran"'
 makes first
 rkt_check "make of another target: stops too" eval 'failed && rkt_says "at Makefile:2.  Stop."'
+}
+
+part_wiring() {
+echo "make wiring-check"
+
+# The app's scripts, which follow RKT_ knobs: RKT_OWN (key or approval: a source
+# of the app's own, whatever a profile names) and RKT_DEAF (a profile's sources
+# never reach the cores).
+mkdir -p "$app/bin/lib" "$app/lib"
+printf '%s\n' 'RK_TOOL=example-tool' 'RK_DISPLAY_NAME="Example Tool"' 'RK_REPO=example/example-tool' \
+  'RK_ASSET=example-tool.tar.gz' 'RK_MIN_MACOS=14' >"$app/install.app.sh"
+cat >"$app/bin/lib/app.sh" <<'EOF'
+# shellcheck shell=bash disable=SC2034
+RK_BINARY_ID_PREFIX=com.example.example-tool
+RK_IDENTITY="Example Tool Release Signing"
+RK_SIGNING_OP_ACCOUNT_VAR=EXAMPLE_TOOL_OP_ACCOUNT
+RK_SIGNING_OP_ITEM_VAR=EXAMPLE_TOOL_OP_ITEM
+RK_RELEASE_SHA1=""
+[ -z "${RKT_DEAF:-}" ] || unset RK_KEY_SOURCE_PATH RK_APPROVAL_SOURCE_PATH
+[ "${RKT_OWN:-}" != key ] || RK_KEY_SOURCE_PATH="$root/lib/key-source.sh"
+[ "${RKT_OWN:-}" != approval ] || RK_APPROVAL_SOURCE_PATH="$root/lib/approval-source.sh"
+EOF
+for core in package release; do
+  cat >"$app/bin/$core" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+root="\$(cd "\$(dirname "\$0")/.." && pwd)"
+. "\$root/bin/lib/app.sh"
+RK_RELEASE_GATES="check"
+RK_APPROVAL_OTHER_APPS="\${RKT_OTHER_APPS:-}"
+. "\$root/vendor/ReleaseKit/scripts/$core-core.sh" "\$@"
+EOF
+  chmod +x "$app/bin/$core"
+done
+rkt_key_source_file "$app/lib/key-source.sh" plain
+printf '%s\n' 'declare -F rk_refuse_unless_named >/dev/null || return 0' 'rk_app_option() { return 1; }' \
+  'rk_approve() { rk_refuse_unless_named "$1" "$1"; }' >"$app/lib/approval-source.sh"
+chmod go-w "$app/lib/approval-source.sh"
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+
+settings=('RK_WIRING_NAMES = Example Tool, example-tool' 'RK_WIRING_APPROVES = release Example Tool' \
+  "RK_WIRING_REFUSES = it's \"now\", \$\$HOME; release it")
+for place in top middle end; do
+  makefile "$place" 'first:;@echo first' "${settings[@]}"
+  makes RK_KEY_SOURCE_PATH="$app/lib/key-source.sh" RK_APPROVAL_SOURCE_PATH="$app/lib/approval-source.sh" wiring-check
+  rkt_check "$place: wired right: no source, whatever the shell's profile names, then both missing" \
+    eval 'ended 0 && rkt_not_says FAIL && rkt_says "ok    the key source: none" && rkt_says "ok    the approval source: none" \
+      && rkt_says "ok    the key source: missing" && rkt_says "ok    the approval source: missing"'
+  rkt_check "$place: ...its names, no other app's, and both messages, each as the Makefile has it" \
+    eval 'rkt_says "ok    the app'"'"'s names: Example Tool, example-tool" && rkt_says "ok    the other apps'"'"' names: none" \
+      && rkt_says "ok    approves: \"release Example Tool\"" && rkt_says "ok    refuses: \"it'"'"'s \"now\", \$HOME; release it\""'
+done
+for left in 0 1 2; do
+  given=("${settings[@]}")
+  unset "given[$left]"
+  left_out="${settings[left]%% *}"
+  makefile top 'first:;@echo first' "${given[@]}"
+  makes "$left_out=release it now" wiring-check
+  rkt_check "$left_out left out, though the shell has one: fails, naming it, nothing checked" \
+    eval 'failed && rkt_says "make wiring-check: nothing was checked. The Makefile doesn'"'"'t set $left_out" && rkt_not_says "ok  "'
+done
+makefile top 'first:;@echo first'
+makes wiring-check
+rkt_check "all three left out: each named" eval 'failed && rkt_says "t set RK_WIRING_NAMES RK_WIRING_APPROVES RK_WIRING_REFUSES"'
+makefile top 'first:;@echo first' "${settings[@]}"
+makes RKT_DEAF=1 wiring-check
+rkt_check "an app no profile's source reaches: the first run passes, and the second fails" \
+  eval 'failed && rkt_says "FAIL  the key source: none, where the app expects missing" && rkt_says "FAIL  the approval source: none, where the app expects missing"'
+makes RKT_OTHER_APPS=example-tool-pro RK_WIRING_OTHER_APPS=example-tool-pro wiring-check
+rkt_check "another app's name the Makefile doesn't give, though the shell does: fails" \
+  eval 'failed && rkt_says "FAIL  the other apps'"'"' names: example-tool-pro, where the app expects none"'
+makes RKT_OWN=key RK_WIRING_KEY_SOURCE=ready wiring-check
+rkt_check "a source of its own the Makefile doesn't say, though the shell does: fails" \
+  eval 'failed && rkt_says "FAIL  the key source: ready, where the app expects none"'
+makefile end 'RK_WIRING_OTHER_APPS = example-tool-pro' "${settings[@]}"
+makes RKT_OTHER_APPS=example-tool-pro wiring-check
+rkt_check "RK_WIRING_OTHER_APPS: held to the app's" eval 'ended 0 && rkt_says "ok    the other apps'"'"' names: example-tool-pro"'
+for own in key approval; do
+  state=RK_WIRING_KEY_SOURCE
+  [ "$own" = key ] || state=RK_WIRING_APPROVAL_SOURCE
+  makefile top "$state = ready" "${settings[@]}"
+  makes RKT_OWN="$own" wiring-check
+  rkt_check "$state = ready: the app's own $own source, both times, and the other as ever" \
+    eval 'ended 0 && test "$(grep -c "^ok    the $own source: ready" "$rkt_tmp/out")/$(grep -c "source: none$" "$rkt_tmp/out")/$(grep -c "source: missing$" "$rkt_tmp/out")" = 2/1/1'
+  makes wiring-check
+  rkt_check "...with no such source: fails" eval 'failed && rkt_says "FAIL  the $own source: none, where the app expects ready"'
+done
 }
 
 "part_$RKT_PART"

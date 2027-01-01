@@ -131,6 +131,10 @@ An app moving from 0.11 changes what this touches:
   line, in an app that still has a target of its own by that name, or by any
   other this release adds: as it moves, an app deletes each, in the commit that
   vendors the release.
+- **`make wiring-check` is the kit's** ("An app's wiring check"), both its
+  runs, where some apps left the second out, or half of it. An app deletes its
+  own and sets `RK_WIRING_NAMES`, `RK_WIRING_APPROVES` and `RK_WIRING_REFUSES`.
+  One that sets `RK_APPROVAL_OTHER_APPS` sets `RK_WIRING_OTHER_APPS` too.
 - **A Swift app's `update` and `doctor` come from a library,
   `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
   forwarder and exec bash with it itself. The app depends on
@@ -1067,9 +1071,12 @@ RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool
 RK_FULL_CHECK_UNIT = check
 RK_FULL_CHECK_APP = app-check
 RK_FULL_CHECK_INSTALL = install-test
+RK_WIRING_NAMES = Example Tool, example-tool
+RK_WIRING_APPROVES = release Example Tool
+RK_WIRING_REFUSES = release it now
 
-check: lint releasekit-check
-	@$(RK_GATE_PASSED) lint releasekit-check
+check: lint releasekit-check wiring-check
+	@$(RK_GATE_PASSED) lint releasekit-check wiring-check
 ```
 
 - **`make releasekit-check`** runs `vendor/ReleaseKit/bin/check`, and the
@@ -1129,6 +1136,8 @@ check: lint releasekit-check
   git never looks, turns nothing on. Such an app takes none
   (`git_hooks=none`), and then it says so, and where that checkout's own are
   turned on, and passes.
+- **`make wiring-check`** holds the app to its wiring to the kit ("An app's
+  wiring check", below), and the app's `make check` runs it.
 - **Everything make runs is marked a test** (`RK_SANDBOX=1`, exported to every
   target), so an install one reaches goes only into a sandboxed `HOME`, or is
   refused. So a target never runs `install.sh` to install the app on this
@@ -1160,26 +1169,41 @@ check: lint releasekit-check
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
 
-An app's own target named `hooks` stops make, saying its line to delete, so
-neither stands in for the other unseen.
+An app's own target named `hooks` or `wiring-check` stops make, saying its line
+to delete, so neither stands in for the other unseen.
 
 ### An app's wiring check
 
 Of its own tests of ReleaseKit, an app keeps one: that it is wired to the
-kit, through `vendor/ReleaseKit/scripts/wiring-check`, the same in every app.
-It replaces the app's own tests that load its key source or its approval
-source, or hold words to its names: ReleaseKit's specs cover how each loads
-and each rule, and the app's check covers only that its scripts bring them
-in.
+kit, through `make wiring-check`, the same in every app. It replaces the app's
+own tests that load its key source or its approval source, or hold words to
+its names: ReleaseKit's specs cover how each loads and each rule, and the
+app's check covers only that its scripts bring them in.
 
 ```make
-wiring-check:
-	env -u RK_KEY_SOURCE_PATH -u RK_APPROVAL_SOURCE_PATH vendor/ReleaseKit/scripts/wiring-check --sandbox \
-	    --key-source none --approval-source missing --names "Example Tool, example-tool" \
-	    --approves "release Example Tool" --refuses "release it now"
+RK_WIRING_NAMES = Example Tool, example-tool
+RK_WIRING_APPROVES = release Example Tool
+RK_WIRING_REFUSES = release it now
 ```
 
-It runs the app's `bin/package` (for `--key-source`) and `bin/release` (for
+Each is the words themselves, with no quotes around them: the app's names,
+comma-separated, a message that approves its release, and one that doesn't, best
+one that names an app whose name is like its own. Without any of the three it
+fails. It runs `vendor/ReleaseKit/scripts/wiring-check --sandbox` twice:
+
+- **with no key source or approval source named,** whatever the shell's profile
+  says: each is `none`, so the app names none of its own, and the names and
+  both messages are held to the app's;
+- **with one of each named that isn't there:** each is `missing`, so the app
+  takes the ones a signer's profile names.
+
+Two more settings are for an app that differs. `RK_WIRING_OTHER_APPS` is its
+`RK_APPROVAL_OTHER_APPS`, comma-separated, held to be empty without it. An app
+with a source of its own, which no profile's replaces, gives the state it loads
+in, `RK_WIRING_KEY_SOURCE = ready` or `RK_WIRING_APPROVAL_SOURCE = ready` (`own`
+for a hook of its own), held both times.
+
+Each runs the app's `bin/package` (for `--key-source`) and `bin/release` (for
 the rest) as themselves, each in a shell of its own, until each sources its
 core, which never runs: the kit's loaders run in its place, so the app's
 names and hooks are read as at a release. One line for each check, `ok` or
@@ -3780,8 +3804,9 @@ a build tool's daemon.
    names each line that goes without, unless `# RK_NO_CLEAN_ENV: REASON` says
    why ("What a build is given").
 10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
-    app"), set `RK_INSTALL_TEST_ARGS`, and wire `make check` to run
-    `releasekit-check` alongside the app's own checks, side by side through
+    app"), set `RK_INSTALL_TEST_ARGS`, `RK_WIRING_NAMES`, `RK_WIRING_APPROVES`
+    and `RK_WIRING_REFUSES`, and wire `make check` to run `releasekit-check`
+    and `wiring-check` alongside the app's own checks, side by side through
     `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
     there are several, never a runner of its own (a Crystal app's specs
     through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
@@ -3964,6 +3989,9 @@ reaches ReleaseKit.
 | `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
 | `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
 | `RK_SWEEP_FOLDERS` | `make releasekit-sweep` (`releasekit.mk`) | for the sweep | a Makefile variable: the folders of the app's Swift, words, that the sweep reads for the shapes Swift miscompiles; with none the sweep fails. Never taken from the environment: set there, it is ignored, and counts as one of `RK_GATE_VARIABLES` ("Code Swift miscompiles") |
+| `RK_WIRING_NAMES`, `RK_WIRING_APPROVES`, `RK_WIRING_REFUSES` | `make wiring-check` (`releasekit.mk`) | for the check | Makefile variables, each the words themselves with no quotes: the app's names, comma-separated, as `RK_APPROVAL_NAMES` (or `RK_DISPLAY_NAME` and `RK_TOOL`) gives them, a message that approves its release and one that doesn't ("An app's wiring check") |
+| `RK_WIRING_OTHER_APPS` | `make wiring-check` (`releasekit.mk`) | with `RK_APPROVAL_OTHER_APPS` | a Makefile variable: the same names, comma-separated; without it, the app is held to naming none |
+| `RK_WIRING_KEY_SOURCE`, `RK_WIRING_APPROVAL_SOURCE` | `make wiring-check` (`releasekit.mk`) | no (`none`, then `missing` with one named that isn't there) | Makefile variables: the state a key source or an approval source of the app's own loads in, whatever a profile names, `ready` or `own` |
 | `RK_GATE_VARIABLES` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the variables, words, that the app's gates and builds, or the scripts they run, read and the environment could set to change what is checked or built, and no other: never one `bin/package` sets itself (`MACOSX_DEPLOYMENT_TARGET`), nor `CRYSTAL_CACHE_DIR`, which moves only Crystal's cache ("In every app"). A gate run with one of them set in the first make's environment, as make's `$(origin VAR)` tells it, records nothing, saying "GATE ran, but VAR was set in its environment, so it wasn't recorded"; one the Makefile sets with `=`, `:=` or `override` isn't set from outside. `bin/release` and `bin/package` refuse to run with one set there, every package or release, a trusted record or not, before anything runs: "the checks wouldn't run as their Makefile says: VAR is set in the environment. Unset VAR, then release again." Unset, only make's options and command-line variables stop a record or a run ("A gate's record") |
 | `RK_GATE_BY_COMMIT` | a gate's last line (`releasekit.mk`, `gate-record`) | no (none) | a Makefile variable: the gates, words, and the targets a gate covers, that read more than the tree (commit subjects, tags, `git describe`, `git log`), so a pass can't vouch for another commit with the same files. A record of one, or of a gate covering one, is trusted only on the commit it passed on, as well as its tree; every other record is trusted on any commit with the same clean tree, after an amend or a rebase that changed no file ("A gate's record") |
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |

@@ -3,8 +3,8 @@
 # source this copy's cores, its settings load as the cores read them, its key
 # source and approval source load through the kit's loaders in the states the
 # app expects, and the words approving a release are held to its names as
-# bin/release holds them. An app's own test runs it, in place of tests of its
-# own that load either source:
+# bin/release holds them. releasekit.mk's make wiring-check runs it twice, in
+# place of an app's own tests that load either source:
 #
 #   vendor/ReleaseKit/scripts/wiring-check [--sandbox] [--key-source STATE]
 #       [--approval-source STATE] [--names NAMES] [--other-apps NAMES]

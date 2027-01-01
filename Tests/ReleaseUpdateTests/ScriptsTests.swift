@@ -329,7 +329,7 @@ final class ScriptsTests: XCTestCase {
         "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
         "test/package-helper-kept-spec",
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
-        "test/release-core-release-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
+        "test/release-core-release-spec", "test/make-file-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
         "test/release-core-fetch-spec", "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",

@@ -1133,18 +1133,13 @@ says how in its README commit.
   shares its snapshot keeps `rkt_snapshot`. A spec that commits to its snapshot before
   vendoring from it commits at a fixed time, as `test/lib/vendor-setup.sh` does, or its
   sample app is made again every run.
-- `vendor-update-spec` keeps `releasekit-update`'s build between runs: the
-  folder `bin/package` already keeps under `TMPDIR`, named by the same
-  checksum, in each part's own place in that cache (`update-build.<part>`).
-  The folder and the build in it hold the package's path and the `TMPDIR` it
-  was built under, so the part's app and `TMPDIR` sit there too, at the same
-  path every run, and the place is held by one run at a time through a
-  `claim` link to its pid: a run that finds it held builds in its own scratch
-  folder, cold. The checksum holds the vendored `VERSION`, whose second line
-  is the snapshot's commit, so any change to the working tree builds cold,
-  and the old folder is removed. `forwarder-swift-spec`'s build of the same
-  source is never kept: it builds offline every run, after `ReleaseForward`'s and
-  in the same folder, which had nothing of it until then.
+- `vendor-update-spec` builds `releasekit-update` with the real swift, cold, once
+  for each architecture, every run: a change to any file here would build it cold
+  anyway, so nothing is kept between runs. A call of `swift build` starts some
+  thirty programs even with nothing to do, MEASURED (Xcode 27.3, Swift 6.4.4), so the
+  packaging that `update --local` runs takes the slices the first one built.
+  `forwarder-swift-spec` builds the same source offline every run too, after
+  `ReleaseForward`'s and in the same folder, which had nothing of it until then.
 - `bin/clean-env` starts with `#!/bin/bash -p`, and refuses to run without
   it: MEASURED (`/bin/bash` 3.2), a bash script loads `BASH_ENV`'s file before
   its first line, so one that changes `PATH` would change what the build is

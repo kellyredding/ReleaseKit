@@ -1,226 +1,220 @@
-#!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
-# ReleaseKit's releasekit-update, which the sample app names in RK_HELPERS:
-# built by its bin/package for the app's architectures and macOS, installed
-# unlinked, and run from there, update --local included, all offline. Its parts
-# run side by side (rkt_parts), each this spec again with RKT_PART naming it;
-# the setup is lib/vendor-setup.sh.
+#!/bin/bash
+# shellcheck disable=SC2016 # each eval'd check, and the app's own lines, are expanded when they run
+# ReleaseKit's releasekit-update as an app ships it: built by the real swift from
+# the vendored source, for both architectures and a macOS of the app's own, by the
+# sample app's bin/package; installed unlinked, and run from there, update --local
+# included, all offline.
+#
+# The helper is the one real thing here: swift builds it, and lipo, otool, vtool,
+# codesign and the rest are the system's own where they are given it. Everything else
+# bin/package and the installer start is a function of their shell
+# (lib/package-in-shell.sh), in the runs the helper itself starts too. What
+# bin/package asks of swift for an app on one architecture or another macOS, and when
+# it builds again, package-slices-spec and package-helper-kept-spec hold. The setup is
+# lib/vendor-setup.sh.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "${0%/*}" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-update-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# Its whole path, no link or // in it, as the file tools want it. `command`, since
+# a function ends this shell when the file tools have ended.
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-
-if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/vendor-update-spec" helper universal
-  # Each releasekit-update build's kept folder, as the two parts that build one
-  # left their names.
-  rkt_check "...built in a folder of its own" \
-    eval 'test -s "$rkt_tmp/parts/helper.kept" && test -s "$rkt_tmp/parts/universal.kept" \
-      && ! grep -qxFf "$rkt_tmp/parts/helper.kept" "$rkt_tmp/parts/universal.kept"'
-  rkt_done vendor-update-spec
-  exit
-fi
-
 # shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
 . "$here/lib/vendor-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
+. "$here/lib/vendor-in-fork.sh"
+rkt_vendor_start
 
-# Where this part's app and TMPDIR for bin/package live, so that the one build
-# folder bin/package keeps, named for all its build depends on, is there for the
-# next run too. The folder's name and the build in it hold the package's path
-# and the TMPDIR it was built under, so both are the same every run: the
-# part's own place in the suite's cache, held by one run at a time. A run that
-# finds it held (a pid that still runs) builds in rkt_tmp, cold, as every run
-# did. Sets uv_keep (empty when not held), uv_base, helper_app and uv_tmp.
-# Usage: uv_keep_claim PART
-uv_keep_claim() {
-  local root="$rkt_cache/update-build.$1" holder="" got=false
-  uv_keep=""
-  uv_base="$rkt_tmp"
-  if rkt_cache_ready && mkdir -p "$root" && [ -O "$root" ]; then
-    # The claim is a link to its holder's pid, made in one step, so no run
-    # reads one that is half written.
-    if ln -s "$$" "$root/claim" 2>/dev/null; then
-      got=true
-    else
-      holder="$(readlink "$root/claim" 2>/dev/null || true)"
-      if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-        rm -f "${root:?}/claim"
-        ln -s "$$" "$root/claim" 2>/dev/null && got=true
-      fi
-    fi
-    if $got; then
-      uv_keep="$root"
-      uv_base="$root"
-    fi
-  fi
-  helper_app="$uv_base/helper-app"
-  uv_tmp="$uv_base/uv-tmp"
-}
-# What swift leaves in TMPDIR besides the build folder: locks and temporary
-# folders, gone with rkt_tmp when uv_tmp is there, removed from a kept one.
-# Usage: uv_tmp_tidy
-uv_tmp_tidy() {
-  if [ -n "$uv_keep" ] && [ -d "$uv_tmp" ]; then
-    find "$uv_tmp" -mindepth 1 -maxdepth 1 ! -name 'releasekit-update-build.*' -exec rm -rf {} +
-  fi
-}
-# Gives the part's place back, its app removed, only the build folder kept.
-# Usage: uv_keep_release
-uv_keep_release() {
-  [ -z "$uv_keep" ] || { uv_tmp_tidy; rm -rf "${uv_keep:?}/helper-app"; rm -f "${uv_keep:?}/claim"; }
-}
-uv_keep_claim "$RKT_PART"
-trap 'rm -rf "${rkt_tmp:?}"; uv_keep_release; rkt_exit_guard' EXIT
+echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
 
-# The sample app shipping releasekit-update, and uv, which runs a command as
-# the specs of it do. Usage: helper_setup
-helper_setup() {
-rm -rf "${helper_app:?}"
-rkt_sample_app "$snapshot" "$helper_app"
-cat >>"$helper_app/bin/lib/app.sh" <<'EOF'
+# The sample app shipping releasekit-update, for both architectures and macOS 15, each
+# set once, in install.app.sh, where bin/package reads it too. Its build is a file
+# standing in for sample-tool, and its folder and TMPDIR have names to look for.
+app="$rkt_tmp/helper-app"
+rkt_fresh_app "$app"
+text="$(<"$app/install.app.sh")"
+printf '%s\n' "${text/RK_MIN_MACOS=14/RK_MIN_MACOS=15}" 'RK_ARCHS="arm64 x86_64"' 'RK_HELPERS="releasekit-update"' >"$app/install.app.sh"
+cat >>"$app/bin/lib/app.sh" <<'EOF'
+RK_PACKAGE_GATES=""
 RK_HELPERS="releasekit-update"
 RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running "viewer"\nis restarted, or the install says to restart it now.'
-[ -z "${RKT_ARCHS:-}" ] || RK_ARCHS="$RKT_ARCHS"
+rk_build() { rkt_stand_in_build; }
 EOF
-printf 'RK_HELPERS="releasekit-update"\n' >>"$helper_app/install.app.sh"
-"$helper_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-rkt_git -C "$helper_app" commit -qam "sample-tool ships releasekit-update"
-uv_fakes="$rkt_tmp/uv-fakes"
-uv_home="$rkt_tmp/uv-home"
-mkdir -p "$uv_fakes" "$uv_home" "$uv_tmp"
-printf '#!/bin/dash\n[ "$1 $2" = "auth status" ]\n' >"$uv_fakes/gh"
-printf '#!/bin/dash\nexit 1\n' >"$uv_fakes/launchctl"
-chmod +x "$uv_fakes/gh" "$uv_fakes/launchctl"
-# COMMAND with a sandboxed HOME, gh signed in, no op, and the network out of
-# reach, in an environment of nothing else. Usage: uv COMMAND...
-uv() {
-  env -i HOME="$uv_home" PATH="$uv_fakes:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$uv_tmp" LANG=en_US.UTF-8 \
-    "${offline_env[@]}" "$@"
+rkt_vendor "$app" v0.0.0
+rkt_git -C "$app" init -q
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool ships releasekit-update"
+
+home="$rkt_tmp/home"
+out="$rkt_tmp/dist"
+fakebin="$rkt_tmp/fakebin"
+mkdir -p "$home" "$fakebin" "$rkt_tmp/uv-tmp"
+export RKT_LOGS="$rkt_tmp/logs" RKT_HOOKS="$rkt_tmp/hooks.log"
+printf '%s\n' '[ "$1 $2" = "auth status" ]' >"$fakebin/gh"
+# The real swift, which starts some thirty programs even with nothing to do, so it is
+# not asked for what it has said or built: its version, here a name for the build
+# folder alone; the second slice's folder, once it has named the first's; and a slice
+# that is there, in the folder bin/package found again.
+cat >"$fakebin/swift" <<'EOF'
+case "$1" in --version) echo "the real one"; exit ;; esac
+rkt_scratch="" rkt_shows=""
+for rkt_word in "$@"; do
+  [ "$rkt_scratch" != next ] || rkt_scratch="$rkt_word"
+  case "$rkt_word" in --scratch-path) rkt_scratch=next ;; --show-bin-path) rkt_shows=1 ;; esac
+done
+rkt_built="$rkt_scratch/out/Products/Release"
+if [ -n "$rkt_shows" ] && { [ -n "${RKT_BUILT:-}" ] || [[ "$rkt_scratch" == */x86_64 ]]; }; then echo "$rkt_built"
+elif [ -z "${RKT_BUILT:-}" ] || [ ! -x "$rkt_built/releasekit-update" ]; then command swift "$@"
+fi
+EOF
+rkt_xcode_tools="$(xcrun --find lipo)"
+rkt_xcode_tools="${rkt_xcode_tools%/*}"
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
+# The stand-ins' answers for a stand-in program, the system's own for a real one, by
+# where Xcode has it, past the launcher in /usr/bin; an archive as it ships, beside its
+# contents; and a pause that starts nothing.
+mkfifo "$rkt_tmp/nap"
+printf 'rkt_xcode_tools=%q\n' "$rkt_xcode_tools" >>"$rkt_package_tools"
+cat >>"$rkt_package_tools" <<'EOF'
+rkt_any_program() {
+  local LC_ALL=C rkt_word rkt_magic
+  for rkt_word in "$@"; do
+    [ -f "$rkt_word" ] || continue
+    rkt_magic=""
+    IFS= read -r -n 4 -d '' rkt_magic 2>/dev/null <"$rkt_word" || :
+    case "$rkt_magic" in $'\xcf\xfa\xed\xfe' | $'\xca\xfe\xba\xbe') return 0 ;; esac
+  done
+  return 1
 }
-uv_archive="$rkt_tmp/uv-dist/sample-tool-darwin-arm64.tar.gz"
-# update --local runs bin/package without --sign adhoc; with no op on this PATH
-# and no key source, local_sign=op, the default, refuses it, and with
-# local_sign=auto it signs ad hoc, and no 1Password prompt can reach anyone.
-if uv /bin/dash -c 'command -v op' >/dev/null; then
+for rkt_name in lipo otool vtool codesign /usr/bin/tar; do
+  rkt_line="$(declare -f "$rkt_name")"
+  eval "rkt_stand_${rkt_name##*/}() ${rkt_line#*$'\n'}"
+done
+for rkt_name in lipo otool vtool; do
+  eval "$rkt_name() { if rkt_any_program \"\$@\"; then rkt_real \"$rkt_xcode_tools/$rkt_name\" \"\$@\"; else rkt_stand_$rkt_name \"\$@\"; fi; }"
+done
+codesign() {
+  rkt_any_program "$@" || { rkt_stand_codesign "$@"; return; }
+  case " $* " in
+    *" --sign - "*) ;;
+    *" --sign"* | *" -s"*) echo "vendor-update-spec: codesign asked for an identity: $*" >&2; return 70 ;;
+  esac
+  rkt_real codesign "$@"
+}
+/usr/bin/perl() { ! rkt_any_program "$@" || command /usr/bin/perl "$@"; }
+/usr/bin/tar() { rkt_stand_tar "$@" && command /usr/bin/tar "$@"; }
+sleep() { IFS= read -r -t 1 _ <>"$rkt_tmp/nap" || :; }
+EOF
+
+# What the installer is given, as the other install specs give it. No copy of a
+# stand-in runs, so no process is one, and no agent of the app's is loaded.
+printf '%s\n' "$(printf 'ins_fakes=%q' "$fakebin")" ". '$here/fixtures/in-shell/install-tools.sh'" 'ps() { :; }' 'launchctl() { return 1; }' \
+  'awk() { while read -r _; do :; done; }' >"$rkt_tmp/install-tools.sh"
+# What bin/package and the installer are given when the helper starts them, by the
+# name of the script, which bash 3.2 knows only as it runs its first command: so a
+# trap there loads the rest. The helper hands on no descriptor but the three, so each
+# opens the file tools' fifos again.
+printf '%s\n' "trap 'trap - DEBUG; . \"$rkt_tmp/loads-tools.sh\"' DEBUG" >"$rkt_tmp/loads.sh"
+{
+  printf '%s\n' 'case "$0" in */bin/package | */install.sh) ;; *) return 0 ;; esac' "$rkt_in_shell_given" \
+    "$(printf 'rkt_in_shell_lib=%q' "$here/lib/in-shell.sh")"
+  cat <<'EOF'
+rkt_umask="$(builtin umask)"
+exec 18>"$rkt_tmp/tools-asked" 19<"$rkt_tmp/tools-said"
+. "$rkt_in_shell_lib"
+rkt_in_shell_tools
+case "$0" in */bin/package) . "$rkt_tmp/case.sh" ;; *) . "$rkt_tmp/install-tools.sh" ;; esac
+EOF
+} >"$rkt_tmp/loads-tools.sh"
+
+# A PATH with no op on it: with no key source either, local_sign=op, the default,
+# refuses, and with local_sign=auto it signs ad hoc, and no 1Password prompt can reach
+# anyone. The spec's own rm stays first.
+system_path="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin"
+if (PATH="$system_path"; type -P op >/dev/null); then
   echo "  FAIL  op is on the sandbox's PATH, where update --local would ask 1Password; not run" >&2
   exit 1
 fi
+# The installed helper, with a sandboxed HOME and the network out of reach, in an
+# environment of nothing else. Usage: helper [ARG]...
+helper_at="$home/.sample-tool/bin/releasekit-update"
+helper() {
+  rkt_run "$rkt_tmp" env -i HOME="$home" PATH="$system_path" TMPDIR="$rkt_tmp/uv-tmp" LANG=en_US.UTF-8 BASH_ENV="$rkt_tmp/loads.sh" \
+    "${offline_env[@]}" "$helper_at" "$@"
+  : >|"$rkt_waiting"
 }
 # Usage: minos_of FILE: each slice's minimum macOS, space-separated.
-minos_of() { otool -l "$1" | awk '$1 == "minos" { printf "%s%s", sep, $2; sep = " " }'; }
-# Usage: uv_folders: the build folders kept in uv_tmp, one a line.
-uv_folders() { find "$uv_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*'; }
-# Usage: uv_kept: how many build folders releasekit-update's builds kept.
-uv_kept() { uv_folders | grep -c . || true; }
-# Leaves the names of the build folders kept for the run to compare.
-# Usage: uv_kept_names PART
-uv_kept_names() {
-  find "$uv_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-update-build.*' -exec basename {} \; \
-    >"$RKT_PARTS_DIR/$1.kept"
+minos_of() {
+  local word value said=""
+  while read -r word value _; do [ "$word" != minos ] || said="$said${said:+ }$value"; done < <("$rkt_xcode_tools/otool" -l "$1")
+  echo "$said"
 }
-# A kept uv_tmp holds the folder the last run's build used, and that run's
-# builds have changed what the folder is named for if anything it depends on
-# did. Before a part's first packaging: the folders there now, and only one of
-# them is kept. Usage: uv_kept_before
-uv_kept_before() {
-  local rkt_f
-  uv_tmp_tidy
-  uv_before="$(uv_folders)"
-  if [ "$(printf '%s\n' "$uv_before" | grep -c .)" -gt 1 ]; then
-    while IFS= read -r rkt_f; do rm -rf "${rkt_f:?}"; done <<<"$uv_before"
-    uv_before=""
-  fi
+# Usage: kept: how many folders the helper was built in.
+kept() {
+  local folders=("$rkt_tmp"/uv-tmp/releasekit-update-build.*)
+  echo "${#folders[@]}"
 }
-# After it: a build that was cold, in a folder of its own, leaves the one it
-# was named for, so the folder the last run kept goes. A build that reused the
-# folder leaves it as it is. Usage: uv_kept_after
-uv_kept_after() {
-  local rkt_f rkt_new=false
-  while IFS= read -r rkt_f; do
-    [ -n "$rkt_f" ] || continue
-    printf '%s\n' "$uv_before" | grep -qxF "$rkt_f" || rkt_new=true
-  done < <(uv_folders)
-  if $rkt_new && [ -n "$uv_before" ]; then rm -rf "${uv_before:?}"; fi
-}
+record="$home/.sample-tool/installed-manifest.json"
 
-part_helper() {
-echo "releasekit-update: built from the vendored source, installed, and run with the network out of reach"
-
-helper_setup
-uv_kept_before
-rkt_run "$helper_app" uv bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist"
-uv_kept_after
+HOME="$home" PATH="$system_path" package_in_shell TMPDIR="$rkt_tmp/uv-tmp" "${offline_env[@]}"
+pkg="$rkt_tmp/unpacked/sample-tool"
+archive="$out/sample-tool-darwin-arm64.tar.gz"
 rkt_check "bin/package builds releasekit-update from vendor/ReleaseKit, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update"'
-mkdir -p "$rkt_tmp/uv-unpacked"
-tar -xzf "$uv_archive" -C "$rkt_tmp/uv-unpacked"
-uv_pkg="$rkt_tmp/uv-unpacked/sample-tool"
 rkt_check "releasekit-update is in the archive's bin/, signed under the app's prefix" \
-  test "$(codesign -dv "$uv_pkg/bin/releasekit-update" 2>&1 | sed -n 's/^Identifier=//p')" = com.example.sample-tool.releasekit-update
-rkt_check "...built for the app's arm64 alone and its macOS 14" \
-  test "$(lipo -archs "$uv_pkg/bin/releasekit-update")/$(minos_of "$uv_pkg/bin/releasekit-update")" = arm64/14.0
+  eval '[[ "$(codesign -dv "$pkg/bin/releasekit-update" 2>&1)" == *$'"'\\nIdentifier=com.example.sample-tool.releasekit-update\\n'"'* ]]'
+rkt_check "RK_ARCHS arm64 and x86_64: it is one universal binary" test "$(lipo -archs "$pkg/bin/releasekit-update")" = "x86_64 arm64"
+rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$pkg/bin/releasekit-update")" = "15.0 15.0"
 rkt_check "the manifest's update field holds the app's settings, one line of JSON" \
-  grep -qF '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted, or the install says to restart it now.", "fetch": "gh", "display_name": "sample-tool"},' \
-  "$uv_pkg/manifest.json"
-rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$uv_pkg/manifest.json"
+  rkt_has_line '  "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted, or the install says to restart it now.", "fetch": "gh", "display_name": "sample-tool"}' \
+  "$pkg/manifest.json"
+rkt_check "the manifest is JSON" command plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
 rkt_check "the archive's every entry is root's and wheel's, for the installs and the update below" \
-  test "$(tar -tvzf "$uv_archive" | awk '{ print $3, $4 }' | sort -u)" = "root wheel"
-uv_as_built="$(find "$uv_tmp" -type f -path '*/Products/Release/releasekit-update')"
-rkt_check "releasekit-update, as Swift built it, names the folders it was built in" \
-  test "$(LC_ALL=C grep -aoE '/(helper-app|uv-tmp)/' "$uv_as_built" | sort -u | tr '\n' ' ')" = "/helper-app/ /uv-tmp/ "
-rkt_check "...and as it ships, neither" \
-  eval '! LC_ALL=C grep -qaF -e /helper-app/ -e /uv-tmp/ "$uv_pkg/bin/releasekit-update"'
-rkt_check "building it wrote nothing into vendor/ReleaseKit" eval '(cd "$helper_app" && vendor/ReleaseKit/bin/check >/dev/null)'
+  test "$(command tar -tvzf "$archive" | while read -r _ _ owner group _; do [ "$owner $group" = "root wheel" ] || echo "$owner $group"; done; echo looked)" = looked
+# Each slice as Swift built it names the folders it was built in, and as it ships,
+# neither. Usage: names_folders FILE
+names_folders() {
+  local folder app="" tmp=""
+  while read -r folder; do
+    case "$folder" in /helper-app/) app="$folder" ;; *) tmp="$folder" ;; esac
+  done < <(LC_ALL=C command grep -aoE '/(helper-app|uv-tmp)/' "$1")
+  echo "$app$tmp"
+}
+as_built=("$rkt_tmp"/uv-tmp/releasekit-update-build.*/arm64/out/Products/Release/releasekit-update)
+rkt_check "releasekit-update, as Swift built it, names the folders it was built in" test "$(names_folders "${as_built[0]}")" = /helper-app//uv-tmp/
+rkt_check "...and as it ships, neither" test -z "$(names_folders "$pkg/bin/releasekit-update")"
+rkt_vendored check "$app"
+rkt_check "building it wrote nothing into vendor/ReleaseKit" eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
 
-rkt_run "$rkt_tmp" uv bash "$helper_app/install.sh" --from "$uv_archive" --no-register
-uv_helper="$uv_home/.sample-tool/bin/releasekit-update"
-rkt_check "the installer puts it in the app's bin folder" test "$rkt_status" = 0 -a -x "$uv_helper"
-rkt_check "...and never on PATH" test ! -e "$uv_home/.local/bin/releasekit-update" -a ! -L "$uv_home/.local/bin/releasekit-update"
-rkt_run "$rkt_tmp" uv "$uv_helper" help
+rkt_in_shell /bin/bash "$home" "$system_path" "$rkt_tmp/install-tools.sh" "$app/install.sh" --from "$archive" --no-register
+rkt_check "the installer puts it in the app's bin folder" eval 'test "$rkt_status" = 0 -a -x "$helper_at" || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...and never on PATH" test ! -e "$home/.local/bin/releasekit-update" -a ! -L "$home/.local/bin/releasekit-update"
+helper help
 rkt_check "installed, it reads its settings from the install record: its help is the app's update" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes" && rkt_says "Releases install through install.sh on example/sample-tool'"'"'s default branch,"'
 rkt_check "...RK_UPDATE_INSTALLS's two lines as two lines" \
-  eval 'rkt_says "A running \"viewer\"" && grep -qx "is restarted, or the install says to restart it now." "$rkt_tmp/out"'
-rkt_run "$rkt_tmp" uv "$uv_helper" --version
+  eval 'rkt_says "A running \"viewer\"" && rkt_has_line "is restarted, or the install says to restart it now."'
+helper --version
 rkt_check "it has no --version: a usage error, 2" test "$rkt_status" = 2
-uv_record="$(cat "$uv_home/.sample-tool/installed-manifest.json")"
-rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+before="$(<"$record")" || before="none was written"
+helper --local "$app"
 rkt_check "update --local with no local_sign line and no op: refused before the build, the install record as it was" \
   eval 'test "$rkt_status" != 0 && rkt_says "the 1Password CLI (op) is not installed" && rkt_not_says "==> Building" \
-    && test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" = "$uv_record"'
-printf 'local_sign=auto\n' >>"$helper_app/releasekit.conf"
-rkt_run "$rkt_tmp" uv "$uv_helper" --local "$helper_app"
+    && test "$(<"$record")" = "$before"'
+printf 'local_sign=auto\n' >>"$app/releasekit.conf"
+# As git would say of a checkout with that change, which the record then holds.
+echo 'export RKT_CHANGED=1 RKT_BUILT=1' >>"$rkt_tmp/case.sh"
+helper --local "$app"
 rkt_check "update --local from the installed helper packages and installs the checkout, offline" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Building ReleaseKit'"'"'s releasekit-update" && rkt_says "is installed."'
 rkt_check "...signing ad hoc, with no op to ask" rkt_says "signing: adhoc"
-rkt_check "...and the install record is the new archive's" \
-  test "$(cat "$uv_home/.sample-tool/installed-manifest.json")" != "$uv_record"
-rkt_check "...and still nothing on PATH but sample-tool" test "$(ls "$uv_home/.local/bin")" = sample-tool
-rkt_check "...building the helper in the folder the first packaging kept" test "$(uv_kept)" = 1
-uv_kept_names helper
-}
+rkt_check "...and the install record is the new archive's" test "$(<"$record")" != "$before"
+rkt_check "...and still nothing on PATH but sample-tool" test "$(cd "$home/.local/bin" && echo *)" = sample-tool
+rkt_check "...building the helper in the folder the first packaging kept" test "$(kept)" = 1
+helper help
+rkt_check "...and the one it installed in its own place starts" test "$rkt_status" = 0
 
-part_universal() {
-echo "releasekit-update: built for both architectures and a newer macOS"
-
-# An app on both architectures and a newer macOS gets a helper built for them,
-# its macOS set once, in install.app.sh, where bin/package reads it.
-helper_setup
-sed -i '' 's/^RK_MIN_MACOS=14$/RK_MIN_MACOS=15/' "$helper_app/install.app.sh"
-uv_kept_before
-rkt_run "$helper_app" uv RKT_ARCHS="arm64 x86_64" bin/package --local --sign adhoc --out "$rkt_tmp/uv-dist-15"
-uv_kept_after
-rkt_git -C "$helper_app" checkout -q install.app.sh
-mkdir -p "$rkt_tmp/uv-unpacked-15"
-tar -xzf "$rkt_tmp/uv-dist-15/sample-tool-darwin-arm64.tar.gz" -C "$rkt_tmp/uv-unpacked-15"
-uv_universal="$rkt_tmp/uv-unpacked-15/sample-tool/bin/releasekit-update"
-rkt_check "RK_ARCHS arm64 and x86_64: releasekit-update is one universal binary" \
-  eval 'test "$rkt_status" = 0 && lipo "$uv_universal" -verify_arch arm64 && lipo "$uv_universal" -verify_arch x86_64'
-rkt_check "RK_MIN_MACOS 15: each of its slices is for macOS 15" test "$(minos_of "$uv_universal")" = "15.0 15.0"
-uv_kept_names universal
-}
-
-"part_${RKT_PART//-/_}"
 rkt_done vendor-update-spec

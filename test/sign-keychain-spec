@@ -239,9 +239,13 @@ for report_bash in "${report_bashes[@]}"; do
   report_kc_before="$(test -e "$report_kc" && echo "on disk" || echo gone)"
   report_list_before="$(cat "$RKT_KEYCHAIN_LIST")"
   report_work_before="$(test -e "$(dirname "$report_kc")" && echo there || echo gone)"
-  kill -INT -- "-$report_pid" 2>/dev/null || true
-  # The gate stays shut: a report the second Ctrl-C didn't stop would wait out
-  # its ten seconds, then log its line.
+  # Sent until the signing has ended, since bash 3.2 ignores one that comes
+  # before the report's first sleep. The gate stays shut: a report no Ctrl-C
+  # stops waits out its ten seconds, then logs its line.
+  report_until=$((SECONDS + 9))
+  while [ "$SECONDS" -lt "$report_until" ] && kill -INT -- "-$report_pid" 2>/dev/null; do
+    sleep 0.1
+  done
   report_status=0
   wait "$report_pid" || report_status=$?
   rkt_check "$in_report: reached while rk_key_done ran" test "$report_began" = yes

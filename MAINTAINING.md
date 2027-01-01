@@ -59,7 +59,8 @@ only one app takes, and never an app's name.
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
   `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/spec-split`,
-  `bin/clean-env`, `releasekit.mk`, `Package.swift` and `Sources/` into
+  `bin/clean-env`, `releasekit.mk`, `Lint/rules`, `Lint/rule-tests`,
+  `Lint/Canary`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs

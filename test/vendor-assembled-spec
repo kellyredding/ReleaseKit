@@ -114,6 +114,14 @@ rkt_check "vendors: ReleaseForward's source, each file in SHA256SUMS" \
   eval 'test "$(ls "$app/vendor/ReleaseKit/Sources/ReleaseForward")" = "$(ls "$rkt_root/Sources/ReleaseForward")" \
     && test "$(grep -c "  Sources/ReleaseForward/" "$app/vendor/ReleaseKit/SHA256SUMS")" = "$(ls "$rkt_root/Sources/ReleaseForward" | wc -l | tr -d " ")"'
 rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
+rkt_check "vendors: the two lint rules and no other" \
+  test "$(cd "$app/vendor/ReleaseKit/Lint/rules" && echo *)" = "task-closure-reassigned-var.yml task-closure-tuple-await.yml"
+rkt_check "vendors: the two canaries" \
+  test "$(cd "$app/vendor/ReleaseKit/Lint/Canary" && echo *)" = "task-tuple.swift task-var.swift"
+rkt_check "vendors: the two rules' tests, which the sweep runs" \
+  test "$(cd "$app/vendor/ReleaseKit/Lint/rule-tests" 2>/dev/null && echo *)" = "task-closure-reassigned-var-test.yml task-closure-tuple-await-test.yml"
+rkt_check "vendors: each rule, test and canary listed in SHA256SUMS" \
+  test "$(grep -cE "  Lint/(rules/task-closure-[a-z-]+[.]yml|rule-tests/task-closure-[a-z-]+-test[.]yml|Canary/task-[a-z]+[.]swift)$" "$app/vendor/ReleaseKit/SHA256SUMS")" = 6
 rkt_check "the tag holds the repository's own tooling at its root" \
   eval 'git -C "$snapshot" cat-file -e "v0.0.0:.k""x" && git -C "$snapshot" cat-file -e "v0.0.0:.k""x.local" && git -C "$snapshot" cat-file -e v0.0.0:.gitignore'
 rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA256SUMS" \
@@ -148,6 +156,14 @@ cp "$app/vendor/ReleaseKit/scripts/sign.sh" "$rkt_tmp/sign.sh"
 printf '# edited\n' >>"$app/vendor/ReleaseKit/scripts/sign.sh"
 check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
 cp "$rkt_tmp/sign.sh" "$app/vendor/ReleaseKit/scripts/sign.sh"
+for held in Lint/rules/task-closure-tuple-await.yml Lint/rule-tests/task-closure-tuple-await-test.yml Lint/Canary/task-var.swift; do
+  cp "$app/vendor/ReleaseKit/$held" "$rkt_tmp/held"
+  printf '\n' >>"$app/vendor/ReleaseKit/$held"
+  check_fails "$held edited" "vendor/ReleaseKit/$held differs from ReleaseKit v0.0.0's"
+  rm -f "${app:?}/vendor/ReleaseKit/$held"
+  check_fails "$held removed" "vendor/ReleaseKit/$held is missing"
+  cp "$rkt_tmp/held" "$app/vendor/ReleaseKit/$held"
+done
 cp "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" "$rkt_tmp/Update.swift"
 printf '// edited\n' >>"$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
 check_fails "ReleaseUpdate's vendored source edited" "vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift differs from ReleaseKit v0.0.0's"

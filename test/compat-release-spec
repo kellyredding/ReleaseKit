@@ -8,18 +8,27 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-release-spec.XXXXXX")"
 rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/compat-setup.sh
 . "$here/lib/compat-setup.sh"
+# The dry run asks most things twice, packaging and then verifying, and is given the
+# first answer again (lib/answers.sh). What it asks once is the program's, as ever.
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/answers.sh
+. "$here/lib/answers.sh"
+mkdir -p "$rkt_tmp/answers"
+rkt_in_shell_start
+rkt_answers_start "$rkt_tmp/answers"
 
 echo "compat: an app on 0.5's settings, releasing"
 
 mkdir -p "$HOME/.local/bin"
 chmod go-w "$HOME"
 : >"$rkt_tmp/logs/codesign"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run \
+rkt_answered "$app" "${signing[@]}" bin/release --dry-run \
   --message "The notes look good. Release sample  tool 0.0.1, please." --words "Release sample  tool 0.0.1, please."
 same_with_status release-dry-run
 same release-dry-run-codesign "$rkt_tmp/logs/codesign"

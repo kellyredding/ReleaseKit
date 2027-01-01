@@ -26,17 +26,14 @@ set -euo pipefail
 rkbl_list=false
 if [[ "${1:-}" == --list ]]; then rkbl_list=true; shift; fi
 [[ $# -eq 1 && -d "${1:-}" ]] || { echo "usage: build-lines [--list] APP" >&2; exit 2; }
-rkbl_files="$(mktemp "${TMPDIR:-/tmp}/releasekit-build-lines.XXXXXX")"
-trap 'rm -f "${rkbl_files:?}"' EXIT
-git -C "$1" ls-files -z >"$rkbl_files" 2>/dev/null || exit 3
 
 rkbl_status=0
-LC_ALL=C /usr/bin/perl - "$1" "$rkbl_files" "$rkbl_list" <<'PERL' || rkbl_status=$?
+LC_ALL=C /usr/bin/perl - "$1" "$rkbl_list" <<'PERL' || rkbl_status=$?
 use strict;
 use warnings;
 no warnings 'recursion';
 
-my ($app, $listed, $list) = @ARGV;
+my ($app, $list) = @ARGV;
 my $MARK = 'RK_NO_CLEAN_ENV';
 my $HIDDEN = "\x02";    # a piece of a word the text doesn't show
 my $NAME = qr/[A-Za-z_]\w*/;
@@ -534,10 +531,18 @@ sub read_ci {
 
 # --- The run ------------------------------------------------------------------
 
-open my $names, '<:raw', $listed or die "build-lines: $listed: $!\n";
+# The whole list before any of it is used: one git couldn't finish is no list.
+my $git = open(my $names, '-|') // die "build-lines: git: $!\n";
+if (!$git) {
+  open STDERR, '>', '/dev/null';
+  { no warnings 'exec'; exec 'git', '-C', $app, 'ls-files', '-z' }
+  exit 3;
+}
 {
   local $/ = "\0";
-  while (my $path = <$names>) {
+  my @listed = <$names>;
+  close $names or exit 3;
+  for my $path (@listed) {
     chomp $path;
     next if $path =~ m{(?:^|/)vendor/} || -l "$app/$path" || !-f "$app/$path";
     (my $name = $path) =~ s{.*/}{}s;

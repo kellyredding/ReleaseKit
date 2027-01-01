@@ -88,13 +88,17 @@ $rkt_text
 # other tool a case puts on PATH there is the one it gets, no function.
 # In an if, a || or a &&, bash ignores set -e in all this would run, whatever the
 # script says, so it runs nothing there and ends 70.
+# The spec says it waits (rkt_waits) from before the fork is made: a spec stopped
+# alone runs its EXIT trap while the fork runs on, and one answer is for one of them.
 # Usage: rkt_fork DIR [-i] [NAME=VALUE | -u NAME]... -- COMMAND [ARG]...
 rkt_fork() {
   local rkt_errexit=""
   case "$-" in *e*) rkt_errexit=1 ;; esac
   set +e
-  (rkt_fork_as_new "$@") >"$rkt_tmp/out" 2>&1 </dev/null
+  rkt_waits=1
+  (rkt_waits=""; rkt_fork_as_new "$@") >"$rkt_tmp/out" 2>&1 </dev/null
   rkt_status=$?
+  rkt_waits=""
   rkt_fork_counts
   [ -z "$rkt_errexit" ] || set -e
 }
@@ -108,8 +112,10 @@ rkt_fork_apart() {
   local rkt_errexit=""
   case "$-" in *e*) rkt_errexit=1 ;; esac
   set +e
-  (rkt_fork_as_new "$@") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" </dev/null
+  rkt_waits=1
+  (rkt_waits=""; rkt_fork_as_new "$@") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" </dev/null
   rkt_status=$?
+  rkt_waits=""
   rkt_fork_counts
   [ -z "$rkt_errexit" ] || set -e
 }

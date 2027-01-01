@@ -422,6 +422,12 @@ fi
 $rkp_preflight && exit 0
 
 cd "$RK_ROOT"
+# A release has held its commit to origin's already.
+if ! $rkp_preflighted; then
+  # shellcheck source=SCRIPTDIR/checkout-current.sh
+  . "$rkp_dir/checkout-current.sh"
+  rk_checkout_current bin/package "$RK_ROOT" package || exit 1
+fi
 # The commit and whether the files are its own, read before anything builds and
 # again once everything has been built and staged (rkp_tree_changes, "The
 # checkout again" below). Untracked files are asked for by name, both times: a

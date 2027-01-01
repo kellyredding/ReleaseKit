@@ -11,7 +11,7 @@
 # then. The spec sets rkt_tmp and sources helpers.sh and in-shell.sh before this,
 # and runs as /bin/bash, which is the bash bin/package gets on a plain PATH.
 
-export HOME="$rkt_tmp/home" RK_REAL_HOME="$rkt_tmp/home" RKT_HOOKS="$rkt_tmp/hooks.log"
+export HOME="$rkt_tmp/home" RK_REAL_HOME="$rkt_tmp/home" RKT_HOOKS="$rkt_tmp/hooks.log" RK_SANDBOX=1
 mkdir -p "$HOME/Library/Caches" "$rkt_tmp/tmp" "$rkt_tmp/told" "$rkt_tmp/decided/vendor/ReleaseKit/scripts"
 # Before PATH is cut down, since the rm it has now is the one used from then on.
 rkt_in_shell_start

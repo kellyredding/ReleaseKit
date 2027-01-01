@@ -141,6 +141,14 @@ if [[ "$rkdp_cert" != none ]]; then
     || rkdp_refuse "can't find apksigner, which reads the build's signature, at $rkdp_apksigner; install the build tools, or set ANDROID_HOME to the SDK holding them, or RK_DEVICE_APKSIGNER to it."
 fi
 
+# Before the device is looked for, which may ask the person something. The root
+# is the one the shared names were read from: none in ReleaseKit's own checkout.
+if [[ -n "${rk_settings_shared_root-}" ]]; then
+  # shellcheck source=SCRIPTDIR/checkout-current.sh
+  . "${BASH_SOURCE[0]%/*}/checkout-current.sh"
+  rk_checkout_current "$rkdp_who" "$rk_settings_shared_root" push || exit 1
+fi
+
 # --- The device --------------------------------------------------------------
 
 rkdp_serial=""

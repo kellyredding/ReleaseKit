@@ -60,6 +60,12 @@ An app moving from 0.11 changes what this touches:
     makes so the rules pass them;
   - has a script of its own that read its copy of the rules, a landing's say,
     call `git-hook range` instead.
+- **Old code is refused** ("Old code is refused", under "Packaging"): `APP update
+  --local`, `bin/package` run by hand and a push to a client device stop on a
+  `development` or release branch that is behind `origin`'s, where 0.11 built
+  it without a word. An app changes nothing, unless it sets `RK_RELEASE_BRANCH`
+  in `bin/release` alone: that moves to where `bin/package` and the push script
+  see it too.
 - **An install from a file keeps its package, and says how to go back** ("The
   way back"): `install.sh --from`, and so `APP update --local`, of a package
   signed with the release identity keeps it and its `install.sh` under
@@ -2198,6 +2204,40 @@ rk_after_build() {
 }
 ```
 
+**Old code is refused.** Before anything is built, and before 1Password is asked,
+`bin/package` fetches the branch the checkout is on from `origin` and refuses
+when the checkout is behind it, with the one command that mends it. A landing
+that pushes to `origin` from somewhere else leaves a checkout behind, and an
+install from there would quietly go back to old code:
+
+```text
+bin/package: this checkout is 2 commits behind origin's development, so this would build old code; nothing was built. Run this, then try again:
+    git -C /Users/example/my-app pull --ff-only origin development
+```
+
+With commits of its own as well, it says so, and the command is `pull --rebase
+--autostash`, which keeps them.
+
+- **Two branches are held to `origin`'s:** the release branch
+  (`RK_RELEASE_BRANCH`, else `main`) and `development`, each to its own branch
+  there. `development` is named because that is where work lands in an app whose
+  `main` moves only at a release, as the git hooks have it, so it is the branch
+  such an app is installed from. Any other branch and a detached HEAD go on, as
+  does a branch `origin` doesn't have, a checkout with no `origin`, and a folder
+  that is no git checkout. Uncommitted changes are allowed with `--local`, and
+  marked, as ever.
+- **Offline, an install still works:** when `origin` can't be asked, or hasn't
+  answered in 30 seconds, it says so in a line and goes by the last fetch.
+- **The fetch is the person's own,** by their own git sign-in, which is never
+  asked for at the terminal. It moves `origin`'s branch in the checkout, brings no
+  tag, and touches nothing else.
+- **A test never asks,** and is never refused: a package under `RK_SANDBOX`,
+  which `make install-test`, the sandbox an app's tests take and everything make
+  runs all set. So a target that packages for real isn't held to this. Nor does a
+  release's own package ask, as `bin/release` has held its commit to `origin`'s.
+
+A push to a client device is held to the same ("A build on a client device").
+
 **The checkout is read twice:** the commit it is on and whether its files are
 that commit's own (`git status --porcelain` empty, untracked files included
 whatever the person's git settings show, as a gate's record reads the tree),
@@ -3834,7 +3874,12 @@ the client's own settings, in the push's "building …" and "opened … on …"
 lines; unset, it is `RK_DISPLAY_NAME`, else `RK_TOOL`, else
 `RK_DEVICE_PACKAGE`.
 
-In order, each step's line starting `==`:
+First, a push from a checkout that is behind `origin` is refused, as a package is
+("Old code is refused", under "Packaging"), before the device is looked for. A
+Makefile target may run a push, and make marks all it runs a test, so here
+`RK_SANDBOX` means one only where `HOME` is a sandbox too.
+
+Then, in order, each step's line starting `==`:
 
 1. **The device:** the app's `rk_device_connect`, given the script's
    arguments, prints the device's serial and, after a tab, its name (it may
@@ -4120,7 +4165,7 @@ reaches ReleaseKit.
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
 | `RK_ENTITLEMENTS` | package, release, signing | no (none) | `IDENTIFIER=PLIST` words: the code signed as `IDENTIFIER` (a bundle's `CFBundleIdentifier`, a binary's `PREFIX.<its name>`) carries `PLIST`'s entitlements, a path under the app's root. Given only with the hardened runtime, so one for code `hardened_runtime` leaves off is refused; verification holds the code to them |
 | `RK_VERSION_CHECK` | release | no | a file whose version must match `VERSION`: its top-level `version:` key's, read as `version: X.Y.Z` and `version: "X.Y.Z"` alike (single quotes too, a trailing `# comment` aside), an indented one, such as a dependency's, never; a file without that key (a source file) gives its first `"X.Y.Z"` |
-| `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
+| `RK_RELEASE_BRANCH` | release, package, `device-push.sh` | no (`main`) | the branch releases are made from; a package or a push from it, or from `development`, is refused when the checkout is behind `origin`'s ("Packaging"), so it is set where all three see it |
 | `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message, each checked for private details before anything is tagged |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_APPROVAL_OTHER_APPS` | release | no (none) | other apps' names, comma-separated (`ab-cd` for an app named `ab`), that hold one of the app's names as a word of their own: where the app's name stands only inside one of them, however speech-to-text spells it ("ab cd", "abcd"), the words name that app, not this one, and `rk_refuse_unless_named` refuses them saying so ("Words that name the app") |
@@ -4161,7 +4206,7 @@ reaches ReleaseKit.
 | `RK_RESTART_COMMAND` | installer | no (none, and no such line) | what restarts the app, in one more closing line, once, after the app's own, "Restart APP with: COMMAND", whenever a line says the app must be restarted now |
 | `RK_EXTRA_LAUNCH_AGENTS` | installer | no (none) | the app's other launch agents, each restarted by its own name and command (a helper's, say): a bash array, an element each, `BINARY\|LABEL\|NAME\|COMMAND`, `BINARY` one of `RK_BINARIES` or `RK_HELPERS` that no other agent runs, `LABEL` its agent's, `NAME` its name in the lines and `COMMAND`, which may be left off, what restarts it. After the app's closing lines, a copy launchd started still running `BINARY` from before an install is restarted through `LABEL`, or said to need it now, as `RK_LAUNCH_AGENT_BINARY`'s is, by `NAME`, then "Restart NAME with: COMMAND" when it must be and names one. An element that breaks those rules is refused before anything ("The installer") |
 | `RK_ROOT_VAR` | installer | no (none) | the name of the variable the app's own commands read their root from: set to anything but `RK_ROOT_DIR` (a trailing `/` aside: `/x/` is `/x`), as a test sandboxing the root sets it, the install is refused before anything ("The installer") |
-| `RK_SANDBOX` | installer, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything. No app's settings set it |
+| `RK_SANDBOX` | installer, package, `device-push.sh`, read from the environment | — | the marker every spec and test harness sets (`rk_sandbox_home` exports it): an install under it goes only into a sandboxed `HOME`, never this account's own, or is refused before anything; and a package under it never asks `origin` whether the checkout is behind, nor does a push under it with `HOME` a sandbox ("Packaging"). No app's settings set it |
 | `RK_LAUNCH_SERVICES` | installer, package | no (`false`; in package, an assembled installer's) | `true`: each bundle is registered with Launch Services, and its copies in Xcode build folders unregistered, unless `--no-register`. `bin/package` records it for the doctor, which says nothing of a bundle's own registration when it is `false`; with `installer=own` it is recorded only when set where `bin/package` sees it. Any other word is refused |
 | `RK_OPEN_COMMAND` | installer | no (`open` and each bundle's path) | what opens the app, in the installer's closing line "Open APP with: COMMAND" when the archive holds a bundle and no copy of it from before the install still runs |
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |

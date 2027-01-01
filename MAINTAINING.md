@@ -1022,6 +1022,19 @@ says how in its README commit.
   doesn't. Both name `--untracked-files=normal`, or a person's
   `status.showUntrackedFiles=no` would hide that file. `test/package-tree-spec`
   holds both ways it ends.
+- Whether a checkout is behind `origin` is asked in `checkout-current.sh` alone,
+  for a package and a push. Its fetch runs in a session of its own, under perl:
+  with no terminal there, neither git nor ssh can stop to ask for anything, and
+  one signal ends all it started. What git says goes to a file, never a pipe,
+  since an ssh that stays for the next connection would hold the pipe open and the
+  package with it. It is never shown, as `origin`'s address may hold a token.
+  Nothing it ended is signalled once it has been waited for, since the number may
+  be another process's by then. The mark that spares a test is `RK_SANDBOX`, which
+  every make sets: for a package that is enough, since the installer refuses a real
+  install under it, but a push may be a make target, so there `HOME` must be a
+  sandbox as well. `test/checkout-current-spec` keeps the real git to three short
+  jobs: MEASURED (macOS 26.6, load 65), a fetch from a repository on disk took 4 to
+  8 s to start its other end.
 - `RK_PACKAGE_JOBS` are the app's builds, make targets run as `rk_job` runs a
   gate, but never looked up in a gate's record: they are no checks, so nothing
   vouches for one, and `releasekit-gate-why`, asked of every package, asks

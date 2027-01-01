@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2030,SC2031,SC2034,SC2163,SC2329 # each eval'd check is expanded when it runs; the scripts read the settings, given as NAME=VALUE in a fork, and call the stand-ins
+# checkout-current.sh: old code refused before it is built for an install, a
+# signing or a push to a device. A checkout on development or the release branch
+# is held to origin's, fetched, or the last fetch's when origin can't be asked;
+# any other goes on. The real git, with origin a repository on disk, is for what
+# only it can say: its fetch, its words, and that each command a refusal names
+# mends the checkout. Every case runs under each bash with git answered from the
+# repository's files, starting no program; then, under macOS's, package-core.sh up
+# to where its build would start (lib/package-decides.sh) and device-push.sh up to
+# its device. No case reaches a network or waits on a clock.
+set -euo pipefail
+here="$(cd "${0%/*}" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+# Each job by name, the three with the real git first, since a fetch is slow to
+# start; the cases under this bash, where it is another than macOS's, are own's.
+if [ -z "${RKT_HALF:-}" ]; then
+  jobs=()
+  for job in behind diverged fetches system own; do
+    [ "$job" = own ] && [ "$BASH" -ef /bin/bash ] || jobs+=("$job|RKT_HALF=$job|$here/checkout-current-spec")
+  done
+  rkt_jobs checkout-current-spec "${jobs[@]}"
+  exit
+fi
+[ "$RKT_HALF" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-checkout-current-spec.XXXXXX")"
+trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+
+calls="$rkt_tmp/calls"
+checkout="$rkt_tmp/an app's" origin="$rkt_tmp/origin"
+mkdir -p "$rkt_tmp/home" "$rkt_tmp/fakes" "$origin/.git/refs/heads" "$origin/.git/refs/tags" "$origin/.git/objects" \
+  "$checkout/.git/refs/heads/kr" "$checkout/.git/refs/remotes/origin" "$checkout/.git/objects/info"
+export HOME="$rkt_tmp/home" GIT_CONFIG_NOSYSTEM=1
+# origin has commits 1, 2 and 3, each on the last; 4 is the checkout's own, on 1.
+c1=1 c2=2 c3=3 c4=4
+history1="1" history2="1 2" history3="1 2 3" history4="1 4"
+
+# origin is the repository at URL, or none when it is "".
+# Usage: origin_at URL
+origin_at() {
+  origin_url="$1"
+  printf '[core]\n\trepositoryformatversion = 0\n' >"$checkout/.git/config"
+  [ -z "$1" ] || printf '[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' "$1" >>"$checkout/.git/config"
+}
+# The checkout on BRANCH at HERE, origin's at THERE, last fetched at KNOWN, each
+# a commit, or "" to leave that one as it is. Usage: given BRANCH HERE THERE KNOWN
+given() {
+  branch="$1"
+  echo "ref: refs/heads/$1" >"$checkout/.git/HEAD"
+  echo "$2" >"$checkout/.git/refs/heads/$1"
+  [ -z "$3" ] || echo "$3" >"$origin/.git/refs/heads/$1"
+  [ -z "$4" ] || echo "$4" >"$checkout/.git/refs/remotes/origin/$1"
+}
+# git and its fetch answered from the files above, each start a word in $calls;
+# the real ones with real_git set.
+counted() {
+  : >"$calls"
+  [ -z "${real_git:-}" ] || return 0
+  git() {
+    local at="$2/.git" head="" sha="" theirs="" n ahead=0 behind=0
+    printf '%s ' "$3" >>"$calls"
+    shift 2
+    [ -f "$at/HEAD" ] || return 128
+    read -r head <"$at/HEAD"
+    case "$*" in
+      "symbolic-ref -q HEAD") [ "${head#ref: }" != "$head" ] && echo "${head#ref: }" ;;
+      "config --get remote.origin.url") [ -n "$origin_url" ] && echo "$origin_url" ;;
+      "rev-list --left-right --count HEAD...refs/remotes/origin/"*)
+        [ -f "$at/refs/remotes/origin/${4##*/}" ] || return 128
+        read -r sha <"$at/${head#ref: }"
+        read -r theirs <"$at/refs/remotes/origin/${4##*/}"
+        sha="history$sha" theirs="history$theirs"
+        for n in ${!sha}; do [[ " ${!theirs} " == *" $n "* ]] || ahead=$((ahead + 1)); done
+        for n in ${!theirs}; do [[ " ${!sha} " == *" $n "* ]] || behind=$((behind + 1)); done
+        printf '%s\t%s\n' "$ahead" "$behind" ;;
+      *) echo "no stand-in answer for: git $*" >&2; return 99 ;;
+    esac
+  }
+  # Its last word is "+refs/heads/BRANCH:refs/remotes/origin/BRANCH".
+  /usr/bin/perl() {
+    local name="${!#}"
+    name="${name##*/}"
+    printf 'fetch ' >>"$calls"
+    if [ ! -d "$origin_url" ]; then echo failed
+    elif [ ! -f "$origin_url/.git/refs/heads/$name" ]; then echo gone
+    else echo "$(<"$origin_url/.git/refs/heads/$name")" >"$checkout/.git/refs/remotes/origin/$name"; echo fetched
+    fi
+  }
+}
+# Asks of the checkout, for a package. Usage: ask [NAME=VALUE]...
+ask() {
+  rkt_status=0
+  (
+    unset RK_SANDBOX
+    [ $# -eq 0 ] || export "$@"
+    counted
+    # shellcheck source=SCRIPTDIR/../scripts/settings.sh
+    . "$rkt_root/scripts/settings.sh"
+    # shellcheck source=SCRIPTDIR/../scripts/checkout-current.sh
+    . "$rkt_root/scripts/checkout-current.sh"
+    rk_checkout_current bin/package "$checkout" package
+  ) >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+}
+started() { [ "$(<"$calls")" = "$1" ] || { echo "        started: $(<"$calls")" >&2; return 1; }; }
+# It said LINE... and no more, and ended with STATUS. Usage: said STATUS [LINE]...
+said() {
+  local status="$1" all=""
+  shift
+  [ $# -eq 0 ] || printf -v all '%s\n' "$@"
+  [ "$rkt_status" = "$status" ] && [ "$(<"$rkt_tmp/out")" = "${all%$'\n'}" ] && return 0
+  echo "        exited $rkt_status, saying: $(<"$rkt_tmp/out")" >&2
+  return 1
+}
+goes_on() { said 0; }
+at() { [ "$(<"$checkout/.git/$1")" = "$2" ]; }
+printf -v quoted '%q' "$checkout"
+# Usage: refusal BEHIND OWN: its two lines, in refuses
+refusal() {
+  local how="pull --ff-only"
+  [ -z "$2" ] || how="pull --rebase --autostash"
+  refuses=("bin/package: this checkout is $1 behind origin's $branch$2, so this would build old code; nothing was built. Run this, then try again:"
+    "    git -C $quoted $how origin $branch")
+}
+asks_origin="symbolic-ref fetch rev-list "
+offline="couldn't ask origin for development (offline, or not signed in?); going by the last fetch."
+
+if [ "$RKT_HALF" = behind ] || [ "$RKT_HALF" = diverged ]; then
+  echo "checkout-current: the real git, and the command a refusal names"
+  if [ "$RKT_HALF" = diverged ]; then
+    given development "$c4" "$c2" "$c1"
+    origin_at "$origin"
+    ask
+  fi
+  export GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
+  # A file each, so what one holds never clashes. Usage: a_commit MARK [FROM]
+  a_commit() {
+    printf 'commit refs/heads/made-%s\nmark :%s\ncommitter Example <example@example.com> 1700000000 +0000\ndata 0\n' "$1" "$1"
+    [ -z "${2:-}" ] || printf 'from :%s\n' "$2"
+    printf 'M 100644 inline file-%s\ndata 2\n%s\n\n' "$1" "$1"
+  }
+  echo "ref: refs/heads/none" >"$origin/.git/HEAD"
+  printf '[core]\n\trepositoryformatversion = 0\n' >"$origin/.git/config"
+  { a_commit 1; a_commit 2 1; a_commit 3 2; a_commit 4 1; } | git -C "$origin" fast-import --quiet --export-marks="$rkt_tmp/marks"
+  while read -r mark sha; do printf -v "c${mark#:}" '%s' "$sha"; done <"$rkt_tmp/marks"
+  echo "$c3" >"$origin/.git/refs/tags/v9.9.9"
+  # The checkout finds every commit there, so only the branches differ.
+  echo "$origin/.git/objects" >"$checkout/.git/objects/info/alternates"
+  origin_at "$origin"
+  # The command it named, run as a person would from elsewhere.
+  mends() {
+    local line named=""
+    while IFS= read -r line; do case "$line" in "    git "*) named="$line" ;; esac; done <"$rkt_tmp/out"
+    (cd / && eval "$named") >"$rkt_tmp/mending" 2>&1 || { echo "        $(<"$rkt_tmp/mending")" >&2; return 1; }
+  }
+  if [ "$RKT_HALF" = diverged ]; then
+    given development "$c4" "$c2" "$c1"
+    git -C "$checkout" reset -q --hard
+    echo edited >"$checkout/file-1"
+    rkt_check "behind, with a commit of its own: its command mends it, both commits and an edit kept" \
+      eval 'mends && [ -f "$checkout/file-2" ] && [ -f "$checkout/file-4" ] && [ "$(<"$checkout/file-1")" = edited ]'
+    rkt_done checkout-current-spec
+    exit
+  fi
+  given development "$c1" "$c3" "$c1"
+  git -C "$checkout" reset -q --hard
+  echo edited >"$checkout/file-1"
+  real_git=1
+  ask
+  refusal "2 commits" ""
+  rkt_check "behind, with uncommitted changes: refused, naming a plain fast-forward pull" said 1 "${refuses[@]}"
+  rkt_check "...origin's branch here moved, and nothing else: no tag, no FETCH_HEAD, the edit kept" \
+    eval 'at refs/remotes/origin/development "$c3" && at refs/heads/development "$c1" && [ "$(<"$checkout/file-1")" = edited ] \
+      && [ ! -e "$checkout/.git/refs/tags/v9.9.9" ] && [ ! -e "$checkout/.git/FETCH_HEAD" ]'
+  rkt_check "...and that command mends it, the edit kept" \
+    eval 'mends && at refs/heads/development "$c3" && [ "$(<"$checkout/file-1")" = edited ]'
+  rkt_done checkout-current-spec
+  exit
+fi
+
+if [ "$RKT_HALF" = fetches ]; then
+  echo "checkout-current: a fetch that can't be had, and one that never ends"
+  # What it says of the checkout's own branch, and what it shows, in fetched.
+  fetches() { fetched="$(exec 3>&1; . "$rkt_root/scripts/checkout-current.sh"; rkcc_fetch "$checkout" development 2>&1)"; }
+  echo "ref: refs/heads/none" >"$origin/.git/HEAD"
+  echo "ref: refs/heads/development" >"$checkout/.git/HEAD"
+  printf '[core]\n\trepositoryformatversion = 0\n' >"$origin/.git/config"
+  origin_at "$origin"
+  fetches
+  rkt_check "the real git, origin with no such branch: gone" test "$fetched" = gone
+  origin_at "$rkt_tmp/not-to-be-shown"
+  fetches
+  rkt_check "the real git, no origin where it should be: failed, and its address never shown" test "$fetched" = failed
+
+  # A git that notes its pid, and one it started, then does what RKT_THEN says.
+  # That one waits for a word in a fifo, ten minutes at most, and says it outlived
+  # the fetch, so its end by itself is never taken for having been ended.
+  printf '%s\n' '#!/bin/bash' 'echo "prompts $GIT_TERMINAL_PROMPT" >"$RKT_SAW"' \
+    '[ "$RKT_THEN" != leaves ] || set -m' '{ read -r -t 600 _ <>"$RKT_HOLD"; echo outlived >>"$RKT_SAW"; } &' 'echo "$$ $!" >>"$RKT_SAW"' \
+    'case "$RKT_THEN" in leaves) exit 0 ;; *) kill -"$RKT_THEN" "$PPID"; wait ;; esac' >"$rkt_tmp/fakes/git"
+  chmod +x "$rkt_tmp/fakes/git"
+  mkfifo "$rkt_tmp/hold"
+  # Sets fetched, and its pids, git_pid and its_pid. Usage: fetches_by THEN
+  fetches_by() {
+    RKT_THEN="$1" RKT_SAW="$rkt_tmp/saw" RKT_HOLD="$rkt_tmp/hold" PATH="$rkt_tmp/fakes:$PATH" fetches
+    { read -r prompts && read -r git_pid its_pid; } <"$rkt_tmp/saw"
+  }
+  ended() { ! kill -0 "$1" 2>/dev/null; }
+  # The word one still waiting goes on by: none is ended by its number.
+  let_go() { echo go 1<>"$rkt_tmp/hold"; rkt_await ended "$its_pid"; }
+  both_ended() { rkt_await ended "$git_pid" && let_go && [[ "$(<"$rkt_tmp/saw")" != *outlived* ]]; }
+  fetches_by ALRM
+  rkt_check "its time up: failed, git and what it started ended, and git told never to ask" \
+    eval '[ "$fetched" = failed ] && both_ended && [ "$prompts" = "prompts 0" ]'
+  fetches_by INT
+  rkt_check "a Ctrl-C: git and what it started ended too" eval '[ "$fetched" = failed ] && both_ended'
+  fetches_by leaves
+  rkt_check "one that leaves a connection open behind it: not waited for" \
+    eval '[ "$fetched" = fetched ] && ! ended "$its_pid" && let_go && [[ "$(<"$rkt_tmp/saw")" == *outlived* ]]'
+  rkt_done checkout-current-spec
+  exit
+fi
+
+echo "checkout-current: what is refused, and what goes on, under $BASH"
+
+origin_at "$origin"
+given development "$c1" "$c3" "$c1"
+ask
+refusal "2 commits" ""
+rkt_check "behind: refused" said 1 "${refuses[@]}"
+rkt_check "...starting git twice, and its fetch" started "$asks_origin"
+given development "$c4" "$c3" "$c1"
+ask
+refusal "2 commits" ", with 1 commit of its own"
+rkt_check "behind, with a commit of its own: refused" said 1 "${refuses[@]}"
+given development "$c2" "$c2" "$c1"
+ask
+rkt_check "as new as origin's: goes on, saying nothing" eval 'goes_on && started "$asks_origin"'
+given development "$c4" "$c1" "$c1"
+ask
+rkt_check "ahead only: goes on, saying nothing" goes_on
+given kr/feature "$c1" "" ""
+ask
+rkt_check "another branch: goes on, nothing fetched" eval 'goes_on && started "symbolic-ref "'
+echo "$c1" >"$checkout/.git/HEAD"
+ask
+rkt_check "a detached HEAD: goes on, nothing fetched" eval 'goes_on && started "symbolic-ref "'
+given main "$c1" "$c2" ""
+ask
+refusal "1 commit" ""
+rkt_check "main, the release branch unless the app names another: refused" said 1 "${refuses[@]}"
+ask RK_RELEASE_BRANCH=stable
+rkt_check "...main, where the app names another: goes on, nothing fetched" eval 'goes_on && started "symbolic-ref "'
+given stable "$c1" "$c2" ""
+ask RK_RELEASE_BRANCH=stable
+refusal "1 commit" ""
+rkt_check "...and the one it names: refused" said 1 "${refuses[@]}"
+given only-there "$c1" "" ""
+ask RK_RELEASE_BRANCH=only-there
+rkt_check "no such branch on origin: goes on, saying nothing" eval 'goes_on && started "symbolic-ref fetch "'
+
+origin_at "$rkt_tmp/not-to-be-shown"
+ask RK_RELEASE_BRANCH=only-there
+rkt_check "origin can't be asked, and the branch was never fetched: says so, and goes on" \
+  said 0 "bin/package: couldn't ask origin for only-there (offline, or not signed in?), and it was never fetched here, so nothing says whether this checkout is behind; going on."
+given development "$c1" "" "$c2"
+ask
+refusal "1 commit" ""
+rkt_check "origin can't be asked, and behind the last fetch: says so, and refused" said 1 "bin/package: $offline" "${refuses[@]}"
+given development "$c2" "" "$c2"
+ask
+rkt_check "origin can't be asked, and as new as the last fetch: says so, and goes on" said 0 "bin/package: $offline"
+origin_at ""
+given development "$c1" "" "$c2"
+ask
+rkt_check "no origin: goes on, saying nothing" goes_on
+whole="$checkout" checkout="$rkt_tmp/home"
+ask
+rkt_check "no git checkout: goes on, saying nothing" goes_on
+checkout="$whole"
+
+if [ "$RKT_HALF" = own ]; then
+  rkt_done checkout-current-spec
+  exit
+fi
+
+echo "device-push.sh: a push from an old checkout"
+
+: >"$checkout/source"
+# Up to its device, whose hook ends the push with 7. Usage: pushes [NAME=VALUE]...
+pushes() {
+  rkt_status=0
+  (
+    unset RK_SANDBOX RK_REAL_HOME
+    [ $# -eq 0 ] || export "$@"
+    counted
+    adb() { printf 'adb ' >>"$calls"; }
+    rk_device_connect() { printf 'device ' >>"$calls"; return 7; }
+    rk_device_build() { printf 'build ' >>"$calls"; }
+    RK_ROOT="$checkout" RK_DEVICE_PACKAGE=com.example.tool RK_DEVICE_ARTIFACT="$checkout/built" RK_DEVICE_ADB=adb
+    RK_DEVICE_SOURCES=("$checkout/source") RK_DEVICE_CERT_SHA256=none
+    set --
+    # shellcheck source=SCRIPTDIR/../scripts/device-push.sh
+    . "$rkt_root/scripts/device-push.sh"
+  ) >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
+}
+push_refused() { [ "$rkt_status" = 1 ] && rkt_says "checkout-current-spec: this checkout is 1 commit behind origin's development" && started "$asks_origin"; }
+origin_at "$origin"
+given development "$c1" "$c2" "$c1"
+pushes
+rkt_check "behind: refused before the device is looked for, or anything built" push_refused
+pushes RK_SANDBOX=1 RK_REAL_HOME="$HOME"
+rkt_check "run by make, which marks all it runs a test, HOME the account's own: refused the same" push_refused
+pushes RK_SANDBOX=1 RK_REAL_HOME="$rkt_tmp"
+rkt_check "a test's, HOME a sandbox: never asked, nothing fetched" eval '[ "$rkt_status" = 7 ] && started "device "'
+given development "$c2" "$c2" "$c1"
+pushes
+rkt_check "as new as origin's: goes on to the device" eval '[ "$rkt_status" = 7 ] && started "${asks_origin}device "'
+
+echo "package-core: a package from an old checkout"
+
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/package-decides.sh
+. "$here/lib/package-decides.sh"
+eval "plain_$(declare -f decided_tools)"
+# origin answers, and the checkout is given_behind commits behind it.
+decided_tools() {
+  plain_decided_tools
+  eval "plain_$(declare -f git)"
+  git() {
+    case "$*" in
+      *" symbolic-ref -q HEAD") printf 'branch ' >>"$calls"; echo refs/heads/development ;;
+      *" rev-list --left-right --count "*) printf '0\t%s\n' "$given_behind" ;;
+      *) plain_git "$@" ;;
+    esac
+  }
+  /usr/bin/perl() { printf 'fetch ' >>"$calls"; echo fetched; }
+}
+export calls given_behind=2
+# Usage: decides [ENV=VALUE]... [-- ARGS...], RK_SANDBOX unset unless given
+decides() { : >"$calls"; decide RK_SANDBOX= "$@"; }
+old_code="bin/package: this checkout is 2 commits behind origin's development, so this would build old code; nothing was built."
+decides
+rkt_check "--local, as an update from a checkout runs it: refused before any build" eval 'refused 1 && rkt_says "$old_code"'
+signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item RKT_OP_HERE=1)
+decides "${signing[@]}" -- --sign op
+rkt_check "a signing from a checkout: refused, 1Password never asked" eval 'refused 1 && rkt_says "$old_code" && rkt_not_says "op was called"'
+decides given_behind=0 given_dirty=yes
+rkt_check "as new as origin's, with uncommitted changes: would build, marked as before" \
+  eval 'would_build && rkt_says "(${given_commit:0:12}, uncommitted changes), signing: adhoc" && started "branch fetch "'
+decides RK_SANDBOX=1
+rkt_check "a test's package: never asked, nothing fetched, never refused" eval 'would_build && started ""'
+decides RK_RELEASE_RUN="$PPID 0"
+rkt_check "a release's own, whose commit it has held to origin's: not asked again" eval 'would_build && started ""'
+for option in --preflight --toolchain --help; do
+  decides -- "$option"
+  rkt_check "$option, which builds nothing: not asked" eval 'refused 0 && started ""'
+done
+
+rkt_done checkout-current-spec

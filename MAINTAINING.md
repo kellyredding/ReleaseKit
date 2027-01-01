@@ -179,7 +179,9 @@ cases would fail every time.
   and the bash running it starts itself twice (`rkt_halves`, in
   `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`
   or `RKT_HALF=own` runs one half alone, and the cases that run under no shell
-  of their own run in the `own` half.
+  of their own run in the `own` half. `test/disclosure-spec` has its `/bin/bash`
+  cases in two jobs, `system` and `rest`, and its `own` runs one check of each
+  kind, for what could differ in the other bash.
 - **What a spec's time goes on is starting programs,** not work: MEASURED (macOS
   26.6, busy, with endpoint security), a program that has run before takes
   about 45 ms to start and 2 ms of the processor, one never run before, a

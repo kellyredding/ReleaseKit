@@ -776,7 +776,8 @@ rkt_check "signing-identity refuses a malformed item" rkt_says "must be a 1Passw
 rkt_check "signing-identity refuses a malformed item: never echoes it, on stdout, stderr or a log" \
   eval 'rkt_not_says "rkt-item-secret-7c41e9" && ! grep -rqF "rkt-item-secret-7c41e9" "$rkt_tmp/logs"'
 identity other
-rkt_check "signing-identity refuses a verb it doesn't know" test "$rkt_status" = 2
+rkt_check "signing-identity refuses a verb it doesn't know, with its usage" \
+  eval 'test "$rkt_status" = 2 && rkt_says "Usage: bin/signing-identity create|show|pin"'
 rkt_check "signing-identity: no refusal reached 1Password" test "$(rkt_calls op)" = 0
 identity pin RK_ROOT="$certs/root" RK_CERTIFICATE=certificates/release.der
 rkt_check "signing-identity pin, RK_CERTIFICATE: the DER's SHA-1 alone, with no account set" \
@@ -801,6 +802,18 @@ rkt_check "signing-identity, RK_TOOL and RK_IDENTITY in install.app.sh alone: re
 identity_shared pin RK_IDENTITY="Other Signing" RK_RELEASE_SHA1="$der_sha1"
 rkt_check "signing-identity, RK_IDENTITY one name in the app's settings, another in install.app.sh: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "bin/signing-identity: RK_IDENTITY is '"'"'Other Signing'"'"' in the app'"'"'s settings but '"'"'Sample Tool Release Signing'"'"' in install.app.sh"'
+# With no RK_ROOT, the app is the one whose bin/ the script is in, never the working
+# directory, here another folder, whose install.app.sh and certificate are another's.
+# Over ReleaseKit's own checkout, which finds no app by where it is. A process of its
+# own, as it goes by the script's name.
+mkdir -p "$rkt_tmp/identity-root/bin" "$rkt_tmp/identity-root/certificates"
+cp "$certs/root/certificates/release.der" "$rkt_tmp/identity-root/certificates/release.der"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$rkt_tmp/identity-root/install.app.sh"
+printf '%s\n' '#!/usr/bin/env bash' 'RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM' \
+  '. "$RKT_SCRIPTS/signing-identity" "$@"' >"$rkt_tmp/identity-root/bin/signing-identity"
+rkt_own "$rkt_tmp/elsewhere" -i PATH="$program_path" RKT_SCRIPTS="$scripts" -- "$BASH" "$rkt_tmp/identity-root/bin/signing-identity" pin
+rkt_check "signing-identity, no RK_ROOT, run from another folder: the names and the certificate of the app its script is in" \
+  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$der_sha1"
 
 # On the made-up clock again: the fake op's second is the clock's, so the wait
 # runs out without anyone waiting.

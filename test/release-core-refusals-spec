@@ -259,6 +259,17 @@ refuses "origin ahead of this checkout" 1 "main is not origin/main" bin/release 
 unset RKT_REAL_FETCH
 rkt_git -C "$origin" update-ref refs/heads/main "$rkt_was"
 rkt_as_ready
+# A git that fails, or says nothing, where RKT_GIT_MUTE names what it is asked.
+mkdir -p "$rkt_tmp/mute-git"
+printf '%s\n' '#!/bin/bash' 'case "$*" in' '  "status "*) [ "${RKT_GIT_MUTE:-}" != status ] || exit 1 ;;' \
+  '  "rev-parse HEAD" | "rev-parse origin/main") [ "${RKT_GIT_MUTE:-}" != rev-parse ] || exit 0 ;;' 'esac' \
+  'exec /usr/bin/git "$@"' >"$rkt_tmp/mute-git/git"
+chmod +x "$rkt_tmp/mute-git/git"
+refuses "git failing to say whether anything changed" 1 \
+  "bin/release: git couldn't say whether the working tree has changes, so nothing was tagged or published." \
+  env PATH="$rkt_tmp/mute-git:$PATH" RKT_GIT_MUTE=status bin/release --dry-run
+refuses "git naming no commit for HEAD, nor for origin/main" 1 "main is not origin/main" \
+  env PATH="$rkt_tmp/mute-git:$PATH" RKT_GIT_MUTE=rev-parse bin/release --dry-run
 
 rm -f "${app:?}/release-notes/v0.0.1.md"
 rkt_committed "no notes"
@@ -340,6 +351,12 @@ rkt_check "a tag at another commit: exits 1" test "$rkt_status" = 1
 rkt_check "a tag at another commit: says so" rkt_says "v0.0.1 already exists at"
 tip_never_said TAG_EXISTS "v0.0.1 already exists at"
 rkt_git -C "$app" tag -d v0.0.1 >/dev/null
+
+# gh answers, with nothing in it.
+: >"$RKT_STATE/released"
+refuses "gh saying nothing of the release" 1 "bin/release: could not look up the v0.0.1 release: gh said nothing" \
+  "${signing[@]}" bin/release --dry-run
+rm -f "${RKT_STATE:?}/released"
 
 refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
   env "$(tip_env MISSING_TOOL)" PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run

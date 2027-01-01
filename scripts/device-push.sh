@@ -210,7 +210,9 @@ rkdp_signed() {
 rkdp_why=""
 if [[ ! -f "$rkdp_artifact" ]]; then
   rkdp_why="there is none yet"
-elif [[ -n "$(find "${rkdp_sources[@]}" -type f -newer "$rkdp_artifact" -print -quit 2>/dev/null)" ]]; then
+elif ! rk_ask find "${rkdp_sources[@]}" -type f -newer "$rkdp_artifact" -print -quit 2>/dev/null; then
+  rkdp_why="its sources couldn't all be looked at, so it may be older than them"
+elif [[ -n "$rk_answer" ]]; then
   rkdp_why="it is older than its sources"
 elif ! rkdp_signed; then
   rkdp_why="it isn't signed with the release key"
@@ -245,7 +247,7 @@ if [[ -n "$rkdp_path" ]]; then
     | tr -d '\r' | awk '{ print $1; exit }')" || rkdp_theirs=""
 fi
 rkdp_ours="$(shasum -a 256 "$rkdp_artifact" | cut -d' ' -f1)"
-if [[ "$rkdp_ours" == "$rkdp_theirs" ]]; then
+if [[ -n "$rkdp_ours" && "$rkdp_ours" == "$rkdp_theirs" ]]; then
   rkdp_say "$rkdp_device already has this build"
 else
   set +e

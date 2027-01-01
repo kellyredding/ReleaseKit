@@ -252,24 +252,24 @@ if [[ -z "$rki_real_home" ]]; then
   esac
 fi
 rki_sandboxed=false
-if [[ "$rki_real_home" == /* && -d "$rki_real_home" && -d "$HOME" ]] \
-   && [[ "$(cd -P "$HOME" && pwd -P)" != "$(cd -P "$rki_real_home" && pwd -P)" ]]; then
+if [[ "$rki_real_home" == /* && -d "$rki_real_home" && -d "$HOME" && ! "$HOME" -ef "$rki_real_home" ]]; then
   rki_sandboxed=true
 fi
 if [[ -n "${RK_SANDBOX:-}" ]] && ! $rki_sandboxed; then
   rk_die "RK_SANDBOX is set, so this is a test's install, but HOME ($HOME) is this account's own home, or it can't tell; nothing was installed. A test installs only into a sandboxed HOME."
 fi
-# PATH without its trailing slashes, / itself kept, so /x/ is /x.
-# Usage: rki_unslashed PATH
-rki_unslashed() {
-  local rki_p="$1"
+# Whether PATH and OTHER are one path, trailing slashes aside, / itself kept, so
+# /x/ is /x. Usage: rki_same_path PATH OTHER
+rki_same_path() {
+  local rki_p="$1" rki_o="$2"
   while [[ "$rki_p" == ?*/ ]]; do rki_p="${rki_p%/}"; done
-  printf '%s' "$rki_p"
+  while [[ "$rki_o" == ?*/ ]]; do rki_o="${rki_o%/}"; done
+  [[ "$rki_p" == "$rki_o" ]]
 }
 if [[ -n "${RK_ROOT_VAR:-}" ]]; then
   [[ "$RK_ROOT_VAR" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || rk_die "RK_ROOT_VAR takes the name of the app's root variable, not $RK_ROOT_VAR"
   rki_root_set="${!RK_ROOT_VAR:-}"
-  if [[ -n "$rki_root_set" && "$(rki_unslashed "$rki_root_set")" != "$(rki_unslashed "$RK_ROOT_DIR")" ]]; then
+  if [[ -n "$rki_root_set" ]] && ! rki_same_path "$rki_root_set" "$RK_ROOT_DIR"; then
     rk_die "$RK_ROOT_VAR is set to $rki_root_set, not $RK_ROOT_DIR, where this installer installs $RK_DISPLAY_NAME, as a test that sandboxes the app's root and not HOME sets it; nothing was installed. A test's install sets RK_SANDBOX and a sandboxed HOME, with $RK_ROOT_VAR unset or $RK_ROOT_DIR; anything else, unset $RK_ROOT_VAR."
   fi
 fi
@@ -665,7 +665,11 @@ fi
 # manifest records (bin/package writes it when it signs with the release
 # identity), which the install record keeps: an install is held to it here,
 # as the doctor holds one later, so no app runs its doctor after an install.
-rki_recorded_pin="$(rki_manifest_field certificate_sha1 "$rki_pkg/manifest.json")"
+# A pin that can't be read isn't none, which would let any signature by.
+rki_recorded_pin="$(rki_manifest_field certificate_sha1 "$rki_pkg/manifest.json" && echo .)" && [[ "$rki_recorded_pin" == *. ]] \
+  || rk_die "$RK_ASSET's manifest couldn't be read; nothing was installed"
+rki_recorded_pin="${rki_recorded_pin%.}"
+rki_recorded_pin="${rki_recorded_pin%$'\n'}"
 if [[ -n "${RK_RELEASE_SHA1:-}" && -n "$rki_recorded_pin" && "$rki_recorded_pin" != "$RK_RELEASE_SHA1" ]]; then
   rk_die "$RK_ASSET's manifest records the certificate $rki_recorded_pin, not the pinned $RK_RELEASE_SHA1; nothing was installed"
 fi
@@ -840,7 +844,7 @@ rki_needs_repair() {
 rki_repairs=""
 if [[ -z "$rki_from" ]] && ! $rki_force; then rki_repairs="$rki_damage"; fi
 if [[ -z "$rki_from" && -z "$rki_repairs" ]] && ! $rki_force \
-   && [[ "$rki_cur_commit" == "$rki_new_commit" && "$rki_cur_dirty" != "true" ]]; then
+   && [[ -n "$rki_new_commit" && "$rki_cur_commit" == "$rki_new_commit" && "$rki_cur_dirty" != "true" ]]; then
   rki_repairs="$(rki_needs_repair)"
   if [[ -z "$rki_repairs" ]] && ! $rki_preview; then
     rk_say "${rki_green}$RK_DISPLAY_NAME is up to date: $(rki_describe "$rki_cur_version" "$rki_cur_commit" "$rki_cur_dirty")${rki_nc}"
@@ -1061,10 +1065,10 @@ for rki_p in ${rki_retired[@]+"${rki_retired[@]}"}; do
   rki_dest="$RK_ROOT_DIR/$rki_p"
   [[ -e "$rki_dest" || -L "$rki_dest" ]] || continue
   rki_linked=false
-  rki_up="$(dirname "$rki_dest")"
+  rki_up="${rki_dest%/*}"
   while [[ "$rki_up" == "$RK_ROOT_DIR"/* ]]; do
     [[ ! -L "$rki_up" ]] || rki_linked=true
-    rki_up="$(dirname "$rki_up")"
+    rki_up="${rki_up%/*}"
   done
   if $rki_linked; then
     rk_step "Left $rki_p, which $RK_DISPLAY_NAME no longer installs: a folder above it is a link"

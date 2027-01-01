@@ -167,7 +167,7 @@ rk_settings_shared() {
 rk_settings_app_root() {
   local rksa_dir
   if [[ -n "${RK_ROOT:-}" ]]; then printf '%s' "$RK_ROOT"; return 0; fi
-  rksa_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  rksa_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" && [[ -n "$rksa_dir" ]] || return 1
   [[ "$rksa_dir" == */vendor/ReleaseKit/scripts ]] || return 0
   printf '%s' "${rksa_dir%/vendor/ReleaseKit/scripts}"
 }
@@ -194,10 +194,9 @@ rk_settings_own_root() {
 # script runs from. Under the working directory only in ReleaseKit's own
 # checkout without RK_ROOT, as before. Usage: rk_settings_app_path PATH
 rk_settings_app_path() {
-  local rksp_root
   if [[ "$1" == /* ]]; then printf '%s' "$1"; return 0; fi
-  rksp_root="$(rk_settings_app_root)"
-  printf '%s/%s' "${rksp_root:-$PWD}" "$1"
+  rk_ask rk_settings_app_root || return 1
+  printf '%s/%s' "${rk_answer:-$PWD}" "$1"
 }
 
 # The shared names (rk_settings_shared) from the install.app.sh of the app
@@ -258,15 +257,14 @@ rk_install_app_pins() {
 # Usage: rk_settings_file ROOT
 rk_settings_file() { [[ -z "$1" ]] || printf '%s/releasekit.conf' "$1"; }
 
-# Prints the setting's value from ROOT's releasekit.conf, or its default.
-# Usage: rk_setting KEY ROOT
+# Prints the setting's value from ROOT's releasekit.conf, or its default; 1 when the
+# conf can't be read. Usage: rk_setting KEY ROOT
 rk_setting() {
-  local key="$1" conf value="" line default="" rks_known=()
-  conf="$(rk_settings_file "$2")"
+  local key="$1" conf="${2:+$2/releasekit.conf}" value="" line default="" rks_known=()
   if [[ -f "$conf" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
-      [[ "$line" == "$key="* ]] && value="${line#*=}"
-    done < "$conf"
+      if [[ "$line" == "$key="* ]]; then value="${line#*=}"; fi
+    done < "$conf" || return 1
   fi
   while IFS=$' \t\n' read -r -a rks_known; do
     if [[ "${rks_known[0]-}" == "$key" ]]; then default="${rks_known[1]-}"; fi

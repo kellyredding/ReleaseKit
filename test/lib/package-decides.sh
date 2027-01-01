@@ -89,11 +89,12 @@ decided_tools() {
     printf '%s' "${tr_text//[[:space:]]/}"
   }
   # make is asked only why a gate wouldn't run as written, into a file of its
-  # own; with nothing to say it isn't asked, so a record's make is the real one.
-  if [ -n "$given_why" ]; then make() { printf '%s\n' "$given_why" >"$RK_GATE_WHY"; }; fi
+  # own. A record holds the real one, found on PATH, where it is never started.
+  make() { printf '%s\n' "$given_why" >"$RK_GATE_WHY"; }
+  command() { if [ "$*" = "-v make" ]; then type -P make; else builtin command "$@"; fi; }
   mktemp() {
     case "$*" in
-      */releasekit-gate-why.*) [ -n "$given_why" ] && echo "$rkt_tmp/why" ;;
+      */releasekit-gate-why.*) echo "$rkt_tmp/why" ;;
       */sample-tool-package.*) echo "$rkt_tmp/log" ;;
       *) command mktemp "$@" ;;
     esac

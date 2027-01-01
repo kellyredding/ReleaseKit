@@ -232,13 +232,16 @@ rk_account_home() {
 # at its own length, or all after it would move. Usage: rk_remove_build_paths ARTIFACT
 rk_remove_build_paths() {
   local file from said home folders
-  home="$(rk_account_home)"
+  rk_ask rk_account_home || rk_die "this account's home folder couldn't be looked up, so it can't be taken out of ${1##*/}"
+  home="$rk_answer"
   # Each as it is named and as it is on disk.
   folders="$(for folder in "${RK_ROOT:-}" "$home" "${HOME:-}"; do
     [[ "$folder" == /?*/?* && -d "$folder" ]] || continue
     printf '%s\n' "${folder%/}"
     (cd -P "$folder" && pwd -P)
-  done)"
+  done; echo .)"
+  [[ "$folders" == *. ]] || rk_die "the folders ${1##*/} was built in couldn't be listed, so they can't be taken out of it"
+  folders="${folders%.}"
   rk_list_programs "$1"
   for file in ${rk_listed[@]+"${rk_listed[@]}"}; do
     from="$file"
@@ -392,12 +395,18 @@ rk_check_program_list() {
 # bundle (a bundle's nested code goes with its bundle): from the releasekit.conf
 # at the root rk_settings_app_root finds, RK_ROOT, else the app this copy is
 # vendored into, so a vendored sign.sh run without RK_ROOT signs and verifies
-# as bin/package does.
+# as bin/package does. Ends the shell when it can't be read: "no" would sign without
+# the runtime, and the check after it, losing the same answer, would pass that.
 rk_runtime_wanted() {
-  case "$(rk_setting hardened_runtime "$(rk_settings_app_root)")" in
+  local root="${RK_ROOT:-}"
+  if [[ -n "$root" ]] || { rk_ask rk_settings_app_root && root="$rk_answer"; }; then
+    rk_ask rk_setting hardened_runtime "$root" || true
+  fi
+  case "$rk_answer" in
     all) return 0 ;;
     bundles) [[ "$1" == bundle ]] ;;
-    *) return 1 ;;
+    none) return 1 ;;
+    *) echo "${0##*/}: the app's hardened_runtime setting couldn't be read, so nothing more was signed or checked" >&2; exit 1 ;;
   esac
 }
 
@@ -440,6 +449,20 @@ rk_entitlements_for() {
   for word in ${RK_ENTITLEMENTS:-}; do
     if [[ "${word%%=*}" == "$1" ]]; then rk_entitlements_path "${word#*=}"; return 0; fi
   done
+}
+
+# The same for what is at PATH, signed as IDENTIFIER (its own when that is empty), into
+# rk_answer; ends the shell when it can't be told, as code signed without its
+# entitlements still verifies. Usage: rk_entitlements_of PATH IDENTIFIER
+rk_entitlements_of() {
+  local id="$2"
+  rk_answer=""
+  [[ -n "${RK_ENTITLEMENTS:-}" ]] || return 0
+  if [[ -n "$id" ]] || { rk_ask rk_code_identifier "$1" && id="$rk_answer"; }; then
+    if rk_ask rk_entitlements_for "$id"; then return 0; fi
+  fi
+  echo "${0##*/}: the entitlements RK_ENTITLEMENTS gives ${1##*/} couldn't be read, so nothing more was signed or checked" >&2
+  exit 1
 }
 
 # Whether TEXT is printable ASCII, spaces, tabs and newlines alone, byte by
@@ -492,7 +515,8 @@ rk_check_signed() {
   # Entitlements RK_ENTITLEMENTS gives it, as they were signed in.
   if [[ -n "${RK_ENTITLEMENTS:-}" ]] && $has; then
     local file signed wanted
-    file="$(rk_entitlements_for "${id:-$(rk_code_identifier "$path")}")"
+    rk_entitlements_of "$path" "$id"
+    file="$rk_answer"
     if [[ -n "$file" ]]; then
       signed="$(codesign -d --entitlements - --xml "$path" 2>/dev/null | plutil -convert xml1 -o - - 2>/dev/null || true)"
       wanted="$(plutil -convert xml1 -o - "$file" 2>/dev/null || true)"

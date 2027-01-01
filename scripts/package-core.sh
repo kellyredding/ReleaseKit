@@ -460,7 +460,9 @@ fi
 # person's status.showUntrackedFiles=no would hide them.
 rkp_began_on="$(git rev-parse HEAD)"
 rkp_dirty=false
-[[ -n "$(git status --porcelain --untracked-files=normal)" ]] && rkp_dirty=true
+rk_ask git status --porcelain --untracked-files=normal \
+  || rk_die "git couldn't say whether the working tree has changes; nothing was packaged or signed."
+[[ -z "$rk_answer" ]] || rkp_dirty=true
 if ! $rkp_local && $rkp_dirty; then
   rk_die "the working tree has changes. Commit them, or use --local."
 fi
@@ -528,7 +530,8 @@ rk_gate_check() {
 # time, a gate to run or none: a variable the Makefile names may be read by a
 # build's make too, a job of RK_PACKAGE_JOBS or one rk_build runs itself, which
 # a record trusted for its gate never covers.
-rkp_gate_why="$(rk_gate_why)"
+rk_ask rk_gate_why || rk_die "make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged or signed."
+rkp_gate_why="$rk_answer"
 [[ -z "$rkp_gate_why" ]] || rk_die "the checks wouldn't run as their Makefile says: $rkp_gate_why, then package again."
 
 # Local builds sign with the release identity whenever op is installed, and
@@ -930,10 +933,12 @@ done
 # commit the checkout is on now, when that moved, and each file git says isn't
 # that commit's, untracked ones included, as a gate's record reads the tree;
 # nothing when both are as they were. 1 when git can't say.
+# shellcheck disable=SC2329 # run by rk_ask below
 rkp_tree_changes() {
   local rkp_now rkp_files
   rkp_now="$(git rev-parse HEAD)" || return 1
-  rkp_files="$(git status --porcelain --untracked-files=normal)" || return 1
+  rk_ask git status --porcelain --untracked-files=normal || return 1
+  rkp_files="$rk_answer"
   [[ "$rkp_now" == "$rkp_began_on" ]] || printf '    now on commit %s\n' "${rkp_now:0:12}"
   [[ -z "$rkp_files" ]] || printf '%s\n' "$rkp_files" | sed 's/^/    /'
 }
@@ -949,8 +954,9 @@ rkp_tree_changes() {
 # what was built is neither's. One that began with changes is marked so already,
 # and signed as it is asked to be, since its builder knew.
 if ! $rkp_dirty; then
-  rkp_changes="$(rkp_tree_changes)" \
+  rk_ask rkp_tree_changes \
     || rk_die "git couldn't read the checkout again after the build; nothing was packaged or signed."
+  rkp_changes="$rk_answer"
   if [[ -n "$rkp_changes" ]] && { ! $rkp_local || [[ "$rkp_sign" == op ]]; }; then
     rk_die "the checkout changed while it was being built, so what was built isn't commit $rkp_commit; nothing was packaged or signed. Since it began:"$'\n'"$rkp_changes"$'\n'"  Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it."
   elif [[ -n "$rkp_changes" ]]; then
@@ -1025,13 +1031,13 @@ done
 # The app's own fields: one a line, each "key": <one line of JSON>.
 rkp_fields=()
 if declare -F rk_manifest_fields >/dev/null; then
+  # Ended by a line of its own (rk_list_whole), which the hook's status decides.
   set +e
-  rkp_field_text="$(set -e; rk_manifest_fields "$rkp_version")"
+  rkp_field_text="$( (set -e; rk_manifest_fields "$rkp_version"); rkp_status=$?; (( rkp_status != 0 )) || printf '\n.'; exit "$rkp_status")"
   rkp_status=$?
   set -e
-  (( rkp_status == 0 )) || rk_die "the app's own manifest fields failed; nothing was packaged."
-  while IFS= read -r rkp_line; do
-    [[ -n "$rkp_line" ]] || continue
+  if (( rkp_status != 0 )) || ! rk_list_whole "$rkp_field_text"; then rk_die "the app's own manifest fields failed; nothing was packaged."; fi
+  for rkp_line in ${rk_listed[@]+"${rk_listed[@]}"}; do
     [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
       || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
     case "${BASH_REMATCH[1]}" in
@@ -1039,7 +1045,7 @@ if declare -F rk_manifest_fields >/dev/null; then
         rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
     esac
     rkp_fields+=("${rkp_line%,}")
-  done <<<"$rkp_field_text"
+  done
 fi
 
 printf '%s\n' "$rkp_version" > "$rkp_stage/VERSION"

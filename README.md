@@ -224,6 +224,12 @@ An app moving from 0.11 changes what this touches:
 - **An `install.app.sh` that can't be read whole is refused** ("The installer"),
   where a syntax error, an `exit` at its top level or a reading that failed passed
   for an installer that pins nothing. An app takes such an `exit` out.
+- **An answer that never came is a refusal,** where 0.11 took silence for a good
+  one: `git` failing to say what changed, `gh` saying nothing of a release, a
+  setting or an installed manifest that can't be read. Packaging, signing, a
+  release, an install and a device push stop and say so, or build again. An app
+  changes nothing, unless a test's stand-in `git` fails at `git status` or its
+  stand-in `gh` answers `release view` with nothing.
 - **A bundle whose code can't all be listed is refused** ("Signing"), by the
   signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
   what it had found, and so is a program `otool` can't read. An app changes

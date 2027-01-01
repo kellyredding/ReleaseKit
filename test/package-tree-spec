@@ -34,7 +34,8 @@ export RKT_SDK_ID=none
 # checkout as someone else's would be, rk_after_build with RKT_DURING_AFTER, and,
 # with RKT_KEY_SOURCE, a key source that logs what it is told and refuses. As a
 # program or a bundle is copied into the archive folder, before what
-# RK_STAGED_PATHS names is, RKT_DURING_CP or RKT_DURING_COPY runs there.
+# RK_STAGED_PATHS names is, RKT_DURING_CP or RKT_DURING_COPY runs there. With
+# RKT_GIT_MUTE, git can't say what changed.
 #
 # RKT_BUNDLE is an app it names too. Each thing it names has the record a shared
 # build leaves, but for RKT_NOT_BUILT, the one thing it then names and doesn't build.
@@ -63,7 +64,13 @@ printf '%s\n' \
   'ditto() { case "${2:-}" in *-stage.*/*.app) eval "${RKT_DURING_COPY:-:}" ;; esac; rkt_tree_ditto "$@"; }' \
   'if declare -F git >/dev/null; then' \
   '  eval "rkt_tree_$(declare -f git)"' \
-  '  git() { case "$*" in "rev-parse HEAD" | "status "*) command git "$@" ;; *) rkt_tree_git "$@" ;; esac; }' \
+  '  git() {' \
+  '    case "$*" in' \
+  '      "status "*) [ -z "${RKT_GIT_MUTE:-}" ] || return 1; command git "$@" ;;' \
+  '      "rev-parse HEAD") command git "$@" ;;' \
+  '      *) rkt_tree_git "$@" ;;' \
+  '    esac' \
+  '  }' \
   'fi' \
   '# What another build of the checkout does to RKT_BUNDLE as it is copied: begins,' \
   '# takes it away, ends by hand or under another package, or cleans.' \
@@ -144,6 +151,10 @@ package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" -- --out "$out"
 rkt_check "...that file there before it began: refused as any tree with changes is" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the working tree has changes. Commit them, or use --local." && nothing_made'
 git -C "$app" config --unset status.showUntrackedFiles
+
+release_package RKT_GIT_MUTE=1
+rkt_check "git failing to say whether anything changed: refused, never taken for a clean checkout" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: git couldn'"'"'t say whether the working tree has changes; nothing was packaged or signed." && nothing_made'
 
 echo "package-core: a local package whose checkout changes while it is being built"
 

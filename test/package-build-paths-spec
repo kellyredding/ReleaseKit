@@ -153,6 +153,7 @@ removes() {
   rkt_run "$rkt_tmp" env RK_ROOT="$app" "$1" -c '
     set -euo pipefail
     rk_die() { echo "refused: $*" >&2; exit 1; }
+    . "$0/scripts/settings.sh"
     . "$0/scripts/artifacts.sh"
     rk_remove_build_paths "$1"' "$rkt_root" "$2"
 }

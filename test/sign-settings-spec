@@ -308,6 +308,18 @@ if bundles_here; then
     # shellcheck source=/dev/null # as above
     . "$RKT_SCRIPTS/sign.sh"
     rk_die() { echo "$*" >&2; exit 1; }
+    rkt_asks_runtime() { if rk_runtime_wanted binary; then echo wanted; else echo unwanted; fi; }
+    rkt_asks_entitlements() {
+      local rkt_given
+      rk_entitlements_of "$rkt_tmp/asked/plain" ""
+      rkt_given="${rk_answer-}"
+      echo "given ${rkt_given##*/}"
+    }
+    for rkt_files in all 16 12 11 10 9 8 7 6 4; do
+      rkt_within "$rkt_files" rkt_asks_runtime
+      rkt_within "$rkt_files" rkt_asks_entitlements
+    done
+    unset RK_ENTITLEMENTS
     rk_settings_own_root() { :; }
     rk_settings_check() { :; }
     rk_entitlements_check() { :; }
@@ -324,7 +336,9 @@ if bundles_here; then
   mkdir -p "$few/Contents/MacOS" "$few/Contents/Helpers" "$few/Contents/Frameworks/Inner.framework"
   tiny_plist Few com.example.sample-tool.few APPL >"$few/Contents/Info.plist"
   for piece in MacOS/Few Helpers/few-helper Frameworks/Inner.framework/Inner; do printf '\xcf\xfa\xed\xfe its text\0.\0more\0' >"$few/Contents/$piece"; done
-  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool -- rkt_few_files "$few"
+  printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool RK_ROOT="$rkt_tmp/root" \
+    RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements" -- rkt_few_files "$few"
   # Every answer to COMMAND is WHOLE or a refusal, and there are both. Usage: whole_or_refused COMMAND WHOLE
   whole_or_refused() {
     test "$(grep -c "^all: $1 $2\$" "$rkt_tmp/out")" = 1 && grep -q "^4: $1 refused\$" "$rkt_tmp/out" \
@@ -333,6 +347,8 @@ if bundles_here; then
   rkt_check "few files left to open: signs the three pieces and then the bundle, or nothing is taken for signed" \
     whole_or_refused rk_sign "piece piece piece piece"
   rkt_check "...verification looks at all four, or refuses" whole_or_refused rk_check_bundle_signed "piece piece piece piece"
+  rkt_check "...the hardened runtime asked for is never read as not asked for" whole_or_refused rkt_asks_runtime wanted
+  rkt_check "...nor the entitlements given as none" whole_or_refused rkt_asks_entitlements "given jit.entitlements"
 fi
 
 echo "sign.sh, what it refuses of the app's settings"

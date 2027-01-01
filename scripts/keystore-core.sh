@@ -144,7 +144,7 @@ fi
 
 export "$RK_KEYSTORE_FILE_VAR=$rkks_keystore" "$RK_KEYSTORE_PASSWORD_VAR=$rkks_password"
 # The build and its plugins get the key, not the 1Password session that fetched it.
-while IFS= read -r rkks_name; do unset "$rkks_name"; done < <(compgen -e | grep '^OP_' || true)
+for rkks_name in ${!OP_@}; do unset "$rkks_name"; done
 
 # In a subshell under set -e, never in a ||, so a failing command ends the
 # hook there.

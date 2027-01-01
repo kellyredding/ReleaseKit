@@ -41,7 +41,7 @@ rk_gate_head() {
   rkg_commit="$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || rkg_commit=""
   rkg_tree="$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" || rkg_tree=""
   if ! rk_gate_is_head "$rkg_commit $rkg_tree" \
-     || [[ -n "$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null || echo unreadable)" ]]; then
+     || [[ "$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo .)" != . ]]; then
     echo -
   else
     echo "$rkg_commit $rkg_tree"
@@ -98,11 +98,12 @@ rk_gate_toolchain() {
 # always 1. A make that ends well without running that target would pass every
 # gate unrun too (v in MAKEFLAGS prints its version and stops), so that is a why;
 # one that fails without running it is a Makefile that has none, and says nothing,
-# while one that fails having emptied the file ran it, and it couldn't answer.
+# while one that fails having emptied the file ran it, and it couldn't answer. 1
+# when it can't ask.
 rk_gate_why() {
   local rkg_file rkg_why="" rkg_change="" rkg_failed=false
   local rkg_unrun="make ran nothing when asked how it would run them"
-  rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-why.XXXXXX")" || return 0
+  rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-why.XXXXXX")" && [[ -n "$rkg_file" ]] || return 1
   printf '%s\n' "$rkg_unrun" "Unset MAKEFLAGS" >"$rkg_file"
   RK_GATE_WHY="$rkg_file" make --no-print-directory -s releasekit-gate-why </dev/null >/dev/null 2>&1 || rkg_failed=true
   { IFS= read -r rkg_why || true; IFS= read -r rkg_change || true; } <"$rkg_file"
@@ -137,7 +138,8 @@ rk_gate_trusted() {
   local rkg_target="$1" rkg_head="$2" rkg_kit="$3" rkg_toolchain="$4" rkg_since="${5:-0}"
   local rkg_store rkg_dir rkg_file
   rk_gate_trusted_commit=""
-  rk_gate_is_head "$rkg_head" || return 1
+  # No toolchain is one that couldn't be read, never the one a record holds.
+  rk_gate_is_head "$rkg_head" && [[ -n "$rkg_toolchain" ]] || return 1
   rkg_store="$(rk_gate_store)"
   rkg_dir="$rkg_store/trees/${rkg_head#* }"
   for rkg_file in "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; do

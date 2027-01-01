@@ -269,9 +269,17 @@ rkr_main="${RK_RELEASE_BRANCH:-main}"
 rkr_branch="$(git rev-parse --abbrev-ref HEAD)"
 [[ "$rkr_branch" == "$rkr_main" ]] \
   || rk_die "releases are made from $rkr_main (currently on $rkr_branch). Merge into $rkr_main, then release from it."
-[[ -z "$(git status --porcelain)" ]] || rk_die "the working tree has changes. Commit them, then release again."
+# What git says isn't the commit's, into rk_answer.
+rkr_tree_changes() {
+  rk_ask git status --porcelain || rk_die "git couldn't say whether the working tree has changes, so nothing was tagged or published."
+}
+rkr_tree_changes
+# shellcheck disable=SC2031 # set in this shell, by the line above
+[[ -z "$rk_answer" ]] || rk_die "the working tree has changes. Commit them, then release again."
 git fetch -q origin "$rkr_main" --tags
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse "origin/$rkr_main")" ]] \
+# Two answers lost are as alike as two that agree.
+rkr_head="$(git rev-parse HEAD)"
+[[ -n "$rkr_head" && "$rkr_head" == "$(git rev-parse "origin/$rkr_main")" ]] \
   || rk_die "$rkr_main is not origin/$rkr_main. Pull, or push what is unpushed, and release again."
 [[ -s "$release_notes" ]] \
   || rk_die "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
@@ -295,7 +303,6 @@ bash scripts/check-disclosure.sh --release </dev/null >&2 \
 
 # --- What an earlier run of this version already did ------------------------
 
-rkr_head="$(git rev-parse HEAD)"
 rkr_tag_commit="$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)"
 if [[ -n "$rkr_tag_commit" && "$rkr_tag_commit" != "$rkr_head" ]]; then
   rk_die "$tag already exists at ${rkr_tag_commit:0:12}, not this commit (${rkr_head:0:12}). Bump VERSION first."
@@ -353,11 +360,11 @@ fi
 rkr_release_state=none
 if rkr_found="$(gh release view "$tag" --repo "$RK_REPO" --json isDraft,assets \
                   --jq '"\(.isDraft) \([.assets[] | select(.state == "uploaded") | .name] | sort | join(" "))"' 2>&1)"; then
-  if [[ "$rkr_found" == "false $RK_ASSET $RK_ASSET.sha256" ]]; then
-    rkr_release_state=complete
-  else
-    rkr_release_state=partial
-  fi
+  case "$rkr_found" in
+    "false $RK_ASSET $RK_ASSET.sha256") rkr_release_state=complete ;;
+    true* | false*) rkr_release_state=partial ;;
+    *) rk_die "could not look up the $tag release: gh said ${rkr_found:-nothing}" ;;
+  esac
 elif [[ "$rkr_found" != "release not found" ]]; then
   rk_die "could not look up the $tag release: $rkr_found"
 fi
@@ -418,7 +425,8 @@ else
   # what it runs itself as it trusts a record. Asked every time, a gate to run
   # or none: a variable the Makefile names may be read by the package's build
   # too, which a record trusted for its gate never covers.
-  rkr_gate_why="$(rk_gate_why)"
+  rk_ask rk_gate_why || rk_die "make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged."
+  rkr_gate_why="$rk_answer"
   [[ -z "$rkr_gate_why" ]] || rk_die "the checks wouldn't run as their Makefile says: $rkr_gate_why, then release again."
   # A gate that passed on this very tree (and commit, for one trusted by
   # commit), by its record, isn't run again; --fresh trusts none. bin/package
@@ -468,8 +476,8 @@ else
     rm -rf "${rkr_logs:?}"
     # A check that writes into the tree would make packaging refuse it, so name
     # the file here rather than leave that refusal to explain itself.
-    [[ -z "$(git status --porcelain)" ]] \
-      || rk_die "the checks modified the working tree:"$'\n'"$(git status --short)"
+    rkr_tree_changes
+    [[ -z "$rk_answer" ]] || rk_die "the checks modified the working tree:"$'\n'"$rk_answer"
   fi
 
   # The preflight has run: bin/package, this script's own child, skips it, and

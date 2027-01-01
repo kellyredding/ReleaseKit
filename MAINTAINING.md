@@ -436,6 +436,12 @@ says how in its README commit.
   sources it, and its `FETCH` runs in the wait's own shell, where a plain
   local would hide the script's variable of that name. `test/op-ask-spec`
   holds each rule.
+- One answer whose being empty would let something be signed, shipped or removed
+  is asked for by `rk_ask` (`settings.sh`), which fails where nothing came back: a
+  `$( )` bash has no pipe to open for is empty with status 0 (MEASURED, bash 3.2
+  and 5.3). For the same reason a list ends by a line of its own, ".", and two
+  answers are never found alike unless the first is there. `rk_ask` is for a
+  command, never a hook: `set -e` is off in what it runs.
 - A caller maps a setting onto the wait's `RK_OP_` inputs in a local with the
   default written out, `local RK_OP_WAIT="${RK_SIGNING_WAIT-120}"`, never a
   bare `local RK_OP_WAIT`: MEASURED (`/bin/bash` 3.2), a bare local with no

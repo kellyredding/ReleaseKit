@@ -100,12 +100,12 @@ rk_sign() (
 
   # Usage: rks_sign_one IDENTITY PATH KIND IDENTIFIER <codesign options>...
   rks_sign_one() {
-    local identity="$1" path="$2" kind="$3" id="$4" opts=() entitlements
+    local identity="$1" path="$2" kind="$3" id="$4" opts=()
     shift 4
     if rk_runtime_wanted "$kind"; then
       opts+=(--options runtime)
-      entitlements="$(rk_entitlements_for "${id:-$(rk_code_identifier "$path")}")"
-      [[ -z "$entitlements" ]] || opts+=(--entitlements "$entitlements")
+      rk_entitlements_of "$path" "$id"
+      [[ -z "$rk_answer" ]] || opts+=(--entitlements "$rk_answer")
     fi
     [[ -z "$id" ]] || opts+=(--identifier "$id")
     codesign --force "$@" ${opts[@]+"${opts[@]}"} --sign "$identity" --timestamp=none "$path" 2>&1 \
@@ -154,7 +154,8 @@ rk_sign() (
   rks_kc_physical="$(cd "$rks_work" && pwd -P)/release-signing.keychain-db"
   # To the signing's end, the hooks it runs included; the caller's stays.
   rk_no_trace
-  rks_kcpass="$(/usr/bin/openssl rand -hex 24)"
+  rks_kcpass="$(/usr/bin/openssl rand -hex 24)" && [[ -n "$rks_kcpass" ]] \
+    || { rm -rf "${rks_work:?}"; echo "Nothing was signed: openssl made no password for the signing's own keychain." >&2; exit 1; }
 
   # A password reaches security on its standard input, never as an argument,
   # which every program on the machine can read in the process list meanwhile.

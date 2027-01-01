@@ -194,6 +194,7 @@ touch -t 202601030000 "$app/src/Main.kt"
 # is set. Sets artifact, and installed, adb's words for installing it.
 # Usage: pushes STATE [NAME=VALUE]... [-- ARG...]
 pushed=0
+usual_path="$fakes:$PATH"
 pushes() {
   local state="$1" envs=() runner log
   shift
@@ -219,7 +220,7 @@ pushes() {
   rkt_status=0
   (
     cd "${rkt_cwd:-$app}" || exit 125
-    export RKT_ARTIFACT="$artifact" PATH="$fakes:$PATH" ${envs[@]+"${envs[@]}"}
+    export RKT_ARTIFACT="$artifact" PATH="$usual_path" ${envs[@]+"${envs[@]}"}
     exec "${runner[@]}" "$@"
   ) >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
 }
@@ -292,6 +293,14 @@ rkt_check "a build older than its sources: builds again, saying why" \
   eval 'test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: it is older than its sources"'
 rkt_check "a build older than its sources: installs the new one" called adb "$installed"
 
+mkdir -p "$rkt_tmp/blind" "$rkt_tmp/mute"
+printf '%s\n' '#!/bin/dash' 'exit 1' >"$rkt_tmp/blind/find"
+printf '%s\n' '#!/bin/dash' ':' >"$rkt_tmp/mute/shasum"
+chmod +x "$rkt_tmp/blind/find" "$rkt_tmp/mute/shasum"
+pushes current PATH="$rkt_tmp/blind:$usual_path"
+rkt_check "a build whose sources can't be looked at: built again, never taken for current" \
+  eval 'status_is 0 && test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: its sources couldn'"'"'t all be looked at, so it may be older than them"'
+
 pushes unsigned
 rkt_check "a current build signed with another key: builds again, saying why" \
   eval 'test "$(calls gradle)" = 1 && rkt_says "== building Example Tool: it isn'"'"'t signed with the release key"'
@@ -339,6 +348,9 @@ rkt_check "the device has this very build: checks the package's first file alone
 rkt_check "the device has this very build: still opens the app" called adb "$opened"
 pushes current RKT_ON_DEVICE="$(printf '%064d' 0)"
 rkt_check "the device has another build: installs this one" called adb "$installed"
+rkt_programs=1 pushes current PATH="$rkt_tmp/mute:$usual_path"
+rkt_check "neither build's checksum known: installs, never taken for the device's own" \
+  eval 'called adb "$installed" && rkt_not_says "already has this build"'
 pushes current RKT_INSTALL_STATUS=4
 rkt_check "the device refuses the install: exits with adb's status, opening nothing" \
   eval 'status_is 4 && ! called adb "$opened"'

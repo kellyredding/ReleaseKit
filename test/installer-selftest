@@ -129,16 +129,88 @@ ins_fakes="${PATH%%:*}"
 # No copy of a stand-in runs, so no process is one.
 ps() { :; }
 awk() { while read -r _; do :; done; }
+# The file tools unpack into an empty folder alone, and the installer's holds the
+# archive: unpacked beside it, and moved up.
+tar() {
+  [ "$#${1:-}${3:-}" = 4-xzf-C ] || { rkt_real tar "$@"; return; }
+  rkt_tool mkdir "$4/st-unpacked" && rkt_tool tar -xzf "$2" -C "$4/st-unpacked" || return
+  local st_f
+  for st_f in "$4/st-unpacked"/*; do rkt_tool mv "$st_f" "$4/${st_f##*/}" || return; done
+  rkt_tool rmdir "$4/st-unpacked"
+}
 EOF
 } >"$scratch/tools.sh"
+
+# What test/installer itself calls beside its tools, each in the very forms it
+# asks, and any other form the real one's. It starts what it tests as env -i
+# NAME=VALUE... COMMAND: the same environment and command, with no start for env.
+# The file tools list a folder or a file for its find and stat.
+cat >"$scratch/installer-tools.sh" <<'EOF'
+env() {
+  [ "${1:-}" = -i ] || { rkt_real env "$@"; return; }
+  shift
+  (
+    for st_name in $(compgen -e); do unset "$st_name"; done
+    while [[ "${1:-}" == *=* ]]; do export "${1?}"; shift; done
+    exec "$@"
+  )
+}
+cat() {
+  [ $# = 0 ] || { rkt_real cat "$@"; return; }
+  local st_text=""
+  IFS= read -r -d '' st_text || true
+  printf '%s' "$st_text"
+}
+stat() {
+  case "${1:-} ${2:-}" in "-f %N %i %Fm" | "-f %i") ;; *) rkt_real stat "$@"; return ;; esac
+  local st_how="${2/\%N /}" st_named="" st_file st_line st_listed st_status=0
+  case "$2" in "%N "*) st_named=1 ;; esac
+  # The file tools follow a link to see what it is, so one to nothing is the real one's.
+  for st_file in "${@:3}"; do
+    [ ! -L "$st_file" ] || [ -e "$st_file" ] || { rkt_real stat "$@"; return; }
+  done
+  shift 2
+  for st_file in "$@"; do
+    if [ ! -e "$st_file" ] && [ ! -L "$st_file" ]; then
+      echo "stat: $st_file: stat: No such file or directory" >&2
+      st_status=1
+      continue
+    fi
+    st_listed="$(rkt_tool listed "%N	$st_how" "$st_file")" || return
+    while IFS= read -r st_line; do
+      case "$st_line" in ".	"*) echo "${st_named:+$st_file }${st_line#.	}" ;; esac
+    done <<<"$st_listed"
+  done
+  return "$st_status"
+}
+find() {
+  local st_line st_listed
+  case "$*" in
+    ". -exec stat -f %N %i %Fm {} +") rkt_tool listed '%N %i %Fm' . ;;
+    *" -type l" | *" -name installed-manifest.json -type f -print -quit" | *" -type d -name "*" -prune -print -quit")
+      st_listed="$(rkt_tool listed '%HT	%N' "$1")" || return
+      while IFS= read -r st_line; do
+        case "$2 $3|$st_line" in
+          "-type l|Symbolic Link	"*) ;;
+          "-name installed-manifest.json|Regular File	"*/installed-manifest.json) ;;
+          "-type d|Directory	"*/"${5:-}") ;;
+          *) continue ;;
+        esac
+        echo "$1/${st_line#*	./}"
+        [ "$2 $3" = "-type l" ] || return 0
+      done <<<"$st_listed" ;;
+    *) rkt_real find "$@" ;;
+  esac
+}
+EOF
 
 # Usage: st_run INSTALL-SH ARCHIVE [OPTION]...: test/installer on it, every run
 # of the installer sandboxed, what it says in $scratch/out; sets st_status.
 st_run() {
   local install_sh="$1" archive="$2"
   shift 2
-  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$here/installer" --install-sh "$install_sh" \
-    --archive "$archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" "$@"
+  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$here/installer" \
+    --install-sh "$install_sh" --archive "$archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" "$@"
   st_status="$rkt_status"
 }
 # Usage: st_sample INSTALL-SH [OPTION]...: the same, on the sample's archive.
@@ -237,6 +309,35 @@ for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helpe
     || { cat "$scratch/out" >&2; st_fail "--retired $st_path was not refused in the kit's line"; }
   [ "$(echo "$scratch"/tmp/*)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
 done
+
+# No case here moves a file a run should leave alone, so a stand-in that answered
+# with anything would pass them: each is held to the real tool on one folder.
+echo "installer-selftest: what the stand-ins say of a folder is what find and stat say"
+local st_same="$scratch/same"
+mkdir -p "$st_same/.local/bin" "$st_same/.tool/bin" "$st_same/Applications/A Viewer.app/Contents"
+echo a >"$st_same/.tool/bin/tool"
+echo b >"$st_same/.tool/installed-manifest.json"
+echo c >"$st_same/Applications/A Viewer.app/Contents/Info.plist"
+ln -s "$st_same/.tool/bin/tool" "$st_same/.local/bin/tool"
+ln -s nothing "$st_same/.local/bin/gone"
+# Whole seconds, which both print alike.
+command find "$st_same" -exec touch -h -t 202001010000.00 {} +
+cat >"$scratch/same.sh" <<'EOF'
+cd "$1"
+stat -f '%N %i %Fm' "$1/.tool/bin/tool" "$1/.local/bin/tool" "$1/Applications/A Viewer.app" "$1/absent" 2>/dev/null || echo "status $?"
+stat -f '%N %i %Fm' "$1/.local/bin/gone"
+stat -f %i "$1/.tool/bin/tool" "$1/.tool/installed-manifest.json"
+find . -exec stat -f '%N %i %Fm' {} + | LC_ALL=C sort
+find "$1" -type l | LC_ALL=C sort
+find "$1" -name installed-manifest.json -type f -print -quit
+find "$1" -type d -name "A Viewer.app" -prune -print -quit
+EOF
+rkt_run "$scratch" /bin/bash "$scratch/same.sh" "$st_same"
+local st_real
+st_real="$rkt_status $(<"$scratch/out")"
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same"
+[ "$rkt_status $(<"$scratch/out")" = "$st_real" ] \
+  || { printf '%s\n' "the real tools:" "$st_real" "the stand-ins:" >&2; cat "$scratch/out" >&2; st_fail "a stand-in for find or stat answers otherwise than the real one"; }
 }
 
 # --- A helper --------------------------------------------------------------------
@@ -427,7 +528,7 @@ cmp -s "$scratch/assembled.sh" "$curl_app/install.sh" || st_fail "st_with's inst
 # The app's vendored test, which reads how it fetches from its releasekit.conf.
 # Usage: st_curl [OPTION]...
 st_curl() {
-  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$curl_app/vendor/ReleaseKit/test/installer" \
+  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$curl_app/vendor/ReleaseKit/test/installer" \
     --install-sh "$curl_app/install.sh" --archive "$sample_archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" \
     --expect .sample-tool/bin/sample-tool --version-cmd .local/bin/sample-tool "$@"
   st_status="$rkt_status"

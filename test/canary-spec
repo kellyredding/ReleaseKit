@@ -3,99 +3,181 @@
 # `make releasekit-canary` (scripts/canary), from the copy vendored into the
 # sample app: the two canaries built for real, then a stand-in compiler behind
 # xcrun for what it says of each answer, and each way it could say a compiler
-# is not affected without having asked it.
+# is not affected without having asked it. Each run asks about two shapes, so
+# most hold a case in each.
 # Its parts run side by side (rkt_parts), each this spec again with RKT_PART
-# naming it, with a sample app of its own.
+# naming it, over one sample app and one set of stand-ins that none changes.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-canary-spec.XXXXXX")"
-pids="$rkt_tmp/pids"
-: >"$pids"
-# Only what a stand-in here started and wrote down, left running by a failure.
-stop_left() { local pid; while read -r pid; do kill -KILL "$pid" 2>/dev/null || true; done <"$pids"; }
+# Only what was started here and written down, left running by a failure.
+group=""
+stop_left() {
+  local pid pids
+  [ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null || true
+  for pids in "$rkt_tmp"/fake.*/pids; do
+    [ ! -f "$pids" ] || while read -r pid; do kill -KILL "$pid" 2>/dev/null || true; done <"$pids"
+  done
+}
 trap 'stop_left; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/waits.sh
+. "$here/lib/waits.sh"
+
+# What every part reads: the app, and the stand-ins, one program under each name
+# so that macOS looks at it once.
+if [ -z "${RKT_CANARY_SHARED:-}" ]; then
+  export RKT_CANARY_SHARED="$rkt_tmp/shared"
+  mkdir -p "$RKT_CANARY_SHARED/bin" "$RKT_CANARY_SHARED/slow-rm" "$RKT_CANARY_SHARED/early" "$RKT_CANARY_SHARED/ended-ps"
+  rkt_snapshot_for_app "$rkt_tmp/snapshot"
+  rkt_sandbox_home
+  rkt_sample_app "$rkt_tmp/snapshot" "$RKT_CANARY_SHARED/app"
+  # The rm of the PATH this was given, which the slow one hands over to.
+  RKT_RM="$(command -v rm)"
+  export RKT_RM
+  cat >"$RKT_CANARY_SHARED/bin/xcrun" <<'EOF'
+#!/bin/bash
+case "${0##*/}" in
+  # "swiftc" puts this file in place as the program built, to do what
+  # $RKT_FAKE/NAME.run says, after running $RKT_FAKE/NAME.build.
+  xcrun)
+    printf '%s\n' "$*" >>"$RKT_FAKE/calls"
+    [ "$1" = swiftc ] || exit 64
+    if [ "$2" = --version ]; then
+      [ ! -f "$RKT_FAKE/version.hang" ] || . "$RKT_FAKE/version.hang"
+      echo "${RKT_FAKE_XCRUN_SAYS-Apple Swift version 9.9 (stand-in)}"
+      echo "Target: what xcrun's says under its version"
+      exit 0
+    fi
+    out=""
+    while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done
+    name="${1##*/}"
+    name="${name%.swift}"
+    [ -f "$1" ] || { echo "error: no such file: $1" >&2; exit 1; }
+    [ ! -f "$RKT_FAKE/$name.run" ] || ln "$0" "$out"
+    [ ! -f "$RKT_FAKE/$name.build" ] || . "$RKT_FAKE/$name.build"
+    ;;
+  task-*) . "$RKT_FAKE/${0##*/}.run" ;;
+  # The `swift` on PATH beside it, the same compiler unless RKT_FAKE_SWIFT says.
+  swift)
+    [ "${RKT_FAKE_SWIFT-}" != mute ] || exit 1
+    echo "Apple Swift version ${RKT_FAKE_SWIFT:-9.9 (stand-in)}"
+    echo "Target: what this one says under it"
+    ;;
+  # Holds the removal of the canary's folder open until it is told to go on.
+  rm)
+    case "$*" in *releasekit-canary.*) echo removing 1<>"$RKT_WORD"; read -r -t 600 _ <>"$RKT_GO_ON" || true ;; esac
+    exec "$RKT_RM" "$@"
+    ;;
+  # Makes the canary's folder, then signals its group before it has the name.
+  mktemp)
+    case "$*" in *releasekit-canary.*) ;; *) exec /usr/bin/mktemp "$@" ;; esac
+    trap "" TERM
+    /usr/bin/mktemp "$@"
+    kill -TERM 0
+    ;;
+  # Signals its group once, itself too, before it looks.
+  ps)
+    if mkdir "$RKT_FAKE/looked" 2>/dev/null; then kill -TERM 0; fi
+    exec /bin/ps "$@"
+    ;;
+esac
+EOF
+  chmod +x "$RKT_CANARY_SHARED/bin/xcrun"
+  for name in bin/swift slow-rm/rm early/mktemp ended-ps/ps; do ln "$RKT_CANARY_SHARED/bin/xcrun" "$RKT_CANARY_SHARED/$name"; done
+  # The time as canary's own limit reads it, for a case that is to run out of
+  # it: real until what it runs has written down both its processes, and then
+  # far past any limit, so neither is ever up to how busy this machine is. From
+  # there it all but stands still, leaving one asked to stop all the time it
+  # needs, unless $RKT_FAKE/stubborn says it never will.
+  cat >"$RKT_CANARY_SHARED/RktClock.pm" <<'EOF'
+package RktClock;
+use strict;
+use warnings;
+use Time::HiRes ();
+my $real = \&Time::HiRes::time;
+my ($had, $at, $asked) = (written(), undef, 0);
+sub written { open my $pids, '<', $ENV{RKT_PIDS} or return 0; my $n = () = <$pids>; return $n; }
+no warnings 'redefine';
+*Time::HiRes::time = sub () {
+    my $now = $real->();
+    if (!defined $at) {
+        return $now if written() < $had + 2;
+        $at = $now;
+    }
+    $asked++ if -e "$ENV{RKT_FAKE}/stubborn";
+    return $at + 1_000_000 + 10 * $asked + ($now - $at) / 60;
+};
+1;
+EOF
+fi
 
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/canary-spec" real answers unknown limits stopping signals
+  rkt_parts "$here/canary-spec" real unknown answers limits signals
   rkt_done canary-spec
   exit
 fi
 
-rkt_snapshot_for_app "$rkt_tmp/snapshot"
-rkt_sandbox_home
-app="$rkt_tmp/app"
-rkt_sample_app "$rkt_tmp/snapshot" "$app"
+app="$RKT_CANARY_SHARED/app"
+bin="$RKT_CANARY_SHARED/bin"
 canary="$app/vendor/ReleaseKit/scripts/canary"
 own_tmp="$rkt_tmp/canary-tmp"
-mkdir -p "$own_tmp"
-
-# A stand-in xcrun: "swiftc" copies the program $fake/NAME.run into place, a
-# bash script of what the built canary does, after running $fake/NAME.build.
-bin="$rkt_tmp/bin"
-fake="$rkt_tmp/fake"
-mkdir -p "$bin"
-cat >"$bin/xcrun" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >>"$RKT_FAKE/calls"
-[ "$1" = swiftc ] || exit 64
-if [ "$2" = --version ]; then
-  [ ! -f "$RKT_FAKE/version.hang" ] || . "$RKT_FAKE/version.hang"
-  echo "${RKT_FAKE_XCRUN_SAYS-Apple Swift version 9.9 (stand-in)}"
-  echo "Target: what xcrun's says under its version"
-  exit 0
-fi
-out=""
-while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done
-name="${1##*/}"
-name="${name%.swift}"
-[ -f "$1" ] || { echo "error: no such file: $1" >&2; exit 1; }
-if [ -f "$RKT_FAKE/$name.run" ]; then
-  { echo '#!/bin/bash'; cat "$RKT_FAKE/$name.run"; } >"$out"
-  chmod +x "$out"
-fi
-[ ! -f "$RKT_FAKE/$name.build" ] || . "$RKT_FAKE/$name.build"
-EOF
-chmod +x "$bin/xcrun"
-# The `swift` on PATH beside it, the same compiler unless RKT_FAKE_SWIFT says.
-printf '%s\n' '#!/bin/dash' 'echo "Apple Swift version ${RKT_FAKE_SWIFT:-9.9 (stand-in)}"' \
-  'echo "Target: what this one says under it"' >"$bin/swift"
-chmod +x "$bin/swift"
+mkdir "$own_tmp" "$rkt_tmp"/fake.{1,2,3,4,5,6,7,8,9,10,11,12}
 
 fixed='echo "canary: fixed: a stand-in says so"'
 affected='echo "canary: affected: a stand-in says so"; exit 3'
 # A fresh stand-in: TUPLE and VAR are what each built canary does.
 # Usage: stand_ins [TUPLE [VAR]]
+fakes=0
 stand_ins() {
-  rm -rf "${fake:?}"
-  mkdir -p "$fake"
+  fakes=$((fakes + 1))
+  fake="$rkt_tmp/fake.$fakes"
+  pids="$fake/pids"
+  : >"$fake/calls"
+  : >"$pids"
   printf '%s\n' "${1-$fixed}" >"$fake/task-tuple.run"
   printf '%s\n' "${2-$fixed}" >"$fake/task-var.run"
-  : >"$pids"
 }
-# The canary against the stand-ins, its file descriptor 3 kept in $rkt_tmp/three.
+# COMMAND against the stand-ins, in the app, its file descriptor 3 kept in
+# $rkt_tmp/three. Usage: against [NAME=VALUE]... [--] COMMAND...
+against() {
+  cd "$app"
+  exec 3>"$rkt_tmp/three"
+  export PATH="$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp"
+  while [[ "$1" == *=* ]]; do export "${1?}"; shift; done
+  exec "$@"
+}
 # Usage: run_canary [NAME=VALUE]...
-run_canary() {
-  : >"$rkt_tmp/three"
-  rkt_run "$app" env PATH="$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp" "$@" \
-    bash -c 'exec 3>"$1"; exec "$2"' _ "$rkt_tmp/three" "$canary"
+run_canary() { rkt_run "$app" against "$@" bash "$canary"; }
+clock=(PERL5LIB="$RKT_CANARY_SHARED" PERL5OPT=-MRktClock)
+said() {
+  local line
+  while IFS= read -r line; do [ "$line" != "$1" ] || return 0; done <"$rkt_tmp/out"
+  return 1
 }
-said() { grep -qxF -- "$1" "$rkt_tmp/out"; }
 # The shape SHAPE is unknown, for WHY, the run no pass, and never called fixed.
 unknown() {
   test "$rkt_status" = 1 && rkt_says "canary: $1 shape: unknown: $2" && rkt_not_says "canary: $1 shape: fixed" \
     && rkt_says "canary: whether this Swift is affected isn't known for every shape, so this is no pass."
 }
+nothing_left() {
+  local folder
+  for folder in "$own_tmp"/releasekit-canary.*; do [ ! -e "$folder" ] || { echo "        left: $folder" >&2; return 1; }; done
+}
+
+rkt_waits_start
 
 # What a hung canary or compiler leaves: itself and a child in a process group of
-# its own, as a Swift program's is, each written down.
-hang='echo $$ >>"$RKT_PIDS"; set -m; sleep 600 & echo $! >>"$RKT_PIDS"; set +m; sleep 600'
-all_gone() {
-  local pid
-  while read -r pid; do ! kill -0 "$pid" 2>/dev/null || return 1; done <"$pids"
+# its own, as a Swift program's is, each written down, and then said. Every sleep
+# here far outlasts rkt_await: one left running must never end in time to pass.
+hang='echo $$ >>"$RKT_PIDS"; set -m; sleep 7200 & echo $! >>"$RKT_PIDS"; set +m; [ -z "${RKT_SAYS:-}" ] || echo running 1<>"$RKT_WORD"; sleep 7200'
+# Usage: gone COUNT: so many processes were written down, and none still runs.
+gone() {
+  local pid n=0
+  while read -r pid; do n=$((n + 1)); rkt_await rkt_ended "$pid" || return 1; done <"$pids"
+  test "$n" = "$1"
 }
-two_gone() { test "$(grep -c . "$pids")" = 2 && rkt_await all_gone; }
 
 part_real() {
 echo "releasekit-canary: this compiler's own answers"
@@ -104,9 +186,9 @@ rkt_run "$app" env TMPDIR="$own_tmp" make releasekit-canary
 sed 's/^/    /' "$rkt_tmp/out"
 rkt_check "both canaries build and run: each says fixed or affected, and it passes" \
   eval 'test "$rkt_status" = 0 && test "$(grep -cE "^canary: (tuple|var) shape: (fixed|affected): " "$rkt_tmp/out")" = 2 \
-    && grep -q "^canary: tuple shape: " "$rkt_tmp/out" && grep -q "^canary: var shape: " "$rkt_tmp/out"'
+    && rkt_says "canary: tuple shape: " && rkt_says "canary: var shape: "'
 rkt_check "...naming the Swift it asked" rkt_says "canary: Swift version "
-rkt_check "...leaving nothing under TMPDIR" test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name 'releasekit-canary.*')"
+rkt_check "...leaving nothing under TMPDIR" nothing_left
 
 # The var canary as shipped, but its shape's child raising RKT_RAISE first, as
 # a miscompiled program would crash.
@@ -116,7 +198,7 @@ rkt_run "$app" xcrun swiftc -swift-version 5 -O -wmo -o "$rkt_tmp/crashes" "$rkt
 rkt_check "(the var canary builds with a crash put in its shape)" \
   eval 'test "$rkt_status" = 0 && grep -q RKT_RAISE "$rkt_tmp/crashes.swift"'
 for crash in SEGV BUS ILL TRAP ABRT; do
-  rkt_run "$app" env RKT_RAISE="$(kill -l "$crash")" "$rkt_tmp/crashes"
+  RKT_RAISE="$(kill -l "$crash")" rkt_run "$app" "$rkt_tmp/crashes"
   rkt_check "the var shape crashing by SIG$crash: affected" \
     eval 'test "$rkt_status" = 3 && rkt_says "canary: affected: " && rkt_says "(it crashed)"'
 done
@@ -138,12 +220,9 @@ run_canary
 rkt_check "one affected: exit 0, saying which" \
   eval 'test "$rkt_status" = 0 && said "canary: tuple shape: affected: a stand-in says so" && said "canary: var shape: fixed: a stand-in says so"'
 rkt_check "...the affected one on file descriptor 3 too, past a gate's log" \
-  test "$(cat "$rkt_tmp/three")" = "    canary: tuple shape: affected: a stand-in says so"
-rkt_run "$app" env PATH="$bin:$PATH" RKT_FAKE="$fake" TMPDIR="$own_tmp" bash -c 'exec 3>&-; exec "$1"' _ "$canary"
-rkt_check "...and with no file descriptor 3 open, exit 0 all the same" test "$rkt_status" = 0
-
-rkt_run "$app" env PATH="$bin:$PATH" RKT_FAKE="$fake" TMPDIR="$own_tmp" /bin/bash "$canary"
-rkt_check "under the system's bash 3.2 too: the same answers" \
+  test "$(<"$rkt_tmp/three")" = "    canary: tuple shape: affected: a stand-in says so"
+rkt_run "$app" against /bin/bash -c 'exec 3>&-; . "$0"' "$canary"
+rkt_check "under the system's bash 3.2, with no file descriptor 3 open: exit 0, the same answers" \
   eval 'test "$rkt_status" = 0 && said "canary: Swift version 9.9 (stand-in)" && said "canary: tuple shape: affected: a stand-in says so"'
 }
 
@@ -151,23 +230,22 @@ part_unknown() {
 echo "releasekit-canary: never 'not affected' without an answer"
 
 stand_ins 'echo "canary: broken: a stand-in"; exit 1' "$affected"
-run_canary
-rkt_check "a broken canary: unknown, no pass, its words shown" \
-  eval 'unknown tuple "it exited 1" && said "    canary: broken: a stand-in"'
-rkt_check "...and the other still asked and said" said "canary: var shape: affected: a stand-in says so"
-rkt_run "$app" env PATH="$bin:$PATH" RKT_FAKE="$fake" TMPDIR="$own_tmp" make releasekit-canary
-rkt_check "...and make releasekit-canary fails with it" eval 'test "$rkt_status" != 0 && rkt_says "unknown: it exited 1"'
-stand_ins "$fixed" 'kill -SEGV $$'
-run_canary
-rkt_check "a canary that crashes: unknown" unknown var "it exited 139"
-stand_ins "$fixed; kill -SEGV \$\$" "$fixed; exit 1"
-run_canary
-rkt_check "one that says fixed and then fails: unknown, whatever it said" \
-  eval 'unknown tuple "it exited 139" && unknown var "it exited 1" && rkt_not_says "shape: fixed"'
-stand_ins 'exit 0'
+rkt_run "$app" against bash -c 'exec 3>&-; exec make releasekit-canary'
+rkt_check "a broken canary: unknown, its words shown" \
+  eval 'rkt_says "canary: tuple shape: unknown: it exited 1" && said "    canary: broken: a stand-in" && rkt_not_says "shape: fixed"'
+rkt_check "...and the other still asked and said, with no file descriptor 3 open" \
+  eval 'said "canary: var shape: affected: a stand-in says so" && rkt_says "so this is no pass."'
+rkt_check "...and make releasekit-canary fails with it" test "$rkt_status" != 0
+stand_ins 'exit 0' 'kill -TERM $PPID; exec sleep 7200'
 run_canary
 rkt_check "one that exits 0 saying nothing, as an emptied program would: unknown" \
   unknown tuple "it exited 0 without saying it is fixed"
+rkt_check "its time limit told to stop: ends by that signal, never read as out of time" \
+  eval 'unknown var "it exited 143" && rkt_not_says "did not finish within"'
+stand_ins "$fixed; kill -SEGV \$\$" "$fixed; exit 1"
+run_canary
+rkt_check "one that says fixed and then crashes or fails: unknown, whatever it said" \
+  eval 'unknown tuple "it exited 139" && unknown var "it exited 1" && rkt_not_says "shape: fixed"'
 stand_ins 'echo "canary: affected: a stand-in"' 'echo "canary: fixed: a stand-in"; exit 3'
 run_canary
 rkt_check "a status and words that disagree: unknown, either way round" \
@@ -179,196 +257,170 @@ rkt_check "a compile that fails, a program saying fixed left behind: unknown, ne
   eval 'unknown var "it did not compile" && said "    error: a stand-in failure"'
 rkt_check "...shown with the compiler's words alone, none of the script's own" \
   test "$(grep -c '^    ' "$rkt_tmp/out")" = 1
-stand_ins
-rm -f "${fake:?}/task-tuple.run"
-run_canary
-rkt_check "a compile that passes and leaves no program: unknown" unknown tuple "it did not compile"
-rkt_run "$app" env PATH="$rkt_tmp/none:/bin" TMPDIR="$own_tmp" /bin/bash -c \
-  'mkdir -p "$1" && ln -sf /usr/bin/mktemp /usr/bin/dirname /usr/bin/sed /usr/bin/grep "$1/" && exec "$2"' _ "$rkt_tmp/none" "$canary"
-rkt_check "no compiler to ask: both unknown" eval 'unknown tuple "it did not compile" && unknown var "it did not compile"'
-
+# A kit with the var canary's program gone, and no more in it than is read.
 missing="$rkt_tmp/missing"
-rkt_clone "$app" "$missing"
-rm -f "${missing:?}/vendor/ReleaseKit/Lint/Canary/task-var.swift"
+mkdir -p "$missing/scripts" "$missing/Lint/Canary"
+ln "$canary" "$missing/scripts/canary"
+ln "$app/vendor/ReleaseKit/Lint/Canary/task-tuple.swift" "$missing/Lint/Canary/task-tuple.swift"
 stand_ins
-rkt_run "$missing" env PATH="$bin:$PATH" RKT_FAKE="$fake" TMPDIR="$own_tmp" vendor/ReleaseKit/scripts/canary
+mv "$fake/task-tuple.run" "$fake/unused"
+rkt_run "$app" against bash "$missing/scripts/canary"
+rkt_check "a compile that passes and leaves no program: unknown" unknown tuple "it did not compile"
 rkt_check "a canary's program gone: unknown, never one answer fewer" \
-  eval 'unknown var "$(cd "$missing" && pwd)/vendor/ReleaseKit/Lint/Canary/task-var.swift is missing"'
+  eval 'unknown var "$(cd "$missing" && pwd)/Lint/Canary/task-var.swift is missing"'
+stand_ins
+mkdir "$rkt_tmp/none"
+ln -s /usr/bin/mktemp /usr/bin/dirname /usr/bin/sed /usr/bin/grep "$rkt_tmp/none/"
+rkt_run "$app" against PATH="$rkt_tmp/none:/bin" "$canary"
+rkt_check "no compiler to ask: both unknown" eval 'unknown tuple "it did not compile" && unknown var "it did not compile"'
 
 echo "releasekit-canary: the swift on PATH, which builds too"
 
 stand_ins
-run_canary RKT_FAKE_SWIFT="9.9 (another build)"
-rkt_check "another compiler's swift on PATH: both unknown, no pass, naming it" \
-  eval 'unknown tuple "the \`swift\` on PATH is Swift version 9.9 (another build), not the compiler asked" \
-    && unknown var "the \`swift\` on PATH is Swift version 9.9 (another build), not the compiler asked"'
-rkt_check "...and nothing built, its answer being for another" test "$(grep -c -- " -o " "$fake/calls")" = 0
-mkdir -p "$rkt_tmp/mute"
-printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/mute/swift"
-chmod +x "$rkt_tmp/mute/swift"
-stand_ins
-run_canary PATH="$rkt_tmp/mute:$bin:$PATH"
-rkt_check "a swift on PATH that says no version: unknown" \
-  unknown tuple "the \`swift\` on PATH is one that says no version, not the compiler asked"
-stand_ins
-run_canary RKT_FAKE_XCRUN_SAYS= PATH="$rkt_tmp/mute:$bin:$PATH"
+run_canary RKT_FAKE_XCRUN_SAYS= RKT_FAKE_SWIFT=mute
 rkt_check "neither compiler says a version: both unknown, never taken for the same" \
   eval 'unknown tuple "the \`swift\` on PATH is one that says no version, not the compiler asked" \
     && unknown var "the \`swift\` on PATH is one that says no version, not the compiler asked"'
 stand_ins
 run_canary RKT_FAKE_XCRUN_SAYS="Apple Swift version 9.9-dev (LLVM aaaa, Swift bbbb)" \
   RKT_FAKE_SWIFT="9.9-dev (LLVM cccc, Swift dddd)"
-rkt_check "two development snapshots, alike as far as -dev: unknown, naming the whole version" \
-  unknown tuple "the \`swift\` on PATH is Swift version 9.9-dev (LLVM cccc, Swift dddd), not the compiler asked"
+rkt_check "another compiler's swift on PATH, alike as far as -dev: both unknown, no pass, naming the whole version" \
+  eval 'unknown tuple "the \`swift\` on PATH is Swift version 9.9-dev (LLVM cccc, Swift dddd), not the compiler asked" \
+    && unknown var "the \`swift\` on PATH is Swift version 9.9-dev (LLVM cccc, Swift dddd), not the compiler asked"'
+rkt_check "...and nothing built, its answer being for another" test "$(grep -c -- " -o " "$fake/calls")" = 0
 }
 
 part_limits() {
-echo "releasekit-canary: a time limit"
+echo "releasekit-canary: a time limit, and how what hangs is stopped"
 
-stand_ins
-printf '%s\n' "$hang" >"$fake/task-tuple.build"
-run_canary RKT_CANARY_BUILD_LIMIT=5
-rkt_check "a compile that hangs: unknown once its time is up" unknown tuple "it did not compile within 5 s"
-rkt_check "...the compiler and its child stopped" two_gone
-rkt_check "...and the other shape still asked" said "canary: var shape: fixed: a stand-in says so"
 stand_ins "$fixed" "$hang"
-run_canary RKT_CANARY_RUN_LIMIT=5
-rkt_check "a canary that hangs: unknown once its time is up" unknown var "it did not finish within 5 s"
-rkt_check "...it and its child stopped" two_gone
-# "outlived" is written only by a stand-in left to sleep its minute out.
-stand_ins 'trap "" INT TERM; echo $$ >>"$RKT_PIDS"; sleep 60 & echo $! >>"$RKT_PIDS"; wait; : >"$RKT_FAKE/outlived"'
-run_canary RKT_CANARY_RUN_LIMIT=5
-rkt_check "one that ignores being asked to stop: killed, not waited out" \
-  eval 'unknown tuple "it did not finish within 5 s" && two_gone && test ! -e "$fake/outlived"'
-stand_ins "sleep 3; $fixed"
-run_canary RK_SANDBOX= RKT_CANARY_RUN_LIMIT=1
-rkt_check "outside the kit's specs, no variable shortens the limit" \
-  eval 'test "$rkt_status" = 0 && said "canary: tuple shape: fixed: a stand-in says so"'
-rkt_check "the limits as shipped: 120 s to compile, 30 s to run" \
-  grep -qx 'build_limit=120 run_limit=30' "$canary"
-}
-
-part_stopping() {
-echo "releasekit-canary: how what hangs is stopped"
-
-stand_ins
-printf '%s\n' 'echo $$ >>"$RKT_PIDS"; trap ": >\"\$RKT_FAKE/asked\"; exit 1" INT; sleep 600 & echo $! >>"$RKT_PIDS"; wait' \
+printf '%s\n' "$hang" >"$fake/task-tuple.build"
+run_canary "${clock[@]}" RK_SANDBOX= RKT_CANARY_BUILD_LIMIT=1 RKT_CANARY_RUN_LIMIT=1
+rkt_check "a compile that hangs: unknown once its 120 s are up, which no variable shortens outside the kit's specs" \
+  unknown tuple "it did not compile within 120 s"
+rkt_check "...the other shape still asked, and one that hangs as it runs: unknown once its 30 s are up, the same" \
+  unknown var "it did not finish within 30 s"
+rkt_check "...the compiler, the canary and their children stopped" gone 4
+# "outlived" is written only by a stand-in left to sleep its time out.
+stand_ins "$fixed" 'trap "" INT TERM; : >"$RKT_FAKE/stubborn"; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; wait; : >"$RKT_FAKE/outlived"'
+printf '%s\n' 'trap ": >\"\$RKT_FAKE/asked\"; exit 1" INT; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; wait' \
   >"$fake/task-tuple.build"
-run_canary RKT_CANARY_BUILD_LIMIT=5
+run_canary "${clock[@]}"
 rkt_check "asked with SIGINT before it is killed, which it can act on" \
-  eval 'unknown tuple "it did not compile within 5 s" && test -e "$fake/asked" && two_gone'
+  eval 'unknown tuple "it did not compile within 120 s" && test -e "$fake/asked"'
+rkt_check "one that ignores being asked to stop: killed, not waited out" \
+  eval 'unknown var "it did not finish within 30 s" && gone 4 && test ! -e "$fake/outlived"'
 stand_ins
-printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (trap "" INT; exec sleep 600) & echo $! >>"$RKT_PIDS"; wait' >"$fake/task-tuple.build"
-run_canary RKT_CANARY_BUILD_LIMIT=5
-rkt_check "a compiler that ends when asked, its child ignoring SIGINT: the child killed too" \
-  eval 'unknown tuple "it did not compile within 5 s" && two_gone'
-stand_ins
-printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (sleep 600 & echo $! >>"$RKT_PIDS"); sleep 600' >"$fake/task-tuple.build"
-run_canary RKT_CANARY_BUILD_LIMIT=5
-rkt_check "a child whose parent had gone, found by its group alone: stopped" \
-  eval 'unknown tuple "it did not compile within 5 s" && two_gone'
-stand_ins "$fixed" 'kill -TERM $PPID; sleep 60'
-run_canary
-rkt_check "its time limit told to stop: ends by that signal, never read as out of time" \
-  eval 'unknown var "it exited 143" && rkt_not_says "did not finish within"'
+printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (trap "" INT; exec sleep 7200) & echo $! >>"$RKT_PIDS"; wait' >"$fake/task-tuple.build"
+printf '%s\n' 'echo $$ >>"$RKT_PIDS"; (sleep 7200 & echo $! >>"$RKT_PIDS"); sleep 7200' >"$fake/task-var.build"
+run_canary "${clock[@]}"
+rkt_check "a compiler that ends when asked, its child ignoring SIGINT, and a child whose parent had gone: out of time" \
+  eval 'unknown tuple "it did not compile within 120 s" && unknown var "it did not compile within 120 s"'
+rkt_check "...the first child killed too, and the second found by its group alone" gone 4
 }
 
-# The script alone signalled, not its group, while it builds or asks a version:
-# the limit is a minute, and it ends well inside it.
-# Usage: signalled_alone SIGNAL WHILE
-signalled_alone() {
-  local running started
+# Starts COMMAND against the stand-ins in a process group of its own, and waits
+# for WORD from one. Sets running. Usage: started WORD [NAME=VALUE]... COMMAND...
+started() {
+  local word="$1"
+  shift
   set -m
-  (cd "$app" && exec env PATH="$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp" \
-    RKT_CANARY_BUILD_LIMIT=60 "$canary") >"$rkt_tmp/out" 2>&1 &
-  running=$!
+  (against RKT_SAYS=1 RKT_CANARY_BUILD_LIMIT=7200 "$@") >"$rkt_tmp/out" 2>&1 &
+  running=$! group=$!
   set +m
-  rkt_await eval 'test "$(grep -c . "$pids")" = 2'
-  # shellcheck disable=SC2034 # read by the eval'd check
-  started=$SECONDS
-  kill "-$1" "$running"
+  rkt_hears "$word" || true
+}
+# The script started ends long before its limit or what it runs would end it: one
+# that holds a signal until then is still going when the wait runs out. Sets
+# rkt_status.
+ends() {
+  local waited=0
+  rkt_await rkt_ended "$running" || waited=1
+  stop_left_running
   rkt_status=0
   wait "$running" 2>/dev/null || rkt_status=$?
-  rkt_check "$1 to it alone, $2: it ends at once, no pass" \
-    eval 'test "$rkt_status" != 0 && test "$((SECONDS - started))" -lt 30 && rkt_not_says "shape: fixed"'
-  rkt_check "$1 to it alone, $2: what it ran stopped, nothing left under TMPDIR" \
-    eval 'two_gone && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-canary.*")"'
+  ! rkt_ended "-$running" || group=""
+  test "$waited" = 0 && test "$rkt_status" != 0 && rkt_not_says "fixed"
 }
+stop_left_running() { rkt_ended "$running" || stop_left; }
 
 part_signals() {
 echo "releasekit-canary: stopped by a signal"
 
-# Stopped as a runner stops a job, or Ctrl-C a terminal: its whole group, make
-# and all, which then signals its recipe a second time.
-for signal in TERM INT; do
-  stand_ins
-  printf '%s\n' "$hang" >"$fake/task-tuple.build"
-  set -m
-  (cd "$app" && exec env PATH="$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp" make releasekit-canary) \
-    >"$rkt_tmp/out" 2>&1 &
-  running=$!
-  set +m
-  rkt_await eval 'test "$(grep -c . "$pids")" = 2'
-  kill "-$signal" -- "-$running"
-  rkt_status=0
-  wait "$running" 2>/dev/null || rkt_status=$?
-  rkt_check "$signal to its group: it ends, no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "fixed"'
-  rkt_check "$signal to its group: the compiler and its child stopped, nothing left under TMPDIR" \
-    eval 'two_gone && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-canary.*")"'
-done
-
+# The script alone signalled, not its group, while it builds or asks a version.
 for signal in TERM INT HUP; do
   stand_ins
   printf '%s\n' "$hang" >"$fake/task-tuple.build"
-  signalled_alone "$signal" "while it builds"
+  started running bash "$canary"
+  kill "-$signal" "$running"
+  rkt_check "$signal to it alone, while it builds: it ends, no pass" ends
+  rkt_check "$signal to it alone, while it builds: what it ran stopped, nothing left under TMPDIR" eval 'gone 2 && nothing_left'
 done
 stand_ins
 printf '%s\n' "$hang" >"$fake/version.hang"
-signalled_alone TERM "while it asks the version"
+started running bash "$canary"
+kill -TERM "$running"
+rkt_check "TERM to it alone, while it asks the version: it ends, no pass" ends
+rkt_check "TERM to it alone, while it asks the version: what it ran stopped, nothing left under TMPDIR" eval 'gone 2 && nothing_left'
 
-# Told to stop again while it removes its folder, as a stopped make tells its
-# recipe: an rm of the case's own holds the removal open for the second TERM.
-mkdir -p "$rkt_tmp/slow-rm"
-printf '%s\n' '#!/bin/bash' "case \"\$*\" in *releasekit-canary.*) : >'$rkt_tmp/removing'; sleep 2 ;; esac" \
-  'exec /bin/rm "$@"' >"$rkt_tmp/slow-rm/rm"
-chmod +x "$rkt_tmp/slow-rm/rm"
+# Stopped as a runner stops a job, or Ctrl-C a terminal: its whole group, make
+# and all, which then signals its recipe a second time.
 stand_ins
 printf '%s\n' "$hang" >"$fake/task-tuple.build"
-set -m
-(cd "$app" && exec env PATH="$rkt_tmp/slow-rm:$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp" \
-  make releasekit-canary) >"$rkt_tmp/out" 2>&1 &
-running=$!
-set +m
-rkt_await eval 'test "$(grep -c . "$pids")" = 2'
+started running make releasekit-canary
+kill -INT -- "-$running"
+rkt_check "INT to its group: it ends, no pass" ends
+rkt_check "INT to its group: the compiler and its child stopped, nothing left under TMPDIR" \
+  eval 'gone 2 && rkt_await rkt_ended "-$running" && nothing_left'
+# TERM, and again while it removes its folder, held open until that is sent.
+stand_ins
+printf '%s\n' "$hang" >"$fake/task-tuple.build"
+started running PATH="$RKT_CANARY_SHARED/slow-rm:$bin:$PATH" make releasekit-canary
 kill -TERM -- "-$running"
-rkt_await test -e "$rkt_tmp/removing"
+rkt_check "(TERM to its group: it starts removing its folder)" rkt_hears removing
+rkt_check "TERM to its group: the compiler and its child stopped" gone 2
 kill -TERM -- "-$running"
-wait "$running" 2>/dev/null || true
+rkt_go_on
+rkt_check "TERM to its group: it ends, no pass" ends
 rkt_check "told to stop again while it removes its folder: removed all the same" \
-  eval 'rkt_await eval "! kill -0 -- -$running 2>/dev/null" && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-canary.*")"'
+  eval 'rkt_await rkt_ended "-$running" && nothing_left'
 
-# Stopped as its folder is made: an mktemp of the case's own makes it, then
-# signals the canary's group before the canary has its name.
-mkdir -p "$rkt_tmp/early"
-printf '%s\n' '#!/bin/bash' 'case "$*" in' \
-  '  *releasekit-canary.*) trap "" TERM; /usr/bin/mktemp "$@"; kill -TERM 0 ;;' \
-  '  *) exec /usr/bin/mktemp "$@" ;;' 'esac' >"$rkt_tmp/early/mktemp"
-chmod +x "$rkt_tmp/early/mktemp"
+# Signalled over and over as it takes the first, as a stopped make signals it once
+# more: under bash 5 one that lands as the trap begins ends its first wait at once.
+# The compiler ignores being asked, so its limiter runs on until it may kill it.
+# Twice, since the signal has to land: MEASURED, 39 runs of 40 of one that trusts
+# that wait showed it.
+for run in first second; do
+  stand_ins
+  printf '%s\n' 'trap "" INT; echo $$ >>"$RKT_PIDS"; sleep 7200 & echo $! >>"$RKT_PIDS"; echo running 1<>"$RKT_WORD"; wait' \
+    >"$fake/task-tuple.build"
+  started running PATH="$RKT_CANARY_SHARED/slow-rm:$bin:$PATH" bash "$canary"
+  /usr/bin/perl -e 'kill TERM => $ARGV[0] for 1 .. 2000' "$running"
+  rkt_check "(signalled over and over, the $run run: it starts removing its folder)" rkt_hears removing
+  read -r compiler <"$pids"
+  rkt_check "signalled over and over, the $run run: the compiler ended before that" rkt_ended "$compiler"
+  rkt_go_on
+  rkt_check "signalled over and over, the $run run: it ends, no pass, nothing left" eval 'ends && gone 2 && nothing_left'
+done
+# A second signal to its group while the limiter asks ps what the compiler started.
+stand_ins
+printf '%s\n' "$hang" >"$fake/task-tuple.build"
+started running PATH="$RKT_CANARY_SHARED/ended-ps:$bin:$PATH" bash "$canary"
+kill -TERM "$running"
+rkt_check "its group signalled as its limiter asks ps: it ends, no pass" eval 'ends && test -d "$fake/looked"'
+rkt_check "its group signalled as its limiter asks ps: the compiler's child stopped all the same" eval 'gone 2 && nothing_left'
+
+# Stopped as its folder is made, before the canary has its name.
 stand_ins
 set -m
-(cd "$app" && exec env PATH="$rkt_tmp/early:$bin:$PATH" RKT_FAKE="$fake" RKT_PIDS="$pids" TMPDIR="$own_tmp" "$canary") \
-  >"$rkt_tmp/out" 2>&1 &
-running=$!
+(against PATH="$RKT_CANARY_SHARED/early:$bin:$PATH" bash "$canary") >"$rkt_tmp/out" 2>&1 &
+running=$! group=$!
 set +m
-rkt_status=0
-wait "$running" 2>/dev/null || rkt_status=$?
-rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" \
-  eval 'test "$rkt_status" != 0 && rkt_not_says "shape: fixed" \
-    && test -z "$(find "$own_tmp" -mindepth 1 -maxdepth 1 -name "releasekit-canary.*")"'
+rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" eval 'ends && nothing_left'
 stand_ins
-rkt_run "$app" env PATH="$bin:$PATH" RKT_FAKE="$fake" TMPDIR="$rkt_tmp/none-there" /bin/bash "$canary"
+rkt_run "$app" against TMPDIR="$rkt_tmp/none-there" /bin/bash "$canary"
 rkt_check "no temp folder to be had: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "shape: fixed"'
 }
 
-"part_${RKT_PART//-/_}"
+"part_$RKT_PART"
 rkt_done canary-spec

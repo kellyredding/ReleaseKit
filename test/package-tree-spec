@@ -145,7 +145,14 @@ put_back
 : >"$RKT_HOOKS"
 rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_DURING="$an_edit" \
   bin/package --local --sign op --out "$out"
-rkt_check "signed with the release identity: the key source told of the changes" \
+rkt_check "to be signed with the release identity: refused as a release is, naming the file, before the key source is asked" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && ! grep -q "key source told" "$RKT_HOOKS"'
+put_back
+echo "/* before it began */" >>"$app/src/sample-tool.c"
+: >"$RKT_HOOKS"
+rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_DURING="$an_edit" \
+  bin/package --local --sign op --out "$out"
+rkt_check "...one that began with changes: signed all the same, the key source told of them" \
   eval 'test "$rkt_status" = 3 && grep -qx "key source told: sample-tool 0.0.1 (${began:0:12}, uncommitted changes)" "$RKT_HOOKS"'
 
 echo "package-core: what a shared build made"

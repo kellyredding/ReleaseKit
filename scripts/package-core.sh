@@ -912,14 +912,17 @@ rkp_tree_changes() {
 # and the manifest says whether the files were its own, so both are held to
 # the checkout once everything that builds has ended and everything staged is
 # copied, RK_STAGED_PATHS' files straight from the checkout among it, and
-# before anything is signed. A release is refused; a local package is marked as
-# one of a checkout with changes, on the commit it began on, though the files
-# may be another commit's own by now: what was built is neither's. One that
-# began with changes is marked so already.
+# before anything is signed. A package to be signed with the release identity is
+# refused, a local one too: its builder began clean and means to ship that
+# commit, and an approval given for a build marked otherwise is spent for
+# nothing. Any other local package is marked as one of a checkout with changes, on
+# the commit it began on, though the files may be another commit's own by now:
+# what was built is neither's. One that began with changes is marked so already,
+# and signed as it is asked to be, since its builder knew.
 if ! $rkp_dirty; then
   rkp_changes="$(rkp_tree_changes)" \
     || rk_die "git couldn't read the checkout again after the build; nothing was packaged or signed."
-  if [[ -n "$rkp_changes" ]] && ! $rkp_local; then
+  if [[ -n "$rkp_changes" ]] && { ! $rkp_local || [[ "$rkp_sign" == op ]]; }; then
     rk_die "the checkout changed while it was being built, so what was built isn't commit $rkp_commit; nothing was packaged or signed. Since it began:"$'\n'"$rkp_changes"$'\n'"  Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it."
   elif [[ -n "$rkp_changes" ]]; then
     rkp_dirty=true

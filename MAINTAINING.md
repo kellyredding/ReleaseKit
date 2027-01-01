@@ -1092,8 +1092,11 @@ says how in its README commit.
   --porcelain`, as a gate's record is, so a build that rewrites a tracked file
   with its own bytes passes, and one that leaves a new file git doesn't ignore
   doesn't. Both name `--untracked-files=normal`, or a person's
-  `status.showUntrackedFiles=no` would hide that file. `test/package-tree-spec`
-  holds both ways it ends.
+  `status.showUntrackedFiles=no` would hide that file. A `--local`
+  package to be signed with the release identity is held to it as a release is,
+  or an approval is spent on a build marked otherwise. One that began with changes
+  isn't: `APP update --local` installs work in progress that way, and a pinned
+  installer takes no ad hoc build. `test/package-tree-spec` holds each way it ends.
 - Whether a checkout is behind `origin` is asked in `checkout-current.sh` alone,
   for a package and a push. Its fetch runs in a session of its own, under perl:
   with no terminal there, neither git nor ssh can stop to ask for anything, and

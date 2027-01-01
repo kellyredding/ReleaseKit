@@ -233,6 +233,12 @@ An app moving from 0.11 changes what this touches:
   sources `keystore-new.sh` ends with it, as `keystore-core.sh`'s always has.
   The app's own scripts with an `EXIT` trap have the same fault until they end
   the same way.
+- **A `--local` package signed with the release identity is refused when the
+  checkout changes while it is being built** ("Packaging"), where 0.11 marked it
+  as built with uncommitted changes and asked for the key all the same. Package,
+  or `APP update --local`, again with nothing else writing there. One that began
+  with changes is signed as before, and so is one signed ad hoc. An app changes
+  nothing, unless a test of its own holds the old way.
 - **The Makefile of an app built with Xcode is the kit's** ("An app built with
   Xcode"), where each app had its own `xcodebuild`, `xcodegen` and `lsregister`
   lines. The Makefile beside `project.yml` becomes the app's name and an
@@ -2299,8 +2305,9 @@ whatever the person's git settings show, as a gate's record reads the tree),
 before anything builds and again just before the signing, once every job and
 `rk_after_build` have ended and what they built, and each of
 `RK_STAGED_PATHS`, is copied for the archive. So an edit or a commit someone
-else makes in it during a build of minutes never ships marked clean. A release
-is refused, naming what changed:
+else makes in it during a build of minutes never ships marked clean. A package
+to be signed with the release identity, a release or a `--local` one that began
+with no changes, is refused before the key is asked for, naming what changed:
 
 ```text
 bin/package: the checkout changed while it was being built, so what was built isn't commit 0123456789ab; nothing was packaged or signed. Since it began:
@@ -2309,16 +2316,18 @@ bin/package: the checkout changed while it was being built, so what was built is
   Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it.
 ```
 
-A `--local` package goes on, marked as one of a checkout with uncommitted
-changes, on the commit it began on (`"dirty": true` in the manifest), a commit
-made meanwhile included, since what was built is neither's:
+A `--local` package signed ad hoc goes on, marked as one of a checkout with
+uncommitted changes, on the commit it began on (`"dirty": true` in the
+manifest), a commit made meanwhile included, since what was built is neither's:
 
 ```text
 ==> The checkout changed while it was being built, so this is marked as 0123456789ab with uncommitted changes. Since it began:
      M src/example-tool.swift
 ```
 
-One that began with changes is marked so already, and nothing more is said. So
+A `--local` package that began with changes is marked so already, and is signed
+either way, nothing more said: that is how `APP update --local` installs work in
+progress. So
 whatever the app's build and checks write in the checkout is ignored by git,
 or comes out the same as what is committed (a project's generated
 `Info.plist`, a lockfile). An edit undone before the second look isn't seen.

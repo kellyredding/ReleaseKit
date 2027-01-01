@@ -180,6 +180,19 @@ cases would fail every time.
   `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`
   or `RKT_HALF=own` runs one half alone, and the cases that run under no shell
   of their own run in the `own` half.
+- **What a spec's time goes on is starting programs,** not work: MEASURED (macOS
+  26.6, busy, with endpoint security), a program that has run before takes
+  about 45 ms to start and 2 ms of the processor, one never run before, a
+  stand-in just written among them, 230 ms, and a fork or a function under 1 ms.
+  The system starts each file one at a time for everyone, so more specs side
+  by side don't buy it back. So a case counts its starts, not its seconds.
+- **A script run with its tools as functions:** `test/lib/in-shell.sh` runs a
+  script under test, a bash of its own still, with `mv`, `cp`, `cmp`, `sed` and
+  the like as functions that start nothing, so a whole install starts two programs
+  and not about ninety. `test/in-shell-spec` holds each form it answers to the real
+  tool, and a form it doesn't know starts the real one. A case whose subject is a
+  real tool (`codesign`'s own verdict, `tar` on a real archive's flags) runs it, and
+  each script keeps one case at least that runs it with every real tool.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

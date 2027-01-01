@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# lib/in-shell.sh, which runs a script under test with its tools as functions:
+# each form of each tool it answers, held to the real tool, under /bin/bash and the
+# bash running this. The same lines run on a copy of the same files with the real
+# tools and with the functions, and each line's status and output, and every file
+# left, must be the same. Then what running a script this way keeps true of it: a
+# process of its own, ended as a signal ends one, with nothing of this environment.
+# shellcheck disable=SC2016,SC2033,SC2034 # the scripts' own words; find's and xargs's own tools; read in eval'd checks
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_half_setup
+mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/home"
+
+# --- What the lines work on ---------------------------------------------------
+
+fixture="$rkt_tmp/fixture"
+mkdir -p "$fixture"
+(
+  cd "$fixture"
+  mkdir -p mv/{into,tree/in,tree2/in,full/tree3,tree3,linked} rm/{tree/a/b,folder,linked} mkdir/there rmdir/{empty,full,linked} \
+    ln/{into,linked,real} cp/{into,tree/in,tree2,there} chmod/{tree/in,a,b} install/into tar/{to,to2,src/tool/bin} many
+  for f in mv/{1,2,3,4,5,6,7,8,9,10,tree/in/f,tree2/in/f,onto} rm/{1,2,3,tree/a/b/f,tree/f} rmdir/full/f mkdir/file \
+    ln/{1,2,3,4,there,real/f} cp/{1,2,3,over,behind,tree/in/f,tree/run} chmod/{1,2,3,tree/in/f} install/{1,2,3,behind} cmp-a; do
+    printf 'the bytes of %s\n' "$f" >"$f"
+  done
+  chmod 755 cp/1 cp/tree/run mv/3
+  chmod 640 cp/over
+  chmod 666 chmod/1 chmod/2 chmod/tree/in/f
+  chmod 777 chmod/tree/in
+  ln -s linked mv/to-folder
+  ln -s onto mv/to-file
+  ln -s linked rm/to-folder
+  ln -s linked rmdir/to-folder
+  ln -s linked ln/to-folder
+  ln -s behind cp/to-file
+  ln -s in/f cp/tree/to-f
+  ln -s behind install/to-file
+  cp cmp-a cmp-same
+  printf 'other' >cmp-b
+  : >empty
+  : >empty2
+  long="$(printf 'a-long-name-%.0s' 1 2 3 4 5 6 7 8 9 10)"
+  printf '#!/bin/sh\n' >tar/src/tool/bin/run
+  chmod 755 tar/src/tool/bin/run
+  echo text >"tar/src/tool/$long"
+  ln -s bin/run tar/src/tool/to-run
+  COPYFILE_DISABLE=1 tar -czf tar/archive.tar.gz -C tar/src tool
+  echo "no archive" >tar/text.gz
+  shasum -a 256 cmp-a >sums
+  { shasum -a 256 cmp-a; printf '%064d  cmp-b\n' 0; } >sums-wrong
+  printf '%064d  gone\n' 0 >sums-gone
+  printf '%s\n' '{' '  "version": "1.2.0",' '  "commit": "abc",' '  "dirty": false,' '  "size": 12,' '  "text": "12",' '  "signing": "op"' \
+    '  "odd": a"b,' '  "version": "second",' '}' >manifest
+  printf '%s\n' '{' '  "version": "1.2.0",' '  "commit": "abc",' '  "dirty": false,' '  "size": 12,' '  "text": "12",' \
+    '  "bundles": [' '    {"name": "One.app", "identifier": "x"},' '    {"name": "Two.app"}' '  ]' '}' >whole.json
+  printf '{"version": "1.2.0" oops, "a\\"b": tru}' >damaged.json
+  printf "{'a': 'b'}" >loose.json
+  printf 'bundled  a b.tar.gz\n' >one.sha256
+  printf 'no newline' >no-newline
+  printf 'first\nsecond\n' >two-lines
+)
+
+# Each line: a name, then the command, run from the copy's own folder.
+cat >"$rkt_tmp/lines" <<'EOF'
+umask 022
+t() { local name="$1" got status=0; shift; got="$("$@" 2>/dev/null; printf 'x%s' "$?")"; status="${got##*x}"; printf '%s: %s [%s]\n' "$name" "$status" "${got%x*}"; }
+t "mv onto a file" mv mv/1 mv/onto
+t "mv -f onto a file" mv -f mv/2 mv/onto
+t "mv to a new name" mv mv/3 mv/new
+t "mv into a folder" mv mv/4 mv/into
+t "mv a folder to a new name" mv mv/tree mv/tree-new
+t "mv a folder into a folder" mv mv/tree2 mv/into
+t "mv a folder onto a file" mv mv/tree-new mv/5
+t "mv a folder where one of its name is full" mv mv/tree3 mv/full
+t "mv onto a link to a folder" mv mv/6 mv/to-folder
+t "mv onto a link to a file" mv mv/7 mv/to-file
+t "mv a link to a folder" mv mv/to-folder mv/link-new
+t "mv nothing" mv mv/gone mv/8
+t "mv to no folder" mv mv/9 mv/gone/9
+t "rm -f" rm -f rm/1
+t "rm -f two, one gone" rm -f rm/gone rm/2
+t "rm -f a folder" rm -f rm/folder
+t "rm -f a link to a folder" rm -f rm/to-folder
+t "rm -rf" rm -rf rm/tree rm/gone
+t "mkdir" mkdir mkdir/new
+t "mkdir where one is" mkdir mkdir/there
+t "mkdir under nothing" mkdir mkdir/gone/new
+t "mkdir -p deep, and one there" mkdir -p mkdir/a/b/c mkdir/there
+t "mkdir -p through a file" mkdir -p mkdir/file/a
+t "mkdir -p on a file" mkdir -p mkdir/file
+t "rmdir" rmdir rmdir/empty
+t "rmdir a full one" rmdir rmdir/full
+t "rmdir nothing" rmdir rmdir/gone
+t "rmdir a link" rmdir rmdir/to-folder
+t "ln" ln ln/1 ln/new
+t "ln into a folder" ln ln/2 ln/into/
+t "ln where a file is" ln ln/3 ln/there
+t "ln nothing" ln ln/gone ln/new2
+t "ln -s" ln -s nowhere ln/soft
+t "ln -sfn over a link to a folder" ln -sfn elsewhere ln/to-folder
+t "ln -sfn over a file" ln -sfn elsewhere ln/4
+t "ln -sfn on a folder" ln -sfn elsewhere ln/real
+t "cp to a new name, its mode kept" cp cp/1 cp/new
+t "cp over a file, whose mode stays" cp cp/1 cp/over
+t "cp into a folder" cp cp/2 cp/into
+t "cp through a link" cp cp/3 cp/to-file
+t "cp a folder" cp cp/tree cp/tree-new
+t "cp nothing" cp cp/gone cp/new2
+t "cp -R to a new name" cp -R cp/tree cp/tree-new
+t "cp -R into a folder" cp -R cp/tree cp/there
+t "chmod 600" chmod 600 chmod/1
+t "chmod 700, two" chmod 700 chmod/a chmod/b
+t "chmod go-w" chmod go-w chmod/2
+t "chmod -R go-w" chmod -R go-w chmod/tree
+t "chmod +x" chmod +x chmod/3
+t "chmod nothing" chmod 600 chmod/gone
+t "cmp -s, the same" cmp -s cmp-a cmp-same
+t "cmp -s, not" cmp -s cmp-a cmp-b
+t "cmp -s, two empty" cmp -s empty empty2
+t "cmp -s, one empty" cmp -s empty cmp-a
+t "cmp -s, one gone" cmp -s cmp-a gone
+t "install -m" install -m 755 install/1 install/new
+t "install -m over a file" install -m 700 install/2 install/new
+t "install -m over a link" install -m 755 install/3 install/to-file
+t "install -m into a folder" install -m 755 install/1 install/into
+t "install -m nothing" install -m 755 install/gone install/new2
+t "tar -xzf" tar -xzf tar/archive.tar.gz -C tar/to
+t "tar -xzf twice" tar -xzf tar/archive.tar.gz -C tar/to
+t "tar -xzf no archive" tar -xzf tar/text.gz -C tar/to2
+t "tar -xzf nothing" tar -xzf tar/gone.gz -C tar/to2
+t "shasum -a 256" shasum -a 256 cmp-a
+t "shasum -a 1" shasum -a 1 cmp-a
+t "shasum nothing" shasum -a 256 gone
+t "shasum -c" shasum -a 256 -c sums
+t "shasum -c, one wrong" shasum -a 256 -c sums-wrong
+t "shasum -c, one gone" shasum -a 256 -c sums-gone
+for k in version dirty size text gone; do t "plutil $k" plutil -extract "$k" raw -o - -- whole.json; done
+for k in version dirty size text gone; do t "plutil $k, a string" plutil -extract "$k" raw -expect string -o - -- whole.json; done
+t "plutil nothing" plutil -extract version raw -o - -- gone
+t "stat %Lp" stat -f %Lp cp/1
+t "stat of a link" stat -f %Lp rmdir/to-folder
+t "stat %m" stat -f %m cp/1
+t "stat nothing" stat -f %m gone
+t "date -r" date -r 1700000000 +%Y%m%d%H%M%S
+t "id -un" id -un
+t "uname -s" uname -s
+t "uname -m" uname -m
+t "sw_vers" sw_vers -productVersion
+t "basename" basename "a b/c.app"
+t "basename, no folder" basename c.app
+for f in two-lines no-newline empty; do t "head -1 of $f" head -1 <"$f"; done
+t "cut" cut -d' ' -f1 <one.sha256
+t "cut, no blank" cut -d' ' -f1 <two-lines
+t "tr to upper" tr '[:lower:]' '[:upper:]' <one.sha256
+t "tr -d" tr -d '][{}:,0-9.eE+ \t\r\n-' <whole.json
+for k in version commit dirty size signing odd gone; do
+  t "sed, the field $k" sed -n "s/^  \"$k\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" manifest
+done
+t "sed, a field of nothing" sed -n "s/^  \"k\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" gone
+t "sed, the bundles" sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' whole.json
+t "sed, who signed" sed -n 's/^Authority=//p' <<<$'Identifier=x\nAuthority=One\nAuthority=Two'
+t "sed, a checksum's file" sed "s/[^ ]*$/other-name.tar.gz/" one.sha256
+for f in whole.json damaged.json; do
+  t "sed, outside the strings of $f" sed -E 's/"([^"\[:cntrl:]]|\\["\/bfnrtu])*"//g; s/true|false|null//g' "$f"
+done
+umask 077
+t "mkdir under another umask" mkdir mkdir/private
+t "cp under another umask" cp cp/1 cp/private
+umask 022
+# Forms no function answers: the real tool does.
+t "uname -p" uname -p
+t "basename, a slash at its end" basename a/b/
+t "rm -r" rm -r many
+t "sed of another kind" sed 's/first/1st/' two-lines
+t "tr of another kind" tr a b <two-lines
+t "plutil of looser JSON" plutil -extract a raw -o - -- loose.json
+EOF
+forms="$(grep -c '^ *t "\|^for ' "$rkt_tmp/lines")"
+
+# Every file left: what it is, its mode, what a link names, how many names it has,
+# and its bytes. Usage: left FOLDER
+left() {
+  (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y %l' {} + | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
+}
+
+cp -pR "$fixture" "$rkt_tmp/real"
+# The real tools, each started: the lines once, since they are no bash's own.
+(cd "$rkt_tmp/real" && PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 /bin/bash "$rkt_tmp/lines") >"$rkt_tmp/real.said"
+left "$rkt_tmp/real" >"$rkt_tmp/real.left"
+for shell in "${rkt_shells[@]}"; do cp -pR "$fixture" "$rkt_tmp/as-functions${shell//\//-}"; done
+
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
+
+# A line of each: what is the same for both is counted one at a time.
+for shell in "${rkt_shells[@]}"; do
+  echo "the tools as functions ($shell)"
+  at="$rkt_tmp/as-functions${shell//\//-}"
+  printf 'cd %q\n. %q\n' "$at" "$rkt_tmp/lines" >"$rkt_tmp/run"
+  : >"$rkt_tmp/real-starts"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$rkt_tmp/run"
+  rkt_check "every line ran ($forms forms and loops of them)" \
+    test "$(wc -l <"$rkt_tmp/out")" = "$(wc -l <"$rkt_tmp/real.said")"
+  while IFS= read -r line <&5 && IFS= read -r want <&6; do
+    rkt_check "${want%%: *}: as the real one" test "$line" = "$want" || true
+    [ "$line" = "$want" ] || printf '        said: %s\n        real: %s\n' "$line" "$want" >&2
+  done 5<"$rkt_tmp/out" 6<"$rkt_tmp/real.said"
+  left "$at" >"$rkt_tmp/left"
+  rkt_check "every file they leave: as the real ones leave it" diff "$rkt_tmp/real.left" "$rkt_tmp/left"
+  # Nothing above but the last six starts a program.
+  while read -r name _; do echo "$name"; done <"$rkt_tmp/real-starts" | LC_ALL=C sort | xargs echo >"$rkt_tmp/started"
+  rkt_check "the real tool is started only for a form none answers" \
+    eval 'test "$(cat "$rkt_tmp/started")" = "basename plutil rm sed tr uname" || { cat "$rkt_tmp/real-starts" >&2; false; }'
+
+  echo "a script run so ($shell)"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" /dev/stdin one
+  rkt_check "an empty script: ends well" test "$rkt_status" = 0
+  printf '%s\n' 'set -euo pipefail' 'echo "$HOME $PATH ${RKT_LEAKS:-none} ${1} ${2} ${BASH_SOURCE[0]##*/} ${BASH_VERSINFO[0]}"' >"$rkt_tmp/script"
+  RKT_LEAKS=leaked rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script" one "two words"
+  major="$("$shell" -c 'echo "${BASH_VERSINFO[0]}"')"
+  rkt_check "its HOME, PATH and arguments as given, its own file, that bash, and nothing of this environment" \
+    rkt_says "$rkt_tmp/home /usr/bin:/bin none one two words script $major"
+  printf '%s\n' 'set -e' 'false' 'echo "went on"' >"$rkt_tmp/script"
+  if rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"; then :; fi
+  rkt_check "its set -e holds, though run in an if" eval 'test "$rkt_status" = 1 && rkt_not_says "went on"'
+  for signal in TERM:143 KILL:137; do
+    printf '%s\n' "trap 'echo \"its exit trap\"' EXIT" "kill -${signal%:*} \$\$" 'echo "went on"' >"$rkt_tmp/script"
+    rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+    trapped=0
+    [ "$signal" = KILL:137 ] || trapped=1
+    rkt_check "a ${signal%:*} ends it as it ends a script of its own" \
+      eval 'test "$rkt_status" = "${signal#*:}" && rkt_not_says "went on" && test "$(grep -c "its exit trap" "$rkt_tmp/out")" = "$trapped"'
+  done
+  # What it leaves running is waited for: the file is there because it has ended.
+  mkfifo "$rkt_tmp/hold"
+  printf '%s\n' "(read -r _ <'$rkt_tmp/hold'; : >'$rkt_tmp/ended') &" "(echo go >'$rkt_tmp/hold') 17>&- &" 'exit 0' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+  rkt_check "it returns once all it started has ended" test -e "$rkt_tmp/ended"
+  rm -f "$rkt_tmp/ended" "$rkt_tmp/hold"
+  printf '%s\n' 'answer() { echo "the stand-in"; }' >"$rkt_tmp/stand-ins"
+  echo answer >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+  rkt_check "the case's own stand-ins are there for it" rkt_says "the stand-in"
+done
+
+rkt_done in-shell-spec

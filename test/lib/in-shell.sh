@@ -1,0 +1,210 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2154,SC2034 # rkt_tmp is the spec's, rkt_status its to read
+# A script under test run with its tools as functions of its own shell, so it
+# starts next to no program. Starting one is what a spec's time goes on: macOS
+# looks at each as it starts, one at a time for each file, whatever the spec
+# does, so a hundred starts cost seconds that no side by side gives back.
+#
+# The script is still a bash of its own, whichever one a case names, reading the
+# script's own file, with its own pid, traps and environment. Only what it calls
+# differs: mv, cp, rm, cmp and the like ask one perl started once for the spec
+# (fixtures/in-shell/file-tools.pl), which does the very same to the same files, and sed, head,
+# cut, tr and a few that only say what machine this is are answered in bash. Each
+# knows the forms the kit's scripts use, and starts the real tool for any other,
+# so a form nobody thought of is slower, never wrong. in-shell-spec holds every
+# form to the real tool's status, output and files.
+#
+# A spec sets rkt_tmp, sources helpers.sh then this, and calls rkt_in_shell_start.
+# From then on its own mv, cp, rm, cmp… are these too:
+#
+#   . "$here/lib/in-shell.sh"
+#   mkdir -p "$rkt_tmp/tmp"; rkt_in_shell_start
+#   rkt_in_shell /bin/bash "$h" /usr/bin:/bin "$stand_ins" "$script" --an-option
+#   rkt_check "it installs" eval 'test "$rkt_status" = 0 && rkt_says "Installed"'
+#
+# A case's stand-in program is a function in the STAND-INS file: op() { … }.
+#
+# What it can't do, where the real tool or a real start is still right:
+#   - Two callers at once. One asks at a time, so two scripts going at once each
+#     wait for the other's word in a fifo, as install-core-stopped-spec's do, and
+#     a pipeline holds one of the file tools' at most, its others being bash's.
+#   - A script the script starts, and what find, xargs, env or make starts: a
+#     function isn't handed on, so there each tool is a program again.
+#   - A tool called by its path (/usr/bin/tar), and one a case puts on PATH, which
+#     the function comes before: make that stand-in a function too.
+#   - Another tool's own work: git, codesign, make, otool and the compilers.
+#   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
+
+rkt_in_shell_lib="${BASH_SOURCE[0]}"
+
+# Starts the file tools, and reads what this machine says of itself once.
+# Usage: rkt_in_shell_start
+rkt_in_shell_start() {
+  local rkt_to="$rkt_tmp/tools-asked" rkt_from="$rkt_tmp/tools-said"
+  mkfifo "$rkt_to" "$rkt_from"
+  /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" <"$rkt_to" >"$rkt_from" &
+  # They end when the last process holding this does, however the spec ends.
+  exec 18>"$rkt_to" 19<"$rkt_from"
+  # What every script's shell is given before the script: its functions, and these.
+  rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_real_starts=%q' \
+    "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_tmp/real-starts")"
+  : >"$rkt_tmp/real-starts"
+  eval "$rkt_in_shell_given"
+  rkt_umask="$(builtin umask)"
+  rkt_in_shell_tools
+}
+
+# Runs SCRIPT under SHELL with the tools as functions, HOME and PATH as given and
+# nothing else of this environment, as `env -i` would leave it, what it says in
+# $rkt_tmp/out; sets rkt_status. STAND-INS is a file of the case's own functions,
+# sourced after these, or "". It returns once every process the script started has
+# ended too, by the end of a pipe they hold, so none still holds a lock or writes
+# a file as the next step begins; one meant to outlive it closes fd 17.
+# Usage: rkt_in_shell SHELL HOME PATH STAND-INS SCRIPT [ARG]...
+rkt_in_shell() {
+  local rkt_held
+  rkt_status=0
+  rkt_held="$(rkt_in_shell_exec "$@" 17>&1 >"$rkt_tmp/out" 2>&1 </dev/null)" || rkt_status=$?
+  : "$rkt_held"
+}
+# Becomes that script. Usage: rkt_in_shell_exec SHELL HOME PATH STAND-INS SCRIPT [ARG]...
+rkt_in_shell_exec() {
+  local rkt_shell="$1"
+  shift
+  # shellcheck disable=SC2016 # expanded by the script's own shell
+  exec -c "$rkt_shell" -c '
+    export HOME="$4" PATH="$5" TMPDIR="$3" LANG=en_US.UTF-8
+    eval "$2"
+    rkt_umask="$(builtin umask)" rkt_in_shell_lib="$1" rkt_in_shell_given="$2"
+    . "$1"
+    rkt_in_shell_tools
+    [ -z "$6" ] || . "$6"
+    rkt_script="$7"
+    shift 7
+    . "$rkt_script" "$@"' bash \
+    "$rkt_in_shell_lib" "$rkt_in_shell_given" "$rkt_tmp/tmp" "$@"
+}
+
+# Asks the file tools for NAME, or starts the real one for a form they don't do.
+# Usage: rkt_tool NAME [ARG]...
+rkt_tool() {
+  local rkt_said rkt_out rkt_err
+  printf '%s\0' "$(($# + 2))" "$PWD" "$rkt_umask" "$@" >&18
+  if ! { IFS= read -r -d '' rkt_said && IFS= read -r -d '' rkt_out && IFS= read -r -d '' rkt_err; } <&19; then
+    echo "in-shell.sh: the file tools ended" >&2
+    exit 70
+  fi
+  if [ "$rkt_said" = real ]; then
+    rkt_real "$@"
+    return
+  fi
+  [ -z "$rkt_out" ] || printf '%s' "$rkt_out"
+  [ -z "$rkt_err" ] || printf '%s' "$rkt_err" >&2
+  return "$rkt_said"
+}
+# The real tool, its start noted, so a spec can say how many there were.
+rkt_real() {
+  echo "$*" >>"$rkt_real_starts"
+  command "$@"
+}
+
+# The functions themselves, in a shell of a case's own or the spec's.
+# shellcheck disable=SC2329 # called by the script under test
+rkt_in_shell_tools() {
+  mv() { rkt_tool mv "$@"; }
+  rm() { rkt_tool rm "$@"; }
+  mkdir() { rkt_tool mkdir "$@"; }
+  rmdir() { rkt_tool rmdir "$@"; }
+  ln() { rkt_tool ln "$@"; }
+  cp() { rkt_tool cp "$@"; }
+  chmod() { rkt_tool chmod "$@"; }
+  cmp() { rkt_tool cmp "$@"; }
+  install() { rkt_tool install "$@"; }
+  mktemp() { rkt_tool mktemp "$@"; }
+  tar() { rkt_tool tar "$@"; }
+  shasum() { rkt_tool shasum "$@"; }
+  plutil() { rkt_tool plutil "$@"; }
+  stat() { rkt_tool stat "$@"; }
+  date() { rkt_tool date "$@"; }
+
+  # The file tools make what they make under the caller's own.
+  # shellcheck disable=SC2120 # the script under test gives it one
+  umask() { builtin umask "$@" && rkt_umask="$(builtin umask)"; }
+  id() { if [ "$*" = -un ]; then echo "$rkt_id"; else rkt_real id "$@"; fi; }
+  uname() {
+    case "$*" in
+      -s) echo "$rkt_system" ;;
+      -m) echo "$rkt_machine" ;;
+      *) rkt_real uname "$@" ;;
+    esac
+  }
+  sw_vers() { if [ "$*" = -productVersion ]; then echo "$rkt_macos"; else rkt_real sw_vers "$@"; fi; }
+  basename() {
+    local rkt_p="${1:-}"
+    case "$#$rkt_p" in
+      1?*[!/]) printf '%s\n' "${rkt_p##*/}" ;;
+      *) rkt_real basename "$@" ;;
+    esac
+  }
+  head() {
+    local rkt_l=""
+    [ "$*" = -1 ] || { rkt_real head "$@"; return; }
+    if IFS= read -r rkt_l; then printf '%s\n' "$rkt_l"; else printf '%s' "$rkt_l"; fi
+  }
+  cut() {
+    local rkt_l
+    [ "$*" = "-d  -f1" ] || { rkt_real cut "$@"; return; }
+    while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do printf '%s\n' "${rkt_l%% *}"; done
+  }
+  tr() {
+    local LC_ALL=C rkt_t="" rkt_o="" rkt_i rkt_c rkt_b=abcdefghijklmnopqrstuvwxyz rkt_u=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+    case "$*" in
+      '[:lower:] [:upper:]')
+        IFS= read -r -d '' rkt_t || true
+        for ((rkt_i = 0; rkt_i < ${#rkt_t}; rkt_i++)); do
+          rkt_c="${rkt_t:rkt_i:1}"
+          case "$rkt_c" in
+            [abcdefghijklmnopqrstuvwxyz]) rkt_c="${rkt_b%%"$rkt_c"*}"; rkt_c="${rkt_u:${#rkt_c}:1}" ;;
+          esac
+          rkt_o="$rkt_o$rkt_c"
+        done
+        printf '%s' "$rkt_o" ;;
+      '-d ][{}:,0-9.eE+ \t\r\n-')
+        IFS= read -r -d '' rkt_t || true
+        rkt_c=$'][{}:,0123456789.eE+ \t\r\n-'
+        printf '%s' "${rkt_t//[$rkt_c]/}" ;;
+      *) rkt_real tr "$@" ;;
+    esac
+  }
+  # The installer's five: a field of a manifest, the bundles it lists, who signed,
+  # a checksum's file by another name, and what a record holds outside its strings.
+  sed() {
+    local rkt_l rkt_k rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
+    case "$#$1 ${2:-}" in
+      '3-n s/^  "'*"$rkt_field")
+        rkt_k="${2#'s/^  "'}"
+        rkt_k="  \"${rkt_k%"$rkt_field"}\": "
+        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
+          [ "${rkt_l#"$rkt_k"}" != "$rkt_l" ] || continue
+          rkt_l="${rkt_l#"$rkt_k"}"
+          rkt_l="${rkt_l%,}"
+          rkt_l="${rkt_l#\"}"
+          rkt_l="${rkt_l%\"}"
+          case "$rkt_l" in *[\",]*) ;; *) printf '%s\n' "$rkt_l" ;; esac
+        done <"$3" ;;
+      '3-n s/^    {"name": "\([^"]*\)".*/\1/p')
+        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
+          case "$rkt_l" in '    {"name": "'*\"*) rkt_l="${rkt_l#'    {"name": "'}"; printf '%s\n' "${rkt_l%%\"*}" ;; esac
+        done <"$3" ;;
+      '2-n s/^Authority=//p')
+        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
+          case "$rkt_l" in Authority=*) printf '%s\n' "${rkt_l#Authority=}" ;; esac
+        done ;;
+      '2s/[^ ]*$/'[A-Za-z]*[A-Za-z]/*)
+        rkt_k="${1#'s/[^ ]*$/'}"
+        while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do printf '%s\n' "${rkt_l%"${rkt_l##* }"}${rkt_k%/}"; done <"$2" ;;
+      '3-E '*) rkt_tool sed "$@" ;;
+      *) rkt_real sed "$@" ;;
+    esac
+  }
+}

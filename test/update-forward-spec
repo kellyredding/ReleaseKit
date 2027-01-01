@@ -19,10 +19,11 @@ rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 
 # An installed app: its program in root/bin beside the helper, linked from
 # .local/bin; a checkout's copy of the program alone; a stand-in helper on
-# PATH, which must never be the one run.
+# PATH, which must never be the one run. The first again under a name of spaces
+# and what a pattern reads as its own, and a copy alone there too.
 root="$rkt_tmp/root/bin" local_bin="$rkt_tmp/.local/bin" checkout="$rkt_tmp/checkout/bin" on_path="$rkt_tmp/path"
-broken="$rkt_tmp/broken/bin"
-mkdir -p "$root" "$local_bin" "$checkout" "$on_path" "$broken"
+broken="$rkt_tmp/broken/bin" spaced="$rkt_tmp/My Apps [1] */an app" spaced_alone="$rkt_tmp/My Apps [1] */no helper"
+mkdir -p "$root" "$local_bin" "$checkout" "$on_path" "$broken" "$spaced" "$spaced_alone"
 export RKT_LOG="$rkt_tmp/log"
 # The app's program: its update forwards; an EXIT trap stands for what it
 # holds around the run; with RKT_AFTER, a step of its own after the update,
@@ -30,6 +31,7 @@ export RKT_LOG="$rkt_tmp/log"
 cat >"$root/example-tool" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+eval "${RKT_OPTIONS:-}"
 . "$RKT_FORWARD"
 [ -z "${RKT_DISPLAY:-}" ] || RK_DISPLAY_NAME="$RKT_DISPLAY"
 [ -z "${RKT_TOOL:-}" ] || RK_TOOL="$RKT_TOOL"
@@ -83,6 +85,16 @@ EOF
 chmod +x "$root/releasekit-update"
 printf '#!/bin/dash\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
 chmod +x "$on_path/releasekit-update"
+ln "$root/example-tool" "$root/releasekit-update" "$spaced/"
+ln "$root/example-tool" "$spaced_alone/"
+# Links to it: one in a folder of spaces, by a path from that folder, one to that
+# link, from /, and one beside it by its bare name.
+ln -s "../an app/example-tool" "$spaced_alone/linked"
+ln -s "$spaced_alone/linked" "$local_bin/linked twice"
+ln -s example-tool "$spaced/beside"
+# What a program may have set before it sources the forwarder, each of which
+# changes how bash reads something: names, patterns, words, folders or letters.
+own_options='set -f; shopt -s nocasematch extglob nullglob dotglob; IFS=/a; CDPATH=/:/tmp; readonly LC_ALL=en_US.UTF-8; read() { return 1; }'
 # An install whose helper is there but can't be run, planted as each case
 # needs: a copy of the program beside it.
 cp "$root/example-tool" "$broken/example-tool"
@@ -109,6 +121,11 @@ plant() {
       printf '\317\372\355\376\necho "run as a script: $*" >>"$RKT_LOG"\nexit 0\n' >"$broken/releasekit-update"
       chmod 755 "$broken/releasekit-update" ;;
     spoils) cp "$root/releasekit-update" "$broken/releasekit-update" ;;
+    # The stand-in helper behind a Mach-O's first bytes, which runs as no-nul does:
+    # taken by those bytes alone, with nothing compiled.
+    macho)
+      { printf '\317\372\355\376\n'; cat "$root/releasekit-update"; } >"$broken/releasekit-update"
+      chmod 755 "$broken/releasekit-update" ;;
   esac
 }
 
@@ -161,6 +178,48 @@ app let go"
     eval 'test "$(wc -l <"$RKT_LOG.start" | tr -d " ")" = 1 && grep -q "^start check, parent [0-9]*, stdin <>$" "$RKT_LOG.start"'
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=3 --
   rkt_check "$sh_name: exits with the helper's status, 3" test "$rkt_status" = 3
+  for from in "$spaced/example-tool:its own path" "$spaced/beside:a link beside it, by its bare name" \
+    "$local_bin/linked twice:a link to a link, one from / and one from its own folder"; do
+    runs "$shell" "${from%%:*}" RKT_HELPER_EXIT=5 -- "two words"
+    rkt_check "$sh_name: a folder with spaces and a pattern's letters in its name, by ${from#*:}: the helper there, its words and its status" \
+      eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG" && ! grep -q "the helper on PATH" "$RKT_LOG"'
+  done
+  runs "$shell" "$spaced_alone/example-tool" RKT_TOOL=example-tool --
+  rkt_check "$sh_name: ...and with no helper there: the one line, its folder whole" \
+    eval 'test "$rkt_status" = 1 && said "Error: there'"'"'s no releasekit-update in $spaced_alone, so this copy of example-tool can'"'"'t update itself; run the installed copy'"'"'s update, or install example-tool again."'
+  (cd "$spaced" && runs "$shell" example-tool RKT_HELPER_EXIT=5 --; echo "$rkt_status" >"$rkt_tmp/bare")
+  rkt_check "$sh_name: run as a bare name, from its own folder: the helper there" test "$(cat "$rkt_tmp/bare")" = 5
+  runs "$shell" "$local_bin/linked twice" RKT_OPTIONS="$own_options" RKT_HELPER_EXIT=5 -- "two words"
+  rkt_check "$sh_name: a program with options of its own set before it sources the file: the helper, its words and its status, the same" \
+    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG"'
+  plant macho
+  runs "$shell" "$broken/example-tool" RKT_OPTIONS="$own_options" RKT_HELPER_EXIT=5 -- "two words"
+  rkt_check "$sh_name: ...and with a helper whose first bytes are a Mach-O's, as an app's are: taken, and run" \
+    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG"'
+  runs "$shell" "$root/example-tool" RKT_OPTIONS="$own_options; readonly IFS" RKT_HELPER_EXIT=5 -- "two words"
+  rkt_check "$sh_name: ...and with IFS read-only too: the same, the helper's own line alone on stderr" \
+    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG" && said "helper'"'"'s stderr"'
+  # Locales this machine doesn't have, as another may hand on: what bash says of one as
+  # the program starts, run with no forwarding, is all it says with an update.
+  for locale in LC_ALL=en_US.UTF8 LC_ALL=UTF-8 LANG=en_US.UTF8; do
+    rkt_sub=none runs "$shell" "$root/example-tool" "$locale" --
+    want="$(cat "$rkt_tmp/stderr")"
+    want="$want${want:+$'\n'}helper's stderr"
+    runs "$shell" "$root/example-tool" "$locale" RKT_OPTIONS='letter=$'"'"'\303\251'"'"'; echo "letter ${#letter}" >>"$RKT_LOG"' \
+      RKT_AFTER='echo "letter ${#letter}" >>"$RKT_LOG"' --
+    rkt_check "$sh_name: $locale, which this machine lacks: nothing more on stderr, and the step after counts a letter as the program did before" \
+      eval 'test "$rkt_status" = 0 && said "$want" && test "$(grep -c "^letter [12]$" "$RKT_LOG")" = 2 && test "$(grep "^letter" "$RKT_LOG" | sort -u | wc -l | tr -d " ")" = 1'
+  done
+  runs "$shell" "$spaced_alone/example-tool" RKT_OPTIONS="$own_options" RKT_TOOL=example-tool --
+  rkt_check "$sh_name: ...and with no helper there, the one line" \
+    eval 'test "$rkt_status" = 1 && said "Error: there'"'"'s no releasekit-update in $spaced_alone, so this copy of example-tool can'"'"'t update itself; run the installed copy'"'"'s update, or install example-tool again."'
+  for how in unexecutable script empty foreign no-nul; do
+    plant "$how"
+    runs "$shell" "$broken/example-tool" RKT_OPTIONS="$own_options" RKT_TOOL=example-tool -- --version 1.2.3
+    rkt_check "$sh_name: ...and with one that can't be run ($how), the line for that, never run with the words" \
+      eval 'test "$rkt_status" = 1 && ! grep -q -- "--version\|^helper" "$RKT_LOG" \
+        && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of example-tool can'"'"'t update itself; install example-tool again."'
+  done
   for passed in 126 127; do
     runs "$shell" "$root/example-tool" RKT_HELPER_EXIT="$passed" --
     rkt_check "$sh_name: a helper that ran and exits $passed (its installer's, say): that status, its own lines alone" \
@@ -535,7 +594,7 @@ for taken in "thin 64-bit, little-endian:cffaedfe" "thin 32-bit, little-endian:c
   rkt_check "${taken%:*} (${taken##*:}): a program, to the forwarder and to packaging alike" \
     eval 'runnable "$magic_dir/${taken##*:}" && is_macho "$magic_dir/${taken##*:}"'
 done
-printf '#!/bin/sh\necho hello\n' >"$magic_dir/script"
+printf '#!/bin/dash\necho hello\n' >"$magic_dir/script"
 chmod 755 "$magic_dir/script"
 rkt_check "a script with #!: a program to the forwarder, no Mach-O to packaging" \
   eval 'runnable "$magic_dir/script" && ! is_macho "$magic_dir/script"'
@@ -548,6 +607,11 @@ done
 cp /usr/bin/true "$magic_dir/true"
 rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program to both" \
   eval 'runnable "$magic_dir/true" && is_macho "$magic_dir/true"'
+for sh in /bin/bash "$BASH"; do
+  rkt_check "...and to the forwarder in a program with options of its own, IFS read-only, under $("$sh" -c 'echo "bash ${BASH_VERSINFO[0]}"')" \
+    "$sh" -c 'set -euo pipefail; eval "$1"; . "$2"; if rk_update_forward_runnable "$3"; then exit 0; fi; exit 1' _ \
+    "$own_options; readonly IFS" "$forward" "$magic_dir/true"
+done
 # rk_is_macho reads the bytes in bash, so each file is asked of /bin/bash and
 # this bash alike: a NUL first (which bash 5's read would drop), too few bytes
 # or a space in the name change nothing.
@@ -556,14 +620,41 @@ printf '\000\317\372\355\376\000\000\002' >"$magic_dir/nul first"
 printf '\317\372\355' >"$magic_dir/three bytes"
 printf '\317\372\355\376\000\000\000\002' >"$magic_dir/a name with spaces"
 # Usage: macho_in_both FILE: rk_is_macho's status for FILE under /bin/bash,
-# then under this bash.
-macho_in_both() {
+# then under this bash. runnable_in_both FILE: the forwarder's look at it.
+macho_in_both() { in_both artifacts.sh rk_is_macho "$1"; }
+runnable_in_both() { in_both update-forward.sh rk_update_forward_runnable "$1"; }
+in_both() {
   local sh said=
   for sh in /bin/bash "$BASH"; do
-    "$sh" -c '. "$1" && rk_is_macho "$2"' _ "$rkt_root/scripts/artifacts.sh" "$1" && said+="0" || said+="1"
+    "$sh" -c '. "$1" && "$2" "$3"' _ "$rkt_root/scripts/$1" "$2" "$3" && said+="0" || said+="1"
   done
   echo "$said"
 }
+printf '#!\000' >"$magic_dir/hash-bang then a NUL"
+printf '#!' >"$magic_dir/hash-bang alone"
+printf '#' >"$magic_dir/hash alone"
+printf '\n#!/bin/bash\n' >"$magic_dir/hash-bang on its second line"
+cp "$magic_dir/cffaedfe" "$magic_dir/unreadable"
+chmod 755 "$magic_dir"/*
+chmod 111 "$magic_dir/unreadable"
+# A program's folder, from paths a shell can start one by, and what dirname says of
+# others. bash itself takes a dash first in a script's path for an option.
+mkdir -p "$rkt_tmp/dashes/"{-dash,-,elsewhere}
+: >"$rkt_tmp/dashes/elsewhere/tool"
+ln -s ../elsewhere/tool "$rkt_tmp/dashes/-dash/linked"
+dashes="$(printf "%s\n" "-dash/tool $rkt_tmp/dashes/-dash" "-/tool $rkt_tmp/dashes/-" "-tool $rkt_tmp/dashes" \
+  "-dash/linked $rkt_tmp/dashes/elsewhere" "elsewhere/ $rkt_tmp/dashes" "///tool /" "/ /")"
+for sh in /bin/bash "$BASH"; do
+  rkt_check "the folder of a path that starts with a dash, ends in a slash or starts with three, under $("$sh" -c 'echo "bash ${BASH_VERSINFO[0]}"')" \
+    test "$("$sh" -c 'cd "$1"; . "$2"; shift 2; for p in "$@"; do echo "$p $(rk_update_forward_folder "$p")"; done' _ \
+      "$rkt_tmp/dashes" "$forward" -dash/tool -/tool -tool -dash/linked elsewhere/ ///tool / 2>&1)" = "$dashes"
+done
+for file in cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:0 \
+  "hash-bang then a NUL:0" "hash-bang alone:0" "hash alone:1" "hash-bang on its second line:1" \
+  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0" unreadable:1; do
+  rkt_check "the forwarder, under /bin/bash and this bash, $([ "${file##*:}" = 0 ] || printf 'no ')program: ${file%:*}" \
+    test "$(runnable_in_both "$magic_dir/${file%:*}")" = "${file##*:}${file##*:}"
+done
 for file in cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:1 \
   "nul first:1" empty:1 "three bytes:1" "a name with spaces:0"; do
   rkt_check "packaging, under /bin/bash and this bash, $([ "${file##*:}" = 0 ] || printf 'no ')Mach-O: ${file%:*}" \

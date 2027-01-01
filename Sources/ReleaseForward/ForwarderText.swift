@@ -54,25 +54,30 @@ rk_update_forward_cant_run_line() {
 
 # Whether HELPER is a file this user may run that is a program: a script's
 # #! or a Mach-O file's magic number first. Bash would run any other file it
-# is given as a script of its own. The first four bytes, in the file's order
-# (od -tx1): a thin Mach-O's magic is in its architecture's byte order, so
+# is given as a script of its own. The first four bytes, in the file's order:
+# a thin Mach-O's magic is in its architecture's byte order, so
 # 64-bit cffaedfe and 32-bit cefaedfe little-endian, feedfacf and feedface
 # big-endian (<mach-o/loader.h>: MH_CIGAM_64, MH_CIGAM, MH_MAGIC_64,
 # MH_MAGIC); a universal file's header is always big-endian on disk, so
 # cafebabe, or cafebabf for 64-bit offsets, and never byte-swapped
 # (<mach-o/fat.h>: FAT_MAGIC, FAT_MAGIC_64). artifacts.sh's rk_is_macho holds
-# the same six.
+# the same six, and reads them the same way, in bash (which says why).
+# In a subshell that says nothing: the caller's own would warn again as its locale
+# is set back, or keep C. Where its IFS is read-only, `IFS= read` would end it under
+# set -e; where its LC_ALL is, read counts letters, not four bytes: hence each `*`.
 # Usage: rk_update_forward_runnable HELPER
-rk_update_forward_runnable() {
-  local rkuf_magic
+rk_update_forward_runnable() (
+  local rkuf_magic=""
+  local LC_ALL=C || true
+  local IFS='' || true
   [[ -f "$1" && -x "$1" ]] || return 1
-  rkuf_magic="$(od -An -N4 -tx1 -- "$1" 2>/dev/null)" || return 1
-  rkuf_magic="${rkuf_magic//[[:space:]]/}"
+  builtin read -r -n 4 -d '' rkuf_magic <"$1" || true
   case "$rkuf_magic" in
-    2321*|cffaedfe|cefaedfe|feedfacf|feedface|cafebabe|cafebabf) return 0 ;;
+    '#!'*|$'\xcf\xfa\xed\xfe'*|$'\xce\xfa\xed\xfe'*|$'\xfe\xed\xfa\xcf'*|$'\xfe\xed\xfa\xce'*) return 0 ;;
+    $'\xca\xfe\xba\xbe'*|$'\xca\xfe\xba\xbf'*) return 0 ;;
   esac
   return 1
-}
+) 2>/dev/null
 
 # Whether the system starts HELPER, a file rk_update_forward_runnable takes
 # for a program: run once with --start-check alone, its input /dev/null, its
@@ -177,15 +182,26 @@ rk_update_forward_run() {
 # Usage: rk_update_forward_folder PROGRAM
 rk_update_forward_folder() {
   local rkuf_program="$1" rkuf_target rkuf_folder rkuf_hops=0
+  # Else readlink and cd would take a dash first in it for an option.
+  [[ "$rkuf_program" != -* ]] || rkuf_program="./$rkuf_program"
   while [[ -L "$rkuf_program" ]] && (( rkuf_hops < 32 )); do
     rkuf_target="$(readlink "$rkuf_program")"
-    [[ "$rkuf_target" == /* ]] || rkuf_target="$(dirname "$rkuf_program")/$rkuf_target"
+    [[ "$rkuf_target" == /* ]] || rkuf_target="$(rk_update_forward_parent "$rkuf_program")/$rkuf_target"
     rkuf_program="$rkuf_target"
     rkuf_hops=$((rkuf_hops + 1))
   done
-  rkuf_folder="$(dirname "$rkuf_program")"
-  rkuf_folder="$(CDPATH='' cd -P -- "$rkuf_folder" 2>/dev/null && pwd -P)" || rkuf_folder="$(dirname "$rkuf_program")"
-  printf '%s' "$rkuf_folder"
+  rkuf_folder="$(rk_update_forward_parent "$rkuf_program")"
+  (CDPATH='' cd -P -- "$rkuf_folder" 2>/dev/null && pwd -P) || printf '%s' "$rkuf_folder"
+}
+
+# The folder PATH names, as dirname finds it, in bash.
+# Usage: rk_update_forward_parent PATH
+rk_update_forward_parent() {
+  local rkuf_parent="$1"
+  while [[ "$rkuf_parent" == *[!/]*/ ]]; do rkuf_parent="${rkuf_parent%/}"; done
+  if [[ "$rkuf_parent" == */* ]]; then rkuf_parent="${rkuf_parent%/*}"; else rkuf_parent=.; fi
+  while [[ "$rkuf_parent" == */ ]]; do rkuf_parent="${rkuf_parent%/}"; done
+  printf '%s' "${rkuf_parent:-/}"
 }
 
 # One of the doctor's two lines on stderr, and for rk_doctor_forward_json in the

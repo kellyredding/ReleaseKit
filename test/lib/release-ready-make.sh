@@ -44,6 +44,7 @@ rkt_answers_untidied "$origin"
 # The second reuses the first one's archive, as many cases do, and finds what its fetch
 # left, which is in the question of the next.
 for rkt_time in first second; do
+  : >"$rkt_tmp/real-starts"
   rkt_answered "$app" "${signing[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
   if [ "$rkt_status" != 0 ] || ! rkt_says "Dry run: stopping before the tag"; then
     sed "s/^/        /" "$rkt_tmp/out" >&2
@@ -51,6 +52,18 @@ for rkt_time in first second; do
     exit 1
   fi
 done
+# What the second still starts, on the first one's answers, is what no form of
+# answers.pl covers: every release pays it. Each line is written here, and one that
+# isn't fails, or a script's new command would only show as time lost.
+read -r -d '' rkt_uncovered <<'EOF' || true
+EOF
+rkt_folder="${rkt_tmp##*/}"
+rkt_new="$(LC_ALL=C /usr/bin/comm -13 <(printf '%s\n' "$rkt_uncovered" | LC_ALL=C /usr/bin/sort) \
+  <(LC_ALL=C /usr/bin/sed -n -e "s|[^ =<]*/$rkt_folder|TOP|g" -e 's/\.0[0-9]\{5\}/.N/g' -e 's/[0-9a-f]\{40,\}/HASH/g' -e '/^real /p' "$rkt_tmp/real-starts" | LC_ALL=C /usr/bin/sort))"
+if [ -n "$rkt_new" ]; then
+  printf 'release-ready-make.sh: a release now starts what no form of answers.pl covers. Add the form, with its rows, or the line to the list here:\n%s\n' "$rkt_new" >&2
+  exit 1
+fi
 rm -f "${app:?}/.git/FETCH_HEAD"
 rkt_ready_still || { echo "release-ready-make.sh: this tree isn't the one it was made from, so it isn't kept: a file was edited meanwhile, or RKT_SNAPSHOT_KEY was set by hand" >&2; exit 1; }
 mkdir "$rkt_tmp/kept"

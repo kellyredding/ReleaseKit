@@ -273,6 +273,7 @@ t "git ls-remote, none" git ls-remote --exit-code -q --tags origin refs/tags/v0.
 t "git for-each-ref" git for-each-ref --format='%(refname) %(objecttype)'
 t "git in another folder" git -C "${PWD%/*}/origin.git" tag -l
 t "make, its target there" eval 'make --no-print-directory -n install-test >/dev/null'
+t "make, its target asked for as a release asks" env -u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test
 t "make, why a gate wouldn't run" eval 'RK_GATE_WHY="$TMPDIR/why" make --no-print-directory -s releasekit-gate-why && cat "$TMPDIR/why"'
 t "make, why, with a setting" eval 'RKT_NARROW=one RK_GATE_WHY="$TMPDIR/why" make --no-print-directory -s releasekit-gate-why && cat "$TMPDIR/why"'
 t "the check for private details, as assembled" bash vendor/ReleaseKit/scripts/vendor-check.sh disclosure "$PWD"
@@ -471,6 +472,20 @@ asked_of() {
   case "$1" in *"(the same answer)") ;; *) [ "$now" != "$was" ] || printf '; no other answer after the change' ;; esac
   printf '\n'
 }
+# Usage: same NAME CHANGE QUESTION, of a change that is nothing to the answer: the kept
+# one is still given, and is the real program's.
+same() {
+  local was now real before
+  was="$(answer "$3")"
+  eval "$2"
+  before="$(started)"
+  now="$(answer "$3")"
+  printf '%s%ssame: %s after' "$1" "$tab" "$(($(started) - before))"
+  [ "$now" = "$was" ] || printf '; said %s, and before it %s' "$now" "$was"
+  real="$(really "$3")"
+  [ "$now" = "$real" ] || printf '; said %s, and the real one %s' "$now" "$real"
+  printf '\n'
+}
 # What rows of more than one part are made of.
 pack='COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$TMPDIR/packed.tar.gz" -C t deep'
 release='gh release view v0.0.1 --repo example/sample-tool --json isDraft,assets --jq .'
@@ -620,6 +635,15 @@ again "what make would make the Makefile from" 'printf "%s\n" "Makefile: ;" "ins
 rm -f Makefile.sh
 printf '%s\n' "$plain" >Makefile
 chmod 644 Makefile
+# A release asks through env. make reads the checkout's state with git as it starts and
+# says nothing of it, so a commit, a changed file and an old gate record aren't in the key.
+tested='env -u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test 2>&1'
+again "the Makefile, asked as a release asks" 'printf "%s\n" "install-test: gone" >>Makefile' "$tested"
+printf '%s\n' "$plain" >Makefile
+same "...a commit since" 'git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=Example -c user.email=example@example.com commit -q --allow-empty -m since' "$tested"
+same "...a changed file in the checkout" 'echo changed >>VERSION' "$tested"
+git checkout -q -- VERSION
+same "...an old gate record" 'mkdir -p "$HOME/Library/Caches/ReleaseKit/gate-records/trees/old"; echo old >"$HOME/Library/Caches/ReleaseKit/gate-records/trees/old/check"' "$tested"
 whole='bash vendor/ReleaseKit/scripts/vendor-check.sh disclosure "$PWD"'
 again "releasekit.conf" 'echo nope=1 >>releasekit.conf' "$whole"
 sed -i '' '/^nope=/d' releasekit.conf
@@ -811,7 +835,7 @@ echo "what changed is asked anew"
 mkdir -p "$top/outside"
 # Five of one line, in a loop, for the tools that read a program. Usage: rows_of FILE
 rows_of() {
-  echo "$(($(grep -c -e '^again "' -e '^right "' -e '^never "' -e '^printf .a f' "$1") + 5 * $(grep -c '^for asked in ' "$1")))"
+  echo "$(($(grep -c -e '^again "' -e '^right "' -e '^same "' -e '^never "' -e '^printf .a f' "$1") + 5 * $(grep -c '^for asked in ' "$1")))"
 }
 awk -v part="$answers_part" '/^# part: / { on = part == "" || $3 == "every" || $3 == part; next } on' "$top/changes" >"$top/changes.taken"
 RKT_OUTSIDE="$top/outside" RKT_RG="$rg_at" side changed answered "" "$top/changes.taken"
@@ -825,6 +849,7 @@ while IFS=$'\t' read -r name said; do
     "answered: 0 again, "[1-9]*" after") rkt_check "$name: no start when nothing changed, then the program's own answer" true ;;
     "real: "*" again, "*[0-9]" after") rkt_check "$name: the program's own answer, before and after" true ;;
     "never: "[2-9]" in two") rkt_check "$name: never kept" true ;;
+    "same: 0 after") rkt_check "$name: still kept, and still the real program's" true ;;
     "") ;;
     *) rkt_check "$name" false ;;
   esac

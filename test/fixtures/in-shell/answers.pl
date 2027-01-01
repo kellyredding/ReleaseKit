@@ -83,6 +83,8 @@ my @forms = (
   ['git fetch -q origin [\w.-]+ --tags', reads => \&with_origin, writes => sub { "$_[0]{from}/.git/FETCH_HEAD" }, starts => 1],
   # The Makefile, if it is a plain one, and the kit's own files, if they are this tree's.
   ['make --no-print-directory -n install-test', reads => \&makefile, starts => 1],
+  # ...and the same under env, as a release asks it.
+  ['env -u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test', reads => \&makefile, starts => 1],
   ['make --no-print-directory -s releasekit-gate-why', reads => \&makefile, writes => sub { $_[0]{env}{RK_GATE_WHY} }, starts => 1],
   # install.app.sh, if all it does is set names, and no setting but the two its words give.
   ["env -i HOME=[^ ]* PATH=/usr/bin:/bin bash -c $one_name _ FILE RK_\\w+", if => \&plain_settings, no_settings => 1],

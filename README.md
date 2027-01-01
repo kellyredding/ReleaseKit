@@ -199,6 +199,10 @@ An app moving from 0.11 changes what this touches:
   approve nothing and are asked for again, and no name is read over a line break,
   a comma, the end of a sentence or a dash with a space beside it. An app whose
   wiring check has such words under `--approves` takes them out.
+- **A bundle whose code can't all be listed is refused** ("Signing"), by the
+  signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
+  what it had found, and so is a program `otool` can't read. An app changes
+  nothing.
 
 What it adds, each additive:
 
@@ -3114,7 +3118,10 @@ alone; no app sets it.
 
 A bare binary is signed as `RK_BINARY_ID_PREFIX.<its name>`. A bundle is
 signed inside-out: each piece of its nested code first, deepest first, then
-the bundle itself, as its `CFBundleIdentifier`. Nothing is signed with the
+the bundle itself, as its `CFBundleIdentifier`. When its code can't all be
+listed (a file that can't be opened, a tool that fails), the signing refuses,
+and so does each check of the bundle, since macOS takes a bundle signed over a
+piece that was missed. Nothing is signed with the
 hardened runtime unless `hardened_runtime` asks for it, on bundles and their
 nested code or on every artifact. Code signed with it carries the
 entitlements `RK_ENTITLEMENTS` gives the identifier it is signed as, and

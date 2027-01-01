@@ -3,8 +3,8 @@
 # What packaging, signing and verifying share about an app's artifacts. An
 # artifact is a bare binary, staged in the archive folder's bin/, or a .app
 # bundle, staged at the archive folder's top. Sourced by package-core.sh,
-# release-core.sh and sign.sh, after settings.sh; rk_check_signed calls the
-# sourcing core's rk_die.
+# release-core.sh and sign.sh, after settings.sh; the checks call the sourcing
+# core's rk_die.
 
 rk_is_bundle() { [[ -d "$1" && ! -L "$1" && "$1" == *.app ]]; }
 
@@ -14,11 +14,13 @@ rk_is_bundle() { [[ -d "$1" && ! -L "$1" && "$1" == *.app ]]; }
 # cafebabe and cafebabf, always big-endian on disk. Read in bash, with no
 # process: in the C locale -n counts bytes, and -d '' stops at a NUL, which
 # bash 5 would otherwise drop, so a short file or one with a NUL in its first
-# four bytes never matches, as with od.
+# four bytes never matches, as with od. Returns 2, saying so, for one that can't
+# be opened, which may be a program: a caller passes over only a 1.
 rk_is_macho() {
-  local LC_ALL=C magic=
+  local LC_ALL=C magic="" opened=""
   [[ -f "$1" && ! -L "$1" ]] || return 1
-  IFS= read -r -n 4 -d '' magic 2>/dev/null <"$1" || true
+  { opened=1; IFS= read -r -n 4 -d '' magic || true; } 2>/dev/null <"$1" || true
+  [[ -n "$opened" ]] || { printf "%s can't be read, so whether it is a program isn't known\n" "$1" >&2; return 2; }
   case "$magic" in
     $'\xcf\xfa\xed\xfe'|$'\xce\xfa\xed\xfe'|$'\xfe\xed\xfa\xcf'|$'\xfe\xed\xfa\xce') return 0 ;;
     $'\xca\xfe\xba\xbe'|$'\xca\xfe\xba\xbf') return 0 ;;
@@ -68,42 +70,95 @@ rk_check_bundle_stamp() {
     || rk_die "${1##*/} is stamped '$have' (CFBundleShortVersionString, CFBundleVersion, $RK_BUILD_COMMIT_KEY), not '$2 $2 $3'"
 }
 
-# Every Mach-O file inside BUNDLE, its main executable too, one a line.
-rk_bundle_macho() {
-  local path
-  [[ -d "$1/Contents" ]] || return 0
+# TEXT's lines but its empty ones, into the array rk_listed, by bash alone.
+# Never a `<<<`: MEASURED (/bin/bash 3.2), one with no file to open for it says
+# so and skips its loop, and set -e goes on. Usage: rk_list_lines TEXT
+rk_list_lines() {
+  local IFS=$'\n' globs=true
+  [[ $- != *f* ]] || globs=false
+  set -f
+  # shellcheck disable=SC2206 # split at its line breaks
+  rk_listed=($1)
+  if $globs; then set +f; fi
+}
+
+# The same for a list that ends by the line ".", as each function here that lists a
+# bundle prints once it has listed everything: 1 without it. Its status alone won't
+# do: MEASURED (bash 3.2 and 5.3), a $( ) bash has no pipe to open for is empty with
+# status 0, as if there were nothing to list. Usage: rk_list_whole TEXT
+rk_list_whole() {
+  [[ $'\n'"$1" == *$'\n.' ]] || return 1
+  rk_list_lines "${1%.}"
+}
+
+# The programs of ARTIFACT, a binary itself or every Mach-O file in a bundle, into
+# rk_listed; rk_die when they can't all be listed. Usage: rk_list_programs ARTIFACT
+rk_list_programs() {
+  local programs
+  if [[ ! -d "$1" ]]; then rk_list_lines "$1"; return 0; fi
+  if ! programs="$(rk_bundle_macho "$1")" || ! rk_list_whole "$programs"; then
+    rk_die "the programs inside ${1##*/} couldn't all be listed, so they weren't all looked at"
+  fi
+}
+
+# Every Mach-O file inside BUNDLE, its main executable too, one a line, then ".".
+# Fails when it can't look at all of it, as rk_bundle_code does, whatever it has
+# printed: a caller takes the list whole (rk_list_whole) before it acts on any of it.
+rk_bundle_macho() (
+  set -o pipefail
+  if [[ -d "$1/Contents" ]]; then
+    { find "$1/Contents" -type f -print0 && printf '.\0'; } | rk_macho_among || exit 1
+  fi
+  echo .
+)
+# The Mach-O files among the paths it reads, each ended by a NUL, one a line; 1 when it
+# can't tell of one, or the last path isn't ".". Every path is read before any file is
+# opened: MEASURED (bash 3.2), with no file left to keep its input in, a loop goes on
+# reading the file rk_is_macho opened, whose own text may hold a "." that ends the list.
+# Nor is "." alone a list: an app holds a file at least, and a find with no file left to
+# open says nothing and passes. Usage: rk_macho_among <PATHS
+rk_macho_among() {
+  local path status whole=false paths=()
   while IFS= read -r -d '' path; do
-    if rk_is_macho "$path"; then printf '%s\n' "$path"; fi
-  done < <(find "$1/Contents" -type f -print0)
+    if [[ "$path" == . ]]; then whole=true; break; fi
+    paths+=("$path")
+  done
+  $whole && (( ${#paths[@]} > 0 )) || return 1
+  for path in "${paths[@]}"; do
+    status=0
+    rk_is_macho "$path" || status=$?
+    case "$status" in
+      0) printf '%s\n' "$path" || return 1 ;;
+      1) ;;
+      *) return 1 ;;
+    esac
+  done
 }
 
 # The code nested in BUNDLE, deepest first, so each piece is signed before
 # whatever holds it: every Mach-O file but the bundle's own main executable,
-# and every nested bundle that holds code. Usage: rk_bundle_code BUNDLE
-rk_bundle_code() {
-  local bundle="$1" main="" exe path
-  [[ -d "$bundle/Contents" ]] || return 0
+# and every nested bundle that holds code, then ".". Usage: rk_bundle_code BUNDLE
+rk_bundle_code() (
+  set -o pipefail
+  bundle="$1" main="" code=""
+  [[ -d "$bundle/Contents" ]] || { echo .; exit 0; }
   exe="$(rk_plist_value "$bundle/Contents/Info.plist" CFBundleExecutable)"
   [[ -z "$exe" ]] || main="$bundle/Contents/MacOS/$exe"
-  {
-    while IFS= read -r path; do
-      if [[ "$path" != "$main" ]]; then printf '%s\n' "$path"; fi
-    done < <(rk_bundle_macho "$bundle")
-    while IFS= read -r -d '' path; do
-      if [[ -n "$(rk_bundle_macho_any "$path")" ]]; then printf '%s\n' "$path"; fi
-    done < <(find "$bundle/Contents" -mindepth 1 -type d \( -name '*.app' -o -name '*.framework' \
+  programs="$(rk_bundle_macho "$bundle")" || exit 1
+  folders="$(find "$bundle/Contents" -mindepth 1 -type d \( -name '*.app' -o -name '*.framework' \
                -o -name '*.xpc' -o -name '*.appex' -o -name '*.bundle' -o -name '*.plugin' \
-               -o -name '*.systemextension' \) -print0)
-  } | awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2 | cut -f2-
-}
-
-# The first Mach-O file under DIR, or nothing. Usage: rk_bundle_macho_any DIR
-rk_bundle_macho_any() {
-  local path
-  while IFS= read -r -d '' path; do
-    if rk_is_macho "$path"; then printf '%s\n' "$path"; return 0; fi
-  done < <(find "$1" -type f -print0)
-}
+               -o -name '*.systemextension' \) -print && echo .)" || exit 1
+  rk_list_whole "$programs" || exit 1
+  for path in ${rk_listed[@]+"${rk_listed[@]}"}; do
+    [[ "$path" == "$main" ]] || code+="$path"$'\n'
+  done
+  rk_list_whole "$folders" || exit 1
+  for path in ${rk_listed[@]+"${rk_listed[@]}"}; do
+    [[ $'\n'"$programs" != *$'\n'"$path"/* ]] || code+="$path"$'\n'
+  done
+  printf '%s' "$code" | awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -t $'\t' -k1,1nr -k2 | cut -f2- || exit 1
+  echo .
+)
 
 # The checksum of a folder: SHA-256 over one line for each file and link in it,
 # sorted by path, "<file's SHA-256> ./<path>" or "link ./<path> -> <target>".
@@ -138,10 +193,13 @@ rk_artifact_sha256() {
 # under a root RK_ALLOWED_LIBRARY_ROOTS lists, from every slice of a universal
 # file. A release binary that loads one starts only on machines that happen to
 # have it where this one does.
-# Usage: rk_foreign_libraries FILE
+# Fails when otool can't read FILE. Usage: rk_foreign_libraries FILE
 rk_foreign_libraries() {
-  local line lib root allowed
-  while IFS= read -r line; do
+  local said line lib root allowed
+  # otool names FILE first, whatever it loads, so nothing said is no answer.
+  said="$(otool -arch all -L "$1" 2>/dev/null)" && [[ -n "$said" ]] || return 1
+  rk_list_lines "$said"
+  for line in ${rk_listed[@]+"${rk_listed[@]}"}; do
     [[ "$line" == $'\t'* ]] || continue
     lib="${line#$'\t'}"
     lib="${lib% (*}"
@@ -151,7 +209,7 @@ rk_foreign_libraries() {
       if [[ "$lib" == "$root"* ]]; then allowed=true; fi
     done
     if ! $allowed; then printf '%s\n' "$lib"; fi
-  done < <(otool -arch all -L "$1" 2>/dev/null)
+  done
 }
 
 # This account's home folder, from the password database and never from HOME,
@@ -181,7 +239,8 @@ rk_remove_build_paths() {
     printf '%s\n' "${folder%/}"
     (cd -P "$folder" && pwd -P)
   done)"
-  while IFS= read -r file; do
+  rk_list_programs "$1"
+  for file in ${rk_listed[@]+"${rk_listed[@]}"}; do
     from="$file"
     # MEASURED (Xcode 27.3): strip changes a file with no such entry too, and
     # refuses to write over a read-only one, which a library often is.
@@ -208,18 +267,20 @@ rk_remove_build_paths() {
       chmod $mode, "$file.clean" and rename "$file.clean", $file or exit 1;' "$file" "$from" </dev/null 2>/dev/null \
       || rk_die "the folders ${file##*/} was built in couldn't be taken out of it"
     [[ "$from" == "$file" ]] || rm -f "${from:?}"
-  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+  done
 }
 
 # Refuses, naming it, a library ARTIFACT's Mach-O files load from outside the
 # system. Usage: rk_check_libraries ARTIFACT
 rk_check_libraries() {
   local file foreign
-  while IFS= read -r file; do
-    foreign="$(rk_foreign_libraries "$file")"
-    [[ -z "$foreign" ]] \
-      || rk_die "${file##*/} links a library outside the system (RK_ALLOWED_LIBRARY_ROOTS allows none of these):"$'\n'"$foreign"
-  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+  rk_list_programs "$1"
+  for file in ${rk_listed[@]+"${rk_listed[@]}"}; do
+    foreign="$(rk_foreign_libraries "$file" && echo .)" && [[ "$foreign" == *. ]] \
+      || rk_die "${file##*/} couldn't be read by otool, so which libraries it loads isn't known"
+    [[ "$foreign" == . ]] \
+      || rk_die "${file##*/} links a library outside the system (RK_ALLOWED_LIBRARY_ROOTS allows none of these):"$'\n'"${foreign%$'\n'.}"
+  done
 }
 
 # Refuses, naming it, a Mach-O file of ARTIFACT without a slice for each
@@ -234,12 +295,13 @@ rk_check_archs() {
       *) rk_die "RK_ARCHS takes arm64 and x86_64, not $arch" ;;
     esac
   done
-  while IFS= read -r file; do
+  rk_list_programs "$1"
+  for file in ${rk_listed[@]+"${rk_listed[@]}"}; do
     for arch in $RK_ARCHS; do
       lipo "$file" -verify_arch "$arch" 2>/dev/null \
         || rk_die "${file##*/} has no $arch slice, though RK_ARCHS says it runs on $arch (it holds: $(lipo -archs "$file" 2>/dev/null || echo none))"
     done
-  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+  done
 }
 
 # Succeeds when version FIRST is newer than SECOND, compared a part at a time
@@ -265,7 +327,8 @@ rk_version_newer() {
 rk_check_min_macos() {
   [[ -n "${RK_ARCHS:-}" ]] || return 0
   local file arch built minos floor
-  while IFS= read -r file; do
+  rk_list_programs "$1"
+  for file in ${rk_listed[@]+"${rk_listed[@]}"}; do
     for arch in $(lipo -archs "$file" 2>/dev/null); do
       built="$(vtool -arch "$arch" -show-build "$file" 2>/dev/null || true)"
       while IFS= read -r minos; do
@@ -278,7 +341,7 @@ rk_check_min_macos() {
                     cmd == "LC_BUILD_VERSION" && platform == "MACOS" && $1 == "minos" { print $2 }
                     cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }' <<<"$built")
     done
-  done < <(if [[ -d "$1" ]]; then rk_bundle_macho "$1"; else printf '%s\n' "$1"; fi)
+  done
   [[ -d "$1" ]] || return 0
   floor="$(rk_plist_value "$1/Contents/Info.plist" LSMinimumSystemVersion)"
   if [[ -n "$floor" ]] && rk_version_newer "$floor" "$RK_MIN_MACOS"; then
@@ -452,10 +515,13 @@ rk_check_signed() {
 # Refuses a bundle's whole signature as rk_check_signed does each piece: the
 # bundle as ID, and each piece of its nested code. Usage: rk_check_bundle_signed HOW BUNDLE ID
 rk_check_bundle_signed() {
-  local how="$1" bundle="$2" id="$3" name nested
+  local how="$1" bundle="$2" id="$3" name nested code
   name="${bundle##*/}"
   rk_check_signed "$how" "$bundle" bundle "$id" "$name"
-  while IFS= read -r nested; do
+  if ! code="$(rk_bundle_code "$bundle")" || ! rk_list_whole "$code"; then
+    rk_die "the code inside $name couldn't all be listed, so its signatures weren't all checked"
+  fi
+  for nested in ${rk_listed[@]+"${rk_listed[@]}"}; do
     rk_check_signed "$how" "$nested" bundle "" "$name/${nested#"$bundle"/}"
-  done < <(rk_bundle_code "$bundle")
+  done
 }

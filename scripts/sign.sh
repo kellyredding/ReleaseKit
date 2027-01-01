@@ -61,6 +61,16 @@ rk_sign() (
   # for a line it doesn't know as bin/package refuses it.
   rk_settings_check sign.sh "$(rk_settings_app_root)" || exit 2
 
+  # The code nested in BUNDLE into rk_listed, or the signing ends: a bundle signed
+  # without a piece of it still verifies, over the signature the piece came with.
+  # Usage: rks_list_code BUNDLE
+  rks_list_code() {
+    local code
+    if ! code="$(rk_bundle_code "$1")" || ! rk_list_whole "$code"; then
+      echo "sign.sh: the code inside ${1##*/} couldn't all be listed, so it wasn't signed" >&2
+      exit 1
+    fi
+  }
   rk_entitlements_check sign.sh || exit 2
   # Every RK_ENTITLEMENTS identifier must be code signed here with the
   # hardened runtime, the only signature that carries them.
@@ -70,7 +80,8 @@ rk_sign() (
       if rk_is_bundle "$path"; then
         if rk_runtime_wanted bundle; then
           hardened+="$(rk_code_identifier "$path") "
-          while IFS= read -r nested; do hardened+="$(rk_code_identifier "$nested") "; done < <(rk_bundle_code "$path")
+          rks_list_code "$path"
+          for nested in ${rk_listed[@]+"${rk_listed[@]}"}; do hardened+="$(rk_code_identifier "$nested") "; done
         fi
       elif rk_runtime_wanted binary; then
         hardened+="$(rk_code_identifier "$path") "
@@ -103,11 +114,12 @@ rk_sign() (
     shift
     for path in "${rks_paths[@]}"; do
       if rk_is_bundle "$path"; then
-        while IFS= read -r nested; do
+        rks_list_code "$path"
+        for nested in ${rk_listed[@]+"${rk_listed[@]}"}; do
           id=""
           [[ -d "$nested" ]] || id="$RK_BINARY_ID_PREFIX.${nested##*/}"
           rks_sign_one "$identity" "$nested" bundle "$id" "$@"
-        done < <(rk_bundle_code "$path")
+        done
         rks_sign_one "$identity" "$path" bundle "" "$@"
       else
         rks_sign_one "$identity" "$path" binary "$RK_BINARY_ID_PREFIX.${path##*/}" "$@"

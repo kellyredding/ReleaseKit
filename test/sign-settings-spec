@@ -126,6 +126,18 @@ verifies() {
   shift 3
   rkt_fork "$dir" PATH="$system_path" RKT_SCRIPTS="$from" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" -- rkt_verifies "$of"
 }
+# rk_is_macho's status for each FILE, on one line. Usage, in a fork: rkt_reads FILE...
+# shellcheck disable=SC2329 # run in the fork
+rkt_reads() {
+  local rkt_f rkt_said=""
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/artifacts.sh"
+  for rkt_f in "$@"; do
+    rk_is_macho "$rkt_f"
+    rkt_said="$rkt_said${rkt_said:+ }$?"
+  done
+  echo "$rkt_said"
+}
 tiny_jit="com.example.sample-tool.tiny=jit.entitlements com.example.sample-tool.tiny-helper=jit.entitlements"
 signed_plain="$rkt_tmp/signed-plain/Tiny Thing.app"
 signed_runtime="$rkt_tmp/signed-runtime/Tiny Thing.app"
@@ -206,6 +218,106 @@ if bundles_here; then
   rkt_check "a bundle with the release identity: through the throwaway keychain" \
     grep -q -- "--keychain .*--timestamp=none $bundle\$" "$rkt_tmp/logs/codesign"
   rkt_check "a bundle with the release identity: one signing, reported once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+
+  echo "sign.sh, a bundle whose code can't all be listed"
+
+  # A tool of the listing's that fails, as a function beside the rest: find having
+  # named the first of what it found, sort having read it all, a file that can't
+  # be opened. Usage, in a fork: rkt_losing WHAT COMMAND [ARG]...
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_losing() {
+    local rkt_what="$1"
+    shift
+    case "$rkt_what" in
+      find) find() { rkt_real find "$@" | { IFS= read -r -d '' rkt_f; printf '%s\0' "$rkt_f"; }; return 1; } ;;
+      sort) sort() { rkt_real cat >/dev/null; return 1; } ;;
+    esac
+    "$@"
+  }
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_loses_library() {
+    # shellcheck source=/dev/null # as sign.sh
+    . "$RKT_SCRIPTS/artifacts.sh"
+    rk_die() { echo "$*" >&2; exit 1; }
+    otool() { [ -z "$1" ]; }
+    rk_check_libraries "$1"
+    echo "went on"
+  }
+  never_signed() { [ "$rkt_status" = 1 ] && rkt_says "sign.sh: the code inside Tiny Thing.app couldn't all be listed, so it wasn't signed" && [ -z "$(signed_line "$bundle")" ]; }
+  never_verified() { [ "$rkt_status" = 1 ] && rkt_says "the code inside Tiny Thing.app couldn't all be listed, so its signatures weren't all checked"; }
+  printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
+  rm -rf "${rkt_tmp:?}/signed-unread"
+  cp -R "${signed_plain%/*}" "$rkt_tmp/signed-unread"
+  unread="$rkt_tmp/signed-unread/Tiny Thing.app"
+  for lost in find sort; do
+    : >"$rkt_tmp/logs/codesign"
+    rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool \
+      -- rkt_losing "$lost" rkt_rk_sign adhoc "$bundle" "${bundle%/*}/plain"
+    rkt_check "$lost failing partway through the list: refused, and the bundle never signed over what is left" never_signed
+    rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool \
+      -- rkt_losing "$lost" rkt_verifies "$signed_plain"
+    rkt_check "...and verification refuses a bundle that is signed right, having looked at only some of it" never_verified
+  done
+  : >"$rkt_tmp/logs/codesign"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool RK_ROOT="$rkt_tmp/root" \
+    RK_ENTITLEMENTS="$tiny_jit" -- rkt_losing find rkt_rk_sign adhoc "$bundle"
+  rkt_check "...with entitlements: refused for the list, not for a helper it lost" \
+    eval 'never_signed && rkt_not_says RK_ENTITLEMENTS'
+  chmod 000 "$(helper_of "$unread")"
+  : >"$rkt_tmp/logs/codesign"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool -- rkt_rk_sign adhoc "$unread"
+  rkt_check "a nested file that can't be opened: refused, naming it, and nothing signed" \
+    eval 'test "$rkt_status/$(rkt_calls codesign)" = 1/0 && rkt_says "tiny-helper can'"'"'t be read, so whether it is a program isn'"'"'t known"'
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_reads "$(helper_of "$unread")" "$rkt_tmp/stand-in" "$rkt_tmp/root/releasekit.conf"
+  rkt_check "...told from one that is no program, by rk_is_macho's own status" test "$(tail -n 1 "$rkt_tmp/out")" = "2 0 1"
+  chmod 755 "$(helper_of "$unread")"
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_loses_library "$rkt_tmp/stand-in"
+  rkt_check "otool failing: refused, as the libraries it loads aren't known" \
+    eval 'test "$rkt_status" = 1 && rkt_says "stand-in couldn'"'"'t be read by otool" && rkt_not_says "went on"'
+
+  # With few files left to open, bash 3.2 reads on in a program in place of its list. So
+  # each stand-in program holds a "." of its own, as real ones do, which would end the
+  # list early. Usage, in a fork: rkt_within FILES COMMAND [ARG]...
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_within() {
+    local rkt_did rkt_ended rkt_files="$1"
+    shift
+    rkt_did="$(exec 2>/dev/null; [ "$rkt_files" = all ] || ulimit -n "$rkt_files"; "$@")"
+    rkt_ended=$?
+    [ "$rkt_ended" = 0 ] || rkt_did=refused
+    echo "$rkt_files: $1 ${rkt_did//$'\n'/ }"
+  }
+  # shellcheck disable=SC2329 # run in the fork
+  rkt_few_files() {
+    local rkt_files
+    # shellcheck source=/dev/null # as above
+    . "$RKT_SCRIPTS/sign.sh"
+    rk_die() { echo "$*" >&2; exit 1; }
+    rk_settings_own_root() { :; }
+    rk_settings_check() { :; }
+    rk_entitlements_check() { :; }
+    rk_runtime_wanted() { return 1; }
+    rk_check_signed() { echo piece; }
+    codesign() { echo piece; }
+    grep() { local rkt_l; while IFS= read -r rkt_l; do echo "$rkt_l"; done; }
+    for rkt_files in all 16 12 11 10 9 8 7 6 4; do
+      rkt_within "$rkt_files" rk_sign adhoc "$1"
+      rkt_within "$rkt_files" rk_check_bundle_signed adhoc "$1" com.example.sample-tool.few
+    done
+  }
+  few="$rkt_tmp/few/Few Files.app"
+  mkdir -p "$few/Contents/MacOS" "$few/Contents/Helpers" "$few/Contents/Frameworks/Inner.framework"
+  tiny_plist Few com.example.sample-tool.few APPL >"$few/Contents/Info.plist"
+  for piece in MacOS/Few Helpers/few-helper Frameworks/Inner.framework/Inner; do printf '\xcf\xfa\xed\xfe its text\0.\0more\0' >"$few/Contents/$piece"; done
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool -- rkt_few_files "$few"
+  # Every answer to COMMAND is WHOLE or a refusal, and there are both. Usage: whole_or_refused COMMAND WHOLE
+  whole_or_refused() {
+    test "$(grep -c "^all: $1 $2\$" "$rkt_tmp/out")" = 1 && grep -q "^4: $1 refused\$" "$rkt_tmp/out" \
+      && ! grep ": $1 " "$rkt_tmp/out" | grep -v -e ": $1 $2\$" -e ": $1 refused\$" | sed 's/^/        /' | grep . >&2
+  }
+  rkt_check "few files left to open: signs the three pieces and then the bundle, or nothing is taken for signed" \
+    whole_or_refused rk_sign "piece piece piece piece"
+  rkt_check "...verification looks at all four, or refuses" whole_or_refused rk_check_bundle_signed "piece piece piece piece"
 fi
 
 echo "sign.sh, what it refuses of the app's settings"

@@ -494,6 +494,7 @@ while IFS= read -r rkt_jq; do
   for rkt_text in "don't release ab" "Don’t ship ab yet" "do not release ab" "Dont release ab 0.15.1" "release the cd, not ab" "not ab" "no ab today" \
       "release the cd, no ab" "hold off on ab" "Hold off on releasing ab" "don't release \"ab\"" "release ab cd, not ab" "ab can wait" "ab 0.15.1 can wait" \
       "ab, can wait" "ab, not yet" "ab not yet ready" "ab, not yet, the notes need work" "ab later" "ab later today" "ab, later please" $'release the cd\nnot ab' \
+      "yes to the cd, no to ab" "no to ab for now, yes to the cd" "release ab? Not yet." "release ab 0.15.1? Later" "ab? Can wait, I think" \
       "\`ab\` can wait" "Don't release ab until I say release ab" "release the cd, not the ab"; do
     rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
     rkt_check "${rkt_jq_label}'$rkt_text' says no to the app: exits 1, saying so" \
@@ -503,7 +504,9 @@ while IFS= read -r rkt_jq; do
       "I can wait no more: release ab" "don't release the cd today, just release ab" "no, ship ab" "release ab. Later, see to the rest" "release ab today, the rest can wait" \
       $'Any changes? No\nRelease ab' $'Anything to wait for? Not \nab can go out' $'Anything else? No \nab.' $'release ab\nLater we do the rest' "no release ab" "No ab is fine, release it" "no ab issues left, release it" \
       "release ab, later the cd" "release ab, later I'll do the rest" "release ab, not yet the cd" "ab can wait no longer, release it" "why not release ab now" \
-      "ab is not yet out, so release it" "don't hold off on ab, ship it"; do
+      "ab is not yet out, so release it" "don't hold off on ab, ship it" \
+      "no to the cd, yes to ab" "I said no to ab issues, release it" "release ab? Later we do the rest" "release ab? Not yet the cd" \
+      $'Any to hold? No to\nab is good'; do
     rkt_named ab "" "$rkt_text" "$rkt_text" "message m-0001"
     rkt_check "${rkt_jq_label}'$rkt_text' says no such thing: goes on" test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
   done

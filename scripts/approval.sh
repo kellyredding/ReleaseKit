@@ -28,10 +28,10 @@
 # A plain no to the app itself approves nothing, whatever else the words say: on one
 # line, "not", "don't", "do not" or "hold off on" right before its name, with
 # "release" or "ship" between at most, or "can wait", "not yet" or "later" right
-# after it. After a comma those three count only where the thought ends there
-# ("release ab, later the cd" is a yes), and so does "no" before the name ("no ab
-# issues left"). No other way of saying no is known here: the check looks for the
-# name, so whoever passes a person's words on still reads what they mean.
+# after it. After a comma or a question mark those three count only where the thought
+# ends there ("release ab, later the cd" is a yes), and so do "no" and "no to" before
+# the name ("no ab issues left"). No other way of saying no is known here: the check
+# looks for the name, so whoever passes a person's words on still reads what they mean.
 #
 #   rk_refuse_unless_named MESSAGE QUOTED [WHAT]
 #       Returns 0 when the whole message approving the release and the words
@@ -295,9 +295,9 @@ rka_names_app() {
       | ("don[\u0027\u2019]?t|do" + $gap + "not|not") as $not
       | ("hold" + $gap + "off" + $gap + "on") as $hold
       | ($before | right_before($not + "|" + $hold) and (right_before("why" + $gap + "not|(?:" + $not + "|no" + $gap + "need" + $gap + "to)" + $gap + $hold) | not))
-        or (($before | test("(?:^|[^[:alnum:]])no" + $gap + "\\z"; "i")) and ($after | test($named + "(?:" + $gap + "(?:today|tonight|yet|now))?" + $ends; "i")))
+        or (($before | test("(?:^|[^[:alnum:]])no(?:" + $gap + "to)?" + $gap + "\\z"; "i")) and ($after | test($named + "(?:" + $gap + "(?:today|tonight|yet|(?:for" + $gap + ")?now))?" + $ends; "i")))
         or ($after | test($named + $gap + "(?:can" + $gap + "wait(?!" + $gap + "no" + $gap + "(?:longer|more))|not" + $gap + "yet|later)(?![[:alnum:]])"; "i"))
-        or ($after | test($named + "," + $gap + "(?:can" + $gap + "wait|not" + $gap + "yet|later)(?:" + $gap + "(?:please|today|tonight))?" + $ends; "i"));
+        or ($after | test($named + "[,?]" + $gap + "(?:can" + $gap + "wait|not" + $gap + "yet|later)(?:" + $gap + "(?:please|today|tonight))?" + $ends; "i"));
     any($own[]; denied) as $no
     | if $want == "example" then
         # Widened to the whole words of any other name of an app those words cut

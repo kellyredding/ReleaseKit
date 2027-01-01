@@ -4463,10 +4463,11 @@ again in words that name the app alone, where a wrong release can't be taken bac
 one line, "not", "don't", "do not" or "hold off on" right before its name, with
 "release" or "ship" between them at most, or "can wait", "not yet" or "later" right
 after it. So "don't release ab", "release the cd, not ab", "ab can wait" and "ab,
-not yet" are asked for again. After a comma, those last three count only where the
-thought ends there, and so does "no" right before the name: "release the cd, no ab"
-is refused, where "no ab issues left, release it", "release ab, later the cd" and
-"release ab, not the cd" approve.
+not yet" are asked for again. After a comma or a question mark, those last three
+count only where the thought ends there, and so do "no" and "no to" right before the
+name: "yes to the cd, no to ab" and "release ab? Not yet." are refused, where "no ab
+issues left, release it", "release ab, later the cd" and "release ab, not the cd"
+approve.
 
 **The check knows no other way of saying no: it looks for the name.** So whoever
 passes a person's words on still has to read what they mean.

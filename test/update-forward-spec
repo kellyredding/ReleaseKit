@@ -4,6 +4,7 @@
 # forwarding to the releasekit-update beside its program, as a child, and the
 # one line it says when there is none, which the README quotes for every app.
 # The helper is a stand-in that logs what it was given; nothing is installed.
+# What a run leaves is read and matched by the shell's own commands.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-update-forward-spec.XXXXXX")"
@@ -22,8 +23,9 @@ rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 # PATH, which must never be the one run. The first again under a name of spaces
 # and what a pattern reads as its own, and a copy alone there too.
 root="$rkt_tmp/root/bin" local_bin="$rkt_tmp/.local/bin" checkout="$rkt_tmp/checkout/bin" on_path="$rkt_tmp/path"
-broken="$rkt_tmp/broken/bin" spaced="$rkt_tmp/My Apps [1] */an app" spaced_alone="$rkt_tmp/My Apps [1] */no helper"
-mkdir -p "$root" "$local_bin" "$checkout" "$on_path" "$broken" "$spaced" "$spaced_alone"
+planted="$rkt_tmp/planted" spaced="$rkt_tmp/My Apps [1] */an app" spaced_alone="$rkt_tmp/My Apps [1] */no helper"
+mkdir -p "$root" "$local_bin" "$checkout" "$on_path" "$spaced" "$spaced_alone" \
+  "$planted"/{unexecutable,script,empty,mute,folder,dangling,foreign,no-nul,spoils,macho}/bin "$planted/folder/bin/releasekit-update"
 export RKT_LOG="$rkt_tmp/log"
 # The app's program: its update forwards; an EXIT trap stands for what it
 # holds around the run; with RKT_AFTER, a step of its own after the update,
@@ -52,9 +54,6 @@ case "${1:-}" in
 esac
 echo "not reached" >>"$RKT_LOG"
 EOF
-chmod +x "$root/example-tool"
-cp "$root/example-tool" "$checkout/example-tool"
-ln -s ../../root/bin/example-tool "$local_bin/example-tool"
 # The helper: answers --start-check alone as releasekit-update does, logging
 # it apart; otherwise logs its parent, its words, one at a time, and its
 # stdin, says a line on each of stdout and stderr, then exits as
@@ -65,14 +64,21 @@ ln -s ../../root/bin/example-tool "$local_bin/example-tool"
 # at the TERM, so no sleep is needed to tell them apart.
 cat >"$root/releasekit-update" <<'EOF'
 #!/bin/bash
+# Its stdin, its last line breaks off, as $(cat) has it.
+given() {
+  input=""
+  [ -t 0 ] || IFS= read -r -d '' input || true
+  while [[ "$input" == *$'\n' ]]; do input="${input%$'\n'}"; done
+}
 if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
-  echo "start check, parent $PPID, stdin <$([ -t 0 ] || cat)>" >>"$RKT_LOG.start"
+  given
+  echo "start check, parent $PPID, stdin <$input>" >>"$RKT_LOG.start"
   echo "releasekit-update starts"
   exit 0
 fi
 echo "helper parent $PPID" >>"$RKT_LOG"
 for w in "$@"; do echo "word <$w>" >>"$RKT_LOG"; done
-[ -t 0 ] || echo "stdin <$(cat)>" >>"$RKT_LOG"
+[ -t 0 ] || { given; echo "stdin <$input>" >>"$RKT_LOG"; }
 echo "helper's stdout"
 echo "helper's stderr" >&2
 case "${RKT_HELPER_EXIT:-0}" in
@@ -82,9 +88,10 @@ case "${RKT_HELPER_EXIT:-0}" in
   *) exit "${RKT_HELPER_EXIT:-0}" ;;
 esac
 EOF
-chmod +x "$root/releasekit-update"
 printf '#!/bin/dash\necho "the helper on PATH" >>"$RKT_LOG"\n' >"$on_path/releasekit-update"
-chmod +x "$on_path/releasekit-update"
+chmod +x "$root/example-tool" "$root/releasekit-update" "$on_path/releasekit-update"
+cp "$root/example-tool" "$checkout/example-tool"
+ln -s ../../root/bin/example-tool "$local_bin/example-tool"
 ln "$root/example-tool" "$root/releasekit-update" "$spaced/"
 ln "$root/example-tool" "$spaced_alone/"
 # Links to it: one in a folder of spaces, by a path from that folder, one to that
@@ -95,40 +102,53 @@ ln -s example-tool "$spaced/beside"
 # What a program may have set before it sources the forwarder, each of which
 # changes how bash reads something: names, patterns, words, folders or letters.
 own_options='set -f; shopt -s nocasematch extglob nullglob dotglob; IFS=/a; CDPATH=/:/tmp; readonly LC_ALL=en_US.UTF-8; read() { return 1; }'
-# An install whose helper is there but can't be run, planted as each case
-# needs: a copy of the program beside it.
-cp "$root/example-tool" "$broken/example-tool"
 # test/forwarder's program for another architecture, which the system won't
 # start here.
 eval "$(sed -n '/^fw_foreign_program() {$/,/^}$/p' "$rkt_root/test/forwarder")"
-# Usage: plant HOW: broken's releasekit-update made as HOW says.
+# Installs whose helper is there but can't be run, or must be run though it is
+# no program to look at: a folder each, a copy of the program beside it, all
+# made once.
+for how in unexecutable script empty mute folder dangling foreign no-nul spoils macho; do
+  ln "$root/example-tool" "$planted/$how/bin/"
+done
+helper="$(<"$root/releasekit-update")"
+printf '%s\n' "$helper" >"$planted/unexecutable/bin/releasekit-update"
+printf 'echo "run as a script" >>"$RKT_LOG"\n' >"$planted/script/bin/releasekit-update"
+: >"$planted/empty/bin/releasekit-update"
+printf '#!/bin/dash\n[ "$*" = --start-check ] || echo "helper run with $*" >>"$RKT_LOG"\n' >"$planted/mute/bin/releasekit-update"
+ln -s nothing-here "$planted/dangling/bin/releasekit-update"
+fw_foreign_program "$planted/foreign/bin/releasekit-update"
+# A Mach-O magic number, then shell and no NUL byte: bash runs it as a script
+# of its own, which says its first line isn't a command, logs and exits 0
+# (MEASURED, /bin/bash 3.2 and bash 5.3).
+printf '\317\372\355\376\necho "run as a script: $*" >>"$RKT_LOG"\nexit 0\n' >"$planted/no-nul/bin/releasekit-update"
+printf '%s\n' "$helper" >"$planted/spoils/bin/releasekit-update"
+# The stand-in helper behind a Mach-O's first bytes, which runs as no-nul does:
+# taken by those bytes alone, with nothing compiled.
+printf '\317\372\355\376\n%s\n' "$helper" >"$planted/macho/bin/releasekit-update"
+chmod 755 "$planted"/{script,empty,mute,no-nul,spoils,macho}/bin/releasekit-update
+# Usage: plant HOW: broken, the folder of that install from now on. One that
+# spoils itself is made whole again.
 plant() {
-  rm -rf "${broken:?}/releasekit-update"
-  case "$1" in
-    unexecutable) cp "$root/releasekit-update" "$broken/releasekit-update"; chmod 644 "$broken/releasekit-update" ;;
-    script) printf 'echo "run as a script" >>"$RKT_LOG"\n' >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
-    empty) : >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
-    mute)
-      printf '#!/bin/dash\n[ "$*" = --start-check ] || echo "helper run with $*" >>"$RKT_LOG"\n' >"$broken/releasekit-update"
-      chmod 755 "$broken/releasekit-update" ;;
-    folder) mkdir "$broken/releasekit-update" ;;
-    dangling) ln -s nothing-here "$broken/releasekit-update" ;;
-    foreign) fw_foreign_program "$broken/releasekit-update" ;;
-    # A Mach-O magic number, then shell and no NUL byte: bash runs it as a
-    # script of its own, which says its first line isn't a command, logs and
-    # exits 0 (MEASURED, /bin/bash 3.2 and bash 5.3).
-    no-nul)
-      printf '\317\372\355\376\necho "run as a script: $*" >>"$RKT_LOG"\nexit 0\n' >"$broken/releasekit-update"
-      chmod 755 "$broken/releasekit-update" ;;
-    spoils) cp "$root/releasekit-update" "$broken/releasekit-update" ;;
-    # The stand-in helper behind a Mach-O's first bytes, which runs as no-nul does:
-    # taken by those bytes alone, with nothing compiled.
-    macho)
-      { printf '\317\372\355\376\n'; cat "$root/releasekit-update"; } >"$broken/releasekit-update"
-      chmod 755 "$broken/releasekit-update" ;;
-  esac
+  broken="$planted/$1/bin"
+  [ "$1" != spoils ] || printf '%s\n' "$helper" >"$broken/releasekit-update"
 }
 
+# Usage: clean [NAME=VALUE]... -- COMMAND...: env is not started: it keeps a
+# name bash can't hold and 3.2's SHLVL, which nothing here reads. A locale is
+# env's to set: bash says so itself when it exports one the machine lacks.
+clean() (
+  given=()
+  while [ "$1" != -- ]; do given+=("$1"); shift; done
+  shift
+  for name in ${given[@]+"${given[@]%%=*}"}; do
+    case "$name" in LC_* | LANG) exec env -i "${given[@]}" "$@" ;; esac
+  done
+  while read -r _ _ name; do [ -z "$name" ] || export -fn "${name?}"; done <<<"$(declare -Fx)"
+  for name in $(compgen -e); do unset "$name" 2>/dev/null || true; done
+  [ "${#given[@]}" = 0 ] || export "${given[@]}"
+  exec "$@"
+)
 # Usage: runs SHELL PROGRAM [NAME=VALUE]... -- [WORD]...: the program's update
 # (its rkt_sub, when set) with WORDS, stdin "the input", stdout in
 # $rkt_tmp/stdout, stderr in $rkt_tmp/stderr, status in rkt_status.
@@ -141,14 +161,43 @@ runs() {
   : >"$RKT_LOG.start"
   : >"$RKT_LOG.release"
   rkt_status=0
-  env -i PATH="$on_path:$(dirname "$shell"):/usr/bin:/bin" RKT_LOG="$RKT_LOG" RKT_FORWARD="$forward" \
-    ${envs[@]+"${envs[@]}"} "$shell" "$program" "${rkt_sub:-update}" "$@" \
+  clean PATH="$on_path:${shell%/*}:/usr/bin:/bin" RKT_LOG="$RKT_LOG" RKT_FORWARD="$forward" \
+    ${envs[@]+"${envs[@]}"} -- "$shell" "$program" "${rkt_sub:-update}" "$@" \
     <<<"the input" >"$rkt_tmp/stdout" 2>"$rkt_tmp/stderr" || rkt_status=$?
 }
-logged() { test "$(cat "$RKT_LOG")" = "$1" || { sed 's/^/        /' "$RKT_LOG" >&2; return 1; }; }
-said() { test "$(cat "$rkt_tmp/stderr")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stderr" >&2; return 1; }; }
-printed() { test "$(cat "$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" >&2; return 1; }; }
-app_pid() { sed -n 's/^app \([0-9][0-9]*\)$/\1/p' "$RKT_LOG"; }
+logged() { test "$(<"$RKT_LOG")" = "$1" || { sed 's/^/        /' "$RKT_LOG" >&2; return 1; }; }
+said() { test "$(<"$rkt_tmp/stderr")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stderr" >&2; return 1; }; }
+printed() { test "$(<"$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" >&2; return 1; }; }
+# Usage: has_line FILE LINE, has_start FILE START, has_end FILE END: a line of
+# FILE that is LINE, starts with START, ends with END. has_text FILE TEXT: TEXT
+# anywhere in it.
+has_line() { [[ $'\n'"$(<"$1")"$'\n' == *$'\n'"$2"$'\n'* ]]; }
+has_start() { [[ $'\n'"$(<"$1")" == *$'\n'"$2"* ]]; }
+has_end() { [[ "$(<"$1")"$'\n' == *"$2"$'\n'* ]]; }
+has_text() { [[ "$(<"$1")" == *"$2"* ]]; }
+# Usage: lines FILE PATTERN...: FILE's lines that match one of the patterns, as
+# case reads them. lines_but: those that match none.
+lines() { lines_matching 1 "$@"; }
+lines_but() { lines_matching 0 "$@"; }
+lines_matching() {
+  local want="$1" file="$2" line pattern found
+  shift 2
+  while IFS= read -r line || [ -n "$line" ]; do
+    found=0
+    # shellcheck disable=SC2254 # a pattern
+    for pattern in "$@"; do case "$line" in $pattern) found=1 ;; esac; done
+    [ "$found" != "$want" ] || printf '%s\n' "$line"
+  done <"$file"
+}
+last_line() { local text; text="$(<"$1")"; printf '%s' "${text##*$'\n'}"; }
+# The app's checks ran after the helper did.
+checks_after_helper() { [[ $'\n'"$(<"$RKT_LOG")"$'\n' == *$'\n'"helper parent"*$'\n'"the app's own checks"$'\n'* ]]; }
+app_pid() {
+  local line
+  while IFS= read -r line; do
+    [[ ! "$line" =~ ^app\ ([0-9]+)$ ]] || echo "${BASH_REMATCH[1]}"
+  done <"$RKT_LOG"
+}
 
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 line="$(. "$forward" && rk_update_forward_line APP FOLDER)"
@@ -159,56 +208,58 @@ for shell in "${rkt_shells[@]}"; do
 
   runs "$shell" "$local_bin/example-tool" -- --version 1.2.3 "two words" "" force
   rkt_check "$sh_name: through the link in .local/bin, the helper beside the program it names runs, not the one on PATH" \
-    eval '! grep -q "the helper on PATH" "$RKT_LOG" && grep -q "^helper parent" "$RKT_LOG"'
+    eval '! has_text "$RKT_LOG" "the helper on PATH" && has_start "$RKT_LOG" "helper parent"'
   rkt_check "$sh_name: the words after update, as they were given, an empty one included" \
-    test "$(grep '^word' "$RKT_LOG")" = "word <--version>
+    test "$(lines "$RKT_LOG" 'word*')" = "word <--version>
 word <1.2.3>
 word <two words>
 word <>
 word <force>"
   rkt_check "$sh_name: the helper reads the app's stdin and writes its stdout and stderr" \
-    eval 'grep -qx "stdin <the input>" "$RKT_LOG" && printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
+    eval 'has_line "$RKT_LOG" "stdin <the input>" && printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
   rkt_check "$sh_name: run as a child, never exec: the helper's parent is the app" \
-    eval 'grep -qx "helper parent $(app_pid)" "$RKT_LOG"'
+    eval 'has_line "$RKT_LOG" "helper parent $(app_pid)"'
   rkt_check "$sh_name: what the app holds is let go only once the helper has ended" \
-    test "$(grep -v '^word\|^stdin\|^app [0-9]' "$RKT_LOG")" = "helper parent $(app_pid)
+    test "$(lines_but "$RKT_LOG" 'word*' 'stdin*' 'app [0-9]*')" = "helper parent $(app_pid)
 app let go"
   rkt_check "$sh_name: exits 0 with the helper" test "$rkt_status" = 0
   rkt_check "$sh_name: the helper is asked --start-check first, once, its input /dev/null" \
-    eval 'test "$(wc -l <"$RKT_LOG.start" | tr -d " ")" = 1 && grep -q "^start check, parent [0-9]*, stdin <>$" "$RKT_LOG.start"'
+    eval 'asked="$(<"$RKT_LOG.start")" && [[ "$asked" != *$'"'"'\n'"'"'* && "$asked" =~ ^"start check, parent "[0-9]*", stdin <>"$ ]]'
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=3 --
   rkt_check "$sh_name: exits with the helper's status, 3" test "$rkt_status" = 3
   for from in "$spaced/example-tool:its own path" "$spaced/beside:a link beside it, by its bare name" \
     "$local_bin/linked twice:a link to a link, one from / and one from its own folder"; do
     runs "$shell" "${from%%:*}" RKT_HELPER_EXIT=5 -- "two words"
     rkt_check "$sh_name: a folder with spaces and a pattern's letters in its name, by ${from#*:}: the helper there, its words and its status" \
-      eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG" && ! grep -q "the helper on PATH" "$RKT_LOG"'
+      eval 'test "$rkt_status" = 5 && has_line "$RKT_LOG" "word <two words>" && ! has_text "$RKT_LOG" "the helper on PATH"'
   done
   runs "$shell" "$spaced_alone/example-tool" RKT_TOOL=example-tool --
   rkt_check "$sh_name: ...and with no helper there: the one line, its folder whole" \
     eval 'test "$rkt_status" = 1 && said "Error: there'"'"'s no releasekit-update in $spaced_alone, so this copy of example-tool can'"'"'t update itself; run the installed copy'"'"'s update, or install example-tool again."'
   (cd "$spaced" && runs "$shell" example-tool RKT_HELPER_EXIT=5 --; echo "$rkt_status" >"$rkt_tmp/bare")
-  rkt_check "$sh_name: run as a bare name, from its own folder: the helper there" test "$(cat "$rkt_tmp/bare")" = 5
+  rkt_check "$sh_name: run as a bare name, from its own folder: the helper there" test "$(<"$rkt_tmp/bare")" = 5
   runs "$shell" "$local_bin/linked twice" RKT_OPTIONS="$own_options" RKT_HELPER_EXIT=5 -- "two words"
   rkt_check "$sh_name: a program with options of its own set before it sources the file: the helper, its words and its status, the same" \
-    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 5 && has_line "$RKT_LOG" "word <two words>"'
   plant macho
   runs "$shell" "$broken/example-tool" RKT_OPTIONS="$own_options" RKT_HELPER_EXIT=5 -- "two words"
   rkt_check "$sh_name: ...and with a helper whose first bytes are a Mach-O's, as an app's are: taken, and run" \
-    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 5 && has_line "$RKT_LOG" "word <two words>"'
   runs "$shell" "$root/example-tool" RKT_OPTIONS="$own_options; readonly IFS" RKT_HELPER_EXIT=5 -- "two words"
   rkt_check "$sh_name: ...and with IFS read-only too: the same, the helper's own line alone on stderr" \
-    eval 'test "$rkt_status" = 5 && grep -qx "word <two words>" "$RKT_LOG" && said "helper'"'"'s stderr"'
+    eval 'test "$rkt_status" = 5 && has_line "$RKT_LOG" "word <two words>" && said "helper'"'"'s stderr"'
   # Locales this machine doesn't have, as another may hand on: what bash says of one as
   # the program starts, run with no forwarding, is all it says with an update.
   for locale in LC_ALL=en_US.UTF8 LC_ALL=UTF-8 LANG=en_US.UTF8; do
     rkt_sub=none runs "$shell" "$root/example-tool" "$locale" --
-    want="$(cat "$rkt_tmp/stderr")"
+    want="$(<"$rkt_tmp/stderr")"
     want="$want${want:+$'\n'}helper's stderr"
     runs "$shell" "$root/example-tool" "$locale" RKT_OPTIONS='letter=$'"'"'\303\251'"'"'; echo "letter ${#letter}" >>"$RKT_LOG"' \
       RKT_AFTER='echo "letter ${#letter}" >>"$RKT_LOG"' --
+    # shellcheck disable=SC2034 # read in the eval below
+    letters="$(lines "$RKT_LOG" 'letter*')"
     rkt_check "$sh_name: $locale, which this machine lacks: nothing more on stderr, and the step after counts a letter as the program did before" \
-      eval 'test "$rkt_status" = 0 && said "$want" && test "$(grep -c "^letter [12]$" "$RKT_LOG")" = 2 && test "$(grep "^letter" "$RKT_LOG" | sort -u | wc -l | tr -d " ")" = 1'
+      eval 'test "$rkt_status" = 0 && said "$want" && [[ "$letters" == $'"'"'letter 1\nletter 1'"'"' || "$letters" == $'"'"'letter 2\nletter 2'"'"' ]]'
   done
   runs "$shell" "$spaced_alone/example-tool" RKT_OPTIONS="$own_options" RKT_TOOL=example-tool --
   rkt_check "$sh_name: ...and with no helper there, the one line" \
@@ -217,7 +268,7 @@ app let go"
     plant "$how"
     runs "$shell" "$broken/example-tool" RKT_OPTIONS="$own_options" RKT_TOOL=example-tool -- --version 1.2.3
     rkt_check "$sh_name: ...and with one that can't be run ($how), the line for that, never run with the words" \
-      eval 'test "$rkt_status" = 1 && ! grep -q -- "--version\|^helper" "$RKT_LOG" \
+      eval 'test "$rkt_status" = 1 && ! has_text "$RKT_LOG" --version && ! has_start "$RKT_LOG" helper \
         && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of example-tool can'"'"'t update itself; install example-tool again."'
   done
   for passed in 126 127; do
@@ -227,20 +278,20 @@ app let go"
   done
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=2 -- help
   rkt_check "$sh_name: no words of its own: help is the helper's" \
-    eval 'test "$rkt_status" = 2 && grep -qx "word <help>" "$RKT_LOG" && ! grep -q "not reached" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 2 && has_line "$RKT_LOG" "word <help>" && ! has_text "$RKT_LOG" "not reached"'
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=TERM --
   rkt_check "$sh_name: a helper a signal ended: 128 + N, 143 for TERM" test "$rkt_status" = 143
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=INT --
   rkt_check "$sh_name: a helper ^C ended: 130, and what the app holds let go" \
-    eval 'test "$rkt_status" = 130 && grep -qx "app let go" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 130 && has_line "$RKT_LOG" "app let go"'
   runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=ALONE --
   rkt_check "$sh_name: a TERM and an INT to the app alone while the helper runs: waited out, the helper's 4, and what the app holds let go" \
-    eval 'test "$rkt_status" = 4 && grep -qx "app let go" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 4 && has_line "$RKT_LOG" "app let go"'
 
   echo "update-forward.sh, $sh_name: no helper beside it"
   runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool -- --version 1.2.3
   rkt_check "$sh_name: a checkout's program, the helper only on PATH: exits 1, running nothing" \
-    eval 'test "$rkt_status" = 1 && ! grep -q "helper" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 1 && ! has_text "$RKT_LOG" helper'
   rkt_check "$sh_name: the one line, naming the app by RK_DISPLAY_NAME and its folder" \
     said "Error: there's no releasekit-update in $checkout, so this copy of Example Tool can't update itself; run the installed copy's update, or install Example Tool again."
   rkt_check "$sh_name: nothing on stdout" printed ""
@@ -261,9 +312,9 @@ app let go"
     plant "${how%%:*}"
     runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool RKT_AFTER=: -- --version 1.2.3
     rkt_check "$sh_name: ${how#*:}: exits 1, running nothing, saying the line for a helper that can't be run, nothing on stdout, then the step after, not-started" \
-      eval 'test "$rkt_status" = 1 && ! grep -q "helper\|run as a script" "$RKT_LOG" && printed "" \
+      eval 'test "$rkt_status" = 1 && ! has_text "$RKT_LOG" helper && ! has_text "$RKT_LOG" "run as a script" && printed "" \
         && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again." \
-        && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
+        && test "$(lines "$RKT_LOG" "after*")" = "after not-started"'
   done
   plant unexecutable
   runs "$shell" "$broken/example-tool" --
@@ -279,23 +330,23 @@ app let go"
       # shellcheck disable=SC2086 # the words, split
       runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER=: -- $words
       rkt_check "$sh_name: ${how#*:}, update $words: exits 1, never run with the words, the line for a helper that can't be run alone (can't $what), then the step after, not-started" \
-        eval 'test "$rkt_status" = 1 && ! grep -q -- "$words" "$RKT_LOG" && printed "" \
+        eval 'test "$rkt_status" = 1 && ! has_text "$RKT_LOG" "$words" && printed "" \
           && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t $what; install Example Tool again." \
-          && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
+          && test "$(lines "$RKT_LOG" "after*")" = "after not-started"'
     done
   done
   plant spoils
   runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_HELPER_EXIT=SPOIL126 RKT_AFTER=: --
   rkt_check "$sh_name: a helper that started for its check, then ended 126 and no longer starts: the line for a helper that can't be run, exit 1, the step after once, not-started" \
-    eval 'test "$rkt_status" = 1 && test "$(grep "^after" "$RKT_LOG")" = "after not-started" \
-      && test "$(tail -n 1 "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
+    eval 'test "$rkt_status" = 1 && test "$(lines "$RKT_LOG" "after*")" = "after not-started" \
+      && test "$(last_line "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t update itself; install Example Tool again."'
 
   echo "update-forward.sh, $sh_name: update --doctor, the kit's doctor through the update, says the doctor's lines"
   runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER=: -- --doctor --apps-dir "/Apps Folder"
   rkt_check "$sh_name: update --doctor with no helper beside it: exits 1, running nothing, the doctor's line for none alone, nothing on stdout, then the step after, not-started" \
-    eval 'test "$rkt_status" = 1 && ! grep -q "helper" "$RKT_LOG" && printed "" \
+    eval 'test "$rkt_status" = 1 && ! has_text "$RKT_LOG" helper && printed "" \
       && said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \
-      && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
+      && test "$(lines "$RKT_LOG" "after*")" = "after not-started"'
   plant dangling
   runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" -- --doctor
   rkt_check "$sh_name: update --doctor with a link to nothing: no helper, the doctor's line for none" \
@@ -304,43 +355,43 @@ app let go"
     plant "${how%%:*}"
     runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER=: -- --doctor
     rkt_check "$sh_name: update --doctor with a helper that can't be run, ${how#*:}: exits 1, running nothing, the doctor's line for it alone, then the step after, not-started" \
-      eval 'test "$rkt_status" = 1 && ! grep -q "^helper\|run as a script" "$RKT_LOG" && printed "" \
+      eval 'test "$rkt_status" = 1 && ! has_start "$RKT_LOG" helper && ! has_text "$RKT_LOG" "run as a script" && printed "" \
         && said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t check its install; install Example Tool again." \
-        && test "$(grep "^after" "$RKT_LOG")" = "after not-started"'
+        && test "$(lines "$RKT_LOG" "after*")" = "after not-started"'
   done
   plant spoils
   runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_HELPER_EXIT=SPOIL126 -- --doctor
   rkt_check "$sh_name: update --doctor, a helper that started for its check, then ended 126 and no longer starts: the doctor's line for a helper that can't be run, exit 1" \
     eval 'test "$rkt_status" = 1 \
-      && test "$(tail -n 1 "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t check its install; install Example Tool again."'
+      && test "$(last_line "$rkt_tmp/stderr")" = "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t check its install; install Example Tool again."'
   echo "update-forward.sh, $sh_name: the app's step after the update"
   runs "$shell" "$root/example-tool" RKT_AFTER='echo "<${RK_FORWARD_RELEASE-unset}>" >"$RKT_LOG.release"' RKT_HELPER_EXIT=3 -- --version 1.2.3
   rkt_check "$sh_name: rk_after_update runs once the helper has ended, given its status, before the app lets go; the exit is the helper's" \
-    eval 'test "$rkt_status" = 3 && test "$(grep -v "^word\|^stdin\|^app [0-9]" "$RKT_LOG")" = "helper parent $(app_pid)
+    eval 'test "$rkt_status" = 3 && test "$(lines_but "$RKT_LOG" "word*" "stdin*" "app [0-9]*")" = "helper parent $(app_pid)
 after 3
 app let go"'
   rkt_check "$sh_name: the forwarder's release, the helper's alone, never reaches rk_after_update" \
-    test "$(cat "$RKT_LOG.release")" = "<unset>"
+    test "$(<"$RKT_LOG.release")" = "<unset>"
   runs "$shell" "$root/example-tool" RKT_AFTER=: RKT_HELPER_EXIT=INT --
   rkt_check "$sh_name: after Ctrl-C ended the helper: rk_after_update 130, exit 130" \
-    eval 'test "$rkt_status" = 130 && grep -qx "after 130" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 130 && has_line "$RKT_LOG" "after 130"'
   runs "$shell" "$root/example-tool" RKT_AFTER=: RKT_HELPER_EXIT=TERM --
   rkt_check "$sh_name: after a TERM ended the helper: rk_after_update 143, exit 143" \
-    eval 'test "$rkt_status" = 143 && grep -qx "after 143" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 143 && has_line "$RKT_LOG" "after 143"'
   runs "$shell" "$root/example-tool" RKT_AFTER='false; echo "went on" >>"$RKT_LOG"; exit 9' --
   rkt_check "$sh_name: rk_after_update under set -e: a failing command ends it, its status ignored, exit the helper's 0" \
-    eval 'test "$rkt_status" = 0 && grep -qx "after 0" "$RKT_LOG" && ! grep -q "went on" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 0 && has_line "$RKT_LOG" "after 0" && ! has_text "$RKT_LOG" "went on"'
   runs "$shell" "$root/example-tool" RKT_AFTER='kill -s TERM $$' --
   rkt_check "$sh_name: rk_after_update runs with the caller's signals back: a TERM to the update then ends it (143), not waited out" \
     test "$rkt_status" = 143
   runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" RKT_AFTER='echo "the step after" >&2' --
   rkt_check "$sh_name: no helper beside it: the step after, once, not-started, after the line, before the app lets go; exit 1" \
-    eval 'test "$rkt_status" = 1 && test "$(grep -v "^app [0-9]" "$RKT_LOG")" = "after not-started
+    eval 'test "$rkt_status" = 1 && test "$(lines_but "$RKT_LOG" "app [0-9]*")" = "after not-started
 app let go" && said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t update itself; run the installed copy'"'"'s update, or install Example Tool again.
 the step after"'
   runs "$shell" "$checkout/example-tool" RKT_AFTER='false; echo "went on" >>"$RKT_LOG"; exit 9' --
   rkt_check "$sh_name: no helper beside it, rk_after_update under set -e: a failing command ends it, its status ignored, exit 1" \
-    eval 'test "$rkt_status" = 1 && grep -qx "after not-started" "$RKT_LOG" && ! grep -q "went on" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 1 && has_line "$RKT_LOG" "after not-started" && ! has_text "$RKT_LOG" "went on"'
   runs "$shell" "$checkout/example-tool" RKT_AFTER='kill -s TERM $$' --
   rkt_check "$sh_name: no helper beside it, rk_after_update with the caller's signals: a TERM to the update ends it (143)" \
     test "$rkt_status" = 143
@@ -348,35 +399,35 @@ the step after"'
   echo "update-forward.sh, $sh_name: the doctor"
   rkt_sub=doctor runs "$shell" "$local_bin/example-tool" -- --apps-dir "/Applications/My Apps"
   rkt_check "$sh_name: doctor through the link: the helper beside the program, --doctor first, then its words" \
-    test "$(grep '^word' "$RKT_LOG")" = "word <--doctor>
+    test "$(lines "$RKT_LOG" 'word*')" = "word <--doctor>
 word <--apps-dir>
 word </Applications/My Apps>"
   rkt_check "$sh_name: doctor: run as a child, never exec, and the app's own checks after it" \
-    eval 'grep -qx "helper parent $(app_pid)" "$RKT_LOG" && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks" \
-      && ! grep -q "the helper on PATH" "$RKT_LOG"'
+    eval 'has_line "$RKT_LOG" "helper parent $(app_pid)" && checks_after_helper && ! has_text "$RKT_LOG" "the helper on PATH"'
   rkt_check "$sh_name: doctor: the helper's own lines, as they are" eval 'printed "helper'"'"'s stdout" && said "helper'"'"'s stderr"'
   rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=1 RKT_OWN='echo "<${RK_FORWARD_RELEASE-unset}>" >"$RKT_LOG.release"' --
   rkt_check "$sh_name: doctor: a check of the helper's off (1): returned, the app's checks still run, exit 1" \
-    eval 'test "$rkt_status" = 1 && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+    eval 'test "$rkt_status" = 1 && has_line "$RKT_LOG" "the app'"'"'s own checks"'
   rkt_check "$sh_name: doctor: the forwarder's release, the helper's alone, never reaches the app's own checks" \
-    test "$(cat "$RKT_LOG.release")" = "<unset>"
+    test "$(<"$RKT_LOG.release")" = "<unset>"
   rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_HELPER_EXIT=ALONE --
   rkt_check "$sh_name: doctor: a TERM and an INT to the app alone while the helper runs: waited out, the app's checks after it, the helper's 4" \
-    eval 'test "$rkt_status" = 4 && sed -n "/^helper parent/,\$p" "$RKT_LOG" | grep -qx "the app'"'"'s own checks"'
+    eval 'test "$rkt_status" = 4 && checks_after_helper'
   rkt_sub=doctor runs "$shell" "$root/example-tool" RKT_OWN='kill -s TERM $$' --
   rkt_check "$sh_name: doctor: the app's signals given back once the helper has ended: a TERM in its own checks ends it (143)" \
     test "$rkt_status" = 143
   rkt_sub=doctor runs "$shell" "$checkout/example-tool" RKT_DISPLAY="Example Tool" --
   rkt_check "$sh_name: doctor with no helper beside it: the one line, naming the app and its folder, nothing on stdout" \
     eval 'said "Error: there'"'"'s no releasekit-update in $checkout, so this copy of Example Tool can'"'"'t check its install; run the installed copy'"'"'s doctor, or install Example Tool again." \
-      && printed "" && test "$rkt_status" = 1 && ! grep -q "^helper" "$RKT_LOG" && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+      && printed "" && test "$rkt_status" = 1 && ! has_start "$RKT_LOG" helper && has_line "$RKT_LOG" "the app'"'"'s own checks"'
   for how in "unexecutable:not executable" "script:an executable line of shell with no #!" "folder:a folder" \
     "foreign:a program built for another architecture" "no-nul:a Mach-O magic number with no NUL byte after it"; do
     plant "${how%%:*}"
     rkt_sub=doctor runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" --
     rkt_check "$sh_name: doctor with a helper that can't be run, ${how#*:}: never runs its doctor, the doctor's line for it, the app's checks still run" \
       eval 'said "Error: $broken/releasekit-update is there but can'"'"'t be run, so this copy of Example Tool can'"'"'t check its install; install Example Tool again." \
-        && printed "" && test "$rkt_status" = 1 && ! grep -q "run as a script$\|--doctor\|^helper" "$RKT_LOG" && grep -qx "the app'"'"'s own checks" "$RKT_LOG"'
+        && printed "" && test "$rkt_status" = 1 && ! has_end "$RKT_LOG" "run as a script" && ! has_text "$RKT_LOG" --doctor \
+        && ! has_start "$RKT_LOG" helper && has_line "$RKT_LOG" "the app'"'"'s own checks"'
   done
   plant dangling
   rkt_sub=doctor runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" --
@@ -386,40 +437,47 @@ done
 rkt_system_half_ends update-forward-spec
 
 echo "update-forward.sh: the line every app says"
+readme=$'\n'"$(<"$rkt_root/README.md")"$'\n' rules="$(<"$rkt_root/RULES.md")"
+# Usage: readme_says LINE: the README holds it on a line of its own.
+# rules_say TEXT: RULES.md holds it.
+readme_says() { [[ "$readme" == *$'\n'"$1"$'\n'* ]]; }
+rules_say() { [[ "$rules" == *"$1"* ]]; }
 rkt_check "rk_update_forward_line APP FOLDER: the line, as the README gives it" \
   test "$line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't update itself; run the installed copy's update, or install APP again."
-rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$line" "$rkt_root/README.md"
+rkt_check "the README quotes it word for word, on a line of its own" readme_says "$line"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 cant_run_line="$(. "$forward" && rk_update_forward_cant_run_line APP FOLDER)"
 rkt_check "rk_update_forward_cant_run_line APP FOLDER: the line for a helper that can't be run, as the README gives it" \
   test "$cant_run_line" = "Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't update itself; install APP again."
-rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$cant_run_line" "$rkt_root/README.md"
+rkt_check "the README quotes it word for word, on a line of its own" readme_says "$cant_run_line"
 rkt_check "RULES.md's rule 13 quotes both lines" \
-  eval 'grep -qF -- "\`$line\`" "$rkt_root/RULES.md" && grep -qF -- "\`$cant_run_line\`" "$rkt_root/RULES.md"'
+  eval 'rules_say "\`$line\`" && rules_say "\`$cant_run_line\`"'
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 doctor_line="$(. "$forward" && rk_doctor_forward_line APP FOLDER)"
 rkt_check "rk_doctor_forward_line APP FOLDER: the doctor's line, as the README gives it" \
   test "$doctor_line" = "Error: there's no releasekit-update in FOLDER, so this copy of APP can't check its install; run the installed copy's doctor, or install APP again."
-rkt_check "the README quotes the doctor's line word for word, on a line of its own" \
-  grep -qxF -- "$doctor_line" "$rkt_root/README.md"
+rkt_check "the README quotes the doctor's line word for word, on a line of its own" readme_says "$doctor_line"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 doctor_cant_run_line="$(. "$forward" && rk_doctor_forward_cant_run_line APP FOLDER)"
 rkt_check "rk_doctor_forward_cant_run_line APP FOLDER: the doctor's line for a helper that can't be run, as the README gives it" \
   test "$doctor_cant_run_line" = "Error: FOLDER/releasekit-update is there but can't be run, so this copy of APP can't check its install; install APP again."
-rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$doctor_cant_run_line" "$rkt_root/README.md"
+rkt_check "the README quotes it word for word, on a line of its own" readme_says "$doctor_cant_run_line"
 rkt_check "RULES.md's rule 13 quotes both doctor lines" \
-  eval 'grep -qF -- "\`$doctor_line\`" "$rkt_root/RULES.md" && grep -qF -- "\`$doctor_cant_run_line\`" "$rkt_root/RULES.md"'
+  eval 'rules_say "\`$doctor_line\`" && rules_say "\`$doctor_cant_run_line\`"'
 # The line a program in another language says when /bin/bash can't be started
 # is data, scripts/update-forward-no-bash.txt, a printf format: one text for
 # the file, the function, the README, RULES.md and the test fixture, held to
 # each other here.
 no_bash_file="$rkt_root/scripts/update-forward-no-bash.txt"
-no_bash_format="$(cat "$no_bash_file")"
+no_bash_format="$(<"$no_bash_file")"
+no_bash_raw=""
+# shellcheck disable=SC2034 # read in the eval below
+IFS= read -r -d '' no_bash_raw <"$no_bash_file" || true
+# shellcheck disable=SC2034 # read in the eval below
+percents="${no_bash_format//[!%]/}"
 rkt_check "update-forward-no-bash.txt: one line, ending in its own newline, one %s and nothing else printf would read" \
-  eval 'test "$(wc -l <"$no_bash_file" | tr -d "[:space:]")" = 1 \
-    && test "$(tail -c1 "$no_bash_file" | od -An -tx1 | tr -d "[:space:]")" = 0a \
-    && test "$(printf %s "$no_bash_format" | tr -cd % | wc -c | tr -d "[:space:]")" = 1 \
-    && test "${no_bash_format#*%s}" != "$no_bash_format" \
+  eval 'test "$no_bash_raw" = "$no_bash_format"$'"'"'\n'"'"' && [[ "$no_bash_format" != *$'"'"'\n'"'"'* ]] \
+    && test "$percents" = % && test "${no_bash_format#*%s}" != "$no_bash_format" \
     && test "${no_bash_format#*\\}" = "$no_bash_format"'
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 no_bash_line="$(. "$forward" && rk_update_forward_no_bash_line APP)"
@@ -428,15 +486,28 @@ rkt_check "rk_update_forward_no_bash_line APP: the file's line, APP in place of 
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 rkt_check "...sourced from another folder, still the file beside it" \
   test "$(cd / && . "$forward" && rk_update_forward_no_bash_line APP)" = "$no_bash_line"
-rkt_check "the README quotes it word for word, on a line of its own" grep -qxF -- "$no_bash_line" "$rkt_root/README.md"
-rkt_check "RULES.md's rule 13 quotes it" grep -qF -- "\`$no_bash_line\`" "$rkt_root/RULES.md"
+rkt_check "the README quotes it word for word, on a line of its own" readme_says "$no_bash_line"
+rkt_check "RULES.md's rule 13 quotes it" rules_say "\`$no_bash_line\`"
+# Usage: fixture_lines TEXT: how many lines of the C fixture hold it.
+fixture_lines() {
+  local text n=0
+  while IFS= read -r text || [ -n "$text" ]; do
+    [[ "$text" != *"$1"* ]] || n=$((n + 1))
+  done <"$rkt_root/test/fixtures/forwarder/exec-forward.c"
+  echo "$n"
+}
 rkt_check "test/fixtures/forwarder/exec-forward.c copies it, for its update's exec and its doctor's" \
-  eval 'test "$(grep -cF -- "$no_bash_format" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 1 \
-    && test "$(grep -c "return no_bash();" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 2'
+  eval 'test "$(fixture_lines "$no_bash_format")" = 1 && test "$(fixture_lines "return no_bash();")" = 2'
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 release="$(. "$forward" && echo "$rkuf_release")"
+# The release each line of the README's that is the status line's names.
+status_releases=""
+status_line='^v([0-9][0-9.]*)\. Holds '
+while IFS= read -r text; do
+  [[ ! "$text" =~ $status_line ]] || status_releases+="${status_releases:+ }${BASH_REMATCH[1]}"
+done <"$rkt_root/README.md"
 rkt_check "the release it hands the helper ($release) is the README's status line's, so a forwarder embedded from another release names another" \
-  eval 'test "$(sed -n "s/^v\([0-9][0-9.]*\)\. Holds .*/\1/p" "$rkt_root/README.md")" = "$release"'
+  test "$status_releases" = "$release"
 # Each as one line, since a sentence in them wraps.
 rkt_check "MAINTAINING.md's release steps want a clean tree before the tag, and say why" \
   grep -qF -- "Before tagging, \`git status --porcelain\` prints nothing: a rewritten \`Sources/ReleaseForward/ForwarderText.swift\` left out of the release's commit would pass every check." \
@@ -445,85 +516,85 @@ rkt_check "RULES.md's rule 13 says a Swift program's library has no step after t
   grep -qF -- "(a Swift program through ReleaseKit's library \`ReleaseForward\`, which has no step after the update)" \
   <<<"$(tr -s ' \n' '  ' <"$rkt_root/RULES.md")"
 rkt_check "sourcing it runs nothing and says nothing" \
-  test "$(env -i /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
+  test "$(clean -- /bin/bash -c '. "$1"; echo sourced' _ "$forward" 2>&1)" = sourced
 rkt_check "...sourced by a program called releasekit-forward, nothing either" \
-  test "$(env -i /bin/bash -c '. "$1"; echo sourced' releasekit-forward "$forward" 2>&1)" = sourced
+  test "$(clean -- /bin/bash -c '. "$1"; echo sourced' releasekit-forward "$forward" 2>&1)" = sourced
 # Its text as bash's command, as a program in another language runs it
 # (test/forwarder-compiled-spec holds a compiled one to rule 13 through it).
-forward_text="$(cat "$forward")"
+forward_text="$(<"$forward")"
 usage_line="usage: bash -c TEXT releasekit-forward update APP PROGRAM [WORD]...
        bash -c TEXT releasekit-forward doctor [--own-checks ENTRY] APP PROGRAM [WORD]..."
 for words in "" "update" "update Example" "repair Example /bin/true" "doctor --own-checks" \
   "doctor --own-checks entry Example"; do
   # shellcheck disable=SC2086 # the words, split
-  said="$(env -i /bin/bash -c "$forward_text" releasekit-forward $words 2>&1)" && status=0 || status=$?
+  said="$(clean -- /bin/bash -c "$forward_text" releasekit-forward $words 2>&1)" && status=0 || status=$?
   rkt_check "run as releasekit-forward with '$words': exits 2 with its usage" test "$status/$said" = "2/$usage_line"
 done
-mkdir -p "$rkt_tmp/forward-mode/bin"
-cp /usr/bin/true "$rkt_tmp/forward-mode/bin/example-tool"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward doctor "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+mode="$rkt_tmp/forward-mode/bin"
+mkdir -p "$mode"
+cp /usr/bin/true "$mode/example-tool"
+# Usage: forwards [WORD]...: the forwarder's text as bash's command, as
+# releasekit-forward, its status and what it said, in status and said. With
+# step set, an app's rk_after_update is in the text ahead of the file's.
+forwards() {
+  local text="$forward_text"
+  [ -z "${step:-}" ] || text='rk_after_update() { echo "after $*"; }'$'\n'"$forward_text"
+  said="$(clean PATH=/usr/bin:/bin -- /bin/bash -c "$text" releasekit-forward "$@" 2>&1)" && status=0 || status=$?
+}
+forwards doctor "Example Tool" "$mode/example-tool"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$mode")"
 rkt_check "run as releasekit-forward doctor with no helper: exits 1, saying the doctor's line" \
   test "$status/$said" = "1/$want"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c 'rk_after_update() { echo "after $*"; }'$'\n'"$forward_text" releasekit-forward update "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+step=1 forwards update "Example Tool" "$mode/example-tool"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want="$(. "$forward" && rk_update_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+want="$(. "$forward" && rk_update_forward_line "Example Tool" "$mode")"
 rkt_check "run as releasekit-forward update with no helper, rk_after_update in the text ahead of the file's: exits 1, saying the line, then the step after, not-started" \
   test "$status/$said" = "1/$want
 after not-started"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward update "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" --doctor 2>&1)" && status=0 || status=$?
+forwards update "Example Tool" "$mode/example-tool" --doctor
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$mode")"
 rkt_check "run as releasekit-forward update --doctor with no helper: exits 1, saying the doctor's line" \
   test "$status/$said" = "1/$want"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want="$(. "$forward" && rk_doctor_forward_cant_run_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
+want="$(. "$forward" && rk_doctor_forward_cant_run_line "Example Tool" "$mode")"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want_update="$(. "$forward" && rk_update_forward_cant_run_line "Example Tool" "$(cd -P "$rkt_tmp/forward-mode/bin" && pwd -P)")"
-printf 'echo "run as a script"\n' >"$rkt_tmp/forward-mode/bin/releasekit-update"
-chmod +x "$rkt_tmp/forward-mode/bin/releasekit-update"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward doctor "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+want_update="$(. "$forward" && rk_update_forward_cant_run_line "Example Tool" "$mode")"
+printf 'echo "run as a script"\n' >"$mode/releasekit-update"
+chmod +x "$mode/releasekit-update"
+forwards doctor "Example Tool" "$mode/example-tool"
 rkt_check "run as releasekit-forward doctor with an executable helper that isn't a program: exits 1, running nothing, saying the doctor's line for a helper that can't be run" \
   test "$status/$said" = "1/$want"
 for how in foreign no-nul; do
-  rm -f "$rkt_tmp/forward-mode/bin/releasekit-update"
+  rm -f "$mode/releasekit-update"
   case "$how" in
-    foreign) fw_foreign_program "$rkt_tmp/forward-mode/bin/releasekit-update" ;;
-    no-nul) printf '\317\372\355\376\nexit 0\n' >"$rkt_tmp/forward-mode/bin/releasekit-update"
-      chmod 755 "$rkt_tmp/forward-mode/bin/releasekit-update" ;;
+    foreign) fw_foreign_program "$mode/releasekit-update" ;;
+    no-nul) printf '\317\372\355\376\nexit 0\n' >"$mode/releasekit-update"
+      chmod 755 "$mode/releasekit-update" ;;
   esac
-  said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward doctor "Example Tool" \
-    "$rkt_tmp/forward-mode/bin/example-tool" 2>&1)" && status=0 || status=$?
+  forwards doctor "Example Tool" "$mode/example-tool"
   rkt_check "run as releasekit-forward doctor with a helper the system won't start ($how): exits 1, saying the doctor's line for it alone" \
     test "$status/$said" = "1/$want"
-  said="$(env -i PATH=/usr/bin:/bin /bin/bash -c 'rk_after_update() { echo "after $*"; }'$'\n'"$forward_text" releasekit-forward update "Example Tool" \
-    "$rkt_tmp/forward-mode/bin/example-tool" --version 1.2.3 2>&1)" && status=0 || status=$?
+  step=1 forwards update "Example Tool" "$mode/example-tool" --version 1.2.3
   rkt_check "run as releasekit-forward update with a helper the system won't start ($how): exits 1, saying the update's line for it alone, then the step after, not-started" \
     test "$status/$said" = "1/$want_update
 after not-started"
-  said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward update "Example Tool" \
-    "$rkt_tmp/forward-mode/bin/example-tool" --doctor 2>&1)" && status=0 || status=$?
+  forwards update "Example Tool" "$mode/example-tool" --doctor
   rkt_check "run as releasekit-forward update --doctor with a helper the system won't start ($how): exits 1, saying the doctor's line for it alone" \
     test "$status/$said" = "1/$want"
 done
 printf '#!/bin/bash\n[ "$*" != --start-check ] || { echo "releasekit-update starts"; exit 0; }\necho "helper pid $$ words $*"\nexit 4\n' \
-  >"$rkt_tmp/forward-mode/bin/releasekit-update"
-chmod +x "$rkt_tmp/forward-mode/bin/releasekit-update"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text"'; echo "never after the doctor"' releasekit-forward doctor "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" --apps-dir "/Apps Folder" 2>&1)" && status=0 || status=$?
+  >"$mode/releasekit-update"
+chmod +x "$mode/releasekit-update"
+said="$(clean PATH=/usr/bin:/bin -- /bin/bash -c "$forward_text"'; echo "never after the doctor"' releasekit-forward doctor "Example Tool" \
+  "$mode/example-tool" --apps-dir "/Apps Folder" 2>&1)" && status=0 || status=$?
 rkt_check "run as releasekit-forward doctor, no --own-checks: runs the helper with --doctor and the words, exiting with its status" \
   test "$status/${said#helper pid * }" = "4/words --doctor --apps-dir /Apps Folder"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c "$forward_text" releasekit-forward update "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" --version 1.2.3 2>&1)" && status=0 || status=$?
+forwards update "Example Tool" "$mode/example-tool" --version 1.2.3
 rkt_check "run as releasekit-forward update: runs the helper with the words as given, exiting with its status" \
   test "$status/${said#helper pid * }" = "4/words --version 1.2.3"
-said="$(env -i PATH=/usr/bin:/bin /bin/bash -c 'rk_after_update() { echo "after $*"; }'$'\n'"$forward_text" releasekit-forward update "Example Tool" \
-  "$rkt_tmp/forward-mode/bin/example-tool" --version 1.2.3 2>&1)" && status=0 || status=$?
+step=1 forwards update "Example Tool" "$mode/example-tool" --version 1.2.3
 rkt_check "run as releasekit-forward update, rk_after_update defined in the text ahead of the file's: it runs after the helper, given its status" \
   test "$status/${said#helper pid * }" = "4/words --version 1.2.3
 after 4"
@@ -546,11 +617,15 @@ chmod +x "$rkt_tmp/own-mode/bin/releasekit-update"
 # Usage: own_doctor FOLDER [NAME=VALUE]...: the kit's form, its output in
 # said, and in unpid with the own checks' pid left out.
 own_doctor() {
-  local folder="$1"
+  local folder="$1" text
   shift
-  said="$(env -i PATH=/usr/bin:/bin "$@" /bin/bash -c "$forward_text" releasekit-forward doctor --own-checks doctor-own-checks \
+  said="$(clean PATH=/usr/bin:/bin "$@" -- /bin/bash -c "$forward_text" releasekit-forward doctor --own-checks doctor-own-checks \
     "Example Tool" "$folder/own-tool" --apps-dir "/Apps Folder" 2>&1)" && status=0 || status=$?
-  unpid="$(printf '%s\n' "$said" | sed 's/^own checks pid [0-9][0-9]* /own checks /')"
+  unpid=""
+  while IFS= read -r text; do
+    [[ ! "$text" =~ ^own\ checks\ pid\ [0-9]+\ (.*)$ ]] || text="own checks ${BASH_REMATCH[1]}"
+    unpid+="${unpid:+$'\n'}$text"
+  done <<<"$said"
 }
 own_doctor "$rkt_tmp/own-mode/bin" RKT_ALONE=1
 own_pid="${said#helper parent }"
@@ -560,10 +635,10 @@ rkt_check "the kit's form, --own-checks: a TERM and an INT to the program alone 
 own checks pid $own_pid given 4 release <unset>"
 own_doctor "$rkt_tmp/own-mode/bin" RKT_HELPER_STATUS=0 RKT_OWN_OFF=1
 rkt_check "the kit's form, --own-checks: the helper's 0 given to its own checks, which exit 1 for one of their own off" \
-  test "$status/$(tail -n 1 <<<"$unpid")" = "1/own checks given 0 release <unset>"
+  test "$status/${unpid##*$'\n'}" = "1/own checks given 0 release <unset>"
 own_doctor "$rkt_tmp/own-none/bin"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
-want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$(cd -P "$rkt_tmp/own-none/bin" && pwd -P)")"
+want="$(. "$forward" && rk_doctor_forward_line "Example Tool" "$rkt_tmp/own-none/bin")"
 rkt_check "the kit's form, --own-checks, no helper: the doctor's line, then its own checks, given 1" \
   test "$status/$unpid" = "1/$want
 own checks given 1 release <unset>"
@@ -577,38 +652,44 @@ echo "update-forward.sh and artifacts.sh: a program's first four bytes"
 # always big-endian on disk, so its byte-swapped forms are no program.
 magic_dir="$rkt_tmp/magic"
 mkdir -p "$magic_dir"
-# Usage: magic_file NAME HEX: an executable file whose first bytes are HEX.
+# Usage: magic_file NAME HEX: a file whose first bytes are HEX.
 magic_file() {
+  local bytes="" i
+  for ((i = 0; i < ${#2}; i += 2)); do bytes+="\\x${2:i:2}"; done
   # shellcheck disable=SC2059 # the format is the bytes, written as escapes
-  printf "$(printf '%s' "$2" | sed 's/../\\x&/g')\\000\\000\\000\\002rest of the file\\n" >"$magic_dir/$1"
-  chmod 755 "$magic_dir/$1"
+  printf "$bytes\\000\\000\\000\\002rest of the file\\n" >"$magic_dir/$1"
 }
+taken_magic=("thin 64-bit, little-endian:cffaedfe" "thin 32-bit, little-endian:cefaedfe"
+  "thin 64-bit, big-endian:feedfacf" "thin 32-bit, big-endian:feedface"
+  "universal:cafebabe" "universal, 64-bit offsets:cafebabf")
+refused_magic=("a universal header byte-swapped:bebafeca" "a 64-bit universal header byte-swapped:bfbafeca"
+  "a line of shell with no #!:6563686f")
+for each in "${taken_magic[@]}" "${refused_magic[@]}"; do magic_file "${each##*:}" "${each##*:}"; done
+printf '#!/bin/dash\necho hello\n' >"$magic_dir/script"
+chmod 755 "$magic_dir"/*
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 runnable() { (. "$forward" && rk_update_forward_runnable "$1"); }
 # shellcheck source=SCRIPTDIR/../scripts/artifacts.sh
 is_macho() { (. "$rkt_root/scripts/artifacts.sh" && rk_is_macho "$1"); }
-for taken in "thin 64-bit, little-endian:cffaedfe" "thin 32-bit, little-endian:cefaedfe" \
-  "thin 64-bit, big-endian:feedfacf" "thin 32-bit, big-endian:feedface" \
-  "universal:cafebabe" "universal, 64-bit offsets:cafebabf"; do
-  magic_file "${taken##*:}" "${taken##*:}"
+for taken in "${taken_magic[@]}"; do
   rkt_check "${taken%:*} (${taken##*:}): a program, to the forwarder and to packaging alike" \
     eval 'runnable "$magic_dir/${taken##*:}" && is_macho "$magic_dir/${taken##*:}"'
 done
-printf '#!/bin/dash\necho hello\n' >"$magic_dir/script"
-chmod 755 "$magic_dir/script"
 rkt_check "a script with #!: a program to the forwarder, no Mach-O to packaging" \
   eval 'runnable "$magic_dir/script" && ! is_macho "$magic_dir/script"'
-for refused in "a universal header byte-swapped:bebafeca" "a 64-bit universal header byte-swapped:bfbafeca" \
-  "a line of shell with no #!:6563686f"; do
-  magic_file "${refused##*:}" "${refused##*:}"
+for refused in "${refused_magic[@]}"; do
   rkt_check "${refused%:*} (${refused##*:}): no program, to the forwarder or to packaging" \
     eval '! runnable "$magic_dir/${refused##*:}" && ! is_macho "$magic_dir/${refused##*:}"'
 done
 cp /usr/bin/true "$magic_dir/true"
 rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program to both" \
   eval 'runnable "$magic_dir/true" && is_macho "$magic_dir/true"'
+# shellcheck disable=SC2016 # expanded by the bash asked
+bash_major="$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')"
 for sh in /bin/bash "$BASH"; do
-  rkt_check "...and to the forwarder in a program with options of its own, IFS read-only, under $("$sh" -c 'echo "bash ${BASH_VERSINFO[0]}"')" \
+  major="$bash_major"
+  [ "$sh" = /bin/bash ] || major="${BASH_VERSINFO[0]}"
+  rkt_check "...and to the forwarder in a program with options of its own, IFS read-only, under bash $major" \
     "$sh" -c 'set -euo pipefail; eval "$1"; . "$2"; if rk_update_forward_runnable "$3"; then exit 0; fi; exit 1' _ \
     "$own_options; readonly IFS" "$forward" "$magic_dir/true"
 done
@@ -619,17 +700,6 @@ printf '\000\317\372\355\376\000\000\002' >"$magic_dir/nul first"
 : >"$magic_dir/empty"
 printf '\317\372\355' >"$magic_dir/three bytes"
 printf '\317\372\355\376\000\000\000\002' >"$magic_dir/a name with spaces"
-# Usage: macho_in_both FILE: rk_is_macho's status for FILE under /bin/bash,
-# then under this bash. runnable_in_both FILE: the forwarder's look at it.
-macho_in_both() { in_both artifacts.sh rk_is_macho "$1"; }
-runnable_in_both() { in_both update-forward.sh rk_update_forward_runnable "$1"; }
-in_both() {
-  local sh said=
-  for sh in /bin/bash "$BASH"; do
-    "$sh" -c '. "$1" && "$2" "$3"' _ "$rkt_root/scripts/$1" "$2" "$3" && said+="0" || said+="1"
-  done
-  echo "$said"
-}
 printf '#!\000' >"$magic_dir/hash-bang then a NUL"
 printf '#!' >"$magic_dir/hash-bang alone"
 printf '#' >"$magic_dir/hash alone"
@@ -645,20 +715,42 @@ ln -s ../elsewhere/tool "$rkt_tmp/dashes/-dash/linked"
 dashes="$(printf "%s\n" "-dash/tool $rkt_tmp/dashes/-dash" "-/tool $rkt_tmp/dashes/-" "-tool $rkt_tmp/dashes" \
   "-dash/linked $rkt_tmp/dashes/elsewhere" "elsewhere/ $rkt_tmp/dashes" "///tool /" "/ /")"
 for sh in /bin/bash "$BASH"; do
-  rkt_check "the folder of a path that starts with a dash, ends in a slash or starts with three, under $("$sh" -c 'echo "bash ${BASH_VERSINFO[0]}"')" \
+  major="$bash_major"
+  [ "$sh" = /bin/bash ] || major="${BASH_VERSINFO[0]}"
+  rkt_check "the folder of a path that starts with a dash, ends in a slash or starts with three, under bash $major" \
     test "$("$sh" -c 'cd "$1"; . "$2"; shift 2; for p in "$@"; do echo "$p $(rk_update_forward_folder "$p")"; done' _ \
       "$rkt_tmp/dashes" "$forward" -dash/tool -/tool -tool -dash/linked elsewhere/ ///tool / 2>&1)" = "$dashes"
 done
-for file in cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:0 \
-  "hash-bang then a NUL:0" "hash-bang alone:0" "hash alone:1" "hash-bang on its second line:1" \
-  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0" unreadable:1; do
+runnable_files=(cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:0
+  "hash-bang then a NUL:0" "hash-bang alone:0" "hash alone:1" "hash-bang on its second line:1"
+  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0" unreadable:1)
+macho_files=(cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:1
+  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0")
+# Usage: asked SHELL SCRIPT FUNCTION FILE...: "FILE=0" or "FILE=1" a line, as
+# FUNCTION, SCRIPT's, takes each file of magic_dir: one SHELL for them all.
+asked() {
+  local sh="$1"
+  shift
+  # shellcheck disable=SC2016 # expanded by the bash asked
+  "$sh" -c '. "$1" || exit; is="$2" dir="$3"; shift 3
+    for file in "$@"; do if "$is" "$dir/$file"; then echo "$file=0"; else echo "$file=1"; fi; done' \
+    _ "$rkt_root/scripts/$1" "$2" "$magic_dir" "${@:3}"
+}
+# Usage: both_say ANSWERS ANSWERS FILE:DIGIT
+both_say() {
+  [[ $'\n'"$1"$'\n' == *$'\n'"${3%:*}=${3##*:}"$'\n'* && $'\n'"$2"$'\n' == *$'\n'"${3%:*}=${3##*:}"$'\n'* ]]
+}
+system_says="$(asked /bin/bash update-forward.sh rk_update_forward_runnable "${runnable_files[@]%:*}")" || true
+own_says="$(asked "$BASH" update-forward.sh rk_update_forward_runnable "${runnable_files[@]%:*}")" || true
+for file in "${runnable_files[@]}"; do
   rkt_check "the forwarder, under /bin/bash and this bash, $([ "${file##*:}" = 0 ] || printf 'no ')program: ${file%:*}" \
-    test "$(runnable_in_both "$magic_dir/${file%:*}")" = "${file##*:}${file##*:}"
+    both_say "$system_says" "$own_says" "$file"
 done
-for file in cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:1 \
-  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0"; do
+system_says="$(asked /bin/bash artifacts.sh rk_is_macho "${macho_files[@]%:*}")" || true
+own_says="$(asked "$BASH" artifacts.sh rk_is_macho "${macho_files[@]%:*}")" || true
+for file in "${macho_files[@]}"; do
   rkt_check "packaging, under /bin/bash and this bash, $([ "${file##*:}" = 0 ] || printf 'no ')Mach-O: ${file%:*}" \
-    test "$(macho_in_both "$magic_dir/${file%:*}")" = "${file##*:}${file##*:}"
+    both_say "$system_says" "$own_says" "$file"
 done
 
 rkt_done update-forward-spec

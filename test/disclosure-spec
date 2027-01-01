@@ -110,21 +110,34 @@ rkt_check "a file whose name starts with a dash: read" rkt_says "    --verbose:1
 rkt_check "an address in a name with a line break: found, the file given by number" \
   grep -qx '    file [0-9]*: its name' "$rkt_tmp/out"
 
-# Everyday names that look like one, alone, then each with a real one beside or
-# inside it: every line of "real" is a find, and no line of "names" is.
+# Everyday names that look like one, said to be fine but for an image's, which is by
+# itself, then each with a real one beside or inside it: every line of "real" is a
+# find, and no line of "names" is.
+cp "$half" "$rkt_tmp/half.usual"
+cat >>"$half" <<'EOF'
+rk_disclosure_kinds() {
+  rk_disclosure_addresses "network address" '127\.0\.0\.1'
+  rk_disclosure_emails "email address" '[^@]*@example\.com'
+  rk_disclosure_homes "home folder" 'example|Screen\.kt|icon|settings\.local\.json|a\.b|index'
+  rk_disclosure_local_hosts "local host" 'example|settings|env|compose'
+}
+EOF
 fresh
-put names 'ui/home/Screen.kt' 'icon@2x.png' 'settings.local.json' '/Users/example/x' 'cd /home/example.' 'example.local' 'app/ui/home/a.b' \
-  'app/users/index' '.env.local' 'compose.local.yml'
-put real "ui/home/Screen.kt /home/$me" "file:///home/$me" "/Volumes/disk/Users/$me" "icon@2x.png $mail" 'icon@2x.png''.acme.dev' \
-  'settings.local.json build-box.local' 'build-box.local:80/settings.local.json' 'build-box.local/icon@2x.png' "ui/home/$mail/Screen.kt" \
-  "ui/home/$q/Screen.kt" "$q/icon@2x.png" "settings.local.json@$q" "/Users/example /Users/$me"
-put ui/home/icon@2x.png; put ui/home/settings.local.json
-put "ui/home/icon-2-$q.png"; put "Users/$me/x"
+mv "$rkt_tmp/half.usual" "$half"
+in=ui/ho
+in+=me
+put names "$in/Screen.kt" 'icon@2x.png' 'settings.local.json' '/Users/example/x' 'cd /home/example.' 'example.local' "app/$in/a.b" \
+  'app/us''ers/index' '.env.local' 'compose.local.yml'
+put real "$in/Screen.kt /home/$me" "file:///home/$me" "/Volumes/disk/Users/$me" "icon@2x.png $mail" 'icon@2x.png''.acme.dev' \
+  'settings.local.json build-box.local' 'build-box.local:80/settings.local.json' 'build-box.local/icon@2x.png' "$in/$mail/Screen.kt" \
+  "$in/$q/Screen.kt" "$q/icon@2x.png" "settings.local.json@$q" "/Users/example /Users/$me"
+put "$in/icon@2x.png"; put "$in/settings.local.json"
+put "$in/icon-2-$q.png"; put "Users/$me/x"
 look
-rkt_check "ui/home/Screen.kt, icon@2x.png and settings.local.json: not a home, an email or a host" \
-  eval 'rkt_not_says "    names:" && test "$(grep -c "its name" "$rkt_tmp/out")" = 2'
+rkt_check "an image's file, and a screen's and a settings file's, each said to be fine: no home, email or host" \
+  eval 'rkt_not_says "    names:" && test "$(grep "its name" "$rkt_tmp/out" | sort -u | wc -l | tr -d " ")" = 2'
 rkt_check "...and each real one beside or inside one: found" \
-  test "$(awk -F: '/^    real:/ { print $2 }' "$rkt_tmp/out" | sort -n | tr '\n' ' ')" = "1 2 3 4 5 6 7 8 9 10 11 12 13 "
+  test "$(awk -F: '/^    real:/ { print $2 }' "$rkt_tmp/out" | sort -nu | tr '\n' ' ')" = "1 2 3 4 5 6 7 8 9 10 11 12 13 "
 
 fresh
 put mixed "example@example.com $mail" 'example@example.com' 'op://Example/Item' 'op://<vault> ''op:''//Acme/Item' 'op:''//Acme/Item' 'op://<vault>/x'

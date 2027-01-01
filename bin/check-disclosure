@@ -20,7 +20,8 @@ rk_disclosure_kinds() {
     '\.?([Ee]xample|EXAMPLE)\.1password\.(com|ca|eu)'
   rk_disclosure_references "1Password vault" '[Vv]ault|VAULT|[Ee]xample|EXAMPLE' '[^A-Za-z0-9_].*'
   rk_disclosure_kind "tailnet or machine" "" '[a-z0-9.-]+\.ts\.net\b' '\.?(([Ee]xample|EXAMPLE)\.)+ts\.net'
-  rk_disclosure_homes "home folder" '[Ee]xample|EXAMPLE|name|Shared'
+  # A sandbox's own home folder holds the third, and the last is a file.
+  rk_disclosure_homes "home folder" '[Ee]xample|EXAMPLE|name' 'Shared' 'Applications' 'Screen\.swift'
   rk_disclosure_kind "private key or token" "" \
     'BEGIN [A-Z ]*PRIVATE KEY|\b(sk-[a-z0-9]{20,}|gh[a-z]_[a-z0-9]{20,}|xox[a-z]-[a-z0-9-]{10,})'
 }

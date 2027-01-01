@@ -57,30 +57,34 @@ rk_disclosure_addresses() {
   rkd_reads[${#rkd_reads[@]} - 1]=address
 }
 
-# The next three each let one everyday file name through, and nothing beside it. An
-# app's older check may read this file, so no such name is written out in it.
+# Everyday file names have some of these shapes. An image's that gives its scale is
+# fine by itself, and only the app can say which others are its own. An app's older
+# check may read this file, so none is written out.
 
 # Usage: rk_disclosure_emails KIND [ALLOWED]...
 rk_disclosure_emails() {
   rk_disclosure_kind "$1" "" '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}' '(?i)[^@]*@[0-9]x\.(png|jpe?g|gif|tiff?|pdf)' "${@:2}"
 }
 
-# Usage: rk_disclosure_homes KIND [FOLDER]...: a folder in /Users anywhere, or in
-# /home where a path starts, but these.
+# Usage: rk_disclosure_homes KIND [FOLDER]...: a folder in /Users or /home, in any
+# case since macOS takes any, wherever in a path they stand, but these.
 rk_disclosure_homes() {
   local folder allowed=()
-  for folder in "${@:2}"; do allowed+=(".?/[^/]+/(?:$folder)\\.?"); done
-  rk_disclosure_kind "$1" "" '((?-i)/Us[e]rs|(?-i)(^|[^A-Za-z0-9_.-])/h[o]me)/(?i)[a-z0-9_][a-z0-9._-]*' ${allowed[@]+"${allowed[@]}"}
+  for folder in "${@:2}"; do allowed+=("/[^/]+/(?:$folder)\\.?"); done
+  rk_disclosure_kind "$1" "" '/(Us[e]rs|h[o]me)/[a-z0-9_][a-z0-9._-]*' ${allowed[@]+"${allowed[@]}"}
   rkd_reads[${#rkd_reads[@]} - 1]=home
+}
+
+# Usage: rkd_named KIND PATTERN END [NAME]...: names that end in END, but these.
+rkd_named() {
+  local name allowed=()
+  for name in "${@:4}"; do allowed+=("[.-]*(?:$name)(?i:$3)"); done
+  rk_disclosure_kind "$1" "" "$2$3\\b" ${allowed[@]+"${allowed[@]}"}
 }
 
 # Usage: rk_disclosure_local_hosts KIND [HOST]...: a machine's name on its own
 # network, but these.
-rk_disclosure_local_hosts() {
-  local host allowed=('(?i)env\.local(\.[a-z]+)?' '(?i)[^.]*\.local\.(json|ya?ml|toml|plist|xcconfig|md|sh|env)')
-  for host in "${@:2}"; do allowed+=("(?:$host)\\.local"); done
-  rk_disclosure_kind "$1" "" '[a-z0-9-]+\.l[o]cal\b(\.[a-z]+\b)?' "${allowed[@]}"
-}
+rk_disclosure_local_hosts() { rkd_named "$1" '[a-z0-9-]+' '\.l[o]cal' "${@:2}"; }
 
 # Usage: rk_disclosure_references KIND [VAULT]...: 1Password references but to
 # these vaults. A vault can hold a space, so one reference's can run into the
@@ -732,7 +736,7 @@ rkd_addresses() {
 }
 
 # Drops from rkd_hits each find that an "allowed:" text holds the whole of. A
-# home's own shape can take in the character before it and a full stop.
+# home's own shape can take in a full stop.
 # Usage: rkd_excuse WHAT READS
 rkd_excuse() {
   [ -n "$rkd_fine" ] && [ -n "$rkd_hits" ] || return 0
@@ -742,10 +746,7 @@ rkd_excuse() {
       line = $0 + 0; rest = substr($0, index($0, ":") + 1); from = rest + 0
       sub(/^[0-9]+:/, "", rest); to = from + length(rest)
       if (!hits) { n = ++held[line]; start[line, n] = from; end[line, n] = to; next }
-      if (reads == "home") {
-        if (rest !~ /^\//) from++
-        if (rest ~ /\.$/) to--
-      }
+      if (reads == "home" && rest ~ /\.$/) to--
       for (i = 1; i <= held[line]; i++) if (start[line, i] <= from && to <= end[line, i]) next
       print
     }')" || rkd_refuse "what the lists allow for \"$1\" couldn't be told"

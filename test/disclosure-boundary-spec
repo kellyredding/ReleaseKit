@@ -49,6 +49,7 @@ refused=(
   'op:''//Acme Signing/Release Key' 'op:''//Private/Item' 'op:''//Vaults/Item' 'op://Vault/Item op:''//Acme/Key'
   'tail1a2b3.ts''.net' 'https://build-box.acme-corp.ts''.net:8443' 'build-box.example.ts''.net'
   '/Us''ers/pat' '/Us''ers/pat/projects/app' '/Us''ers/examples' '/Users/example /Us''ers/pat' 'http://10.20.30''.40:80/'
+  'sandbox/home''/pat' 'pat@2x.png''.acme.dev'
   'BEGIN RSA PRIV''ATE KEY'
 )
 # shellcheck disable=SC2016 # a placeholder may be a variable, kept literal
@@ -61,6 +62,7 @@ passes=(
   'op://<vault>/<item>' 'op://$VAULT/$ITEM' 'op://${vault}/${item}'
   'example.ts.net' 'example.example.ts.net' '<host>.example.ts.net' '<host>.<tailnet>.ts.net' 'https://example.ts.net:8443'
   '/Users/example' '/Users/example/my app' '/Users/name' '/Users/Shared/Data' '/Users/<name>' '/Users/$USER' '/Users/${USER}'
+  'icon@2x.png' 'sandbox/home/.example-tool/bin' 'sandbox/home/Applications/Example.app'
   '127.0.0.1:80' '192.0.2.5' '198.51.100.7' '203.0.113.9'
 )
 printf '%s\n' "${refused[@]}" >"$kit/refused"

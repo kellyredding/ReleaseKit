@@ -27,15 +27,18 @@ lines) and each branch's and tag's name, since a push can't be taken back.
 
 It refuses private details too: an email address, a network address, a
 1Password account host or a vault named in an `op://` reference, a tailnet or
-machine under `ts.net`, a home folder under `/Users`, a private key or token.
+machine under `ts.net`, a home folder under `/Users` or `/home`, a private key
+or token.
 An example uses a placeholder instead, and only these pass: the word `example`
 (or `Example`, `EXAMPLE`) as the whole name, as in `example.1password.com`,
 `example.ts.net`, `op://Example/Item` and `/Users/example`; an address at
 `example.com`, `example.org` or `example.net`, or under `.test`, `.example`,
 `.invalid` or `.localhost`; `127.0.0.1`, `0.0.0.0` and the three ranges kept
 for examples, such as `192.0.2.5`; the vault `Vault` (`VAULT`, `vault`); the
-folders `/Users/name` and `/Users/Shared`; and a form that names nothing, such
-as `<vault>`, `<host>.<tailnet>.ts.net` or `$USER`.
+folders `/Users/name` and `/Users/Shared`; a form that names nothing, such as
+`<vault>`, `<host>.<tailnet>.ts.net` or `$USER`; and, for their shape alone,
+`icon@2x.png`, `ui/home/Screen.swift` and what a sandbox's home holds,
+`home/.local` and `home/Applications`.
 
 ## One way for every app
 

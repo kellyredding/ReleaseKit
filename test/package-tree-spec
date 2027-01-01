@@ -7,187 +7,196 @@
 # the commit it began on; and a build that writes only what git ignores, or a
 # tracked file's own bytes again, neither; and an app or a program shipped only
 # when its record says this very run built it. Its own sample app and scratch
-# folder; the setup is lib/package-setup.sh. gh, op, security and codesign are
-# fakes (codesign signs ad hoc for real), PATH holds nothing else but the
-# system's, and HOME is a sandbox.
+# folder; the setup is lib/package-setup.sh.
+#
+# The first package is real, by the system's own tools, with gh, op and security
+# alone as fakes (codesign signs ad hoc for real). Every other case is about what
+# bin/package reads and decides, so its tools are functions of its shell
+# (lib/package-in-shell.sh), but for git, which answers for the checkout itself:
+# op, security and codesign are never reached. HOME is a sandbox.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-tree-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# No case here is about a gate: packaged without the sample's syntax gate.
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
+# No case here is about a gate: packaged without the sample's syntax gate. The one
+# build that compiles does so for itself (RKT_REAL_BUILD), and keeps nothing by it.
 rkt_default_gates=""
+export RKT_SDK_ID=none
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
 
 # The sample app, its build ending with the command RKT_DURING, run in the
-# checkout as someone else's would be, rk_after_build with RKT_DURING_AFTER,
-# and, with RKT_KEY_SOURCE, a key source that logs what it is told and refuses.
-# With RKT_SHARED a folder, what it makes is put there as a shared build leaves
-# it, each with its record; and with RKT_NOT_BUILT that folder's are named again,
-# none of them built.
+# checkout as someone else's would be, rk_after_build with RKT_DURING_AFTER, and,
+# with RKT_KEY_SOURCE, a key source that logs what it is told and refuses. As a
+# program or a bundle is copied into the archive folder, before what
+# RK_STAGED_PATHS names is, RKT_DURING_CP or RKT_DURING_COPY runs there.
+#
+# RKT_BUNDLE is an app it names too. Each thing it names has the record a shared
+# build leaves, but for RKT_NOT_BUILT, the one thing it then names and doesn't build.
 printf '%s\n' \
   'eval "rkt_tree_$(declare -f rk_build)"' \
-  'rkt_tree_moved() {' \
-  '  local line put' \
+  'rkt_tree_made() {' \
+  '  local line' \
   '  while IFS= read -r line; do' \
-  '    if [ -n "${RKT_SHARED:-}" ]; then' \
-  '      put="$RKT_SHARED/${line##*/}"' \
-  '      [ -n "${RKT_NOT_BUILT:-}" ] || { rk_made "$put"; rm -rf "${put:?}"; mv "$line" "$put"; rk_made "$put" passed; }' \
-  '      line="$put"' \
-  '    fi' \
+  '    [ -n "${RKT_NOT_BUILT:-}" ] || rk_made "$line" passed' \
   '    echo "$line"' \
   '  done' \
   '}' \
-  'rk_build() { rkt_tree_rk_build | rkt_tree_moved; eval "${RKT_DURING:-:}" >&2; }' \
+  'rk_build() {' \
+  '  {' \
+  '    if [ -n "${RKT_NOT_BUILT:-}" ]; then echo "$RKT_NOT_BUILT"; else rkt_tree_rk_build; fi' \
+  '    [ -z "${RKT_BUNDLE:-}" ] || echo "$RKT_BUNDLE"' \
+  '  } | rkt_tree_made' \
+  '  eval "${RKT_DURING:-:}" >&2' \
+  '}' \
   '[ -z "${RKT_DURING_AFTER:-}" ] || rk_after_build() { eval "$RKT_DURING_AFTER"; }' \
   '[ -z "${RKT_KEY_SOURCE:-}" ] || rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
+  'for rkt_name in cp ditto; do' \
+  '  if declare -F "$rkt_name" >/dev/null; then eval "rkt_tree_$(declare -f "$rkt_name")"; else eval "rkt_tree_$rkt_name() { command $rkt_name \"\$@\"; }"; fi' \
+  'done' \
+  'cp() { case "${2:-}" in *-stage.*/bin/sample-tool) eval "${RKT_DURING_CP:-:}" ;; esac; rkt_tree_cp "$@"; }' \
+  'ditto() { case "${2:-}" in *-stage.*/*.app) eval "${RKT_DURING_COPY:-:}" ;; esac; rkt_tree_ditto "$@"; }' \
+  'if declare -F git >/dev/null; then' \
+  '  eval "rkt_tree_$(declare -f git)"' \
+  '  git() { case "$*" in "rev-parse HEAD" | "status "*) command git "$@" ;; *) rkt_tree_git "$@" ;; esac; }' \
+  'fi' \
+  '# What another build of the checkout does to RKT_BUNDLE as it is copied: begins,' \
+  '# takes it away, ends by hand or under another package, or cleans.' \
+  'rkt_another() {' \
+  '  case "$1" in' \
+  '    hand) (unset RK_PACKAGE_RUN; rk_made "$RKT_BUNDLE" passed) ;;' \
+  '    package) (RK_PACKAGE_RUN=another; rk_made "$RKT_BUNDLE" passed) ;;' \
+  '    begins) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}/Contents/Resources" ;;' \
+  '    takes) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}" ;;' \
+  '    clean) rm -rf "${RKT_BUNDLE:?}/Contents/Resources"; rm -f "$(rk_made_record "$RKT_BUNDLE")" ;;' \
+  '  esac' \
+  '}' \
   >>"$app/bin/lib/app.sh"
 rkt_git -C "$app" commit -qam "sample-tool's builds that end with a change"
-# A ditto that runs the command RKT_DURING_COPY in the checkout as a bundle is
-# copied into the archive folder, before what RK_STAGED_PATHS names is.
-printf '%s\n' '#!/bin/bash' \
-  'case "$2" in *-stage.*/*.app) eval "${RKT_DURING_COPY:-:}" ;; esac' \
-  'exec /usr/bin/ditto "$@"' >"$fakebin/ditto"
-chmod +x "$fakebin/ditto"
-export GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com
-export GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
+# For the commits a case makes, which bin/package hands no one's name.
+git -C "$app" config user.name Example
+git -C "$app" config user.email example@example.com
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
 
 began="$(git -C "$app" rev-parse HEAD)"
 signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
 an_edit='echo "/* an edit */" >>src/sample-tool.c'
 a_commit="$an_edit; git commit -qam 'someone else'"
+a_staged_edit='echo "/* an edit */" >>src/version.h'
 # The checkout as it began, whatever the last case left in it.
 put_back() {
   rkt_git -C "$app" reset -q --hard "$began"
   rkt_git -C "$app" clean -qfd
 }
-# Usage: release_package [ENV]...: bin/package as a release runs it, clean and
-# signed with the release identity, then unpacks what it wrote.
+# Usage: release_package [ENV]...: bin/package as a release runs it, on a clean
+# checkout, to be signed with the release identity, which no case here reaches.
 release_package() {
   put_back
-  : >"$RKT_HOOKS"
-  : >"$rkt_tmp/logs/codesign"
-  : >"$rkt_tmp/logs/op"
-  rm -rf "${out:?}" "${unpacked:?}"
-  rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" "$@" bin/package --out "$out"
-  mkdir -p "$unpacked"
-  if [ -f "$out/$RKT_ASSET" ]; then tar -xzf "$out/$RKT_ASSET" -C "$unpacked"; fi
+  package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" "$@" -- --out "$out"
 }
-nothing_made() {
-  ! grep -q -- '--sign' "$rkt_tmp/logs/codesign" && [ ! -s "$rkt_tmp/logs/op" ] && [ ! -e "$out/$RKT_ASSET" ]
-}
-# Usage: marked true|false: the manifest and the bundle are the commit the
-# package began on, the manifest saying whether it had changes.
-marked() {
-  manifest_has "  \"commit\": \"${began:0:12}\"," && manifest_has "  \"dirty\": $1," \
-    && [ "$(plutil -extract RKBuildCommit raw "$viewer/Contents/Info.plist")" = "${began:0:12}" ]
-}
+nothing_made() { ! signed_any && [ ! -s "$rkt_tmp/logs/op" ] && [ ! -e "$out/$RKT_ASSET" ]; }
+# Usage: says_line LINE: whether LINE is one of the last output's, or it is shown.
+says_line() { has_line "$rkt_tmp/out" "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+# Usage: marked true|false: the manifest is the commit the package began on,
+# and says whether it had changes.
+marked() { manifest_has "  \"commit\": \"${began:0:12}\"," && manifest_has "  \"dirty\": $1,"; }
 refused="bin/package: the checkout changed while it was being built, so what was built isn't commit ${began:0:12}; nothing was packaged or signed. Since it began:"
 said="==> The checkout changed while it was being built, so this is marked as ${began:0:12} with uncommitted changes. Since it began:"
 
+echo "package-core: a real local package whose checkout changes while it is being built"
+
+: >"$rkt_tmp/logs/op"
+package RKT_REAL_BUILD=1 RKT_DURING="$a_commit" RKT_STAGED="src/version.h=share/version.h" RKT_DURING_COPY="$a_staged_edit"
+rkt_check "a commit made, then a tracked file that ships as it is edited while a bundle is copied: packages what its own run built, marked as built with uncommitted changes, on the commit it began on" \
+  eval 'test "$rkt_status" = 0 && marked true || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
+rkt_check "...the bundle's stamp that commit too" \
+  test "$(plutil -extract RKBuildCommit raw "$viewer/Contents/Info.plist")" = "${began:0:12}"
+rkt_check "...saying so, the commit it is on now and the file" \
+  eval 'rkt_says "$said" && says_line "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" && says_line "     M src/version.h"'
+
 echo "package-core: a release whose checkout changes while it is being built"
 
-release_package
-rkt_check "nothing changed: packages, marked clean" eval 'test "$rkt_status" = 0 && marked false'
-release_package RKT_DURING="$an_edit"
+release_package RKT_DURING="$an_edit; echo \"outside is \$RK_PACKAGE_OUTSIDE\" >>\"\$RKT_HOOKS\"" RK_PACKAGE_OUTSIDE=allowed
 rkt_check "a file edited: refused, exit 1, naming the commit it began on and the file" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && rkt_not_says "now on commit"'
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "     M src/sample-tool.c" && rkt_not_says "now on commit"'
 rkt_check "...saying what to do, and what to look at when nothing else wrote there" \
   eval 'rkt_says "  Package again with nothing else writing in the checkout. If nothing else was, the app'"'"'s own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it."'
 rkt_check "...nothing signed, 1Password never asked, nothing written" nothing_made
+rkt_check "a release, or a build signed ahead for one: its builds are told to refuse what is from outside the repository, whatever the shell says" \
+  has_line "$RKT_HOOKS" "outside is refused"
 release_package RKT_DURING="$a_commit"
 rkt_check "a commit made: refused, naming the commit it is on now" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" "$rkt_tmp/out" && nothing_made'
-release_package RKT_DURING_AFTER=': >"$RK_ROOT/a stray file"'
-rkt_check "a new file, made during rk_after_build: refused, naming it" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "    ?? \"a stray file\"" "$rkt_tmp/out" && nothing_made'
-staging=(RKT_STAGED="src/version.h=share/version.h" RKT_DURING_COPY='echo "/* an edit */" >>src/version.h')
-release_package "${staging[@]}"
-rkt_check "a tracked file that ships as it is, edited while a bundle is copied: refused, naming it" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "     M src/version.h" "$rkt_tmp/out" && nothing_made'
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" && nothing_made'
+release_package RKT_STAGED="src/version.h=share/version.h" RKT_DURING_CP="$a_staged_edit"
+rkt_check "a tracked file that ships as it is, edited while a program is copied: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "     M src/version.h" && nothing_made'
 git -C "$app" config status.showUntrackedFiles no
 release_package RKT_DURING_AFTER=': >"$RK_ROOT/a stray file"'
-rkt_check "a new file, in a checkout whose git settings hide untracked ones: refused, naming it" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "    ?? \"a stray file\"" "$rkt_tmp/out" && nothing_made'
-: >"$app/a stray file"
-rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" bin/package --out "$out"
-rkt_check "...one there before it began: refused as any tree with changes is" \
+rkt_check "a new file, made during rk_after_build, in a checkout whose git settings hide untracked ones: refused, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "    ?? \"a stray file\"" && nothing_made'
+package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" -- --out "$out"
+rkt_check "...that file there before it began: refused as any tree with changes is" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the working tree has changes. Commit them, or use --local." && nothing_made'
 git -C "$app" config --unset status.showUntrackedFiles
-release_package RKT_DURING='mkdir -p dist && : >dist/ignored && cp src/version.h dist/version.h && cp dist/version.h src/version.h'
-rkt_check "a build writing what git ignores, and a tracked file's own bytes again: packages, marked clean" \
-  eval 'test "$rkt_status" = 0 && marked false && rkt_not_says "The checkout changed"'
 
 echo "package-core: a local package whose checkout changes while it is being built"
 
 put_back
-package RKT_DURING="$an_edit"
-rkt_check "a file edited: packages, marked as built with uncommitted changes" eval 'test "$rkt_status" = 0 && marked true'
-rkt_check "...saying so, and naming the file" \
-  eval 'rkt_says "$said" && grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out"'
-put_back
-package "${staging[@]}"
-rkt_check "a tracked file that ships as it is, edited while a bundle is copied: marked so too" \
-  eval 'test "$rkt_status" = 0 && marked true && rkt_says "$said" && grep -qxF "     M src/version.h" "$rkt_tmp/out"'
-put_back
-package RKT_DURING="$a_commit"
-rkt_check "a commit made, the files clean again: marked so too, on the commit it began on" \
-  eval 'test "$rkt_status" = 0 && marked true && rkt_says "$said" \
-    && grep -qxF "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" "$rkt_tmp/out"'
+package_in_shell RK_PACKAGE_OUTSIDE=refused \
+  RKT_DURING='mkdir -p dist && : >dist/ignored && cp src/version.h dist/version.h && cp dist/version.h src/version.h; echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' \
+  RKT_DURING_CP="rk_made '$rkt_tmp/the app/Debug/sample-tool'"
+rkt_check "a build writing what git ignores, and a tracked file's own bytes again: packages, marked clean" \
+  eval 'test "$rkt_status" = 0 && marked false && rkt_not_says "The checkout changed"'
+rkt_check "...as it does with a build of another kind beside it, which empties a record of its own" \
+  eval 'test -f "$rkt_tmp/the app/Debug/.sample-tool.made" && test -e "$out/$RKT_ASSET"'
+rkt_check "...its builds told to allow what is from outside the repository, whatever the shell says" has_line "$RKT_HOOKS" "outside is allowed"
+package_in_shell RKT_DURING="$an_edit"
+rkt_check "a file edited, no commit made: packages, marked as built with uncommitted changes, saying so and naming the file alone" \
+  eval 'test "$rkt_status" = 0 && marked true && rkt_says "$said" && says_line "     M src/sample-tool.c" && rkt_not_says "now on commit"'
 put_back
 echo "/* before it began */" >>"$app/src/sample-tool.c"
-package RKT_DURING="git commit -qam 'what it began with'"
+package_in_shell RKT_DURING="git commit -qam 'what it began with'"
 rkt_check "changes before it began, committed during it: marked as it was at the start, saying nothing more" \
   eval 'test "$rkt_status" = 0 && marked true && rkt_not_says "The checkout changed"'
 put_back
-: >"$RKT_HOOKS"
-rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_DURING="$an_edit" \
-  bin/package --local --sign op --out "$out"
+# Usage: local_signed ENV...: a local package to be signed with the release identity.
+local_signed() {
+  package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_DURING="$an_edit" -- --local --sign op --out "$out"
+}
+local_signed
 rkt_check "to be signed with the release identity: refused as a release is, naming the file, before the key source is asked" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && ! grep -q "key source told" "$RKT_HOOKS"'
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "     M src/sample-tool.c" && [[ "$(<"$RKT_HOOKS")" != *"key source told"* ]]'
 put_back
 echo "/* before it began */" >>"$app/src/sample-tool.c"
-: >"$RKT_HOOKS"
-rkt_run "$app" env "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_KEY_SOURCE=1 RKT_DURING="$an_edit" \
-  bin/package --local --sign op --out "$out"
+local_signed
 rkt_check "...one that began with changes: signed all the same, the key source told of them" \
-  eval 'test "$rkt_status" = 3 && grep -qx "key source told: sample-tool 0.0.1 (${began:0:12}, uncommitted changes)" "$RKT_HOOKS"'
+  eval 'test "$rkt_status" = 3 && has_line "$RKT_HOOKS" "key source told: sample-tool 0.0.1 (${began:0:12}, uncommitted changes)"'
+put_back
 
 echo "package-core: what a shared build made"
 
-put_back
-shared="$rkt_tmp/the app/Release"
-built="$shared/Sample Viewer.app"
-# What another build of the checkout does, in a shell of its own, as the app is
-# copied: begins, ends by hand or under another package, or cleans. Its app says
-# so in a file no check looks for.
-cat >"$rkt_tmp/another" <<'EOF'
-#!/bin/bash
-set -eu
-. "$RKT_KIT/scripts/lock.sh"
-case "$2" in
-  clean) rm -rf "${1:?}/Contents/Resources"; rm -f "$(rk_made_record "$1")"; exit ;;
-esac
-rk_made "$1"
-case "$2" in
-  begins) rm -rf "${1:?}/Contents/Resources" ;;
-  takes) rm -rf "${1:?}" ;;
-  hand | package) echo swapped >"$1/Contents/swapped"; [ "$2" = package ] || unset RK_PACKAGE_RUN; RK_PACKAGE_RUN="${RK_PACKAGE_RUN:+another}" rk_made "$1" passed ;;
-esac
-EOF
-chmod +x "$rkt_tmp/another"
-export RKT_KIT="$app/vendor/ReleaseKit"
-# Usage: beside_it WHAT: packages, another build doing WHAT as the app is copied.
-beside_it() { package RKT_SHARED="$shared" RKT_DURING_COPY="'$rkt_tmp/another' '$built' $1"; }
 # Usage: taken NAME: refused, naming NAME, nothing packaged.
 taken() {
   [ "$rkt_status" = 1 ] && rkt_says "bin/package: $1 isn't the one this package built: another build in this checkout took it, so package again." \
-    && rkt_says "  If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY." && [ ! -e "$out/$RKT_ASSET" ]
+    && rkt_says "  If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY." && nothing_made
 }
-package RKT_SHARED="$shared"
-rkt_check "built by this run: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer" && test -n "$(cat "$shared/.Sample Viewer.app.made")"'
+bundle="$rkt_tmp/the app/Release/Sample Viewer.app"
+# Usage: beside_it WHAT: packages an app whose bundle another build does WHAT to as
+# it is copied (rkt_another). It is read before that, and never signed here.
+beside_it() {
+  rm -rf "${bundle:?}"
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  cp "$app/src/viewer/Info.plist" "$bundle/Contents/Info.plist"
+  printf '\xcf\xfa\xed\xfe a program' >"$bundle/Contents/MacOS/Sample Viewer"
+  echo resource >"$bundle/Contents/Resources/resource"
+  package_in_shell RKT_BUNDLE="$bundle" RKT_DURING_COPY="rkt_another $1"
+}
 beside_it hand
 rkt_check "another build's, by hand, in its place as it is copied: refused, saying to package again" taken "Sample Viewer.app"
 beside_it package
@@ -198,28 +207,24 @@ beside_it takes
 rkt_check "...the app gone: refused in the same words" taken "Sample Viewer.app"
 beside_it clean
 rkt_check "...part of it gone, its record too, as make clean leaves them: refused" taken "Sample Viewer.app"
-package RKT_SHARED="$shared" RKT_DURING_COPY=". '$RKT_KIT/scripts/lock.sh'; mkdir -p '$rkt_tmp/the app/Debug'; rk_made '$rkt_tmp/the app/Debug/Sample Viewer.app'"
-rkt_check "a build of another kind beside it: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer"'
+package_in_shell RKT_DURING_CP='rm -f "$(rk_made_record "$1")"'
+rkt_check "...a program, its record gone as it is copied: refused" taken "sample-tool"
 
-package RKT_SHARED="$shared" RKT_NOT_BUILT=1
-rkt_check "a build left out of the jobs, or one that did nothing, over the last package's: refused, saying what to name" taken "sample-tool"
+# The last build's program, at the path the app's build names.
+last="$rkt_tmp/stand-in/sample-tool"
 # shellcheck source=SCRIPTDIR/../scripts/lock.sh
 . "$rkt_root/scripts/lock.sh"
-(unset RK_PACKAGE_RUN; for one in "$shared"/*; do rk_made "$one" passed; done)
-package RKT_SHARED="$shared" RKT_NOT_BUILT=1
+(RK_PACKAGE_RUN=earlier; rk_made "$last" passed)
+package_in_shell RKT_NOT_BUILT="$last"
+rkt_check "a build left out of the jobs, or one that did nothing, over the last package's: refused, saying what to name" taken "sample-tool"
+(unset RK_PACKAGE_RUN; rk_made "$last" passed)
+package_in_shell RKT_NOT_BUILT="$last"
 rkt_check "...over a build by hand: refused" taken "sample-tool"
-(export RK_PACKAGE_RUN=mine; for one in "$shared"/*; do rk_made "$one" passed; done)
-package RKT_SHARED="$shared" RKT_NOT_BUILT=1 RK_PACKAGE_RUN=mine
+(RK_PACKAGE_RUN=mine; rk_made "$last" passed)
+package_in_shell RKT_NOT_BUILT="$last" RK_PACKAGE_RUN=mine
 rkt_check "...and a RK_PACKAGE_RUN the shell holds is never taken for this run's" taken "sample-tool"
-rm -f "${shared:?}"/.*.made
-package RKT_SHARED="$shared" RKT_NOT_BUILT=1
-rkt_check "no record, from a build that isn't shared: packages" eval 'test "$rkt_status" = 0 && test -d "$viewer"'
-
-echo "package-core: what is from outside the repository"
-release_package RKT_DURING='echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' RK_PACKAGE_OUTSIDE=allowed
-rkt_check "a release, or a build signed ahead for one: its builds are told to refuse it, whatever the shell says" \
-  eval 'test "$rkt_status" = 0 && grep -qx "outside is refused" "$RKT_HOOKS"'
-package RKT_DURING='echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' RK_PACKAGE_OUTSIDE=refused
-rkt_check "a local package: to allow it" eval 'test "$rkt_status" = 0 && grep -qx "outside is allowed" "$RKT_HOOKS"'
+rm -f "$(rk_made_record "$last")"
+package_in_shell RKT_NOT_BUILT="$last"
+rkt_check "no record, from a build that isn't shared: packages" eval 'test "$rkt_status" = 0 && test -x "$pkg/bin/sample-tool"'
 
 rkt_done package-tree-spec

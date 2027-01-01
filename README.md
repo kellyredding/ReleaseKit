@@ -14,7 +14,8 @@ its own names, its build and its checks; ReleaseKit holds the rest:
   every app's archive. No app keeps an `update` of its own; its `update` only
   forwards to the helper.
 - **`ReleaseForward`**, the small Swift library a Swift program's `update` and
-  `doctor` forward with.
+  `doctor` forward with, and **`scripts/update-forward.cr`**, the one file a
+  Crystal program's do.
 - **`RULES.md`**, the rules every app's installer and release keep, and
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
@@ -113,8 +114,20 @@ An app moving from 0.11 changes what this touches:
   differs: the lines, the statuses and the JSON are the same script's. Two
   things differ underneath: what the program printed before it hands over is
   never lost when its output is a file or a pipe, and the helper starts with
-  `SIGPIPE` at its default even when whatever started the app ignores it. An
-  app in another language changes nothing.
+  `SIGPIPE` at its default even when whatever started the app ignores it.
+- **A Crystal app's `update` and `doctor` come from one file, the vendored
+  `scripts/update-forward.cr`** ("A Crystal program"), where 0.11 had each app
+  embed the forwarder and exec bash with it itself. The app requires the file,
+  makes one `ReleaseKit::Forwarder`, and drops its copy: what read the two files,
+  the `Process.exec` and what surrounds it, its doctor's exit status and line
+  form, its own pattern that prints `~` for the home folder, and its tests of
+  them, which ReleaseKit's specs and `make forwarder-test` cover. What its
+  doctor checks, and its step after an update, stay its own. The lines, the
+  statuses and the JSON are the same script's. One thing a person may see
+  differs: a check whose text has line breaks is printed on one line. And the
+  helper starts with no signal blocked, whatever started the app. An app
+  that still embeds the script itself passes the forwarder test as before, and
+  one in neither language changes nothing.
 - **`bin/spec-split` never runs a spec program from an earlier run** ("Splitting
   a Crystal app's specs"). Under 0.11, with `CRYSTAL_OPTS=--no-codegen` set,
   Crystal built nothing and passed, and so did the specs, on the program the
@@ -3715,6 +3728,7 @@ a build tool's daemon.
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS` with the
     vendored `update-forward.sh` embedded ("A program in another
     language"), which a Swift program does with `ReleaseForward` ("A Swift
+    program") and a Crystal one with `scripts/update-forward.cr` ("A Crystal
     program"). Add `--helper` with the helper's installed path
     (`.example-tool/bin/releasekit-update`, say) to `RK_INSTALL_TEST_ARGS`,
     and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
@@ -3958,7 +3972,7 @@ alone.
 | `rk_before_record` | installer | once every binary, helper, bundle and installed path is in place and Launch Services has them, before the record is written, in a subshell under `set -e`, `--no-register` too; it reads `RK_REGISTER`, `RK_FIRST_INSTALL` and `RK_PREVIOUS_VERSION` | non-zero fails the install, and nothing new is recorded |
 | `rk_after_install` | installer | once the install record is written, in a subshell; it reads what `rk_before_record` does; the installer's closing lines, which open or restart the app or say it must be restarted now, come after it, so it prints none of them, nor the app's next step | ignored: it never fails an install that is done |
 | `rk_next_step` | installer | last of all, after the closing lines, in a subshell under `set -e`; it reads what `rk_after_install` does, and `RK_RESTART_NEEDED` (`true` once a closing line said the app, or another of its launch agents, must be restarted now) | prints the app's own last line, what to do next; its status is ignored |
-| `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a program in another language in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
+| `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with; and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a Crystal program gives its body to `update` ("A Crystal program"); a program in another language puts it in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_disclosure_kinds` | `check-disclosure.sh` | once, before it searches | calls `rk_disclosure_kind` and its like for each kind of detail ("Private details"); required in an app's half |
 | `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found. It is printed after any find, so have it say that a listed word is taken out and never added to any file in the repository, since only an `allowed:` line in the private list itself excuses one, and that allowing a value in the app's half is only for a find by its shape; it has to succeed, or the check ends 2 in place of 1 |
@@ -4823,42 +4837,25 @@ as a printf format, one line ending in its newline, its one `%s` the app's
 name, which the program embeds when it is built and says as it is, once for
 the update's failed exec and once for the doctor's.
 
-- **Crystal** embeds it at compile time, `RK_FORWARD =
-  {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward.sh") }}`
-  (the path from the source file), and calls `Signal::PIPE.reset`, then
-  `Process.exec("/bin/bash", ["-c", RK_FORWARD, "releasekit-forward",
-  "update", "Example Tool", Process.executable_path.not_nil!] + words)`; its
-  doctor execs the same after the same reset, `"doctor", "--own-checks",
-  "doctor-own-checks"` in place of `"update"`, and traps nothing. When
-  `Process.exec` raises (bash can't be started), it says the kit's line from
-  the file embedded the same way, `RK_NO_BASH =
-  {{ read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward-no-bash.txt") }}`,
-  `STDERR.print(RK_NO_BASH % "Example Tool")`, and exits 1, for the update
-  and the doctor alike. Its `main`
-  takes `doctor-own-checks STATUS` first of all, `when "doctor-own-checks"
-  then exit own_checks(ARGV[1].to_i)`, where `own_checks(status)` runs the
-  checks and returns `status` when it isn't 0, else 1 when one is off, else
-  0. Crystal ignores `SIGPIPE` as it starts, and neither
-  `Process.exec` nor `Process.run` sets it back (OBSERVED, Crystal 1.18.2),
-  so without the reset bash, the helper and its installer all start with it
-  ignored: the forwarder test's checks 2 and 6 fail. bash can't set it back
-  for them, since a signal ignored as a non-interactive shell starts stays
-  ignored, `trap - PIPE` in `TEXT` changing nothing (OBSERVED, macOS's bash
-  3.2), so the program does it before it hands over. With a step after the
-  update, `AFTER = %q(rk_after_update() {
-  rm -f -- "$EXAMPLE_TOOL_MARK"; })` goes first, `"-c", AFTER + "\n" +
-  RK_FORWARD`, and the path in the exec's environment, `env: {"EXAMPLE_TOOL_MARK"
-  => mark.to_s}`.
+- **Crystal** does all of it with the vendored `scripts/update-forward.cr` ("A
+  Crystal program", below).
 - **Swift** does all of it with the library `ReleaseForward` ("A Swift
   program", below), which has no step after the update.
-- **Any other language** does as Crystal does, and right before the exec also
-  gives the thread an empty signal mask and sets back to its default each
-  signal whose disposition the app changed. An exec keeps the calling
+- **Any other language** embeds the two files when it is built, and takes
+  `doctor-own-checks STATUS`, its own word, before it reads any other. Right
+  before the exec it writes out what it has printed and still buffers, which an
+  exec drops, gives the thread an empty signal mask, and sets back to its
+  default each signal it or its runtime changed. A runtime may ignore `SIGPIPE`
+  as it starts, as Crystal's does, and bash can't set that back for the helper:
+  a signal ignored as a non-interactive shell starts stays ignored, `trap -
+  PIPE` in `TEXT` changing nothing (OBSERVED, macOS's bash 3.2), so the
+  forwarder test's checks 2 and 6 fail. An exec keeps the calling
   thread's signal mask and every ignored signal, so a program that execs from
   a thread with signals blocked, as a runtime's threads may be, hands bash,
   and through it the helper, a mask under which a `TERM` the helper sends
   itself, or its process group gets, never ends it: the forwarder test's
-  check 4 fails.
+  check 4 fails. An exec that fails leaves the program running, which puts
+  back what it changed.
 
 The program finds nothing on `PATH` for it. Every app, bash included, holds
 its built program to all of the above, each line word for word, with
@@ -5000,6 +4997,69 @@ default: print("usage: example-tool update|doctor [--json]")
 
 `make forwarder-test` holds the built program to all of it but a bash that
 can't be started, which ReleaseKit's own specs hold the library to, so the app
+keeps no test of the forwarding.
+
+### A Crystal program
+
+Its `update` and `doctor` are the vendored `scripts/update-forward.cr`'s, which
+takes in the forwarder's text as it is compiled, depends on Crystal's own
+library alone, and runs nothing as it is required. It does what the library does
+for a Swift program, in the same order, and ReleaseKit's specs hold the two to
+the same cases. The program requires it by
+the path from the source file, and makes one `ReleaseKit::Forwarder`, with the
+name ReleaseKit's lines give the app and the doctor's own checks:
+
+```crystal
+require "../vendor/ReleaseKit/scripts/update-forward"
+
+FORWARDER = ReleaseKit::Forwarder.new("Example Tool", -> {
+  [ReleaseKit::DoctorCheck.new(:ok, "the config: 3 folders"),
+   ReleaseKit::DoctorCheck.new(:warn, "the cache is large")]
+})
+
+if status = FORWARDER.own_checks(ARGV)
+  exit status
+end
+
+case ARGV.first?
+when "update" then exit FORWARDER.update(ARGV[1..])
+when "doctor" then exit FORWARDER.doctor(ARGV[1..])
+else               puts "usage: example-tool update|doctor [--json]"
+end
+```
+
+- **`own_checks` comes first,** before the program reads its arguments: it is
+  nil but for the word bash comes back with once ReleaseKit's checks are done,
+  `doctor-own-checks`. Then it prints the app's own and returns the status to
+  exit with. Each check is `:ok`, `:info`, `:warn` or `:off`, and is printed on
+  one line. Left out, the doctor ends as a command the program doesn't know, and
+  `make forwarder-test` fails at check 4. Given an `IO` after the arguments, it
+  prints there, for the app's own specs.
+- **An app with no checks of its own** leaves them out, and the `own_checks`
+  lines: `ReleaseKit::Forwarder.new("Example Tool")`.
+- **`ReleaseKit.tilde(text)`** is the text with `~` for the home folder, as
+  ReleaseKit's own checks print it, for a check that holds a path.
+- **`update` and `doctor` return only when bash can't be started,** with 1,
+  its line said, the signals as they were. A program that ignores a signal other
+  than `SIGPIPE` sets it back with `reset` first.
+- **A step of the app's own after the update** is bash, given as `after`: the
+  body of an `rk_after_update` ("Hooks"), so `$1` is the helper's status, or
+  `not-started`. The program on disk may be another version by then. It reads
+  what it needs from the environment, which the program sets first, never from
+  words spliced into it. bash reads it with the forwarder's text, so one it
+  can't parse stops the update itself, and `make forwarder-test` fails at check
+  1:
+
+  ```crystal
+  File.write(mark, "")
+  ENV["EXAMPLE_TOOL_MARK"] = mark
+  status = FORWARDER.update(ARGV[1..], after: %q(rm -f -- "$EXAMPLE_TOOL_MARK"))
+  File.delete?(mark) # bash couldn't be started, so its step never ran
+  exit status
+  ```
+
+`make forwarder-test` holds the built program to all of it but a bash that
+can't be started, which ReleaseKit's own spec holds the file to, so the app
 keeps no test of the forwarding.
 
 ### The doctor as JSON

@@ -192,6 +192,14 @@ An app moving from 0.11 changes what this touches:
   exits 2 and says so. A build that reads a
   variable of the app's own names it in `RK_CLEAN_KEEP`; any other app changes
   nothing.
+- **A new identity or key is made only when 1Password has none**
+  (`bin/signing-identity create`, `keystore-new.sh`): any failed look for it
+  counted as none, and made a second one. Now `op item get` must say that it
+  isn't an item, and `op item list` must succeed and name no such title, both
+  asked with `--include-archive`, so one in the Archive counts and is said to be
+  there; anything else makes nothing and shows what `op` said. A test's stand-in
+  `op` says so on stderr, and answers `item list --format json`, `[]` where there
+  is nothing.
 - **An approval that may mean another app is refused** ("Words that name the
   app"): with `RK_APPROVAL_OTHER_APPS="ab-cd"`, "release ab, cd" and "the cd for
   ab" released `ab`, and "ship ab" on one line with "Cd can wait" on the next

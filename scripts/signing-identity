@@ -88,7 +88,9 @@ if [[ "$1" == create && -n "${RK_CERTIFICATE:-}" ]]; then
     || rksi_die "the certificate $RK_CERTIFICATE is already there, pinning the identity this app has. A new identity would have macOS treat every release as a new program, announcing its background items again."
 fi
 rk_require_signing_account bin/signing-identity || exit 2
-rksi_account="$(rk_signing_account)"
+# By its name, never from a $( ): bash gives an empty one where it has no pipe, and op
+# given no account looks in another, finds no identity and makes a second.
+rksi_account="${!RK_SIGNING_OP_ACCOUNT_VAR}"
 rksi_title="$RK_IDENTITY"
 rksi_in_vault=()
 if [[ -n "${!RK_SIGNING_OP_ITEM_VAR:-}" ]]; then
@@ -102,9 +104,13 @@ case "$1" in
   create)
     command -v jq >/dev/null || rksi_die "jq is not installed: brew install jq"
     rk_wait_for_op bin/signing-identity || exit 1
-    if op item get "$rksi_title" --account "$rksi_account" ${rksi_in_vault[@]+"${rksi_in_vault[@]}"} >/dev/null 2>&1; then
-      rksi_die "\"$rksi_title\" already exists. A new identity would have macOS treat every release as a new program, announcing its background items again."
-    fi
+    rksi_taken=0
+    rk_item_taken bin/signing-identity "$rksi_title" --account "$rksi_account" ${rksi_in_vault[@]+"${rksi_in_vault[@]}"} || rksi_taken=$?
+    case "$rksi_taken" in
+      0) rksi_die "\"$rksi_title\" already exists$rk_item_place. A new identity would have macOS treat every release as a new program, announcing its background items again." ;;
+      1) ;;
+      *) exit 1 ;;
+    esac
 
     rksi_work="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-identity.XXXXXX")"
     trap 'rm -rf "${rksi_work:?}"' EXIT
@@ -122,6 +128,7 @@ case "$1" in
     printf '%s\n' "$rksi_p12pass" | /usr/bin/openssl pkcs12 -export -inkey "$rksi_work/key.pem" -in "$rksi_work/cert.pem" \
       -out "$rksi_work/signing.p12" -passout stdin -name "$RK_IDENTITY"
     rksi_sha1="$(/usr/bin/openssl x509 -in "$rksi_work/cert.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
+    [[ -n "$rksi_p12pass" && "$rksi_sha1" =~ ^[0-9A-F]{40}$ ]] || rksi_die "openssl gave no password or no SHA-1 for the new identity, so nothing was stored."
 
     # In op's assignment syntax a dot separates section from field, so
     # `signing.p12[file]` is field `p12` in section `signing`, read back as

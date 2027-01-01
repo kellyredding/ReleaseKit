@@ -173,6 +173,59 @@ rk_wait_for_op() {
   return 1
 }
 
+# Whether 1Password already has an item titled TITLE, asked with OP's own options,
+# --account and --vault, before something new is made under that name: 0 when it has
+# one, 1 when it has none, and 2, saying so as WHO, when it can't tell. op exits 1
+# whatever went wrong, and 1Password documents none of its words, so no one answer
+# proves there is none: op item get must say "isn't an item", and op item list, which
+# is documented to return every item the account can read, must succeed and name no
+# such title, in any case of its letters. OBSERVED (a report of op 2.31.1's): op item
+# get says so of an item that is there, too new for it to find by name. Both are asked
+# for the Archive's too, which 1Password leaves out unless told: what is there signed
+# something. Then rk_item_place says so, for the caller's line, and is empty otherwise.
+# Usage: rk_item_taken WHO TITLE OPTION...
+rk_item_taken() {
+  local who="$1" title="$2" said why listed=2 status=0
+  rk_item_place=""
+  shift 2
+  said="$(op item get "$title" "$@" --include-archive 2>&1 >/dev/null)" || status=$?
+  if (( status != 0 )); then
+    said="${said##*$'\n'}"
+    why="op said: ${said:-nothing}"
+    if [[ "$said" == *"isn't an item"* ]]; then
+      listed=0
+      rk_item_listed "$title" "$@" --include-archive || listed=$?
+      why="$rk_item_why"
+    fi
+    if (( listed == 1 )); then return 1; fi
+    if (( listed != 0 )); then
+      echo "$who: 1Password couldn't say whether \"$title\" exists already, so nothing was made: $why" >&2
+      return 2
+    fi
+  fi
+  listed=0
+  if rk_item_listed "$title" "$@" --include-archive; then rk_item_listed "$title" "$@" || listed=$?; fi
+  # shellcheck disable=SC2034 # read by the scripts that make an item
+  (( listed != 1 )) || rk_item_place=", in 1Password's Archive, where it can be restored"
+}
+# Whether op item list, asked with OP's options, names an item titled TITLE: 0, or 1,
+# or 2 when it can't tell, leaving why in rk_item_why. Usage: rk_item_listed TITLE OPTION...
+rk_item_listed() {
+  local title="$1" found
+  shift
+  rk_item_why="op couldn't list the items there"
+  rk_ask op item list "$@" --format json 2>/dev/null || return 2
+  rk_item_why="op's list of the items there couldn't be read"
+  found="$(jq -r -s --arg title "$title" 'if all(.[]; type == "array")
+      then any(.[][]; (.title // "" | ascii_downcase) == ($title | ascii_downcase))
+      else error("no list") end' <<<"$rk_answer" 2>/dev/null)" || return 2
+  case "$found" in
+    true) return 0 ;;
+    false) return 1 ;;
+  esac
+  return 2
+}
+
 # Gets the identity into FILE through the key source hook, the app's own or
 # the installed key source's (loaded here when nothing loaded it before), or
 # 1Password at this machine without one. Sets RK_KEY_VIA (local or remote)

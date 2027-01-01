@@ -312,12 +312,19 @@ rkt_check "tracing from the environment: on in a bash started with it, and off i
 rkt_identity_create() {
   # By its path, as its folder may hold a real op.
   jq() { printf '%s\n' "$*" >>"$RKT_STATE/jq-args"; "$RKT_JQ" "$@"; }
-  op() {
+  # As a program, whose own lines are never traced among the words of its error.
+  op() (
+    set +x
     local item word
     printf '%s\n' "$*" >>"$RKT_STATE/op-args"
     case "$1 $2" in
       "vault list") ;;
-      "item get") cat "$RKT_STATE/sha1" 2>/dev/null ;;
+      "item get")
+        [ -z "${RKT_ARCHIVED:-}" ] || [[ "$*" != *" --include-archive"* ]] || return 0
+        [ -z "${RKT_ITEM_SAID:-}" ] || { echo "$RKT_ITEM_SAID" >&2; return 1; }
+        cat "$RKT_STATE/sha1" 2>/dev/null || { echo "[ERROR] \"$3\" isn't an item. Specify the item with its UUID, name, or domain." >&2; return 1; } ;;
+      "item list")
+        if [ -n "${RKT_ARCHIVED:-}" ] && [[ "$*" == *" --include-archive"* ]]; then echo '[{"title": "Sample Tool Release Signing"}]'; else echo "[]"; fi ;;
       "item template")
         [ -z "${RKT_NO_FIELD:-}" ] || { echo '{"title": "", "category": "PASSWORD", "fields": []}'; return 0; }
         echo '{"title": "", "category": "PASSWORD", "fields": [{"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": ""}, {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain"}]}' ;;
@@ -335,7 +342,7 @@ rkt_identity_create() {
         printf '{"vault": {"id": "v1", "name": "Vault"}, "fields": [{"value": "%s"}]}\n' "${item##*$'\n'}" ;;
       *) return 1 ;;
     esac
-  }
+  )
   RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing"
   RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
   # shellcheck source=/dev/null # as sign.sh
@@ -361,6 +368,14 @@ opened="$(RKT_OPENS="$identity_password" command /usr/bin/openssl pkcs12 -in "$R
 opened="${opened#*=}"
 rkt_check "...and it opens the key file stored beside it, whose certificate is the SHA-1 stored" \
   test "${opened//:/}" = "$(cat "$RKT_STATE/sha1")"
+identity_creates RKT_ITEM_SAID="[ERROR] authorization timeout"
+rkt_check "signing-identity create, op not saying whether the identity exists: refused, saying what op said, and none made" \
+  eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password couldn'"'"'t say whether \"Sample Tool Release Signing\" exists already, so nothing was made: op said: [ERROR] authorization timeout" \
+    && ! grep -q "^item create " "$RKT_STATE/op-args" && test ! -e "$RKT_STATE/password"'
+identity_creates RKT_ARCHIVED=1
+rkt_check "signing-identity create, an identity in the Archive: refused, saying it is there, and none made" \
+  eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: \"Sample Tool Release Signing\" already exists, in 1Password'"'"'s Archive, where it can be restored. A new identity would have macOS treat every release as a new program, announcing its background items again." \
+    && ! grep -q "^item create " "$RKT_STATE/op-args" && test ! -e "$RKT_STATE/password"'
 identity_creates RKT_NO_FIELD=1
 rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
   eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'

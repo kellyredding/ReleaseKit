@@ -31,7 +31,8 @@ rkkn_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 rkkn_who="${0##*/}"
 [[ $# -eq 0 ]] || { echo "$rkkn_who: takes no arguments" >&2; exit 2; }
 rk_keystore_check_settings "$rkkn_who" make
-rkkn_account="$(rk_signing_account)"
+# By its name, as signing-identity has it: op given no account looks in another.
+rkkn_account="${!RK_SIGNING_OP_ACCOUNT_VAR}"
 rkkn_title="${RK_ITEM_TITLE:-$RK_KEYSTORE_TITLE}"
 rkkn_vault=()
 [[ -z "${RK_ITEM_VAULT:-}" ]] || rkkn_vault=(--vault "$RK_ITEM_VAULT")
@@ -42,10 +43,13 @@ command -v jq >/dev/null || { echo "$rkkn_who: needs jq: brew install jq" >&2; e
 command -v openssl >/dev/null || { echo "$rkkn_who: needs openssl" >&2; exit 1; }
 command -v op >/dev/null || { echo "$rkkn_who: needs the 1Password CLI, op" >&2; exit 1; }
 rk_wait_for_op "$rkkn_who" || exit 1
-if op item get "$rkkn_title" --account "$rkkn_account" ${rkkn_vault[@]+"${rkkn_vault[@]}"} >/dev/null 2>&1; then
-  echo "$rkkn_who: '$rkkn_title' already exists. A new key couldn't update an app the old one signed, so nothing changed." >&2
-  exit 1
-fi
+rkkn_taken=0
+rk_item_taken "$rkkn_who" "$rkkn_title" --account "$rkkn_account" ${rkkn_vault[@]+"${rkkn_vault[@]}"} || rkkn_taken=$?
+case "$rkkn_taken" in
+  0) echo "$rkkn_who: '$rkkn_title' already exists$rk_item_place. A new key couldn't update an app the old one signed, so nothing changed." >&2; exit 1 ;;
+  1) ;;
+  *) exit 1 ;;
+esac
 
 rkkn_work="$(mktemp -d "${TMPDIR:-/tmp}/${RK_TOOL:-releasekit}-new-key.XXXXXX")"
 trap 'rm -rf "${rkkn_work:?}"' EXIT

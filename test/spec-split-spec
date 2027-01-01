@@ -13,7 +13,8 @@
 # example, a process that dies, and a run that ran other than every listed
 # example once, each failing the run though the count matches; no spec program
 # but the one this run built, whatever the shell sets, and one run at a time in
-# a build folder, which nothing a spec leaves running holds up; one process a
+# a build folder, which nothing a spec leaves running holds up, and one started
+# inside its own run stopping rather than waiting for it; one process a
 # plain run once its dry run listed an example, and failing when none is; a
 # TERM or a HUP to the splitter alone, mid-run or mid-dry-run, and a Ctrl-C,
 # each stopping every process, removing the run's folder, saying what it
@@ -57,8 +58,8 @@ cp "$rkt_root"/scripts/*.sh "$app/vendor/ReleaseKit/scripts/"
 printf '%s\n' 'describe "a" do' '  it "one"' '  it "two"' '  it "looped" # times=3' 'end' >"$tool/spec/a_spec.cr"
 printf '%s\n' 'describe "b" do' '  it "uno"' '  it "dos"' 'end' >"$tool/spec/b_spec.cr"
 printf '%s\n' 'describe "c" do' '  it "eins"' 'end' >"$tool/spec/nested/c_spec.cr"
-printf '%s\n' '.PHONY: dev broken' 'dev:' $'\t@"$(RKT_BESIDE)"' 'broken:' $'\t@echo "broken\'s own words"; exit 3' \
-  >"$tool/Makefile"
+printf '%s\n' '.PHONY: dev broken nested' 'dev:' $'\t@"$(RKT_BESIDE)"' 'broken:' $'\t@echo "broken\'s own words"; exit 3' \
+  'nested:' $'\t@../vendor/ReleaseKit/bin/spec-split --processes 2' >"$tool/Makefile"
 ln -s tool "$app/linked"
 # Folders with no examples, and with no spec file at all.
 mkdir -p "$app/empty/spec" "$app/nospecs/spec" "$app/nospecfolder"
@@ -139,7 +140,9 @@ EOF
 # noting "held" first, until RKT_RELEASE is there or RKT_RUNS has gone with
 # the spec's folder (60 s at most, against a hang): only a stop ends it sooner.
 # With RKT_LEAVES every run, and the build beside it, leaves a process running,
-# its pid in RKT_LEFT.
+# its pid in RKT_LEFT. With RKT_NESTS, a folder for TMPDIR, every run but a dry
+# one runs the splitter again, in this same folder, its output in RKT_NESTED.PID,
+# and ends it should it say that it waits.
 cat >"$rkt_tmp/standin" <<'EOF'
 #!/bin/bash
 set -u
@@ -167,6 +170,15 @@ printf 'dry=%s\ntmpdir=%s\nshared=%s\nsplit=%s\nprogram=%s\nlocations=%s\n' "$dr
   "${RK_SPEC_SHARED_DIR:-}" "${SPEC_SPLIT:-}" "$program" "$locations" >"$RKT_STANDIN_LOGS/$$.run"
 echo "spec ran" >>"$RKT_RUNS"
 if [ -n "${RKT_LEAVES:-}" ]; then sleep 60 >/dev/null 2>&1 & echo "$!" >>"$RKT_LEFT"; fi
+# Started afresh, with nothing of the splitter's own in its environment.
+if ! $dry && [ -n "${RKT_NESTS:-}" ]; then
+  env -i PATH="$PATH" TMPDIR="$RKT_NESTS" /bin/bash ../vendor/ReleaseKit/bin/spec-split --processes 2 >"$RKT_NESTED.$$" 2>&1 &
+  nested=$!
+  until grep -q "Waiting for another" "$RKT_NESTED.$$" || ! kill -0 "$nested" 2>/dev/null; do sleep 0.1; done
+  ! grep -q "Waiting for another" "$RKT_NESTED.$$" || kill "$nested"
+  wait "$nested"
+  echo "nested $?" >>"$RKT_RUNS"
+fi
 if { $dry && [ -n "${RKT_DRY_HOLD:-}" ]; } || { ! $dry && [ -n "${RKT_HOLD:-}" ]; }; then
   echo held >>"$RKT_RUNS"
   deadline=$((SECONDS + 60))
@@ -276,7 +288,7 @@ EOF
 chmod +x "$rkt_tmp/bin/crystal" "$rkt_tmp/beside" "$rkt_tmp/standin"
 export RKT_RUNS="$rkt_tmp/runs" RKT_CALLS="$rkt_tmp/calls" RKT_STANDIN="$rkt_tmp/standin" \
   RKT_STANDIN_LOGS="$rkt_tmp/standin-logs" RKT_BESIDE="$rkt_tmp/beside" RKT_RELEASE="$rkt_tmp/release" \
-  RKT_LEFT="$rkt_tmp/left" TMPDIR="$rkt_short"
+  RKT_LEFT="$rkt_tmp/left" RKT_NESTED="$rkt_tmp/nested" TMPDIR="$rkt_short"
 # What the stand-in crystal reads, let through clean-env.
 export RK_CLEAN_KEEP="RKT_RUNS RKT_CALLS RKT_STANDIN RKT_RELEASE RKT_BOTH RKT_CRYSTAL_FAILS RKT_WRITES_NOTHING RKT_BUILD_HOLD"
 # TMPDIR as written, through the link /tmp is, and its real path, which each
@@ -306,9 +318,15 @@ split_at() {
   rm -rf "${RKT_STANDIN_LOGS:?}"
   mkdir -p "$RKT_STANDIN_LOGS"
   rm -f "$dir/build/program"
-  rkt_run "$dir" env ${vars[@]+"${vars[@]}"} "$shell" "$splitter" "$@"
+  rkt_run "$dir" ${unless[@]+"${unless[@]}"} env ${vars[@]+"${vars[@]}"} "$shell" "$splitter" "$@"
 }
 split() { split_at "$tool" "$@"; }
+# As split, ended, 124, should the build beside the specs say that it waits.
+split_unless_waits() {
+  local unless=(rkt_unless "$tool/build/spec-split/nested.log" "Waiting for another")
+  rm -f "${tool:?}/build/spec-split/nested.log"
+  split "$@"
+}
 
 # The places the process SHARD ran, sorted, each followed by a space; nothing
 # when it ran none. Usage: ran_by SHARD
@@ -621,6 +639,19 @@ for shell in "${rkt_shells[@]}"; do
     eval 'waits && ! builds_started 2'
   : >"$RKT_RELEASE"
   rkt_check "$v: ...and both pass" eval 'wait "$first" && wait "$second"'
+  # Inside its own run, it would wait for the run that waits for it.
+  # shellcheck disable=SC2034 # in an eval'd check
+  nested="couldn't lock build/.spec-split.lock for a spec run: one that started it holds that until it ends (process "
+  for n in 2 1; do
+    rm -f "$RKT_NESTED".*
+    split_unless_waits RKT_NESTS="$TMPDIR" -- --processes "$n"
+    rkt_check "$v: --processes $n, started again by a spec: that one stops, 2, saying why, and the run goes on" \
+      eval 'test "$rkt_status" = 0 && grep -qx "nested 2" "$RKT_RUNS" && test "$(grep -c "^nested" "$RKT_RUNS")" = "$n" && test "$(cat "$RKT_NESTED".* | grep -cF "$nested")" = "$n"'
+  done
+  split_unless_waits -- --processes 2 --beside nested
+  rkt_check "$v: ...or by a build beside the specs: that build fails, saying why, and the run with it" \
+    eval 'test "$rkt_status" = 1 && rkt_says "$nested" && test "$(runs)" = 0'
+  rkt_check "$v: ...and nothing holds the lock" lock_soon_free
   # Killed, a run can't stop its build, which goes on writing.
   : >"$RKT_RUNS"
   rm -rf "${RKT_RELEASE:?}"

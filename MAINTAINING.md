@@ -813,6 +813,20 @@ says how in its README commit.
   its signals and its terminal, so a small loop beside it holds the lock until
   that process ends; started from a subshell, it is no child of the specs' to
   find.
+- Nor may `rk_lock` wait for the process that started it, which waits for it in
+  turn. The holder is found by its id, which it leaves in the lock file, among the
+  waiter's own parents, and never by a variable handed down: `bin/clean-env` and
+  `env -i` drop one, and the build then waited for ever. So the file is opened
+  without emptying it, or a waiter would wipe the id; the id is the very shell's
+  that took the lock, never `$$`, which a subshell shares with a job beside it; it
+  counts only for a process that was running when it was written, since ids are
+  used again; and the lock on the file's folder, held from before the lock is taken
+  until the id is written and while one is read, lets no waiter read the id of the
+  holder before. What is started so that it has no parent here (launchd's, or one
+  whose starter has ended) isn't told from an unrelated one, and waits.
+  `test/lock-spec` holds each. A spec of what could wait for ever starts it through
+  `rkt_unless`, which ends it, and all it started, by the line that says it waits:
+  how long a thing takes is the machine's load's to say, so no case turns on it.
 - `rk_after_build` runs once `rk_side_by_side` has returned with every job
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and

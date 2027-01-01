@@ -70,19 +70,60 @@ rkt_run() {
   (cd "$dir" && "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
-# Waits for COMMAND to succeed, asking it again every 0.1 s, a minute at least:
+# Waits for COMMAND to succeed, asking it again every 0.1 s, ten minutes at least:
 # a guard against a hang alone, since how long another process takes to get
 # there is the machine's load's to say. Run out, it says so and returns 1.
 # Usage: rkt_await COMMAND...
 rkt_await() {
   local rkt_n
-  for rkt_n in $(seq 600); do
+  for rkt_n in $(seq 6000); do
     ! "$@" || return 0
     sleep 0.1
   done
   echo "        timed out after $rkt_n looks, 0.1 s apart, waiting for: $*" >&2
   return 1
 }
+
+# COMMAND..., a program and its words, which is killed with everything it started,
+# whatever groups they are in, the moment FILE, its output say, holds TEXT, the
+# line of a fault; the status is then 124. So a case about what waits for ever
+# turns on what is said, never on how long it took. Otherwise the status is
+# COMMAND's own, 128 and the signal's number for one that ended it. After an hour
+# it is killed all the same, so none outlives a spec for good, one killed outright
+# included. It takes no INT, TERM or HUP itself, which a terminal sends to COMMAND
+# too. Usage: rkt_unless FILE TEXT COMMAND...
+rkt_unless() {
+  # shellcheck disable=SC2016 # perl's own
+  /usr/bin/perl -e '
+    my ($file, $text) = splice @ARGV, 0, 2;
+    my $says = sub { open(my $in, "<", $file) or return 0; my @all = <$in>; return index(join("", @all), $text) >= 0 };
+    defined(my $pid = fork) or exit 125;
+    if (!$pid) { exec { $ARGV[0] } @ARGV; exit 127 }
+    $SIG{$_} = "IGNORE" for qw(INT TERM HUP);
+    my $late;
+    # Each stopped first, so none starts another while the rest are found.
+    my $end = sub {
+      my %all;
+      for (1 .. 5) {
+        my (%under, @new);
+        for (`/bin/ps -axo pid=,ppid=`) { my ($p, $up) = split; push @{$under{$up}}, $p }
+        my @look = ($pid);
+        while (defined(my $p = shift @look)) { push @new, $p if !$all{$p}++; push @look, @{$under{$p} || []} }
+        last if !@new;
+        kill STOP => @new;
+      }
+      kill KILL => keys %all;
+    };
+    my $last = time + 3600;
+    until (waitpid($pid, $late ? 0 : 1) == $pid) {
+      if (!$late && (time > $last || $says->())) { $late = 1; $end->(); next }
+      select(undef, undef, undef, 0.1);
+    }
+    my $status = $?;
+    exit($late ? 124 : $status & 127 ? 128 + ($status & 127) : $status >> 8);' "$@"
+}
+# COMMAND... with that hour alone. Usage: rkt_limit COMMAND...
+rkt_limit() { rkt_unless /dev/null "never said" "$@"; }
 
 # Runs COMMAND... in DIR at a terminal of its own, script(1)'s, typing ANSWER
 # and a return once it asks ("Type yes") or refuses ("bin/release: "): typed

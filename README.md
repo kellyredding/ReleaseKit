@@ -164,7 +164,8 @@ An app moving from 0.11 changes what this touches:
   a Crystal app's specs"). Under 0.11, with `CRYSTAL_OPTS=--no-codegen` set,
   Crystal built nothing and passed, and so did the specs, on the program the
   last run left. Crystal is now given `bin/clean-env`'s short list, and a second
-  run in the same build folder waits for the first. A build that reads a
+  run in the same build folder waits for the first, or, started inside the first,
+  exits 2 and says so. A build that reads a
   variable of the app's own names it in `RK_CLEAN_KEEP`; any other app changes
   nothing.
 
@@ -4317,7 +4318,10 @@ In order:
    so a `CRYSTAL_OPTS` in the shell changes nothing it builds, and each `TARGET`
    is made without one. A second run in the same `DIR` says `Waiting for another
    spec run in this checkout` before any of this, waits until the first has
-   ended, and then runs the spec files there are by then.
+   ended, and then runs the spec files there are by then. One started inside
+   the first, by a spec or a `TARGET`, would wait for the run that waits for it,
+   so it exits 2, saying which process holds the folder; give it a `--build-dir`
+   of its own.
 2. **The listing:** a dry run, `DIR/spec-all --dry-run --junit_output
    DIR/spec-split/examples.xml`, through the kit's runner, its output in
    `DIR/spec-split/dry-run.log`, lists every example, its place `FILE:LINE`

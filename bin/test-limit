@@ -5,14 +5,17 @@
 #   test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]...
 #
 # It stands by itself: one file, with nothing to install and nothing beside it.
-# COMMAND runs in a process group of its own, with no input. It is stopped by
-# its limit, by an INT, TERM or HUP to this script, by this script's own death,
-# and by the death of what started it: its parent, and each one above that up to
-# the first make, since a make that is killed passes no signal on.
+# COMMAND runs in a session of its own, with no input and no terminal. It is
+# stopped by its limit, by an INT, TERM or HUP to this script, by this script's
+# own death, and by the death of what started it: its parent, and each one above
+# that up to the first make, since a make that is killed passes no signal on.
 #
 # A process is COMMAND's, and may be ended, only by one of these, each asked of
 # the system again just before:
 #
+#   its session was begun by COMMAND, which has one of its own, or by one of
+#               COMMAND's: a process is put in one by its parent alone, and can
+#               leave it only for a new one
 #   the mark    it holds a file that only COMMAND was given, open under the
 #               same number: kept through a changed environment, a new group or
 #               session, and the death of its parents
@@ -21,9 +24,10 @@
 #   a look      one every 2 seconds found it so, and it is the same process: its
 #               number and the second it started
 #
-# So what it can't reach is a process that closed the mark, left its group and
-# lost its parent, all between two looks; what COMMAND asked another program to
-# start, which the system or that program did; and another user's.
+# So what it can't reach is a process that closed the mark, began a session of
+# its own and lost its parent, all between two looks; what COMMAND asked another
+# program to start, which the system or that program did, as a Gradle daemon
+# that was there before runs its tests; and another user's.
 #
 # --running FILE gets a line for each process COMMAND had running when it was
 # stopped, the longest first, tabs between: its number, its parent's, for how
@@ -55,6 +59,10 @@ rkl_table() { LC_ALL=C TZ=UTC0 /bin/ps -A -o pid=,ppid=,pgid=,stat=,lstart=,ucom
 # holds it meanwhile: an answer without it is no answer.
 rkl_holders() { /usr/sbin/lsof -nP -w -a -d "$rkl_fd" -F p -- "$rkl_dir/mark" 2>/dev/null; }
 
+# A process's session, 0 when it has ended: 310 is getsid, which ps never shows.
+# shellcheck disable=SC2016 # perl's own
+rkl_session='sub session { my $sid = syscall(310, $_[0] + 0); $sid > 0 ? $sid : 0 }'
+
 # One look: $rkl_dir/found has a line for each process that is COMMAND's and
 # not ended, "PID PARENT GROUP", and $rkl_dir/seen what the next look starts
 # from. Sets rkl_state to gone when this script is, to alone when what started
@@ -62,65 +70,93 @@ rkl_holders() { /usr/sbin/lsof -nP -w -a -d "$rkl_fd" -F p -- "$rkl_dir/mark" 2>
 # Usage: rkl_look [HOLD-FILE]
 rkl_look() {
   local rkl_told
-  rkl_told="$({
-    cat "$rkl_dir/seen" ${1+"$1"}
-    rkl_table
-  } | /usr/bin/awk -v run="$rkl_run" -v runner="$rkl_runner" -v self="$rkl_self" -v origin="$rkl_origin" \
-    -v found="$rkl_dir/found.new" -v seen="$rkl_dir/seen.new" '
-    function take(pid) {
-      ours[pid] = 1
-      if (group[pid] == pid) led[pid] = 1
-      if (group[pid] in led) shared[group[pid]] = 1
-      more = 1
+  rkl_told="$(rkl_table | /usr/bin/perl -e "$rkl_session"'
+    my ($dir, $run, $runner, $self, $origin, @more) = @ARGV;
+    my (%was, %holds, %led, %begun, %above, $new, $over);
+    for my $file ("$dir/seen", @more) {
+      open my $in, "<", $file or exit 1;
+      while (<$in>) {
+        my ($word, $pid, $at) = split;
+        next if !defined $word;
+        if ($word eq "seen") { $was{$pid} = $at }
+        elsif ($word eq "hold") { $holds{$pid} = $at }
+        elsif ($word eq "led") { $led{$pid} = 1 }
+        elsif ($word eq "begun") { $begun{$pid} = $at // "" }
+        elsif ($word eq "above") { $above{$pid} = $at }
+        elsif ($word eq "new") { $new = 1 }
+        elsif ($word eq "over") { $over = 1 }
+      }
     }
-    $1 == "seen" { was[$2] = $3; next }
-    $1 == "hold" { holds[$2] = $3; next }
-    $1 == "led" { led[$2] = 1; next }
-    $1 == "above" { above[$2] = $3; next }
-    $1 == "new" { new = 1; next }
-    { order[++n] = $1; parent[$1] = $2; group[$1] = $3; state[$1] = $4; name[$1] = $10
-      start[$1] = $5 "_" $6 "_" $7 "_" $8 "_" $9 }
-    END {
-      if (!(self in start)) exit 1
-      printf "" >found
-      printf "" >seen
-      for (i = 1; i <= n; i++) {
-        pid = order[i]
-        if (pid == self || pid == runner || pid <= 1) continue
-        if (was[pid] == start[pid] || holds[pid] == start[pid] || (pid == run && parent[pid] == runner)) take(pid)
+    my (@order, %parent, %group, %session, %state, %start, %name);
+    while (<STDIN>) {
+      my ($pid, $up, $group, $state, @rest) = split " ", $_, 10;
+      next if @rest < 5;
+      push @order, $pid;
+      ($parent{$pid}, $group{$pid}, $state{$pid}) = ($up, $group, $state);
+      $start{$pid} = join "_", @rest[0 .. 4];
+      ($name{$pid} = $rest[5] // "") =~ s/\s+$//;
+    }
+    exit 1 if !$start{$self};
+    $session{$_} = session($_) for @order;
+
+    # Sessions begun by COMMAND or what it started, by number, with when what
+    # began each one did: macOS hands a number out again only once its session
+    # and the process that had it have gone.
+    $begun{$run} //= $start{$run} // "" if !$over && (!$start{$run} || $parent{$run} == $runner);
+    for (keys %begun) { delete $begun{$_} if $start{$_} && $start{$_} ne $begun{$_} }
+    my (%ours, %shared, $more);
+    my $take = sub {
+      my $pid = shift;
+      $ours{$pid} = 1;
+      $led{$pid} = 1 if $group{$pid} == $pid;
+      $shared{$group{$pid}} = 1 if $led{$group{$pid}};
+      $begun{$pid} = $start{$pid} if $session{$pid} == $pid;
+      $more = 1;
+    };
+    my @others = grep { $_ != $self && $_ != $runner && $_ > 1 } @order;
+    for my $pid (@others) {
+      my $at = $start{$pid};
+      $take->($pid) if ($was{$pid} // "") eq $at || ($holds{$pid} // "") eq $at || ($pid == $run && $parent{$pid} == $runner);
+    }
+    do {
+      $more = 0;
+      for my $pid (@others) {
+        next if $ours{$pid};
+        $take->($pid) if $ours{$parent{$pid}} || $shared{$group{$pid}} || defined $begun{$session{$pid}};
       }
-      while (more) {
-        more = 0
-        for (i = 1; i <= n; i++) {
-          pid = order[i]
-          if (pid in ours || pid == self || pid == runner || pid <= 1) continue
-          if (parent[pid] in ours || group[pid] in shared) take(pid)
-        }
+    } while $more;
+
+    open my $seen, ">", "$dir/seen.new" or exit 1;
+    open my $found, ">", "$dir/found.new" or exit 1;
+    my %used;
+    for my $pid (grep { $ours{$_} } @order) {
+      $used{$session{$pid}} = 1;
+      print $seen "seen $pid $start{$pid}\n";
+      print $found "$pid $parent{$pid} $group{$pid}\n" if $state{$pid} !~ /^Z/;
+    }
+    print $seen "led $_\n" for keys %shared;
+    # One that nothing is in any more is forgotten: its number can come again.
+    print $seen "begun $_ $begun{$_}\n" for grep { $used{$_} } keys %begun;
+    print $seen "over\n" if $over || (!$ours{$run} && !$used{$run});
+    # What started this script: its parent, or all up to the first make.
+    if ($new) {
+      my (@path, $top);
+      for (my $pid = $parent{$runner} // 0; $pid > 1 && $start{$pid}; $pid = $parent{$pid}) {
+        push @path, $pid;
+        # The make that macOS has is gnumake in the table.
+        $top = @path if $name{$pid} =~ /^(g|gnu)?make$/;
       }
-      for (i = 1; i <= n; i++) if (order[i] in ours) {
-        pid = order[i]
-        print "seen", pid, start[pid] >seen
-        if (state[pid] !~ /^Z/) print pid, parent[pid], group[pid] >found
-      }
-      for (g in shared) print "led", g >seen
-      # What started this script: its parent, or all up to the first make.
-      if (new) {
-        for (pid = parent[runner]; pid > 1 && pid in start; pid = parent[pid]) {
-          path[++k] = pid
-          # The make that macOS has is gnumake in the table.
-          if (name[pid] ~ /^(g|gnu)?make$/) top = k
-        }
-        if (!top && k) top = 1
-        for (i = 1; i <= top; i++) above[path[i]] = start[path[i]]
-      }
-      alone = (parent[runner] != origin)
-      for (pid in above) {
-        print "above", pid, above[pid] >seen
-        if (start[pid] != above[pid]) alone = 1
-      }
-      print (self != runner && parent[self] != runner) ? "gone" : alone ? "alone" : "here"
-    }')" || return 1
-  mv -f "$rkl_dir/seen.new" "$rkl_dir/seen" && mv -f "$rkl_dir/found.new" "$rkl_dir/found" || return 1
+      $top ||= 1 if @path;
+      $above{$_} = $start{$_} for @path[0 .. ($top // 0) - 1];
+    }
+    my $alone = ($parent{$runner} // "") ne $origin;
+    for my $pid (keys %above) {
+      print $seen "above $pid $above{$pid}\n";
+      $alone = 1 if ($start{$pid} // "") ne $above{$pid};
+    }
+    close $seen && close $found && rename("$dir/seen.new", "$dir/seen") && rename("$dir/found.new", "$dir/found") or exit 1;
+    print $self != $runner && $parent{$self} != $runner ? "gone" : $alone ? "alone" : "here";
+  ' "$rkl_dir" "$rkl_run" "$rkl_runner" "$rkl_self" "$rkl_origin" ${1+"$1"})" || return 1
   rkl_state="$rkl_told"
 }
 
@@ -131,7 +167,7 @@ rkl_sweep() {
   rkl_table >"$rkl_dir/before"
   eval "rkl_holders $rkl_fd<\"\$rkl_dir/mark\"" >"$rkl_dir/holders" 2>/dev/null
   rkl_blind=false
-  grep -qx "p$rkl_self" "$rkl_dir/holders" 2>/dev/null || rkl_blind=true
+  case $'\n'"$(<"$rkl_dir/holders")"$'\n' in *$'\n'"p$rkl_self"$'\n'*) ;; *) rkl_blind=true ;; esac
   /usr/bin/awk '
     /^p/ { asked[substr($1, 2)] = 1; next }
     $1 in asked { print "hold", $1, $5 "_" $6 "_" $7 "_" $8 "_" $9 }
@@ -142,11 +178,11 @@ rkl_sweep() {
 
 # Parts $rkl_dir/found into end and left, by each one's command line.
 rkl_part() {
-  local rkl_pids rkl_texts=("${rkl_spare[@]}")
+  local rkl_pid rkl_pids="" rkl_texts=("${rkl_spare[@]}")
   [ "$rkl_how" = stop ] || rkl_texts+=("${rkl_spare_ended[@]}")
   : >"$rkl_dir/end"
   : >"$rkl_dir/left"
-  rkl_pids="$(cut -d' ' -f1 "$rkl_dir/found" | tr '\n' ,)"
+  while read -r rkl_pid _; do rkl_pids+="$rkl_pid,"; done <"$rkl_dir/found"
   [ -n "$rkl_pids" ] || return 0
   LC_ALL=C /bin/ps -ww -o pid=,etime=,command= -p "${rkl_pids%,}" >"$rkl_dir/commands"
   RKL_SPARE="$(printf '%s\n' "${rkl_texts[@]}")" /usr/bin/awk -v end="$rkl_dir/end" -v left="$rkl_dir/left" \
@@ -215,8 +251,8 @@ rkl_kill() {
     rkl_sweep
     [ -s "$rkl_dir/end" ] || return 0
     rkl_held=""
-    while [ "$rkl_held" != "$(cat "$rkl_dir/end")" ]; do
-      rkl_held="$(cat "$rkl_dir/end")"
+    while [ "$rkl_held" != "$(<"$rkl_dir/end")" ]; do
+      rkl_held="$(<"$rkl_dir/end")"
       rkl_signal STOP "$rkl_dir/end"
       rkl_look && rkl_part
     done
@@ -275,7 +311,8 @@ rkl_guard() {
   trap '' INT TERM HUP
   set +m
   exec 210>&-
-  rkl_self="$(exec /bin/sh -c 'echo "$PPID"')"
+  # shellcheck disable=SC2016 # dash expands its own
+  rkl_self="$(exec /bin/dash -c 'echo "$PPID"')"
   rkl_look || true
   while [ "$rkl_state" = here ]; do
     rkl_next=$rkl_every
@@ -299,13 +336,20 @@ rkl_guard() {
   exit "$rkl_word"
 }
 
-# COMMAND itself, holding the mark and none of this script's own files.
+# COMMAND itself, in a session of its own, holding the mark and none of this
+# script's own files. Forked with no job control, since what leads a group can't
+# begin a session, so bash has it ignore INT and QUIT, which perl puts back.
 rkl_command() {
-  set +m
   trap - INT TERM HUP
   exec 210>&- 212<&-
   eval "exec $rkl_fd<\"\$rkl_dir/mark\""
-  exec "$@" </dev/null
+  # shellcheck disable=SC2016 # perl's own
+  exec /usr/bin/perl -MPOSIX=setsid -e '
+    setsid() > 0 or do { print STDERR "test-limit: the run could not be given a session of its own: $!\n"; exit 2 };
+    $SIG{$_} = "DEFAULT" for qw(INT QUIT);
+    { no warnings; exec { $ARGV[0] } @ARGV }
+    print STDERR "test-limit: $ARGV[0]: $!\n";
+    exit 126' -- "$@" </dev/null
 }
 
 # Usage: rkl_wait PID: until PID has ended, a signal meanwhile or not; its
@@ -380,11 +424,11 @@ exec 212<"$rkl_dir/line"
 trap 'rkl_asked INT' INT
 trap 'rkl_asked TERM' TERM
 trap 'rkl_asked HUP' HUP
-# Job control for the two forks alone, which gives each a group of its own. On
-# a busy machine bash can say it couldn't, though it did: that line goes nowhere.
-set -m
-{ rkl_command "$@" 2>&211 211>&- & } 211>&2 2>/dev/null
+rkl_command "$@" &
 rkl_run=$!
+# Job control for this fork alone, which gives it a group of its own. On a busy
+# machine bash can say it couldn't, though it did: that line goes nowhere.
+set -m
 { rkl_guard 2>&211 211>&- </dev/null & } 211>&2 2>/dev/null
 rkl_guard_pid=$!
 set +m

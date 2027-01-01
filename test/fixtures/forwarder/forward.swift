@@ -13,6 +13,14 @@ pthread_sigmask(SIG_SETMASK, &every, nil)
 let environment = ProcessInfo.processInfo.environment
 let checks: @Sendable () -> [DoctorCheck] = {
     guard environment["EXAMPLE_TOOL_MADE_NONE"] == nil else { return [] }
+    if environment["EXAMPLE_TOOL_SLOW"] != nil {
+        for descriptor in [STDIN_FILENO, STDERR_FILENO] {
+            _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
+        }
+        print("")
+        fflush(stdout)
+        usleep(300_000)
+    }
     let text = environment["EXAMPLE_TOOL_TEXT"] ?? "the app's own check"
     return [environment["EXAMPLE_TOOL_OFF"] == nil ? .ok(text) : .off(text), .warn("the cache is large")]
 }

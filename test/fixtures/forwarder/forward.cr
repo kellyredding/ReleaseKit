@@ -16,6 +16,12 @@ alias Check = ReleaseKit::DoctorCheck
 
 def checks : Array(Check)
   return [] of Check if ENV["EXAMPLE_TOOL_MADE_NONE"]?
+  if ENV["EXAMPLE_TOOL_SLOW"]?
+    {0, 2}.each { |fd| LibC.fcntl(fd, LibC::F_SETFL, LibC.fcntl(fd, LibC::F_GETFL) | LibC::O_NONBLOCK) }
+    puts
+    STDOUT.flush
+    sleep 300.milliseconds
+  end
   text = ENV["EXAMPLE_TOOL_TEXT"]? || "the app's own check"
   made = [ENV["EXAMPLE_TOOL_OFF"]? ? Check.new(:off, text) : Check.new(:ok, text), Check.new(:warn, "the cache is large")]
   ENV["EXAMPLE_TOOL_PATHS"]?.try { |paths| made << Check.new(:info, ReleaseKit.tilde(paths)) }

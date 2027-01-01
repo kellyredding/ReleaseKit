@@ -14,6 +14,9 @@
 #   EXAMPLE_TOOL_OFF        its first check is off
 #   EXAMPLE_TOOL_TEXT       its first check's text
 #   EXAMPLE_TOOL_MADE_NONE  its checks, when asked for, are none
+#   EXAMPLE_TOOL_SLOW       its checks, when asked for, make stdin and stderr
+#                           non-blocking, as Crystal's runtime does by itself, and
+#                           come a moment after a blank line
 #   EXAMPLE_TOOL_NO_CHECKS  it has no checks of its own
 #   EXAMPLE_TOOL_GONE       its own file is removed before it hands over
 # When bash can't be started, so the front returns, it prints how SIGPIPE and
@@ -94,6 +97,15 @@ warn the cache is large"
   {"part": "install", "level": "ok", "detail": "the install record"},
   {"part": "app", "level": "off", "detail": "the app'"'"'s own check"},
   {"part": "app", "level": "warn", "detail": "the cache is large"}]}'
+  for given in "stdin <&-" "stderr 2>&-"; do
+    rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin EXAMPLE_TOOL_SLOW=1 /bin/bash -c "exec \"\$@\" ${given#* }" _ \
+      "$home/.local/bin/example-tool" doctor --json </dev/null
+    rkt_check "doctor --json, started with its ${given%% *} closed: its own checks are there" \
+      printed '0/{"schema": 1, "app": "Example Tool", "ok": true, "checks": [
+  {"part": "install", "level": "ok", "detail": "the install record"},
+  {"part": "app", "level": "ok", "detail": "the app'"'"'s own check"},
+  {"part": "app", "level": "warn", "detail": "the cache is large"}]}'
+  done
   tool EXAMPLE_TOOL_NO_CHECKS=1 HELPER_STATUS=4 doctor
   rkt_check "doctor of a program with no checks of its own: ReleaseKit's alone, and its status" printed "4/ok   the install record"
   tool EXAMPLE_TOOL_NO_CHECKS=1 doctor --json

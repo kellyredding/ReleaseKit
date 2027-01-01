@@ -24,14 +24,14 @@ mkdir -p "$bin" "$none"
 
 # A bash app; and one in another language, its entry alone, as bash execs it.
 # Its own checks print RKT_OWN's file and end as RKT_OWN_EXIT says: a status,
-# or a signal's name, sent to itself.
+# or a signal's name, sent to itself. RKT_LATE is bash they run first.
 cat >"$bin/example-tool" <<'EOF'
 #!/bin/bash
 set -euo pipefail
 . "$RKT_FORWARD"
 RK_DISPLAY_NAME='Example "Tool"'
 rk_after_update() { echo "after $1"; }
-own_checks() { cat "$RKT_OWN"; echo "own stderr" >&2; return "$RKT_OWN_EXIT"; }
+own_checks() { eval "$RKT_LATE"; cat "$RKT_OWN"; echo "own stderr" >&2; return "$RKT_OWN_EXIT"; }
 case "$1" in
   update) shift; rk_update_forward "$0" "$@" ;;
   doctor) shift; rk_doctor_forward_all "$0" own_checks "$@" ;;
@@ -41,6 +41,7 @@ EOF
 cat >"$bin/own-tool" <<'EOF'
 #!/bin/bash
 [ "$#/$1" = 2/own-checks ] || exit 9
+eval "$RKT_LATE"
 cat "$RKT_OWN"
 echo "own stderr" >&2
 case "$RKT_OWN_EXIT" in
@@ -55,7 +56,9 @@ EOF
 cat >"$bin/releasekit-update" <<'EOF'
 #!/bin/bash
 if [ "$*" = --start-check ]; then echo "releasekit-update starts"; exit 0; fi
-printf 'words %s\nparent %s\nstdin %s\n' "$*" "$PPID" "$(cat)" >"$RKT_LOG"
+# Not where stdin was closed: a forwarder that leaves it so hands the helper its
+# own output to read, which never ends.
+printf 'words %s\nparent %s\nstdin %s\n' "$*" "$PPID" "$([ -n "$RKT_LATE" ] || cat)" >"$RKT_LOG"
 case " $* " in *" --sideways "*) echo "releasekit-update: Unknown doctor option '--sideways'" >&2; exit 2 ;; esac
 cat "$RKT_KIT"
 echo "kit stderr" >&2
@@ -71,7 +74,7 @@ cp "$bin/example-tool" "$bin/own-tool" "$none/"
 
 # What each part prints and how it ends, set again before each case.
 usual() {
-  folder="$bin" kit_exit=0 own_exit=0
+  folder="$bin" kit_exit=0 own_exit=0 closed="" late=""
   printf 'ok   the record: ~/.example-tool, 1.2.3\nAll 1 checks are ok.\n' >"$rkt_tmp/kit"
   printf '\nok   the config\n' >"$rkt_tmp/own"
 }
@@ -88,9 +91,10 @@ runs() {
     missing) command=("$shell" -c "$forward_text" releasekit-forward doctor --own-checks own-checks 'Example "Tool"' "$folder/gone" "$@") ;;
     *) command=("$shell" "$folder/example-tool" "$form" "$@") ;;
   esac
+  [ -z "$closed" ] || command=(/bin/bash -c "exec \"\$@\" $closed" _ "${command[@]}")
   : >"$rkt_tmp/log"
   set -m
-  env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 TMPDIR="$rkt_tmp" RKT_FORWARD="$forward" RKT_LOG="$rkt_tmp/log" \
+  env -i PATH=/usr/bin:/bin LANG=en_US.UTF-8 TMPDIR="$rkt_tmp" RKT_FORWARD="$forward" RKT_LOG="$rkt_tmp/log" RKT_LATE="$late" \
     RKT_KIT="$rkt_tmp/kit" RKT_KIT_EXIT="$kit_exit" RKT_OWN="$rkt_tmp/own" RKT_OWN_EXIT="$own_exit" \
     "${command[@]}" <<<"the input" >"$rkt_tmp/$as.out" 2>"$rkt_tmp/$as.err" &
   pid=$!
@@ -190,6 +194,17 @@ stdin the input"
     printf 'CONFIG  fine\n  and more\nok   the config\n' >"$rkt_tmp/own"
     holds "a line not in the line form, before any that is" "$form" 0 "$kit_ok" \
       "$(check app off "\"$owns printed a line that starts with no level (ok, info, warn or off), so it can't be read as a check: CONFIG  fine\\u000a  and more\"" unread)" "$own_ok"
+
+    echo "doctor --json, $sh_name, $form: started with a descriptor closed"
+    usual
+    # As a Crystal program does to its own, the checks then coming later.
+    late='/usr/bin/perl -MFcntl -e "fcntl(\$_, F_SETFL, O_NONBLOCK) for *STDIN, *STDERR"; echo; sleep 0.3'
+    for closed in '<&-' '2>&-'; do
+      runs json "$form" --json
+      rkt_check "$sh_name, $form: $closed: the app's checks are there, and 0" \
+        eval 'test "$(cat "$rkt_tmp/json.status")/$(plutil -extract ok raw -o - "$rkt_tmp/json.out")/$(tail -n 1 "$rkt_tmp/json.out")" = "0/true/  $own_ok]}" \
+          || shows "$rkt_tmp/json.out"'
+    done
 
     echo "doctor --json, $sh_name, $form: signals"
     usual

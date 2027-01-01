@@ -274,6 +274,11 @@ rk_doctor_forward_json() {
   local rkuf_captures=true rkuf_program="$1" rkuf_own="$2" rkuf_word rkuf_words=() rkuf_was
   local rkuf_out="" rkuf_install rkuf_given rkuf_name rkuf_quoted rkuf_checks="" rkuf_ok=false
   shift 2
+  # MEASURED (/bin/bash 3.2 and bash 5.3): a $(…)'s pipe takes a closed 0 or 2, and
+  # the child keeps that end. One that makes it non-blocking, as Crystal does its
+  # stdin and stderr, ends bash's read early, and its checks are lost.
+  [[ -e /dev/fd/0 ]] || exec </dev/null
+  [[ -e /dev/fd/2 ]] || exec 2>/dev/null
   for rkuf_word in "$@"; do [[ "$rkuf_word" == --json ]] || rkuf_words+=("$rkuf_word"); done
   rkuf_was="$(trap -p INT QUIT HUP TERM)"
   trap : INT QUIT HUP TERM

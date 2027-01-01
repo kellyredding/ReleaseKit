@@ -71,6 +71,7 @@ mkdir -p "$fixture"
     '  "bundles": [' '    {"name": "One.app", "identifier": "x"},' '    {"name": "Two.app"}' '  ]' '}' >whole.json
   printf '{"version": "1.2.0" oops, "a\\"b": tru}' >damaged.json
   printf "{'a': 'b'}" >loose.json
+  printf '{"n": 1.0, "whole": 12}' >numbers.json
   printf 'bundled  a b.tar.gz\n' >one.sha256
   printf 'no newline' >no-newline
   printf 'no-blank' >no-blank
@@ -84,6 +85,10 @@ b/4'; do printf 'the bytes of %s\n' "$f" >"$f"; done
   chmod 664 ditto/tree/f ditto/file
   chmod 775 ditto/tree/in ditto/tree/in/run
   chmod 700 ditto/tree/shut
+  mkdir ditto/tree/sticky
+  echo text >ditto/tree/setuid
+  chmod 1775 ditto/tree/sticky
+  chmod 4755 ditto/tree/setuid
   ln -s in/run ditto/tree/to-run
   ln -s tree ditto/to-tree
   touch -t 202001020304.05 ditto/tree/f ditto/tree/in/run ditto/file
@@ -183,6 +188,7 @@ t "shasum -c, one wrong" shasum -a 256 -c sums-wrong
 t "shasum -c, one gone" shasum -a 256 -c sums-gone
 for k in version dirty size text gone; do t "plutil $k" plutil -extract "$k" raw -o - -- whole.json; done
 for k in version dirty size text gone; do t "plutil $k, a string" plutil -extract "$k" raw -expect string -o - -- whole.json; done
+t "plutil of a whole number, beside one that isn't" plutil -extract whole raw -o - -- numbers.json
 t "plutil nothing" plutil -extract version raw -o - -- gone
 t "stat %Lp" stat -f %Lp cp/1
 t "stat of a link" stat -f %Lp rmdir/to-folder
@@ -243,12 +249,14 @@ t "basename, a slash at its end" basename a/b/
 t "sed of another kind" sed 's/first/1st/' two-lines
 t "tr of another kind" tr a b <two-lines
 t "plutil of looser JSON" plutil -extract a raw -o - -- loose.json
+t "plutil of a number that isn't whole" plutil -extract n raw -o - -- numbers.json
 t "plutil of a deeper property list" plutil -extract CFBundleIdentifier raw -o - deep.plist
 t "ditto into a folder that is there" ditto ditto/tree ditto/there
 t "ditto a link" ditto ditto/to-tree ditto/of-link
 t "dirname, a slash at its end" dirname a/b/
 t "dirname, its own slash doubled" dirname a//b
 t "find a name with a line break" names find-odd
+t "find in a folder, a slash at its end" names find/
 t "find of another kind" find find -type l
 t "find in a folder that can't be asked about" names $'find-odd/\3'
 EOF
@@ -282,20 +290,22 @@ basename a/b/
 sed s/first/1st/ two-lines
 tr a b
 plutil -extract a raw -o - -- loose.json
+plutil -extract n raw -o - -- numbers.json
 plutil -extract CFBundleIdentifier raw -o - deep.plist
 ditto ditto/tree ditto/there
 ditto ditto/to-tree ditto/of-link
 dirname a/b/
 dirname a//b
 find find-odd ! -type d -print0
+find find/ ! -type d -print0
 find find -type l
 EOF
 printf 'find find-odd/\3 ! -type d -print0\n' >>"$rkt_tmp/real-ones"
 
-# Every file left: what it is, its mode, what a link names, how many names it has,
-# and its bytes. Usage: left FOLDER
+# Every file left: what it is, its whole mode, what a link names, how many names it
+# has, and its bytes. Usage: left FOLDER
 left() {
-  (cd "$1" && command find . -exec stat -f '%N %HT %Lp %Y %l' {} + | LC_ALL=C sort && command find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
+  (cd "$1" && command find . -exec stat -f '%N %HT %Mp%Lp %Y %l' {} + | LC_ALL=C sort && command find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum)
 }
 
 cp -pR "$fixture" "$rkt_tmp/real"
@@ -561,6 +571,13 @@ for shell in "${rkt_shells[@]}"; do
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
   rkt_check "a trap that calls a tool as the script waits: the real one's, and the script has its answer" \
     test "$(<"$rkt_tmp/out")" = "real: mkdir $rkt_tmp/by-trap"$'\n1'
+  # The trap is the script's own, which ends by the TERM as its subshell waits on.
+  { echo "trap \"mkdir '$rkt_tmp/by-trap'\" EXIT"; echo "(. '$rkt_tmp/asks')"; } >"$rkt_tmp/script"
+  printf '%s\n' 'sent=""' 'read() { if [ -z "$sent" ] && [ "$BASH_SUBSHELL" -gt 0 ]; then sent=1; kill -TERM "$$"; fi; builtin read -t 20 "$@"; }' \
+    'rkt_real() { local IFS=" "; echo "real: $*"; }' >"$rkt_tmp/stand-ins"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+  rkt_check "...and as a subshell of the script waits: the same, whichever of the two ends first" \
+    eval 'test "$(LC_ALL=C sort "$rkt_tmp/out")" = $'"'"'1\n'"'"'"real: mkdir $rkt_tmp/by-trap"'
 
   # Killed with its request half written: the first words, and a part of the next.
   printf '%s\n' 'printf() { builtin printf "%s\0" "${@:2:4}"; builtin printf half; kill -KILL "$$"; }' >"$rkt_tmp/stand-ins"
@@ -573,5 +590,16 @@ done
 tools_end() { (cd "$rkt_tmp/tmp" && ! /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$@" </dev/null 2>/dev/null); }
 rkt_check "the file tools don't start without a folder's whole path" \
   eval 'tools_end && tools_end "" && tools_end . && tools_end / && tools_end "$rkt_tmp/gone"'
+
+# One request, its last word followed by END, and then no writer.
+# Usage: last_asked PATH END
+last_asked() {
+  { printf '%s\0' $'\003ask 1' 4 "$rkt_tmp" 022 mkdir; printf '%s%b' "$1" "$2"; } \
+    | /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$rkt_tmp" >/dev/null
+}
+last_asked "$rkt_tmp/asked-whole" '\0'
+last_asked "$rkt_tmp/asked-in-pa" ''
+rkt_check "a last request cut short, its writer gone, isn't done, and a whole one is" \
+  eval 'test -d "$rkt_tmp/asked-whole" && test ! -e "$rkt_tmp/asked-in-pa"'
 
 rkt_done in-shell-spec

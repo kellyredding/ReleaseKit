@@ -37,8 +37,9 @@
 #     counted either, and one a case puts on PATH, which the function comes before:
 #     make that stand-in a function too.
 #   - The folder a script runs in: it's the caller's, where rkt_run is given one.
-#   - A tool a trap calls while the script waits for another's answer, and one that
-#     reads a pipe or anything in /dev, as <(…) is: the real tool's.
+#   - A tool a trap calls while the script, or a subshell of its own, waits for
+#     another's answer, and one that reads a pipe or anything in /dev, as <(…) is:
+#     the real tool's.
 #   - A change to a path that isn't plainly below rkt_tmp: one through a link or ..,
 #     ending in a slash, to rkt_tmp itself, to a file with a second name (ln), or
 #     copied or unpacked over what is there. file-tools.pl says it exactly. It is
@@ -53,7 +54,9 @@
 #   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
 
 rkt_in_shell_lib="${BASH_SOURCE[0]}"
-# Not empty while this shell waits for the file tools' answer.
+# Not empty while this shell waits for the file tools' answer. The file $rkt_waiting
+# is the same for every shell of the script: a variable set in a subshell is never
+# seen by its parent, whose trap may run meanwhile.
 rkt_waits=""
 
 # Starts the file tools, and reads what this machine says of itself once.
@@ -73,9 +76,10 @@ rkt_in_shell_start() {
   # They end when the last process holding this does, however the spec ends.
   exec 18>"$rkt_to" 19<"$rkt_from"
   # What every script's shell is given before the script: its functions, and these.
-  rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_own_rm=%q rkt_real_starts=%q' \
-    "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_own_rm" "$rkt_tmp/real-starts")"
+  rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_own_rm=%q rkt_real_starts=%q rkt_waiting=%q' \
+    "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_own_rm" "$rkt_tmp/real-starts" "$rkt_tmp/waiting")"
   : >"$rkt_tmp/real-starts"
+  : >"$rkt_tmp/waiting"
   eval "$rkt_in_shell_given"
   rkt_umask="$(builtin umask)"
   rkt_in_shell_tools
@@ -94,6 +98,8 @@ rkt_in_shell() {
   rkt_status=0
   rkt_held="$(rkt_in_shell_exec "$@" 17>&1 >"$rkt_tmp/out" 2>&1 </dev/null)" || rkt_status=$?
   : "$rkt_held"
+  # One killed as it waited never took its mark back.
+  : >|"$rkt_waiting"
   # The file tools don't hold that pipe: what a killed script asked of them last is
   # done once they answer this.
   rkt_tool stat -f %Lp "$rkt_tmp" >/dev/null
@@ -119,14 +125,15 @@ rkt_in_shell_exec() {
 # Asks the file tools for NAME, or starts the real one for a form they don't do.
 # Usage: rkt_tool NAME [ARG]...
 rkt_tool() {
-  # A trap run as this shell waits would read past the answer it waits for, and a \3
-  # is what begins a request.
-  if [ -n "$rkt_waits" ]; then rkt_real "$@"; return; fi
+  # A trap run as this shell or a subshell of it waits would read past the answer
+  # that one waits for, and a \3 is what begins a request.
+  if [ -n "$rkt_waits" ] || [ -s "$rkt_waiting" ]; then rkt_real "$@"; return; fi
   case "$PWD$*" in *$'\003'*) rkt_real "$@"; return ;; esac
   # A caller killed as it waited leaves its answer, or the rest of it, in the pipe:
   # all before this id is another's. A subshell has its parent's $$, but not its RANDOM.
   local rkt_id_said="" rkt_said rkt_out rkt_err rkt_asked="$$ $RANDOM$RANDOM$RANDOM"
   rkt_waits=1
+  echo 1 >|"$rkt_waiting"
   printf '%s\0' $'\003'"ask $rkt_asked" "$(($# + 2))" "$PWD" "$rkt_umask" "$@" >&18
   if ! {
     while [ "$rkt_id_said" != "$rkt_asked" ]; do IFS= read -r -d '' rkt_id_said || break; done
@@ -136,6 +143,7 @@ rkt_tool() {
     exit 70
   fi
   rkt_waits=""
+  : >|"$rkt_waiting"
   if [ "$rkt_said" = real ]; then
     rkt_real "$@"
     return

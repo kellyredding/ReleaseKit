@@ -136,10 +136,11 @@ sub copy_tree {
   chmod $mode & ~umask, $to;
   return $bad;
 }
-# As ditto copies: each mode as it was, whatever the umask, and each date but a link's.
+# As ditto copies: each mode as it was, whatever the umask, but for a setuid, setgid
+# or sticky bit, which it drops, and each date but a link's.
 sub copy_exactly {
   my ($from, $to) = @_;
-  my $mode = (lstat $from)[2] & 07777;
+  my $mode = (lstat $from)[2] & 0777;
   my @dates = (Time::HiRes::lstat($from))[8, 9];
   if (-l $from) {
     my $was = umask ~$mode & 0777;
@@ -264,7 +265,9 @@ sub json_field {
   open my $in, '<:raw', $at or return 1;
   local $/;
   my $text = <$in> // '';
-  my $held = $text =~ /\A<\?xml/ ? flat_plist($text) : eval { JSON::PP->new->decode($text) };
+  # Read as a big number, one that isn't whole stays apart from one that is, 1.0
+  # from 1, which plutil doesn't print alike, and is left to the real one below.
+  my $held = $text =~ /\A<\?xml/ ? flat_plist($text) : eval { JSON::PP->new->allow_bignum->decode($text) };
   # plutil reads property lists and looser JSON too: the real one answers those.
   return undef unless ref $held eq 'HASH';
   return 1 unless exists $held->{$key};
@@ -435,7 +438,7 @@ my %tool = (
   # A line for each, which in-shell.sh's find ends with a NUL as an answer can't
   # hold one: a name with a line break is the real one's.
   find => sub {
-    return undef unless @_ == 5 && "@_[1 .. 4]" eq '! -type d -print0' && $_[0] !~ /\A-/ && readable($_[0]);
+    return undef unless @_ == 5 && "@_[1 .. 4]" eq '! -type d -print0' && $_[0] !~ m{\A-|/\z} && readable($_[0]);
     my $odd = 0;
     my $bad = walk($_[0], sub { my ($at, $kind) = @_; $odd = 1 if $at =~ /\n/; $said .= "$at\n" if $kind ne 'Directory' });
     return $odd ? undef : $bad;
@@ -498,7 +501,8 @@ my %tool = (
 
 my ($id, @word);
 while (defined(my $next = <STDIN>)) {
-  chomp $next;
+  # No NUL: whoever wrote it has gone, and what there is of it may be half a path.
+  last unless chomp $next;
   # The end of a word cut short may come before it.
   if ($next =~ /\x03ask ([^\x03]*)\z/) { ($id, @word) = $1; next }
   push @word, $next;

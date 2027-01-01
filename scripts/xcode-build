@@ -20,6 +20,8 @@ rkxb_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$rkxb_kit/scripts/lock.sh"
 # shellcheck source=SCRIPTDIR/side-by-side.sh
 . "$rkxb_kit/scripts/side-by-side.sh"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkxb_kit/scripts/ended.sh"
 rkxb_die() { echo "xcode-build: $*" >&2; exit 1; }
 rkxb_usage() {
   echo "usage: xcode-build build --scheme SCHEME --configuration Debug|Release [--folder FOLDER] --app NAME | PRODUCT... [--run COMMAND...], or run [--folder FOLDER] --run COMMAND..., or generate, or clean" >&2
@@ -270,7 +272,7 @@ rkxb_end() {
   rkxb_remove "${rkxb_made[@]}"
   [[ -z "$rkxb_had" ]] || echo "xcode-build: the last build's $rkxb_had was removed before this one began, and this one didn't pass, so there's none in $(basename "$rkxb_here")/$rkxb_folder/Build/Products/$rkxb_configuration until a build passes." >&2
 }
-trap rkxb_end EXIT
+rk_on_exit rkxb_end
 for rkxb_signal in INT TERM HUP; do
   # shellcheck disable=SC2064 # this signal's name, now
   trap "rkxb_end; trap - EXIT $rkxb_signal; kill -$rkxb_signal \$\$" "$rkxb_signal"
@@ -327,3 +329,4 @@ done
 for rkxb_path in "${rkxb_made[@]}"; do rk_made "$rkxb_path" passed; done
 rkxb_passed=true
 [[ ${#rkxb_run[@]} == 0 ]] || rkxb_run_it
+rk_done

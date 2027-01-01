@@ -393,6 +393,10 @@ rkt_check "$v: ...and the old one isn't built" not_called xcodebuild
 goes_wrong 1 "Xcode lacks a component" RKT_NO_METAL=1 "no Metal here"
 goes_wrong 65 "a Metal tool that has moved" RKT_XCODE=metal "Xcode's Metal tools have moved since the last build. Delete this folder"
 rkt_check "$v: ...naming it" rkt_says "$app/build/Build/Intermediates.noindex/XCBuildData"
+as_built
+builds RKT_DIES=1 "${of_app[@]}" Debug
+rkt_check "$v: it dies partway of a mistake in itself: never a pass, and no app is left" \
+  eval 'test "$rkt_status" != 0 && rkt_says "rkt_never_set: unbound variable" && none_left && says_line "$app_gone"'
 
 echo "xcode-build ($v): whose build it is"
 builds RK_PACKAGE_RUN=one-run "${of_app[@]}" Debug

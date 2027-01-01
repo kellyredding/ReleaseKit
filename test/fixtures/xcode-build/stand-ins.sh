@@ -145,9 +145,12 @@ gh() {
   [ "$1 $2" = "auth status" ]
 }
 
-# The app's own bin/package. With RKT_PAUSES it says it is there, and waits.
+# The app's own bin/package. With RKT_PAUSES it says it is there, and waits. With
+# RKT_DIES, as a function, it ends the build itself, as a mistake in that would.
 package() {
   called "package $*"
+  # shellcheck disable=SC2154 # unset, which is the mistake
+  [ -z "${RKT_DIES:-}" ] || : "$rkt_never_set"
   [ -z "${RKT_NO_METAL:-}" ] || { echo "no Metal here" >&2; return 1; }
   [ -z "${RKT_PAUSES:-}" ] || { : >"$RKT_PAUSES"; until_there "$RKT_PAUSES.go"; }
 }

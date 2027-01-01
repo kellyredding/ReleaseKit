@@ -65,7 +65,7 @@ my @forms = (
   ['vtool -arch \w+ -show-build FILE'],
   ['PlistBuddy( -c Print\x20:[\w:]+)+ FILE'],
   # The names.
-  ['find FOLDER( -mindepth 1)?( -type [fd]| \( -type f -o -type l \))( \( -name [^ ]+( -o -name [^ ]+)* \))? -print0'],
+  ['find FOLDER( -mindepth 1)?( -type [fd]| \( -type f -o -type l \))( \( -name [^ ]+( -o -name [^ ]+)* \))? -print0?'],
   # Its words, and its input or the file, just as they are: its answer may be a length.
   ["grep( -[EFcnoqsvxi]+)* (?!-)$w( FILE)?", filters => 1],
   ["sed( -n)? (?!-)$w( FILE)?", filters => 1, if => \&plain_sed],

@@ -52,6 +52,7 @@ printf 'RK_GATE_VARIABLES = RKT_NARROW\n' >>"$kept/app/Makefile"
   cp prog Sample.app/Contents/MacOS/main
   cp prog Sample.app/Contents/Helpers/one
   cp prog Sample.app/Contents/Helpers/two
+  mkdir "Two words.app"
   printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>main</string>' \
     '<key>CFBundleIdentifier</key><string>com.example.main</string></dict></plist>' >Sample.app/Contents/Info.plist
   echo built >../dist/built
@@ -222,6 +223,7 @@ t "realpath of nothing" realpath t/gone/there
 t "find files and links" eval 'find t \( -type f -o -type l \) -print0 | lines'
 t "find files" eval 'find t/deep -type f -print0 | lines'
 t "find bundles in a folder" eval 'find t -mindepth 1 -type d \( -name "*.app" -o -name "*.framework" \) -print0 | lines'
+t "find bundles in a folder, a line each" eval 'find t -mindepth 1 -type d \( -name "*.app" -o -name "*.framework" \) -print | LC_ALL=C sort'
 t "find, and their sums" eval 'find src -type f ! -name Info.plist -exec shasum -a 256 {} + | LC_ALL=C sort -k 2'
 t "find nothing" find t/gone -type f -print0
 t "PlistBuddy, a key" /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" t/Info.plist

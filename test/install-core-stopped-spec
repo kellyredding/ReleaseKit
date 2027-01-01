@@ -4,9 +4,10 @@
 # copy and a removal. Every package kept before is still whole then, and the next
 # install finishes what was left, one build behind the other, and offers the
 # right one. Then two installs at once, the second run whole at each of those
-# steps of the first. RKT_EVERY_STEP=1 stops at every command there instead,
-# minutes of installs. Every installer runs under /bin/bash and the bash running
-# this. The setup is lib/install-core-setup.sh.
+# steps of the first. RKT_EVERY_STEP=1 stops at every command there instead.
+# Every installer runs under /bin/bash and the bash running this, each a process
+# of its own with its tools as functions (lib/in-shell.sh), since this spec alone
+# is hundreds of installs. The setup is lib/install-core-setup.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-stopped-spec.XXXXXX")"
@@ -17,6 +18,9 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/halves.sh"
 rkt_halves install-core-stopped-spec
 rkt_half_setup
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 install_core_keeps_setup
@@ -24,61 +28,124 @@ install_core_keeps_setup
 for b in aaa bbb bbb-again ccc ddd fff; do build "$b"; done
 build eee adhoc
 
-# Stand-ins for each tool a step is made with: the step whose number stop-at
-# holds isn't taken, but for half of a copy, and the signal stopped names ends
-# the installer, and a KILL the subshell the step runs in. With a script beside,
-# that runs first instead, and the step is then taken.
-stops="$rkt_tmp/stops"
-mkdir -p "$stops"
-for t in mv rm mkdir rmdir ln cp chmod; do
-  printf '#!/bin/bash\nevery=%q\n' "${RKT_EVERY_STEP:-}" >"$stops/$t"
-  cat >>"$stops/$t" <<'EOF'
-tool="${0##*/}"
-case "$every $tool ${!#} " in
-  1*/.example-tool/packages* | 1*/installed-manifest.json* | " mv "*/.example-tool/packages* | " mv "*/installed-manifest.json*) ;;
-  *" cp "*/.next/install.sh* | *" rm "*/.last/install.sh* | *" rmdir "*/.last*) ;;
-  *) exec "/bin/$tool" "$@" ;;
-esac
-n=$(($(cat "$HOME/../steps") + 1))
-echo "$n" >"$HOME/../steps"
-[ "$n" = "$(cat "$HOME/../stop-at")" ] || exec "/bin/$tool" "$@"
-if [ -e "$HOME/../beside" ]; then
-  bash "$HOME/../../beside.sh" >/dev/null 2>&1
-  exec "/bin/$tool" "$@"
-fi
-if [ "$tool" = cp ]; then head -c 40 "$1" >"$2"; fi
-read -r signal pid <"$HOME/../stopped"
-kill "-$signal" "$pid"
-kill -KILL "$PPID"
+# What every installer here calls beside its tools: the stand-in release identity.
+signed="$rkt_tmp/signed.sh"
+cat >"$signed" <<'EOF'
+codesign() {
+  local a
+  for a in "$@"; do
+    case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
+  done
+  case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
+}
 EOF
-  chmod +x "$stops/$t"
-done
-# ddd's install, run beside another by that script: whole, or begun there, and
-# held just before it writes its record until the other has ended. Without the
-# other's fd 9, which it wouldn't have if a person had started it.
-halfway="$rkt_tmp/halfway"
-mkdir -p "$halfway"
-cat >"$halfway/rm" <<'EOF'
-#!/bin/bash
-case "${!#}" in
-  */installed-manifest.json.new*)
-    : >"$HOME/../beside-there"
-    for _ in {1..1200}; do [ ! -e "$HOME/../go-on" ] || break; sleep 0.05; done ;;
-esac
-exec /bin/rm "$@"
-EOF
-chmod +x "$halfway/rm"
+
+# The tools a step is made with: the step whose number stop-at holds isn't taken,
+# but for half of a copy, and the signal stopped names ends the installer, and the
+# shell the step runs in with it. With beside there, another install runs first
+# instead, and the step is then taken.
+stops="$rkt_tmp/stops.sh"
 {
-  printf 'halfway=%q archive=%q install=%q\n' "$halfway" "$builds/ddd/$asset" "$builds/ddd/install.sh"
+  cat "$signed"
+  printf 'rkt_every=%q rkt_beside=%q\n' "${RKT_EVERY_STEP:-}" "$rkt_tmp/beside.sh"
   cat <<'EOF'
-exec 9<&-
-PATH="${PATH#*:}"
-if [ "$(cat "$HOME/../beside")" = halfway ]; then PATH="$halfway:$PATH"; fi
-: >"$HOME/../beside-ran"
-(bash "$install" --from "$archive" --no-register; echo "$?" >"$HOME/../beside-status") &
-until [ -e "$HOME/../beside-there" ] || [ -e "$HOME/../beside-status" ]; do sleep 0.05; done
+for t in mv rm mkdir rmdir ln cp chmod; do eval "$t() { rkt_step $t \"\$@\"; }"; done
+rkt_step() {
+  local tool="$1" n at signal
+  shift
+  case "$rkt_every $tool ${!#} " in
+    1*/.example-tool/packages* | 1*/installed-manifest.json* | " mv "*/.example-tool/packages* | " mv "*/installed-manifest.json*) ;;
+    *" cp "*/.next/install.sh* | *" rm "*/.last/install.sh* | *" rmdir "*/.last*) ;;
+    *) rkt_tool "$tool" "$@"; return ;;
+  esac
+  read -r n <"$HOME/../steps"
+  n=$((n + 1))
+  echo "$n" >"$HOME/../steps"
+  read -r at <"$HOME/../stop-at"
+  if [ "$n" = "$at" ]; then
+    if [ ! -e "$HOME/../beside" ]; then
+      if [ "$tool" = cp ]; then rkt_tool cut-short 40 "$1" "$2"; fi
+      read -r signal <"$HOME/../stopped"
+      kill "-$signal" "$$"
+      # Only a shell of the installer's own is left here: bash 3.2 can't name
+      # itself to kill, but it has no trap and takes no other step.
+      [ -z "${BASHPID:-}" ] || kill -KILL "$BASHPID"
+      exit 137
+    fi
+    . "$rkt_beside"
+  fi
+  rkt_tool "$tool" "$@"
+}
 EOF
-} >"$rkt_tmp/beside.sh"
+} >"$stops"
+# ddd's install, run beside another at the step above: whole, or held just before
+# it writes its record until the other has ended. Each waits for the other's word,
+# with its step's number, in a fifo, so which comes first is never the machine's to
+# say, and only one of them runs at any time; ten minutes without a word is a hang.
+# Without the other's fd 9, its lock, which it wouldn't have if a person had
+# started it, and without 17, or the other would wait for it.
+mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on"
+exec 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
+# heard FD STEP: the word for that step, in said; those of a step before are left.
+cat >"$rkt_tmp/heard.sh" <<'EOF'
+heard() {
+  local of=""
+  said=nothing
+  while [ "$of" != "$2" ]; do read -r -t 600 of said <&"$1" || { said=nothing; return 0; }; done
+}
+EOF
+# shellcheck source=/dev/null
+. "$rkt_tmp/heard.sh"
+cat >"$rkt_tmp/halfway.sh" <<'EOF'
+rm() {
+  case "${!#}" in
+    */installed-manifest.json.new*)
+      read -r step <"$HOME/../stop-at"
+      if [ ! -e "$HOME/../held" ]; then
+        : >"$HOME/../held"
+        echo "$step there" >&15
+        heard 16 "$step"
+      fi ;;
+  esac
+  rkt_tool rm "$@"
+}
+EOF
+cat "$signed" "$rkt_tmp/heard.sh" >>"$rkt_tmp/halfway.sh"
+{
+  printf 'archive=%q install=%q signed=%q halfway=%q shell=%%SHELL%%\n' \
+    "$builds/ddd/$asset" "$builds/ddd/install.sh" "$signed" "$rkt_tmp/halfway.sh"
+  cat "$rkt_tmp/heard.sh"
+  cat <<'EOF'
+: >"$HOME/../beside-ran"
+read -r when <"$HOME/../beside"
+if [ "$when" = halfway ]; then signed="$halfway"; fi
+{
+  ended=0
+  (rkt_in_shell_exec "$shell" "$HOME" "$PATH" "$signed" "$install" --from "$archive" --no-register) || ended=$?
+  echo "$n ended $ended" >&15
+} </dev/null >/dev/null 2>&1 9<&- 17>&- &
+heard 15 "$n"
+echo "$said" >"$HOME/../beside-said"
+EOF
+} >"$rkt_tmp/beside-any.sh"
+
+# Runs an installer in $h under $shell, its tools and STAND-INS as functions.
+# Usage: here_runs STAND-INS INSTALL-SH [ARG]...
+here_runs() {
+  local stand_ins="$1"
+  shift
+  rkt_in_shell "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" "$@" --no-register
+}
+# Usage: takes COMMIT: its own installer, --from its archive, in place of the
+# setup's, which starts each tool.
+takes() { here_runs "$signed" "$builds/$1/install.sh" --from "$builds/$1/$asset"; }
+# A run of the template to stop at step N. Usage: afresh N
+afresh() {
+  rm -rf "${run:?}"
+  cp -R "$template" "$run"
+  echo 0 >"$run/steps"
+  echo "$1" >"$run/stop-at"
+}
 
 # Usage: somewhere_whole COMMIT: one folder under packages/ holds all of it.
 somewhere_whole() {
@@ -110,17 +177,14 @@ stopped() {
   shift 2
   while :; do
     n=$((n + 1))
-    rm -rf "${run:?}"
-    cp -R "$template" "$run"
-    echo 0 >"$run/steps"
-    echo "$n" >"$run/stop-at"
-    first_on_path="$stops:"
-    # shellcheck disable=SC2016 # expanded by the installer's own shell
-    { runs bash -c 'echo "$1 $$" >"$HOME/../stopped"; shift; exec bash "$@"' _ "$signal" "$@" --no-register; } 2>/dev/null
-    first_on_path=""
+    afresh "$n"
+    echo "$signal" >"$run/stopped"
+    here_runs "$stops" "$@"
     if [ "$rkt_status" = 0 ]; then break; fi
     if [ "$n" = 60 ]; then wrong="it never installs"; break; fi
-    why="$(left_wrong "$new" bbb aaa)"
+    why=""
+    case "$signal/$rkt_status" in KILL/137 | TERM/143) ;; *) why="it ended with $rkt_status, not by the $signal" ;; esac
+    why="$why$(left_wrong "$new" bbb aaa)"
     behind=bbb
     if recorded "$new" && [ "$new" != eee ]; then behind="$new"; fi
     takes ddd
@@ -141,30 +205,34 @@ stopped() {
 # there leaves installed/ unlike it, and fff then drops both (MAINTAINING.md).
 # Usage: overlapped WHEN HOW...
 overlapped() {
-  local when="$1" n=0 wrong="" unlike="" why now behind
+  local when="$1" n=0 wrong="" unlike="" why now behind kept_as said
   shift
   while :; do
     n=$((n + 1))
-    rm -rf "${run:?}"
-    cp -R "$template" "$run"
-    echo 0 >"$run/steps"
-    echo "$n" >"$run/stop-at"
+    afresh "$n"
     echo "$when" >"$run/beside"
-    first_on_path="$stops:"
-    runs bash "$@" --no-register
-    first_on_path=""
+    here_runs "$stops" "$@"
     [ -e "$run/beside-ran" ] || break
     wrong="$wrong$unlike"
     unlike=""
-    : >"$run/go-on"
-    if ! rkt_await test -s "$run/beside-status"; then wrong="$wrong step $n: the other never ends;"; break; fi
-    if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
     why=""
-    if [ "$rkt_status/$(cat "$run/beside-status")" != 0/0 ]; then why="one of the two failed"; fi
-    now="$(packages | tr ' ' '\n')"
-    if grep -qv = <<<"$now"; then why="$why a folder is no one build's: $(packages)"; fi
+    read -r said <"$run/beside-said"
+    if [ "$said" = there ]; then
+      echo "$n go on" >&16
+      heard 15 "$n"
+    elif [ "$when" = halfway ]; then why="the other ended before this one"; fi
+    if [ "$n" = 60 ]; then wrong="it never ends"; break; fi
+    if [ "$rkt_status/$said" != "0/ended 0" ]; then why="$why one of the two failed"; fi
+    now="$(packages)"
     # installed/ comes before previous/ there.
-    behind="$(sed -n 's/^[ip][a-z]*=//p' <<<"$now" | head -1)"
+    behind=""
+    for kept_as in $now; do
+      case "$kept_as" in
+        *=*) ;;
+        *) why="$why a folder is no one build's: $now" ;;
+      esac
+      case "$kept_as" in installed=* | previous=*) behind="${behind:-${kept_as#*=}}" ;; esac
+    done
     if [ -e "$kept/installed" ] && ! cmp -s "$kept/installed/manifest.json" "$h/.example-tool/installed-manifest.json"; then
       unlike=" step $n: installed/ isn't what the record names: $(packages);"
       behind=""
@@ -183,7 +251,11 @@ overlapped() {
 for shell in "${rkt_shells[@]}"; do
   echo "install-core.sh, stopped while it keeps a package ($shell)"
   template="$rkt_tmp/template-${shell//\//-}"
+  printf -v said '%q' "$shell"
+  beside="$(cat "$rkt_tmp/beside-any.sh")"
+  printf '%s\n' "${beside/\%SHELL\%/$said}" >"$rkt_tmp/beside.sh"
   h="$template/home"
+  mkdir -p "$h"
   takes aaa
   takes bbb
   run="$rkt_tmp/run-${shell//\//-}"
@@ -199,19 +271,14 @@ for shell in "${rkt_shells[@]}"; do
   # The first step after ccc's record, which is the first to find it there; the
   # line is the one bbb's install printed.
   for n in {1..60}; do
-    rm -rf "${run:?}"
-    cp -R "$template" "$run"
-    echo 0 >"$run/steps"
-    echo "$n" >"$run/stop-at"
-    first_on_path="$stops:"
-    # shellcheck disable=SC2016 # expanded by the installer's own shell
-    { runs bash -c 'echo "KILL $$" >"$HOME/../stopped"; exec bash "$@"' _ "$builds/ccc/install.sh" --from "$builds/ccc/$asset" --no-register; } 2>/dev/null
-    first_on_path=""
+    afresh "$n"
+    echo KILL >"$run/stopped"
+    here_runs "$stops" "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
     if recorded ccc; then break; fi
   done
   # shellcheck disable=SC2034 # read in the eval'd check
   left="$rkt_status $(recorded ccc && echo recorded) $(packages)"
-  runs bash "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
+  here_runs "$signed" "$kept/previous/install.sh" --from "$kept/previous/$asset"
   # shellcheck disable=SC2016 # expanded by rkt_check's eval
   rkt_check "killed just after its record, then an older line pasted: back, and kept, though what it ran from was being pushed out" \
     eval 'test "$left" = "137 recorded installed=bbb previous=aaa .next=ccc" && rkt_says "$(way_back previous ccc)" && holding "installed=aaa previous=ccc" aaa'

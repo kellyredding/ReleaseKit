@@ -188,9 +188,11 @@ rkt_vendor_tools() {
   git() {
     local rkt_d rkt_f
     case "${1:-} ${3:-}" in
-      # bin/vendor asks these of a clean checkout at the very commit alone.
-      "-C cat-file")
-        if [ "$2 $4" = "$rkt_kit -e" ]; then [ -e "$2/${5#*:}" ]; else rkt_real git "$@"; fi ;;
+      # bin/vendor asks this of a clean checkout at the very commit alone.
+      "-C ls-tree")
+        [ "$2" = "$rkt_kit" ] || { rkt_real git "$@"; return; }
+        [ "${4:-} ${6:-}" = "--name-only --" ] || { rkt_git_said "$@"; return; }
+        for rkt_f in "${@:7}"; do [ ! -e "$2/$rkt_f" ] || printf '%s\n' "$rkt_f"; done ;;
       "-C archive")
         [ "$2" = "$rkt_kit" ] || { rkt_real git "$@"; return; }
         rkt_d="$rkt_git_kept/$rkt_kit_is archive"
@@ -286,9 +288,14 @@ rkt_vendor_tools() {
   }
   xargs() {
     local rkt_l rkt_all=()
-    [ "${1:-}" = -0 ] || { rkt_real xargs "$@"; return; }
-    shift
-    while IFS= read -r -d '' rkt_l; do rkt_all+=("$rkt_l"); done
+    case "${1:-}" in
+      -0)
+        shift
+        while IFS= read -r -d '' rkt_l; do rkt_all+=("$rkt_l"); done ;;
+      # The kit's own paths, a line each, none with a blank or a quote.
+      git) while IFS= read -r rkt_l; do rkt_all+=("$rkt_l"); done ;;
+      *) rkt_real xargs "$@"; return ;;
+    esac
     "$@" "${rkt_all[@]}"
   }
 

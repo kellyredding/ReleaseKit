@@ -87,9 +87,10 @@ mkdir -p "$vendored/bin"
 # copy to. Some came after the first tags, and git archive refuses a path a
 # tag lacks.
 rkvd_paths=()
-while IFS= read -r rkvd_path; do
-  if git -C "$root" cat-file -e "$rkvd_commit:$rkvd_path" 2>/dev/null; then rkvd_paths+=("$rkvd_path"); fi
-done < <(bash "$root/scripts/vendor-check.sh" paths)
+while IFS= read -r rkvd_path; do rkvd_paths+=("$rkvd_path"); done \
+  < <(bash "$root/scripts/vendor-check.sh" paths | xargs git -C "$root" ls-tree --name-only "$rkvd_commit" --)
+# With no path at all, git archive would take the whole tree.
+[[ "${#rkvd_paths[@]}" -gt 0 ]] || rkvd_die "couldn't read what ReleaseKit $tag vendors."
 git -C "$root" archive "$rkvd_commit" "${rkvd_paths[@]}" | tar -x -C "$vendored"
 printf '%s\n%s\n' "$rkvd_name" "$rkvd_commit" > "$vendored/VERSION"
 

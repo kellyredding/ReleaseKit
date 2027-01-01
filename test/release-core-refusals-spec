@@ -9,6 +9,19 @@
 # origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
+#
+# Five slow questions that a release asks on its way to most of these refusals are
+# answered in its own shell, each as the real program answers of the app made ready.
+# Each keeps a real run:
+#   the question                                its real run
+#   check-disclosure.sh --release, the          here: "no list of private words", "a clean
+#     repository's look                           look with the app's own list goes on"
+#   vendor-check.sh disclosure                  here: "a whole that isn't its half's assembly"
+#   git fetch                                   here: "origin ahead of this checkout"
+#   make -s releasekit-gate-why                 release-core-gate-narrowing-spec: "a variable
+#                                                 the gates read, every gate recorded"
+#   env ... make -n install-test                release-core-install-test-spec: "no
+#                                                 install-test target"
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
@@ -20,6 +33,68 @@ rkt_ready=1
 . "$here/lib/release-core-setup.sh"
 # The gate that logs each run too, or "no check ran" would be so whatever happened.
 export RKT_RELEASE_GATES="check spec-check"
+# The stand-ins (above), with what the ready app holds, to refuse a question asked of
+# another state. One asked what it can't answer says so in a file, which the last check
+# reads: inside a $(...) its exit would end that alone. The cases about the looks set
+# RKT_REAL_LOOKS, and the one about the fetch RKT_REAL_FETCH.
+printf 'rkt_made_makefile=%q rkt_made_look=%q rkt_made_half=%q rkt_made_origin=%q\n' "$(<"$app/Makefile")" \
+  "$(<"$app/scripts/check-disclosure.sh")" "$(<"$app/scripts/check-disclosure.app.sh")" "$origin" >>"$rkt_tmp/answers.given"
+cat >>"$rkt_tmp/answers.given" <<'EOF'
+rkt_unknown() { echo "no answer for: $*" >>"$rkt_tmp/stood-in.unknown"; exit 70; }
+# Whether FILE holds TEXT, its last line breaks aside, read with no fork.
+rkt_holds() {
+  local rkt_held=""
+  IFS= read -r -d '' rkt_held <"$1" || :
+  while [[ "$rkt_held" == *$'\n' ]]; do rkt_held="${rkt_held%$'\n'}"; done
+  [ "$rkt_held" = "$2" ]
+}
+rkt_as_made() { rkt_holds scripts/check-disclosure.sh "$rkt_made_look" && rkt_holds scripts/check-disclosure.app.sh "$rkt_made_half"; }
+if [ -z "${RKT_REAL_LOOKS:-}" ]; then
+  bash() {
+    case "$#:${1:-}:${2:-}" in
+      2:scripts/check-disclosure.sh:--release) rkt_as_made || rkt_unknown "bash $*, of other checks"; echo clean ;;
+      3:*/scripts/vendor-check.sh:disclosure) rkt_as_made || rkt_unknown "bash $*, of other checks" ;;
+      3:*/scripts/check-disclosure.sh:--release | 3:scripts/check-disclosure.sh:--archive) rkt_ask 0 bash "$@" ;;
+      *check-disclosure.sh* | *vendor-check.sh*) rkt_unknown "bash $*" ;;
+      *) rkt_ask 0 bash "$@" ;;
+    esac
+  }
+fi
+# A fetch brings nothing only while the origin's main is what this checkout last saw,
+# and the origin has no tag.
+if [ -z "${RKT_REAL_FETCH:-}" ]; then
+  git() {
+    local rkt_there="" rkt_here=""
+    case "${1:-}" in
+      fetch)
+        [ "$*" = "fetch -q origin main --tags" ] || rkt_unknown "git $*"
+        IFS= read -r rkt_there <"$rkt_made_origin/refs/heads/main" && IFS= read -r rkt_here <.git/refs/remotes/origin/main \
+          && [ "$rkt_there" = "$rkt_here" ] || rkt_unknown "git $*, the origin having moved"
+        set -- "$rkt_made_origin"/refs/tags/*
+        [ ! -e "$1" ] || rkt_unknown "git fetch, the origin holding a tag" ;;
+      *) rkt_ask 0 git "$@" ;;
+    esac
+  }
+fi
+make() {
+  case "$*" in
+    "--no-print-directory -s releasekit-gate-why")
+      [ -z "${MAKEFLAGS:-}${RKT_NARROW+set}" ] && rkt_holds Makefile "$rkt_made_makefile" \
+        || rkt_unknown "make $*, narrowed or of another Makefile"
+      : >"$RK_GATE_WHY" ;;
+    *releasekit-gate-why*) rkt_unknown "make $*" ;;
+    *) rkt_ask 0 make "$@" ;;
+  esac
+}
+env() {
+  case "$*" in
+    "-u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test")
+      rkt_holds Makefile "$rkt_made_makefile" || rkt_unknown "env $*, of another Makefile" ;;
+    *" -n install-test"*) rkt_unknown "env $*" ;;
+    *) rkt_ask 0 env "$@" ;;
+  esac
+}
+EOF
 
 echo "release-core: refusals, and an approval source"
 
@@ -47,8 +122,9 @@ refuses "the approval hook ending the run with 0" 1 "not approved; nothing was t
   env RKT_APPROVE=ends bin/release
 refuses "the approval hook exiting with its own message" 1 "bin/release: the app says no" \
   env RKT_APPROVE=die bin/release
+# Nothing past the approval is this case's, so gh, signed out, ends it soon after.
 : >"$RKT_HOOKS"
-rkt_run "$app" bin/release --approver someone --dry-run
+rkt_run "$app" env RKT_GH_SIGNED_OUT=1 bin/release --approver someone --dry-run
 rkt_check "an app option reaches the approval hook" grep -qx "approve true sample-tool 0.0.1 by someone" "$RKT_HOOKS"
 
 printf 'nope\n' >"$app/VERSION"
@@ -178,7 +254,9 @@ rkt_git -C "$app" reset -q --hard origin/main
 rkt_was="$(git -C "$origin" rev-parse refs/heads/main)"
 rkt_git -C "$origin" update-ref refs/heads/main \
   "$(rkt_git -C "$origin" commit-tree -p refs/heads/main -m "from elsewhere" 'refs/heads/main^{tree}')"
+export RKT_REAL_FETCH=1
 refuses "origin ahead of this checkout" 1 "main is not origin/main" bin/release --dry-run
+unset RKT_REAL_FETCH
 rkt_git -C "$origin" update-ref refs/heads/main "$rkt_was"
 rkt_as_ready
 
@@ -193,6 +271,7 @@ tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
 
 # An app with no half of the check for private details, whatever it keeps as the
 # whole of it: nothing would look in its files, so no release goes on, nor a dry run.
+export RKT_REAL_LOOKS=1
 no_half="bin/release: there's no scripts/check-disclosure.app.sh, so nothing would look for private details in this repository's files, and every release needs that check. Write it (\"Private details\" in ReleaseKit's own README.md),"
 rm -f "${app:?}/scripts/check-disclosure.app.sh"
 rkt_committed "no half"
@@ -253,6 +332,7 @@ refuses "a clean look with the app's own list goes on" 1 "the 1Password CLI (op)
   env "${no_details[@]}" bin/release --dry-run
 rm -rf "${HOME:?}/.config"
 rkt_as_ready
+unset RKT_REAL_LOOKS
 
 rkt_git -C "$app" tag v0.0.1 HEAD~1
 rkt_run "$app" env "$(tip_env TAG_EXISTS)" bin/release --dry-run
@@ -325,7 +405,10 @@ EOF
 chmod go-w "$source_file"
 sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
 : >"$RKT_HOOKS"
-# Each dry run from here reuses the archive of the ready app's own.
+# The one dry run here that goes to its end, on the ready app's own archive: the
+# source's, whose approval passes through the most of the core, being loaded, taking
+# an option of its own and writing the description's record line. The rest stop at the
+# VERSION refusal past the approval.
 rkt_archive_back
 rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run --word yes
 rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
@@ -340,11 +423,12 @@ refuses "the source holding its message and quote to naming the app, the quote c
   "bin/release: the quoted words don't name sample-tool as a word of its own, though the source's message does: quote the words that name sample-tool, e.g. \"go, release sample-tool\", with no need to ask again." \
   "${signing[@]}" "${sourcing[@]}" RKT_SOURCE_MESSAGE="Ready to go, release sample-tool" bin/release --dry-run --word "Ready to go"
 missing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$HOME/approver/lib/nothing.sh")
+printf 'nope\n' >"$app/VERSION"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" "${missing[@]}" bin/release --dry-run
 rkt_check "no approval source, a dry run: its line, then on, needing no approval" \
-  eval 'test "$rkt_status" = 0 && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/approver/lib/nothing.sh" \
-    && rkt_says "Dry run: stopping before the tag"'
+  eval 'test "$rkt_status" = 1 && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/approver/lib/nothing.sh" \
+    && rkt_says "VERSION holds '"'"'nope'"'"'"'
 : >"$RKT_HOOKS"
 refuses "no approval source, a real release" 1 \
   "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." \
@@ -359,7 +443,10 @@ chmod go-w "$source_file"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" RKT_APPROVAL_SOURCE_PATH="$source_file" bin/release --dry-run
 rkt_check "the app's own rk_approve: the source never loaded" \
-  eval 'test "$rkt_status" = 0 && ! grep -q "^source approves" "$RKT_HOOKS" && grep -q "^approve true" "$RKT_HOOKS"'
+  eval 'test "$rkt_status" = 1 && rkt_says "VERSION holds" && ! grep -q "^source approves" "$RKT_HOOKS" && grep -q "^approve true" "$RKT_HOOKS"'
+rkt_git -C "$app" checkout -q VERSION
 rm -rf "${app:?}/dist"
+rkt_check "every stand-in was asked only what it knows" \
+  eval '[ ! -s "$rkt_tmp/stood-in.unknown" ] || { cat "$rkt_tmp/stood-in.unknown" >&2; false; }'
 
 rkt_done release-core-refusals-spec

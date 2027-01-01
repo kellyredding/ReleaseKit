@@ -25,8 +25,13 @@
 #                       ("the cd looks good, release ab"). Where nothing tells
 #                       the two apart, they approve neither
 #
-# It looks only for the name: "don't release ab" and "ab can wait" name ab too. So
-# whoever passes a person's words on still reads what they mean.
+# A plain no to the app itself approves nothing, whatever else the words say: on one
+# line, "not", "don't", "do not" or "hold off on" right before its name, with
+# "release" or "ship" between at most, or "can wait", "not yet" or "later" right
+# after it. After a comma those three count only where the thought ends there
+# ("release ab, later the cd" is a yes), and so does "no" before the name ("no ab
+# issues left"). No other way of saying no is known here: the check looks for the
+# name, so whoever passes a person's words on still reads what they mean.
 #
 #   rk_refuse_unless_named MESSAGE QUOTED [WHAT]
 #       Returns 0 when the whole message approving the release and the words
@@ -44,6 +49,9 @@
 #         approves no release of APP: ask again for approval in words that name
 #         APP alone, such as "release APP", from whoever approves it.", those
 #         being words that pass;
+#       - the message says no to the app: exit 1, "bin/release: WHAT says no to
+#         APP, so it approves no release of APP: ask again for approval in words
+#         that name APP alone, such as "release APP", from whoever approves it.";
 #       - the message does, the quoted words don't: exit 1, "bin/release: the
 #         quoted words don't name APP as a word of its own, though WHAT does:
 #         quote the words that name APP, e.g. "…", with no need to ask
@@ -52,7 +60,7 @@
 #         when they name it only inside another app's name, "bin/release: the
 #         quoted words name OTHER, another app, not APP, though WHAT names
 #         APP: quote the words that name APP, e.g. "…", with no need to ask
-#         again.";
+#         again.", and the same where they may mean it, or say no to APP;
 #       - it can't tell (no names, no jq): exit 2, "bin/release: couldn't tell
 #         whether WHAT and the quoted words name APP: REASON.";
 #       - fewer than two texts: exit 2, saying the check takes both.
@@ -185,8 +193,9 @@ rka_first_name() {
 
 # Whether TEXT names the app as a word of its own: 0 when it does, 1 when it
 # doesn't, 2 when it can't tell, leaving why in rka_why, and 3 when it names
-# the app only inside another app's name, and 4 when each place it names the app
-# may mean another app, each leaving that name in rka_other. With "example", it
+# the app only inside another app's name, 4 when each place it names the app may
+# mean another app, each leaving that name in rka_other, and 8 when it says no to
+# the app. With "example", it
 # prints instead the first place it plainly names the app, with up to two words on
 # each side and every run of whitespace one space. Usage: rka_names_app TEXT [example]
 rka_names_app() {
@@ -275,6 +284,21 @@ rka_names_app() {
     # The other app that such a place may mean, or null where it plainly means this one.
     def doubt: . as $m | first(($taken[] | select(.s <= $m.s and $m.e <= .e)), ($loose[] | select(. as $r | $m | near($r)))) // null;
     [$own[] | select(doubt == null)] as $plain
+    # Whether a plain no stands right by such a place, on its line, marks around the
+    # name aside. A yes holds the same words: "Changes? No", then "Release ab"; "no ab
+    # issues left"; "release ab, later the cd". So some count only where a thought ends.
+    | "[^\\S\\n\\r]+" as $gap
+    | "(?=\\s*(?:$|[.,;:!?\\n\\r]))" as $ends
+    | ("^[\"\u201d\u0027\u2019`*)\\]]*(?:" + $gap + "v?[0-9]+(?:\\.[0-9]+)*)?") as $named
+    | def right_before($no): test("(?:^|[^[:alnum:]])(?:" + $no + ")" + $gap + "(?:(?:releas|shipp?)(?:e|ing)?" + $gap + ")?(?:the" + $gap + ")?\\z"; "i");
+    def denied: ($text[:.s] | sub("[\"\u201c\u0027\u2018`*(\\[]+$"; "")) as $before | $text[.e:] as $after
+      | ("don[\u0027\u2019]?t|do" + $gap + "not|not") as $not
+      | ("hold" + $gap + "off" + $gap + "on") as $hold
+      | ($before | right_before($not + "|" + $hold) and (right_before("why" + $gap + "not|(?:" + $not + "|no" + $gap + "need" + $gap + "to)" + $gap + $hold) | not))
+        or (($before | test("(?:^|[^[:alnum:]])no" + $gap + "\\z"; "i")) and ($after | test($named + "(?:" + $gap + "(?:today|tonight|yet|now))?" + $ends; "i")))
+        or ($after | test($named + $gap + "(?:can" + $gap + "wait(?!" + $gap + "no" + $gap + "(?:longer|more))|not" + $gap + "yet|later)(?![[:alnum:]])"; "i"))
+        or ($after | test($named + "," + $gap + "(?:can" + $gap + "wait|not" + $gap + "yet|later)(?:" + $gap + "(?:please|today|tonight))?" + $ends; "i"));
+    any($own[]; denied) as $no
     | if $want == "example" then
         # Widened to the whole words of any other name of an app those words cut
         # into, so the quote offered is never cut short.
@@ -290,6 +314,7 @@ rka_names_app() {
                 | .e += ($text[.e:] | match("^\\S*") | .length))
             | $text[.s:.e] | gsub("\\s+"; " ")
           end
+      elif $no then "denied"
       elif $plain != [] then "names"
       elif $own != [] then "maybe\t" + ($own[0] | doubt | .name)
       elif $spans != [] then "other\t" + ($spans[0] | inside | .name)
@@ -307,6 +332,7 @@ rka_names_app() {
   case "$out" in
     names) return 0 ;;
     no) return 1 ;;
+    denied) return 8 ;;
     other$'\t'*) rka_other="${out#*$'\t'}"; return 3 ;;
     maybe$'\t'*) rka_other="${out#*$'\t'}"; return 4 ;;
     *) rka_why="jq failed matching words against the app's names"; return 2 ;;
@@ -321,14 +347,14 @@ rk_refuse_unless_named() {
     printf '  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both.\n' >&2
     exit 2
   fi
-  # The message's answer, then the quote's: 1, 3 and 4 the message's refusals,
-  # 5, 6 and 7 the quote's.
+  # The message's answer, then the quote's: 1, 3, 4 and 8 the message's refusals,
+  # 5, 6, 7 and 9 the quote's.
   rka_names_app "$1" || status=$?
   if (( status == 0 )); then
     rka_names_app "$2" || status=$?
-    case "$status" in 1) status=5 ;; 3) status=6 ;; 4) status=7 ;; esac
+    case "$status" in 1) status=5 ;; 3) status=6 ;; 4) status=7 ;; 8) status=9 ;; esac
   fi
-  if (( status >= 5 )); then
+  if (( status >= 5 && status != 8 )); then
     example="$(rka_names_app "$1" example)" || example=""
     [[ -z "$example" ]] || example=", e.g. \"$example\""
   fi
@@ -345,6 +371,14 @@ rk_refuse_unless_named() {
     4)
       printf "bin/release: %s may mean %s, another app, and not %s, so it approves no release of %s: ask again for approval in words that name %s alone, such as \"release %s\", from whoever approves it.\n" \
         "$what" "$rka_other" "$app" "$app" "$app" "$app" >&2
+      exit 1 ;;
+    8)
+      printf "bin/release: %s says no to %s, so it approves no release of %s: ask again for approval in words that name %s alone, such as \"release %s\", from whoever approves it.\n" \
+        "$what" "$app" "$app" "$app" "$app" >&2
+      exit 1 ;;
+    9)
+      printf "bin/release: the quoted words say no to %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
+        "$app" "$what" "$app" "$app" "$example" >&2
       exit 1 ;;
     5)
       printf "bin/release: the quoted words don't name %s as a word of its own, though %s does: quote the words that name %s%s, with no need to ask again.\n" \

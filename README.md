@@ -4459,8 +4459,17 @@ cd". A dictated pause is a comma or a full stop, so nothing tells "release ab, c
 from "ship ab. Cd can wait.": in doubt the release is refused, which costs asking
 again in words that name the app alone, where a wrong release can't be taken back.
 
-**The check looks only for the name.** "Don't release ab" and "ab can wait" name
-`ab` too, so whoever passes a person's words on still has to read what they mean.
+**A plain no to the app itself approves nothing,** whatever else the words say: on
+one line, "not", "don't", "do not" or "hold off on" right before its name, with
+"release" or "ship" between them at most, or "can wait", "not yet" or "later" right
+after it. So "don't release ab", "release the cd, not ab", "ab can wait" and "ab,
+not yet" are asked for again. After a comma, those last three count only where the
+thought ends there, and so does "no" right before the name: "release the cd, no ab"
+is refused, where "no ab issues left, release it", "release ab, later the cd" and
+"release ab, not the cd" approve.
+
+**The check knows no other way of saying no: it looks for the name.** So whoever
+passes a person's words on still has to read what they mean.
 
 Otherwise it refuses the release, in plain words naming no
 person, `NAME` the first of those names (`RK_DISPLAY_NAME`, when it is
@@ -4477,6 +4486,9 @@ app names it (`the approving message` when it doesn't):
   said by it: exit 1, and the approval must be asked for again. The line gives
   words that pass, so the answer can be as short.
   `bin/release: WHAT may mean OTHER, another app, and not NAME, so it approves no release of NAME: ask again for approval in words that name NAME alone, such as "release NAME", from whoever approves it.`
+- **The message says no to the app:** exit 1, and the approval must be asked for
+  again.
+  `bin/release: WHAT says no to NAME, so it approves no release of NAME: ask again for approval in words that name NAME alone, such as "release NAME", from whoever approves it.`
 - **The message does, the quote doesn't** (an empty quote included): exit 1,
   saying how to quote better, with the message's own words around the first
   place it names the app, and that nothing need be asked again.
@@ -4484,6 +4496,8 @@ app names it (`the approving message` when it doesn't):
   When the quote names another app of `RK_APPROVAL_OTHER_APPS`, the app's
   name only inside it, the line says so, the same way:
   `bin/release: the quoted words name OTHER, another app, not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
+  A quote that says no to the app, cut from a message that doesn't, says so:
+  `bin/release: the quoted words say no to NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
   A quote that may mean it says so, the same way:
   `bin/release: the quoted words may mean OTHER, another app, and not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
 - **It can't tell** (no names, or no `jq`): exit 2, never saying the words

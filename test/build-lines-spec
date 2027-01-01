@@ -12,18 +12,30 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
-app="$rkt_tmp/app"
-# Usage: fresh: an app with no files.
-fresh() { rm -rf "${app:?}"; mkdir -p "$app"; rkt_git -C "$app" init -q; }
+# One repository for every case, each app a folder of it: build-lines asks git
+# for the files under the folder it is given alone.
+apps="$rkt_tmp/apps" made=0
+rkt_git init -q "$apps"
+# Usage: fresh: an app with no files, a folder of its own.
+fresh() { made=$((made + 1)); app="$apps/$made"; mkdir "$app"; }
 # Usage: put PATH LINE...
-put() { mkdir -p "$(dirname "$app/$1")"; printf '%s\n' "${@:2}" >"$app/$1"; }
+put() {
+  local folder="$app/$1"
+  folder="${folder%/*}"
+  [ -d "$folder" ] || mkdir -p "$folder"
+  printf '%s\n' "${@:2}" >"$app/$1"
+}
 # Usage: look [--list]: build-lines over the app's files, every one tracked.
 look() {
-  rkt_git -C "$app" add -A
+  rkt_git -C "$app" add -A .
   rkt_run "$rkt_tmp" /bin/bash "$rkt_root/scripts/build-lines" "$@" "$app"
 }
 # Usage: listed PATH:LINE...: --list names those lines and no other.
-listed() { test "$rkt_status" = 0 && test "$(cut -d: -f1,2 "$rkt_tmp/out" | tr '\n' ' ')" = "${*:+$* }" || { cat "$rkt_tmp/out" >&2; return 1; }; }
+listed() {
+  local file line lines=""
+  while IFS=: read -r file line _; do lines+="$file:$line "; done <"$rkt_tmp/out"
+  test "$rkt_status" = 0 && test "$lines" = "${*:+$* }" || { cat "$rkt_tmp/out" >&2; return 1; }
+}
 bare_at() { rkt_says "$1: $2, with no clean-env"; }
 passes() { test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out" || { cat "$rkt_tmp/out" >&2; return 1; }; }
 
@@ -313,7 +325,7 @@ put unread.sh 'swift build'
 put gone.sh 'swift build'
 ln -s "$rkt_tmp/elsewhere.sh" "$app/link.sh"
 echo 'swift build' >"$rkt_tmp/elsewhere.sh"
-rkt_git -C "$app" add -A
+rkt_git -C "$app" add -A .
 chmod 000 "$app/unread.sh"
 rm -f "${app:?}/gone.sh"
 put untracked.sh 'swift build'

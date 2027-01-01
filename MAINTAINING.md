@@ -196,6 +196,13 @@ cases would fail every time.
   installer that is `test/install-core-harness-spec`, which holds one real install to
   the same one with functions, word for word and file for file:
   `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it.
+- **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
+  a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
+  functions made from the same text as the programs (`rkt_fakes`), so it starts at
+  most one program. It never runs this machine's own `op` or `security`, whatever
+  PATH holds. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
+  key is needed, to the real ones. A signal to a process group, and what a bash hands
+  on in its environment, need a bash started anew, so those cases keep one.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

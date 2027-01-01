@@ -1,0 +1,315 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, and reads what is set for it
+# lib/in-fork.sh, under /bin/bash and this bash: each form its tools answer in
+# bash is the real tool's, status, output and all, a form they don't know goes
+# to the real one, and a fork starts as a new bash does, with op, security and
+# codesign functions only where PATH has the spec's own.
+set -euo pipefail
+unset BASH_ENV
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-fork-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+
+pin=0123456789ABCDEF0123456789ABCDEF01234567
+pinned='$1 ~ /^[0-9]+\)$/ && toupper($2) == pin { hit = 1 } END { exit !hit }'
+found="$(printf '  1) %s "Sample Tool"\n     1 identities found' "$pin")"
+dropped='/^import: returned -\{0,1\}[0-9][0-9]*$/d'
+log="$rkt_tmp/log" past_ascii="$rkt_tmp/past-ascii"
+# One form of a tool's, run where that tool is a program, then where it is a
+# function. The first list is answered in bash, the second handed on.
+# Usage: form N
+known=48
+form() {
+  case "$1" in
+    1) cat "$log" ;;
+    2) printf 'no last line break' | cat ;;
+    3) printf 'a\0b\n\0' | cat ;;
+    4) cat <"$log" ;;
+    5) wc -l <"$log" ;;
+    6) printf 'two\nlines' | wc -l ;;
+    7) printf 'two\n\0\xc3\xa9' | wc -c ;;
+    8) head -1 "$log" ;;
+    9) head -2 "$log" ;;
+    10) head -n 3 <"$log" ;;
+    11) printf 'one' | head -2 ;;
+    12) tail -1 "$log" ;;
+    13) tail -n 1 "$log" ;;
+    14) printf 'a\nb' | tail -n 1 ;;
+    15) printf '' | tail -1 ;;
+    16) grep -c '^list-keychains' "$log" ;;
+    17) grep -cx 'list-keychains -d user' "$log" ;;
+    18) grep -q -- '--sign' "$log" ;;
+    19) grep '^create-keychain -p .* /tmp' "$log" ;;
+    20) grep -F 'a.b*c' "$log" ;;
+    21) grep -qxF 'a.b*c' "$log" ;;
+    22) grep -c 'never there' "$log" ;;
+    23) grep -v 'keychain' <"$log" ;;
+    24) grep 'a.b' "$log" ;;
+    25) grep 'a\.b' "$log" ;;
+    26) grep -x 'list-keychains.*' "$log" ;;
+    27) printf '' | grep -c x ;;
+    28) grep 'user$' "$log" ;;
+    29) printf 'x: replacing existing signature\nother' | grep -v "replacing existing signature" ;;
+    30) printf 'import: returned 1\nimport: returned x\nsecurity: import: returned 1\nimport: returned -25293\n' | LC_ALL=C sed "$dropped" ;;
+    31) printf 'security: no\nimport: returned 1' | LC_ALL=C sed "$dropped" ;;
+    32) printf 'a word' | LC_ALL=C sed "$dropped" ;;
+    33) awk -v pin="$pin" "$pinned" <<<"$found" ;;
+    34) awk -v pin="${pin//0/1}" "$pinned" <<<"$found" ;;
+    35) awk -v pin="$pin" "$pinned" <<<"${found//)/}" ;;
+    36) printf ' 1 2 \n' | tr -d ' ' ;;
+    37) printf 'AB:CD:\n' | tr -d ':' ;;
+    38) printf 'a\nb\n' | tr -d '\n' ;;
+    39) printf 'a\nb\n' | tr '\n' ' ' ;;
+    40) printf 'the Key' | tr '[:lower:]' '[:upper:]' ;;
+    41) printf '12abfg\n' | tr 'a-f' 'A-F' ;;
+    42) printf 'sha1=AB=C\nnone\n\n' | cut -d= -f2 ;;
+    43) printf 'one two\nword' | cut -d' ' -f1 ;;
+    44) printf 'a\tb\tc\nnone\n' | cut -f2-; printf 'a\tb' | cut -f2-; printf 'a=b' | cut -d= -f2; printf 'a=b=c' | cut -d= -f1 ;;
+    45) seq 12 ;;
+    46) for path in /a/b.sh a/b a //a /a/b//c ./x; do dirname "$path"; done ;;
+    47) grep "it's: @1,2" "$log" ;;
+    48) id -u ;;
+    65) grep -E '^(list|create)' "$log" ;;
+    49) grep '^[a-z]*-keychain' "$log" ;;
+    50) printf 'a\nb\n' | grep '[b]' ;;
+    51) sed -n '2p' "$log" ;;
+    52) awk '{ print $1 }' "$log" ;;
+    53) awk -v pin="$pin" "$pinned" <<<"$(printf '  1) %s "x"' 0123456789abcdef0123456789abcdef01234567)" ;;
+    54) printf 'ab\n' | tr -d 'b' ;;
+    55) cut -c1-3 "$log" ;;
+    56) head -c 4 "$log" ;;
+    57) tail -n 2 "$log" ;;
+    58) wc -w <"$log" ;;
+    59) cat "$log" "$log" ;;
+    60) cat "$rkt_tmp/nothing" ;;
+    61) seq 2 4 ;;
+    62) grep -c 'é.b' "$past_ascii" ;;
+    63) dirname a/ ;;
+    64) grep x "$rkt_tmp/nothing" ;;
+    *) return 99 ;;
+  esac
+}
+forms=65
+printf '%s\n' 'list-keychains -d user' 'create-keychain -p 01ab /tmp/a.keychain-db' 'list-keychains -d user -s /tmp/a.keychain-db' \
+  'a.b*c' 'axb' '--force --sign x' "it's: @1,2" '' >"$log"
+printf 'é b\n' >"$past_ascii"
+
+# The real tools' answers, once for the two halves.
+if [ -z "${RKT_REAL_FORMS:-}" ]; then
+  export RKT_REAL_FORMS="$rkt_tmp/real"
+  mkdir "$RKT_REAL_FORMS"
+  for ((n = 1; n <= forms; n++)); do
+    status=0
+    form "$n" >"$RKT_REAL_FORMS/$n" 2>&1 || status=$?
+    echo "status $status" >>"$RKT_REAL_FORMS/$n"
+  done
+fi
+rkt_halves in-fork-spec
+rkt_half_shell "$0"
+rkt_in_fork_start
+echo "in-fork.sh, $rkt_bash"
+
+# An error names the log's or a missing file's own folder, each half's its own.
+text_of() {
+  local text="" real="${RKT_REAL_FORMS%/real}"
+  IFS= read -r -d '' text <"$1" || text="${text//"$rkt_tmp"/HERE}"
+  text="${text//"$real"/HERE}"
+  printf '%s' "$text"
+}
+same_form() {
+  local status=0
+  : >"$rkt_real_starts"
+  form "$1" >"$rkt_tmp/out" 2>&1 || status=$?
+  echo "status $status" >>"$rkt_tmp/out"
+  # cat gives a NUL back, which no text here could hold.
+  if [ "$1" = 3 ]; then cmp -s "$rkt_tmp/out" "$RKT_REAL_FORMS/$1"; return; fi
+  [ "$(text_of "$rkt_tmp/out")" = "$(text_of "$RKT_REAL_FORMS/$1")" ] || { cat "$rkt_tmp/out" "$RKT_REAL_FORMS/$1" >&2; return 1; }
+}
+shown=()
+while IFS= read -r line; do
+  [[ ! "$line" =~ ^\ +([0-9]+)\)$ ]] || { IFS= read -r line; shown[BASH_REMATCH[1]]="${line#"${line%%[! ]*}"}"; }
+done <<<"$(declare -f form)"
+for ((n = 1; n <= forms; n++)); do
+  if [ "$n" -le "$known" ]; then
+    rkt_check "as the real tool, which it doesn't start: ${shown[n]}" eval 'same_form "$n" && test ! -s "$rkt_real_starts"'
+  else
+    rkt_check "handed to the real tool: ${shown[n]}" eval 'same_form "$n" && test -s "$rkt_real_starts"'
+  fi
+done
+
+: >"$rkt_real_starts"
+random="$(/usr/bin/openssl rand -hex 24)"
+rkt_check "openssl rand -hex 24: 48 figures, others the next time, and no program started" \
+  eval '[[ "$random" =~ ^[0-9a-f]{48}$ ]] && test "$random" != "$(/usr/bin/openssl rand -hex 24)" && test ! -s "$rkt_real_starts"'
+
+# The file's own folder is in every path here, as it is where a loader looks.
+: >"$rkt_real_starts"
+looked="$(ls -lnLd -- "$log"; ls -lnd -- "$rkt_tmp"; ls -lnd -- /)"
+looked_again="$(ls -lnLd -- "$log"; ls -lnd -- "$rkt_tmp"; ls -lnd -- /)"
+asked="$(<"$rkt_real_starts")"
+chmod go-w "$log"
+chmod 640 "$log"
+rkt_check "ls: the real one's line, asked for once for each path and mode" \
+  eval 'test "$looked" = "$(command ls -lnLd -- "$log" | command sed s/rw-r-----/rw-r--r--/; command ls -lnd -- "$rkt_tmp"; command ls -lnd -- /)" \
+    && test "$looked_again" = "$looked" && test "$(grep -c . <<<"$asked")" = 3 && [[ "$(ls -lnLd -- "$log")" == -rw-r-----* ]]'
+
+echo 5 >"$rkt_tmp/clock"
+: >"$rkt_tmp/timeline"
+export RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
+sleep 3
+sleep 0.5
+rkt_check "the clock: date reads it, and a pause moves it on by its whole seconds" \
+  test "$(date +%s)/$(<"$rkt_tmp/timeline")" = "8/sleep 3
+sleep 0.5"
+unset RKT_CLOCK RKT_TIMELINE
+
+# A tool in-shell.sh or in-fork.sh has that a fork would be without, and start.
+rkt_not_kept() {
+  local name
+  for name in $(compgen -A function); do
+    case "$name" in rkt_* | */*) ;; *) unset -f "$name" ;; esac
+  done
+  rkt_in_shell_tools
+  rkt_in_fork_tools
+  for name in $(compgen -A function); do
+    case "$name" in rkt_* | */*) ;; *) [[ "$rkt_fork_keeps" == *" $name "* ]] || echo "$name" ;; esac
+  done
+}
+not_kept="$(rkt_not_kept)"
+rkt_check "a fork keeps each tool that is a function here${not_kept:+: $not_kept}" test -z "$not_kept"
+
+echo "rkt_fork"
+
+# The last fork ended STATUS having said TEXT and nothing else, or both are shown.
+# Usage: ended STATUS TEXT
+ended() {
+  [ "$rkt_status/$(<"$rkt_tmp/out")" = "$1/$2" ] || { echo "        status $rkt_status" >&2; cat "$rkt_tmp/out" >&2; return 1; }
+}
+
+fakebin="$rkt_tmp/fakebin"
+rkt_fakes "$fakebin"
+rkt_fork_fakes "$fakebin"
+other="$rkt_tmp/other"
+mkdir -p "$other" "$rkt_tmp/linked" "$rkt_tmp/led" "$rkt_tmp/empty"
+printf '#!/bin/dash\necho "another security: $*"\n' >"$other/security"
+chmod +x "$other/security"
+ln -s "$fakebin/security" "$rkt_tmp/linked/security"
+ln -s "$other/security" "$rkt_tmp/led/security"
+
+spec_own="the spec's" RK_SPEC_OWN="the spec's"
+export RKT_EXPORTED=handed RK_EXPORTED=handed
+spec_function() { :; }
+# shellcheck disable=SC2329 # run in the fork
+rkt_starts_new() {
+  echo "options ${-//[!euxo]/} pipefail $(shopt -qo pipefail && echo on || echo off) trap [$(trap -p)]"
+  echo "variables ${spec_own-unset} ${RK_SPEC_OWN-unset} ${local_to_case-unset} ${i-unset}"
+  echo "function $(declare -F spec_function || echo none)"
+  echo "exported ${RKT_EXPORTED-unset} ${RK_EXPORTED-unset} ${GIVEN-unset} [$*] in ${PWD##*/}"
+  echo "stdin [$(cat)]"
+}
+i="the spec's"
+in_a_case() {
+  local local_to_case="a case's" i="a case's"
+  rkt_fork "$other" "$@" GIVEN="a b" -- rkt_starts_new one "two words"
+}
+in_a_case
+rkt_check "starts as a new bash: no option, trap, variable or function of the spec's, what is exported and given, in DIR, stdin empty" \
+  ended 0 "options  pipefail off trap []
+variables unset unset unset unset
+function none
+exported handed handed a b [one two words] in other
+stdin []"
+in_a_case -u RKT_EXPORTED
+rkt_check "-u NAME: not exported" rkt_says "exported unset handed a b"
+in_a_case -i
+rkt_check "-i: and nothing exported but what is given" \
+  rkt_says "exported unset unset a b [one two words] in other"
+rkt_check "the spec's own are its own still" test "$spec_own$i$-" = "the spec'sthe spec's$-"
+
+# shellcheck disable=SC2329 # run in the fork
+rkt_ends() { set -e; trap 'echo "its trap"' EXIT; false; echo "went on"; }
+rkt_fork "$rkt_tmp" -- rkt_ends
+after="$-"
+rkt_check "set -e ends it at a failing command, its EXIT trap run, its status back, the spec's set -e kept" \
+  eval 'ended 1 "its trap" && [[ "$after" == *e* ]]'
+if rkt_fork "$rkt_tmp" -- rkt_ends; then :; fi
+rkt_check "called where bash ignores set -e: refused, running nothing" \
+  eval 'test "$rkt_status" = 70 && rkt_says "called where bash ignores set -e" && rkt_not_says "its trap"'
+
+# shellcheck disable=SC2329 # run in the fork
+rkt_traced() { echo "one"; set +x; echo "two"; }
+rkt_fork "$rkt_tmp" SHELLOPTS=xtrace -- rkt_traced
+rkt_check "SHELLOPTS=xtrace: traced from its first command" eval 'rkt_says "+ rkt_traced" && rkt_says "+ echo one" && rkt_not_says "+ echo two"'
+
+mkdir "$rkt_tmp/own-id"
+printf '#!/bin/dash\necho "the id of the case"\n' >"$rkt_tmp/own-id/id"
+chmod +x "$rkt_tmp/own-id/id"
+rkt_fork "$rkt_tmp" PATH="$rkt_tmp/own-id:/usr/bin:/bin" -- id -u
+rkt_check "another tool a case has on PATH: that one" ended 0 "the id of the case"
+
+# shellcheck disable=SC2329 # run in the fork
+rkt_finds() {
+  found="$(type -P security)" || found="none"
+  [ "$found" = none ] || "$found" list-keychains -d user
+  security list-keychains -d user || echo "by name $?"
+}
+: >"$rkt_real_starts"
+login="$rkt_tmp/keychains/login.keychain-db"
+for folder in fakebin linked; do
+  rm -f "${rkt_tmp:?}/logs/security"
+  rkt_fork "$rkt_tmp" PATH="$rkt_tmp/$folder:/bin" -- rkt_finds
+  rkt_check "security where PATH has the spec's own ($folder): a function, by its path and its name" \
+    eval 'ended 0 "    \"$login\"
+    \"$login\"" && test "$(rkt_calls security)" = 2'
+done
+rkt_fork "$rkt_tmp" PATH="$other:$fakebin:/bin" -- rkt_finds
+rkt_check "security where PATH has another first: that one, by its path and its name" \
+  ended 0 "another security: list-keychains -d user
+another security: list-keychains -d user"
+rkt_fork "$rkt_tmp" PATH="$rkt_tmp/empty" -- rkt_finds
+rkt_check "security nowhere on PATH: not found (127)" rkt_says "by name 127"
+refused="in-fork.sh: the case would have run this machine's own"
+for folder in /usr/bin "$rkt_tmp/led"; do
+  rkt_fork "$rkt_tmp" PATH="$folder:/bin" -- rkt_finds
+  rkt_check "security where PATH has this machine's, or a link that may be to it (${folder##*/}): never run, by its path or its name" \
+    ended 0 "$refused security
+$refused security
+by name 70"
+done
+# shellcheck disable=SC2329 # run in the fork
+rkt_real_codesign() { codesign --force --sign "An Identity" "$rkt_tmp/adhoc" || echo "identity $?"; codesign --force --sign - "$rkt_tmp/adhoc"; }
+cp /usr/bin/true "$rkt_tmp/adhoc"
+rkt_fork "$rkt_tmp" PATH=/usr/bin:/bin -- rkt_real_codesign
+rkt_check "codesign where PATH has this machine's: run ad hoc, never with an identity" ended 0 "$refused codesign
+identity 70
+$rkt_tmp/adhoc: replacing existing signature"
+
+# The real one signs ad hoc, with no key, beside the stand-in.
+# shellcheck disable=SC2329 # run in the fork
+rkt_codesigns() { codesign --force --sign "$RKT_PIN" --timestamp=none "$rkt_tmp/file"; }
+cp /usr/bin/true "$rkt_tmp/file"
+cp "$rkt_tmp/file" "$rkt_tmp/file.before"
+rkt_fork "$rkt_tmp" PATH="$fakebin:/bin" -- rkt_codesigns
+rkt_check "codesign: logged, the file left as it was" \
+  eval 'test "$(rkt_calls codesign)" = 1 && cmp -s "$rkt_tmp/file" "$rkt_tmp/file.before"'
+real_status=0
+real_said="$(/usr/bin/codesign --force --sign - --timestamp=none "$rkt_tmp/file" 2>&1)" || real_status=$?
+rkt_check "...its status and words the real one's of a file already signed" ended "$real_status" "$real_said"
+
+# Read alone, under the sandbox's HOME, where the list names its own keychain.
+rkt_sandbox_home
+real_list="$(/usr/bin/security list-keychains -d user)"
+named="${real_list#*\"}"
+printf '%s\n' "${named%\"*}" >"$RKT_KEYCHAIN_LIST"
+rkt_check "security's search list: written as the real one writes it" \
+  eval 'test -n "$named" && test "$(security list-keychains -d user)" = "$real_list"'
+
+rkt_done in-fork-spec

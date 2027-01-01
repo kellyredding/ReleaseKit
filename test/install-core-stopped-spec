@@ -34,6 +34,8 @@ rkt_fork_dir="" rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
 
 for b in aaa bbb bbb-again ccc ddd fff; do build "$b"; done
 build eee adhoc
+# The kept copy of one is then 600 as it is made, as the installer would set it.
+chmod 600 "$builds"/*/"$asset"
 
 # What every installer here calls beside its tools: the stand-in release identity.
 signed="$rkt_tmp/signed.sh"
@@ -56,6 +58,18 @@ codesign() {
     rkt_real /usr/bin/perl "$@"
   fi
 }
+# rkt_tool, for the two forms it would start the real tool for: a link into a
+# folder, which takes its whole path, and the chmod of the kept archive, a second
+# name for the work folder's, left out where it is 600 already.
+rkt_does() {
+  if [ "$1" = ln ]; then
+    case "$#${!#}" in 3*/) set -- ln "$2" "$3${2##*/}" ;; esac
+  elif [ "$1 $2" = "chmod 600" ] && [ "$3" = "$RK_ASSET" ] && [ "$(rkt_tool stat -f %Lp "$3")" = 600 ]; then
+    set -- chmod 600 "${@:4}"
+  fi
+  rkt_tool "$@"
+}
+chmod() { rkt_does chmod "$@"; }
 EOF
 } >"$signed"
 
@@ -75,7 +89,7 @@ rkt_step() {
   case "$rkt_every $tool ${!#} " in
     1*/.example-tool/packages* | 1*/installed-manifest.json* | " mv "*/.example-tool/packages* | " mv "*/installed-manifest.json*) ;;
     *" cp "*/.next/install.sh* | *" rm "*/.last/install.sh* | *" rmdir "*/.last*) ;;
-    *) rkt_tool "$tool" "$@"; return ;;
+    *) rkt_does "$tool" "$@"; return ;;
   esac
   read -r n <"$HOME/../steps"
   n=$((n + 1))
@@ -96,7 +110,7 @@ rkt_step() {
     heard 15 "$n"
     echo "$said" >"$HOME/../beside-said"
   fi
-  rkt_tool "$tool" "$@"
+  rkt_does "$tool" "$@"
 }
 EOF
 } >"$stops"

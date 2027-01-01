@@ -87,6 +87,7 @@ fresh 'rk_disclosure_kinds() {' \
   '  rk_disclosure_tailnets "tailnet" "(?i)([a-z0-9-]+\.)*example"' \
   '  rk_disclosure_clouds "cloud" "1{12}" "metadata\.internal" "10\.0\.0\.0/8" "a[r]n:example:"' \
   '  rk_disclosure_machine_names "this machine"' \
+  '  rk_disclosure_tokens "API token" "gh[p]_x{20}"' \
   '}'
 
 b=Ab3dEf6hIj9kLm2nOp5q gh=gh sk=sk xox=xox
@@ -117,6 +118,21 @@ leaves "API token" "a placeholder" 'sk-ant-... ghp_... github_pat_<token> sk-ant
 leaves "API token" "...of the newer ones" 'ghs_APPID_JWT ghs_1234567_<jwt> ghs_1234567_... xapp-<token> xwfp-...'
 leaves "API token" "a longer name that ends like a chat service's" 'myxapp-0123456789-abcdef wxwfp-0123456789-abcdef'
 leaves "API token" "the pattern for one" 'gh[a-z]_([0-9]+_)?[a-z0-9]{20,} github_pat_[a-z0-9_]{20,} (xox[a-z]|xapp|xwfp)-[a-z0-9-]{10,}'
+# A "_" or a percent code hides where a word starts, as a line break written out does.
+for lead in _ %0A %0a %3D %3d %22; do
+  for each in "a ghp one|${gh}p_$b$b" "a gho one|${gh}o_$b$b" "a ghu one|${gh}u_$b$b" "a ghs one|${gh}s_$b$b" \
+    "a ghr one|${gh}r_$b$b" "a GitHub app's|${gh}s_1234567_$b$b.$b" \
+    "a fine-grained GitHub one|${gh/%h/it}hub_pat_11$b${b:0:2}_$b$b$b" "an sk- one|${sk}-ant-$b$b" \
+    "a chat service's|${xox}b-0123456789-abcdef" "...its app's|xa""pp-1-A0123456789-abcdef" \
+    "...its workflow's|xw""fp-0123456789-abcdef"; do
+    finds "API token" "${each%%|*}, right after $lead" "x$lead${each#*|}"
+  done
+  leaves "API token" "what is fine, right after $lead" "x$lead${gh}p_xxxxxxxxxxxxxxxxxxxx"
+  leaves "API token" "classes in a style sheet, right after $lead" \
+    "x${lead}sk-fading-circle-before-after ${lead}sk-circle12-and-a-child-of-it"
+  leaves "API token" "longer words, right after $lead" \
+    "x${lead}task-force-of-twenty-people ${lead}disk-0123456789-0123456789 ${lead}myxapp-0123456789-abcdef"
+done
 
 p=PRIV e=----- of='ATE KEY'
 for which in "" "RSA " "EC " "OPENSSH " "ENCRYPTED "; do finds "private key" "a ${which}one" "${e}BEGIN $which$p$of$e"; done
@@ -185,6 +201,10 @@ finds "cloud: resource name" "...and" "old_${r}n:aws:s3:::x"
 finds "cloud: resource name" "...and a quote escaped in a link" "https://example.com/?q=%22${r}n:aws:s3:::x%22"
 leaves "cloud: resource name" "what is fine, after each of them too" 'arn:example:x \narn:example:x \tarn:example:x old_arn:example:x %22arn:example:x'
 leaves "cloud: resource name" "a word that ends like one" 'warn::shout learn:more: barn:red: \nbarn:red: \nlearn:more:'
+for code in %2F %3A %2f %22; do
+  leaves "cloud: resource name" "what is fine, after $code" "x${code}arn:example:x"
+  finds "cloud: resource name" "one that isn't, after $code" "x$code${r}n:aws:s3:::x"
+done
 finds "cloud: internal host" "one" "db.acme.internal"
 finds "cloud: internal host" "...of each ending" "wiki.corp"
 finds "cloud: internal host" "...and" "http://intranet.intranet/"

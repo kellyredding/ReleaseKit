@@ -99,7 +99,7 @@ rk_disclosure_op_accounts() { rkd_named "$1" '[a-z0-9_.-]+' '\.1passw[o]rd\.(com
 # then part of the find, so each ALLOWED may have it too.
 rkd_led() {
   local allow allowed=()
-  for allow in "${@:4}"; do allowed+=("(?:$2)?(?:$allow)"); done
+  for allow in "${@:4}"; do allowed+=("(?i:$2)?(?:$allow)"); done
   rk_disclosure_kind "$1" "" "(\\b|$2)$3" ${allowed[@]+"${allowed[@]}"}
 }
 
@@ -157,7 +157,7 @@ rkd_tokens="" rkd_keys=""
 # the app's number and a "_" before the rest.
 rk_disclosure_tokens() {
   rkd_tokens=1
-  rkd_led "$1" '\\[nrt]' \
+  rkd_led "$1" '_|%[0-9a-f]{2}|\\[nrt]' \
     '(sk-[a-z0-9_-]{20,}|gh[a-z]_([0-9]+_)?[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|(xox[a-z]|xapp|xwfp)-[a-z0-9-]{10,})' \
     'sk(-[a-z]{1,14}[0-9]{0,5})+' "${@:2}"
   rkd_reads[${#rkd_reads[@]} - 1]=secret

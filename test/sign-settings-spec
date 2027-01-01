@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
-# What signing reads of the app: sign.sh's bundles, hardened runtime and
-# entitlements; signing-env.sh's pin, certificate and the names install.app.sh
-# shares, from a vendored copy too, and its waits and hooks for an app's own
-# script; and signing-identity. op, security and codesign are fakes (codesign
-# signs ad hoc), PATH holds nothing else but the system's, and HOME is a
+# shellcheck disable=SC2016,SC2034 # each eval'd check, and each script handed to a fork, is expanded when it runs; the RK_ names are the scripts' to read
+# What signing reads of the app, under /bin/bash and this bash: sign.sh's
+# bundles, hardened runtime and entitlements; signing-env.sh's pin, certificate
+# and the names install.app.sh shares, from a vendored copy too, and its waits
+# and hooks for an app's own script; and signing-identity. op, security and
+# codesign are fakes, PATH holds nothing else but the system's, and HOME is a
 # sandbox, so no case reaches 1Password or a keychain, and this machine's
 # search list stays as it is. The setup is lib/sign-setup.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-settings-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves sign-settings-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
+echo "$rkt_bash"
+
+# Bundles are signed under /bin/bash alone, as sign.sh run as a program has
+# always been here: looking through one starts programs no fork spares.
+bundles_here() { [ "${RKT_HALF:-}" != own ]; }
 
 # --- Bundles ----------------------------------------------------------------------
-
-echo "sign.sh, bundles"
 
 # Usage: tiny_plist EXECUTABLE IDENTIFIER PACKAGE-TYPE
 tiny_plist() {
@@ -33,10 +43,9 @@ tiny_plist() {
 }
 
 # A bundle whose executable, helper and framework are copies of a system
-# binary, made fresh for each case. Usage: tiny_bundle DIR
+# binary, and a plain copy beside it. Usage: tiny_bundle DIR
 tiny_bundle() {
   local inner="$1/Contents/Frameworks/Inner.framework"
-  rm -rf "${1:?}"
   mkdir -p "$1/Contents/MacOS" "$1/Contents/Helpers" "$inner/Versions/A/Resources"
   cp /usr/bin/true "$1/Contents/MacOS/Tiny"
   cp /usr/bin/true "$1/Contents/Helpers/tiny-helper"
@@ -46,91 +55,162 @@ tiny_bundle() {
   ln -s Versions/Current/Resources "$inner/Resources"
   tiny_plist Tiny com.example.sample-tool.tiny APPL >"$1/Contents/Info.plist"
   tiny_plist Inner com.example.sample-tool.inner FMWK >"$inner/Versions/A/Resources/Info.plist"
-  cp /usr/bin/true "$rkt_tmp/plain"
+  cp /usr/bin/true "${1%/*}/plain"
 }
-bundle="$rkt_tmp/Tiny Thing.app"
-# Usage: sign_bundle [ENV]...: signs the bundle and the plain binary ad hoc,
-# through the fake codesign, which signs for real and logs each call.
+# shellcheck disable=SC2329 # run in the fork
+rkt_rk_sign() {
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$RKT_SCRIPTS/sign.sh"
+  rk_sign "$@"
+}
+# What codesign was asked is what these read: the three bundles signed by
+# sign.sh as a program, over the real codesign, show that it does as asked.
+bundle="$rkt_tmp/asked/Tiny Thing.app"
+tiny_bundle "$bundle"
+# Usage: sign_bundle [NAME=VALUE]...: the bundle and the plain binary, ad hoc.
 sign_bundle() {
-  tiny_bundle "$bundle"
   : >"$rkt_tmp/logs/codesign"
-  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
-    "$scripts/sign.sh" adhoc "$bundle" "$rkt_tmp/plain"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    -- rkt_rk_sign adhoc "$bundle" "${bundle%/*}/plain"
 }
-# The line of the codesign log that signed PATH. Usage: signed_line PATH
-signed_line() { grep -n -- "--sign - .*--timestamp=none $1\$" "$rkt_tmp/logs/codesign" | head -1; }
-flags_of() { codesign -dv "$1" 2>&1 | sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p'; }
-
-sign_bundle
-rkt_check "a bundle: signs" test "$rkt_status" = 0
-rkt_check "a bundle: verifies with its nested code" codesign --verify --deep --strict "$bundle"
-helper_at="$(signed_line "$bundle/Contents/Helpers/tiny-helper" | cut -d: -f1)"
-inner_at="$(signed_line "$bundle/Contents/Frameworks/Inner.framework" | cut -d: -f1)"
-inner_bin_at="$(signed_line "$bundle/Contents/Frameworks/Inner.framework/Versions/A/Inner" | cut -d: -f1)"
-bundle_at="$(signed_line "$bundle" | cut -d: -f1)"
-rkt_check "a bundle: inside-out, the helper before the bundle" test "${helper_at:-99}" -lt "${bundle_at:-0}"
-rkt_check "a bundle: inside-out, a framework's binary before the framework" test "${inner_bin_at:-99}" -lt "${inner_at:-0}"
-rkt_check "a bundle: inside-out, the framework before the bundle" test "${inner_at:-99}" -lt "${bundle_at:-0}"
-rkt_check "a bundle: its own executable is signed with it, not alone" test -z "$(signed_line "$bundle/Contents/MacOS/Tiny")"
-rkt_check "a bundle: no link is signed" test -z "$(signed_line "$bundle/Contents/Frameworks/Inner.framework/Inner")"
-rkt_check "a bundle: a loose piece is named under the prefix" \
-  grep -q -- "--identifier com.example.sample-tool.tiny-helper --sign" "$rkt_tmp/logs/codesign"
-codesign -dv "$bundle" >"$rkt_tmp/out" 2>&1 || true
-rkt_check "a bundle: signed as its CFBundleIdentifier" rkt_says "Identifier=com.example.sample-tool.tiny"
-rkt_check "a bundle: no hardened runtime by default" test "$(flags_of "$bundle")" = "adhoc"
-rkt_check "a bundle: its nested code none by default either" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc"
-rkt_check "a bare binary: no hardened runtime by default" test "$(flags_of "$rkt_tmp/plain")" = "adhoc"
+# Signs a new bundle in DIR and its plain binary through sign.sh as a program
+# and the fake codesign, which signs for real and logs each call.
+# Usage: sign_for_real DIR [NAME=VALUE]...
+sign_for_real() {
+  local dir="$1"
+  shift
+  tiny_bundle "$dir/Tiny Thing.app"
+  : >"$rkt_tmp/logs/codesign"
+  rkt_own "$rkt_tmp" PATH="$fakebin:$program_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    -- "$scripts/sign.sh" adhoc "$dir/Tiny Thing.app" "$dir/plain"
+}
+# The line of the codesign log that signed PATH, its number first, as grep -n
+# gives it. Usage: signed_line PATH
+signed_line() {
+  local line n=0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    case "$line" in *"--sign - "*"--timestamp=none $1") echo "$n:$line"; return 0 ;; esac
+  done <"$rkt_tmp/logs/codesign"
+}
+flags_of() { /usr/bin/codesign -dv "$1" 2>&1 | sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p'; }
+# runtime where PATH was signed with the hardened runtime, adhoc where without,
+# nothing where it wasn't signed. Usage: asked_of PATH
+asked_of() {
+  case "$(signed_line "$1")" in *"--options runtime "*) echo runtime ;; ?*) echo adhoc ;; esac
+}
+helper_of() { echo "$1/Contents/Helpers/tiny-helper"; }
 
 mkdir -p "$rkt_tmp/root"
 : >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root"
-rkt_check "a releasekit.conf without the setting: no hardened runtime" test "$(flags_of "$bundle")" = "adhoc"
-printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root"
-rkt_check "hardened_runtime=bundles: the bundle has it" test "$(flags_of "$bundle")" = "adhoc,runtime"
-rkt_check "hardened_runtime=bundles: its nested code too" test "$(flags_of "$bundle/Contents/Helpers/tiny-helper")" = "adhoc,runtime"
-rkt_check "hardened_runtime=bundles: the bare binary hasn't" test "$(flags_of "$rkt_tmp/plain")" = "adhoc"
-printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root"
-rkt_check "hardened_runtime=all: the bare binary has it too" test "$(flags_of "$rkt_tmp/plain")" = "adhoc,runtime"
-printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root"
-rkt_check "hardened_runtime=none: the bundle has none" test "$(flags_of "$bundle")" = "adhoc"
-echo "sign.sh, entitlements"
-
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
   '<plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>' \
   >"$rkt_tmp/root/jit.entitlements"
 printf 'not a property list\n' >"$rkt_tmp/root/broken.entitlements"
-has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q 'com.apple.security.cs.allow-jit'; }
+has_jit() { /usr/bin/codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q 'com.apple.security.cs.allow-jit'; }
 lacks_jit() { ! has_jit "$1"; }
-# rk_check_signed, as package and release verification run it, on the bundle.
-# Usage: bundle_verifies [ENV]...
-bundle_verifies() {
-  env PATH="$system_path" RKT_SCRIPTS="$scripts" RK_ROOT="$rkt_tmp/root" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
-    bash -c '. "$RKT_SCRIPTS/settings.sh"; . "$RKT_SCRIPTS/artifacts.sh"; rk_die() { echo "$*" >&2; exit 1; }
-      rk_check_bundle_signed adhoc "$0" com.example.sample-tool.tiny' "$bundle" >"$rkt_tmp/out" 2>&1
+# shellcheck disable=SC2329 # run in the fork
+rkt_verifies() {
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/settings.sh"
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/artifacts.sh"
+  rk_die() { echo "$*" >&2; exit 1; }
+  rk_check_bundle_signed adhoc "$1" com.example.sample-tool.tiny
+}
+# rk_check_bundle_signed, as package and release verification run it, from
+# SCRIPTS, in DIR, on BUNDLE, the real codesign asked.
+# Usage: verifies DIR SCRIPTS BUNDLE [NAME=VALUE]...
+verifies() {
+  local dir="$1" from="$2" of="$3"
+  shift 3
+  rkt_fork "$dir" PATH="$system_path" RKT_SCRIPTS="$from" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" -- rkt_verifies "$of"
 }
 tiny_jit="com.example.sample-tool.tiny=jit.entitlements com.example.sample-tool.tiny-helper=jit.entitlements"
+signed_plain="$rkt_tmp/signed-plain/Tiny Thing.app"
+signed_runtime="$rkt_tmp/signed-runtime/Tiny Thing.app"
+signed_jit="$rkt_tmp/signed-jit/Tiny Thing.app"
+
+if bundles_here; then
+  echo "sign.sh, bundles"
+
+  sign_for_real "${signed_plain%/*}"
+  rkt_check "a bundle: signs" test "$rkt_status" = 0
+  rkt_check "a bundle: verifies with its nested code" /usr/bin/codesign --verify --deep --strict "$signed_plain"
+  helper_at="$(signed_line "$(helper_of "$signed_plain")" | cut -d: -f1)"
+  inner_at="$(signed_line "$signed_plain/Contents/Frameworks/Inner.framework" | cut -d: -f1)"
+  inner_bin_at="$(signed_line "$signed_plain/Contents/Frameworks/Inner.framework/Versions/A/Inner" | cut -d: -f1)"
+  bundle_at="$(signed_line "$signed_plain" | cut -d: -f1)"
+  rkt_check "a bundle: inside-out, the helper before the bundle" test "${helper_at:-99}" -lt "${bundle_at:-0}"
+  rkt_check "a bundle: inside-out, a framework's binary before the framework" test "${inner_bin_at:-99}" -lt "${inner_at:-0}"
+  rkt_check "a bundle: inside-out, the framework before the bundle" test "${inner_at:-99}" -lt "${bundle_at:-0}"
+  rkt_check "a bundle: its own executable is signed with it, not alone" test -z "$(signed_line "$signed_plain/Contents/MacOS/Tiny")"
+  rkt_check "a bundle: no link is signed" test -z "$(signed_line "$signed_plain/Contents/Frameworks/Inner.framework/Inner")"
+  rkt_check "a bundle: a loose piece is named under the prefix" \
+    grep -q -- "--identifier com.example.sample-tool.tiny-helper --sign" "$rkt_tmp/logs/codesign"
+  /usr/bin/codesign -dv "$signed_plain" >"$rkt_tmp/out" 2>&1 || true
+  rkt_check "a bundle: signed as its CFBundleIdentifier" rkt_says "Identifier=com.example.sample-tool.tiny"
+  rkt_check "a bundle: no hardened runtime by default" test "$(flags_of "$signed_plain")" = "adhoc"
+  rkt_check "a bundle: its nested code none by default either" test "$(flags_of "$(helper_of "$signed_plain")")" = "adhoc"
+  rkt_check "a bare binary: no hardened runtime by default" test "$(flags_of "${signed_plain%/*}/plain")" = "adhoc"
+
+  sign_bundle RK_ROOT="$rkt_tmp/root"
+  rkt_check "a releasekit.conf without the setting: no hardened runtime" test "$(asked_of "$bundle")" = adhoc
+  printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
+  sign_for_real "${signed_runtime%/*}" RK_ROOT="$rkt_tmp/root"
+  rkt_check "hardened_runtime=bundles: the bundle has it" \
+    test "$(flags_of "$signed_runtime")/$(asked_of "$signed_runtime")" = "adhoc,runtime/runtime"
+  rkt_check "hardened_runtime=bundles: its nested code too" \
+    test "$(flags_of "$(helper_of "$signed_runtime")")/$(asked_of "$(helper_of "$signed_runtime")")" = "adhoc,runtime/runtime"
+  rkt_check "hardened_runtime=bundles: the bare binary hasn't" \
+    test "$(flags_of "${signed_runtime%/*}/plain")/$(asked_of "${signed_runtime%/*}/plain")" = "adhoc/adhoc"
+  rkt_check "entitlements: none named, none given" eval '! grep -q -- --entitlements "$rkt_tmp/logs/codesign"'
+  verifies "$rkt_tmp" "$scripts" "$signed_runtime" RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
+  rkt_check "entitlements: a bundle signed without them is refused" test "$rkt_status" != 0
+  rkt_check "entitlements: a bundle signed without them is refused, naming the file" \
+    rkt_says "Tiny Thing.app is not signed with the entitlements in $rkt_tmp/root/jit.entitlements"
+  printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
+  sign_bundle RK_ROOT="$rkt_tmp/root"
+  rkt_check "hardened_runtime=all: the bare binary has it too" test "$(asked_of "${bundle%/*}/plain")" = runtime
+  printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
+  sign_bundle RK_ROOT="$rkt_tmp/root"
+  rkt_check "hardened_runtime=none: the bundle has none" test "$(asked_of "$bundle")" = adhoc
+
+  echo "sign.sh, entitlements"
+
+  printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
+  sign_for_real "${signed_jit%/*}" RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
+  rkt_check "entitlements: signs" test "$rkt_status" = 0
+  rkt_check "entitlements: the bundle carries them" has_jit "$signed_jit"
+  rkt_check "entitlements: the helper named for them carries them" has_jit "$(helper_of "$signed_jit")"
+  rkt_check "entitlements: a framework not named has none" lacks_jit "$signed_jit/Contents/Frameworks/Inner.framework"
+  rkt_check "entitlements: given with the hardened runtime" grep -q -- "--options runtime --entitlements $rkt_tmp/root/jit.entitlements --sign - .*Tiny Thing.app\$" "$rkt_tmp/logs/codesign"
+  verifies "$rkt_tmp" "$scripts" "$signed_jit" RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
+  rkt_check "entitlements: verification holds the bundle to them" test "$rkt_status" = 0
+  sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
+  rkt_check "entitlements for code signed without the hardened runtime: exits 2" test "$rkt_status" = 2
+  rkt_check "entitlements for code signed without the hardened runtime: says so" \
+    rkt_says "RK_ENTITLEMENTS gives entitlements to com.example.sample-tool.plain, but nothing signed here is that, with the hardened runtime (hardened_runtime=bundles)"
+  rkt_check "entitlements refused: nothing was signed" eval '! grep -q -- --sign "$rkt_tmp/logs/codesign"'
+  printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
+  sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
+  rkt_check "entitlements for a bare binary, hardened_runtime=all: given with the hardened runtime, to it alone" \
+    eval 'test "$rkt_status" = 0 && grep -q -- "--options runtime --entitlements $rkt_tmp/root/jit.entitlements --identifier com.example.sample-tool.plain --sign - --timestamp=none ${bundle%/*}/plain\$" "$rkt_tmp/logs/codesign" \
+      && test "$(grep -c -- --entitlements "$rkt_tmp/logs/codesign")" = 1'
+
+  : >"$RKT_HOOKS"
+  rkt_keychains_reset
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
+    -- . "$driver" op "$bundle" "$rkt_tmp/stand-in"
+  rkt_check "a bundle with the release identity: signs" test "$rkt_status" = 0
+  rkt_check "a bundle with the release identity: through the throwaway keychain" \
+    grep -q -- "--keychain .*--timestamp=none $bundle\$" "$rkt_tmp/logs/codesign"
+  rkt_check "a bundle with the release identity: one signing, reported once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
+fi
+
+echo "sign.sh, what it refuses of the app's settings"
 
 printf 'hardened_runtime=bundles\n' >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
-rkt_check "entitlements: signs" test "$rkt_status" = 0
-rkt_check "entitlements: the bundle carries them" has_jit "$bundle"
-rkt_check "entitlements: the helper named for them carries them" has_jit "$bundle/Contents/Helpers/tiny-helper"
-rkt_check "entitlements: a framework not named has none" lacks_jit "$bundle/Contents/Frameworks/Inner.framework"
-rkt_check "entitlements: given with the hardened runtime" grep -q -- "--options runtime --entitlements $rkt_tmp/root/jit.entitlements --sign - .*Tiny Thing.app\$" "$rkt_tmp/logs/codesign"
-rkt_check "entitlements: verification holds the bundle to them" bundle_verifies RK_ENTITLEMENTS="$tiny_jit"
-sign_bundle RK_ROOT="$rkt_tmp/root"
-rkt_check "entitlements: none named, none given" eval '! grep -q -- --entitlements "$rkt_tmp/logs/codesign"'
-rkt_check "entitlements: a bundle signed without them is refused" eval '! bundle_verifies RK_ENTITLEMENTS="$tiny_jit"'
-rkt_check "entitlements: a bundle signed without them is refused, naming the file" \
-  rkt_says "Tiny Thing.app is not signed with the entitlements in $rkt_tmp/root/jit.entitlements"
-sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
-rkt_check "entitlements for code signed without the hardened runtime: exits 2" test "$rkt_status" = 2
-rkt_check "entitlements for code signed without the hardened runtime: says so" \
-  rkt_says "RK_ENTITLEMENTS gives entitlements to com.example.sample-tool.plain, but nothing signed here is that, with the hardened runtime (hardened_runtime=bundles)"
-rkt_check "entitlements refused: nothing was signed" eval '! grep -q -- --sign "$rkt_tmp/logs/codesign"'
 sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.tiny"
 rkt_check "entitlements, a word that isn't IDENTIFIER=PLIST: exits 2" test "$rkt_status" = 2
 rkt_check "entitlements, a word that isn't IDENTIFIER=PLIST: says so" rkt_says "RK_ENTITLEMENTS takes IDENTIFIER=PLIST words"
@@ -139,9 +219,6 @@ rkt_check "entitlements, a file that isn't a property list: refused" rkt_says "w
 printf 'hardened_runtime=none\n' >"$rkt_tmp/root/releasekit.conf"
 sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="$tiny_jit"
 rkt_check "entitlements with hardened_runtime=none: exits 2, never signing without them" test "$rkt_status" = 2
-printf 'hardened_runtime=all\n' >"$rkt_tmp/root/releasekit.conf"
-sign_bundle RK_ROOT="$rkt_tmp/root" RK_ENTITLEMENTS="com.example.sample-tool.plain=jit.entitlements"
-rkt_check "entitlements for a bare binary, hardened_runtime=all: carried" eval 'test "$rkt_status" = 0 && has_jit "$rkt_tmp/plain"'
 
 printf 'hardened_runtime=always\n' >"$rkt_tmp/root/releasekit.conf"
 sign_bundle RK_ROOT="$rkt_tmp/root"
@@ -150,11 +227,16 @@ rkt_check "a hardened_runtime it doesn't know: names the line" rkt_says "release
 
 # settings.sh's own reading of TEXT as the conf: rk_settings_check's refusal
 # and status, then rk_setting's hardened_runtime, in out. Usage: settings_of TEXT
+# shellcheck disable=SC2329 # run in the fork
+rkt_settings() {
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/settings.sh"
+  rk_settings_check spec "$1" || echo "status $?"
+  echo "hardened_runtime=$(rk_setting hardened_runtime "$1")"
+}
 settings_of() {
   printf '%b' "$1" >"$rkt_tmp/root/releasekit.conf"
-  env PATH="$system_path" RKT_SCRIPTS="$scripts" bash -c '. "$RKT_SCRIPTS/settings.sh"
-    rk_settings_check spec "$0" || echo "status $?"; echo "hardened_runtime=$(rk_setting hardened_runtime "$0")"' \
-    "$rkt_tmp/root" >"$rkt_tmp/out" 2>&1
+  rkt_fork "$rkt_tmp" PATH="$system_path" -- rkt_settings "$rkt_tmp/root"
 }
 settings_of 'hardened_runtime=all=x\n'
 rkt_check "a value holding =: refused, naming the line" grep -qxF "spec: releasekit.conf: not a setting: hardened_runtime=all=x" "$rkt_tmp/out"
@@ -168,30 +250,28 @@ settings_of 'hardened_runtime=bundles\nhardened_runtime=all\n'
 rkt_check "a setting twice: both taken, the last wins" eval 'rkt_not_says status && grep -qxF hardened_runtime=all "$rkt_tmp/out"'
 
 mkdir -p "$rkt_tmp/Not A Bundle"
-rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/Not A Bundle"
+rkt_fork "$rkt_tmp" PATH="$system_path" RK_BINARY_ID_PREFIX=x -- rkt_rk_sign adhoc "$rkt_tmp/Not A Bundle"
 rkt_check "sign.sh refuses a folder that isn't a .app" rkt_says "sign.sh: not a binary or a .app bundle"
 ln -s "$bundle" "$rkt_tmp/Linked.app"
-rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/Linked.app"
+rkt_fork "$rkt_tmp" PATH="$system_path" RK_BINARY_ID_PREFIX=x -- rkt_rk_sign adhoc "$rkt_tmp/Linked.app"
 rkt_check "sign.sh refuses a link to a bundle" rkt_says "sign.sh: not a binary or a .app bundle"
-
-tiny_bundle "$bundle"
-cp /usr/bin/true "$rkt_tmp/stand-in"
-: >"$RKT_HOOKS"
-rkt_keychains_reset
-rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
-  bash "$driver" op "$bundle" "$rkt_tmp/stand-in"
-rkt_check "a bundle with the release identity: signs" test "$rkt_status" = 0
-rkt_check "a bundle with the release identity: through the throwaway keychain" \
-  grep -q -- "--keychain .*--timestamp=none $bundle\$" "$rkt_tmp/logs/codesign"
-rkt_check "a bundle with the release identity: one signing, reported once" test "$(grep -c '^key done' "$RKT_HOOKS")" = 1
 
 # --- signing-env.sh -------------------------------------------------------------
 
 echo "signing-env.sh"
 
+# Sources RKT_SCRIPTS' signing-env.sh, as an app's script does, then runs SCRIPT.
+# Usage, in a fork: rkt_env SCRIPT [ARG]...
+# shellcheck disable=SC2329 # run in the fork
+rkt_env() {
+  rkt_then="$1"
+  shift
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  eval "$rkt_then"
+}
 pin_case() { # pin
-  rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" RKT_PIN_VALUE="$1" bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1="$RKT_PIN_VALUE"; rk_require_pin test'
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_PIN_VALUE="$1" -- rkt_env 'RK_RELEASE_SHA1="$RKT_PIN_VALUE"; rk_require_pin test'
 }
 pin_case ""
 rkt_check "rk_require_pin refuses an empty pin" test "$rkt_status" = 2
@@ -200,8 +280,7 @@ pin_case "ab:cd"
 rkt_check "rk_require_pin refuses a malformed pin" rkt_says "not a SHA-1"
 pin_case "$(printf '%040d' 0)"
 rkt_check "rk_require_pin takes a SHA-1" test "$rkt_status" = 0
-rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c \
-  'RK_PIN_WHERE="THE_PIN in bin/lib/settings.sh"; . "$RKT_SCRIPTS/signing-env.sh"; RK_RELEASE_SHA1=""; rk_require_pin test'
+rkt_fork "$rkt_tmp" PATH="$system_path" RK_PIN_WHERE="THE_PIN in bin/lib/settings.sh" -- rkt_env 'RK_RELEASE_SHA1=""; rk_require_pin test'
 rkt_check "rk_require_pin names where the app keeps its pin" rkt_says "THE_PIN in bin/lib/settings.sh is empty"
 
 # RK_CERTIFICATE: a DER certificate made here for the run, its SHA-1 the pin.
@@ -213,8 +292,8 @@ der_sha1="$(shasum -a 1 "$certs/root/certificates/release.der" | cut -d' ' -f1 |
 printf 'not a certificate\n' >"$certs/root/certificates/text.der"
 # Usage: certificate_case CERTIFICATE [SHA1]: rk_require_pin under RK_ROOT, then the pin and where it is.
 certificate_case() {
-  rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" RK_CERTIFICATE="$1" RK_RELEASE_SHA1="${2:-}" bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; rk_require_pin test; rk_require_pin again; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
+  rkt_fork "$rkt_tmp" PATH="$system_path" RK_ROOT="$certs/root" RK_CERTIFICATE="$1" RK_RELEASE_SHA1="${2:-}" -- rkt_env \
+    'rk_require_pin test; rk_require_pin again; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
 }
 certificate_case certificates/release.der
 rkt_check "RK_CERTIFICATE: the pin is the DER's SHA-1, upper case, and asking again agrees" \
@@ -229,7 +308,7 @@ rkt_check "RK_CERTIFICATE not DER: exits 2, saying so" \
 certificate_case certificates/release.der "$der_sha1"
 rkt_check "RK_CERTIFICATE and RK_RELEASE_SHA1 both set by the app: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "the app sets both RK_CERTIFICATE (certificates/release.der) and RK_RELEASE_SHA1"'
-rkt_run "$rkt_tmp" env RKT_SCRIPTS="$scripts" bash -c '. "$RKT_SCRIPTS/signing-env.sh"; echo "where=$RK_PIN_WHERE"'
+rkt_fork "$rkt_tmp" PATH="$system_path" -- rkt_env 'echo "where=$RK_PIN_WHERE"'
 rkt_check "no RK_CERTIFICATE: RK_PIN_WHERE as before" rkt_says "where=RK_RELEASE_SHA1 in the app's settings"
 # Set once, in an assembled installer's install.app.sh, where bin/assemble
 # reads it: signing reads it there when the app's settings pin nothing.
@@ -237,8 +316,8 @@ printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_CERTIFICATE=certificates/release.der' 
 # Usage: installer_certificate_case [NAME=VALUE]...: as certificate_case, the
 # app's settings as given.
 installer_certificate_case() {
-  rkt_run "$rkt_tmp" env -u RK_CERTIFICATE -u RK_RELEASE_SHA1 RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" "$@" bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; rk_require_pin test; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
+  rkt_fork "$rkt_tmp" PATH="$system_path" RK_ROOT="$certs/root" "$@" -- rkt_env \
+    'rk_require_pin test; echo "pin=$RK_RELEASE_SHA1 where=$RK_PIN_WHERE"'
 }
 installer_certificate_case
 rkt_check "RK_CERTIFICATE in install.app.sh alone: the pin is its DER's SHA-1, and RK_PIN_WHERE names it" \
@@ -254,8 +333,7 @@ rkt_check "a SHA-1 pin in the app's settings: install.app.sh's certificate not r
 # The names install.app.sh shares, RK_TOOL among them, read there too, so
 # sign.sh and an app's own signing script get them.
 shared_case() {
-  rkt_run "$rkt_tmp" env -u RK_TOOL RKT_SCRIPTS="$scripts" RK_ROOT="$certs/root" "$@" bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; echo "tool=$RK_TOOL signing=$RK_SIGNING_NAME"'
+  rkt_fork "$rkt_tmp" PATH="$system_path" RK_ROOT="$certs/root" "$@" -- rkt_env 'echo "tool=$RK_TOOL signing=$RK_SIGNING_NAME"'
 }
 shared_case
 rkt_check "RK_TOOL in install.app.sh alone: signing-env.sh reads it there, the signing's name after it" \
@@ -275,20 +353,34 @@ rm -f "${certs:?}/root/install.app.sh" "${certs:?}/root/releasekit.conf"
 # directory, here another app's, whose install.app.sh names another tool.
 # RK_ROOT, when set, still wins; ReleaseKit's own checkout reads nothing.
 vendored="$rkt_tmp/vendored-app" other_app="$rkt_tmp/other-app"
+vendored_scripts="$vendored/vendor/ReleaseKit/scripts"
 mkdir -p "$vendored/vendor/ReleaseKit" "$vendored/bin" "$other_app"
-cp -R "$scripts" "$vendored/vendor/ReleaseKit/scripts"
+cp -R "$scripts" "$vendored_scripts"
 printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_DISPLAY_NAME="Sample Tool"' >"$vendored/install.app.sh"
 printf '%s\n' 'RK_TOOL="other-tool"' >"$other_app/install.app.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '[ -z "${RKT_OWN_TOOL:-}" ] || RK_TOOL="$RKT_OWN_TOOL"' \
   '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/signing-env.sh"' \
   'echo "tool=${RK_TOOL:-} name=${RK_DISPLAY_NAME:-} signing=$RK_SIGNING_NAME"' >"$vendored/bin/build-release"
 chmod +x "$vendored/bin/build-release"
+# shellcheck disable=SC2329 # run in the fork
+rkt_build_release() {
+  set -euo pipefail
+  [ -z "${RKT_OWN_TOOL:-}" ] || RK_TOOL="$RKT_OWN_TOOL"
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  echo "tool=${RK_TOOL:-} name=${RK_DISPLAY_NAME:-} signing=$RK_SIGNING_NAME"
+}
 # Usage: own_script DIR [NAME=VALUE]...: the app's script, run from DIR in an
-# environment of nothing else.
+# environment of nothing else; own_program runs it as the program it is.
 own_script() {
   local dir="$1"
   shift
-  rkt_run "$dir" env -i PATH="$system_path" "$@" "$vendored/bin/build-release"
+  rkt_fork "$dir" -i PATH="$system_path" RKT_SCRIPTS="$vendored_scripts" "$@" -- rkt_build_release
+}
+own_program() {
+  local dir="$1"
+  shift
+  rkt_own "$dir" -i PATH="$program_path" "$@" -- "$vendored/bin/build-release"
 }
 own_script "$other_app"
 rkt_check "vendored, no RK_ROOT, run from another app: the names its own app's install.app.sh shares, the signing named after it" \
@@ -304,14 +396,21 @@ rkt_check "vendored, no RK_ROOT, RK_TOOL the same in the script's settings: pass
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
 own_script "$rkt_tmp" RKT_OWN_TOOL=other-tool
 rkt_check "vendored, no RK_ROOT, RK_TOOL another name in the script's settings: refused, naming both" \
-  eval 'test "$rkt_status" = 2 && rkt_says "bin/build-release: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
+  eval 'test "$rkt_status" = 2 && rkt_says ": RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
+if rkt_runs_unlooped; then
+  own_program "$other_app"
+  rkt_check "...as a program, every tool it calls one too: the same names" \
+    test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
+  own_program "$rkt_tmp" RKT_OWN_TOOL=other-tool
+  rkt_check "...and the same refusal, naming the script" \
+    eval 'test "$rkt_status" = 2 && rkt_says "bin/build-release: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
+fi
 printf 'installer=own\n' >"$vendored/releasekit.conf"
 own_script "$rkt_tmp"
 rkt_check "vendored, no RK_ROOT, installer=own: install.app.sh isn't read" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool= name= signing="
 rm -f "${vendored:?}/releasekit.conf"
-rkt_run "$vendored" env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash -c \
-  '. "$RKT_SCRIPTS/signing-env.sh"; echo "tool=${RK_TOOL:-} signing=$RK_SIGNING_NAME"'
+rkt_fork "$vendored" -i PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_env 'echo "tool=${RK_TOOL:-} signing=$RK_SIGNING_NAME"'
 rkt_check "ReleaseKit's own checkout, no RK_ROOT: nothing read, even run from an app's root" \
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool= signing="
 
@@ -334,17 +433,15 @@ printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_CERTIFICATE=certificates/release.der' 
 vendored_signs() {
   local dir="$1" from="$2"
   shift 2
-  cp /usr/bin/true "$rkt_tmp/stand-in"
   : >"$RKT_HOOKS"
   : >"$rkt_tmp/logs/codesign"
   rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
   rkt_keychains_reset
-  rkt_run "$dir" env -u RK_ROOT -u RK_CERTIFICATE -u RK_RELEASE_SHA1 PATH="$fakebin:$system_path" \
+  rkt_fork "$dir" PATH="$fakebin:$system_path" \
     RKT_SCRIPTS="$from" RKT_HOOK=remote RKT_HOOK_ARG="" RKT_PIN_SET="" RKT_FOUND_SHA1="$der_sha1" \
-    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+    "${account[@]}" "$@" -- . "$driver" op "$rkt_tmp/stand-in"
 }
 signed_with() { grep -q -- "--sign $1 --timestamp=none $rkt_tmp/stand-in\$" "$rkt_tmp/logs/codesign"; }
-vendored_scripts="$vendored/vendor/ReleaseKit/scripts"
 vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
 rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: pins install.app.sh's certificate, under its own app's root, and signs with it" \
   eval 'test "$rkt_status" = 0 && signed_with "$der_sha1"'
@@ -369,12 +466,19 @@ vendored_signs "$vendored" "$scripts" RK_CERTIFICATE=certificates/release.der
 rkt_check "ReleaseKit's own sign.sh, no RK_ROOT: RK_CERTIFICATE under the working directory, as before" \
   eval 'test "$rkt_status" = 0 && signed_with "$der_sha1"'
 # An entitlements plist, another path of the app's, under the same root.
+# shellcheck disable=SC2329 # run in the fork
+rkt_entitlements() {
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/settings.sh"
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/artifacts.sh"
+  rk_entitlements_path jit.entitlements
+}
 # Usage: entitlements_at DIR SCRIPTS [NAME=VALUE]...
 entitlements_at() {
   local dir="$1" from="$2"
   shift 2
-  rkt_run "$dir" env -i PATH="$system_path" RKT_FROM="$from" "$@" /bin/bash -c \
-    '. "$RKT_FROM/settings.sh"; . "$RKT_FROM/artifacts.sh"; rk_entitlements_path jit.entitlements'
+  rkt_fork "$dir" -i PATH="$system_path" RKT_SCRIPTS="$from" "$@" -- rkt_entitlements
 }
 entitlements_at "$rkt_tmp/elsewhere" "$vendored_scripts"
 # The root as found from where the copy is: TMPDIR's own trailing / gone.
@@ -395,36 +499,28 @@ rkt_check "vendored, RK_ROOT set: a relative entitlements plist is under RK_ROOT
 conf_signs() {
   local dir="$1" from="$2"
   shift 2
-  tiny_bundle "$bundle"
   : >"$rkt_tmp/logs/codesign"
-  rkt_run "$dir" env -u RK_ROOT PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
-    "$from/sign.sh" adhoc "$bundle" "$rkt_tmp/plain"
-}
-# Usage: conf_verifies DIR SCRIPTS [NAME=VALUE]...: rk_check_bundle_signed, as
-# package and release verification run it, from SCRIPTS, run from DIR.
-conf_verifies() {
-  local dir="$1" from="$2"
-  shift 2
-  rkt_run "$dir" env -u RK_ROOT PATH="$system_path" RKT_FROM="$from" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
-    bash -c '. "$RKT_FROM/settings.sh"; . "$RKT_FROM/artifacts.sh"; rk_die() { echo "$*" >&2; exit 1; }
-      rk_check_bundle_signed adhoc "$0" com.example.sample-tool.tiny' "$bundle"
+  rkt_fork "$dir" PATH="$fakebin:$system_path" RKT_SCRIPTS="$from" RK_BINARY_ID_PREFIX=com.example.sample-tool "$@" \
+    -- rkt_rk_sign adhoc "$bundle" "${bundle%/*}/plain"
 }
 printf 'hardened_runtime=bundles\n' >"$vendored/releasekit.conf"
 printf 'hardened_runtime=all\n' >"$rkt_tmp/elsewhere/releasekit.conf"
-conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
-conf_signed="$rkt_status/$(flags_of "$bundle")/$(flags_of "$bundle/Contents/Helpers/tiny-helper")/$(flags_of "$rkt_tmp/plain")"
-conf_verifies "$rkt_tmp/elsewhere" "$vendored_scripts"
-rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: its own app's hardened_runtime=bundles, not the working directory's =all, on the bundle and its nested code alone, which verification from the copy passes" \
-  test "$conf_signed/$rkt_status" = "0/adhoc,runtime/adhoc,runtime/adhoc/0"
-conf_signs "$vendored" "$scripts"
-rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: reads no releasekit.conf there, as before" \
-  test "$rkt_status/$(flags_of "$bundle")/$(flags_of "$rkt_tmp/plain")" = "0/adhoc/adhoc"
-conf_verifies "$rkt_tmp/elsewhere" "$vendored_scripts"
-rkt_check "vendored, no RK_ROOT: verification refuses a bundle signed without the hardened runtime its own app's releasekit.conf asks for" \
-  eval 'test "$rkt_status" = 1 && rkt_says "Tiny Thing.app is signed without the hardened runtime, which hardened_runtime=bundles asks for"'
-conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
-rkt_check "vendored sign.sh, RK_ROOT set, run from the vendored app: RK_ROOT's hardened_runtime=all wins, on the bare binary too" \
-  test "$rkt_status/$(flags_of "$rkt_tmp/plain")" = "0/adhoc,runtime"
+if bundles_here; then
+  conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
+  conf_signed="$rkt_status/$(asked_of "$bundle")/$(asked_of "$(helper_of "$bundle")")/$(asked_of "${bundle%/*}/plain")"
+  verifies "$rkt_tmp/elsewhere" "$vendored_scripts" "$signed_runtime"
+  rkt_check "vendored sign.sh, no RK_ROOT, run from another folder: its own app's hardened_runtime=bundles, not the working directory's =all, on the bundle and its nested code alone, which verification from the copy passes" \
+    test "$conf_signed/$rkt_status" = "0/runtime/runtime/adhoc/0"
+  conf_signs "$vendored" "$scripts"
+  rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: reads no releasekit.conf there, as before" \
+    test "$rkt_status/$(asked_of "$bundle")/$(asked_of "${bundle%/*}/plain")" = "0/adhoc/adhoc"
+  verifies "$rkt_tmp/elsewhere" "$vendored_scripts" "$signed_plain"
+  rkt_check "vendored, no RK_ROOT: verification refuses a bundle signed without the hardened runtime its own app's releasekit.conf asks for" \
+    eval 'test "$rkt_status" = 1 && rkt_says "Tiny Thing.app is signed without the hardened runtime, which hardened_runtime=bundles asks for"'
+  conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
+  rkt_check "vendored sign.sh, RK_ROOT set, run from the vendored app: RK_ROOT's hardened_runtime=all wins, on the bare binary too" \
+    test "$rkt_status/$(asked_of "${bundle%/*}/plain")" = "0/runtime"
+fi
 printf 'hardened_runtime=all\n' >"$vendored/releasekit.conf"
 rm -f "${rkt_tmp:?}/elsewhere/releasekit.conf"
 vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
@@ -434,43 +530,53 @@ printf 'hardened_runtime=always\n' >"$vendored/releasekit.conf"
 conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
 rkt_check "vendored sign.sh, no RK_ROOT, a line its own app's releasekit.conf doesn't know: exits 2, naming it, nothing signed" \
   eval 'test "$rkt_status" = 2 && rkt_says "sign.sh: releasekit.conf: not a setting: hardened_runtime=always" && ! grep -q -- --sign "$rkt_tmp/logs/codesign"'
-conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
-rkt_check "vendored sign.sh, RK_ROOT set: RK_ROOT's releasekit.conf is the one checked" test "$rkt_status" = 0
-conf_signs "$vendored" "$scripts"
-rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: checks no releasekit.conf there, as before" \
-  test "$rkt_status" = 0
+if bundles_here; then
+  conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
+  rkt_check "vendored sign.sh, RK_ROOT set: RK_ROOT's releasekit.conf is the one checked" test "$rkt_status" = 0
+  conf_signs "$vendored" "$scripts"
+  rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: checks no releasekit.conf there, as before" \
+    test "$rkt_status" = 0
+fi
 rm -f "${vendored:?}/releasekit.conf"
 
 # An app's own script that signs without sign.sh sources signing-env.sh alone,
 # in a shell of nothing else, and asks 1Password through rk_signing_at_machine
 # with a FETCH of its own: the same wait and lines as sign.sh, and an
 # rk_fetch_failed the script still defines never called.
-# Usage: on_its_own [NAME=VALUE]...
-on_its_own() {
-  rm -f "${rkt_tmp:?}/logs/op"
-  rkt_status=0
-  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 "$@" \
-    /bin/bash -c '
-      set -euo pipefail
-      . "$RKT_SCRIPTS/signing-env.sh"
-      rk_fetch_failed() { echo "The app advises: $1"; }
-      own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
-      rk_signing_at_machine "the other build" own_fetch
-      echo "got $got"' >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+# shellcheck disable=SC2329 # run in the fork, its hooks by signing-env.sh
+rkt_own_build() {
+  set -euo pipefail
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  rk_fetch_failed() { echo "The app advises: $1"; }
+  own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
+  rk_signing_at_machine "the other build" own_fetch
+  echo "got $got"
 }
-on_its_own RKT_OP_FAILS=1
+# In a shell of nothing else but the stand-ins, stdout apart.
+# Usage: alone COMMAND [NAME=VALUE]... [-- ARG...]
+alone() {
+  local command="$1" given=()
+  shift
+  while [ $# -gt 0 ] && [ "$1" != -- ]; do given+=("$1"); shift; done
+  [ $# = 0 ] || shift
+  rm -f "${rkt_tmp:?}/logs/op"
+  rkt_fork_apart "$rkt_tmp" -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 \
+    ${given[@]+"${given[@]}"} -- "$command" "$@"
+}
+alone rkt_own_build RKT_OP_FAILS=1
 rkt_check "signing-env.sh on its own: FETCH's answer, after a retry" \
   test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(rkt_calls op)" = "0/got stand-in-password/2"
 rkt_check "signing-env.sh on its own: says to approve, and how long it waits" \
   test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to sign the other build (op said: [ERROR] not yet)
 Waiting up to 2 minutes for it; Ctrl-C stops."
-on_its_own RKT_OP_FAILS=99 RKT_OP_ERROR="[ERROR] You are not currently signed in this account"
+alone rkt_own_build RKT_OP_FAILS=99 RKT_OP_ERROR="[ERROR] You are not currently signed in this account"
 rkt_check "signing-env.sh on its own, op signed out: one ask, ending the script under set -e (1)" \
   test "$rkt_status/$(rkt_calls op)/$(cat "$rkt_tmp/stdout")" = "1/1/"
 rkt_check "signing-env.sh on its own, op signed out: the shared lines alone, no rk_fetch_failed" \
   test "$(cat "$rkt_tmp/out")" = "Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what the other build needs. op said: [ERROR] You are not currently signed in this account
 Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
-on_its_own RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=abc
+alone rkt_own_build RKT_OP_FAILS=99 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=abc
 rkt_check "signing-env.sh on its own, never approved: RK_SIGNING_WAIT and RK_SIGNING_TRIES as sign.sh reads them" \
   test "$(cat "$rkt_tmp/out")" = "The signing wait \"abc\" isn't a number of seconds; waiting the default 2 minutes.
 Approve the 1Password prompt to sign the other build (op said: [ERROR] not yet)
@@ -481,45 +587,41 @@ rkt_check "signing-env.sh on its own, never approved: two asks, ending 1" test "
 # rk_signing_obtain from a script without set -e, bare or below a ||: each
 # status it gets is returned as it is, never read as a key. RKT_OWN gives the
 # script a key source of its own: status N returns N, remote gives a key.
-# Usage: obtained_without_e [NAME=VALUE]...
-obtained_without_e() {
-  rm -f "${rkt_tmp:?}/logs/op"
-  rkt_status=0
-  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 "$@" \
-    /bin/bash -c '
-      . "$RKT_SCRIPTS/signing-env.sh"
-      own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
-      case "${RKT_OWN:-}" in
-        status*) rk_key_source() { return "${RKT_OWN#status }"; } ;;
-        remote) rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
-      esac
-      rk_signing_obtain sig "the other build" what own_fetch "$PWD/key"
-      echo "bare: $? via ${RK_KEY_VIA:-none}"
-      rk_signing_obtain sig "the other build" what own_fetch "$PWD/key" || echo "below a ||: $? via ${RK_KEY_VIA:-none}"' \
-    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+# shellcheck disable=SC2329 # run in the fork, its hooks by signing-env.sh
+rkt_obtains() {
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  own_fetch() { got="$(op read --account x op://Vault/Item/password)" || return; }
+  case "${RKT_OWN:-}" in
+    status*) rk_key_source() { return "${RKT_OWN#status }"; } ;;
+    remote) rk_key_source() { RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
+  esac
+  rk_signing_obtain sig "the other build" what own_fetch "$PWD/key"
+  echo "bare: $? via ${RK_KEY_VIA:-none}"
+  rk_signing_obtain sig "the other build" what own_fetch "$PWD/key" || echo "below a ||: $? via ${RK_KEY_VIA:-none}"
 }
-obtained_without_e RKT_OP_FAILS=99 RK_SIGNING_TRIES=1
+alone rkt_obtains RKT_OP_FAILS=99 RK_SIGNING_TRIES=1
 rkt_check "rk_signing_obtain without set -e, 1Password never approving: 1, never a key" \
   test "$(cat "$rkt_tmp/stdout")" = "bare: 1 via none
 below a ||: 1 via none"
-obtained_without_e RKT_OWN="status 4"
+alone rkt_obtains RKT_OWN="status 4"
 rkt_check "rk_signing_obtain without set -e, a key source refusing with 4: 4 as it is" \
   test "$(cat "$rkt_tmp/stdout")" = "bare: 4 via none
 below a ||: 4 via none"
 rkt_check "rk_signing_obtain without set -e, a key source refusing: no line about its answer" \
   test ! -s "$rkt_tmp/out"
-obtained_without_e RKT_OWN=remote
+alone rkt_obtains RKT_OWN=remote
 rkt_check "rk_signing_obtain without set -e, a key source giving a key: 0, remote" \
   test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via remote"
-obtained_without_e RKT_OP_FAILS=0
+alone rkt_obtains RKT_OP_FAILS=0
 rkt_check "rk_signing_obtain without set -e, 1Password approving: 0, local" \
   test "$(head -1 "$rkt_tmp/stdout")" = "bare: 0 via local"
 
 # rk_split_item's line for an unset item names what makes it: the caller's
 # word when given, bin/signing-identity create otherwise.
 split_case() {
-  rkt_run "$rkt_tmp" env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash -c \
-    '. "$RKT_SCRIPTS/signing-env.sh"; EXAMPLE_ITEM=""; rk_split_item new-key EXAMPLE_ITEM "$@"' _ "$@"
+  rkt_fork "$rkt_tmp" -i PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_env \
+    'EXAMPLE_ITEM=""; rk_split_item new-key EXAMPLE_ITEM "$@"' "$@"
 }
 split_case
 rkt_check "rk_split_item, unset, no maker given: names bin/signing-identity create" \
@@ -530,13 +632,7 @@ rkt_check "rk_split_item, unset, a maker given: names it" \
 
 # rk_wait_for_op with no account to ask for: refused at once, op never asked.
 # Usage: waits_for_op [NAME=VALUE]...
-waits_for_op() {
-  rm -f "${rkt_tmp:?}/logs/op"
-  rkt_status=0
-  env -i PATH="$fakebin:$system_path" RKT_LOGS="$rkt_tmp/logs" RKT_SCRIPTS="$scripts" RK_SIGNING_PAUSE=0 \
-    RK_OP_WAIT_TRIES=2 "$@" /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key' \
-    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
-}
+waits_for_op() { alone rkt_env RK_OP_WAIT_TRIES=2 "$@" -- 'rk_wait_for_op new-key'; }
 waits_for_op
 rkt_check "rk_wait_for_op, the app setting no account variable: refused at once, op never asked" \
   test "$rkt_status/$(rkt_calls op)/$(cat "$rkt_tmp/out")" = "1/0/new-key: the app sets no RK_SIGNING_OP_ACCOUNT_VAR"
@@ -549,9 +645,10 @@ rkt_check "rk_wait_for_op, an account: asks op for it, as RK_OP_WAIT_TRIES caps"
 # Every line it printed is one the README quotes, new-key there as WHO and
 # op's error, when given, as ERROR, its lines' wrapping aside.
 # Usage: readme_quotes_it [OP'S ERROR]
+IFS=$' \n' read -r -d '' -a readme_words <"$rkt_root/README.md" || true
+readme="${readme_words[*]}"
 readme_quotes_it() {
-  local readme line quoted
-  readme="$(tr -s ' \n' '  ' <"$rkt_root/README.md")"
+  local line quoted
   [ -s "$rkt_tmp/out" ] || return 1
   while IFS= read -r line; do
     quoted="$line"
@@ -561,22 +658,9 @@ readme_quotes_it() {
 }
 rkt_check "rk_wait_for_op, never approved: the README quotes its three lines" \
   eval 'test "$(grep -c . "$rkt_tmp/out")" = 3 && readme_quotes_it'
-# op-ask-spec's made-up clock, so no case below waits, or reads how long a busy
-# machine took: date prints RKT_CLOCK, and sleep writes "sleep N" to
+# A made-up clock (lib/in-fork.sh), so no case below waits, or reads how long a
+# busy machine took: date prints RKT_CLOCK, and sleep writes "sleep N" to
 # RKT_TIMELINE and moves the clock on by its whole seconds.
-ticker="$rkt_tmp/ticker"
-mkdir -p "$ticker"
-cat >"$ticker/date" <<'EOF'
-#!/bin/bash
-cat "$RKT_CLOCK"
-EOF
-cat >"$ticker/sleep" <<'EOF'
-#!/bin/bash
-echo "sleep $1" >>"$RKT_TIMELINE"
-whole="${1%%.*}"
-echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
-EOF
-chmod +x "$ticker/date" "$ticker/sleep"
 # Usage: clock_reset: the clock back at 0, with nothing on the timeline.
 clock_reset() {
   echo 0 >"$rkt_tmp/clock"
@@ -587,13 +671,11 @@ timeline() { tr '\n' ' ' <"$rkt_tmp/timeline"; }
 # No op on PATH, no cap on the asks and the default 2-minute wait: it stops at
 # once, with no pause, with the line signing gives a missing op, rather than
 # waiting it out.
-rkt_status=0
 clock_reset
-env -i PATH="$ticker:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
-  RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
-  SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com \
-  /bin/bash -c '. "$RKT_SCRIPTS/signing-env.sh"; rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}]"' \
-  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+alone rkt_env PATH="$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
+  RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RK_SIGNING_PAUSE= \
+  -- 'op() { echo "op: command not found" >&2; return 127; }
+    rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}]"'
 rkt_check "rk_wait_for_op, no op on PATH: stops at once, 1, with the missing-op line alone, RK_OP_ENDED left as found" \
   test "$(timeline)/$(cat "$rkt_tmp/stdout")/$(cat "$rkt_tmp/out")" = "/status 1 ended [unset]/Nothing was signed: 1Password's CLI (op) isn't installed at this machine, so nothing can provide what new-key needs."
 rkt_check "rk_wait_for_op, no op on PATH: the README quotes its line" readme_quotes_it
@@ -604,68 +686,61 @@ rkt_check "rk_wait_for_op, no op on PATH: the README quotes its line" readme_quo
 # line of RKT_ANSWERS ("ok" succeeds; anything else is its last line of
 # error), each ask and pause written in turn to RKT_TIMELINE. No cap on the
 # asks, and signing's default wait and pause.
-clockbin="$rkt_tmp/clockbin"
-mkdir -p "$clockbin"
-cat >"$clockbin/op" <<'EOF'
-#!/bin/bash
-echo ask >>"$RKT_TIMELINE"
-n="$(grep -c '^ask$' "$RKT_TIMELINE")"
-line="$(sed -n "${n}p" "$RKT_ANSWERS")"
-[ -n "$line" ] || line="$(tail -n 1 "$RKT_ANSWERS")"
-[ "$line" != ok ] || exit 0
-echo "op's earlier line" >&2
-echo "$line" >&2
-exit 1
-EOF
-chmod +x "$clockbin/op"
-# Usage: waits_on_clock BASH: rk_wait_for_op under BASH, the clock at 0.
-waits_on_clock() {
+# shellcheck disable=SC2329 # run in the fork
+rkt_waits_answered() {
+  op() {
+    local line asked=0 answer="" last=""
+    echo ask >>"$RKT_TIMELINE"
+    while IFS= read -r line; do [ "$line" != ask ] || asked=$((asked + 1)); done <"$RKT_TIMELINE"
+    while IFS= read -r line; do
+      asked=$((asked - 1)) last="$line"
+      [ "$asked" != 0 ] || answer="$line"
+    done <"$RKT_ANSWERS"
+    answer="${answer:-$last}"
+    [ "$answer" != ok ] || return 0
+    echo "op's earlier line" >&2
+    echo "$answer" >&2
+    return 1
+  }
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-env.sh"
+  rk_wait_for_op new-key
+  echo "status $? ended [${RK_OP_ENDED-unset}] error [${RK_OP_ERROR-unset}]"
+}
+# Usage: waits_answered ANSWER...
+waits_answered() {
+  printf '%s\n' "$@" >"$rkt_tmp/answers"
   clock_reset
-  rkt_status=0
-  env -i PATH="$clockbin:$ticker:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" \
-    RKT_ANSWERS="$rkt_tmp/answers" RKT_SCRIPTS="$scripts" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT \
-    SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com "$1" -c '. "$RKT_SCRIPTS/signing-env.sh"
-      rk_wait_for_op new-key; echo "status $? ended [${RK_OP_ENDED-unset}] error [${RK_OP_ERROR-unset}]"' \
-    >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+  alone rkt_waits_answered RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline" RKT_ANSWERS="$rkt_tmp/answers" \
+    RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RK_SIGNING_PAUSE=
 }
 signed_out="[ERROR] 2026/01/02 03:04:05 You are not currently signed in. Please run \`op signin --help\` for instructions"
 signed_out_lines="Nothing was signed: 1Password's CLI isn't signed in at this machine, so no approval can provide what new-key needs. op said: $signed_out
 Check that the 1Password app is running and unlocked, with its command-line integration on, then run it again."
-wait_shells=(/bin/bash)
-[ "$BASH" -ef /bin/bash ] || wait_shells+=("$BASH")
-for wait_shell in "${wait_shells[@]}"; do
-  wait_bash="$("$wait_shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  printf '%s\n' "$signed_out" >"$rkt_tmp/answers"
-  waits_on_clock "$wait_shell"
-  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): stops at once, 1, after one ask and no pause, RK_OP_ENDED and RK_OP_ERROR left as found" \
-    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask "
-  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): signing's two lines for a sign-out alone, with op's last line" \
-    test "$(cat "$rkt_tmp/out")" = "$signed_out_lines"
-  rkt_check "rk_wait_for_op, signed out at the first ask ($wait_bash): the README quotes its lines" readme_quotes_it "$signed_out"
-  no_account="[ERROR] 2026/12/11 17:56:01 no account found for filter example.1password.com"
-  printf '%s\n' "$no_account" >"$rkt_tmp/answers"
-  waits_on_clock "$wait_shell"
-  rkt_check "rk_wait_for_op, no such account at the first ask ($wait_bash): stops at once, 1, after one ask, with signing's line for it" \
-    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)/$(cat "$rkt_tmp/out")" = "0/status 1 ended [unset] error [unset]/ask /Nothing was signed: the 1Password account this app names isn't on this machine, so no approval can provide what new-key needs. op said: $no_account"
-  printf '%s\n' "[ERROR] not yet" "[ERROR] not yet" "$signed_out" "[ERROR] not yet" >"$rkt_tmp/answers"
-  waits_on_clock "$wait_shell"
-  rkt_check "rk_wait_for_op, signed out mid-wait ($wait_bash): stops at the sign-out, 1, with no ask or pause after it" \
-    test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask sleep 3 ask sleep 3 ask "
-  rkt_check "rk_wait_for_op, signed out mid-wait ($wait_bash): its waiting lines, then signing's two for a sign-out, never the never-approved line" \
-    test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to continue...
+waits_answered "$signed_out"
+rkt_check "rk_wait_for_op, signed out at the first ask: stops at once, 1, after one ask and no pause, RK_OP_ENDED and RK_OP_ERROR left as found" \
+  test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask "
+rkt_check "rk_wait_for_op, signed out at the first ask: signing's two lines for a sign-out alone, with op's last line" \
+  test "$(cat "$rkt_tmp/out")" = "$signed_out_lines"
+rkt_check "rk_wait_for_op, signed out at the first ask: the README quotes its lines" readme_quotes_it "$signed_out"
+no_account="[ERROR] 2026/12/11 17:56:01 no account found for filter example.1password.com"
+waits_answered "$no_account"
+rkt_check "rk_wait_for_op, no such account at the first ask: stops at once, 1, after one ask, with signing's line for it" \
+  test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)/$(cat "$rkt_tmp/out")" = "0/status 1 ended [unset] error [unset]/ask /Nothing was signed: the 1Password account this app names isn't on this machine, so no approval can provide what new-key needs. op said: $no_account"
+waits_answered "[ERROR] not yet" "[ERROR] not yet" "$signed_out" "[ERROR] not yet"
+rkt_check "rk_wait_for_op, signed out mid-wait: stops at the sign-out, 1, with no ask or pause after it" \
+  test "$rkt_status/$(cat "$rkt_tmp/stdout")/$(timeline)" = "0/status 1 ended [unset] error [unset]/ask sleep 3 ask sleep 3 ask "
+rkt_check "rk_wait_for_op, signed out mid-wait: its waiting lines, then signing's two for a sign-out, never the never-approved line" \
+  test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to continue...
 Waiting up to 2 minutes for it; Ctrl-C stops.
 $signed_out_lines"
-done
 
 # rk_signing_done, from an app's script: the report under set -e, stopped at
 # its failing line, its status ignored, and the caller's set -e as it was.
-rkt_status=0
-env -i PATH="$system_path" RKT_SCRIPTS="$scripts" /bin/bash -c '
-  . "$RKT_SCRIPTS/signing-env.sh"
+alone rkt_env -- '
   rk_key_done() { echo "done $*"; false; echo "after the failure"; }
   set +e; rk_signing_done sig signed; echo "status $?"; [[ $- == *e* ]] && echo on || echo off
-  set -e; rk_signing_done sig failed "it broke"; echo "status $?"; [[ $- == *e* ]] && echo on || echo off' \
-  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+  set -e; rk_signing_done sig failed "it broke"; echo "status $?"; [[ $- == *e* ]] && echo on || echo off'
 rkt_check "rk_signing_done: the report stops at its failing line, its status ignored, set -e as found, off and on" \
   test "$rkt_status/$(cat "$rkt_tmp/stdout")" = "0/done sig signed
 status 0
@@ -678,12 +753,19 @@ on"
 
 echo "signing-identity"
 
-# Usage: identity VERB [ENV]...
+# shellcheck disable=SC2329 # run in the fork
+rkt_identity() {
+  RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
+  [ -n "${RKT_NAMES_SHARED:-}" ] || RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing"
+  # shellcheck source=/dev/null # as sign.sh
+  . "$RKT_SCRIPTS/signing-identity" "$1"
+}
+mkdir -p "$rkt_tmp/no-app"
+# Usage: identity VERB [NAME=VALUE]...
 identity() {
   local verb="$1"
   shift
-  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_SCRIPTS="$scripts" "$@" bash -c \
-    'RK_TOOL=sample-tool RK_IDENTITY="Sample Tool Release Signing" RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" "$0"' "$verb"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_ROOT="$rkt_tmp/no-app" "$@" -- rkt_identity "$verb"
 }
 rm -f "${rkt_tmp:?}/logs/op"
 identity show
@@ -711,13 +793,8 @@ rkt_check "signing-identity create, a certificate already at RK_CERTIFICATE: ref
 # read there first: the app's own settings name neither.
 mkdir -p "$rkt_tmp/identity-root"
 printf '%s\n' 'RK_TOOL="sample-tool"' 'RK_IDENTITY="Sample Tool Release Signing"' >"$rkt_tmp/identity-root/install.app.sh"
-# Usage: identity_shared VERB [ENV]...
-identity_shared() {
-  local verb="$1"
-  shift
-  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_SCRIPTS="$scripts" RK_ROOT="$rkt_tmp/identity-root" "$@" bash -c \
-    'RK_SIGNING_OP_ACCOUNT_VAR=SAMPLE_TOOL_SIGNING_OP_ACCOUNT RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM; . "$RKT_SCRIPTS/signing-identity" "$0"' "$verb"
-}
+# Usage: identity_shared VERB [NAME=VALUE]...
+identity_shared() { identity "$@" RK_ROOT="$rkt_tmp/identity-root" RKT_NAMES_SHARED=1; }
 identity_shared --help
 rkt_check "signing-identity, RK_TOOL and RK_IDENTITY in install.app.sh alone: reads them there" \
   eval 'test "$rkt_status" = 0 && rkt_says "signs sample-tool'"'"'s releases, \"Sample Tool Release Signing\"."'
@@ -730,13 +807,10 @@ rkt_check "signing-identity, RK_IDENTITY one name in the app's settings, another
 rm -f "${rkt_tmp:?}/logs/op-ended"
 clock_reset
 identity show SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com RKT_OP_FAILS=99 RKT_OP_SLEEP=1 RK_SIGNING_WAIT=3 \
-  PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
-# shellcheck disable=SC2034 # read by the eval'd check below
-waited="$(cat "$rkt_tmp/clock")"
-rkt_check "signing-identity, never approved: stops by RK_SIGNING_WAIT, after 2 or 3 asks" \
-  eval 'test "$(rkt_calls op)" -ge 2 -a "$(rkt_calls op)" -le 3'
+  RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
+rkt_check "signing-identity, never approved: stops by RK_SIGNING_WAIT, after 3 asks, its 3 seconds up" \
+  test "$(rkt_calls op)/$(timeline)/$(cat "$rkt_tmp/clock")" = "3/sleep 1 sleep 0 sleep 1 sleep 0 sleep 1 /3"
 rkt_check "signing-identity, never approved: every ask ran to its end" test "$(ended)" = "$(rkt_calls op)"
-rkt_check "signing-identity, never approved: in the bound plus one ask" eval 'test "$waited" -ge 2 -a "$waited" -le 5'
 rkt_check "signing-identity, never approved: the lines, the new one once after the first failure" \
   test "$(cat "$rkt_tmp/out")" = "Approve the 1Password prompt to continue...
 Waiting up to 3 seconds for it; Ctrl-C stops.

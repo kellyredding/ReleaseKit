@@ -143,6 +143,9 @@ rkt_as_started() {
   rkt_check "${rkt_jq_label}the one jq answers as one started for the case: '${1//$'\n'/ }', quoting '$2'" \
     test "$rkt_one" = "$rkt_status:$(<"$rkt_tmp/out")"
 }
+# approval.sh's program with a number for its table of words. Usage, in a fork: rkt_asks_badly JQ
+# shellcheck disable=SC2329 # run in the fork
+rkt_asks_badly() { "$1" -n -r --arg text "release q+" --arg names Q+ --arg others "" --arg want "" --argjson words 5 "$rkt_jq_program"; }
 
 while IFS= read -r rkt_jq; do
   rkt_jq_dir="${rkt_jq%/*}"
@@ -155,18 +158,22 @@ while IFS= read -r rkt_jq; do
   rkt_anew "Notes look good, release sample-tool" "Notes look good"
   rkt_check "${rkt_jq_label}...and the quote's refusal, with its example" \
     eval 'test "$rkt_status" = 1 && rkt_says "the quoted words don'"'"'t name sample-tool" && rkt_says "e.g. \"good, release sample-tool\""'
-  # Each answer it has, and each character its texts are handed over with.
-  if rkt_runs_unlooped; then
-    rkt_names="Q+, Sample Tools, R&D"
-    rkt_others="q+ viewer"
-    rkt_as_started $'Notes look good,\n\trelease q plus now' "release Q+"
-    rkt_as_started "Go ahead" "Go ahead"
-    rkt_as_started "release q+ viewer" "release Q+"
-    rkt_as_started 'release Q+, not q+ viewer: \"here\" \n' "release q+ viewer"
-    rkt_as_started $'it’s “Sample Tools’ fix\r' "Sample Tools"
-    rkt_as_started "release r and d 1.2" ""
-    rkt_others=""
-  fi
+  # A program that fails, as words of no table make it, and then, as the next is
+  # asked, each answer it has, and each character its texts are handed over with.
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin -- rkt_asks_badly rkt_jq
+  rkt_one="$rkt_status:$(<"$rkt_tmp/out")"
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin -- rkt_asks_badly "$rkt_jq"
+  rkt_check "${rkt_jq_label}the one jq fails as one started for the case: its status and its line" \
+    eval '[[ "$rkt_one" == "5:jq: error "* ]] && test "$rkt_one" = "$rkt_status:$(<"$rkt_tmp/out")"'
+  rkt_names="Q+, Sample Tools, R&D"
+  rkt_others="q+ viewer"
+  rkt_as_started $'Notes look good,\n\trelease q plus now' "release Q+"
+  rkt_as_started "Go ahead" "Go ahead"
+  rkt_as_started "release q+ viewer" "release Q+"
+  rkt_as_started 'release Q+, not q+ viewer: \"here\" \n' "release q+ viewer"
+  rkt_as_started $'it’s “Sample Tools’ fix\r' "Sample Tools"
+  rkt_as_started "release r and d 1.2" ""
+  rkt_others=""
 
   rkt_tool="sample-tool"
   rkt_names=""

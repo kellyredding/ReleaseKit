@@ -328,7 +328,7 @@ final class ScriptsTests: XCTestCase {
     /// the whole waits on alone. Those that begin from the ready app come last of
     /// them: started before it is made, each would hold a slot only to wait for it.
     private static let slowOrder = [
-        "test/xcode-build-spec", "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
+        "test/js-check-spec", "test/xcode-build-spec", "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
         "test/install-core-record-spec", "test/install-core-keeps-spec", "test/op-ask-spec",
         "test/gate-record-spec", "test/package-programs-spec", "test/two-stage-spec", "test/test-limit-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",

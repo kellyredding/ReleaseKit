@@ -1073,6 +1073,15 @@ says how in its README commit.
   both make files mark all they run a test, and the script can't tell that mark
   from a harness's, whose stand-in `xcodebuild` would stamp a pass in the real
   store.
+- `scripts/js-check` takes no setting, which an app could use to leave it out,
+  and asks for no least number of scripts, which goes out of date: it prints the
+  number instead. It must never pass by reading nothing, so `find` writes to a
+  file, where its failure is seen, the reading takes its list from there, since a
+  long one is more than a command takes, and a pass is read from the reading's
+  last line, not from `osascript`'s status. Whatever stops the check is said as
+  that, never as a mistake in the app's script. `scripts/xcode-build` names it
+  what the project takes from beside the app's folder, by `scripts/xcode-outside`,
+  so it runs once the project is made.
 - `test/xcode-app-spec` alone runs the real `xcodebuild`, `xcodegen` and
   `lsregister`, and `test/xcode-build-spec`'s stand-ins are held to nothing else:
   a case about what one of them does goes there.

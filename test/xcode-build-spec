@@ -249,7 +249,7 @@ echo "xcode-build ($v): what xcodebuild is told, and the order"
 as_built
 was="$(stat -f %i "$debug")"
 builds "${of_app[@]}" Debug
-rkt_check "$v: the app: its record emptied, out of Launch Services and removed; the components; the project, looked at under its lock; built behind saved-env and clean-env, for this machine, at VERSION's version; then out of Launch Services again" \
+rkt_check "$v: the app: its record emptied, out of Launch Services and removed; the components; the project, looked at under its lock; the app's JavaScript; built behind saved-env and clean-env, for this machine, at VERSION's version; then out of Launch Services again" \
   eval 'ended 0 && calls_are "lock build/.releasekit/project.lock
 lock build/.releasekit.lock
 lsof
@@ -261,6 +261,8 @@ xcodegen generate --quiet --spec project.yml --project build/.releasekit/project
 clean-env xcodegen
 xcodegen generate
 outside REPO ExampleApp.xcodeproj
+outside . ExampleApp.xcodeproj
+js-check [.]
 saved-env build/Build build/Logs
 clean-env xcodebuild
 $debug_words
@@ -393,6 +395,17 @@ as_built
 builds RKT_DIES=1 "${of_app[@]}" Debug
 rkt_check "$v: it dies partway of a mistake in itself: never a pass, and no app is left" \
   eval 'test "$rkt_status" != 0 && rkt_says "rkt_never_set: unbound variable" && none_left && says_line "$app_gone"'
+
+echo "xcode-build ($v): the app's JavaScript"
+goes_wrong 1 "a script that doesn't parse" RKT_JS_FAILS="Sources/Page.swift:3: page: SyntaxError" "Sources/Page.swift:3: page: SyntaxError"
+rkt_check "$v: ...before xcodebuild" not_called xcodebuild
+builds RKT_JS_FAILS=broken "${of_app[@]}" Release
+rkt_check "$v: ...a release's too, and no app is left" eval 'ended 1 && rkt_says broken && not_called xcodebuild && test ! -e "$release"'
+builds RKT_BESIDE=$'../Shared\n../My Pages\nSources/Linked\n/whole/Kit\n' "${of_app[@]}" Debug
+rkt_check "$v: read in the app's folder and in each the project takes from beside it, by a path from it or a whole one; a link within is read with the folder" \
+  eval 'ended 0 && called "js-check [.] [../Shared] [../My Pages] [/whole/Kit]"'
+builds RKT_JS_FAILS=broken "${of_smoke[@]}" Debug Smoke
+rkt_check "$v: a smoke build doesn't read them" eval 'ended 0 && not_called js-check'
 
 echo "xcode-build ($v): whose build it is"
 builds RK_PACKAGE_RUN=one-run "${of_app[@]}" Debug
@@ -783,6 +796,8 @@ printf '%s\n' 'RK_XCODE_APP = Example Tool' 'include ../vendor/ReleaseKit/releas
 printf '%s\n' 'packages:' '  Shared:' '    path: ../Shared' >>"$app/project.yml"
 mkdir -p "$repo/Shared"
 echo one >"$repo/Shared/Shared.swift"
+printf '%s\n' '// js-validate' 'let page = """' 'const a = 1;' '"""' >"$app/Sources/Page.swift"
+echo 'const b = 2;' >"$repo/Shared/page.js"
 # A folder of links in place of the one link: gate-record finds its app by its
 # folder's real path, as it is where bin/vendor puts it.
 rm -f "${repo:?}/vendor/ReleaseKit"
@@ -804,6 +819,7 @@ makes RK_XCODE_APP=Other RK_XCODE_SCHEME=Other RK_ROOT=/nowhere RK_ARCHS=arm64 A
   RK_PACKAGE_RUN=one-run RK_PACKAGE_OUTSIDE=refused RKT_XCODE=saves /usr/bin/make release
 rkt_check "$v: make release: the app, for both architectures, lent gh's sign-in, in a release" \
   eval 'ended 0 && called "$release_words" && called "git entries 3" && made_by one-run "$release" && unregistered'
+rkt_check "$v: ...its JavaScript read, and a package's beside it" says_line "js-check: 2 scripts checked"
 rkt_check "$v: ...the settings, RK_ROOT, RK_ARCHS, ARCHS and XCODE_XCCONFIG_FILE set outside: no effect, and none reaches xcodebuild" not_called "was given"
 rkt_check "$v: ...what it saves of its environment, looked for and found to be clean-env's short list" \
   eval 'rkt_says "saved-env: none holds the environment it was built in" && grep -q "^RKT_CALLS=" "$app/build/Build/saved"'
@@ -821,6 +837,10 @@ if [ "$shell" = /bin/bash ]; then
   makes RKT_XCODE=saves RK_CLEAN_KEEP="$RK_CLEAN_KEEP RELEASEKIT_PLANTED_VALUE" /usr/bin/make
   rkt_check "$v: a secret let through to a build that saves it: fails, naming the file, and no app is left" \
     eval 'test "$rkt_status" != 0 && rkt_says "holds the environment it was built in: build/Build/saved" && none_left'
+  echo 'const b = (;' >"$repo/Shared/page.js"
+  makes /usr/bin/make
+  rkt_check "$v: a mistake in that package's JavaScript: fails, naming its file and line, before xcodebuild" \
+    eval 'test "$rkt_status" != 0 && rkt_says "../Shared/page.js:1: SyntaxError" && rkt_says "js-check: 2 scripts checked, mistakes found: 1" && not_called xcodebuild && none_left'
 fi
 }
 

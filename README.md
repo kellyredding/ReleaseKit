@@ -266,6 +266,18 @@ An app moving from 0.11 changes what this touches:
   - **A release refuses a package or a source from outside the repository,** and
     so does a build signed ahead for one, which leaves `--local` out. A script that
     signs ahead with `--local` takes it out. `APP update --local` allows one still.
+- **Every app build checks the app's JavaScript** ("JavaScript in an app"), where
+  an app had a checker of its own or none. As it moves, an app:
+  - deletes its checker, the target that ran it and the least number of scripts
+    it asked for, which nothing replaces;
+  - takes `node` out of `RK_TOOLS` and its own tests where nothing else needs it;
+  - marks each string the build now names: in a file with a marked script, every
+    other `"""` string that is JavaScript;
+  - writes each mark as `// js-validate` alone on its line, and puts one named in
+    a sentence in backticks: `js validate` and `validate-js` count too;
+  - mends what is now read that a checker of its own may not have: each `.js`
+    file, but a `.min.js`, in the folder that holds `project.yml` and in what the
+    project takes from beside it.
 
 What it adds, each additive:
 
@@ -2503,6 +2515,8 @@ xcode-build: the last build's Example Tool.app was removed before this one began
   than the runner's 2 seconds to clean up, as it may on a busy machine ("Running
   checks side by side"). No package ships it ("Packaging").
 - **A build that passes and made nothing, or another name, fails.**
+- **A mistake in the app's JavaScript stops an app's build** before Xcode starts
+  ("JavaScript in an app").
 - **A running app is never removed:** the build is refused, naming it, its path and
   the process. Any program in it counts, a helper too, but only one running from
   that very folder.
@@ -2604,6 +2618,64 @@ RK_TOOLS="xcodebuild xcodegen"
 RK_PACKAGE_JOBS="app-release"
 rk_build() { echo "$root/ExampleApp/build/Build/Products/Release/Example Tool.app"; }
 ```
+
+### JavaScript in an app
+
+Xcode takes JavaScript held in a Swift string for plain text, so a mistake in it
+shows only when a page runs it. Mark each such string with a line of its own
+above its declaration:
+
+```swift
+enum PageScripts {
+    // js-validate
+    static let show = """
+    document.getElementById(\(id)).scrollIntoView();
+    """
+}
+```
+
+Before each app build, `scripts/js-check` reads the folder that holds
+`project.yml`, and each source and package the project takes from beside it, and
+says how many scripts it checked. An app sets nothing up, and can't turn it off:
+one with no script passes and says 0. A mistake stops the build, with no app at
+its path:
+
+```text
+ExampleApp/PageScripts.swift:4: show: SyntaxError: Unexpected token ';'
+    document.getElementById(\(id)).scrollIntoView(;
+js-check: 1 script checked, mistakes found: 1
+```
+
+- **What it reads:** each marked `"""` string, with any opened on its closing
+  line (`""" + """`), and each `.js` file but a `.min.js`. Not what is in a
+  `node_modules`, a `*.xcodeproj`, a name starting with a dot or the app folder's
+  own `build`.
+- **What it doesn't read:** `.mjs`, `.cjs`, `.html` and `.JS` files, and a
+  package beside the app's folder that only another package takes.
+- **How:** the string is read as Swift makes it, then parsed by JavaScriptCore,
+  the engine a web view runs, through macOS's `osascript`, and never run. So it
+  finds mistakes of syntax alone.
+- **As a page's script,** not a module or a function's body: `import`, `export`,
+  and a `return` or `await` outside a function are refused.
+- **`\(…)` is read as `0`,** so put one where a value can stand:
+  `window[\(name)]`, not `window.\(name)`. A `"""` string or a `/* ) */` comment
+  inside one isn't read, and fails.
+- **A mark it can't read fails:** one written another way (`js_validate`,
+  `validate-js`) or beside code, one on a `#"""` string, and one with no `"""`
+  string within the three lines below it, before a second `let`, `var` or
+  `func`. Put a mark named in a sentence in backticks.
+- **Some it doesn't see at all:** a misspelt one (`js-valdate`), one in
+  backticks, and one on a line of a `/* */` block with no `*`. Only the count
+  shows it.
+- **In a file with a marked script, every other `"""` string that is JavaScript
+  must be marked too:** one that parses and holds a `;`, `(` or `=`. Marking it
+  passes. A `#"""` string isn't looked at.
+- **A script with no mark passes if it doesn't parse,** since it can't be told
+  from HTML: a new one, say, or a broken `#else` copy.
+
+`vendor/ReleaseKit/scripts/js-check --list`, in the folder that holds
+`project.yml`, names each script it finds there. Name a folder beside it too with
+`js-check --list . ../Shared`.
 
 ### Fetching private packages
 

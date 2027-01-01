@@ -14,6 +14,7 @@ esac
 eval "$RKT_KIT/bin/clean-env() { called \"clean-env \$1\"; \"\$@\"; }"
 eval "$RKT_KIT/test/saved-env() { as_saved_env \"\$@\"; }"
 eval "$RKT_KIT/scripts/xcode-outside() { as_outside \"\$@\"; }"
+eval "$RKT_KIT/scripts/js-check() { as_js_check \"\$@\"; }"
 eval "$RKT_REPO/bin/package() { package \"\$@\"; }"
 as_saved_env() {
   local looked=""
@@ -23,11 +24,17 @@ as_saved_env() {
   "$@"
 }
 # What is outside, a line each: RKT_OUTSIDE's, and RKT_RESOLVED's too once it is
-# given what Xcode resolved.
+# given what Xcode resolved. Outside the app's own folder: RKT_BESIDE's.
 as_outside() {
   called "outside ${*//"$RKT_REPO"/REPO}"
+  if [ "$1" = . ]; then printf '%s' "${RKT_BESIDE:-}"; return; fi
   printf '%s' "${RKT_OUTSIDE:-}"
   [ $# -lt 3 ] || printf '%s' "${RKT_RESOLVED:-}"
+}
+# The folders it is given, each in brackets; RKT_JS_FAILS is a mistake it finds.
+as_js_check() {
+  called "js-check$(printf ' [%s]' "$@")"
+  [ -z "${RKT_JS_FAILS:-}" ] || { echo "$RKT_JS_FAILS" >&2; return 1; }
 }
 
 # The lock is noted and had, unless RKT_LOCKS asks for the real one; "never" ends

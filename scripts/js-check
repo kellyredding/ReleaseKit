@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# Parses the JavaScript an app holds in Swift strings, which Xcode takes for
+# plain text, so an error in one would show only when a page runs it (README.md,
+# "JavaScript in an app"). Run by xcode-build before each app build:
+#
+#   js-check [--list] [FOLDER [MORE...]]
+#
+# It reads, under FOLDER (this one by default) and each MORE, a file or folder
+# named from FOLDER, each .js file but a .min.js, and each multi-line Swift
+# string with this line above its declaration:
+#
+#   // js-validate
+#
+# all but what is in FOLDER's own build, a node_modules, a *.xcodeproj or a name
+# starting with a dot. A string is read as Swift makes it, then parsed by
+# JavaScriptCore, the engine a web view runs, and never run. Says how many
+# scripts it checked, and FILE:LINE and what is wrong for each mistake, and exits
+# 1. --list names each script in place of parsing it.
+set -euo pipefail
+# An exported one sends cd to a folder of the same name somewhere else.
+unset CDPATH
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ended.sh"
+
+rkjs_usage() { echo "usage: js-check [--list] [FOLDER [MORE...]]" >&2; exit 2; }
+rkjs_list=false
+if [[ "${1:-}" == --list ]]; then rkjs_list=true; shift; fi
+[[ -d "${1:-.}" ]] || rkjs_usage
+cd "${1:-.}"
+[[ $# == 0 ]] || shift
+# Spelled as paths, so find takes none for one of its own words, such as -delete.
+rkjs_more=()
+for rkjs_path in "$@"; do
+  [[ "$rkjs_path" == /* || "$rkjs_path" == ../* ]] || rkjs_path="./$rkjs_path"
+  [[ -e "$rkjs_path" ]] || rkjs_usage
+  rkjs_more+=("$rkjs_path")
+done
+
+# Whatever stops the check itself is said as that, never as a script's mistake.
+rkjs_cannot() { echo "js-check: $*, so no script was checked. The app's scripts aren't what's wrong." >&2; exit 1; }
+command -v osascript >/dev/null || rkjs_cannot "osascript, the macOS command that runs this check, is missing"
+
+rkjs_found="$(mktemp "${TMPDIR:-/tmp}/releasekit-js-check.XXXXXX")"
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -f "${rkjs_found:?}"'
+# To a file, since a list cut short by a failing find would pass what it left out.
+find -L . ${rkjs_more[@]+"${rkjs_more[@]}"} \( -path ./build -o -name '.?*' -o -name node_modules -o -name '*.xcodeproj' \) -prune -o \
+  -type f \( -name '*.swift' -o -name '*.js' ! -name '*.min.js' \) -print0 >"$rkjs_found" \
+  || rkjs_cannot "not every file in $(pwd) could be listed"
+
+# Mistakes go to stderr. Stdout ends with "checked SCRIPTS MISTAKES", which shows
+# the reading got to its end. The files are in FOUND, since a long list is more
+# than a command takes. Usage: rkjs_read LIST FOUND
+rkjs_read() {
+  osascript -l JavaScript - "$@" <<'JS'
+ObjC.import("Foundation");
+ObjC.import("JavaScriptCore");
+
+const MARKER = "// js-validate";
+const QUOTES = '"""';
+
+// A line that opens a multi-line string, and the #s it opens it with.
+const opens = (line) => /(#*)"""\s*$/.exec(line);
+
+// The line that closes the string opened on line OPEN, or the number of lines.
+function closing(lines, open, quotes) {
+  let close = open + 1;
+  while (close < lines.length && !lines[close].trim().startsWith(quotes)) close++;
+  return close;
+}
+
+// Where to read on from: a closing line that opens another string is read again.
+const past = (lines, close) => close < lines.length && opens(lines[close].trim().slice(QUOTES.length)) ? close - 1 : close;
+
+// Where the string that opens at src[at] ends, or at itself when none does: a
+// quote in a \(...) within it is that expression's own.
+function quoted(src, at) {
+  for (let i = at + 1; i < src.length && src[i] !== "\n"; i++) {
+    if (src[i] === '"') return i;
+    if (src[i] !== "\\") continue;
+    i++;
+    if (src[i] === "(") { i = bracket(src, i); if (i < 0) break; }
+  }
+  return at;
+}
+
+// Where the ( at src[at] is closed, or -1. A ) in quotes ends nothing.
+function bracket(src, at) {
+  let depth = 0;
+  for (let i = at; i < src.length; i++) {
+    if (src[i] === '"') i = quoted(src, i);
+    else if (src[i] === "(") depth++;
+    else if (src[i] === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+// What Swift makes of the string between lines OPEN and CLOSE, and the source
+// line each line of it came from. The source's \n is a real newline by then,
+// which a regular expression can't hold. \(...) becomes 0. cut says that one
+// ended inside a /* comment.
+function made(lines, open, close) {
+  const indent = /^[ \t]*/.exec(lines[close] || "")[0];
+  const src = lines.slice(open + 1, close).map((line) => line.startsWith(indent) ? line.slice(indent.length) : line).join("\n");
+  let out = "", at = open + 2, cut = false;
+  const from = [at];
+  const simple = { t: "\t", r: "\r", 0: "\0", "\\": "\\", '"': '"', "'": "'" };
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i], next = src[i + 1];
+    if (ch === "\n") { at++; from.push(at); out += ch; continue; }
+    if (ch !== "\\") { out += ch; continue; }
+    i++;
+    if (next in simple) { out += simple[next]; continue; }
+    if (next === "n") { from.push(at); out += "\n"; continue; }
+    const joined = /^[ \t]*\n/.exec(src.slice(i));
+    if (joined) { at++; i += joined[0].length - 1; continue; }
+    const point = /^u\{([0-9A-Fa-f]{1,8})\}/.exec(src.slice(i));
+    if (point && parseInt(point[1], 16) <= 0x10FFFF) { out += String.fromCodePoint(parseInt(point[1], 16)); i += point[0].length - 1; continue; }
+    if (next !== "(") throw { line: at, message: "\\" + (next || "") + " isn't an escape Swift knows" };
+    const end = bracket(src, i);
+    if (end < 0) throw { line: at, message: "a \\( that never ends: a \"\"\" string or a /* ) */ comment inside one isn't read" };
+    const inside = src.slice(i, end);
+    cut = cut || inside.lastIndexOf("/*") > inside.lastIndexOf("*/");
+    at += inside.split("\n").length - 1;
+    i = end;
+    out += "0";
+  }
+  return { text: out, from, cut };
+}
+
+// Each marked string of a Swift file, {line, name, text, from} or {line, error},
+// and each string that should have been marked.
+function marked(source) {
+  const lines = source.split("\n"), found = [], claimed = new Set();
+  const noted = (line) => line.trim().startsWith("//");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (line !== MARKER) {
+      // A mark that isn't read is a comment all the same, so jsValidate in code
+      // is none, and nor is one a sentence names with a ` around it.
+      const comment = /(\/[\/*]|^\*).*/.exec(line);
+      if (comment && /(^|[^`\w-])(js[-_ ]?validate|validate[-_ ]?js)\b(?!`)/i.test(comment[0])) found.push({ line: i + 1, error: `a mark that isn't read: write ${MARKER} alone on the line above the string` });
+      continue;
+    }
+    let open = i + 1;
+    while (open <= i + 3 && open < lines.length && lines[open].trim() !== MARKER && (noted(lines[open]) || !opens(lines[open]))) open++;
+    // A second declaration is another's string, and the mark's own has none.
+    const declared = lines.slice(i + 1, open + 1).filter((one) => !noted(one)).join(" ");
+    if (open > i + 3 || open >= lines.length || lines[open].trim() === MARKER || (declared.match(/\b(let|var|func)\b/g) || []).length > 1) {
+      found.push({ line: i + 1, error: `${MARKER} has no ${QUOTES} string below it` });
+      continue;
+    }
+    const name = (/(?:let|var)\s+(\w+)/.exec(declared) || [])[1] || "a string";
+    // A string opened where this one closes is under the same mark.
+    for (;;) {
+      claimed.add(open);
+      if (opens(lines[open])[1]) { found.push({ line: open + 1, error: `${name} is a #${QUOTES} string, which isn't read: write it as a plain ${QUOTES} one` }); break; }
+      const close = closing(lines, open, QUOTES);
+      if (close >= lines.length) { found.push({ line: open + 1, error: `${name} never ends` }); break; }
+      try { found.push({ line: open + 1, name, ...made(lines, open, close) }); }
+      catch (e) { if (!e.line) throw e; found.push({ line: e.line, error: `${name}: ${e.message}` }); }
+      i = close;
+      if (!opens(lines[close].trim().slice(QUOTES.length))) break;
+      open = close;
+    }
+  }
+  if (found.some((one) => one.name)) found.push(...forgotten(lines, claimed));
+  return found;
+}
+
+// In a file that marks its scripts, each other string that is one: it parses,
+// and holds more than words.
+function forgotten(lines, claimed) {
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const quotes = !lines[i].trim().startsWith("//") && opens(lines[i]);
+    if (!quotes) continue;
+    const close = closing(lines, i, QUOTES + quotes[1]);
+    if (!quotes[1] && !claimed.has(i)) {
+      let text = "";
+      try { text = made(lines, i, close).text; } catch (e) { if (!e.line) throw e; }
+      if (/[;(=]/.test(text) && !wrong(text)) found.push({ line: i + 1, error: `this string is JavaScript with no mark: write ${MARKER} on the line above it` });
+    }
+    i = past(lines, close);
+  }
+  return found;
+}
+
+const context = $.JSGlobalContextCreate(null);
+const words = (value) => ObjC.unwrap(ObjC.castRefToObject($.JSStringCopyCFString(null, $.JSValueToStringCopy(context, value, null))));
+// Nothing, or what is wrong and the line of TEXT it is on.
+function wrong(text) {
+  const thrown = Ref();
+  if ($.JSCheckScriptSyntax(context, $.JSStringCreateWithCFString($(text)), null, 1, thrown)) return null;
+  const error = $.JSValueToObject(context, thrown[0], null);
+  const line = $.JSValueToNumber(context, $.JSObjectGetProperty(context, error, $.JSStringCreateWithUTF8CString("line"), null), null);
+  return { line, message: words(thrown[0]) };
+}
+
+// Whether TEXT has at its top what a module or a function's body may hold: at the
+// margin, or anywhere an async function's body would take it.
+const topped = (text) => /^(import|export|await|return)\b|^[^\s\/][^={\n]*=[ \t]*await\b/m.test(text)
+  || (/\b(await|return)\b/.test(text) && !wrong(`(async function () {\n${text}\n})`));
+
+const utf8 = (path) => $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null);
+
+function run(argv) {
+  const list = argv[0] === "true", listed = [], said = [];
+  let scripts = 0;
+  // Once each, since one folder given may hold another.
+  const files = new Set(ObjC.unwrap(utf8(argv[1])).split("\0").filter(Boolean).map((path) => path.replace(/^\.\//, "")));
+  for (const file of files) {
+    const read = utf8(file);
+    if (read.isNil()) { said.push(`${file}:1: can't be read as UTF-8 text`); continue; }
+    const source = ObjC.unwrap(read).replace(/\r\n/g, "\n");
+    for (const one of file.endsWith(".js") ? [{ line: 1, text: source }] : marked(source)) {
+      if (one.error) { said.push(`${file}:${one.line}: ${one.error}`); continue; }
+      scripts++;
+      if (list) { listed.push(`${file}:${one.line}: ${one.name || "the whole file"}`); continue; }
+      const bad = wrong(one.text);
+      if (!bad) continue;
+      const at = one.from ? one.from[Math.min(bad.line, one.from.length) - 1] : bad.line;
+      const why = (topped(one.text) ? " (read as a page's script, not a module or a function's body)" : "")
+        + (one.cut ? " (a /* ) */ comment inside a \\(…) isn't read)" : "");
+      said.push(`${file}:${at}: ${one.name ? one.name + ": " : ""}${bad.message}${why}\n    ${(source.split("\n")[at - 1] || "").trim()}`);
+    }
+  }
+  if (said.length) $.NSFileHandle.fileHandleWithStandardError.writeData($(said.join("\n") + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+  return [...listed, `checked ${scripts} ${said.length}`].join("\n");
+}
+JS
+}
+
+rkjs_out="$(rkjs_read "$rkjs_list" "$rkjs_found")" || rkjs_out=""
+[[ "${rkjs_out##*$'\n'}" =~ ^checked\ ([0-9]+)\ ([0-9]+)$ ]] || rkjs_cannot "osascript couldn't run it"
+rkjs_scripts="${BASH_REMATCH[1]}" rkjs_mistakes="${BASH_REMATCH[2]}"
+
+if $rkjs_list; then
+  [[ "$rkjs_out" != *$'\n'* ]] || printf '%s\n' "${rkjs_out%$'\n'*}"
+else
+  rkjs_said="js-check: $rkjs_scripts scripts checked"
+  [[ "$rkjs_scripts" != 1 ]] || rkjs_said="js-check: 1 script checked"
+  [[ "$rkjs_mistakes" == 0 ]] || rkjs_said+=", mistakes found: $rkjs_mistakes"
+  echo "$rkjs_said"
+fi
+[[ "$rkjs_mistakes" == 0 ]] || exit 1
+rk_done

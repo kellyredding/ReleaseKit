@@ -302,6 +302,15 @@ rkxb_lend() {
 rkxb_project="$(set -e; rkxb_generate)"
 rkxb_outside
 
+# The app's JavaScript, in this folder and in what the project takes from beside
+# it: a link within this folder to there is read with the folder.
+if [[ -n "$rkxb_app" ]]; then
+  rkxb_beside="$("$rkxb_kit/scripts/xcode-outside" . "$rkxb_project")"
+  rkxb_read=(.)
+  while IFS= read -r rkxb_path; do [[ "$rkxb_path" != ../* && "$rkxb_path" != /* ]] || rkxb_read+=("$rkxb_path"); done <<<"$rkxb_beside"
+  "$rkxb_kit/scripts/js-check" "${rkxb_read[@]}"
+fi
+
 rkxb_log="$rkxb_folder/.releasekit.log"
 rkxb_status=0
 # tee outlives a stop, and ends once nothing writes to it, xcodebuild last of all,

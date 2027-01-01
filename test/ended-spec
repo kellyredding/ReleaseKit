@@ -143,7 +143,7 @@ for rkt_path in "${taken[@]}"; do
     rkt_check "$rkt_path: sets no trap on EXIT of its own" false
   fi
 done
-rkt_check "...nineteen of them, so none is passed over" test "$ending" = 19
+rkt_check "...twenty of them, so none is passed over" test "$ending" = 20
 # The look itself, held to a file with each fault.
 printf '%s\n' 'f() (' "  trap 'rm -f x' EXIT" ')' "# trap 'a comment' EXIT" 'trap - EXIT' 'trap f 0' "cat <<'EOF'" \
   'trap f EXIT' 'EOF' >"$rkt_tmp/plain"

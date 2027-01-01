@@ -11,6 +11,11 @@
 # ends, when this machine's keychain search list changed.
 #
 #   vendor/ReleaseKit/bin/install-test [INSTALLER-TEST ARG...]
+#   vendor/ReleaseKit/bin/install-test --archive-only DIR
+#
+# The second is the first half of the test, for a check that builds before it
+# tests: it packages into DIR and stops, and the first then tests that archive,
+# handed over as below.
 #
 # Given a ready archive in RK_INSTALL_TEST_ARCHIVE, as bin/release hands it the
 # archive it has just signed and verified, it packages nothing: the installer
@@ -32,7 +37,23 @@ rkit_app="$(cd "$rkit_vendored/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../scripts/ended.sh
 . "$rkit_vendored/scripts/ended.sh"
 
+rkit_refuse() { echo "install-test: $1" >&2; exit 2; }
 rkit_ready="${RK_INSTALL_TEST_ARCHIVE:-}"
+rkit_ahead=""
+if [[ "${1:-}" == --archive-only ]]; then
+  [[ $# -eq 2 && -n "$2" ]] || rkit_refuse "--archive-only takes the folder for the archive, and nothing else: the installer test's words go with the run that tests it"
+  [[ -z "$rkit_ready" ]] || rkit_refuse "--archive-only makes an archive, and RK_INSTALL_TEST_ARCHIVE hands it one: not both"
+  rkit_ahead="$2"
+  [[ "$rkit_ahead" == /* ]] || rkit_ahead="$PWD/$rkit_ahead"
+  # Never an archive an earlier run left, which could be taken for this one's.
+  for rkit_written in "$rkit_ahead"/*.tar.gz; do
+    [[ ! -e "$rkit_written" ]] || rkit_refuse "$rkit_ahead holds an archive already; give --archive-only a folder of this run's own"
+  done
+  shift 2
+fi
+# The package gates it sets aside are run by whoever asked for the archive alone.
+[[ -n "$rkit_ahead" || -z "${RK_INSTALL_TEST_GATES_LATER:-}" ]] \
+  || rkit_refuse "RK_INSTALL_TEST_GATES_LATER goes with --archive-only: the checks it sets aside would never run here"
 if [[ -n "$rkit_ready" ]]; then
   [[ -f "$rkit_ready" ]] || { echo "install-test: there is no archive at $rkit_ready (RK_INSTALL_TEST_ARCHIVE)" >&2; exit 2; }
 else
@@ -92,15 +113,20 @@ if [[ -z "$rkit_archive" ]]; then
   # This run's own id, by which bin/package, its child, tells the app's hooks
   # and jobs it is an install test (RK_INSTALL_TEST).
   export RK_INSTALL_TEST_RUN="$$"
-  "$rkit_app/bin/package" --local --sign adhoc --out "$rkit_tmp/dist"
+  rkit_out="${rkit_ahead:-$rkit_tmp/dist}"
+  "$rkit_app/bin/package" --local --sign adhoc --out "$rkit_out"
 
   rkit_archives=()
-  for rkit_written in "$rkit_tmp"/dist/*.tar.gz; do
+  for rkit_written in "$rkit_out"/*.tar.gz; do
     [[ ! -f "$rkit_written" ]] || rkit_archives+=("$rkit_written")
   done
   (( ${#rkit_archives[@]} == 1 )) \
     || { echo "install-test: bin/package wrote ${#rkit_archives[@]} archives, not one" >&2; exit 1; }
   rkit_archive="${rkit_archives[0]}"
+fi
+if [[ -n "$rkit_ahead" ]]; then
+  echo "install-test: $rkit_archive, not tested yet: RK_INSTALL_TEST_ARCHIVE hands it to the run that does"
+  rk_done
 fi
 
 # An installer pinned to the app's certificate passes the ad hoc archive when

@@ -1196,7 +1196,14 @@ check: lint releasekit-check wiring-check scripts-lint
   packages nothing and tests that archive instead, in the same sandbox, under
   the same guard, with the same arguments: every release runs it so, on the
   archive it has just signed and verified ("Releasing"), so the target is
-  one no app goes without. `--version-cmd` names the link on `PATH`
+  one no app goes without. A check that builds before it tests takes the two
+  apart: `install-test --archive-only DIR` packages into `DIR`, a folder of that
+  run's own, and stops, and `RK_INSTALL_TEST_ARCHIVE` then hands that archive to
+  the run that tests it. `RK_INSTALL_TEST_GATES_LATER`, a file's whole path, has
+  that package write the names of the `RK_PACKAGE_GATES` still to run there,
+  one a line, instead of running them, for whoever asked to run them with the
+  tests: heeded for the install test's own ad hoc package alone, refused
+  otherwise, and no record is written for a gate that didn't run. `--version-cmd` names the link on `PATH`
   (`.local/bin/APP`), the command a person types, and `--expect` the root's
   own file (`.APP/bin/APP`), as above, never the other way round: through
   the link, `--version` proves the link runs the installed binary, each

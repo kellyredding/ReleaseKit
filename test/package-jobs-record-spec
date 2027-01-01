@@ -62,4 +62,19 @@ rkt_check "bin/install-test, a record for this tree at the real home: the gate i
 rkt_check "...and what it packaged there is handed to the installer test, with the app's installer" \
   eval 'test -n "$(hook_line "installer test: install.sh on sample-tool-darwin-arm64.tar.gz")"'
 
+# The archive made ahead of the tests, of a tree no record covers.
+echo "a change" >"$app/notes.txt"
+rkt_git -C "$app" add notes.txt
+rkt_git -C "$app" commit -qm "a change"
+package_afresh
+rkt_run_held "$app" env HOME="$rkt_real_home" RK_REAL_HOME="$HOME" TMPDIR="$rkt_tmp/it-tmp" \
+  RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later" vendor/ReleaseKit/bin/install-test --archive-only "$rkt_tmp/ahead"
+rkt_check "bin/install-test --archive-only with RK_INSTALL_TEST_GATES_LATER: packaged, the gate not run but named for the tests" \
+  eval 'test "$rkt_status" = 0 && test "$(<"$rkt_tmp/later")" = syntax && rkt_says "Left for the tests to check: make syntax" \
+    && rkt_not_says "Checking beside the build" && test -f "$rkt_tmp"/ahead/*.tar.gz && rkt_not_says "not run again: make syntax"'
+package RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later"
+rkt_check "a package of its own with RK_INSTALL_TEST_GATES_LATER: refused before anything is built" \
+  eval 'test "$rkt_status" != 0 && rkt_says "RK_INSTALL_TEST_GATES_LATER is for the install test'"'"'s own ad hoc package" \
+    && test ! -s "$RKT_HOOKS"'
+
 rkt_done package-jobs-record-spec

@@ -310,6 +310,16 @@ RK_PACKAGE_RUN="$$-$(date +%s)"
 RK_PACKAGE_OUTSIDE=refused
 ! $rkp_local || RK_PACKAGE_OUTSIDE=allowed
 export RK_PACKAGE_RUN RK_PACKAGE_OUTSIDE
+# An install test whose archive is made ahead of its tests may name a file for
+# the package gates to run with them, rather than here: heeded for that run
+# alone, and refused otherwise, as a package would ship with its gates unrun.
+rkp_gates_later="${RK_INSTALL_TEST_GATES_LATER:-}"
+unset RK_INSTALL_TEST_GATES_LATER
+if [[ -n "$rkp_gates_later" ]]; then
+  $RK_INSTALL_TEST && [[ "$rkp_sign" == adhoc ]] \
+    || rk_die "RK_INSTALL_TEST_GATES_LATER is for the install test's own ad hoc package, and this is another: unset it, and package again."
+  [[ "$rkp_gates_later" == /* ]] || rk_die "RK_INSTALL_TEST_GATES_LATER takes a file's whole path, not $rkp_gates_later"
+fi
 # Every build here aims at the oldest macOS the app runs on, not the one that
 # builds it: clang reads MACOSX_DEPLOYMENT_TARGET when its command line names
 # no macOS, and so does every build that links through it. An inherited value
@@ -477,6 +487,16 @@ if (( ${#rkp_gates[@]} > 0 )) && [[ -n "$rkp_head" ]]; then
   done
 else
   rkp_gates_run=(${rkp_gates[@]+"${rkp_gates[@]}"})
+fi
+# Each still to run is named for whoever runs it. No record is written here for
+# a gate that didn't run.
+if [[ -n "$rkp_gates_later" ]]; then
+  : >"$rkp_gates_later" || rk_die "the checks' names couldn't be written to $rkp_gates_later"
+  for rkp_word in ${rkp_gates_run[@]+"${rkp_gates_run[@]}"}; do
+    printf '%s\n' "$rkp_word" >>"$rkp_gates_later"
+    rk_say "Left for the tests to check: make $rkp_word"
+  done
+  rkp_gates_run=()
 fi
 # A check of the app's own that rk_build runs, held to a gate's record as a
 # package gate is: on a clean tree, a record of NAME for this tree, kit and

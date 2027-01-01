@@ -203,6 +203,7 @@ name="${0##*/}"
   echo "$name"
   case "$HOME" in "$TMPDIR"/releasekit-install-test.*/home) echo "in a sandbox, marked ${RK_SANDBOX-no}" ;; esac
   [ "${RK_INSTALL_TEST_RUN-}" != "$PPID" ] || echo "told it is the install test's"
+  [ -z "${RK_INSTALL_TEST_GATES_LATER-}" ] || echo "gates later: ${RK_INSTALL_TEST_GATES_LATER##*/}"
   [ $# = 0 ] || printf '<%s>\n' "$@"
 } >>"$RKT_CALLS"
 [ "$name" = package ] || exit "${RKT_INSTALLER_STATUS:-0}"
@@ -293,6 +294,34 @@ for shell in "${shells[@]}"; do
   rkt_check "$shell: a ready archive that isn't there: refused, exit 2, naming it, nothing run" \
     eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "install-test: there is no archive at $rkt_tmp/nothing.tar.gz (RK_INSTALL_TEST_ARCHIVE)"'
 
+  # The first half alone: the archive into a folder of this run's, no installer
+  # test, and the file for the package's gates handed on.
+  told="told it is the install test's"
+  ahead="$rkt_tmp/ahead${shell//\//-}"
+  install_tests RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later" -- --archive-only "$ahead"
+  rkt_check "$shell: --archive-only: packages into that folder and runs no installer test, its gates' file handed on" \
+    eval 'test "$rkt_status" = 0 -a -f "$ahead/example-tool.tar.gz" && left_nothing && called "package
+in a sandbox, marked 1
+told it is the install test'"'"'s
+gates later: later
+<--local>
+<--sign>
+<adhoc>
+<--out>
+<$ahead>"'
+  install_tests -- --archive-only "$ahead"
+  rkt_check "$shell: ...a folder that holds an archive already: refused, exit 2, nothing packaged" \
+    eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "holds an archive already"'
+  install_tests -- --archive-only "$ahead.new" --expect .example-tool/bin/example-tool
+  rkt_check "$shell: ...with the installer test's words, which it would pass over: refused" \
+    eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "and nothing else"'
+  install_tests RK_INSTALL_TEST_ARCHIVE="$ready" -- --archive-only "$ahead.new"
+  rkt_check "$shell: ...with a ready archive too: refused" \
+    eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "not both"'
+  install_tests RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later"
+  rkt_check "$shell: gates set aside with no --archive-only would never run: refused, nothing packaged" \
+    eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "goes with --archive-only"'
+
   install_tests RKT_PACKAGES=fails
   rkt_check "$shell: a package script that fails: its own status, nothing installed" \
     eval 'test "$rkt_status" = 7 && rkt_says "the build failed" && called "$packaged" && left_nothing'
@@ -305,6 +334,9 @@ for shell in "${shells[@]}"; do
   rkt_check "$shell: this machine's list changed as it ran: fails, though the installer test passed" \
     eval 'test "$rkt_status" = 1 && rkt_says "$guard_says" && rkt_not_says "archives, not one"'
 done
+
+rkt_check "README.md says how the install test comes apart, and what heeds the gates' file" \
+  eval 'text="$(<"$rkt_root/README.md")"; [[ "$text" == *"--archive-only DIR"* && "$text" == *"RK_INSTALL_TEST_GATES_LATER"* ]]'
 
 echo "releasekit.mk"
 

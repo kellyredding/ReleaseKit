@@ -70,6 +70,41 @@ rkt_run() {
   (cd "$dir" && "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 
+# rkt_run for a program, its input empty, that a spec stopped meanwhile ends too:
+# it runs in a process group of its own, which rkt_stop_held, first in the spec's
+# EXIT trap, ends. Usage: rkt_run_held DIR COMMAND...
+rkt_held_run=""
+rkt_run_held() {
+  local rkt_dir="$1" rkt_was_m=""
+  shift
+  case "$-" in *m*) rkt_was_m=1 ;; esac
+  rkt_status=0
+  set -m
+  (cd "$rkt_dir" && exec "$@") </dev/null >"$rkt_tmp/out" 2>&1 &
+  rkt_held_run=$!
+  [ -n "$rkt_was_m" ] || set +m
+  wait "$rkt_held_run" || rkt_status=$?
+  rkt_held_run=""
+}
+# TERM to what rkt_run_held still runs, or to the one process rkt_held_run names,
+# ten seconds for it to stop what it started in groups of their own, then KILL.
+# Usage: trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+rkt_stop_held() {
+  local rkt_pid="$rkt_held_run" rkt_n=0
+  [ -n "$rkt_pid" ] || return 0
+  rkt_held_run=""
+  # A spec's own fork has no group of its own.
+  kill -0 -- "-$rkt_pid" 2>/dev/null && rkt_pid="-$rkt_pid"
+  kill -TERM -- "$rkt_pid" 2>/dev/null || true
+  while kill -0 -- "$rkt_pid" 2>/dev/null && [ "$rkt_n" -lt 100 ]; do
+    rkt_n=$((rkt_n + 1))
+    sleep 0.1
+  done
+  kill -KILL -- "$rkt_pid" 2>/dev/null || true
+  # Its end reported nowhere, and no process of the spec's left unreaped.
+  wait "${rkt_pid#-}" 2>/dev/null || true
+}
+
 # Waits for COMMAND to succeed, asking it again every 0.1 s, ten minutes at least:
 # a guard against a hang alone, since how long another process takes to get
 # there is the machine's load's to say. Run out, it says so and returns 1.

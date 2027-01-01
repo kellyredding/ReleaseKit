@@ -208,6 +208,14 @@ cases would fail every time.
   `package-artifacts-system-spec`, `package-build-paths-spec`,
   `package-artifacts-bundle-spec` and `compat-package-spec`, so a stand-in's answer
   that changes is held to one of them.
+- **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
+  make file, its scripts links to the kit's, nothing vendored or compiled.
+  `test/gate-record-spec` and `test/full-check-spec` show each kind of thing make
+  passes on with one real make there, and ask the scripts' own functions for every
+  other spelling. So a new option or setting needs a line, not a make.
+- **A program a spec stopped partway would leave running** is started by
+  `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
+  all of it: a wait in it may be ten minutes long.
 - **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at

@@ -8,19 +8,22 @@
 # everything and says nothing. Then a stand-in app's Makefile, whose install
 # runs it first, so a refusal comes before anything builds. HOME is a sandbox,
 # and RK_REAL_HOME a stand-in for this account's own home: the guard only
-# decides, and nothing here installs anywhere but scratch folders.
+# decides, and nothing here installs anywhere but scratch folders. One bash of each
+# kind runs the guard for every case, each in a subshell of its own; make runs it as
+# a program.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-guard-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# The last bash started for guards is told to end: a reader isn't always woken when
+# its fifo's last writer goes. fd 16 reads too, so this is safe with that bash gone.
+trap '[ -z "${guards_by:-}" ] || printf "end\0" >&16; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
-rkt_halves install-guard-spec
 rkt_half_setup
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
-rkt_sandbox_home
 guard="$rkt_root/scripts/install-guard"
 
 account="$rkt_tmp/account"    # this account's own home, as the guard finds it
@@ -29,27 +32,58 @@ scratch="$rkt_tmp/scratch"
 mkdir -p "$account/.example-tool/bin" "$account/.local/bin" "$account/Applications/Example.app" "$sandbox" "$scratch"
 ln -s "$account/.example-tool" "$rkt_tmp/link-to-live"
 
+# What a bash runs to be asked for the guard: it says which bash it is, then for
+# each case reads how many words follow and each of them (guards' own), runs the
+# guard with them, and says its status.
+mkfifo "$rkt_tmp/asks" "$rkt_tmp/says"
+exec 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/asks"
+cat >"$rkt_tmp/guards.sh" <<'EOF'
+echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&15
+while IFS= read -r -d '' count && [ "$count" != end ]; do
+  set --
+  while [ "$#" -lt "$count" ]; do IFS= read -r -d '' word; set -- "$@" "$word"; done
+  (
+    unset CLAUDECODE
+    export HOME="$account" RK_REAL_HOME="$account"
+    [ "$1" != agent ] || export CLAUDECODE=1
+    shift
+    while [ "$1" != -- ]; do export "${1?}"; shift; done
+    shift
+    cd "$scratch"
+    . "$guard"
+  ) >"$out" 2>&1 </dev/null
+  echo "$?" >&15
+done
+EOF
+# The word it says next, in said; ten minutes without one is a hang.
+hears() { IFS= read -r -t 600 said <&15 || { echo "the bash that runs the guard says nothing" >&2; exit 1; }; }
+# Starts SHELL for guards, and ends the one before. Usage: guards_under SHELL
+guards_by=""
+guards_under() {
+  if [ -n "$guards_by" ]; then
+    printf 'end\0' >&16
+    wait "$guards_by"
+  fi
+  account="$account" scratch="$scratch" guard="$guard" out="$rkt_tmp/out" "$1" "$rkt_tmp/guards.sh" <"$rkt_tmp/asks" 16>&- &
+  guards_by=$!
+  hears
+}
 # Runs the guard as SIDE says (agent: CLAUDECODE=1; person: CLAUDECODE unset)
 # with HOME the account's own unless NAME=VALUE says otherwise, and WORDS; its
-# output in $rkt_tmp/out. rkt_shell, when set, is the bash it runs under.
+# output in $rkt_tmp/out.
 # Usage: guards SIDE [NAME=VALUE]... -- WORD...
 guards() {
-  local side="$1" envs=(HOME="$account") runner=("$guard")
-  shift
-  while [ "$1" != -- ]; do envs+=("$1"); shift; done
-  shift
-  [ -z "${rkt_shell:-}" ] || runner=("$rkt_shell" "$guard")
-  if [ "$side" = agent ]; then envs=(CLAUDECODE=1 "${envs[@]}"); fi
-  rkt_status=0
-  (cd "$scratch" && env -u CLAUDECODE RK_REAL_HOME="$account" "${envs[@]}" "${runner[@]}" "$@") \
-    >"$rkt_tmp/out" 2>&1 </dev/null || rkt_status=$?
+  printf '%s\0' "$#" "$@" >&16
+  hears
+  rkt_status="$said"
 }
 refused() { [ "$rkt_status" = 1 ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 allowed() { [ "$rkt_status" = 0 ] && [ ! -s "$rkt_tmp/out" ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 live=(--live '~/.example-tool' --live '~/Applications/Example.app')
 
 for rkt_shell in "${rkt_shells[@]}"; do
-  sh_name="$("$rkt_shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  guards_under "$rkt_shell"
+  sh_name="$said"
   echo "install-guard, $sh_name: an agent"
 
   guards agent -- "${live[@]}" example-tool "$account/.example-tool/bin" "$scratch/local"
@@ -65,7 +99,8 @@ for rkt_shell in "${rkt_shells[@]}"; do
     eval 'refused && rkt_says "$account/.local/bin is the live install at $account/.local/bin"'
   guards agent -- "${live[@]}" example-tool "~/.example-tool//bin/"
   rkt_check "$sh_name: spelled with ~, // and a trailing /: refused" refused
-  guards agent -- "${live[@]}" example-tool "$account/.example-tool/nope/../bin"
+  # From outside the live install, by a folder that isn't there: cd can't settle it.
+  guards agent -- "${live[@]}" example-tool "$scratch/nope/../../account/.example-tool/bin"
   rkt_check "$sh_name: through ..: refused" refused
   guards agent -- "${live[@]}" example-tool "$rkt_tmp/link-to-live/bin"
   rkt_check "$sh_name: through a link: refused" refused
@@ -98,8 +133,6 @@ for rkt_shell in "${rkt_shells[@]}"; do
   guards person -- --writes-home "${live[@]}" example-tool "$account/.example-tool/bin" "$account/.local/bin"
   rkt_check "$sh_name: the live install, writing under HOME: allowed, saying nothing" allowed
 done
-unset rkt_shell
-rkt_system_half_ends install-guard-spec
 
 echo "install-guard: its words"
 guards person -- example-tool
@@ -116,15 +149,15 @@ echo "install-guard: first in an app's install"
 mk="$rkt_tmp/app"
 mkdir -p "$mk"
 # As the README writes one: the guard the recipe's first line, the build after
-# it, so make -j can't start the build beside it. The build takes a moment, as
-# one does, and marks that it ran.
+# it, so make -j can't start the build beside it. The build marks that it ran.
 printf '%s\n' \
+  "SHELL := /bin/bash" \
   "install:" \
   $'\t@"$(GUARD)" --live \'~/.example-tool\' example-tool "$(BINDIR)" "$(LOCAL_BINDIR)"' \
   $'\t$(MAKE) --no-print-directory build' \
   $'\tmkdir -p "$(BINDIR)" && cp build/example-tool "$(BINDIR)/example-tool"' \
   "build:" \
-  $'\tmkdir -p build && sleep 0.2 && echo built >build/example-tool' >"$mk/Makefile"
+  $'\tmkdir -p build && echo built >build/example-tool' >"$mk/Makefile"
 # Usage: makes SIDE BINDIR: the stand-in's make install as SIDE says.
 makes() {
   local claude=(-u CLAUDECODE)

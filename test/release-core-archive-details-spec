@@ -14,9 +14,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-details-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -32,6 +33,8 @@ repacked() {
 }
 # Usage: before_all_else: nothing past the check ran.
 before_all_else() { rkt_not_says "archive verified" && rkt_not_says "Running the app's own verification"; }
+# For a run that says no check ran: the second logs each run of it.
+both_gates=(RKT_RELEASE_GATES="check spec-check")
 line_of() { grep -nF -- "$1" "$rkt_tmp/out" | tail -n 1 | cut -d: -f1; }
 
 echo "release-core: the archive's private details, for an app with no list"
@@ -40,7 +43,7 @@ mkdir -p "$rkt_tmp/no-rg"
 for tool in gh op security codesign jq; do ln -s "$fakebin/$tool" "$rkt_tmp/no-rg/$tool"; done
 : >"$RKT_HOOKS"
 refuses "no rg" 1 "bin/release: ripgrep (rg) is not installed" \
-  "${signing[@]}" PATH="$rkt_tmp/no-rg:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
+  "${signing[@]}" "${both_gates[@]}" PATH="$rkt_tmp/no-rg:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
 rkt_check "no rg: refused before any check ran" eval '! grep -q "^checks" "$RKT_HOOKS"'
 
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
@@ -60,7 +63,8 @@ for how in "a dry run" "a release"; do
   run=(bin/release)
   [ "$how" = "a release" ] || run+=(--dry-run)
   : >"$RKT_HOOKS"
-  refuses "a home folder in the record line, $how" 1 "$in_tag" "${signing[@]}" RKT_APPROVE=record RKT_APPROVER="$home" "${run[@]}" --fresh
+  refuses "a home folder in the record line, $how" 1 "$in_tag" \
+    "${signing[@]}" "${both_gates[@]}" RKT_APPROVE=record RKT_APPROVER="$home" "${run[@]}" --fresh
   rkt_check "...by its kind and line, and never the text" \
     eval 'grep -A1 -x "  home folder" "$rkt_tmp/out" | grep -qx "    tag-message:3" && rkt_not_says "/pat"'
   rkt_check "...before any preflight, check, build or signing" \
@@ -79,16 +83,17 @@ rkt_check "...saying to delete that tag and release again, and nothing of the ap
   eval 'rkt_says "v0.0.1 is already made, though not pushed, and keeps the message it has: delete that tag, then release again." \
     && grep -qx "    git tag -d v0.0.1" "$rkt_tmp/out" && rkt_not_says RK_RECORD_LINE'
 mkdir "$rkt_tmp/no-answer"
-printf '%s\n' '#!/bin/dash' '[ "$1" != ls-remote ] || exit 128' 'exec /usr/bin/git "$@"' >"$rkt_tmp/no-answer/git"
+printf '%s\n' '#!/bin/dash' '[ "$1" != ls-remote ] || exit 128' "exec ${rkt_xcode_tools:?}/git \"\$@\"" >"$rkt_tmp/no-answer/git"
 chmod +x "$rkt_tmp/no-answer/git"
 rkt_run "$app" "${signing[@]}" PATH="$rkt_tmp/no-answer:$PATH" bin/release
 rkt_check "...with no answer from origin whether it was pushed: refused, never saying to delete it" \
   eval 'test "$rkt_status" = 1 && rkt_says "$in_tag" && rkt_says "origin didn'"'"'t say whether it was pushed" && rkt_not_says "delete" && rkt_not_says "git tag -d"'
-rkt_git -C "$app" push -q origin v0.0.1
+# As a push leaves it: the origin reads the app's own objects.
+cp "$app/.git/refs/tags/v0.0.1" "$origin/refs/tags/v0.0.1"
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "...once pushed: never said to be deleted" \
   eval 'test "$rkt_status" = 0 && rkt_says "left v0.0.1 tagged and pushed" && rkt_not_says "delete that tag" && rkt_not_says "git tag -d"'
-rkt_git -C "$app" push -q origin :refs/tags/v0.0.1
+rm -f "${origin:?}/refs/tags/v0.0.1"
 rkt_git -C "$app" tag -d v0.0.1 >/dev/null
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "...once deleted, as the refusal says: goes on" \
@@ -108,10 +113,8 @@ echo "release-core: the archive's private details, for an app with a list"
 mkdir -p "$HOME/.config/sample-tool"
 printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
   'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
-(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "a check for private details"
-rkt_git -C "$app" push -q origin main
+rkt_assemble
+rkt_landed "a check for private details"
 printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
 # The word is in no file of the repository, only in what this build makes.
 refuses "a listed word only the build writes, a release that packages afresh" 1 "$refused" \

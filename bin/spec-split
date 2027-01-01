@@ -325,7 +325,8 @@ if [ "$rksp_n" = 1 ]; then
   # The specs run in this process, which gives the lock up, so that nothing they
   # leave running holds it: a process beside it, no child of theirs, keeps it
   # until this one ends.
-  (/bin/sh -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done' _ "$$" </dev/null >/dev/null 2>&1 &)
+  # shellcheck disable=SC2016 # dash expands its own
+  (/bin/dash -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done' _ "$$" </dev/null >/dev/null 2>&1 &)
   # Closed on its own: MEASURED, bash 3.2 hands `exec PROGRAM 8>&-` a copy, as fd 10.
   exec 8>&-
   exec "$rksp_binary"

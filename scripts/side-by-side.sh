@@ -375,8 +375,9 @@ rk_sbs_interrupt() {
   eval "$rk_sbs_traps"
   rk_sbs_line="$(trap -p "$1")"
   if [ -z "$rk_sbs_line" ]; then
-    # This shell's own pid, in a subshell too: exec makes sh this shell's child.
-    rk_sbs_self="$(exec sh -c 'echo "$PPID"')"
+    # This shell's own pid, in a subshell too: exec makes dash this shell's child.
+    # shellcheck disable=SC2016 # dash expands its own
+    rk_sbs_self="$(exec /bin/dash -c 'echo "$PPID"')"
     kill -s "$1" "$rk_sbs_self"
     return 0
   fi

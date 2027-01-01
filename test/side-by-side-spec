@@ -106,7 +106,7 @@ export RKT_OUT="$rkt_tmp/out"
 # A job's lines that record its own process and a sleep it starts, then wait.
 # Its sleep outlasts every wait in this spec, so only a stop or an interrupt
 # ends it.
-rkt_records='echo "$(exec sh -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
+rkt_records='echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
 sleep 300 &
 echo "$!" >>"$RKT_CASE/pids"
 wait'
@@ -175,7 +175,7 @@ wait_for_lines() {
 # runner a TERM of its own if the case left a file named term.
 # Usage: stop_case NAME
 stop_case() {
-  local own='sh -c '\''ps -o pgid= -p "$$"'\'' | tr -d " " >>"$RKT_CASE/groups"'
+  local own='/bin/dash -c '\''ps -o pgid= -p "$$"'\'' | tr -d " " >>"$RKT_CASE/groups"'
   sbs_case "$1"
   : >"$RKT_CASE/events"
   job stubborn "$own
@@ -190,7 +190,7 @@ export RKT_NESTED=1
 rk_side_by_side "$RKT_CASE/deep-logs" nest'
   mkdir "$RKT_CASE/stop-bin"
   cat >"$RKT_CASE/stop-bin/sleep" <<'EOF'
-#!/bin/sh
+#!/bin/dash
 [ "$1" = 0.2 ] || exec /bin/sleep "$@"
 [ -z "${RKT_NESTED:-}" ] || exec /bin/sleep 300
 # The runner's own look at its jobs, before any stop.
@@ -400,7 +400,7 @@ rk_side_by_side "$RKT_CASE/inner-logs" inner >"$RKT_CASE/inner-out"
 echo "nested status $?" >>"$RKT_CASE/inner-out"
 set -e
 case "$-" in *m*) echo "job control on after the nested run" ;; *) echo "job control off after the nested run" ;; esac
-sh -c '\''echo "$$" >>"$RKT_CASE/pids"; exec sleep 300'\'''
+/bin/dash -c '\''echo "$$" >>"$RKT_CASE/pids"; exec sleep 300'\'''
   job bad 'rkt_await "the long command after the nested run to start" rkt_has_lines "$RKT_CASE/pids" 1
 exit 4'
   RK_SIDE_BY_SIDE_GRACE=60 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
@@ -549,7 +549,7 @@ rk_side_by_side "$RKT_CASE/inner-logs" metal'
 sleep 300 &
 sleeper=$!
 trap '\''echo "stubborn got TERM" >>"$RKT_CASE/signals"'\'' TERM
-echo "$(exec sh -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
+echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
 echo "$sleeper" >>"$RKT_CASE/pids"
 while kill -0 "$sleeper" 2>/dev/null; do wait "$sleeper" || true; done'
   job bad 'rkt_await "the stubborn job to start" rkt_has_lines "$RKT_CASE/pids" 2
@@ -571,7 +571,7 @@ false'
   job bad 'rkt_await "the stubborn job to start" rkt_has_lines "$RKT_CASE/pids" 2
 false'
   mkdir -p "$RKT_CASE/busy-bin"
-  printf '%s\n' '#!/bin/sh' '[ "$1" = 0.2 ] || exec /bin/sleep "$@"' \
+  printf '%s\n' '#!/bin/dash' '[ "$1" = 0.2 ] || exec /bin/sleep "$@"' \
     '! grep -q "bad FAILED" "$RKT_OUT" || echo poll >>"$RKT_CASE/polls"' 'exec /bin/sleep 1' >"$RKT_CASE/busy-bin/sleep"
   chmod +x "$RKT_CASE/busy-bin/sleep"
   : >"$RKT_CASE/polls"
@@ -587,7 +587,7 @@ false'
   # leaves it, and once the job is gone it removes the job's folder.
   sbs_case stubborn-cleanup
   job stubborn 'mkdir "$RKT_CASE/throwaway"
-own="$(exec sh -c '\''echo "$PPID"'\'')"
+own="$(exec /bin/dash -c '\''echo "$PPID"'\'')"
 perl -e '\''setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open my $f, ">", "$ENV{RKT_CASE}/cleanup"; print $f "$$\n"; close $f;
   select(undef, undef, undef, 0.1) while kill 0, $ARGV[0]; rmdir "$ENV{RKT_CASE}/throwaway"'\'' "$own" &
 '"$(cat "$rkt_tmp/$label/stubborn/jobs/stubborn")"
@@ -653,7 +653,7 @@ false'
   # the late job is gone.
   sbs_case late-nest
   job late 'trap "" TERM
-echo "$(exec sh -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
+echo "$(exec /bin/dash -c '\''echo "$PPID"'\'')" >>"$RKT_CASE/pids"
 mkdir "$RKT_CASE/late-logs"
 until [ -e "$RKT_CASE/notes-read" ]; do sleep 0.1; done
 rk_side_by_side "$RKT_CASE/late-logs" nested'
@@ -661,7 +661,7 @@ rk_side_by_side "$RKT_CASE/late-logs" nested'
   job bad 'rkt_await "the late job to start" rkt_has_lines "$RKT_CASE/pids" 1
 false'
   mkdir "$RKT_CASE/late-bin"
-  printf '%s\n' '#!/bin/sh' '[ "$1" = /dev/null ] || exec /bin/cat "$@"' '/bin/cat "$@"' ': >"$RKT_CASE/notes-read"' \
+  printf '%s\n' '#!/bin/dash' '[ "$1" = /dev/null ] || exec /bin/cat "$@"' '/bin/cat "$@"' ': >"$RKT_CASE/notes-read"' \
     'read -r late <"$RKT_CASE/pids"' \
     'while [ "$(wc -l <"$RKT_CASE/pids")" -lt 3 ] && kill -0 "$late" 2>/dev/null; do sleep 0.1; done' \
     >"$RKT_CASE/late-bin/cat"

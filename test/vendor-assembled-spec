@@ -90,7 +90,7 @@ rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts
   test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
 ks_java="$rkt_tmp/ks-java"
 mkdir -p "$ks_java/bin" "$app/tools"
-printf '%s\n' '#!/bin/sh' 'for a in "$@"; do [ "$prev" = -keystore ] && : >"$a"; prev="$a"; done' >"$ks_java/bin/keytool"
+printf '%s\n' '#!/bin/dash' 'for a in "$@"; do [ "$prev" = -keystore ] && : >"$a"; prev="$a"; done' >"$ks_java/bin/keytool"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'RK_TOOL=sample-tool RK_KEYSTORE_ALIAS=sample' \
   'RK_KEYSTORE_FILE_VAR=SAMPLE_KEYSTORE RK_KEYSTORE_PASSWORD_VAR=SAMPLE_KEYSTORE_PASSWORD' \
   'rk_keystore_build() { echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
@@ -303,7 +303,7 @@ let settings = UpdateSettings(command: "sample-tool update", repository: "exampl
 exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
 EOF
 update_build="$rkt_tmp/update-build"
-rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/sh -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
+rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
 rkt_check "the network is out of reach behind clean-env too" \
   test "$(cat "$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
 rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"

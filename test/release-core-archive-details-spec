@@ -79,7 +79,7 @@ rkt_check "...saying to delete that tag and release again, and nothing of the ap
   eval 'rkt_says "v0.0.1 is already made, though not pushed, and keeps the message it has: delete that tag, then release again." \
     && grep -qx "    git tag -d v0.0.1" "$rkt_tmp/out" && rkt_not_says RK_RECORD_LINE'
 mkdir "$rkt_tmp/no-answer"
-printf '%s\n' '#!/bin/sh' '[ "$1" != ls-remote ] || exit 128' 'exec /usr/bin/git "$@"' >"$rkt_tmp/no-answer/git"
+printf '%s\n' '#!/bin/dash' '[ "$1" != ls-remote ] || exit 128' 'exec /usr/bin/git "$@"' >"$rkt_tmp/no-answer/git"
 chmod +x "$rkt_tmp/no-answer/git"
 rkt_run "$app" "${signing[@]}" PATH="$rkt_tmp/no-answer:$PATH" bin/release
 rkt_check "...with no answer from origin whether it was pushed: refused, never saying to delete it" \

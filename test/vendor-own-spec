@@ -100,7 +100,7 @@ rkt_check "own installer: bin/check says the installer is the app's own" rkt_say
 # app's wrapped setting.
 stage="$rkt_tmp/stage/example-tool"
 mkdir -p "$stage/bin"
-printf '#!/bin/sh\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
+printf '#!/bin/dash\necho "example-tool 0.0.0"\n' >"$stage/bin/example-tool"
 chmod +x "$stage/bin/example-tool"
 printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$stage/manifest.json"
 archive="$rkt_tmp/example-tool-darwin-arm64.tar.gz"

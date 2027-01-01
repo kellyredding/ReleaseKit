@@ -48,6 +48,30 @@ An app moving from 0.11 changes what this touches:
   `manifest.json` for its own, which it removes in time, and moves any other
   aside. One that keeps its own `install.sh` changes nothing, and has no way
   back of the kit's.
+- **The check for private details looks for API tokens and private keys in
+  every app** ("Private details"), where 0.11 left both to the app's half. An
+  app whose half has a rule for either drops it, or each find is named twice,
+  and a test of its own looks for `API token` and `private key`, or for the
+  name its half gives `rk_disclosure_tokens` and `rk_disclosure_keys`. More is a
+  token than most halves held: any `gh?_` one, `github_pat_`, an `sk-` key with a
+  dash in it, and Slack's `xapp-` and `xwfp-`. A release's archive is held to
+  both, in an app with no `scripts/check-disclosure.app.sh` too, which changes
+  nothing else.
+- **Two of its rules let no everyday file name through by themselves:**
+  `rk_disclosure_local_hosts` finds `settings.local.json`, and
+  `rk_disclosure_homes` finds `ui/home/Screen.swift` and takes `/Users` in any
+  case. An app that has such names says in its half that they are fine ("Private
+  details" has each), in the commit that vendors the release, or its `make
+  check`, hooks and release stop at them. A rule of its own for `/Users` in
+  another case goes. A release's archive is held to the homes too.
+- **The general rules an app's half spelled out are ReleaseKit's to keep:**
+  `rk_disclosure_op_accounts`, `_op_ids`, `_tailnets`, `_clouds` and
+  `_machine_names` ("Private details"). An app calls one in place of its own
+  rule, and a test of its own looks for the kind it then names. Until it does,
+  its own rule works as before. What an app allowed for ReleaseKit's own files,
+  two pieces of `test/forwarder` and three variables of its scripts, it drops:
+  the kit allows them to `_op_ids` and `_references` itself, though a rule of
+  the app's own for IDs still needs the first two.
 
 ### What 0.11.0 breaks
 
@@ -1090,8 +1114,8 @@ rk_disclosure_kinds() {
   rk_disclosure_emails "email address" '(?i)[^@]*@([a-z0-9-]+\.)*example\.(com|org|net)' 'git@github\.com'
   rk_disclosure_homes "home folder" '(?i)example' 'name' 'Shared'
   rk_disclosure_references "1Password vault" '(?i)vault|example' '[^A-Za-z0-9].*'
+  rk_disclosure_op_accounts "1Password account" '(?i)example'
   # KIND, the files it is for (from any folder of a path; "" for all), PATTERN, what is fine.
-  rk_disclosure_kind "private key" "" 'BEGIN [A-Z ]*PRIVATE KEY'
   rk_disclosure_kind "host in a fixture" "fixtures/" '://[a-z0-9.-]+' '(?i)://([a-z0-9-]+\.)*example\.com'
 }
 
@@ -1105,6 +1129,32 @@ rk_disclosure_advice() {
 }
 ```
 
+**API tokens and private keys are looked for in every app,** whatever its half
+says, as `API token` and `private key`. The half calls `rk_disclosure_tokens`
+or `rk_disclosure_keys` only to name one otherwise, or to say what is fine. The
+rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
+
+| `rk_disclosure_…` | Finds | Leaves alone by itself | `FINE` is |
+|---|---|---|---|
+| `tokens` | GitHub's (`ghp_`, `gho_` and the like, an app's `ghs_` with its number first, `github_pat_`), `sk-` keys with dashes in them or none, Slack's `xox?-`, `xapp-` and `xwfp-`; each right after a written `\n` too | short words joined by dashes, `sk-fading-circle-before` | the whole token |
+| `keys` | the first line of a private key, of any kind | a public key, a certificate | the whole of `BEGIN … KEY` |
+| `emails` | any address | an image's name with its scale, `icon@2x.png` | the whole address |
+| `addresses` | IPv4 | a version, a drawing's numbers | the whole address |
+| `homes` | a folder in `/Users` or `/home`, in any case, wherever in a path | `/Users/<name>`, `/Users/$USER`, a sandbox's `home/.config` | the folder's name |
+| `local_hosts` | a name ending in `.local` | `~/.local/bin` | the name before `.local` |
+| `references` | a vault in an `op://` reference | the references in ReleaseKit's own files | the vault |
+| `op_accounts` | a 1Password sign-in address, `my.` too | `<account>.1password.com` | all before `.1password` |
+| `op_ids` | 26 letters and digits, as a 1Password ID is | letters alone, digits alone, two pieces of ReleaseKit's own files | the whole ID |
+| `tailnets` | a tailnet, or a machine on one, under `ts.net` | `<host>.<tailnet>.ts.net` | all before `.ts.net`, `([a-z0-9-]+\.)*example` say |
+| `clouds` | an account's twelve digits, a resource's `arn:`, a host under `.internal`, `.corp` or `.intranet`, a range such as `192.0.2.0/24`; each is a kind of its own, `KIND: account number` say | a UUID's last part, a decimal | the whole of any of them |
+| `machine_names` | this machine's own two names, read as the check runs | a name under four letters, the short host name | the whole name |
+
+- **`machine_names` refuses,** never clean, when it can't read a name. It knows
+  the machine it runs on alone, so it finds a prompt or a path copied from that
+  one's terminal, as it is committed there.
+- **An everyday file name can have one of these shapes,** and the half says which
+  are fine: `settings.local.json` is `settings` to `local_hosts`, and
+  `ui/home/Screen.swift` is `'Screen\.swift'` to `homes`.
 - **What is fine matches the whole of what was found,** so it never excuses the
   rest of its line, nor a file by its name. A pattern is ripgrep's, any case and
   by bytes, and is written so it doesn't find itself (`l[o]cal`).
@@ -1125,9 +1175,6 @@ rk_disclosure_advice() {
 - **A list needs `allowed: Name <address>` for its commits' author,** as git
   writes one, or `--push` and `--commits` refuse every commit. That address by
   itself, in a file, is still a find.
-- **`rk_disclosure_local_hosts KIND [HOST]…`** is a machine's name ending in
-  `.local`. It, the emails and the homes let `settings.local.json`,
-  `icon@2x.png` and `ui/home/Screen.swift` through by themselves.
 - **A list** has one name a line, since two names in one pattern that overlap in
   the text can hide each other: with `wombat|bat-den` and `allowed: wombat`,
   `wombat-den` isn't found. Blank lines and lines starting with `#` don't count.
@@ -1189,15 +1236,17 @@ anything is tagged, a dry run's and a reused one's too (`--archive
 ARCHIVE.tar.gz`): every file in it, and what the archive records of each, its
 name, its owner and where a link points.
 
-- **It looks for the listed words and home folders alone,** since any other
-  shape turns up in a compiled program by chance. An owner or a group other than
-  `root` and `wheel`, and an extra record of a file's attributes, are finds too.
+- **It looks for the listed words, home folders, API tokens and private keys
+  alone,** since a shape such as an address's turns up in a compiled program by
+  chance. An owner or a group other than `root` and `wheel`, and an extra record
+  of a file's attributes, are finds too. What the half says is fine of a token or
+  a key is fine here as well.
 - **The home folders that are fine** are those the app's half gives
   `rk_disclosure_homes`. In an app whose half never calls it, and in one with no
-  half, whose archive is checked for home folders, owners and extra records all
-  the same, they are `me`, `you`, `someone`, `example` (or `Example`) and
-  `Shared`. A library built elsewhere can name that machine's home, such as a
-  build service's: an app that ships one writes a half that allows it.
+  half, whose archive is checked for all but listed words the same, they are
+  `me`, `you`, `someone`, `example` (or `Example`) and `Shared`. A library built
+  elsewhere can name that machine's home, such as a build service's: an app that
+  ships one writes a half that allows it.
 - **`bin/package` leaves none of this machine's folders in a program**
   ("Packaging"), so a find is most often a word the app itself says, or a path in
   a file that is no program.

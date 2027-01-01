@@ -7,13 +7,14 @@
 # to delete once Xcode's Metal tools have moved; what a key source
 # is told of a tree with changes, and its refusal writing no archive; and an
 # app for Apple Silicon alone refused on another machine by its package and
-# its installer. gh, op, security, codesign, swift and uname are fakes, PATH
-# holds nothing else but the system's, and HOME is a sandbox, so nothing
-# reaches 1Password or a real identity.
+# its installer. Each package's tools are functions of its shell
+# (lib/package-in-shell.sh): gh, op, codesign, swift and uname are never reached,
+# security is a fake, PATH holds nothing else but the system's, and HOME is a
+# sandbox, so nothing reaches 1Password or a real identity.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-failures-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
@@ -25,10 +26,6 @@ rkt_fakes "$fakebin"
 printf '%s\n' '#!/bin/bash' \
   'case "${1:-}" in --version) echo "Swift version 6.4.4 (stand-in)" ;; *) echo "error: a stand-in build failure" >&2; exit 1 ;; esac' \
   >"$fakebin/swift"
-# A uname that says this machine is Intel.
-mkdir -p "$rkt_tmp/intel"
-printf '%s\n' '#!/bin/dash' 'case "$1" in -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac' >"$rkt_tmp/intel/uname"
-chmod +x "$fakebin/swift" "$rkt_tmp/intel/uname"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT MAKEFLAGS MAKELEVEL
 unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT
@@ -36,10 +33,10 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 export RK_REAL_HOME="$rkt_tmp/real home"
 mkdir -p "$RK_REAL_HOME"
 
-# The sample app: its rk_build failing with RKT_BUILD_FAILS, a gate of the
-# spec's own failing with RKT_GATE_FAILS, an rk_after_build logging that it
-# ran, releasekit-update among its helpers with RKT_HELPERS, and a key source
-# that logs what it was told is signed and refuses, with RKT_KEY_SOURCE.
+# The sample app: its rk_build failing with RKT_BUILD_FAILS, an rk_after_build
+# logging that it ran, releasekit-update among its helpers with RKT_HELPERS, a key
+# source that logs what it was told is signed and refuses, with RKT_KEY_SOURCE, and
+# a machine that says it is Intel, with RKT_INTEL.
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
 printf '%s\n' \
@@ -48,44 +45,35 @@ printf '%s\n' \
   'RK_HELPERS="${RKT_HELPERS:-}"' \
   'RK_UPDATE_INSTALLS="Updates ~/.sample-tool."' \
   'RK_RELEASE_SHA1="$RKT_PIN"' \
-  'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() {' \
   '  [ -z "${RKT_BUILD_FAILS:-}" ] || { echo "a stand-in build failure" >&2; return 1; }' \
   '  [ "${RKT_METAL_MOVED:-}" != build ] || rk_run_logged app-build rkt_metal_moved' \
-  '  rkt_build_once' \
+  '  rkt_stand_in_build' \
   '}' \
   'rk_after_build() { echo "after build" >>"$RKT_HOOKS"; [ "${RKT_METAL_MOVED:-}" != after ] || rkt_metal_moved; }' \
-  "rkt_metal_moved() { echo \"unable to spawn process '/example/MetalToolchain-v1/metal'\"; seq 50; return 1; }" \
+  "rkt_metal_moved() { echo \"unable to spawn process '/example/MetalToolchain-v1/metal'\"; printf '%s\\n' {1..50}; return 1; }" \
+  '[ -z "${RKT_INTEL:-}" ] || rkt_machine=x86_64' \
   'if [ -n "${RKT_KEY_SOURCE:-}" ]; then' \
   '  rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
   'fi' >>"$app/bin/lib/app.sh"
-# The build each case's rk_build runs is a clone of one made for its setting.
-# shellcheck source=SCRIPTDIR/lib/prebuilt-setup.sh
-. "$here/lib/prebuilt-setup.sh"
-rkt_prebuilt_install "$app/bin/lib/app.sh"
-printf '%s\n' '' '.PHONY: failing-gate' 'failing-gate:' '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
 printf 'installer=own\n' >>"$app/releasekit.conf"
-rkt_git -C "$app" commit -qam "sample-tool's failures for the spec"
 signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
 
 out="$rkt_tmp/dist"
-# Usage: package [ENV]... [-- OPTION...]: bin/package --local --out, signing
-# ad hoc unless OPTIONs say otherwise.
-package() {
-  local env=() opts=(--sign adhoc)
-  while [ $# -gt 0 ] && [ "$1" != -- ]; do env+=("$1"); shift; done
-  [ $# -eq 0 ] || { shift; opts=("$@"); }
-  : >"$RKT_HOOKS"
-  : >"$rkt_tmp/logs/codesign"
-  rm -rf "${out:?}"
-  rkt_run "$app" env ${env[@]+"${env[@]}"} bin/package --local --out "$out" "${opts[@]}"
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
+nothing_written() { ! signed_any && test ! -e "$out/$RKT_ASSET"; }
+# Usage: hooks_say LINE: whether LINE is one of RKT_HOOKS's.
+hooks_say() {
+  local line
+  while IFS= read -r line; do [ "$line" != "$1" ] || return 0; done <"$RKT_HOOKS"
+  return 1
 }
-nothing_written() { ! grep -q -- '--sign' "$rkt_tmp/logs/codesign" && test ! -e "$out/$RKT_ASSET"; }
-after_build_ran() { grep -qx "after build" "$RKT_HOOKS"; }
+after_build_ran() { hooks_say "after build"; }
 
 echo "package-core: the update helper's build failing"
 
-package RKT_HELPERS=releasekit-update
+package_in_shell RKT_HELPERS=releasekit-update
 rkt_check "swift failing every build: exits 1, saying so, with its log" \
   eval 'test "$rkt_status" = 1 && rkt_says "error: a stand-in build failure" && rkt_says "bin/package: swift couldn'"'"'t build releasekit-update; its log:"'
 rkt_check "...named as the job that failed" rkt_says "releasekit-update FAILED in"
@@ -93,14 +81,14 @@ rkt_check "...rk_after_build never run, nothing signed or written" eval '! after
 
 echo "package-core: rk_after_build after a failure"
 
-package RKT_PACKAGE_GATES="syntax failing-gate" RKT_GATE_FAILS=1
+package_in_shell RKT_PACKAGE_GATES="syntax failing-gate" RKT_GATE_FAILS=failing-gate
 rkt_check "a gate failing: exits 1, naming it, rk_after_build never run" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: failing-gate failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
-package RKT_BUILD_FAILS=1
+package_in_shell RKT_BUILD_FAILS=1
 rkt_check "the build failing: exits 1, naming it, rk_after_build never run" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: build failed; nothing was packaged or signed." && ! after_build_ran && nothing_written'
-package
-rkt_check "nothing failing: rk_after_build run" eval 'test "$rkt_status" = 0 && after_build_ran'
+package_in_shell
+rkt_check "nothing failing: rk_after_build run, signed and written" eval 'test "$rkt_status" = 0 && after_build_ran && signed_any && test -e "$out/$RKT_ASSET"'
 
 echo "package-core: Xcode's Metal tools moved, said outside the lines shown"
 
@@ -108,38 +96,36 @@ plan="$(cd "$app" && pwd -P)/build/Build/Intermediates.noindex/XCBuildData"
 mkdir -p "$plan"
 # Usage: plan_named: the folder to delete said once, though its cause isn't among the lines shown.
 plan_named() {
-  test "$rkt_status" = 1 && rkt_not_says "unable to spawn" && test "$(grep -cxF "    $plan" "$rkt_tmp/out")" = 1 \
+  local line times=0
+  while IFS= read -r line; do [ "$line" != "    $plan" ] || times=$((times + 1)); done <"$rkt_tmp/out"
+  test "$rkt_status/$times" = 1/1 && rkt_not_says "unable to spawn" \
     && rkt_says "--- Xcode's Metal tools have moved since the last build. Delete this folder, and nothing else, then run it again:"
 }
-package RKT_METAL_MOVED=build
+package_in_shell RKT_METAL_MOVED=build
 rkt_check "a step of rk_build's: names the saved plan to delete" plan_named
-package RKT_METAL_MOVED=after
+package_in_shell RKT_METAL_MOVED=after
 rkt_check "the app's own step after the build: names it too" plan_named
-rm -rf "${app:?}/build/Build"
 
 echo "package-core: what the key source is told, and its refusal"
 
-package RKT_KEY_SOURCE=1 "${signing[@]}" -- --sign op
-# shellcheck disable=SC2034 # read by the eval'd checks
 commit="$(git -C "$app" rev-parse --short=12 HEAD)"
+package_in_shell RKT_KEY_SOURCE=1 "${signing[@]}" -- --local --out "$out" --sign op
 rkt_check "a clean tree: the key source told the version and the commit" \
-  eval 'grep -qx "key source told: sample-tool 0.0.1 ($commit)" "$RKT_HOOKS"'
-: >"$app/untracked"
-package RKT_KEY_SOURCE=1 "${signing[@]}" -- --sign op
+  hooks_say "key source told: sample-tool 0.0.1 ($commit)"
+package_in_shell RKT_CHANGED=1 RKT_KEY_SOURCE=1 "${signing[@]}" -- --local --out "$out" --sign op
 rkt_check "a tree with changes: the key source told so" \
-  eval 'grep -qx "key source told: sample-tool 0.0.1 ($commit, uncommitted changes)" "$RKT_HOOKS"'
+  hooks_say "key source told: sample-tool 0.0.1 ($commit, uncommitted changes)"
 rkt_check "...its refusal, 3, passed on as it is" test "$rkt_status" = 3
 rkt_check "...no archive written, nothing signed, 1Password never asked" eval 'nothing_written && test "$(rkt_calls op)" = 0'
-rm -f "${app:?}/untracked"
 
 echo "an app for Apple Silicon alone, on an Intel machine"
 
-package PATH="$rkt_tmp/intel:$PATH"
+package_in_shell RKT_INTEL=1
 rkt_check "bin/package: refused before anything is built, saying where it builds" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: sample-tool releases are built on Apple Silicon (arm64) only." && nothing_written'
 mkdir -p "$rkt_tmp/inst-home"
-rkt_run "$rkt_tmp" env -i HOME="$rkt_tmp/inst-home" PATH="$rkt_tmp/intel:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp" \
-  bash "$app/install.sh" --no-register
+echo 'rkt_machine=x86_64' >"$rkt_tmp/intel.sh"
+rkt_in_shell /bin/bash "$rkt_tmp/inst-home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/intel.sh" "$app/install.sh" --no-register
 rkt_check "its installer: refused, saying what it runs on, nothing installed" \
   eval 'test "$rkt_status" = 1 && rkt_says "sample-tool releases are built for Apple Silicon (arm64) only." && test ! -e "$rkt_tmp/inst-home/.sample-tool"'
 
@@ -147,22 +133,28 @@ echo "side-by-side.sh: several failures, and a signal"
 
 # Usage: runs JOB...: the kit's runner on the jobs, as bin/side-by-side runs
 # them, without stopping on the first failure. Each job is a shell command.
+mkdir -p "$rkt_tmp/sbs"
 runs() {
-  mkdir -p "$rkt_tmp/sbs"
-  rm -f "$rkt_tmp/sbs/"*
   rkt_run "$rkt_tmp" /bin/bash -c '. "$1"; shift; rk_job() { case "$1" in
       good) true ;; bad1) exit 3 ;; bad2) exit 4 ;; signalled) /bin/dash -c "kill -TERM \$\$" ;; esac; }
     set +e; rk_side_by_side "$0" "$@"' "$rkt_tmp/sbs" "$rkt_root/scripts/side-by-side.sh" "$@"
 }
+# Usage: says_line REGEX, or last_line REGEX: a whole line of the last output, or its last.
+says_line() { [[ $'\n'"$(<"$rkt_tmp/out")"$'\n' =~ $'\n'$1$'\n' ]]; }
+last_line() {
+  local said
+  said="$(<"$rkt_tmp/out")"
+  [[ "${said##*$'\n'}" =~ ^$1$ ]]
+}
 runs good bad1 bad2
 rkt_check "two jobs failing: returns 1, a line for each" \
-  eval 'test "$rkt_status" = 1 && grep -qx "    bad1 FAILED in [0-9]* s (exit 3)" "$rkt_tmp/out" && grep -qx "    bad2 FAILED in [0-9]* s (exit 4)" "$rkt_tmp/out"'
+  eval 'test "$rkt_status" = 1 && says_line "    bad1 FAILED in [0-9]+ s \(exit 3\)" && says_line "    bad2 FAILED in [0-9]+ s \(exit 4\)"'
 rkt_check "...both named together, in the order given, in the run's last line" \
-  grep -qx "2 of 3 jobs failed side by side in [0-9]* s: bad1, bad2. Logs: $rkt_tmp/sbs" <(tail -1 "$rkt_tmp/out")
+  last_line "2 of 3 jobs failed side by side in [0-9]+ s: bad1, bad2\. Logs: $rkt_tmp/sbs"
 runs good signalled
 rkt_check "a job ended by TERM: reported as failed, with the signal's status" \
-  eval 'test "$rkt_status" = 1 && grep -qx "    signalled FAILED in [0-9]* s (exit 143)" "$rkt_tmp/out"'
+  eval 'test "$rkt_status" = 1 && says_line "    signalled FAILED in [0-9]+ s \(exit 143\)"'
 rkt_check "...and named in the run's last line" \
-  grep -qx "1 of 2 jobs failed side by side in [0-9]* s: signalled. Logs: $rkt_tmp/sbs" <(tail -1 "$rkt_tmp/out")
+  last_line "1 of 2 jobs failed side by side in [0-9]+ s: signalled\. Logs: $rkt_tmp/sbs"
 
 rkt_done package-failures-spec

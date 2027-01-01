@@ -186,18 +186,20 @@ rkt_end_left() {
   rkt_end_noted "$@"
 }
 
-# Waits for COMMAND to succeed, asking it again every 0.1 s, ten minutes at least:
-# a guard against a hang alone, since how long another process takes to get
-# there is the machine's load's to say. Run out, it says so and returns 1.
+# Waits for COMMAND to succeed, asking it again every 0.1 s, ten minutes at least
+# by the clock: a guard against a hang alone, since how long another process takes
+# to get there is the machine's load's to say. Run out, it says so and returns 1.
 # Usage: rkt_await COMMAND...
 rkt_await() {
-  local rkt_n
-  for rkt_n in $(seq 6000); do
-    ! "$@" || return 0
+  local rkt_began=$SECONDS
+  until "$@"; do
+    # SECONDS counts whole seconds, so past 600 is at least ten minutes.
+    if [ $((SECONDS - rkt_began)) -gt 600 ]; then
+      echo "        timed out after $((SECONDS - rkt_began)) s waiting for: $*" >&2
+      return 1
+    fi
     sleep 0.1
   done
-  echo "        timed out after $rkt_n looks, 0.1 s apart, waiting for: $*" >&2
-  return 1
 }
 
 # COMMAND..., a program and its words, which is killed with everything it started,

@@ -127,6 +127,22 @@ rkt_check "a held fork that ends when asked, its number still answering: never k
 unset -f kill
 rm -f "${rkt_tmp:?}/go"
 
+# How long rkt_await waits, by a clock the command moves on STEP seconds at its
+# first look, succeeding at look ON; with no program to be had but what stands
+# in for sleep. Usage: awaited STEP ON STATUS/LOOKS
+later() { looks=$((looks + 1)) SECONDS=$((SECONDS + step)) step=0; [ "$looks" = "$on" ]; }
+# shellcheck disable=SC2123,SC2329 # no program on PATH, and rkt_await calls sleep
+awaited() (
+  looks=0 step="$1" on="$2" status=0 PATH=
+  sleep() { :; }
+  rkt_await later 2>"$rkt_tmp/awaited" || status=$?
+  [ "$status/$looks" = "$3" ] || { echo "        $status/$looks: $(<"$rkt_tmp/awaited")" >&2; return 1; }
+)
+rkt_check "a wait goes on ten minutes at least by the clock, and ends as its command passes" awaited 590 3 0/3
+rkt_check "...and past them fails at once, whatever its count of looks" awaited 601 0 1/1
+rkt_check "...saying how long it waited" \
+  eval '[[ "$(<"$rkt_tmp/awaited")" == *"timed out after 60"[1-9]" s waiting for: later" ]]'
+
 for shell in "${rkt_shells[@]}"; do
   v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
   export RKT_SHELL="$shell"

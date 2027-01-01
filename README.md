@@ -84,8 +84,22 @@ An app moving from 0.11 changes what this touches:
   name its half gives `rk_disclosure_tokens` and `rk_disclosure_keys`. More is a
   token than most halves held: any `gh?_` one, `github_pat_`, an `sk-` key with a
   dash in it, and Slack's `xapp-` and `xwfp-`. A release's archive is held to
-  both, in an app with no `scripts/check-disclosure.app.sh` too, which changes
-  nothing else.
+  both.
+- **A release without a check for private details is refused** ("Private
+  details"), and so is a dry run, before anything is built or signed: in an app
+  with no `scripts/check-disclosure.app.sh`, 0.11 released without a word of its
+  files never having been searched. Such an app writes that file, runs
+  `vendor/ReleaseKit/bin/assemble` (or vendors again, where its own installer
+  left it without one) and commits both files before its next release, as does a
+  scratch app that a test of its own releases. Refused too is a
+  `scripts/check-disclosure.sh` that isn't what its half assembles to, or was
+  never assembled: a test that puts a stand-in there writes a half instead.
+  `bin/package` by itself searches nothing, as before, and publishes nothing.
+- **A release's tag message and description are searched too** ("Private
+  details"), a dry run's as well, where 0.11 looked at neither. What an app's
+  approval leaves in `RK_RECORD_LINE`, or its `rk_description_preamble` prints, is
+  then held to its lists: one that names a person or a place on them gets an
+  `allowed:` line there, or other words.
 - **Two of its rules let no everyday file name through by themselves:**
   `rk_disclosure_local_hosts` finds `settings.local.json`, and
   `rk_disclosure_homes` finds `ui/home/Screen.swift`, takes `/Users` in any
@@ -966,8 +980,9 @@ An app moving from 0.4 changes what each of these touches:
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`
-- `rg` (ripgrep) for a release, which checks its archive for private details,
-  and for an app that checks its repository for them
+- `rg` (ripgrep) for a release, which checks the app's files, its archive and what
+  it publishes with it for private details, and for an app that checks its
+  repository for them
 - `ast-grep` for an app that sweeps its Swift ("Code Swift miscompiles")
 - Crystal only for an app whose program is written in it or whose Makefile
   runs `bin/spec-split`, and for the kit's own checks ("The gate")
@@ -1431,6 +1446,18 @@ the whole tree with the app's own lists, whatever a gate's record, a variable
 or `RK_NO_PRIVATE_LIST` says. An app sets nothing for that, and its own release
 tests put a made-up list in their sandboxed `HOME`.
 
+**An app with no half releases nothing,** since nothing would look in its files:
+`bin/release` refuses, a dry run too, naming the file to write. The least a half
+holds is one kind, and no list:
+
+```bash
+rk_disclosure_kinds() { rk_disclosure_homes "home folder" '(?i)example' 'name' 'Shared'; }
+```
+
+It refuses a `scripts/check-disclosure.sh` that isn't the assembly of the half and
+ReleaseKit's own too, as `vendor/ReleaseKit/bin/check` does, before running it:
+one edited by hand may look for nothing and say all is well.
+
 **And over the archive,** once it is packaged and before it is unpacked or
 anything is tagged, a dry run's and a reused one's too (`--archive
 ARCHIVE.tar.gz`): every file in it, and what the archive records of each, its
@@ -1442,16 +1469,25 @@ name, its owner and where a link points.
   of a file's attributes, are finds too. What the half says is fine of a token or
   a key is fine here as well.
 - **The home folders that are fine** are those the app's half gives
-  `rk_disclosure_homes`. In an app whose half never calls it, and in one with no
-  half, whose archive is checked for all but listed words the same, they are
+  `rk_disclosure_homes`. In an app whose half never calls it, they are
   `me`, `you`, `someone`, `example` (or `Example`) and `Shared`. A library built
-  elsewhere can name that machine's home, such as a build service's: an app that
-  ships one writes a half that allows it.
+  elsewhere can name that machine's home, such as a build service's: the half of
+  an app that ships one allows it.
 - **`bin/package` leaves none of this machine's folders in a program**
   ("Packaging"), so a find is most often a word the app itself says, or a path in
   a file that is no program.
   A listed word that belongs there, the app's own repository say, gets an
   `allowed:` line in the list.
+
+**And over the tag's message and the release's description,** for all the app
+looks for but a kind it limits to certain files, a dry run's too (`--release
+PATH…`, which is `--file` by the app's own lists, whatever the environment says).
+They hold words no file here does: the line an approval leaves in
+`RK_RECORD_LINE`, in both, and what `rk_description_preamble` prints. The tag's
+message is searched before anything is built, the description once the archive is
+verified, and both before anything is tagged. A refusal says which of the two it
+was in. A tag an earlier run made and never pushed keeps its message, so the
+refusal of one says to delete that tag and release again.
 
 **Over everything ever published,** once, from a fresh clone, so that what is
 read is what the server has:
@@ -2344,7 +2380,8 @@ assembled installer's `install.app.sh`, where it is set once) and, optionally,
 `RK_RELEASE_GATES` (every check the release runs, make targets) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
 tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
-exist, `gh` is signed in, the tag is free, this machine can build it
+exist, `gh` is signed in, the app has a check for private details and its files
+pass it ("Private details"), the tag is free, this machine can build it
 (`bin/package --preflight`, the one preflight of the release) and the
 signing settings are set. Then it runs every gate no gate's record says
 passed on this very tree ("A gate's record"), side by side, each `make
@@ -2405,14 +2442,16 @@ the archive a dry run checked and built for 0123456789ab`), verifying it
 again first, as hard as a new one, and installing it again; `--fresh` builds
 it anew. In order, a release:
 
-1. refuses whatever it can before anything slow, the Makefile's
-   `install-test` target and `bin/package --preflight` among it;
+1. refuses whatever it can before anything slow, the check of its files and of
+   the tag's message for private details, the Makefile's `install-test` target
+   and `bin/package --preflight` among it;
 2. runs its gates side by side, those a record doesn't spare, and packages
    and signs the archive, unless it reuses a dry run's;
 3. checks the archive for private details, verifies it, then runs the app's
    `rk_verify`;
 4. installs the archive in a throwaway home, `make install-test`;
-5. writes `dist/.checked-commit`, the stamp a later release's reuse reads;
+5. writes `dist/.checked-commit`, the stamp a later release's reuse reads, then
+   checks the description for private details;
 6. stops there for a dry run; otherwise tags, pushes the tag and publishes.
 
 ### Running checks side by side
@@ -3771,9 +3810,9 @@ a build tool's daemon.
     grant the app holds"), so an install names a grant macOS no longer
     matches to its signature. An app that keeps its own `install.sh` keeps
     its own check.
-16. Write `scripts/check-disclosure.app.sh`, which the kit's hooks run, and
-    call `scripts/check-disclosure.sh` from `make check` and the landing script
-    ("Private details"). Turn the hooks on, `git config core.hooksPath
+16. Write `scripts/check-disclosure.app.sh`, which the kit's hooks run and no
+    release goes on without, and call `scripts/check-disclosure.sh` from `make
+    check` and the landing script ("Private details"). Turn the hooks on, `git config core.hooksPath
     .githooks` in `make hooks`, say in `releasekit.conf` only what differs
     (`main_commits`, or `git_hooks=none`), and write
     `scripts/git-hook.app.sh` only for rules of the app's own ("Git hooks").
@@ -3827,7 +3866,7 @@ reaches ReleaseKit.
 | `RK_ENTITLEMENTS` | package, release, signing | no (none) | `IDENTIFIER=PLIST` words: the code signed as `IDENTIFIER` (a bundle's `CFBundleIdentifier`, a binary's `PREFIX.<its name>`) carries `PLIST`'s entitlements, a path under the app's root. Given only with the hardened runtime, so one for code `hardened_runtime` leaves off is refused; verification holds the code to them |
 | `RK_VERSION_CHECK` | release | no | a file whose version must match `VERSION`: its top-level `version:` key's, read as `version: X.Y.Z` and `version: "X.Y.Z"` alike (single quotes too, a trailing `# comment` aside), an indented one, such as a dependency's, never; a file without that key (a source file) gives its first `"X.Y.Z"` |
 | `RK_RELEASE_BRANCH` | release | no (`main`) | the branch releases are made from |
-| `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message |
+| `RK_RECORD_LINE` | release | no | a line that ends the description and is the tag's second message, each checked for private details before anything is tagged |
 | `RK_APPROVAL_NAMES` | release | no (`RK_DISPLAY_NAME`, then `RK_TOOL`, a name the two share counted once) | the app's names, comma-separated (`Q+, Example Tool`), one of which the whole message approving a release and the words quoted from it must each hold as a word of its own: `rk_refuse_unless_named` matches them however speech-to-text spells them (any case and spacing, a symbol's spoken word), so it lists no spoken forms (`Q Plus`, `q-plus`), and its refusals give the first |
 | `RK_APPROVAL_OTHER_APPS` | release | no (none) | other apps' names, comma-separated (`ab-cd` for an app named `ab`), that hold one of the app's names as a word of their own: where the app's name stands only inside one of them, however speech-to-text spells it ("ab cd", "abcd"), the words name that app, not this one, and `rk_refuse_unless_named` refuses them saying so ("Words that name the app") |
 | `RK_HELP` | release | no | printed after `bin/release --help` |

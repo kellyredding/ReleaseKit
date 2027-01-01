@@ -13,6 +13,7 @@
 #   ... --push REMOTE                what a push would publish, as pre-push is told it
 #   ... --history                    every commit, branch and tag of origin's
 #   ... --release                    as with nothing, whatever the environment says
+#   ... --release PATH...            as with --file, whatever the environment says
 #   ... --file PATH...               these files' text, tracked or not
 #   ... --archive ARCHIVE.tar.gz     a release's files, and what it records of them,
 #                                    for listed words, home folders, tokens, private
@@ -547,6 +548,7 @@ rkd_given() {
     [ -f "$path" ] && [ -r "$path" ] || rkd_refuse "file $number of those given can't be read"
   done
   rkd_looked="$number files"
+  [ -z "$rkd_own_lists" ] || rkd_looked="$*"
   [ "$rkd_mode" = --file ] || rkd_looked="the commit's message"
   if [ "$rkd_mode" = --file ]; then
     rkd_texts "$@"
@@ -697,7 +699,7 @@ rkd_search() {
 # in terms.N a pattern for each of its words, in numbers.N each one's line.
 rkd_list() {
   local list="${!2:-}" shown="\$$2" start="(?i:"
-  if [ -z "$list" ] || [ "$rkd_mode" = --release ] || [ "$rkd_mode" = --archive ]; then
+  if [ -z "$list" ] || [ -n "$rkd_own_lists" ]; then
     list="$3" shown="$3"
     [ "${list:0:1}" != "~" ] || list="$HOME${list:1}"
     if [ ! -e "$list" ] && [ ! -L "$list" ]; then
@@ -1016,18 +1018,22 @@ rkd_report() {
 }
 
 rkd_usage() {
-  rkd_refuse "usage: check-disclosure.sh [--staged | --message FILE | --commits REVISION... | --push REMOTE | --history | --release | --file PATH... | --archive ARCHIVE.tar.gz]"
+  rkd_refuse "usage: check-disclosure.sh [--staged | --message FILE | --commits REVISION... | --push REMOTE | --history | --release [PATH...] | --file PATH... | --archive ARCHIVE.tar.gz]"
 }
 
 command -v rg >/dev/null || rkd_refuse "ripgrep (rg) isn't installed, so nothing was searched"
 rkd_mode="${1:-}" rkd_lookup="" rkd_ref_lookup="" rkd_missing="" rkd_notes="" rkd_paths="" rkd_lists=() rkd_list_kinds=()
 [ $# = 0 ] || shift
 case "$rkd_mode:$#" in
-  :0 | --staged:0 | --history:0 | --release:0 | --message:1 | --push:1 | --archive:1) ;;
+  :0 | --staged:0 | --history:0 | --release:* | --message:1 | --push:1 | --archive:1) ;;
   --commits:0 | --file:0) rkd_usage ;;
   --commits:* | --file:*) ;;
   *) rkd_usage ;;
 esac
+# A release is held to the app's own lists, never to one the environment names.
+rkd_own_lists=""
+case "$rkd_mode" in --release | --archive) rkd_own_lists=1 ;; esac
+[ "$rkd_mode" != --release ] || [ $# = 0 ] || rkd_mode=--file
 rkd_work="$(mktemp -d "${TMPDIR:-/tmp}/check-disclosure.XXXXXX")" || rkd_refuse "there's no temporary folder to work in"
 # Every search also looks for this, the last line of what it reads, so one that
 # broke is told from one that found nothing. Each run's own: no file can hold it.

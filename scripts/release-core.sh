@@ -276,12 +276,22 @@ git fetch -q origin "$rkr_main" --tags
 [[ -s "$release_notes" ]] \
   || rk_die "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
 gh auth status >/dev/null 2>&1 || rk_die "gh is not signed in. Run: gh auth login"
+# bin/vendor writes bin/assemble for an own installer only beside a half.
+rkr_assemble="run vendor/ReleaseKit/bin/assemble"
+[[ -x vendor/ReleaseKit/bin/assemble ]] || rkr_assemble="vendor ReleaseKit again, which assembles scripts/check-disclosure.sh from it"
+if [[ ! -f scripts/check-disclosure.app.sh ]]; then
+  rk_die "there's no scripts/check-disclosure.app.sh, so nothing would look for private details in this repository's files, and every release needs that check. Write it (\"Private details\" in ReleaseKit's own README.md), $rkr_assemble, commit both files, then release again. The least it can hold:"$'\n'"    rk_disclosure_kinds() { rk_disclosure_homes \"home folder\" '(?i)example' 'name' 'Shared'; }"
+fi
+[[ -f scripts/check-disclosure.sh ]] \
+  || rk_die "scripts/check-disclosure.app.sh was never assembled: there's no scripts/check-disclosure.sh, so nothing would look for private details. To write it, $rkr_assemble, commit it, then release again."
+# Else a whole that looks for nothing would say the release is clean.
+bash "$rkr_dir/vendor-check.sh" disclosure "$RK_ROOT" \
+  || rk_die "scripts/check-disclosure.sh isn't what scripts/check-disclosure.app.sh and ReleaseKit assemble to, so nothing says what it looks for. Put what is the app's own in scripts/check-disclosure.app.sh, $rkr_assemble, commit both files, then release again."
+command -v rg >/dev/null || rk_die "ripgrep (rg) is not installed, and every release searches its files and its archive for private details with it. Run: brew install ripgrep"
 # Run here by the kit, whatever a gate's record says: a check that passed with
 # no list, or with another, still leaves a record. --release heeds neither.
-if [[ -f scripts/check-disclosure.app.sh ]]; then
-  bash scripts/check-disclosure.sh --release </dev/null >&2 \
-    || rk_die "the check for private details didn't pass, so nothing was tagged or published. Put right what it says above, then release again."
-fi
+bash scripts/check-disclosure.sh --release </dev/null >&2 \
+  || rk_die "the check for private details didn't pass, so nothing was tagged or published. Put right what it says above, then release again."
 
 # --- What an earlier run of this version already did ------------------------
 
@@ -291,8 +301,50 @@ if [[ -n "$rkr_tag_commit" && "$rkr_tag_commit" != "$rkr_head" ]]; then
   rk_die "$tag already exists at ${rkr_tag_commit:0:12}, not this commit (${rkr_head:0:12}). Bump VERSION first."
 fi
 rkr_tag_pushed=false
-if [[ -n "$rkr_tag_commit" ]] && git ls-remote --exit-code -q --tags origin "refs/tags/$tag" >/dev/null; then
-  rkr_tag_pushed=true
+rkr_tag_only_here=false
+if [[ -n "$rkr_tag_commit" ]]; then
+  if git ls-remote --exit-code -q --tags origin "refs/tags/$tag" >/dev/null; then
+    rkr_tag_pushed=true
+  elif (( $? == 2 )); then
+    # 2 is origin's own "no such tag"; any other failure is no answer.
+    rkr_tag_only_here=true
+  fi
+fi
+
+# The tag's message and the description hold what no file of the repository
+# does: the record line, the preamble.
+# Usage: rkr_search_text FILE WHAT WHAT-TO-DO
+rkr_search_text() {
+  local rkr_here="$PWD"
+  (cd "${1%/*}" && bash "$rkr_here/scripts/check-disclosure.sh" --release "${1##*/}") </dev/null >&2 \
+    || rk_die "the check of $2 for private details didn't pass, so nothing was tagged or published. $3"
+}
+rkr_put_right="Put right what it says above, then release again."$'\n'"    The app's words in it:"
+
+# The tag's message is whole once the approval has run, so it is searched before
+# the slow parts: the one to be made, or an earlier run's, not yet pushed.
+rkr_texts="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-release-text.XXXXXX")"
+trap 'rm -rf "${rkr_texts:?}"' EXIT
+rkr_tag_message="$rkr_texts/tag-message"
+if [[ -z "$rkr_tag_commit" ]]; then
+  {
+    echo "$RK_DISPLAY_NAME $version"
+    if [[ -n "$RK_RECORD_LINE" ]]; then
+      echo
+      echo "$RK_RECORD_LINE"
+    fi
+  } > "$rkr_tag_message"
+  rkr_search_text "$rkr_tag_message" "the tag's message" \
+    "$rkr_put_right RK_DISPLAY_NAME, and RK_RECORD_LINE, which the approval may set"
+elif ! $rkr_tag_pushed; then
+  git for-each-ref --format='%(if:equals=tag)%(objecttype)%(then)%(contents)%(end)' "refs/tags/$tag" > "$rkr_tag_message"
+  # Never for a tag origin may have: deleted here, it would stay published.
+  if $rkr_tag_only_here; then
+    rkr_what_to_do="$tag is already made, though not pushed, and keeps the message it has: delete that tag, then release again."$'\n'"    git tag -d $tag"
+  else
+    rkr_what_to_do="$tag is already made, and origin didn't say whether it was pushed. Release again once it answers."
+  fi
+  rkr_search_text "$rkr_tag_message" "the tag's message" "$rkr_what_to_do"
 fi
 
 # Complete means published with both files fully uploaded. Anything less, such
@@ -318,7 +370,6 @@ fi
 # after the checks have run for minutes.
 command -v op >/dev/null || rk_die "the 1Password CLI (op) is not installed."
 command -v make >/dev/null || rk_die "'make' is not installed."
-command -v rg >/dev/null || rk_die "ripgrep (rg) is not installed, and every release checks its archive for private details with it. Run: brew install ripgrep"
 # The installer test the release runs on its own archive, once it's signed and
 # verified: the Makefile's, from releasekit.mk, asked for here, before anything
 # is signed.
@@ -427,13 +478,10 @@ fi
 
 rk_say "Verifying the archive"
 rkr_verify="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-verify.XXXXXX")"
-trap 'rm -rf "${rkr_verify:?}"' EXIT
+trap 'rm -rf "${rkr_verify:?}" "${rkr_texts:?}"' EXIT
 (cd "$rkr_dist" && shasum -a 256 -c "$RK_ASSET.sha256" >/dev/null) || rk_die "checksum does not match"
-# Before it is unpacked, and for a dry run's and a reused archive too: by the
-# app's own check, or, for an app with none, the kit's half of it alone.
-rkr_disclosure="$rkr_dir/disclosure-core.sh"
-[[ ! -f scripts/check-disclosure.app.sh ]] || rkr_disclosure=scripts/check-disclosure.sh
-bash "$rkr_disclosure" --archive "$rkr_dist/$RK_ASSET" </dev/null >&2 \
+# Before it is unpacked, and for a dry run's and a reused archive too.
+bash scripts/check-disclosure.sh --archive "$rkr_dist/$RK_ASSET" </dev/null >&2 \
   || rk_die "the check of the archive for private details didn't pass, so nothing was tagged or published. Put right what it says above, then release again."
 tar -xzf "$rkr_dist/$RK_ASSET" -C "$rkr_verify"
 rkr_pkg="$rkr_verify/$RK_TOOL"
@@ -619,7 +667,7 @@ if [[ "$rkr_manifest" == *$'\n  "update": {'* ]]; then
   rkr_update="$(plutil -extract update.command raw -expect string -o - -- "$rkr_pkg/manifest.json" </dev/null 2>/dev/null)" \
     || rk_die "the manifest's update names no command; nothing was tagged or published."
 fi
-rkr_notes="$rkr_verify/notes.md"
+rkr_notes="$rkr_verify/release-description"
 {
   echo "Install or update:"
   echo
@@ -655,6 +703,8 @@ rkr_notes="$rkr_verify/notes.md"
     echo "$RK_RECORD_LINE"
   fi
 } > "$rkr_notes"
+rkr_search_text "$rkr_notes" "the release's description" \
+  "$rkr_put_right rk_description_preamble's, $release_notes, and RK_RECORD_LINE, which the approval may set"
 
 if $dry_run; then
   rk_say "Dry run: stopping before the tag. Archive: $rkr_dist/$RK_ASSET"
@@ -668,9 +718,7 @@ fi
 
 if [[ -z "$rkr_tag_commit" ]]; then
   rk_say "Tagging $tag"
-  rkr_tag_message=(-m "$RK_DISPLAY_NAME $version")
-  [[ -z "$RK_RECORD_LINE" ]] || rkr_tag_message+=(-m "$RK_RECORD_LINE")
-  git tag -a "$tag" "${rkr_tag_message[@]}"
+  git tag -a "$tag" -F "$rkr_tag_message"
 fi
 if ! $rkr_tag_pushed; then
   rk_say "Pushing $tag"

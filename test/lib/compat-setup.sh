@@ -31,8 +31,10 @@
 # check 3, what a release run puts back, which every app's install test prints;
 # the manifest's launch_services, which every assembled installer's app has;
 # the release description's "Later updates", which every app that ships
-# releasekit-update says; and the two of a release's check of its archive for
-# private details, which every app's release runs.
+# releasekit-update says; and the two each of a release's check of its files, its
+# archive, its tag's message and its description for private details, which every
+# app's release runs, and needs the app's half of: the sample's is the one file
+# here 0.10 didn't ask for.
 # The files run side by side, each with an app of its own, and between them
 # compare every golden once: compat-package-spec the help and the package,
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
@@ -166,6 +168,7 @@ compat_mask() {
     -e 's#(^|[^0-9a-f])[0-9a-f]{12}([^0-9a-f]|$)#\1COMMIT\2#g' \
     -e 's#[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z#DATE#g' \
     -e 's#\(([0-9.]+[KMB])\)#(SIZE)#g' \
+    -e 's#looked at [0-9]+ files, each as it is now#looked at N files, each as it is now#' \
     -e 's# (passed|passed side by side) in [0-9]+ s$# \1 in N s#' \
     | awk '
       function flush(   i, cmd) {

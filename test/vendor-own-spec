@@ -81,13 +81,13 @@ echo "bin/vendor: an app that keeps its own installer"
 
 own="$rkt_tmp/own"
 fresh_app "$own"
-rm -f "${own:?}/install.app.sh"
+rm -f "${own:?}/install.app.sh" "${own:?}/scripts/check-disclosure.app.sh"
 cp "$fixtures/install.sh" "$own/install.sh"
 printf 'installer=own\n' >"$own/releasekit.conf"
 rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$own" v0.0.0
 rkt_check "own installer: vendors" test "$rkt_status" = 0
 rkt_check "own installer: install.sh is the app's, untouched" cmp -s "$fixtures/install.sh" "$own/install.sh"
-rkt_check "own installer: no install-core.sh and no bin/assemble" \
+rkt_check "own installer, nothing else to assemble: no install-core.sh and no bin/assemble" \
   test ! -e "$own/vendor/ReleaseKit/scripts/install-core.sh" -a ! -e "$own/vendor/ReleaseKit/bin/assemble"
 rkt_check "own installer: the cores and the installer test" \
   test -f "$own/vendor/ReleaseKit/scripts/package-core.sh" -a -x "$own/vendor/ReleaseKit/test/installer"

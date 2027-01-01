@@ -32,7 +32,10 @@
 # prints each other file there; with git_hooks=none it removes any of the four
 # that is still the kit's, and leaves the rest.
 #
-# Usage: vendor-check.sh check|copy|assemble|hooks|settings APP
+# disclosure is bin/release's: it says nothing, and exits 0 only when
+# scripts/check-disclosure.sh is the assembly of the app's half.
+#
+# Usage: vendor-check.sh check|copy|assemble|hooks|disclosure|settings APP
 #        vendor-check.sh paths
 set -euo pipefail
 
@@ -43,7 +46,7 @@ rkv_paths() {
 }
 if [[ $# -eq 1 && "$1" == paths ]]; then rkv_paths; exit 0; fi
 
-rkv_usage() { echo "usage: vendor-check.sh check|copy|assemble|hooks|settings APP, or paths" >&2; exit 2; }
+rkv_usage() { echo "usage: vendor-check.sh check|copy|assemble|hooks|disclosure|settings APP, or paths" >&2; exit 2; }
 [[ $# -eq 2 ]] || rkv_usage
 rkv_mode="$1"
 rkv_app="$2"
@@ -110,6 +113,7 @@ rkv_assemble_disclosure() {
   sed '1{/^#!/d;}' "$rkv_app/$rkv_disclosure.app.sh"
   cat "$rkv_vendor/scripts/disclosure-core.sh"
 }
+rkv_disclosure_assembled() { cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_disclosure.sh"; }
 
 # The app's .githooks/: a file a hook, two lines each, so what a hook does is
 # the vendored copy's. git is never pointed at the vendored folder instead: on a
@@ -172,6 +176,7 @@ case "$rkv_mode" in
     echo "vendor-check: wrote install.sh"
     ;;
   hooks) rkv_write_hooks ;;
+  disclosure) rkv_disclosure_assembled ;;
   check|copy)
     rkv_failures=()
     rkv_sums="$rkv_vendor/SHA256SUMS"
@@ -245,8 +250,7 @@ case "$rkv_mode" in
         rkv_failures+=("install.sh differs from its assembly of install.app.sh and install-core.sh: edit install.app.sh, then run vendor/ReleaseKit/bin/assemble")
       fi
     fi
-    if [[ -f "$rkv_app/$rkv_disclosure.app.sh" ]] \
-      && ! cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_disclosure.sh"; then
+    if [[ -f "$rkv_app/$rkv_disclosure.app.sh" ]] && ! rkv_disclosure_assembled; then
       rkv_failures+=("$rkv_disclosure.sh differs from its assembly of check-disclosure.app.sh and disclosure-core.sh: edit check-disclosure.app.sh, then run vendor/ReleaseKit/bin/assemble")
     fi
     # A hook that is missing, or that git can't run, is passed over without a

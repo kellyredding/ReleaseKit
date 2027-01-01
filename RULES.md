@@ -287,3 +287,13 @@ is not checked there.
       to every combination of the two texts, and `test/release-core-refusals-spec`
       holds `bin/release` to it. The one-text functions earlier releases
       gave refuse whenever they are called.
+
+15. **No release goes out unsearched: every one looks for private details in
+    the app's files, in the archive, and in the tag's message and the release's
+    description, by the app's own check.** An app with no half of that check
+    (`scripts/check-disclosure.app.sh`), or whose `scripts/check-disclosure.sh`
+    isn't what the half assembles to, releases nothing, and a dry run refuses in
+    the same words.
+    - Not checked by `test/installer`: `test/release-core-refusals-spec` holds
+      `bin/release` to it, and `test/release-core-archive-details-spec` to the
+      archive's, the tag's and the description's part.

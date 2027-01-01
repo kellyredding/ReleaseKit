@@ -68,7 +68,7 @@ printf '%s\n' \
   '}' \
   'rk_description_preamble() {' \
   '  [ -z "${RKT_PREAMBLE_FAILS:-}" ] || return 4' \
-  '  echo "Sample Viewer $1 installs into ~/Applications."' \
+  '  echo "Sample Viewer $1 installs into ~/Applications.${RKT_PREAMBLE_SAYS:-}"' \
   '}' \
   'RK_DISPLAY_NAME="${RKT_DISPLAY_NAME:-}"' \
   'RK_APPROVAL_NAMES="${RKT_APPROVAL_NAMES:-}"' \

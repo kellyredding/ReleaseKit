@@ -947,6 +947,25 @@ says how in its README commit.
   are never shown, since they can. What an assembled copy takes and gives back
   (`--file PATH…`, `PATH:LINE` under a kind two spaces in, 0, 1 or 2) other
   tools read, so it never changes meaning.
+- `bin/release` refuses an app with no `scripts/check-disclosure.app.sh` rather
+  than search its files by the kit's own kinds: which names are private, and
+  which shapes are fine, only the app can say, so a pass by the kit's alone
+  would read as clean of what no one looked for. It looks for that half first, never
+  for `scripts/check-disclosure.sh`, which in an app with no half is its own and
+  may know neither `--release` nor `--archive`; then it holds that file to the
+  half's assembly, by `vendor-check.sh`'s own comparison, before it runs it: a
+  stand-in that printed "fine" once passed. It asks for that comparison alone, since
+  the rest of `bin/check` is the app's gate's. `bin/package` searches nothing: what
+  it writes is published by a release alone, which searches it.
+- The tag is made from the very file that was searched, and a tag an earlier run
+  left unpushed is searched from git's own copy: a message worded again at the
+  tag could say what the search never read. It is searched with the early
+  refusals, so a bad line from the approval costs no build or signing; the
+  description can't be, since how to update comes from the archive's manifest. An
+  unpushed tag's refusal says to delete it, since its text is no longer
+  `RK_RECORD_LINE`'s to change, and only once origin has answered that it has no
+  such tag (`git ls-remote --exit-code`'s 2): one already pushed stays published
+  whatever is deleted here.
 - `scripts/build-lines` reads text and never runs a thing: an app's `make
   check` pays for it every time. A build it can't settle is named, not passed
   over, since a mark with a reason answers a false alarm and nothing answers a

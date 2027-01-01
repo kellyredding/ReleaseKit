@@ -4,7 +4,7 @@
 # before the slow part: the approval hook and the words that name the app, a
 # release nothing approves, VERSION and the file that must match it, however it
 # writes the version, the pin, the branch, the tree, the origin, the notes, gh,
-# a tag, op, the signing variables, a failing check, and an installed approval
+# the check for private details and an app with none, a tag, op, the signing variables, a failing check, and an installed approval
 # source loaded in the core's own order. Its own sample app,
 # origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
@@ -179,9 +179,62 @@ rkt_git -C "$app" push -q origin main
 refuses "gh signed out" 1 "gh is not signed in" env "$(tip_env GH_SIGNED_OUT)" RKT_GH_SIGNED_OUT=1 bin/release --dry-run
 tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
 
+# An app with no half of the check for private details, whatever it keeps as the
+# whole of it: nothing would look in its files, so no release goes on, nor a dry run.
+no_half="bin/release: there's no scripts/check-disclosure.app.sh, so nothing would look for private details in this repository's files, and every release needs that check. Write it (\"Private details\" in ReleaseKit's own README.md),"
+rkt_git -C "$app" rm -q scripts/check-disclosure.app.sh
+rkt_git -C "$app" commit -qm "no half"
+rkt_git -C "$app" push -q origin main
+: >"$RKT_HOOKS"
+refuses "no half of the check for private details, a dry run" 1 \
+  "$no_half run vendor/ReleaseKit/bin/assemble, commit both files, then release again." "${signing[@]}" bin/release --dry-run
+cp "$rkt_tmp/out" "$rkt_tmp/dry-run-said"
+refuses "no half of the check for private details, a release" 1 "$no_half" "${signing[@]}" bin/release
+rkt_check "...in the dry run's very words" cmp "$rkt_tmp/dry-run-said" "$rkt_tmp/out"
+rkt_check "...before any preflight, check or package" \
+  eval '! grep -qE "^(preflight|checks)" "$RKT_HOOKS" && test ! -e "$app/dist/$RKT_ASSET"'
+# bin/vendor writes no bin/assemble for an app with its own installer and no half.
+rkt_git -C "$app" rm -q vendor/ReleaseKit/bin/assemble
+rkt_git -C "$app" commit -qm "nothing to assemble"
+rkt_git -C "$app" push -q origin main
+refuses "no half, and no bin/assemble to run" 1 \
+  "$no_half vendor ReleaseKit again, which assembles scripts/check-disclosure.sh from it, commit both files, then release again." \
+  "${signing[@]}" bin/release --dry-run
+rkt_git -C "$app" revert --no-edit HEAD HEAD~1 >/dev/null
+rkt_git -C "$app" push -q origin main
+
+# The half that refusal gives, taken from its own line: never assembled, then
+# assembled, which the release goes on past to its next refusal.
+sed -n 's/^    \(rk_disclosure_kinds() {.*}\)$/\1/p' "$rkt_tmp/dry-run-said" >"$app/scripts/check-disclosure.app.sh"
+rkt_check "no half: the refusal gives the least one, a line by itself" test -s "$app/scripts/check-disclosure.app.sh"
+rkt_git -C "$app" rm -q scripts/check-disclosure.sh
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "that half, never assembled"
+rkt_git -C "$app" push -q origin main
+refuses "a half never assembled" 1 \
+  "bin/release: scripts/check-disclosure.app.sh was never assembled: there's no scripts/check-disclosure.sh, so nothing would look for private details. To write it, run vendor/ReleaseKit/bin/assemble, commit it, then release again." \
+  bin/release --dry-run
+rkt_check "...in no words of bash's" rkt_not_says "No such file"
+(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "that half, assembled"
+rkt_git -C "$app" push -q origin main
+refuses "that half, assembled, goes on" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
+rkt_check "...its files looked at" eval 'rkt_says "private details: looked at " && grep -qx clean "$rkt_tmp/out"'
+# A whole that isn't its assembly may look for nothing, and say so of anything.
+printf '%s\n' '#!/bin/bash' 'echo fine' >"$app/scripts/check-disclosure.sh"
+rkt_git -C "$app" commit -qam "a check that only says fine"
+rkt_git -C "$app" push -q origin main
+refuses "a whole that isn't its half's assembly" 1 \
+  "bin/release: scripts/check-disclosure.sh isn't what scripts/check-disclosure.app.sh and ReleaseKit assemble to, so nothing says what it looks for. Put what is the app's own in scripts/check-disclosure.app.sh, run vendor/ReleaseKit/bin/assemble, commit both files, then release again." \
+  "${signing[@]}" bin/release --dry-run
+rkt_check "...and is never run" eval '! grep -qx fine "$rkt_tmp/out"'
+rkt_git -C "$app" revert --no-edit HEAD HEAD~1 HEAD~2 >/dev/null
+rkt_git -C "$app" push -q origin main
+
 # The kit runs the check for private details itself, so no record, setting or
 # list of the environment's lets a release out without the app's own list.
-mkdir -p "$app/scripts" "$HOME/.config/sample-tool"
+mkdir -p "$HOME/.config/sample-tool"
 printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
   'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
 (cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)

@@ -282,6 +282,7 @@ final class ScriptsTests: XCTestCase {
             "test/installer", "test/installer-selftest", "test/forwarder",
             "test/sample-app/install.app.sh", "test/sample-app/bin/package",
             "test/sample-app/bin/release", "test/sample-app/bin/lib/app.sh",
+            "test/sample-app/scripts/check-disclosure.app.sh",
         ]
         scripts += try files(in: ".githooks")
         let run = try runSideBySide(["nice", "-n", "10", "shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)

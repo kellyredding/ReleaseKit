@@ -389,6 +389,7 @@ rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
 rkt_check "a commit on main in the vendored app: refused by the vendored script" \
   eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; never commit on main"'
 git -C "$app" switch -q -c side
+rm -f "${app:?}/scripts/check-disclosure.sh"
 rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
 rkt_check "an app with hooks and no check for private details: refused, saying what is missing" \
   eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; scripts/check-disclosure.sh isn'"'"'t here to run"'

@@ -577,10 +577,10 @@ for mode in "" --staged "--message $app/a"; do
   look_with "RK_NO_PRIVATE_LIST=1" $mode
   rkt_check "RK_NO_PRIVATE_LIST with no list${mode:+, ${mode%% *}}: clean, saying the words weren't looked for" eval 'clean && rkt_says "listed word: NOT LOOKED FOR"'
 done
-for mode in "--file $app/a" "--commits HEAD" --history --release; do
+for mode in "--file $app/a" "--commits HEAD" --history --release "--release $app/a"; do
   # shellcheck disable=SC2086 # the same
   look_with "RK_NO_PRIVATE_LIST=1" $mode
-  rkt_check "...counting for nothing with ${mode%% *}, which doesn't offer it" eval 'test "$rkt_status" = 2 && rkt_not_says RK_NO_PRIVATE_LIST'
+  rkt_check "...counting for nothing with ${mode/$app\/a/a file}, which doesn't offer it" eval 'test "$rkt_status" = 2 && rkt_not_says RK_NO_PRIVATE_LIST'
 done
 for mode in "" --staged "--message $app/a"; do
   # shellcheck disable=SC2086 # the same
@@ -596,6 +596,10 @@ put a 'fine'
 look_with "SAMPLE_WORDS=$rkt_tmp/another" --file "$app/a"
 rkt_check "clean by a list a variable names: said by the variable, never its path" \
   eval 'clean && rkt_says "on \$SAMPLE_WORDS" && rkt_not_says "$rkt_tmp"'
+put a 'zebrafish'
+look_with "SAMPLE_WORDS=$rkt_tmp/another" --release "$app/a"
+rkt_check "--release with a file: that file's text, by the app's own list, whatever the variable names" finds "$(listed 3)|$app/a:1"
+put a 'fine'
 
 git -C "$app" rm -rq --cached .
 printf '*\n' >"$app/.git/info/exclude"

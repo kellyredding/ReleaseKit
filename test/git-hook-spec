@@ -992,7 +992,7 @@ rkt_check "the table of hooks has rk_commit_line" said '| `rk_commit_line FILE T
 section "### What the next release breaks"
 rkt_check "says what an app has to do for the hooks" \
   said ".githooks/" "git_hooks=none" "main_commits=allowed" "scripts/git-hook.app.sh" \
-  "git config core.hooksPath .githooks" "bin/vendor"
+  "make hooks" "bin/vendor"
 # As one line, since a sentence there wraps.
 flat() {
   local words

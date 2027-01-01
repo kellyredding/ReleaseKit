@@ -791,6 +791,14 @@ says how in its README commit.
   unchanged, and no variable points the core at another store. The real home
   comes from the password database, as `git-credentials.sh` finds it, with
   `RK_REAL_HOME` for the specs alone. `test/gate-record-spec` holds each.
+- A target `releasekit.mk` takes over from the apps is a `::` rule. MEASURED
+  (GNU Make 3.81): of two `:` rules with recipes the later wins with a warning,
+  so which one runs hangs on where the `include` sits, while a `:` and a `::`
+  rule of one name stop make, in either order. Its words for that name only the
+  rule it read last, which is the kit's own when the `include` is below, so a
+  look at the Makefiles' text says the app's line first; add a new target's name
+  there as well. An app can't give such a target a prerequisite, which
+  `forwarder-test` needs, so the older targets stay `:` rules.
 - `bin/package` runs its gates, the app's builds (`RK_PACKAGE_JOBS`),
   `rk_build` and `releasekit-update` through `rk_side_by_side`, so it defines
   `rk_job`; an app's own `rk_job`, which an app may define at the top of

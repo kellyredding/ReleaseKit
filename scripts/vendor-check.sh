@@ -118,7 +118,7 @@ rkv_disclosure_assembled() { cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_di
 # The app's .githooks/: a file a hook, two lines each, so what a hook does is
 # the vendored copy's. git is never pointed at the vendored folder instead: on a
 # branch from before the copy it is missing, and git runs no hook without a word.
-rkv_hooks=(pre-commit commit-msg pre-merge-commit pre-push)
+read -r -a rkv_hooks <<<"$(rk_git_hooks)"
 rkv_hook() {
   printf '%s\n' '#!/usr/bin/env bash' \
     "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""

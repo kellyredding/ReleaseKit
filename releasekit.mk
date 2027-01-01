@@ -140,4 +140,21 @@ RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 releasekit-gate-why:
 	@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
+# What each app once wrote for itself. Each is a :: rule, so make stops at an
+# app's own rule of the same name, wherever the include sits, where of two :
+# rules the later one wins with a warning.
+.PHONY: hooks
+# make's own words for it ("both : and :: entries") name only the rule it read
+# last, so first a look at the text, which misses a name a variable holds.
+ifeq ($(RK_MK_GATE_FIRST),yes)
+RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks)( [^:=]*)?:([^=]|$$)' \
+  /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST)) | /usr/bin/cut -d : -f 1,2}
+ifneq ($(RK_MK_OWN),)
+$(error ReleaseKit makes hooks for every app. Delete the app's own, at $(RK_MK_OWN))
+endif
+endif
+
+hooks::
+	@$(RK_MK_DIR)/scripts/hooks-on
+
 .DEFAULT_GOAL := $(RK_MK_DEFAULT_GOAL)

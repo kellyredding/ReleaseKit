@@ -3,7 +3,8 @@
 # What releasekit.mk gives every app beside its checks, under macOS's make 3.81
 # in a stand-in app, with the include at the top, in the middle and at the end
 # of its Makefile: the marker that keeps an install out of this account's home,
-# and the sign-in for private packages, from a folder below too.
+# the sign-in for private packages, from a folder below too, and make hooks;
+# and how make stops at an app's own target of one of its names.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
@@ -15,7 +16,7 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # Its parts side by side (rkt_parts), each this spec again with an app and a
 # HOME of its own.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/make-file-spec" given
+  rkt_parts "$here/make-file-spec" given hooks names
   rkt_done make-file-spec
   exit
 fi
@@ -90,6 +91,136 @@ printf '%s\n' 'include ../vendor/ReleaseKit/releasekit.mk' \
   'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper; echo "marked: $$RK_SANDBOX"' >"$app/Example App/Makefile"
 rkt_run "$app/Example App" env RK_REAL_HOME="$rkt_tmp/real home" /usr/bin/make -s signed
 rkt_check "a folder below, its own include: both there too" eval 'ended 0 && rkt_says "$lent" && rkt_says "marked: 1"'
+}
+
+part_hooks() {
+echo "make hooks"
+
+# shellcheck disable=SC2329 # run by rkt_check
+hooks_path() { [ "$(git -C "$app" config --local core.hooksPath || true)" = "$1" ]; }
+makefile top 'first:;@echo first'
+makes hooks
+rkt_check "no .githooks/: fails, naming each, and sets nothing" \
+  eval 'failed && rkt_says "make hooks: git can'"'"'t run pre-commit commit-msg pre-merge-commit pre-push from .githooks/, each missing or not executable, so nothing was turned on." && hooks_path ""'
+hooks=(pre-commit commit-msg pre-merge-commit pre-push)
+mkdir "$app/.githooks"
+for hook in "${hooks[@]}"; do
+  printf '%s\n' '#!/bin/sh' 'echo "the hook ran" >&2' >"$app/.githooks/$hook"
+  chmod +x "$app/.githooks/$hook"
+done
+printf '%s\n' 'not a hook' >"$app/.githooks/README"
+chmod +x "$app/.githooks/README"
+for hook in "${hooks[@]}"; do
+  chmod -x "$app/.githooks/$hook"
+  makes hooks
+  rkt_check "$hook can't be run: fails, naming it alone, and sets nothing" \
+    eval 'failed && rkt_says "make hooks: git can'"'"'t run $hook from .githooks/" && hooks_path ""'
+  mv "$app/.githooks/$hook" "$rkt_tmp/hook"
+  makes hooks
+  rkt_check "...missing: the same" eval 'failed && rkt_says "git can'"'"'t run $hook from .githooks/" && hooks_path ""'
+  mv "$rkt_tmp/hook" "$app/.githooks/$hook"
+  chmod +x "$app/.githooks/$hook"
+done
+on='make hooks: on in this checkout: pre-commit commit-msg pre-merge-commit pre-push'
+for place in top middle end; do
+  git -C "$app" config --local --unset core.hooksPath || true
+  makefile "$place" '.PHONY: first hooks' 'first:;@echo first'
+  makes hooks
+  rkt_check "$place: turns .githooks/ on, naming each hook, and no other file there" \
+    eval 'ended 0 && said_alone "$on" && hooks_path .githooks'
+done
+rkt_run "$app" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "a commit"
+rkt_check "...and git runs it" eval 'ended 0 && rkt_says "the hook ran"'
+printf 'include ../vendor/ReleaseKit/releasekit.mk\n' >"$app/Example App/Makefile"
+rkt_run "$app/Example App" /usr/bin/make hooks
+rkt_check "from a folder below: this checkout's .githooks/ still" eval 'ended 0 && hooks_path .githooks'
+makes GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=elsewhere hooks
+rkt_check "a setting that wins over the checkout's: fails, never on" \
+  eval 'failed && rkt_says "git still takes its hooks from another folder"'
+# A shell that points git at another repository, or its settings at another file.
+elsewhere="$rkt_tmp/elsewhere"
+rkt_git init -q "$elsewhere"
+# shellcheck disable=SC2329 # run by rkt_check
+elsewhere_untouched() { [ -z "$(git -C "$elsewhere" config --local core.hooksPath || true)" ]; }
+for pointed in GIT_DIR="$elsewhere/.git" GIT_CONFIG="$elsewhere/.git/config"; do
+  git -C "$app" config --local --unset core.hooksPath || true
+  makes "$pointed" hooks
+  rkt_check "${pointed%%=*} pointing at another repository: on in this checkout, and nothing set in that one" \
+    eval 'ended 0 && said_alone "$on" && hooks_path .githooks && elsewhere_untouched'
+done
+git -C "$app" config --local --unset core.hooksPath || true
+takes_none='make hooks: this app takes no git hooks (git_hooks=none in releasekit.conf), so there are none to turn on'
+printf 'git_hooks=none\n' >"$app/releasekit.conf"
+makes hooks
+rkt_check "git_hooks=none: a plain word, exit 0, and nothing set" eval 'ended 0 && said_alone "$takes_none" && hooks_path ""'
+rm -f "${app:?}/releasekit.conf"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "a stand-in app"
+rkt_git -C "$app" worktree add -q "$rkt_tmp/linked"
+rkt_run "$rkt_tmp/linked" /usr/bin/make hooks
+rkt_check "a linked checkout: on" eval 'ended 0 && said_alone "$on"'
+rkt_run "$rkt_tmp/linked" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "a commit"
+rkt_check "...and git runs them there" eval 'ended 0 && rkt_says "the hook ran"'
+git -C "$app" config --local --unset core.hooksPath
+
+mv "$app/.git" "$rkt_tmp/git"
+makes hooks
+rkt_check "no git checkout: fails" eval 'failed && rkt_says "make hooks: this folder isn'"'"'t the top of a git checkout, so git would run no hook from it"'
+# The app as a folder of another repository, whose top has no .githooks/.
+outer="$rkt_tmp/outer"
+mkdir -p "$outer/tools"
+rkt_git init -q "$outer"
+cp -R "$app" "$outer/tools/"
+rkt_run "$outer/tools/app" /usr/bin/make hooks
+rkt_check "an app below the top of its checkout: fails, and sets nothing there" \
+  eval 'failed && rkt_says "isn'"'"'t the top of a git checkout" && test -z "$(git -C "$outer" config --local core.hooksPath || true)"'
+printf 'git_hooks=none\n' >"$outer/tools/app/releasekit.conf"
+rkt_run "$outer/tools/app" /usr/bin/make hooks
+rkt_check "...with git_hooks=none: passes, saying where its hooks are turned on" \
+  eval 'ended 0 && said_alone "$takes_none. This folder is part of the checkout at $outer: turn that one'"'"'s on there" && test -z "$(git -C "$outer" config --local core.hooksPath || true)"'
+mv "$rkt_tmp/git" "$app/.git"
+
+# The kit's own hooks, as bin/vendor writes them and takes them away.
+bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$app"
+makes hooks
+rkt_check "the kit's own hooks: on, each named" \
+  eval 'ended 0 && said_alone "$on"'
+rkt_run "$app" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "feat: on main"
+rkt_check "...and git runs them: a commit on main is refused" eval 'failed && rkt_says "pre-commit: refused; never commit on main"'
+git -C "$app" config --local --unset core.hooksPath
+printf 'git_hooks=none\n' >"$app/releasekit.conf"
+bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$app"
+makes hooks
+rkt_check "...taken away by git_hooks=none: the plain word, and nothing set" \
+  eval 'ended 0 && rkt_says "this app takes no git hooks" && hooks_path ""'
+}
+
+part_names() {
+echo "an app's own target of the same name"
+
+kit_names=(hooks)
+for taken in "${kit_names[@]}"; do
+  for place in top middle end; do
+    makefile "$place" "# $taken: the app's own" '.PHONY: first '"$taken" 'first:;@echo first' "other $taken:" '	@echo "the app'"'"'s own ran"'
+    at="Makefile:$(/usr/bin/grep -n "^other $taken" "$app/Makefile" | cut -d : -f 1)"
+    makes "$taken"
+    rkt_check "$taken, $place: make stops, naming the app's line to delete" \
+      eval 'failed && rkt_says "for every app. Delete the app'"'"'s own, at $at.  Stop." && rkt_not_says "own ran"'
+  done
+  both="target file \`$taken' has both : and :: entries.  Stop."
+  for place in top end; do
+    makefile "$place" "NAMED = $taken" 'first:;@echo first' '$(NAMED):;@echo "the app'"'"'s own ran"'
+    makes "$taken"
+    rkt_check "...its name in a variable, $place: make itself stops" eval 'failed && rkt_says "$both" && rkt_not_says "own ran"'
+  done
+  makefile top "CHECKS := $taken first:x" "first: HELD = $taken: and more" 'first:;@echo "$(HELD)"' "	@echo $taken: in a recipe"
+  makes first
+  rkt_check "$taken in a list, a variable and a recipe: none is a target, so nothing stops" \
+    eval 'ended 0 && rkt_says "$taken: in a recipe"'
+done
+makefile end 'first:;@echo first' 'hooks:;@echo "the app'"'"'s own ran"'
+makes first
+rkt_check "make of another target: stops too" eval 'failed && rkt_says "at Makefile:2.  Stop."'
 }
 
 "part_$RKT_PART"

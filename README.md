@@ -54,8 +54,7 @@ An app moving from 0.11 changes what this touches:
     rules and the tests of what is now the kit's;
   - has a `scripts/check-disclosure.sh` ("Private details"), which each hook
     that ran it refuses without;
-  - turns the hooks on in each checkout, `git config core.hooksPath .githooks`,
-    where it didn't;
+  - turns the hooks on in each checkout, `make hooks`, where it didn't;
   - copies `vendor/ReleaseKit/` too in a test of its own that copies
     `.githooks/` into a scratch repository, and words the commits such a test
     makes so the rules pass them;
@@ -128,6 +127,10 @@ An app moving from 0.11 changes what this touches:
   app drops its `export RK_SANDBOX := 1` and its `GH_GIT = …`. A Makefile in a
   folder below that set either, or `RK_CLEAN_ENV`, includes `releasekit.mk` by
   its own path in their place.
+- **`make hooks` is the kit's** ("In every app"), and make stops, naming the
+  line, in an app that still has a target of its own by that name, or by any
+  other this release adds: as it moves, an app deletes each, in the commit that
+  vendors the release.
 - **A Swift app's `update` and `doctor` come from a library,
   `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
   forwarder and exec bash with it itself. The app depends on
@@ -1120,6 +1123,12 @@ check: lint releasekit-check
   sandbox. An app that sets no components has no use for it.
 - **`make releasekit-sweep`** and **`make releasekit-canary`** are for an app
   with Swift ("Code Swift miscompiles").
+- **`make hooks`** turns on the git hooks in `.githooks/` for this checkout,
+  once in each. It fails unless git will run all four from there: one missing
+  or not executable, or an app in a folder below the top of its checkout, where
+  git never looks, turns nothing on. Such an app takes none
+  (`git_hooks=none`), and then it says so, and where that checkout's own are
+  turned on, and passes.
 - **Everything make runs is marked a test** (`RK_SANDBOX=1`, exported to every
   target), so an install one reaches goes only into a sandboxed `HOME`, or is
   refused. So a target never runs `install.sh` to install the app on this
@@ -1150,6 +1159,9 @@ check: lint releasekit-check
 
 Including the fragment leaves the app's default goal its own, wherever the
 `include` sits, under macOS's make 3.81.
+
+An app's own target named `hooks` stops make, saying its line to delete, so
+neither stands in for the other unseen.
 
 ### An app's wiring check
 
@@ -1212,10 +1224,11 @@ Every app's git hooks are the kit's. `bin/vendor` writes four files into
 `.githooks/`, over an app's own hooks of those names, two lines each, and each
 runs `vendor/ReleaseKit/scripts/git-hook` with its own name.
 `vendor/ReleaseKit/bin/check` fails on one that is edited, missing or can't be
-run, and on any other file there. Each checkout turns them on once, `git config
-core.hooksPath .githooks`, which an app's `make hooks` does. git is never
-pointed at the vendored folder: a branch from before the copy lacks it, and git
-runs no hook there without a word.
+run, and on any other file there. Each checkout turns them on once, with `make
+hooks`, which sets git's `core.hooksPath` to `.githooks`. git reads that from
+the top of the checkout, so an app in a folder below it says `git_hooks=none`.
+git is never pointed at the vendored folder: a branch from before the copy lacks
+it, and git runs no hook there without a word.
 
 | Hook | What it refuses |
 |---|---|
@@ -3847,8 +3860,8 @@ a build tool's daemon.
     its own check.
 16. Write `scripts/check-disclosure.app.sh`, which the kit's hooks run and no
     release goes on without, and call `scripts/check-disclosure.sh` from `make
-    check` and the landing script ("Private details"). Turn the hooks on, `git config core.hooksPath
-    .githooks` in `make hooks`, say in `releasekit.conf` only what differs
+    check` and the landing script ("Private details"). Turn the hooks on in each
+    checkout, `make hooks` (step 10), say in `releasekit.conf` only what differs
     (`main_commits`, or `git_hooks=none`), and write
     `scripts/git-hook.app.sh` only for rules of the app's own ("Git hooks").
 17. If the app has a developer install of its own (a Makefile's `install`

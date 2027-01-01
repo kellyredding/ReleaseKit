@@ -30,6 +30,9 @@ rk_settings_known() {
     'main_commits refused allowed'
 }
 
+# The git hooks an app's .githooks/ holds (git_hooks=kit), on one line.
+rk_git_hooks() { echo "pre-commit commit-msg pre-merge-commit pre-push"; }
+
 # The architectures RK_ARCHS lists (default arm64) as people know them, joined
 # with "or": "Apple Silicon or Intel". Returns 2, saying so, for a word that
 # isn't arm64 or x86_64. Usage: rk_archs_named WHO

@@ -11,6 +11,12 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=SCRIPTDIR/ended.sh
 . "$here/scripts/ended.sh"
 rksw_die() { echo "sweep: $*" >&2; exit 1; }
+# Whether a line of FILE matches, as grep -qE says. Usage: rksw_has PATTERN FILE
+rksw_has() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do [[ ! "$line" =~ $1 ]] || return 0; done <"$2"
+  return 1
+}
 
 (( $# > 0 )) || rksw_die "no folder to look in: name the app's Swift folders in RK_SWEEP_FOLDERS, in its Makefile. Nothing was swept."
 command -v ast-grep >/dev/null || rksw_die "ast-grep is missing. Run: brew install ast-grep"
@@ -42,29 +48,21 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sweep.XXXXXX")"
 if [[ -f "$here/VERSION" ]]; then
   "$here/../../bin/package" --toolchain </dev/null >"$tmp/toolchain" 2>"$tmp/said" \
     || rksw_die "bin/package --toolchain failed, so whether a gate's record would hold ast-grep isn't known: $(head -1 "$tmp/said"). Nothing was swept."
-  grep -q '^tool ast-grep /' "$tmp/toolchain" \
+  rksw_has '^tool ast-grep /' "$tmp/toolchain" \
     || rksw_die "add ast-grep to RK_TOOLS in bin/package: without it a gate's record outlives a change of ast-grep. Nothing was swept."
 fi
 
 # An ast-grep whose reading of Swift has moved finds nothing, and says so by
 # passing: so each rule is first shown a shape it refuses.
-mkdir "$tmp/samples"
-cat >"$tmp/samples/task-closure-reassigned-var.swift" <<'EOF'
-let r = await Task { () async -> String in
-    var value = await fetch()
-    if value.isEmpty { value = "x" }
-    return value
-}.value
-EOF
-cat >"$tmp/samples/task-closure-tuple-await.swift" <<'EOF'
-let r = await Task { () async -> (Int, Bool) in
-    do { return (42, try await probe()) } catch { return (42, false) }
-}.value
-EOF
+mkdir "$tmp/samples" "$tmp/rules" "$tmp/rule-tests"
+printf '%s\n' 'let r = await Task { () async -> String in' '    var value = await fetch()' \
+  '    if value.isEmpty { value = "x" }' '    return value' '}.value' >"$tmp/samples/task-closure-reassigned-var.swift"
+printf '%s\n' 'let r = await Task { () async -> (Int, Bool) in' \
+  '    do { return (42, try await probe()) } catch { return (42, false) }' '}.value' >"$tmp/samples/task-closure-tuple-await.swift"
 (cd "$tmp/samples" && ast-grep scan --inline-rules "$rules" --report-style short --color never -- *.swift) \
   >"$tmp/found" 2>&1 || true
 for rule in task-closure-reassigned-var task-closure-tuple-await; do
-  grep -q "^$rule\.swift:[0-9]*:[0-9]*: error\[$rule\]" "$tmp/found" || {
+  rksw_has "^$rule\.swift:[0-9]*:[0-9]*: error\[$rule\]" "$tmp/found" || {
     sed 's/^/    /' "$tmp/found" >&2
     rksw_die "this ast-grep doesn't find the shape $rule refuses, so a pass would mean nothing. Nothing was swept."
   }
@@ -72,15 +70,12 @@ done
 
 # The sample proves the sweep's own way of scanning, not every shape a rule
 # refuses: its tests do that. Copied by name, so no other rule or test counts.
-mkdir "$tmp/rules" "$tmp/rule-tests"
-for rule in task-closure-reassigned-var task-closure-tuple-await; do
-  cp "$here/Lint/rules/$rule.yml" "$tmp/rules/"
-  cp "$here/Lint/rule-tests/$rule-test.yml" "$tmp/rule-tests/"
-done
+cp "$here"/Lint/rules/task-closure-{reassigned-var,tuple-await}.yml "$tmp/rules/"
+cp "$here"/Lint/rule-tests/task-closure-{reassigned-var,tuple-await}-test.yml "$tmp/rule-tests/"
 printf '%s\n' 'ruleDirs: [rules]' 'testConfigs: [{testDir: rule-tests}]' >"$tmp/sgconfig.yml"
 status=0
 ast-grep test --config "$tmp/sgconfig.yml" --skip-snapshot-tests --color never >"$tmp/tested" 2>&1 || status=$?
-if (( status != 0 )) || ! grep -q '^test result: ok\. 2 passed; 0 failed;' "$tmp/tested"; then
+if (( status != 0 )) || ! rksw_has '^test result: ok\. 2 passed; 0 failed;' "$tmp/tested"; then
   sed 's/^/    /' "$tmp/tested" >&2
   rksw_die "the rules don't pass their own tests under this ast-grep, so a pass would mean nothing. Nothing was swept."
 fi
@@ -88,8 +83,11 @@ fi
 # A hook's GIT_DIR would have git list another tree than the folder's, and a
 # *_PATHSPECS setting would change what '*.swift' matches.
 rksw_git() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_LITERAL_PATHSPECS \
-    -u GIT_GLOB_PATHSPECS -u GIT_NOGLOB_PATHSPECS -u GIT_ICASE_PATHSPECS git "$@"
+  (
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_LITERAL_PATHSPECS \
+      GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+    exec git "$@"
+  )
 }
 
 files=()

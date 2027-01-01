@@ -24,6 +24,7 @@ same release-help "$rkt_tmp/out"
 rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
 same package-adhoc "$rkt_tmp/out"
 same package-adhoc-codesign "$rkt_tmp/logs/codesign"
+rkt_check "an ad hoc package asks 1Password for nothing" test "$(rkt_calls op)" = 0
 mkdir -p "$rkt_tmp/unpacked"
 tar -xzf "$rkt_tmp/dist/$RKT_ASSET" -C "$rkt_tmp/unpacked"
 same manifest "$rkt_tmp/unpacked/sample-tool/manifest.json"

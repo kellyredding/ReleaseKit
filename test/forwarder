@@ -33,6 +33,14 @@
 #               app's own test never passes it: without it every check runs,
 #               and that is what holds an app to the rule
 #
+#   test/forwarder --build
+#
+# builds what the runs after it use, and ends, so a check that builds first and
+# tests after compiles nothing in its tests: the stand-in helper's reader of the
+# program's system calls, and the stand-ins themselves, kept together in a
+# folder of this user's under TMPDIR. A run uses the ones made from this very
+# text, and makes its own, kept nowhere, when there are none.
+#
 # Checks, one line each:
 #   1  the helper beside the program runs as its child, never exec'd and
 #      never a releasekit-update PATH finds (a decoy is first on PATH), and
@@ -96,15 +104,18 @@
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
 # with no helper beside the program, checks 5 and 8 fail if it does too. Exits 1 at the first failure, keeping the sandbox for
 # inspection; 2 for words it doesn't take, or with no C compiler (cc) to build
-# the stand-in's reader of the program's system calls, once a run, in a folder
-# of its own under TMPDIR. The stand-in judges the program once it has
+# the stand-in's reader of the program's system calls, where --build kept none.
+# The stand-in judges the program once it has
 # settled, never after a moment, and waits for that only so long (10
 # seconds), a guard against a hang: should the wait run out, the check is
 # reported not checked, the machine too busy to tell, and the run exits 3.
 set -euo pipefail
+# Every bash started from here would load its file first, which could change PATH.
+unset BASH_ENV
 
 fw_usage() {
   echo "usage: test/forwarder --app APP [--doctor] [--update-command COMMAND] [--doctor-command COMMAND] [--after-removes PATH] PROGRAM" >&2
+  echo "       test/forwarder --build" >&2
   exit 2
 }
 
@@ -116,7 +127,7 @@ fw_usage() {
 # test/update-forward-spec takes it from here too.
 # Usage: fw_foreign_program PATH
 fw_foreign_program() {
-  base64 -D <<'EOF' | gunzip >"$1"
+  base64 -D <<'EOF' | gunzip >"$1" || return 1
 H4sIAAAAAAACA+3de0hTURwH8HO3CVrT7KmxmfOPRKPUssACY0YrLc3SqFHUbblr23Rr6IZmRhdK
 6UEPiFKoPwqCAg0txCKQFkRF9DCTAgNJkLAiI9Oiouzce49uLO1lQX98P3DuuefxO/ecc/fv2b3/
 6fVXLSEqjtALTRNpqqc3VcRApLo0mnh+dcZy0wZTXi7xM5JRSXE+OW6tybw2KEZk9zQPIUpSsSqe
@@ -157,6 +168,8 @@ fw_update_words=(update)
 fw_doctor_words=(doctor)
 fw_after=""
 fw_only=1
+fw_build=false
+if [ "$*" = --build ]; then fw_build=true; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --app) fw_app="${2:?--app needs the name of the app, as the line of its update gives it}"; shift ;;
@@ -184,70 +197,381 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-[ -n "$fw_app" ] && [ -n "$fw_program" ] || fw_usage
-[ -f "$fw_program" ] && [ -x "$fw_program" ] || { echo "forwarder: no program at $fw_program" >&2; exit 2; }
-fw_here="$(cd "$(dirname "$0")" && pwd)"
+if ! $fw_build; then
+  [ -n "$fw_app" ] && [ -n "$fw_program" ] || fw_usage
+  [ -f "$fw_program" ] && [ -x "$fw_program" ] || { echo "forwarder: no program at $fw_program" >&2; exit 2; }
+fi
+# The folder as dirname finds it, in bash: "." for a bare name.
+fw_here="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || fw_here=.
+fw_here="$(cd "${fw_here:-/}" && pwd)"
+
+# The reader, `stand-in-reader TEST WAIT LOG SAID [alone|group SIGNAL]`, run by
+# the stand-in helper, waits for the program to settle: ended, or each process
+# between this test and the helper asleep with no child but the next one down,
+# so nothing it does is still under way, the program having made a system call
+# since anything that woke it and none while it was looked at. MEASURED (macOS
+# 26.6): a process that traps the signal sent it is still asleep after kill has
+# returned and before its trap has run, its pending signals never shown, so
+# neither tells that it has acted on one; the count of its calls
+# (pti_syscalls_unix in <sys/proc_info.h>'s struct proc_taskinfo) moves once it
+# has. With a SIGNAL it sends that first, to the program alone or to its own
+# process group, the count read just before. In SAID it writes "there", or
+# "ended" when the program has, and the program's pid; or "never", WAIT seconds
+# gone, a guard against a hang alone. It notes in LOG, once, that it had to wait.
+IFS= read -r -d '' fw_reader <<'EOF' || true
+#include <fcntl.h>
+#include <libproc.h>
+#include <mach/thread_info.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <time.h>
+#include <unistd.h>
+
+static struct kinfo_proc *table;
+static size_t rows;
+
+// Every process, its parent, state and process group, as of one moment.
+static void read_table(void) {
+  static size_t room;
+  int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+  size_t size = 0;
+  do {
+    sysctl(name, 3, NULL, &size, NULL, 0);
+    size += 64 * sizeof *table;
+    if (size > room) table = realloc(table, room = size);
+    size = room;
+  } while (sysctl(name, 3, table, &size, NULL, 0) != 0);
+  rows = size / sizeof *table;
+}
+
+static struct kinfo_proc *row(pid_t pid) {
+  for (size_t i = 0; i < rows; i++)
+    if (table[i].kp_proc.p_pid == pid) return &table[i];
+  return NULL;
+}
+
+static long calls(pid_t pid) {
+  struct proc_taskinfo task;
+  if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, sizeof task) != (int)sizeof task) return -1;
+  return task.pti_syscalls_unix;
+}
+
+// Each of its threads waiting, as ps shows S or I.
+static int asleep(struct kinfo_proc *proc) {
+  uint64_t threads[512];
+  pid_t pid = proc->kp_proc.p_pid;
+  if (proc->kp_proc.p_stat == SSTOP) return 0;
+  int held = proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, threads, sizeof threads);
+  if (held <= 0) return 0;
+  for (int i = 0; i < held / (int)sizeof *threads; i++) {
+    struct proc_threadinfo thread;
+    if (proc_pidinfo(pid, PROC_PIDTHREADINFO, threads[i], &thread, sizeof thread) != (int)sizeof thread) return 0;
+    if (thread.pth_run_state != TH_STATE_WAITING) return 0;
+  }
+  return 1;
+}
+
+static pid_t chain[64];
+static int links;
+static int in_chain(pid_t pid) {
+  for (int i = 0; i < links; i++)
+    if (chain[i] == pid) return 1;
+  return 0;
+}
+
+static void say(const char *path, int how, const char *line) {
+  int file = open(path, O_WRONLY | O_CREAT | how, 0644);
+  if (file < 0 || write(file, line, strlen(line)) < 0) exit(2);
+  close(file);
+}
+
+int main(int argc, char **argv) {
+  if (argc != 5 && argc != 7) return 2;
+  pid_t test = atoi(argv[1]), helper = getppid(), program = helper;
+  double wait = atof(argv[2]);
+  int sig = argc == 7 ? atoi(argv[6]) : 0, gone = 0, noted = 0;
+  long since = -1;
+  char line[32];
+  struct timespec began, now;
+
+  // The program is the process this test started: the helper's parent, or the
+  // one above it that this test is the parent of (a program that runs
+  // ReleaseKit's forwarder as a child of its own). One that exec'd the helper
+  // is the helper itself, its parent this test, which is never signalled. None
+  // of its parents this test's: it has ended, and left the helper to another.
+  read_table();
+  struct kinfo_proc *at = row(helper);
+  for (pid_t up = at ? at->kp_eproc.e_ppid : 0; up != test; up = at->kp_eproc.e_ppid) {
+    if (up <= 1 || links == 64 || !(at = row(up))) {
+      gone = 1;
+      links = 0;
+      break;
+    }
+    chain[links++] = program = up;
+  }
+  if (sig) {
+    int alone = !strcmp(argv[5], "alone");
+    // A signal to the group reaches the program only when it shares it.
+    if (!gone && (alone || getpgid(program) == getpgid(helper))) since = calls(program);
+    signal(sig, SIG_IGN);
+    if (!alone) kill(0, sig);
+    else if (!gone) kill(program, sig);
+  }
+  clock_gettime(CLOCK_MONOTONIC, &began);
+  while (links) {
+    long before = calls(program);
+    int busy = 0;
+    read_table();
+    at = row(program);
+    if (!at || at->kp_proc.p_stat == SZOMB) {
+      gone = 1;
+      break;
+    }
+    for (size_t i = 0; i < rows; i++) {
+      pid_t pid = table[i].kp_proc.p_pid;
+      if (in_chain(pid)) busy |= !asleep(&table[i]);
+      else busy |= pid != helper && in_chain(table[i].kp_eproc.e_ppid);
+    }
+    if (busy || before < 0 || calls(program) != before) {
+      if (before >= 0) since = before;
+    } else if (before > since) break;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec - began.tv_sec + (now.tv_nsec - began.tv_nsec) / 1e9 >= wait) {
+      say(argv[4], O_TRUNC, "never\n");
+      return 0;
+    }
+    if (!noted) say(argv[3], O_APPEND, "the program was at work as the helper waited\n");
+    noted = 1;
+    usleep(5000);
+  }
+  snprintf(line, sizeof line, "%s %d\n", gone ? "ended" : "there", program);
+  say(argv[4], O_TRUNC, line);
+  return 0;
+}
+EOF
+# The stand-in helper: notes any run, the start check's too, whose
+# RK_FORWARD_RELEASE isn't this release's, as the kit's forwarder hands it;
+# answers --start-check alone as releasekit-update does,
+# logging it apart; otherwise logs its pid, its parent's, each word, its
+# stdin, whether SIGPIPE ends a command of its own that writes to a closed
+# pipe (141) or is ignored, and whether check 9's path is in place, prints a
+# check in the line form when --doctor is its first word, then does
+# what the behaviour file beside it says: exit N, a signal's name, which it
+# kills itself with, or GROUP-SIGNAL: that signal to its whole process group,
+# the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
+# SIGHUP), after which it ends of the signal; or ALONE-N: once the program has
+# settled, a SIGTERM and then a SIGINT to the program alone, noting either if
+# it reaches the helper, then exit N. Before it ends, each waits for the
+# program to end or settle, never for a moment, and notes whether it was still
+# there; an exit or a signal of its own goes on at once when the behaviour
+# file's second line is waits-unread, its check never reading that note.
+IFS= read -r -d '' fw_helper <<'EOF' || true
+#!/bin/bash
+here="${0%/*}"
+[[ "$0" == */* ]] || here=.
+here="$(cd "${here:-/}" && pwd)"
+top="$here/../.."
+log="$top/helper.log"
+read -r release <"$top/forwarder.release"
+[ "${RK_FORWARD_RELEASE-}" = "$release" ] || echo "run without this release's forwarder: $*" >>"$top/forwarder.log"
+if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
+  echo "start check, parent $PPID" >>"$top/start.log"
+  echo "releasekit-update starts"
+  exit 0
+fi
+{
+  echo "pid $$ parent $PPID"
+  for w in "$@"; do printf 'word <%s>\n' "$w"; done
+  if [ ! -t 0 ]; then
+    IFS= read -r -d '' said 2>/dev/null || true
+    while [ "${said%$'\n'}" != "$said" ]; do said="${said%$'\n'}"; done
+    printf 'stdin <%s>\n' "$said"
+  fi
+  printf 'sigpipe %s\n' "$({ while echo y; do :; done; } 2>/dev/null | :; echo "${PIPESTATUS[0]}")"
+  if [ -f "$top/after-path" ] && read -r path <"$top/after-path" && [ -e "$path" ]; then echo "after-path in place"; fi
+} >>"$log"
+{ read -r how; read -r waits || waits=""; } <"$here/behaviour"
+case "${1:-} $how" in
+  "--doctor 0") printf 'ok   the stand-in install record\nAll 1 checks are ok.\n' ;;
+  "--doctor "*) printf 'off  the stand-in install record\n1 of 1 checks are off.\n' ;;
+esac
+read -r test_pid <"$top/forwarder.pid"
+read -r settle_wait <"$top/settle-wait"
+# A point at which a trap of its own still pending runs.
+trapped() {
+  : &
+  wait "$!"
+}
+# Waits for the program to settle, having sent it or the group a signal when one
+# is given, or for this helper to get one that was passed on; the reader is
+# waited for by wait alone: bash never runs an INT trap that came while a
+# command in the foreground ran on and exited 0, and a trap that runs ends a
+# wait early. Sets seen, there or ended, and program; 1, noted for the test,
+# which then says the machine was too busy to tell, never ok, when the program
+# never settled or the reader ended without a word of it.
+# Usage: settle [alone|group SIGNAL]
+settle() {
+  : >"$top/said"
+  "$top/path-bin/stand-in-reader" "$test_pid" "$settle_wait" "$log" "$top/said" "$@" &
+  while kill -0 "$!" 2>/dev/null; do
+    wait "$!"
+    if [ "${1:-}" = alone ] && $got; then kill "$!" 2>/dev/null; fi
+  done
+  trapped
+  seen="" said=""
+  read -r seen said <"$top/said"
+  [ -z "$said" ] || program="$said"
+  # A reader that said nothing, but one ended above, judged nothing.
+  if [ -z "$seen" ] && ! { [ "${1:-}" = alone ] && $got; }; then seen=never; fi
+  [ "$seen" != never ] || echo "the program never settled" >>"$log"
+  [ "$seen" != never ]
+}
+# Says whether the program was there at the moment the helper ends, then that
+# it has: what the test reads, so that when it looks makes no difference.
+ends() {
+  if [ "$seen" = there ] && kill -0 "$program" 2>/dev/null; then echo "the program was there" >>"$log"; fi
+  echo "helper ended" >>"$log"
+}
+got=false seen="" program=""
+case "$how" in
+  GROUP-*)
+    sig="${how#GROUP-}"
+    trap 'got=true' "$sig"
+    # The helper ends of the signal outside the trap, where bash lets it. One it
+    # never got, started with it ignored, it never says it ended of, so the test
+    # reads it as not waited for.
+    settle group "$(kill -l "$sig")"
+    $got || exit 99
+    trap - "$sig"
+    ends
+    kill -s "$sig" $$
+    sleep 5
+    exit 99 ;;
+  ALONE-*)
+    # Neither is the helper's to act on: one passed on to it is noted, and it
+    # runs on to its end, as it would have. Each is sent once the program has
+    # settled, so it is waiting on the helper, alone, and judged once it has
+    # settled again: OBSERVED (/bin/bash 3.2), a TERM and an INT that reached
+    # bash together in `wait` once left its TERM trap never run.
+    trap 'got=true; echo "helper got SIGTERM" >>"$log"' TERM
+    if settle && [ "$seen" = there ]; then
+      for sig in TERM INT; do
+        # Set again each time: MEASURED (/bin/bash 3.2), a wait a trap cut short
+        # leaves SIGINT to wait's own handler, and the INT trap never runs.
+        trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
+        if $got; then kill -s "$sig" "$program"; trapped; else settle alone "$(kill -l "$sig")" || break; fi
+      done
+    fi
+    ends
+    exit "${how#ALONE-}" ;;
+esac
+if [ "$waits" != waits-unread ]; then settle; fi
+ends
+case "$how" in
+  [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
+  *) exit "$how" ;;
+esac
+EOF
+
+# What a run puts beside the program or first on PATH, made in DIR: the reader
+# and the stand-in helper; the helper again, not executable; an executable line
+# of shell with no #!, which logs if a shell runs it; fw_foreign_program; a
+# Mach-O magic number, then lines of shell and no NUL byte, which log if a shell
+# runs them and exit 0; and a decoy releasekit-update, which logs that it ran:
+# the program must run the helper beside it, never one PATH finds. Each finds
+# the sandbox from its own path, so they are the same for every run, read-only,
+# as a run may hard-link them. Returns 2, having said why, when it can't make one.
+# Usage: fw_make_stand_ins DIR
+fw_make_stand_ins() {
+  # shellcheck disable=SC2016 # expanded only if a shell runs the file
+  local fw_logs='echo "run as a script: $*" >>"${0%/*}/../../helper.log"'
+  if ! command -v cc >/dev/null 2>&1; then
+    echo "forwarder: no C compiler (cc), which it needs to build its reader of the program's system calls: install Xcode's command line tools (xcode-select --install)" >&2
+    return 2
+  fi
+  cc -O2 -x c -o "$1/stand-in-reader" - <<<"$fw_reader" \
+    || { echo "forwarder: cc couldn't build its reader of the program's system calls" >&2; return 2; }
+  # Joined, since a caller's || keeps set -e from ending this at one that fails.
+  # shellcheck disable=SC2016 # expanded when the decoy runs
+  { printf '%s' "$fw_helper" >"$1/stand-in-helper" \
+    && printf '%s' "$fw_helper" >"$1/stand-in-unexecutable" \
+    && printf '%s\n' "$fw_logs" >"$1/stand-in-not-a-program" \
+    && fw_foreign_program "$1/stand-in-foreign" \
+    && printf '\317\372\355\376\n%s\nexit 0\n' "$fw_logs" >"$1/stand-in-no-nul" \
+    && printf '%s\n' '#!/bin/bash' 'echo "decoy ran: $*" >>"${0%/*}/../decoy.log"' 'exit 0' >"$1/releasekit-update" \
+    && chmod 555 "$1/stand-in-reader" "$1/stand-in-helper" "$1/stand-in-not-a-program" "$1/stand-in-foreign" \
+      "$1/stand-in-no-nul" "$1/releasekit-update"; } \
+    || { echo "forwarder: couldn't make its stand-ins in $1" >&2; return 2; }
+}
+fw_stand_ins=(stand-in-reader stand-in-helper stand-in-not-a-program stand-in-foreign stand-in-no-nul releasekit-update
+  stand-in-unexecutable)
+
+# The folder --build keeps them in, one inside it for each text of this file. This
+# kit's own spec names one, and a run of it that finds none there keeps its own,
+# so none is a new file, which macOS checks the first time it starts: under its
+# harness's marker, RK_SANDBOX, as RKT_FORWARDER_SETTLE_WAIT is below. No app
+# sets RKT_FORWARDER_TOOLS.
+fw_kept="${TMPDIR:-/tmp}/releasekit-forwarder.$UID"
+fw_keeps=$fw_build
+if [ "${RK_SANDBOX:-}" = 1 ] && [ -n "${RKT_FORWARDER_TOOLS:-}" ]; then
+  fw_kept="$RKT_FORWARDER_TOOLS"
+  fw_keeps=true
+fi
+fw_kept_is_ours() { [ -d "$fw_kept" ] && [ ! -L "$fw_kept" ] && [ -O "$fw_kept" ]; }
+# FILE's text into the array or variable NAME. Usage: fw_read NAME FILE
+fw_read() {
+  local LC_ALL=C
+  printf -v "$1" ''
+  IFS= read -r -d '' "$1" 2>/dev/null <"$2" || true
+}
+# Sets fw_found to the folder kept for this very text, every file of it there;
+# 1 with none, or in a folder that isn't this user's alone.
+fw_find_kept() {
+  local fw_dir fw_name fw_text
+  fw_found=""
+  fw_kept_is_ours || return 1
+  for fw_dir in "$fw_kept"/made-*; do
+    [ -f "$fw_dir/made-from" ] || continue
+    fw_read fw_text "$fw_dir/made-from"
+    [ "$fw_text" = "$fw_source" ] || continue
+    for fw_name in "${fw_stand_ins[@]}"; do [ -s "$fw_dir/$fw_name" ] || continue 2; done
+    fw_found="$fw_dir"
+    return 0
+  done
+  return 1
+}
+# Makes them in that folder, each time under a new name, which a rename gives
+# it once it is whole; sets fw_found.
+fw_keep_made() {
+  local fw_new
+  mkdir -m 700 "$fw_kept" 2>/dev/null || true
+  fw_kept_is_ours || { echo "forwarder: $fw_kept isn't a folder of this user's alone, so nothing can be kept there" >&2; return 2; }
+  fw_new="$(mktemp -d "$fw_kept/.making-XXXXXX")" || return 2
+  fw_make_stand_ins "$fw_new" && printf '%s' "$fw_source" >"$fw_new/made-from" \
+    && fw_found="$fw_kept/made-${fw_new##*-}" && mv "$fw_new" "$fw_found" && return 0
+  rm -rf "${fw_new:?}"
+  return 2
+}
+fw_source=""
+fw_read fw_source "${BASH_SOURCE[0]}"
+fw_find_kept || ! $fw_keeps || fw_keep_made || exit 2
+if $fw_build; then
+  echo "forwarder: its reader of the program's system calls and its stand-ins are built, in $fw_found"
+  exit 0
+fi
 
 # Under TMPDIR by name: macOS's mktemp alone ignores it.
 fw_sandbox="$(mktemp -d "${TMPDIR:-/tmp}/release-forwarder.XXXXXX")"
 fw_sandbox="$(cd -P "$fw_sandbox" && pwd -P)"
-# The stand-in's reader of the program's system calls, built for this run in a
-# folder of its own, removed at the end even when the sandbox is kept.
-fw_tools="$(mktemp -d "${TMPDIR:-/tmp}/release-forwarder-calls.XXXXXX")"
 fw_passed=false
 fw_cleanup() {
-  rm -rf "${fw_tools:?}"
   if $fw_passed; then rm -rf "${fw_sandbox:?}"; fi
 }
 trap fw_cleanup EXIT
-# The reader and the stand-in helper below are the same on every run, so this
-# kit's own spec keeps one of each for all its runs: under its harness's
-# marker, RK_SANDBOX, as RKT_FORWARDER_SETTLE_WAIT is below, and with
-# RKT_FORWARDER_TOOLS a folder of this user's that is no link, a run hard-links
-# them from there rather than build or write them again, so neither is a new
-# file, which macOS checks the first time it starts. The first run to make one
-# keeps it there. Without both, or where a link can't be made, a run makes its
-# own, as every app's does. No app sets RKT_FORWARDER_TOOLS.
-fw_kept=""
-if [ "${RK_SANDBOX:-}" = 1 ] && [ -n "${RKT_FORWARDER_TOOLS:-}" ] && [ -d "$RKT_FORWARDER_TOOLS" ] \
-  && [ ! -L "$RKT_FORWARDER_TOOLS" ] && [ -O "$RKT_FORWARDER_TOOLS" ]; then
-  fw_kept="$RKT_FORWARDER_TOOLS"
-fi
-# Usage: fw_reuse NAME PATH: PATH a hard link to the kept NAME; fails when
-# none is kept, or the link can't be made.
-fw_reuse() { [ -n "$fw_kept" ] && [ -f "$fw_kept/$1" ] && ln "$fw_kept/$1" "$2" 2>/dev/null; }
-# Usage: fw_keep NAME PATH: PATH, just made, kept as NAME for the runs after,
-# read-only, so no write through a link changes it, and by a link and a
-# rename, so a run beside this one finds it whole or not at all.
-fw_keep() {
-  [ -n "$fw_kept" ] || return 0
-  if chmod 555 "$2" && ln "$2" "$fw_kept/.$1.$$" 2>/dev/null; then
-    mv -f "$fw_kept/.$1.$$" "$fw_kept/$1" 2>/dev/null || true
-  fi
-}
-# The reader, `calls PID`, prints the count of Unix system calls the process
-# PID has made, as proc_pidinfo's PROC_PIDTASKINFO gives it (pti_syscalls_unix
-# in <sys/proc_info.h>'s struct proc_taskinfo), and exits 1 once it has ended.
-if ! command -v cc >/dev/null 2>&1; then
-  fw_passed=true
-  echo "forwarder: no C compiler (cc), which it needs to build its reader of the program's system calls: install Xcode's command line tools (xcode-select --install)" >&2
-  exit 2
-fi
-fw_reuse calls "$fw_tools/calls" || {
-cc -O2 -x c -o "$fw_tools/calls" - <<'EOF' || { fw_passed=true; echo "forwarder: cc couldn't build its reader of the program's system calls" >&2; exit 2; }
-#include <libproc.h>
-#include <stdio.h>
-#include <stdlib.h>
-int main(int argc, char **argv) {
-  struct proc_taskinfo info;
-  if (argc != 2) return 2;
-  if (proc_pidinfo(atoi(argv[1]), PROC_PIDTASKINFO, 0, &info, sizeof info) != (int)sizeof info) return 1;
-  printf("%d\n", info.pti_syscalls_unix);
-  return 0;
-}
-EOF
-fw_keep calls "$fw_tools/calls"
-}
 
 fw_ok() { printf 'ok    %s\n' "$*"; }
 fw_fail() {
@@ -267,225 +591,28 @@ fw_busy() {
 }
 
 fw_bin="$fw_sandbox/app/bin"
-fw_copy="$fw_bin/$(basename "$fw_program")"
+fw_copy="$fw_bin/${fw_program##*/}"
 fw_log="$fw_sandbox/helper.log"
-mkdir -p "$fw_bin" "$fw_sandbox/home" "$fw_sandbox/tmp"
-cp "$fw_program" "$fw_copy"
-chmod +x "$fw_copy"
-# The stand-in helper: notes any run, the start check's too, whose
-# RK_FORWARD_RELEASE isn't this release's, as the kit's forwarder hands it;
-# answers --start-check alone as releasekit-update does,
-# logging it apart; otherwise logs its pid, its parent's, each word, its
-# stdin, whether SIGPIPE ends a command of its own that writes to a closed
-# pipe (141) or is ignored, and whether check 9's path is in place, prints a
-# check in the line form when --doctor is its first word, then does
-# what the behaviour file beside it says: exit N, a signal's name, which it
-# kills itself with, or GROUP-SIGNAL: that signal to its whole process group,
-# the program's too, as a terminal's Ctrl-C sends SIGINT (or a closed one
-# SIGHUP), after which it ends of the signal; or ALONE-N: once the program has
-# settled, a SIGTERM and then a SIGINT to the program alone, noting either if
-# it reaches the helper, then exit N. Before it ends, each waits for the
-# program to end or settle, never for a moment, and notes whether it was still
-# there; an exit or a signal of its own goes on at once when the behaviour
-# file's second line is waits-unread, its check never reading that note.
-fw_reuse releasekit-update "$fw_sandbox/releasekit-update" || {
-cat >"$fw_sandbox/releasekit-update" <<'EOF'
-#!/bin/bash
-here="$(cd "$(dirname "$0")" && pwd)"
-log="$here/../../helper.log"
-read -r release <"$here/../../forwarder.release"
-[ "${RK_FORWARD_RELEASE-}" = "$release" ] || echo "run without this release's forwarder: $*" >>"$here/../../forwarder.log"
-if [ "$#" = 1 ] && [ "$1" = --start-check ]; then
-  echo "start check, parent $PPID" >>"$here/../../start.log"
-  echo "releasekit-update starts"
-  exit 0
+fw_path="$fw_sandbox/path-bin"
+mkdir -p "$fw_bin" "$fw_sandbox/home" "$fw_sandbox/tmp" "$fw_path"
+# The kept stand-ins by hard links, never copies: macOS checks each new file the
+# first time it starts, and a link is no new file. No run writes to one.
+if [ -n "$fw_found" ]; then
+  ln "${fw_stand_ins[@]/#/$fw_found/}" "$fw_path/" 2>/dev/null \
+    || cp -p "${fw_stand_ins[@]/#/$fw_found/}" "$fw_path/"
+else
+  fw_make_stand_ins "$fw_path" || { fw_passed=true; exit 2; }
 fi
-{
-  echo "pid $$ parent $PPID"
-  for w in "$@"; do printf 'word <%s>\n' "$w"; done
-  [ -t 0 ] || printf 'stdin <%s>\n' "$(cat)"
-  printf 'sigpipe %s\n' "$(yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")"
-  if [ -f "$here/after-path" ] && [ -e "$(cat "$here/after-path")" ]; then echo "after-path in place"; fi
-} >>"$log"
-{ read -r how; read -r waits || waits=""; } <"$here/behaviour"
-case "${1:-} $how" in
-  "--doctor 0") printf 'ok   the stand-in install record\nAll 1 checks are ok.\n' ;;
-  "--doctor "*) printf 'off  the stand-in install record\n1 of 1 checks are off.\n' ;;
-esac
-read -r test_pid <"$here/../../forwarder.pid"
-read -r settle_wait <"$here/../../settle-wait"
-# Waits for a command of its own started in the background, by wait alone:
-# bash never runs an INT trap that came while a command in the foreground (a
-# sleep, a ps) ran on and exited 0, and a trap that runs ends a wait early.
-waited() {
-  while kill -0 "$1" 2>/dev/null; do wait "$1"; done
-}
-# The table of processes, pid, parent, state and process group a line, read
-# at one moment.
-processes="$here/../../processes"
-snapshot() {
-  ps -A -o pid=,ppid=,stat=,pgid= >"$processes" 2>/dev/null &
-  waited "$!"
-}
-# The program is the process this test started: the helper's parent, or the
-# one above it that this test is the parent of (a program that runs ReleaseKit's
-# forwarder as a child of its own). chain holds it and each process between it
-# and the helper. A program that exec'd the helper is the helper itself, its
-# parent this test, which is never signalled.
-program=$$ chain=" " gone=false
-snapshot
-pid=$PPID
-while [ "$pid" != "$test_pid" ] && [ "$pid" -gt 1 ]; do
-  chain=" $pid$chain"
-  program=$pid
-  parent=1
-  while read -r p pp _; do [ "$p" != "$pid" ] || parent=$pp; done <"$processes"
-  pid=$parent
-done
-# None of its parents is this test's: the program has already ended, and left
-# the helper to another.
-[ "$pid" = "$test_pid" ] || program=$PPID chain=" " gone=true
-# The program's count of Unix system calls so far, in calls, empty once it
-# has ended: proc_pidinfo's PROC_PIDTASKINFO, pti_syscalls_unix in
-# <sys/proc_info.h>'s struct proc_taskinfo, read by the test's own reader.
-read -r calls_reader <"$here/../../calls-reader"
-calls() {
-  "$calls_reader" "$program" >"$here/../../calls" 2>/dev/null &
-  waited "$!"
-  calls=""
-  read -r calls <"$here/../../calls" || calls=""
-}
-# What the program must have moved past before it counts as settled: the count
-# of its system calls read just before something that wakes it (a signal sent
-# it, a child of its own seen), or -1 when nothing has.
-since=-1
-# Whether the program has settled: ended, or each process of the chain asleep
-# (S or I) with no child but the next one down, so nothing it does is still
-# under way, the program having made a system call since anything that woke it
-# and none while the table was read. MEASURED (macOS 26.6): ps's sig and
-# sigmask columns read 0 with a signal pending and blocked, and ps shows a
-# process that traps the signal sent it asleep (S) after kill has returned and
-# before its trap has run, so neither tells that it has acted on one; the
-# count of its calls moves once it has.
-settled() {
-  local p pp st state="" busy=false before
-  [ "$chain" != " " ] || return 0
-  calls
-  before=$calls
-  snapshot
-  calls
-  while read -r p pp st _; do
-    case "$chain" in
-      *" $p "*)
-        [ "$p" != "$program" ] || state=$st
-        case "$st" in [SI]*) ;; *) busy=true ;; esac ;;
-      *) case "$chain" in *" $pp "*) [ "$p" = $$ ] || busy=true ;; esac ;;
-    esac
-  done <"$processes"
-  case "$state" in ""|Z*) return 0 ;; esac
-  if $busy || [ -z "$before" ] || [ "$calls" != "$before" ]; then
-    since=${before:-$since}
-    return 1
-  fi
-  [ "$before" -gt "$since" ]
-}
-# Waits for the program to settle, polling its state, never for a moment, or
-# with --or-got for this helper to get a signal it passed on. The wait is a
-# guard against a hang alone, settle-wait's seconds: run out, it is noted for
-# the test, which then says the machine was too busy to tell, never ok.
-settle() {
-  local start=$SECONDS noted=false
-  until { [ "${1:-}" = --or-got ] && $got; } || settled; do
-    if [ $((SECONDS - start)) -ge "$settle_wait" ]; then
-      echo "the program never settled" >>"$log"
-      return 1
-    fi
-    $noted || echo "the program was at work as the helper waited" >>"$log"
-    noted=true
-    sleep 0.01 &
-    waited "$!"
-  done
-  # A point at which a trap of its own still pending runs.
-  : &
-  waited "$!"
-}
-# Whether the program that started it is still there: one that has ended but
-# not yet been waited for is not.
-there() {
-  ! $gone && kill -0 "$program" 2>/dev/null || return 1
-  case "$(ps -o stat= -p "$program" 2>/dev/null)" in Z*) return 1 ;; esac
-}
-# Says whether the program was there at the moment the helper ends, then that
-# it has: what the test reads, so that when it looks makes no difference.
-ends() {
-  if there; then echo "the program was there" >>"$log"; fi
-  echo "helper ended" >>"$log"
-}
-got=false
-case "$how" in
-  GROUP-*)
-    sig="${how#GROUP-}"
-    trap 'got=true' "$sig"
-    # The signal reaches the program too only when it shares this group.
-    snapshot
-    mine="" theirs=""
-    while read -r p _ _ g; do
-      [ "$p" != $$ ] || mine=$g
-      [ "$p" != "$program" ] || theirs=$g
-    done <"$processes"
-    calls
-    [ -z "$mine" ] || [ "$mine" != "$theirs" ] || since=${calls:--1}
-    kill -s "$sig" 0
-    # Short sleeps, not one of 5 seconds, so the signal is acted on within a
-    # moment; and the helper ends of it outside the trap, where bash lets it.
-    # A program that has ended leaves nothing to wait for: the helper never
-    # says it ended, so the test reads it as not waited for, as it would after
-    # the 5 seconds.
-    for _ in $(seq 100); do
-      $got && break
-      there || break
-      sleep 0.05
-    done
-    $got || exit 99
-    trap - "$sig"
-    settle
-    ends
-    kill -s "$sig" $$
-    sleep 5
-    exit 99 ;;
-  ALONE-*)
-    # Neither is the helper's to act on: one passed on to it is noted, and it
-    # runs on to its end, as it would have. Each is sent once the program has
-    # settled, so it is waiting on the helper, alone, and judged once it has
-    # settled again: OBSERVED (/bin/bash 3.2), a TERM and an INT that reached
-    # bash together in `wait` once left its TERM trap never run.
-    trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
-    trap 'got=true; echo "helper got SIGTERM" >>"$log"' TERM
-    if settle; then
-      for sig in TERM INT; do
-        calls
-        since=${calls:--1}
-        kill -s "$sig" "$program"
-        settle --or-got || break
-      done
-    fi
-    ends
-    exit "${how#ALONE-}" ;;
-esac
-[ "$waits" = waits-unread ] || settle
-ends
-case "$how" in
-  [A-Z]*) kill -s "$how" $$; sleep 5; exit 99 ;;
-  *) exit "$how" ;;
-esac
-EOF
-chmod +x "$fw_sandbox/releasekit-update"
-fw_keep releasekit-update "$fw_sandbox/releasekit-update"
-}
+# A copy of the program, so its folder holds nothing else. This kit's own spec
+# has scripts for programs, which find their folder by the path they are given,
+# so its runs link those: a link to a compiled one may be found by its other name.
+fw_first=""
+if $fw_keeps; then IFS= read -r -n 2 fw_first 2>/dev/null <"$fw_program" || true; fi
+if [ "$fw_first" != '#!' ] || ! ln "$fw_program" "$fw_copy" 2>/dev/null; then cp "$fw_program" "$fw_copy"; fi
+[ -x "$fw_copy" ] || chmod +x "$fw_copy"
 # This test's own process, the parent of every program it runs, which the
 # stand-in never signals.
 echo "$$" >"$fw_sandbox/forwarder.pid"
-echo "$fw_tools/calls" >"$fw_sandbox/calls-reader"
 # How long the stand-in waits for the program to settle before it gives up, a
 # guard against a hang alone. RKT_FORWARDER_SETTLE_WAIT sets it for this kit's
 # own specs, and only under its harness's marker, RK_SANDBOX.
@@ -501,22 +628,56 @@ echo "$fw_settle_wait" >"$fw_sandbox/settle-wait"
 # from the update-forward.sh vendored beside this test, so of the same tag.
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 (. "$fw_here/../scripts/update-forward.sh" && echo "$rkuf_release") >"$fw_sandbox/forwarder.release"
-# A decoy releasekit-update first on PATH, which logs that it ran: the
-# program must run the helper beside it, never one PATH finds.
-fw_decoy="$fw_sandbox/path-bin"
 fw_decoy_log="$fw_sandbox/decoy.log"
-mkdir -p "$fw_decoy"
-printf '%s\n' '#!/bin/bash' "echo \"decoy ran: \$*\" >>'$fw_decoy_log'" 'exit 0' >"$fw_decoy/releasekit-update"
-chmod +x "$fw_decoy/releasekit-update"
 # Usage: fw_decoy_ran: the decoy on PATH ran in the last run.
 fw_decoy_ran() { [ -s "$fw_decoy_log" ]; }
+if [ -n "$fw_after" ]; then printf '%s\n' "$fw_sandbox/home/$fw_after" >"$fw_sandbox/after-path"; fi
+
+# What FILE holds, and whether it has LINE, a whole line of it: read in bash, as
+# the log and the output are after every run. Usage: fw_has FILE LINE
+fw_has() {
+  local fw_text
+  fw_read fw_text "$1"
+  [[ $'\n'"${fw_text%$'\n'}"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+# Whether FILE holds TEXT, one line or part of one. Usage: fw_holds FILE TEXT
+fw_holds() {
+  local fw_text
+  fw_read fw_text "$1"
+  [[ "$fw_text" == *"$2"* ]]
+}
+# The log's lines that start with PREFIX, in fw_line; 1 with none.
+# Usage: fw_logged PREFIX
+fw_logged() {
+  local fw_each
+  fw_line=""
+  while IFS= read -r fw_each || [ -n "$fw_each" ]; do
+    [[ "$fw_each" != "$1"* ]] || fw_line="$fw_line${fw_line:+$'\n'}$fw_each"
+  done <"$fw_log"
+  [ -n "$fw_line" ]
+}
+
+# Puts beside the program what fw_run's BEHAVIOUR names, where it isn't yet.
+# What was there is moved aside, each time to a name of its own: a rename onto
+# another link to the same file leaves both.
+# Usage: fw_beside none|STAND-IN
+fw_moved=0
+fw_beside() {
+  local fw_at="$fw_bin/releasekit-update"
+  if [ "$1" != none ]; then
+    if [ "$fw_at" -ef "$fw_path/$1" ] || ln -f "$fw_path/$1" "$fw_at" 2>/dev/null; then return 0; fi
+  fi
+  if [ -e "$fw_at" ] || [ -L "$fw_at" ]; then
+    fw_moved=$((fw_moved + 1))
+    mv "$fw_at" "$fw_sandbox/was-beside-$fw_moved"
+  fi
+  [ "$1" = none ] || cp -p "$fw_path/$1" "$fw_at"
+}
 
 # Usage: fw_run [--waits-unread] BEHAVIOUR [WORD]...: the copy's update with WORDS, stdin "the
-# input", the helper doing BEHAVIOUR (none: no helper; unexecutable: the
-# stand-in, not executable; not-a-program: an executable line of shell with no
-# #!, which logs if a shell runs it; foreign: fw_foreign_program; no-nul: a
-# Mach-O magic number, then lines of shell and no NUL byte, which log if a
-# shell runs them and exit 0), the decoy first on PATH; with --after-removes,
+# input", the helper doing BEHAVIOUR (none: no helper; unexecutable,
+# not-a-program, foreign and no-nul: fw_make_stand_ins's of that name), the
+# decoy first on PATH; with --after-removes,
 # its path put in place; sets fw_status, fw_pid and fw_waited, stdout and
 # stderr in the sandbox. --waits-unread, for a check that never reads
 # fw_waited: the stand-in exits or kills itself without waiting for the
@@ -526,38 +687,22 @@ fw_run() {
   if [ "$1" = --waits-unread ]; then waits="waits-unread"; shift; fi
   local how="$1"
   shift
-  rm -f "$fw_bin/releasekit-update" "$fw_bin/behaviour" "$fw_bin/after-path"
   : >"$fw_log"
   : >"$fw_decoy_log"
   : >"$fw_sandbox/start.log"
   : >"$fw_sandbox/forwarder.log"
   if [ -n "$fw_after" ]; then
-    mkdir -p "$(dirname "$fw_sandbox/home/$fw_after")"
-    : >"$fw_sandbox/home/$fw_after"
-    printf '%s\n' "$fw_sandbox/home/$fw_after" >"$fw_bin/after-path"
+    local fw_mark="$fw_sandbox/home/$fw_after"
+    [ -d "${fw_mark%/*}" ] || mkdir -p "${fw_mark%/*}"
+    : >"$fw_mark"
   fi
   case "$how" in
-    none) ;;
-    unexecutable)
-      cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
-      chmod 644 "$fw_bin/releasekit-update"
+    none) fw_beside none ;;
+    unexecutable|not-a-program|foreign|no-nul)
+      fw_beside "stand-in-$how"
       printf '0\n' >"$fw_bin/behaviour" ;;
-    not-a-program)
-      # shellcheck disable=SC2016 # expanded only if a shell runs the file
-      printf 'echo "run as a script: $*" >>%q\n' "$fw_log" >"$fw_bin/releasekit-update"
-      chmod 755 "$fw_bin/releasekit-update" ;;
-    foreign) fw_foreign_program "$fw_bin/releasekit-update" ;;
-    no-nul)
-      # shellcheck disable=SC2016 # expanded only if a shell runs the file
-      printf '\317\372\355\376\necho "run as a script: $*" >>%q\nexit 0\n' "$fw_log" >"$fw_bin/releasekit-update"
-      chmod 755 "$fw_bin/releasekit-update" ;;
     *)
-      # A hard link to the one stand-in made above, never a copy: macOS checks
-      # each new file the first time it starts, and a link is no new file. No
-      # run writes to it or changes its mode; one that does (unexecutable)
-      # copies. A copy where a link can't be made.
-      ln "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update" 2>/dev/null \
-        || cp "$fw_sandbox/releasekit-update" "$fw_bin/releasekit-update"
+      fw_beside stand-in-helper
       printf '%s\n' "$how" "$waits" >"$fw_bin/behaviour" ;;
   esac
   fw_status=0
@@ -568,7 +713,7 @@ fw_run() {
   # is on for that fork alone, and also keeps bash from ignoring SIGINT and
   # SIGQUIT in it, as it must for a run whose signals go to the program alone.
   case "$how" in GROUP-*|ALONE-*) set -m ;; esac
-  (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH="$fw_decoy:/usr/bin:/bin" \
+  (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH="$fw_path:/usr/bin:/bin" \
     LANG="${LANG:-en_US.UTF-8}" "$fw_copy" "${fw_words[@]}" "$@" <<<"the input" \
     >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr") &
   fw_pid=$!
@@ -586,20 +731,19 @@ fw_run() {
     none|unexecutable|not-a-program|foreign|no-nul) ;;
     *)
       local tries=0
-      while ! grep -qx "helper ended" "$fw_log" && LC_ALL=C pgrep -f -- "$fw_bin/" >/dev/null && [ "$tries" -lt 1200 ]; do
+      while ! fw_has "$fw_log" "helper ended" && LC_ALL=C pgrep -f -- "$fw_bin/" >/dev/null && [ "$tries" -lt 1200 ]; do
         sleep 0.05
         tries=$((tries + 1))
       done
-      ! grep -qx "the program never settled" "$fw_log" || fw_busy
-      if grep -qx "the program was there" "$fw_log"; then fw_waited=true; fi ;;
+      ! fw_has "$fw_log" "the program never settled" || fw_busy
+      if fw_has "$fw_log" "the program was there"; then fw_waited=true; fi ;;
   esac
 }
 
 fw_check_1() {
   fw_run 0 one
   ! fw_decoy_ran || fw_fail "1 the program ran the releasekit-update PATH finds, not the one beside it: find it beside the program's own executable"
-  grep -q '^pid ' "$fw_log" || fw_fail "1 the helper beside the program never ran: update exits $fw_status, $fw_sandbox/stderr"
-  fw_line="$(grep '^pid ' "$fw_log")"
+  fw_logged 'pid ' || fw_fail "1 the helper beside the program never ran: update exits $fw_status, $fw_sandbox/stderr"
   $fw_waited || fw_fail "1 the program ended before the helper did: wait for it"
   fw_helper_pid="${fw_line#pid }"
   [ "${fw_helper_pid%% *}" != "$fw_pid" ] \
@@ -622,7 +766,8 @@ fw_through() {
 fw_check_2() {
   # shellcheck disable=SC2016 # a word that must reach the helper unexpanded
   fw_run --waits-unread 0 --version 1.2.3 "two words" "" "*" '$HOME' -- --force
-  [ "$(grep '^word ' "$fw_log")" = "word <--version>
+  fw_logged 'word ' || true
+  [ "$fw_line" = "word <--version>
 word <1.2.3>
 word <two words>
 word <>
@@ -630,17 +775,18 @@ word <*>
 word <\$HOME>
 word <-->
 word <--force>" ] || fw_fail "2 the words after ${fw_update_words[*]} reached the helper changed: $fw_log"
-  grep -qx 'stdin <the input>' "$fw_log" || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
+  fw_has "$fw_log" 'stdin <the input>' || fw_fail "2 the program's stdin didn't reach the helper: $fw_log"
   # Whether a command this test runs ends of SIGPIPE: it can't hold the program
   # to what it wasn't given itself.
-  [ "$(set +e +o pipefail; yes 2>/dev/null | head -n 1 >/dev/null; echo "${PIPESTATUS[0]}")" = 141 ] \
+  [ "$(set +e +o pipefail; { while echo y; do :; done; } 2>/dev/null | :; echo "${PIPESTATUS[0]}")" = 141 ] \
     || fw_fail "2 test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper: run it from a shell that leaves SIGPIPE at its default"
-  grep -qx 'sigpipe 141' "$fw_log" \
+  fw_has "$fw_log" 'sigpipe 141' \
     || fw_fail "2 the helper started with SIGPIPE ignored: set SIGPIPE back to its default before starting the helper, or bash for ReleaseKit's forwarder (a runtime may ignore it as it starts)"
   # update --doctor is the kit's doctor through the update: the words reach the
   # helper as they are, --doctor first.
   fw_run --waits-unread 0 --doctor --apps-dir "$fw_sandbox/Apps Folder"
-  [ "$(grep '^word ' "$fw_log")" = "word <--doctor>
+  fw_logged 'word ' || true
+  [ "$fw_line" = "word <--doctor>
 word <--apps-dir>
 word <$fw_sandbox/Apps Folder>" ] || fw_fail "2 ${fw_update_words[*]} --doctor reached the helper changed, so it can't run the doctor: $fw_log"
   fw_ok "2 the words after ${fw_update_words[*]} reach the helper as given, --version, which the app takes too, among them, an empty one and one with spaces included, --doctor first too, and so does stdin, SIGPIPE at its default"
@@ -662,7 +808,7 @@ fw_check_3() {
 fw_alone() {
   fw_run ALONE-4
   for fw_signal in INT TERM; do
-    ! grep -qx "helper got SIG$fw_signal" "$fw_log" \
+    ! fw_has "$fw_log" "helper got SIG$fw_signal" \
       || fw_fail "4 a SIG$fw_signal sent to $1 reached the helper: wait it out, never pass it on"
   done
   $fw_waited || fw_fail "4 a SIGINT and a SIGTERM sent to $1 ended it before the helper had ended: wait them out"
@@ -706,7 +852,7 @@ fw_check_5() {
   ! fw_decoy_ran || fw_fail "5 with no helper beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
   [ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
   [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update printed on stdout: $fw_sandbox/stdout"
-  [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+  [ "$(<"$fw_sandbox/stderr")" = "$fw_want" ] \
     || fw_fail "5 with no helper beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
   # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
   fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_cant_run_line "$fw_app" "$fw_bin")"
@@ -717,7 +863,7 @@ fw_check_5() {
     [ ! -s "$fw_log" ] || fw_fail "5 with $fw_what beside it, update ran it anyway: $fw_log"
     [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update exits $fw_status, not 1: $fw_sandbox/stderr"
     [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
-    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+    [ "$(<"$fw_sandbox/stderr")" = "$fw_want" ] \
       || fw_fail "5 with $fw_what beside it, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
   done
   # Two that start as a program does, which the system still won't start: the
@@ -728,10 +874,10 @@ fw_check_5() {
     fw_what="${fw_how#*:}"
     fw_run "${fw_how%%:*}" --version 1.2.3
     ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update ran the releasekit-update PATH finds; say ReleaseKit's line instead"
-    ! grep -q -- "--version" "$fw_log" || fw_fail "5 with $fw_what beside it, update ran it with the update's words: $fw_log"
+    ! fw_holds "$fw_log" "--version" || fw_fail "5 with $fw_what beside it, update ran it with the update's words: $fw_log"
     [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, which the system won't start, update exits $fw_status, not 1: $fw_sandbox/stderr"
     [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update printed on stdout: $fw_sandbox/stdout"
-    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+    [ "$(<"$fw_sandbox/stderr")" = "$fw_want" ] \
       || fw_fail "5 with $fw_what beside it, which the system won't start, update said other than ReleaseKit's line ($fw_sandbox/stderr), which is: $fw_want"
   done
   # update --doctor is the kit's doctor through the update, in every app, so it
@@ -742,7 +888,7 @@ fw_check_5() {
   ! fw_decoy_ran || fw_fail "5 with no helper beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
   [ "$fw_status" = 1 ] || fw_fail "5 with no helper beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
   [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with no helper beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
-  [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+  [ "$(<"$fw_sandbox/stderr")" = "$fw_want" ] \
     || fw_fail "5 with no helper beside it, update --doctor said other than ReleaseKit's doctor line ($fw_sandbox/stderr), which is: $fw_want"
   # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
   fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
@@ -751,10 +897,10 @@ fw_check_5() {
     fw_what="${fw_how#*:}"
     fw_run "${fw_how%%:*}" --doctor
     ! fw_decoy_ran || fw_fail "5 with $fw_what beside it, update --doctor ran the releasekit-update PATH finds; say ReleaseKit's doctor line instead"
-    ! grep -q -- "--doctor" "$fw_log" || fw_fail "5 with $fw_what beside it, update --doctor ran it: $fw_log"
+    ! fw_holds "$fw_log" "--doctor" || fw_fail "5 with $fw_what beside it, update --doctor ran it: $fw_log"
     [ "$fw_status" = 1 ] || fw_fail "5 with $fw_what beside it, update --doctor exits $fw_status, not 1: $fw_sandbox/stderr"
     [ ! -s "$fw_sandbox/stdout" ] || fw_fail "5 with $fw_what beside it, update --doctor printed on stdout: $fw_sandbox/stdout"
-    [ "$(cat "$fw_sandbox/stderr")" = "$fw_want" ] \
+    [ "$(<"$fw_sandbox/stderr")" = "$fw_want" ] \
       || fw_fail "5 with $fw_what beside it, update --doctor said other than ReleaseKit's doctor line for a helper that can't be run ($fw_sandbox/stderr), which is: $fw_want"
   done
   fw_ok "5 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start: built for another architecture, or a magic number with no Mach-O behind it), update exits 1, saying ReleaseKit's line for each, naming $fw_app, and update --doctor the doctor's line for each"
@@ -764,13 +910,13 @@ fw_check_6() {
   fw_sub=doctor
   fw_run --waits-unread 0
   ! fw_decoy_ran || fw_fail "6 doctor ran the releasekit-update PATH finds, not the one beside the program"
-  fw_line="$(grep '^pid ' "$fw_log" || true)"
-  [ -n "$fw_line" ] || fw_fail "6 doctor never ran the helper beside the program: it exits $fw_status, $fw_sandbox/stderr"
+  fw_logged 'pid ' || fw_fail "6 doctor never ran the helper beside the program: it exits $fw_status, $fw_sandbox/stderr"
   [ "${fw_line#* parent }" = "$fw_pid" ] \
     || fw_fail "6 the helper's parent is ${fw_line#* parent }, not the program ($fw_pid): run it as the program's own child"
-  [ "$(grep -m1 '^word ' "$fw_log")" = "word <--doctor>" ] \
+  fw_logged 'word ' || true
+  [ "${fw_line%%$'\n'*}" = "word <--doctor>" ] \
     || fw_fail "6 doctor ran the helper without --doctor first: $fw_log"
-  grep -qx 'sigpipe 141' "$fw_log" \
+  fw_has "$fw_log" 'sigpipe 141' \
     || fw_fail "6 doctor started the helper with SIGPIPE ignored: set SIGPIPE back to its default before starting it, or bash for ReleaseKit's forwarder"
   fw_through 6 doctor rk_doctor_forward
   fw_ok "6 doctor runs the helper beside the program as its child, --doctor first, SIGPIPE at its default, through this release's forwarder"
@@ -790,8 +936,8 @@ fw_check_8() {
   fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_line "$fw_app" "$fw_bin")"
   ! fw_decoy_ran || fw_fail "8 with no helper beside it, doctor ran the releasekit-update PATH finds"
   [ "$fw_status" != 0 ] || fw_fail "8 with no helper beside it, doctor exits 0"
-  ! grep -qF -- "$fw_want" "$fw_sandbox/stdout" || fw_fail "8 with no helper beside it, doctor said its line on stdout: $fw_sandbox/stdout"
-  grep -qxF -- "$fw_want" "$fw_sandbox/stderr" \
+  ! fw_holds "$fw_sandbox/stdout" "$fw_want" || fw_fail "8 with no helper beside it, doctor said its line on stdout: $fw_sandbox/stdout"
+  fw_has "$fw_sandbox/stderr" "$fw_want" \
     || fw_fail "8 with no helper beside it, doctor didn't say ReleaseKit's line on stderr ($fw_sandbox/stderr), which is: $fw_want"
   # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
   fw_want="$(. "$fw_here/../scripts/update-forward.sh" && rk_doctor_forward_cant_run_line "$fw_app" "$fw_bin")"
@@ -800,10 +946,10 @@ fw_check_8() {
     fw_what="${fw_how#*:}"
     fw_run "${fw_how%%:*}"
     ! fw_decoy_ran || fw_fail "8 with $fw_what beside it, doctor ran the releasekit-update PATH finds"
-    ! grep -q -- "--doctor" "$fw_log" || fw_fail "8 with $fw_what beside it, doctor ran it: $fw_log"
+    ! fw_holds "$fw_log" "--doctor" || fw_fail "8 with $fw_what beside it, doctor ran it: $fw_log"
     [ "$fw_status" != 0 ] || fw_fail "8 with $fw_what beside it, doctor exits 0"
-    ! grep -qF -- "$fw_want" "$fw_sandbox/stdout" || fw_fail "8 with $fw_what beside it, doctor said its line on stdout: $fw_sandbox/stdout"
-    grep -qxF -- "$fw_want" "$fw_sandbox/stderr" \
+    ! fw_holds "$fw_sandbox/stdout" "$fw_want" || fw_fail "8 with $fw_what beside it, doctor said its line on stdout: $fw_sandbox/stdout"
+    fw_has "$fw_sandbox/stderr" "$fw_want" \
       || fw_fail "8 with $fw_what beside it, doctor didn't say ReleaseKit's line for a helper that can't be run on stderr ($fw_sandbox/stderr), which is: $fw_want"
   done
   fw_ok "8 with no helper beside it, or one that can't be run (not executable, not a program, or one the system won't start), doctor exits non-zero, saying ReleaseKit's line for each, naming $fw_app"
@@ -814,7 +960,7 @@ fw_check_9() {
   fw_gone="$fw_sandbox/home/$fw_after"
   for fw_how in "0:exits 0" "3:exits 3" "TERM:is ended by SIGTERM" "GROUP-INT:ends at Ctrl-C to the process group"; do
     fw_run --waits-unread "${fw_how%%:*}"
-    grep -qx "after-path in place" "$fw_log" \
+    fw_has "$fw_log" "after-path in place" \
       || fw_fail "9 ~/$fw_after was gone while the helper ran: remove it in rk_after_update, once the helper has ended"
     [ ! -e "$fw_gone" ] || fw_fail "9 the helper ${fw_how#*:} and ~/$fw_after is still there once the program has ended"
   done
@@ -828,24 +974,59 @@ fw_check_9() {
   fw_ok "9 ~/$fw_after is in place while the helper runs and gone once the program ends, after an exit of 0 or 3, a signal or Ctrl-C, and when no helper started (none beside it, or one that can't be run)"
 }
 
+# Reads the last run's JSON once for fw_json: each value's path and the value as
+# `plutil -extract PATH raw` gives it (an array's count, true or false), one after
+# the other in fw_values. What this reader refuses and plutil took is left to
+# plutil, a value at a time.
+fw_read_json() {
+  local fw_value
+  fw_values=()
+  while IFS= read -r -d '' fw_value; do fw_values+=("$fw_value"); done < <(/usr/bin/perl -MJSON::PP -0777 -e '
+    my $held = eval { JSON::PP->new->utf8->decode(scalar <STDIN>) };
+    exit unless ref $held;
+    sub put {
+      my ($path, $value) = @_;
+      my $kind = ref $value;
+      if ($kind eq "HASH") { put(length $path ? "$path.$_" : $_, $value->{$_}) for keys %$value; return }
+      if ($kind eq "ARRAY") { put("$path.$_", $value->[$_]) for 0 .. $#$value; $value = @$value }
+      elsif (JSON::PP::is_bool($value)) { $value = $value ? "true" : "false" }
+      return unless defined $value;
+      utf8::encode($_) for $path, $value;
+      print "$path\0$value\0";
+    }
+    put("", $held);' <"$fw_sandbox/stdout" 2>/dev/null)
+}
 # Usage: fw_json KEYPATH: its value in the last run's JSON, nothing for none
-fw_json() { plutil -extract "$1" raw -o - "$fw_sandbox/stdout" 2>/dev/null || true; }
+fw_json() {
+  local fw_at
+  if [ "${#fw_values[@]}" = 0 ]; then
+    plutil -extract "$1" raw -o - "$fw_sandbox/stdout" 2>/dev/null || true
+    return 0
+  fi
+  for ((fw_at = 0; fw_at < ${#fw_values[@]}; fw_at += 2)); do
+    if [ "${fw_values[fw_at]}" = "$1" ]; then printf '%s\n' "${fw_values[fw_at + 1]}"; fi
+  done
+}
 
 # The doctor, plain and then with --json, the helper doing BEHAVIOUR: the
 # second prints one JSON object, naming the app, ok only for exit 0, and exits
 # as the first. Sets fw_lines, how many checks the first printed.
 # Usage: fw_doctor_json BEHAVIOUR WHAT
 fw_doctor_json() {
-  local fw_plain fw_true=false fw_n fw_held
+  local fw_plain fw_true=false fw_n fw_held fw_each
   fw_run --waits-unread "$1"
   fw_plain="$fw_status"
   # ReleaseForward and update-forward.cr say an empty list in this line, an off
   # check nothing below can tell from another.
-  ! grep -qxF "off  $fw_app's own checks printed no checks" "$fw_sandbox/stdout" \
+  ! fw_has "$fw_sandbox/stdout" "off  $fw_app's own checks printed no checks" \
     || fw_fail "10 with $2, the app's list of its own checks came back empty: make at least one check, or give the forwarder no list at all ($fw_sandbox/stdout)"
-  fw_lines="$(grep -cE '^(ok|info|warn|off) +[^ ]' "$fw_sandbox/stdout" || true)"
+  fw_lines=0
+  while IFS= read -r fw_each || [ -n "$fw_each" ]; do
+    [[ ! "$fw_each" =~ ^(ok|info|warn|off)\ +[^\ ] ]] || fw_lines=$((fw_lines + 1))
+  done <"$fw_sandbox/stdout"
   fw_run --waits-unread "$1" --json
   ! fw_decoy_ran || fw_fail "10 with $2, doctor --json ran the releasekit-update PATH finds"
+  fw_read_json
   { plutil -convert json -o /dev/null "$fw_sandbox/stdout" >/dev/null 2>&1 && [ "$(fw_json schema)" = 1 ]; } \
     || fw_fail "10 with $2, doctor --json printed other than ReleaseKit's one JSON object on stdout ($fw_sandbox/stdout): take --json and pass it on, to rk_doctor_forward_all or releasekit-forward doctor, and print nothing on stdout yourself"
   [ "$(fw_json app)" = "$fw_app" ] || fw_fail "10 with $2, doctor --json names the app '$(fw_json app)', not $fw_app: $fw_sandbox/stdout"
@@ -911,7 +1092,7 @@ fi
 
 fw_passed=true
 if [ "$fw_only" -le 1 ]; then
-  echo "forwarder: $(basename "$fw_program") passes"
+  echo "forwarder: ${fw_program##*/} passes"
 else
-  echo "forwarder: $(basename "$fw_program") passes checks $fw_only to 10 only (--only-check)"
+  echo "forwarder: ${fw_program##*/} passes checks $fw_only to 10 only (--only-check)"
 fi

@@ -4576,6 +4576,18 @@ a copy of the forwarder, in any language and every check kept, or one
 embedded from another release fails check 1 (check 6 for the doctor), saying
 the program's update doesn't hand over through this release's forwarder.
 
+```bash
+test/forwarder --build
+```
+
+Builds what a run needs and ends: a small C program, which reads what the app's
+program is doing, and the stand-ins. For a check that builds everything first
+and then tests, as the run after it compiles nothing. They are kept in a folder
+of this user's alone under `TMPDIR`, and a run uses only what was made from its
+own text, all of it there; with none it makes its own, for itself, so an app
+that never calls `--build` needs no change. Exits 2, saying why, with no C
+compiler.
+
 ## ReleaseUpdate
 
 The library every app's `update` runs, inside `releasekit-update`. No app

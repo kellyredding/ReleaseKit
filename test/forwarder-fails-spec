@@ -8,8 +8,8 @@
 # The setup, and how the cases run side by side in a sandbox of their own
 # each, is lib/forwarder-setup.sh.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-if [ -n "${RKT_FWD_CASE:-}" ] && [ -n "${RKT_FWD_TMP:-}" ]; then
+here="$(cd "${0%/*}" && pwd)"
+if [ -n "${RKT_FWD_TMP:-}" ]; then
   rkt_tmp="$RKT_FWD_TMP"
 else
   rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-fails-spec.XXXXXX")"
@@ -71,8 +71,9 @@ case_2fail_12_doctor_pipe_ignored() {
   fails "--doctor, the helper started with SIGPIPE ignored" 6 "doctor started the helper with SIGPIPE ignored"
 }
 case_2fail_13_test_pipe_ignored() {
-  rkt_status=0
-  (trap '' PIPE; exec env TMPDIR="$rkt_tmp/tmp" "$rkt_root/test/forwarder" --app "Example Tool" --only-check 2 "$apps/good") >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+  trap '' PIPE
+  forwarder --app "Example Tool" --only-check 2 "$apps/good"
+  trap - PIPE
   fails "the test itself started with SIGPIPE ignored, a forwarder that keeps rule 13" 2 \
     "test/forwarder itself started with SIGPIPE ignored, so it can't tell what the program gives the helper"
 }
@@ -136,7 +137,7 @@ case_2fail_29_after_early() {
   fails "--after-removes, the mark removed before the helper ended" 9 "~/.example-tool/installing was gone while the helper ran"
 }
 case_2fail_30_after_absolute() {
-  forwarder --app "Example Tool" --after-removes /tmp/installing "$apps/after-good"
+  forwarder --app "Example Tool" --after-removes /tmp/installing "$apps/whole"
   rkt_check "--after-removes with an absolute path: exits 2, saying it takes one under the sandbox HOME" \
     eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --after-removes takes a path under the sandbox HOME, relative to it, not '"'"'/tmp/installing'"'"'"'
 }
@@ -149,15 +150,14 @@ case_2fail_31b_passes_term_late() {
   fails "passing a lone TERM on only once its trap's own work has ended" 4 "a SIGTERM sent to the program alone reached the helper"
 }
 case_2fail_31c_too_busy() {
-  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=0 \
-    "$rkt_root/test/forwarder" --app "Example Tool" --only-check 4 "$apps/passes-term-late"
+  forwarder_with "TMPDIR=$rkt_tmp/tmp" RKT_FORWARDER_SETTLE_WAIT=0 -- --app "Example Tool" --only-check 4 "$apps/passes-term-late"
   rkt_check "the stand-in's wait for the program run out: check 4 not checked, the machine too busy, exit 3, never ok" \
     eval 'test "$rkt_status" = 3 && rkt_says "BUSY  4 not checked: this machine was too busy for the program to settle within 0 seconds, so the check proved nothing; run the test again once the machine is less busy" \
       && rkt_not_says "ok    4" && rkt_not_says "FAIL" && rkt_not_says "passes"'
 }
 case_2fail_31d_short_wait_outside_the_harness() {
-  rkt_run "$rkt_tmp" env -u RK_SANDBOX TMPDIR="$rkt_tmp/tmp" RKT_FORWARDER_SETTLE_WAIT=0 \
-    "$rkt_root/test/forwarder" --app "Example Tool" --only-check 4 "$apps/passes-term-late"
+  kept_here
+  forwarder_with "TMPDIR=$rkt_tmp/tmp" RK_SANDBOX= RKT_FORWARDER_SETTLE_WAIT=0 -- --app "Example Tool" --only-check 4 "$apps/passes-term-late"
   fails "RKT_FORWARDER_SETTLE_WAIT without the harness's marker, ignored" 4 "a SIGTERM sent to the program alone reached the helper"
 }
 case_2fail_32_doctor_untrapped() {
@@ -210,13 +210,117 @@ case_3words_05_only_check_not_a_check() {
 }
 case_3words_06_only_check_runs_the_rest() {
   forwarder --app "Example Tool" --only-check 4 "$apps/good"
-  rkt_check "--only-check 4: runs checks 4 and 5, skips 1 to 3, and says so" \
-    eval 'test "$rkt_status" = 0 && test "$(grep -c "^ok    [1-5] " "$rkt_tmp/out")" = 2 && rkt_says "checks 1 to 3 are not run"'
+  rkt_check "--only-check 4, a program with no doctor: runs checks 4 and 5, skips 1 to 3, and says so, and says nothing of 6 to 8 and 10" \
+    eval 'test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 2 && rkt_says "checks 1 to 3 are not run"'
+  rkt_check "...no --after-removes: check 9 reported not checked, as the installer test reports its check 6" \
+    rkt_says "ok    9 not checked: no --after-removes, so the app names no step of its own after the update"
 }
 
-fwd_case_child
+# The kept reader and stand-ins put where a run with no harness looks for them,
+# in $kept, its made-from this case's own to change. No case has a compiler on
+# PATH but one whose cc is a stand-in, so none compiles, and one that finds
+# nothing it may use says so.
+kept_here() {
+  local file files=() text
+  kept="$rkt_tmp/tmp/releasekit-forwarder.$UID/made-1"
+  mkdir -m 700 "${kept%/*}" "$kept"
+  for file in "$(<"$RKT_FWD_TMP/kept")"/*; do [ "${file##*/}" = made-from ] || files+=("$file"); done
+  ln "${files[@]}" "$kept/"
+  IFS= read -r -d '' text <"$(<"$RKT_FWD_TMP/kept")/made-from" || true
+  printf '%s' "$text" >"$kept/made-from"
+}
+# Usage: as_an_app PATH-FOLDER [ARG]...: test/forwarder as an app's run is, its
+# PATH this one's folders that have no cc, after PATH-FOLDER.
+as_an_app() {
+  local path="$1" folder folders
+  shift
+  IFS=: read -r -a folders <<<"$PATH"
+  for folder in "${folders[@]}"; do [ -x "$folder/cc" ] || path="$path:$folder"; done
+  forwarder_with "TMPDIR=$rkt_tmp/tmp" RK_SANDBOX= "PATH=$path" -- "$@"
+}
+no_cc="forwarder: no C compiler (cc), which it needs to build its reader of the program's system calls"
+
+case_4build_01_used() {
+  kept_here
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  fails "a run with no compiler, after a build: uses what it kept" 1 "the program exec'd the helper"
+}
+case_4build_02_another_text() {
+  kept_here
+  printf ' ' >>"$kept/made-from"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "one kept from another text of the test is never used: with no compiler, exits 2, saying so" \
+    eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+}
+case_4build_03_part_gone() {
+  kept_here
+  mv "$kept/stand-in-foreign" "$rkt_tmp/gone"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "nor one with a part of it gone" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+}
+case_4build_04_link() {
+  kept_here
+  mv "${kept%/*}" "$rkt_tmp/elsewhere"
+  ln -s "$rkt_tmp/elsewhere" "${kept%/*}"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "nor one reached by a link where the folder belongs" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+  as_an_app "$RKT_FWD_TMP/a-cc" --build
+  rkt_check "...and --build keeps nothing there, exiting 2" \
+    eval 'test "$rkt_status" = 2 && rkt_says "isn'"'"'t a folder of this user'"'"'s alone" && test "$(echo "$rkt_tmp/elsewhere"/*)" = "$rkt_tmp/elsewhere/made-1"'
+}
+case_4build_05_builds_once() {
+  as_an_app "$RKT_FWD_TMP/a-cc" --build
+  rkt_check "--build: exits 0, saying where, and the next run uses it" \
+    eval 'test "$rkt_status" = 0 && rkt_says "are built, in $rkt_tmp/tmp/releasekit-forwarder.$UID/made-"'
+  built="$(<"$rkt_tmp/out")"
+  as_an_app "$RKT_FWD_TMP/no-cc" --build
+  rkt_check "...built again, with no compiler: the same one, nothing made" \
+    eval 'test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$built"'
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  fails "...and a run uses it" 1 "the program exec'd the helper"
+}
+case_4build_06_no_compiler() {
+  as_an_app "$RKT_FWD_TMP/no-cc" --build
+  rkt_check "--build with no compiler: exits 2, saying so, keeping nothing" \
+    eval 'test "$rkt_status" = 2 && rkt_says "$no_cc" && test -z "$(ls -A "$rkt_tmp/tmp/releasekit-forwarder.$UID")"'
+}
+case_4build_07_alone() {
+  forwarder --app "Example Tool" --build "$apps/good"
+  rkt_check "--build takes no other word: exits 2" eval 'test "$rkt_status" = 2 && rkt_says "forwarder: unknown option '"'"'--build'"'"'"'
+}
+case_4build_09_cant_make_one() {
+  as_an_app "$RKT_FWD_TMP/no-gunzip" --build
+  rkt_check "--build, a stand-in it can't make: exits 2, saying so, keeping nothing" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: couldn'"'"'t make its stand-ins in " && test -z "$(ls -A "$rkt_tmp/tmp/releasekit-forwarder.$UID")"'
+  as_an_app "$RKT_FWD_TMP/no-gunzip" --app "Example Tool" "$apps/good"
+  rkt_check "...and a run that makes its own: the same, checking nothing" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: couldn'"'"'t make its stand-ins in " && rkt_not_says "ok    "'
+}
+case_4build_10_silent_reader() {
+  as_an_app "$RKT_FWD_TMP/silent-reader" --app "Example Tool" --only-check 4 "$apps/good"
+  rkt_check "a reader that ends with no word, sending no lone TERM: check 4 not checked, exit 3, never ok" \
+    eval 'test "$rkt_status" = 3 && rkt_says "BUSY  4 not checked" && rkt_not_says "ok    4" && rkt_not_says "FAIL"'
+}
+
+fwd_case_child "$@"
 fwd_prepare
 fwd_stand_ins
+# What a run without a compiler finds on PATH, and the same with a cc that hands
+# back the reader kept, or the one beside it; then that with a gunzip that fails,
+# and with a reader that ends, saying nothing, where it should send a lone TERM.
+mkdir "$rkt_tmp/no-cc" "$rkt_tmp/a-cc"
+ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil} "$rkt_tmp/no-cc/"
+ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil} "$rkt_tmp/a-cc/"
+reader="$(<"$rkt_tmp/kept")/stand-in-reader"
+printf '%s\n' "reader='$reader'" '[ ! -e "${0%/*}/stand-in-reader" ] || reader="${0%/*}/stand-in-reader"' \
+  'while [ "$1" != -o ]; do shift; done; cp "$reader" "$2"' >"$rkt_tmp/bodies/cc"
+ln "$rkt_tmp/stand-in" "$rkt_tmp/a-cc/cc"
+cp -R "$rkt_tmp/a-cc" "$rkt_tmp/no-gunzip"
+cp -R "$rkt_tmp/a-cc" "$rkt_tmp/silent-reader"
+echo 'exit 1' >"$rkt_tmp/bodies/gunzip"
+ln -f "$rkt_tmp/stand-in" "$rkt_tmp/no-gunzip/gunzip"
+printf '%s\n' '[ "${5:-} ${6:-}" != "alone 15" ] || exit 2' "exec '$reader' \"\$@\"" >"$rkt_tmp/bodies/stand-in-reader"
+ln "$rkt_tmp/stand-in" "$rkt_tmp/silent-reader/stand-in-reader"
 fwd_run_cases "$here/forwarder-fails-spec"
 
 rkt_done forwarder-fails-spec

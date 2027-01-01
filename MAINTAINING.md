@@ -494,8 +494,9 @@ says how in its README commit.
   must never signal, so it signals itself then, the program it has become,
   and the signal is noted as having reached the helper.
 - The stand-in judges the program once it has settled, never after a moment:
-  ended, or asleep with no child but the one the helper runs under, read from
-  one `ps -A` snapshot, so its state and its children are of one moment. It
+  ended, or asleep with no child but the one the helper runs under, read by a
+  small C program of the test's own from one table of processes, so its state
+  and its children are of one moment. It
   sends the lone signals only once the program has settled, so a forwarder
   is always waiting on the helper when they come, and judges once it has
   settled again, so one starved of CPU, or with work of its own in a trap,
@@ -509,8 +510,8 @@ says how in its README commit.
   forwarder nor fails a correct one. `RKT_FORWARDER_SETTLE_WAIT` sets it for
   the kit's own specs (a minute, since one not checked fails them), honoured
   only under `RK_SANDBOX=1`, as `RKT_SKIP_INSTALL_TEST` is; no app sets it.
-  The stand-in's other waits are counted in its own polls, each of which runs
-  any trap pending, so a busy machine only makes them longer; and the test
+  That program sends the signals too, the count of the program's calls read just
+  before, so a signal not yet acted on is never taken for one that was. The test
   waits for a helper the program left running until it says it ended or
   nothing run from the copy's folder is left, a minute at most against a
   hang, never for a fixed time.

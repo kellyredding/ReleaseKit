@@ -12,8 +12,8 @@
 # how the cases run side by side in a sandbox of their own each, is
 # lib/forwarder-setup.sh.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-if [ -n "${RKT_FWD_CASE:-}" ] && [ -n "${RKT_FWD_TMP:-}" ]; then
+here="$(cd "${0%/*}" && pwd)"
+if [ -n "${RKT_FWD_TMP:-}" ]; then
   rkt_tmp="$RKT_FWD_TMP"
 else
   rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-compiled-spec.XXXXXX")"
@@ -76,7 +76,7 @@ case_3words_02_one_word_command() {
     eval 'test "$rkt_status" = 2 && rkt_says "forwarder: --update-command takes the command as the user types it, the app'"'"'s name first, not '"'"'--update'"'"'"'
 }
 
-fwd_case_child
+fwd_case_child "$@"
 fwd_prepare
 fwd_build_compiled
 fwd_copies

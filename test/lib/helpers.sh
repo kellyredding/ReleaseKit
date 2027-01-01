@@ -11,7 +11,7 @@
 # agent's shell sets and which can put real programs ahead of the stand-ins.
 unset BASH_ENV
 
-rkt_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+rkt_root="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
 . "$rkt_root/scripts/sandbox-home.sh"
 
@@ -267,7 +267,7 @@ rkt_exit_guard() { rk_sandbox_guard; }
 # and runs: each entry one tar file named for all it is made from, written by
 # rename, so specs side by side never read half of one, and removed once a
 # day passes unread. Used only while the folder is this user's alone.
-rkt_cache="${TMPDIR:-/tmp}/releasekit-spec-cache.$(id -u)"
+rkt_cache="${TMPDIR:-/tmp}/releasekit-spec-cache.$UID"
 rkt_cache_ready() {
   mkdir -m 700 "$rkt_cache" 2>/dev/null || true
   [ -d "$rkt_cache" ] && [ ! -L "$rkt_cache" ] && [ -O "$rkt_cache" ] && [ "$(stat -f %Lp "$rkt_cache")" = 700 ]

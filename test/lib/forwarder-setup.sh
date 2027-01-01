@@ -9,23 +9,32 @@
 #
 # Each case_ function is one run of test/forwarder with the checks on what it
 # said, in a sandbox of its own. The cases run side by side, started through
-# xargs as the spec again with RKT_FWD_CASE naming one, and their logs are
+# xargs as the spec again, given the case's name, and their logs are
 # shown in order once every one has ended. A case's planted failure passes
 # --only-check, so it skips the checks before the one it is aimed at.
 
 apps="$rkt_tmp/apps"
 flags=(--update-command "example-tool --update" --doctor-command "example-tool --doctor")
-# The folder in which test/forwarder keeps its reader and stand-in helper for
-# every run of the spec (RKT_FORWARDER_TOOLS), set here while rkt_tmp is still
-# the spec's own folder: fwd_case_child points it at the case's.
-fwd_tools="$rkt_tmp/fw-tools"
+# Where `test/forwarder --build` keeps its reader and stand-ins, made from its
+# own text alone: every run of every spec links those, so a check that builds
+# first compiles nothing here, and a spec run by itself makes them once.
+fwd_tools="${TMPDIR:-/tmp}/releasekit-forwarder.$UID"
 
 # Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out. Its
 # stand-in waits a minute for a program to settle, not an app's 10 seconds: a
 # case here fails should the wait run out, and a busy machine may take that long.
-forwarder() {
-  rkt_run "$rkt_tmp" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 \
-    RKT_FORWARDER_TOOLS="$fwd_tools" "$rkt_root/test/forwarder" "$@"
+forwarder() { forwarder_with "TMPDIR=$rkt_tmp/tmp" RKT_FORWARDER_SETTLE_WAIT=60 -- "$@"; }
+# Usage: forwarder_with [NAME=VALUE]... -- [ARG]...: the same, those set, and
+# RK_SANDBOX and the kept stand-ins unless given otherwise.
+forwarder_with() {
+  rkt_status=0
+  (
+    export RK_SANDBOX=1 RKT_FORWARDER_TOOLS="$fwd_tools"
+    while [ "$1" != -- ]; do export "${1?}"; shift; done
+    shift
+    cd "$rkt_tmp"
+    exec "$BASH" "$rkt_root/test/forwarder" "$@"
+  ) >"$rkt_tmp/out" 2>&1 || rkt_status=$?
 }
 # Usage: fails NAME CHECK SAYS: the last run failed CHECK, its line holding SAYS.
 fails() {
@@ -36,38 +45,53 @@ fails() {
 # A case run by the spec again: the stand-in apps are the parent's, the
 # sandbox and the log its own, and how it ended is left for the parent. Ends
 # the shell when it is one; call it after the case_ functions are defined.
+# Usage: fwd_case_child "$@"
 fwd_case_child() {
-  [ -n "${RKT_FWD_CASE:-}" ] && [ -n "${RKT_FWD_TMP:-}" ] || return 0
-  rkt_case_dir="$rkt_tmp/cases/$RKT_FWD_CASE"
+  [ -n "${RKT_FWD_TMP:-}" ] || return 0
+  rkt_case_dir="$rkt_tmp/cases/$1"
   rkt_tmp="$rkt_case_dir"
-  mkdir -p "$rkt_tmp/tmp"
   exec >"$rkt_case_dir.log" 2>&1
   trap 'rkt_case_status=$?; printf "%s %s %s\n" "$rkt_passed" "$rkt_failed" "$rkt_case_status" >"$rkt_case_dir.counts"' EXIT
-  "$RKT_FWD_CASE"
+  "$1"
   exit 0
 }
 
 # The folders the stand-in apps and the cases' own sandboxes are made in, and
-# test/forwarder's kept reader and helper, this user's alone.
+# test/forwarder's kept reader and stand-ins, where there are none yet.
 fwd_prepare() {
-  mkdir -p "$apps" "$rkt_tmp/tmp" "$rkt_tmp/cases"
-  mkdir -m 700 "$fwd_tools"
+  local rkt_case rkt_dirs=()
+  for rkt_case in $(compgen -A function case_); do rkt_dirs+=("$rkt_tmp/cases/$rkt_case/tmp"); done
+  mkdir -p "$apps" "$rkt_tmp/bodies" "$rkt_tmp/tmp" "${rkt_dirs[@]}"
+  forwarder --build
+  [ "$rkt_status" = 0 ] || { printf '%s\n' "$(<"$rkt_tmp/out")" >&2; exit 1; }
+  fwd_kept="$(<"$rkt_tmp/out")"
+  printf '%s\n' "${fwd_kept##* built, in }" >"$rkt_tmp/kept"
 }
 
-# Usage: stand_in NAME BODY: a bash program whose update runs BODY, with $h
-# the releasekit-update beside it.
+# Every stand-in app that is a bash program is one file under many names, hard
+# links: macOS checks each new file the first time it starts, and a link is no
+# new file. It runs the body written for the name it is started by.
+# Usage: stand_in NAME BODY [COMMAND BODY]: one whose update runs BODY, with $h the
+# releasekit-update beside it, and whose COMMAND, when given, runs the other.
 stand_in() {
-  printf '%s\n' '#!/bin/bash' 'h="$(cd "$(dirname "$0")" && pwd -P)/releasekit-update"' \
-    '[ "${1:-}" = update ] || exit 0' 'shift' "$2" >"$apps/$1"
-  chmod +x "$apps/$1"
+  local given=""
+  [ $# = 2 ] || given="if [ \"\${1:-}\" = $3 ]; then shift; RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $4; fi"
+  printf '%s\n' 'h="$(cd "${0%/*}" && pwd -P)/releasekit-update"' "$given" '[ "${1:-}" = update ] || exit 0' 'shift' "$2" >"$rkt_tmp/bodies/$1"
+  fwd_linked+=("$apps/$1")
 }
-# Usage: doctor_in NAME BODY: a bash program whose update forwards through
+# Usage: doctor_in NAME BODY: one whose update forwards through
 # rk_update_forward and whose doctor runs BODY, $h the helper beside it.
 doctor_in() {
-  printf '%s\n' '#!/bin/bash' 'h="$(cd "$(dirname "$0")" && pwd -P)/releasekit-update"' \
+  printf '%s\n' 'h="$(cd "${0%/*}" && pwd -P)/releasekit-update"' \
     "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'" \
-    'case "${1:-}" in update) shift; rk_update_forward "$0" "$@" ;; doctor) shift ;; *) exit 0 ;; esac' "$2" >"$apps/$1"
-  chmod +x "$apps/$1"
+    'case "${1:-}" in update) shift; rk_update_forward "$0" "$@" ;; doctor) shift ;; *) exit 0 ;; esac' "$2" >"$rkt_tmp/bodies/$1"
+  fwd_linked+=("$apps/$1")
+}
+fwd_linked=()
+# The one file, and its names, once each has its body. Usage: fwd_link_stand_ins
+fwd_link_stand_ins() {
+  printf '%s\n' '#!/bin/bash' ". '$rkt_tmp/bodies/'\"\${0##*/}\"" >"$rkt_tmp/stand-in"
+  /usr/bin/perl -e 'my $one = shift; chmod 0755, $one; for (@ARGV) { link $one, $_ or die "$_: $!\n" }' "$rkt_tmp/stand-in" "${fwd_linked[@]}"
 }
 
 # Every stand-in app that is a bash program, in $apps.
@@ -94,7 +118,6 @@ fwd_stand_ins() {
   stand_in runsany "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'"'
 [ -e "$h" ] || { rk_update_forward_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }
 [ -x "$h" ] || { rk_update_forward_cant_run_line "$RK_DISPLAY_NAME" "${h%/*}" >&2; exit 1; }; trap : INT QUIT HUP TERM; "$h" "$@"'
-  doctor_in doctor-good 'own() { echo; echo "ok   the config"; echo "warn the cache is large"; }; rk_doctor_forward_all "$0" own "$@"'
   # Takes no --json: the helper is given it as a word of its own.
   doctor_in doctor-no-json 's=0; rk_doctor_forward "$0" "$@" || s=$?; echo "ok   the config"; exit "$s"'
   # Its own checks in columns, the level last.
@@ -123,9 +146,11 @@ rk_update_forward "$0" "$@"'
   # A mark held around the update (check 9): removed by rk_after_update, as the
   # README says; or by an EXIT trap, at the same moments; or by a step that
   # keeps it when no helper started; or before the helper has ended.
-  local marked='m="$HOME/.example-tool/installing"; mkdir -p "${m%/*}"; : >"$m"'
-  stand_in after-good "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
-rk_after_update() { rm -f "$m"; }; rk_update_forward "$0" "$@"'
+  # The first has a doctor too, so one run holds a program to every check.
+  local marked='m="$HOME/.example-tool/installing"; [ -d "${m%/*}" ] || mkdir -p "${m%/*}"; : >"$m"'
+  stand_in whole "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
+rk_after_update() { rm -f "$m"; }; rk_update_forward "$0" "$@"' doctor \
+    'own() { echo; echo "ok   the config"; echo "warn the cache is large"; }; rk_doctor_forward_all "$0" own "$@"'
   stand_in after-exit "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
 trap '"'"'rm -f "$m"'"'"' EXIT; rk_update_forward "$0" "$@"'
   stand_in after-started "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'; $marked"'
@@ -170,10 +195,11 @@ while :; do wait "$c"; s=$?; kill -0 "$c" 2>/dev/null || break; done; exit "$s"'
   doctor_in doctor-pipe-ignored 'trap "" PIPE; s=0; rk_doctor_forward "$0" "$@" || s=$?; exit "$s"'
   # Flags too, but its own options read before the update's: --version after
   # --update answers as the app's own.
-  printf '%s\n' '#!/bin/bash' "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'" \
+  printf '%s\n' "RK_DISPLAY_NAME='Example Tool'; . '$rkt_root/scripts/update-forward.sh'" \
     'for w in "$@"; do [ "$w" != --version ] || { echo "example-tool 0.0.1"; exit 0; }; done' \
-    '[ "${1:-}" = --update ] || exit 0' 'shift' 'rk_update_forward "$0" "$@"' >"$apps/parses-all"
-  chmod +x "$apps/parses-all"
+    '[ "${1:-}" = --update ] || exit 0' 'shift' 'rk_update_forward "$0" "$@"' >"$rkt_tmp/bodies/parses-all"
+  fwd_linked+=("$apps/parses-all")
+  fwd_link_stand_ins
 }
 
 # The two compiled stand-in apps, forward and exec-forward, in $apps: the only
@@ -203,6 +229,7 @@ fwd_copies() {
   stand_in copied "RK_DISPLAY_NAME='Example Tool'; . '$apps/copied-forward.sh'; rk_update_forward \"\$0\" \"\$@\""
   stand_in stale "exec /bin/bash -c \"\$(cat '$apps/stale-forward.sh')\" releasekit-forward update 'Example Tool' \"\$0\" \"\$@\""
   doctor_in doctor-copy 'trap : INT QUIT HUP TERM; s=0; "$h" --doctor "$@" || s=$?; exit "$s"'
+  fwd_link_stand_ins
 }
 
 # Every case, side by side: as many at once as rkt_part_jobs says, through
@@ -213,7 +240,7 @@ fwd_run_cases() {
   local rkt_spec="$1" rkt_cases=() rkt_name rkt_next rkt_group="" rkt_case_passed rkt_case_failed rkt_case_status
   while IFS= read -r rkt_name; do rkt_cases+=("$rkt_name"); done < <(compgen -A function case_)
   printf '%s\n' "${rkt_cases[@]}" \
-    | xargs -P "$(rkt_part_jobs)" -I{} env RKT_FWD_CASE={} RKT_FWD_TMP="$rkt_tmp" bash "$rkt_spec" || true
+    | RKT_FWD_TMP="$rkt_tmp" xargs -P "$(rkt_part_jobs)" -n 1 "$BASH" "$rkt_spec" || true
   for rkt_name in "${rkt_cases[@]}"; do
     rkt_next="${rkt_name#case_}"
     rkt_next="${rkt_next%%_*}"
@@ -222,10 +249,11 @@ fwd_run_cases() {
       case "$rkt_group" in
         1keep) echo "test/forwarder: forwarders that keep rule 13" ;;
         2fail) echo "test/forwarder: forwarders that don't" ;;
+        4build) echo "test/forwarder --build: what it keeps for the runs after it" ;;
         *) echo "test/forwarder: words it doesn't take" ;;
       esac
     fi
-    cat "$rkt_tmp/cases/$rkt_name.log"
+    printf '%s\n' "$(<"$rkt_tmp/cases/$rkt_name.log")"
     rkt_case_passed=0 rkt_case_failed=0 rkt_case_status=-1
     [ ! -f "$rkt_tmp/cases/$rkt_name.counts" ] \
       || read -r rkt_case_passed rkt_case_failed rkt_case_status <"$rkt_tmp/cases/$rkt_name.counts"

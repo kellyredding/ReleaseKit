@@ -13,6 +13,8 @@ its own names, its build and its checks; ReleaseKit holds the rest:
   `bin/package` builds from the Swift library **`ReleaseUpdate`** and ships in
   every app's archive. No app keeps an `update` of its own; its `update` only
   forwards to the helper.
+- **`ReleaseForward`**, the small Swift library a Swift program's `update` and
+  `doctor` forward with.
 - **`RULES.md`**, the rules every app's installer and release keep, and
   **`test/installer`**, which checks an `install.sh` against them in a
   sandboxed `HOME`.
@@ -72,6 +74,19 @@ An app moving from 0.11 changes what this touches:
   two pieces of `test/forwarder` and three variables of its scripts, it drops:
   the kit allows them to `_op_ids` and `_references` itself, though a rule of
   the app's own for IDs still needs the first two.
+- **A Swift app's `update` and `doctor` come from a library,
+  `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
+  forwarder and exec bash with it itself. The app depends on
+  `vendor/ReleaseKit` by its path, makes one `Forwarder`, and drops its copy:
+  the plugin or Makefile step that wrote the script into a source, the program
+  that step ran, the `execv` and what surrounds it, and its tests of them,
+  which ReleaseKit's specs and `make forwarder-test` cover. A build step that
+  embeds files of the app's own keeps those alone. Nothing a person reads
+  differs: the lines, the statuses and the JSON are the same script's. Two
+  things differ underneath: what the program printed before it hands over is
+  never lost when its output is a file or a pipe, and the helper starts with
+  `SIGPIPE` at its default even when whatever started the app ignores it. An
+  app in another language changes nothing.
 
 ### What 0.11.0 breaks
 
@@ -929,9 +944,9 @@ hold is refused. Every app words its commit of the copy the same way:
 `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
 `bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Package.swift` and `Sources/`
-(`ReleaseUpdate`'s source, without its specs) into the app's
-`vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`) and, on its
-second line, the commit, and `SHA256SUMS` each file's checksum, and writes
+(`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
+the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
+and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
 file isn't the tag's (or commit's), and, naming the line, when one of the
 app's own starts a build without `clean-env` ("What a build is given"). The app
@@ -3479,7 +3494,8 @@ a build tool's daemon.
     `rk_update_forward`, one in another language exec'ing
     `/bin/bash -c TEXT releasekit-forward update APP PROGRAM WORDS` with the
     vendored `update-forward.sh` embedded ("A program in another
-    language"). Add `--helper` with the helper's installed path
+    language"), which a Swift program does with `ReleaseForward` ("A Swift
+    program"). Add `--helper` with the helper's installed path
     (`.example-tool/bin/releasekit-update`, say) to `RK_INSTALL_TEST_ARGS`,
     and set `RK_FORWARDER_TEST_ARGS` to `--app APP` and the built program, so
     `make install-test` and `make forwarder-test` hold both. The app's
@@ -4595,35 +4611,16 @@ the update's failed exec and once for the doctor's.
   rm -f -- "$EXAMPLE_TOOL_MARK"; })` goes first, `"-c", AFTER + "\n" +
   RK_FORWARD`, and the path in the exec's environment, `env: {"EXAMPLE_TOOL_MARK"
   => mark.to_s}`.
-- **Swift** has its build write the file into a source of its own as a raw
-  string literal (`let rkForward = #"""` … `"""#`, from a Makefile step or a
-  build-tool plugin, before `swift build`), and calls `execv("/bin/bash",
-  …)` with the same words, `Bundle.main.executablePath` as `PROGRAM`; its
-  doctor execs the same with `"doctor", "--own-checks", "doctor-own-checks"`,
-  setting no handler for any signal, and its entry point runs its own checks
-  first of all when `CommandLine.arguments[1]` is `doctor-own-checks`, given
-  `Int32(CommandLine.arguments[2])`, exiting with it when it isn't 0, else 1
-  when one is off, else 0. One with no checks of its own, its doctor the
-  helper's alone, execs `"doctor"` with no `--own-checks`. With a step
-  after the update, `let after = #"rk_after_update() { rm -f -- "$EXAMPLE_TOOL_MARK"; }"#`
-  goes first, `after + "\n" + rkForward` as the text, and
-  `setenv("EXAMPLE_TOOL_MARK", mark.path, 1)` just before the `execv`.
-  Right before each `execv`, it also gives the thread an empty signal mask,
-  `var none = sigset_t(); sigemptyset(&none); pthread_sigmask(SIG_SETMASK,
-  &none, nil)`, and sets back to `SIG_DFL` each signal whose disposition the
-  app changed (`signal(SIGPIPE, SIG_DFL)` after an ignore, say). An exec
-  keeps the calling thread's signal mask and every ignored signal, so a
-  program that execs from a thread with signals blocked, as a runtime's
-  threads may be, hands bash, and through it the helper, a mask under which
-  a `TERM` the helper sends itself, or its process group gets, never ends
-  it: the forwarder test's check 4 fails. Any program that execs bash for
-  `releasekit-forward`, its update or its doctor, whatever its language,
-  does the same. When an `execv` returns (bash can't be started), it says
-  the kit's line from `scripts/update-forward-no-bash.txt`, written into its
-  source the same way (`let rkNoBash = #"""` … `"""#`, which holds the line
-  without its newline), `fputs(rkNoBash.replacingOccurrences(of: "%s",
-  with: "Example Tool") + "\n", stderr)`, and exits 1, for its update and its
-  doctor alike.
+- **Swift** does all of it with the library `ReleaseForward` ("A Swift
+  program", below), which has no step after the update.
+- **Any other language** does as Crystal does, and right before the exec also
+  gives the thread an empty signal mask and sets back to its default each
+  signal whose disposition the app changed. An exec keeps the calling
+  thread's signal mask and every ignored signal, so a program that execs from
+  a thread with signals blocked, as a runtime's threads may be, hands bash,
+  and through it the helper, a mask under which a `TERM` the helper sends
+  itself, or its process group gets, never ends it: the forwarder test's
+  check 4 fails.
 
 The program finds nothing on `PATH` for it. Every app, bash included, holds
 its built program to all of the above, each line word for word, with
@@ -4714,6 +4711,58 @@ four.
 check 2) and to the doctor's lines for it (check 5), and with `--doctor`,
 the doctor to waiting out a lone signal (check 4), to running it (checks
 6 to 8) and to its JSON (check 10).
+
+### A Swift program
+
+Its `update` and `doctor` are the library `ReleaseForward`'s, which holds the
+forwarder's text and depends on nothing. The program's package takes it from
+the vendored copy, by the path from its `Package.swift`, so nothing is fetched
+for it and no lock file names it. Its `platforms` name macOS 14 or later:
+
+```swift
+dependencies: [.package(path: "../vendor/ReleaseKit")],
+targets: [
+    .executableTarget(name: "example-tool",
+                      dependencies: [.product(name: "ReleaseForward", package: "ReleaseKit")]),
+]
+```
+
+The program makes one `Forwarder`, with the name ReleaseKit's lines give the
+app and the doctor's own checks:
+
+```swift
+import Foundation
+import ReleaseForward
+
+let forwarder = Forwarder(app: "Example Tool") {
+    [.ok("the config: 3 folders"), .warn("the cache is large")]
+}
+if let status = forwarder.ownChecks() { exit(status) }
+
+let words = Array(CommandLine.arguments.dropFirst(2))
+switch CommandLine.arguments.dropFirst().first {
+case "update": exit(forwarder.update(words))
+case "doctor": exit(forwarder.doctor(words))
+default: print("usage: example-tool update|doctor [--json]")
+}
+```
+
+- **`ownChecks()` comes first,** before the program reads its arguments: it is
+  nil but for the word bash comes back with once ReleaseKit's checks are done.
+  Then it prints the app's own and returns the status to exit with. Each check
+  is `.ok`, `.info`, `.warn` or `.off`, and is printed on one line. Left out,
+  the doctor ends as a command the program doesn't know, and `make
+  forwarder-test` fails at check 4.
+- **An app with no checks of its own** leaves out the closure and the
+  `ownChecks()` line: `Forwarder(app: "Example Tool")`.
+- **`update` and `doctor` return only when bash can't be started,** with 1,
+  its line said. Each works from any thread. A program that ignores a signal
+  other than `SIGPIPE` sets it back to `SIG_DFL` first: the library can't tell
+  its doing from that of whatever started it.
+
+`make forwarder-test` holds the built program to all of it but a bash that
+can't be started, which ReleaseKit's own specs hold the library to, so the app
+keeps no test of the forwarding.
 
 ### The doctor as JSON
 

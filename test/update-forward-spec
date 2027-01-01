@@ -374,9 +374,8 @@ rkt_check "RULES.md's rule 13 quotes it" grep -qF -- "\`$no_bash_line\`" "$rkt_r
 rkt_check "test/fixtures/forwarder/exec-forward.c copies it, for its update's exec and its doctor's" \
   eval 'test "$(grep -cF -- "$no_bash_format" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 1 \
     && test "$(grep -c "return no_bash();" "$rkt_root/test/fixtures/forwarder/exec-forward.c")" = 2'
-rkt_check "the README's Crystal and Swift examples read the file, not the words" \
-  eval 'grep -qF "read_file(\"#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward-no-bash.txt\")" "$rkt_root/README.md" \
-    && test "$(grep -c "let rkNoBash = " "$rkt_root/README.md")" = 1'
+rkt_check "the README's Crystal example reads the file, not the words" \
+  grep -qF 'read_file("#{__DIR__}/../vendor/ReleaseKit/scripts/update-forward-no-bash.txt")' "$rkt_root/README.md"
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 release="$(. "$forward" && echo "$rkuf_release")"
 rkt_check "the release it hands the helper ($release) is the README's status line's, so a forwarder embedded from another release names another" \

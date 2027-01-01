@@ -74,9 +74,10 @@ rkv_tag() { head -1 "$rkv_vendor/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 # Nothing without one; exits 1, saying why, for one the assembly can't take.
 # Usage: rkv_pin_line
 rkv_pin_line() {
-  local certificate sha1
-  certificate="$(rk_install_app_value "$rkv_app" RK_CERTIFICATE)"
+  local certificate="" sha1
   sha1="$(rk_install_app_pin vendor-check "$rkv_app")" || exit 1
+  # With no pin there is no certificate to name, and no shell started to ask.
+  [[ -z "$sha1" ]] || certificate="$(rk_install_app_value "$rkv_app" RK_CERTIFICATE)"
   [[ -z "$certificate" ]] || printf "RK_RELEASE_SHA1=%s   # the SHA-1 of install.app.sh's RK_CERTIFICATE, %s\n" "$sha1" "$certificate"
 }
 
@@ -137,7 +138,7 @@ rkv_other_hooks() {
 }
 
 rkv_write_hooks() {
-  local name file
+  local name file files=()
   if [[ "$(rk_setting git_hooks "$rkv_app")" == none ]]; then
     for name in "${rkv_hooks[@]}"; do
       file="$rkv_app/.githooks/$name"
@@ -146,12 +147,11 @@ rkv_write_hooks() {
     return 0
   fi
   mkdir -p "$rkv_app/.githooks"
-  for name in "${rkv_hooks[@]}"; do
-    file="$rkv_app/.githooks/$name"
-    rm -f "${file:?}"
-    rkv_hook "$name" > "$file"
-    chmod 755 "$file"
-  done
+  for name in "${rkv_hooks[@]}"; do files+=("${rkv_app:?}/.githooks/$name"); done
+  # Each gone first, so a link there is never written through.
+  rm -f "${files[@]}"
+  for name in "${rkv_hooks[@]}"; do rkv_hook "$name" > "$rkv_app/.githooks/$name"; done
+  chmod 755 "${files[@]}"
   rkv_other_hooks
 }
 

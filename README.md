@@ -2495,8 +2495,12 @@ xcode-build: the last build's Example Tool.app was removed before this one began
 
 - **Each app is out of Launch Services** before it is removed and again as soon as
   Xcode, which registers each one it builds, is done, so a development build is
-  never opened in the installed copy's place. One killed outright (`kill -9`)
-  stays until the next build or `make clean`.
+  never opened in the installed copy's place.
+- **A build killed before it has cleaned up leaves its app,** at its path and in
+  Launch Services, until the next build or `make clean`: one ended by `kill -9`, or
+  one that a package stops because another of its jobs failed and that takes longer
+  than the runner's 2 seconds to clean up, as it may on a busy machine ("Running
+  checks side by side"). No package ships it ("Packaging").
 - **A build that passes and made nothing, or another name, fails.**
 - **A running app is never removed:** the build is refused, naming it, its path and
   the process. Any program in it counts, a helper too, but only one running from

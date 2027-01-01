@@ -2,13 +2,18 @@
 # shellcheck disable=SC2016,SC2034,SC2088 # each case's script is expanded by its own bash; ks_ read in eval; ~ is the lines' text
 # key-source-load.sh: an installed key source found through RK_KEY_SOURCE_PATH,
 # loaded into the signing's shell, and asked whether it could take a signing.
-# Every case sources signing-env.sh in env -i, under /bin/bash and this spec's
-# bash, with HOME a sandbox, stand-in key source files the spec writes there
-# (test/lib/helpers.sh), and fakes for op and the files' command: nothing
+# Every case sources signing-env.sh in a fork with nothing exported but what it is
+# given (test/lib/in-fork.sh), under /bin/bash and this spec's bash, with HOME a
+# sandbox, stand-in key source files the spec writes there (test/lib/helpers.sh),
+# and fakes for op and the files' command: nothing
 # reaches 1Password, a keychain or another app's files.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-key-source-spec.XXXXXX")"
 # Under /tmp itself, root's and sticky, wherever TMPDIR is: the one folder
 # others may write that a key source may still sit below.
@@ -18,8 +23,11 @@ trap 'rm -rf "${rkt_tmp:?}" "${in_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
 rkt_halves key-source-spec
-rkt_half_setup loops
+rkt_in_fork_start
+echo "$rkt_bash"
 
 home="$rkt_tmp/home"
 sources="$home/sources"
@@ -34,10 +42,10 @@ rkt_key_source_file "$home2/sources/full.sh" full
 # second op and example-signer wait in the sandbox's ~/.local/bin.
 fakes="$rkt_tmp/fakes" bare="$rkt_tmp/bare" local_bin="$home/.local/bin"
 mkdir -p "$fakes" "$bare" "$local_bin"
-fake_tool() { printf '#!/bin/bash\necho "%s $*" >>"$RKT_HOOKS"\n%s\n' "$2" "${3:-exit 0}" >"$1"; chmod +x "$1"; }
+fake_tool() { printf '#!/bin/dash\necho "%s $*" >>"$RKT_HOOKS"\n%s\n' "$2" "${3:-exit 0}" >"$1"; chmod +x "$1"; }
 fake_tool "$fakes/op" "op on PATH" 'echo "[ERROR] not yet" >&2; exit 1'
 fake_tool "$fakes/example-signer" "example-signer on PATH"
-ln -s "$fakes/op" "$bare/op"
+cp "$fakes/op" "$bare/op"
 fake_tool "$local_bin/op" "op in .local/bin"
 fake_tool "$local_bin/example-signer" "example-signer in .local/bin"
 
@@ -47,56 +55,55 @@ fake_tool "$local_bin/example-signer" "example-signer in .local/bin"
 #   ks_slots    "slots" and each of the four slots defined
 #   ks_vars     the two variables a file declares, or <unset>
 #   ks_shell    $- and every trap, to compare before and after
-driver="$rkt_tmp/driver.sh"
-cat >"$driver" <<'EOF'
-[ -z "${RKT_STRICT:-}" ] || set -euo pipefail
-. "$RKT_SCRIPTS/signing-env.sh"
-ks_load() { local s=0; rk_key_source_load || s=$?; echo "load $s ${RK_KEY_SOURCE_STATE:-}"; }
-ks_take() {
-  local s e=false
-  [[ $- != *e* ]] || e=true
-  set +e
-  rk_key_source_can_take "$1"
-  s=$?
-  if $e; then set -e; fi
-  echo "take $s"
+# shellcheck disable=SC2329 # run in the fork
+rkt_loads() {
+  # The op PATH finds as it is called, never one that isn't this spec's.
+  op() {
+    local found
+    found="$(type -P op)" || { echo "op: command not found" >&2; return 127; }
+    case "$found" in "$rkt_tmp"/*) "$found" "$@" ;; *) rkt_fork_refuses op ;; esac
+  }
+  [ -z "${RKT_STRICT:-}" ] || set -euo pipefail
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$RKT_SCRIPTS/signing-env.sh"
+  ks_load() { local s=0; rk_key_source_load || s=$?; echo "load $s ${RK_KEY_SOURCE_STATE:-}"; }
+  ks_take() {
+    local s e=false
+    [[ $- != *e* ]] || e=true
+    set +e
+    rk_key_source_can_take "$1"
+    s=$?
+    if $e; then set -e; fi
+    echo "take $s"
+  }
+  ks_slots() {
+    local f out="slots"
+    for f in rk_key_source rk_key_done rk_key_source_possible rk_key_source_way; do
+      if declare -F "$f" >/dev/null; then out+=" $f"; fi
+    done
+    echo "$out"
+  }
+  ks_vars() { echo "name ${RK_KEY_SOURCE_NAME-<unset>}, command ${RK_KEY_SOURCE_COMMAND-<unset>}"; }
+  ks_shell() { printf '%s|%s' "$-" "$(trap -p)"; }
+  eval "$1"
 }
-ks_slots() {
-  local f out="slots"
-  for f in rk_key_source rk_key_done rk_key_source_possible rk_key_source_way; do
-    if declare -F "$f" >/dev/null; then out+=" $f"; fi
-  done
-  echo "$out"
-}
-ks_vars() { echo "name ${RK_KEY_SOURCE_NAME-<unset>}, command ${RK_KEY_SOURCE_COMMAND-<unset>}"; }
-ks_shell() { printf '%s|%s' "$-" "$(trap -p)"; }
-eval "$RKT_CASE"
-EOF
 
-rkt_bash_of_init
-
-# Usage: ks_once BASH SCRIPT [NAME=VALUE]...: stdout in $rkt_tmp/stdout,
-# stderr in $rkt_tmp/out, the files' log in $RKT_HOOKS.
+# Usage: ks_once SCRIPT [NAME=VALUE]...: stdout in $rkt_tmp/stdout, stderr in
+# $rkt_tmp/out, the files' log in $RKT_HOOKS.
 export RKT_HOOKS="$rkt_tmp/hooks.log"
 ks_once() {
-  local shell="$1" script="$2"
-  shift 2
+  local script="$1"
+  shift
   : >"$RKT_HOOKS"
-  rkt_status=0
-  env -i PATH="$fakes:/usr/bin:/bin" HOME="$home" RKT_SCRIPTS="$scripts" RKT_HOOKS="$RKT_HOOKS" \
-    RK_SIGNING_PAUSE=0 RKT_CASE="$script" "$@" "$shell" "$driver" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+  rkt_fork_apart "$rkt_tmp" -i PATH="$fakes:/usr/bin:/bin" HOME="$home" TMPDIR="$TMPDIR" RKT_SCRIPTS="$scripts" RKT_HOOKS="$RKT_HOOKS" \
+    RK_SIGNING_PAUSE=0 "$@" -- rkt_loads "$script"
 }
-# Usage: each NAME CHECKS SCRIPT [NAME=VALUE]...: the case under each bash,
-# then CHECKS LABEL.
+# Usage: each NAME CHECKS SCRIPT [NAME=VALUE]...: the case, then CHECKS NAME.
 each() {
-  local name="$1" checks="$2" script="$3" shell
-  shift 3
-  rkt_in_shells=1
-  for shell in "${rkt_shells[@]}"; do
-    ks_once "$shell" "$script" "$@"
-    "$checks" "$name ($(rkt_bash_of "$shell"))"
-  done
-  rkt_in_shells=
+  local name="$1" checks="$2"
+  shift 2
+  ks_once "$@"
+  "$checks" "$name"
 }
 printed() { test "$(cat "$rkt_tmp/stdout")" = "$1" || { sed 's/^/        /' "$rkt_tmp/stdout" "$rkt_tmp/out" >&2; return 1; }; }
 said() { test "$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
@@ -286,7 +293,7 @@ each "rk_signing_obtain with a file anyone may write" writable_obtain \
 # sourced either: one line naming whose it is and the fix.
 other_ids="$rkt_tmp/other-ids"
 mkdir -p "$other_ids"
-printf '%s\n' '#!/bin/bash' \
+printf '%s\n' '#!/bin/dash' \
   'case "$*" in -u) echo "${RKT_ID_UID:-4242}" ;; -un) echo "${RKT_ID_NAME:-example-user}" ;; *) exec /usr/bin/id "$@" ;; esac' \
   >"$other_ids/id"
 chmod +x "$other_ids/id"
@@ -510,26 +517,41 @@ echo "the 1Password wait, for a key source"
 # op-ask.sh, each slot in the loader, each setting and answer in the scripts
 # that read them; and the README's section lists the same functions and names.
 # Usage: ks_api KIND...: the names of those arrays, one a line.
-ks_api() {
-  env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
-    '. "$RKT_SCRIPTS/key-source-api.sh"; for kind in "$@"; do all="RK_KEY_SOURCE_API_$kind[@]"; printf "%s\n" "${!all}"; done' \
-    _ "$@"
+ks_api() (
+  # Under it, bash 3.2 ends at an empty array, as the list of hooks is.
+  set +u
+  # shellcheck source=SCRIPTDIR/../scripts/key-source-api.sh
+  . "$scripts/key-source-api.sh"
+  for kind in "$@"; do
+    all="RK_KEY_SOURCE_API_${kind}[@]"
+    printf '%s\n' "${!all}"
+  done
+)
+# Each NAME that isn't a word of its own in any of FILES' text.
+# Usage: gone_from "FILE..." NAME...
+gone_from() {
+  local file text="" name
+  for file in $1; do text+="$(<"$scripts/$file")"$'\n'; done
+  shift
+  for name in "$@"; do
+    [[ "$text" =~ (^|[^A-Za-z0-9_])"$name"([^A-Za-z0-9_]|$) ]] || printf '%s ' "$name"
+  done
+}
+# shellcheck disable=SC2329 # run in the fork
+rkt_undefined() {
+  # shellcheck source=/dev/null # as above
+  . "$RKT_SCRIPTS/signing-env.sh"
+  for name in "$@"; do declare -F "$name" >/dev/null || printf '%s ' "$name"; done
 }
 if rkt_runs_unlooped; then
   rkt_check "the frozen list: vendored with the scripts (11 calls, 6 of the wait's names, 5 slots)" \
     test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 11/6/5
-  gone=""
-  for name in $(ks_api CALLS); do
-    env -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" bash -c \
-      '. "$RKT_SCRIPTS/signing-env.sh"; declare -F "$0" >/dev/null' "$name" || gone+="$name "
-  done
-  for name in $(ks_api WAIT); do grep -qw -- "$name" "$scripts/op-ask.sh" || gone+="$name "; done
-  for name in $(ks_api SLOTS); do grep -qw -- "$name" "$scripts/key-source-load.sh" || gone+="$name "; done
-  for name in $(ks_api SETTINGS ANSWERS HOOKS); do
-    grep -qw -- "$name" "$scripts/signing-env.sh" "$scripts/key-source-load.sh" "$scripts/sign.sh" || gone+="$name "
-  done
-  rkt_check "the frozen list: every name is still defined" test -z "$gone"
-  [ -z "$gone" ] || echo "        gone: $gone" >&2
+  # shellcheck disable=SC2046 # a name is one word
+  rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin RKT_SCRIPTS="$scripts" -- rkt_undefined $(ks_api CALLS)
+  # shellcheck disable=SC2046 # as above
+  gone="$(<"$rkt_tmp/out")$(gone_from op-ask.sh $(ks_api WAIT))$(gone_from key-source-load.sh $(ks_api SLOTS))$(
+    gone_from "signing-env.sh key-source-load.sh sign.sh" $(ks_api SETTINGS ANSWERS HOOKS))"
+  rkt_check "the frozen list: every name is still defined${gone:+, but $gone}" test "$rkt_status/$gone" = 0/
   readme_names="$(sed -n '/^### The 1Password wait, for a key source$/,/^\*\*Its settings/p' "$here/../README.md" \
     | grep -oE '`(rk_[a-z_]+|RK_OP_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u)"
   rkt_check "the frozen list: the README's section lists the same functions and names" \
@@ -571,22 +593,19 @@ rk_key_source_possible() { [ "${RKT_POSSIBLE:-no}" = yes ]; }
 EOF
 sed -e '/rk_op_hook rk_fetch_failed/d' -e 's/ rk_op_hook / /' "$sources/waits-hook.sh" >"$sources/waits.sh"
 chmod go-w "$sources/waits-hook.sh" "$sources/waits.sh"
-# op asks counted, failing with RKT_OP_ERROR until RKT_OP_FAILS asks have;
-# sleep logs its pause and returns at once.
-waitbin="$rkt_tmp/waitbin"
-mkdir -p "$waitbin"
-cat >"$waitbin/op" <<'EOF'
-#!/bin/bash
-echo "ask" >>"$RKT_HOOKS"
-[ "$(grep -c '^ask$' "$RKT_HOOKS")" -gt "${RKT_OP_FAILS:-99}" ] && exit 0
-echo "${RKT_OP_ERROR:-[ERROR] not yet}" >&2
-exit 1
-EOF
-printf '#!/bin/bash\necho "sleep $1" >>"$RKT_HOOKS"\n' >"$waitbin/sleep"
-chmod +x "$waitbin/op" "$waitbin/sleep"
-nowait=(PATH="$waitbin:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/waits.sh" RK_SIGNING_PAUSE=)
-# The app still defines rk_fetch_failed, a hook 0.6.0 had: nothing calls it.
+# The app still defines rk_fetch_failed, a hook 0.6.0 had: nothing calls it. op's
+# asks are counted, failing with RKT_OP_ERROR until RKT_OP_FAILS asks have, and
+# there is no op without RKT_OP_FAILS; sleep logs its pause and returns at once.
+nowait=(RKT_OP_FAILS=99 RK_KEY_SOURCE_PATH="$sources/waits.sh" RK_SIGNING_PAUSE=)
 signs_through='
+  op() {
+    [ -n "${RKT_OP_FAILS:-}" ] || { echo "op: command not found" >&2; return 127; }
+    echo "ask" >>"$RKT_HOOKS"
+    [ "$(grep -c "^ask\$" "$RKT_HOOKS")" -le "$RKT_OP_FAILS" ] || return 0
+    echo "${RKT_OP_ERROR:-[ERROR] not yet}" >&2
+    return 1
+  }
+  sleep() { echo "sleep $1" >>"$RKT_HOOKS"; }
   rk_fetch_failed() { echo "The app advises: $1"; echo "fetch failed $1" >>"$RKT_HOOKS"; }
   ks_fetch() { op read op://Vault/Item || return; }
   set +e
@@ -611,10 +630,8 @@ missing_to_source() {
 status 0"'
   rkt_check "$1: its own line alone" said "1Password couldn't provide what the other build needs here (missing); the other device signs it instead."
 }
-rm -f "${bare:?}/op"
 each "the key source could take it, no op installed: to it at once" missing_to_source "$signs_through" \
-  PATH="$bare:/usr/bin:/bin" RK_KEY_SOURCE_PATH="$sources/waits.sh" RKT_POSSIBLE=yes
-ln -s "$fakes/op" "$bare/op"
+  RK_KEY_SOURCE_PATH="$sources/waits.sh" RKT_POSSIBLE=yes RK_SIGNING_TRIES=3
 
 knobs() {
   rkt_check "$1: RK_SIGNING_TRIES caps its asks, RK_SIGNING_PAUSE spaces them" \
@@ -652,7 +669,7 @@ name <unset>, command <unset>"
 each "a key source guarding on rk_op_hook loads as old, saying the kit's line" hook_old \
   'ks_load; ks_slots; ks_vars' RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
 
-# Its signing, case by case under each bash, is then one with no key source
+# Its signing is then one with no key source
 # at all after that line: the same status, the same lines, the same asks of
 # op, the app's own rk_fetch_failed never called. Usage: ks_as_none NAME
 # [NAME=VALUE]...
@@ -666,20 +683,16 @@ ks_seen() {
   cat "$RKT_HOOKS"
 }
 ks_as_none() {
-  local name="$1" shell
+  local name="$1" hook none
   shift
-  rkt_in_shells=1
-  for shell in "${rkt_shells[@]}"; do
-    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
-    ks_seen >"$rkt_tmp/seen-hook"
-    ks_once "$shell" "$signs_through" "$@" RK_KEY_SOURCE_PATH=
-    ks_seen "${too_old_line//old.sh/waits-hook.sh}" >"$rkt_tmp/seen-none"
-    rkt_check "$name, a key source guarding on rk_op_hook: the kit's line, then signs as with none ($(rkt_bash_of "$shell"))" \
-      diff -u "$rkt_tmp/seen-none" "$rkt_tmp/seen-hook"
-    rkt_check "$name: the app's rk_fetch_failed never called, no advice ($(rkt_bash_of "$shell"))" \
-      eval '! grep -qE "fetch failed|advises" "$rkt_tmp/seen-hook"'
-  done
-  rkt_in_shells=
+  ks_once "$signs_through" "$@" RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
+  hook="$(ks_seen)"
+  ks_once "$signs_through" "$@" RK_KEY_SOURCE_PATH=
+  none="$(ks_seen "${too_old_line//old.sh/waits-hook.sh}")"
+  [ "$hook" = "$none" ] || printf '        %s\n' "with the hook:" "$hook" "with none:" "$none" >&2
+  rkt_check "$name, a key source guarding on rk_op_hook: the kit's line, then signs as with none" test "$hook" = "$none"
+  rkt_check "$name: the app's rk_fetch_failed never called, no advice" \
+    eval '[[ "$hook" != *"fetch failed"* && "$hook" != *advises* ]]'
 }
 ks_as_none "1Password never approving" "${nowait[@]}" RK_SIGNING_TRIES=3 RK_SIGNING_WAIT=90
 ks_as_none "op signed out" "${nowait[@]}" RKT_OP_ERROR="[ERROR] You are not currently signed in."
@@ -687,8 +700,6 @@ ks_as_none "1Password approving on the second ask" "${nowait[@]}" RKT_OP_FAILS=1
 each "a key source guarding on rk_op_hook, 1Password approving on the second ask" approved "$signs_through" \
   "${nowait[@]}" RKT_OP_FAILS=1 RK_KEY_SOURCE_PATH="$sources/waits-hook.sh"
 ks_as_none "its own rule saying it could take it" "${nowait[@]}" RKT_POSSIBLE=yes RK_SIGNING_TRIES=3
-rm -f "${bare:?}/op"
-ks_as_none "no op installed" PATH="$bare:/usr/bin:/bin"
-ln -s "$fakes/op" "$bare/op"
+ks_as_none "no op installed" RK_SIGNING_TRIES=3
 
 rkt_done key-source-spec

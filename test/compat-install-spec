@@ -5,29 +5,94 @@
 # for help, through a fake curl, and refusing the ad hoc archive as it is; then
 # test/installer's lines and the vendored check. Compared with fixtures/compat
 # (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh;
-# the app with fetch=curl is made here, for these cases alone.
+# the app with fetch=curl is made here, for these cases alone. The archive is a
+# whole bin/package (lib/compat-in-shell.sh), and each installer is a bash of its
+# own, both with their tools as functions; codesign answers as the real one does
+# of an ad hoc signature, but for the unpinned refusal, which asks the real one.
+# out is lib/compat-in-shell.sh's to read, rkt_in_shell_given lib/in-shell.sh's.
+# shellcheck disable=SC2034,SC2154
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-compat-install-spec.XXXXXX")"
 rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since rm becomes a function that ends the shell when the file tools
+# have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/compat-setup.sh
 . "$here/lib/compat-setup.sh"
 
-# The same app with fetch=curl, for its installer alone.
+# The same app with fetch=curl, for its installer alone. Before the file tools
+# start, which a pipeline of two of them would confuse.
 curl_app="$rkt_tmp/app-curl"
 rkt_sample_app "$rkt_tmp/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundles\nfetch=curl')"
 printf '%s\n' "${installer_lines[@]}" >>"$curl_app/install.app.sh"
 "$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 
+out="$rkt_tmp/dist"
+export RKT_HOOKS="$rkt_tmp/hooks.log"
+# shellcheck source=SCRIPTDIR/lib/compat-in-shell.sh
+. "$here/lib/compat-in-shell.sh"
+
 echo "compat: an app on 0.5's settings, installing"
 
-# The archive the installer installs, packaged as compat-package-spec packages
-# it, its output compared there.
-rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
+# The archive the installers install, packaged as compat-package-spec packages
+# it, its output compared there. bin/sample-tool alone is a real program, signed
+# ad hoc by the real codesign: the installer test runs it, and it is the first
+# thing the unpinned installer reads.
+cat >>"$rkt_package_tools" <<'EOF'
+/usr/bin/tar() {
+  local rkt_stage="${@: -2:1}/${@: -1}"
+  cp /usr/bin/true "$rkt_stage/bin/sample-tool"
+  command /usr/bin/codesign --force --sign - "$rkt_stage/bin/sample-tool" 2>/dev/null
+  command /usr/bin/tar "$@"
+}
+EOF
+package_in_shell
 [ "$rkt_status" = 0 ] || { cat "$rkt_tmp/out" >&2; echo "  FAIL  the sample's package for the installer runs" >&2; exit 1; }
+
+# What each installer's bash loads before it: the file tools, its fakes read as
+# functions, no process to find running, and codesign as the fake on PATH says,
+# where PATH has one, asking a stand-in for the real one's answer.
+{
+  printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" "$(printf 'rkt_in_shell_lib=%q' "$here/lib/in-shell.sh")"
+  cat <<'EOF'
+rkt_umask="$(builtin umask)"
+. "$rkt_in_shell_lib"
+rkt_in_shell_tools
+rkt_fake() {
+  local rkt_at="${PATH%%:*}/$1"
+  shift
+  (set +eu +o pipefail; . "$rkt_at" "$@")
+}
+gh() { rkt_fake gh "$@"; }
+curl() { rkt_fake curl "$@"; }
+ps() { :; }
+awk() { while read -r _; do :; done; }
+id() { if [ "$*" = -u ]; then echo "$EUID"; elif [ "$*" = -un ]; then echo "$rkt_id"; else rkt_real id "$@"; fi; }
+# The archive unpacks beside itself, and the file tools fill an empty folder alone.
+tar() {
+  [ "$#${1:-}${3:-}" = 4-xzf-C ] && [ ! -e "$4/sample-tool" ] || { rkt_real tar "$@"; return; }
+  rkt_tool mkdir "$4/unpacked" && rkt_tool tar -xzf "$2" -C "$4/unpacked" \
+    && rkt_tool mv "$4/unpacked/sample-tool" "$4/sample-tool" && rkt_tool rmdir "$4/unpacked"
+}
+# What the real one answers of what is signed ad hoc.
+rkt_adhoc() {
+  case " $* " in *" -d"*) printf 'Executable=%s\nSignature=adhoc\n' "${!#}" >&2 ;; esac
+  exit 0
+}
+if [ -f "${PATH%%:*}/codesign" ]; then
+  codesign() {
+    local rkt_text rkt_real_one=/usr/bin/codesign
+    rkt_text="$(<"${PATH%%:*}/codesign")"
+    rkt_text="${rkt_text//"exec $rkt_real_one"/rkt_adhoc}"
+    rkt_text="${rkt_text//"$rkt_real_one"/rkt_adhoc}"
+    (set +eu +o pipefail; eval "$rkt_text")
+  }
+fi
+EOF
+} >"$rkt_tmp/installer-tools.sh"
 
 # The assembled installer, run as a release installs it: from the archive, from
 # the release through a fake gh, forced, previewed, and asked for help; then
@@ -87,7 +152,8 @@ FAKE
 case " $* " in
   *" -dv "*)
     shown="$(/usr/bin/codesign "$@" 2>&1)" || { printf '%s\n' "$shown" >&2; exit 1; }
-    printf '%s\n' "$shown" | awk -v a="Authority=$fake_authority" 'NR == 1 { print; print a; next } { print }' >&2 ;;
+    printf '%s\nAuthority=%s\n' "${shown%%$'\n'*}" "$fake_authority" >&2
+    case "$shown" in *$'\n'*) printf '%s\n' "${shown#*$'\n'}" >&2 ;; esac ;;
   *" --extract-certificates="*)
     for arg in "$@"; do
       case "$arg" in --extract-certificates=*) printf '%s' "$fake_cert" >"${arg#--extract-certificates=}0" ;; esac
@@ -104,7 +170,8 @@ ln -s "$rkt_tmp/inst-bin/gh" "$rkt_tmp/inst-gh-only/gh"
 installs() {
   mkdir -p "$inst_home"
   (cd "$rkt_tmp/tmp" && env -i HOME="$inst_home" PATH="$inst_bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 bash -s -- "$@" --no-register <"$inst_sh") 2>&1
+    TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 BASH_ENV="$rkt_tmp/installer-tools.sh" \
+    bash -s -- "$@" --no-register <"$inst_sh") 2>&1
   echo "exit $?"
 }
 inst_home="$rkt_tmp/home" inst_bin="$rkt_tmp/inst-bin" inst_sh="$app/install.sh"
@@ -132,8 +199,10 @@ installs --from "$rkt_tmp/dist/$RKT_ASSET" >"$rkt_tmp/installs-unpinned.out" || 
 same installer-refuses-unpinned "$rkt_tmp/installs-unpinned.out"
 
 printf '%s' "$RKT_CERT" >"$rkt_tmp/pinned.der"
-rkt_run "$app" vendor/ReleaseKit/test/installer --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
-  --pass --no-register --expect .sample-tool/bin/sample-tool --expect .sample-tool/notes/sample-notes.txt \
+rkt_in_shell /bin/bash "$HOME" "$PATH" "" "$app/vendor/ReleaseKit/test/installer" \
+  --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
+  --pass --no-register --env "BASH_ENV=$rkt_tmp/installer-tools.sh" \
+  --expect .sample-tool/bin/sample-tool --expect .sample-tool/notes/sample-notes.txt \
   --version-cmd .local/bin/sample-tool \
   --helper .sample-tool/bin/releasekit-update --certificate "$rkt_tmp/pinned.der" --authority "$RKT_IDENTITY"
 same installer-test "$rkt_tmp/out"

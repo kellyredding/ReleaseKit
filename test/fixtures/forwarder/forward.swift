@@ -50,6 +50,10 @@ let words = Array(CommandLine.arguments.dropFirst(2))
 switch CommandLine.arguments.dropFirst().first {
 case "update": goOn(forwarder.update(words))
 case "doctor": goOn(forwarder.doctor(words))
+case "doctor-made-none":
+    setenv("EXAMPLE_TOOL_MADE_NONE", "1", 1)
+    goOn(forwarder.doctor(words))
+case "doctor-no-list": goOn(Forwarder(app: "Example Tool").doctor(words))
 default:
     print("example-tool: a stand-in app whose update and doctor forward")
 }

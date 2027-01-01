@@ -68,7 +68,7 @@ final class ForwarderTests: XCTestCase {
 
     func testReleaseKitsStatusStandsUnlessItIs0() {
         for (given, checks, status) in [
-            ("0", [DoctorCheck.ok("a")], Int32(0)), ("0", [.info("a"), .warn("b")], 0), ("0", [], 0),
+            ("0", [DoctorCheck.ok("a")], Int32(0)), ("0", [.info("a"), .warn("b")], 0), ("0", [], 1),
             ("0", [.ok("a"), .off("b")], 1), ("1", [.ok("a")], 1), ("4", [.off("a")], 4), ("130", [.ok("a")], 130),
         ] {
             XCTAssertEqual(ownChecks(checks, ["doctor-own-checks", given]).status, status, "\(given), \(checks)")

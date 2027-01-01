@@ -67,7 +67,8 @@ module ReleaseKit
     def own_checks(arguments : Array(String), output : IO = STDOUT) : Int32?
       return unless (checks = @checks) && arguments.first? == ENTRY
       made = checks.call
-      output.puts unless made.empty?
+      made = [DoctorCheck.new(:off, "#{@app}'s own checks printed no checks")] if made.empty?
+      output.puts
       made.each { |check| output.puts check.line }
       status = arguments[1]?.try(&.to_i?) || 1
       status == 0 && made.any?(&.level.off?) ? 1 : status

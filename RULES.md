@@ -229,8 +229,11 @@ is not checked there.
     It takes `--json` among its words and passes it on, naming it in its
     help, and prints each check of its own in the line form: `ok`, `info`,
     `warn` or `off`, spaces, then the text. The forwarder makes the JSON of
-    both parts from those lines, with the plain doctor's exit status, so no
-    app writes any of it.
+    both parts from those lines, with the plain doctor's exit status, or 1
+    for a 0 when a part's checks never arrived or can't be read, so no app
+    writes any of it. `ReleaseForward` and `update-forward.cr` print an `off`
+    check for an empty list of the app's own, so such a doctor is never 0,
+    plain or with `--json`; one given no list at all is the helper's alone.
     So two ways reach ReleaseKit's
     doctor in every app: `APP doctor`, the helper's `--doctor` and then the
     app's own checks, and `APP update --doctor [--apps-dir DIR]`, the
@@ -267,7 +270,8 @@ is not checked there.
       without it, 9 is reported not checked; given `--doctor`, 10 holds
       `doctor --json` to one JSON object with both parts and the plain
       doctor's exit status, saying when there is no helper or one that can't
-      be run.
+      be run, and fails a program whose list of its own checks comes back
+      empty.
 
 14. **A release on someone's word goes only on words that name the app: the
     whole message approving it and the words quoted from it, both.** Every

@@ -266,12 +266,13 @@ rk_doctor_forward_wants_json() {
 # made from what the plain doctor prints: runs rk_doctor_forward with the WORDS
 # but --json, then OWN STATUS when OWN isn't "", capturing each one's stdout
 # and leaving its stderr, and sets the caller's rkuf_status to what the plain
-# doctor exits with and rkuf_said to the line for a helper that never ran. For
+# doctor exits with, or 1 in place of 0 when a part's checks never arrived or
+# couldn't be read, and rkuf_said to the line for a helper that never ran. For
 # words the helper refuses (2, nothing on stdout) it prints no JSON and runs no
 # more. SIGINT, SIGQUIT, SIGHUP and SIGTERM are waited out until the object is
 # printed, whole. Usage: rk_doctor_forward_json PROGRAM OWN [WORD]...
 rk_doctor_forward_json() {
-  local rkuf_captures=true rkuf_program="$1" rkuf_own="$2" rkuf_word rkuf_words=() rkuf_was
+  local rkuf_captures=true rkuf_program="$1" rkuf_own="$2" rkuf_word rkuf_words=() rkuf_was rkuf_missed=false
   local rkuf_out="" rkuf_install rkuf_given rkuf_name rkuf_quoted rkuf_checks="" rkuf_ok=false
   shift 2
   # MEASURED (/bin/bash 3.2 and bash 5.3): a $(…)'s pipe takes a closed 0 or 2, and
@@ -294,7 +295,9 @@ rk_doctor_forward_json() {
     if [[ -n "$rkuf_own" ]]; then
       rk_doctor_forward_part app "$rkuf_name's own checks" "$rkuf_out" "$rkuf_status" "$rkuf_given" ""
     fi
-    [[ "$rkuf_status" != 0 ]] || rkuf_ok=true
+    if [[ "$rkuf_status" == 0 ]]; then
+      if $rkuf_missed; then rkuf_status=1; else rkuf_ok=true; fi
+    fi
     rk_doctor_forward_quote "$rkuf_name"
     printf '{"schema": 1, "app": %s, "ok": %s, "checks": [%s]}\n' "$rkuf_quoted" "$rkuf_ok" "$rkuf_checks"
   fi
@@ -348,11 +351,12 @@ rk_doctor_forward_part() {
 }
 
 # Adds one check to the caller's rkuf_checks, none for no LEVEL; UNREAD not ""
-# for one that couldn't be made or read.
+# for one that couldn't be made or read, which sets the caller's rkuf_missed.
 # Usage: rk_doctor_forward_check PART LEVEL DETAIL UNREAD
 rk_doctor_forward_check() {
   local rkuf_quoted
   [[ -n "$2" ]] || return 0
+  [[ -z "$4" ]] || rkuf_missed=true
   rk_doctor_forward_quote "$3"
   rkuf_checks="$rkuf_checks${rkuf_checks:+,}"$'\n'"  {\"part\": \"$1\", \"level\": \"$2\", \"detail\": $rkuf_quoted${4:+, \"checked\": false}}"
 }

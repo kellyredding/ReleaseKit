@@ -36,8 +36,9 @@ public struct Forwarder: Sendable {
 
     func ownChecks(_ arguments: [String], say: (String) -> Void) -> Int32? {
         guard let checks, arguments.first == Self.entry else { return nil }
-        let made = checks()
-        if !made.isEmpty { say("") }
+        var made = checks()
+        if made.isEmpty { made = [.off("\(app)'s own checks printed no checks")] }
+        say("")
         for check in made { say(check.line) }
         let status = arguments.dropFirst().first.flatMap { Int32($0) } ?? 1
         guard status == 0 else { return status }

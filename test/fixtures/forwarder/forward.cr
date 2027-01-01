@@ -61,6 +61,11 @@ when "update"
   go_on FORWARDER.update(ARGV.skip(1), after: STEP)
 when "doctor"
   go_on FORWARDER.doctor(ARGV.skip(1))
+when "doctor-made-none"
+  ENV["EXAMPLE_TOOL_MADE_NONE"] = "1"
+  go_on FORWARDER.doctor(ARGV.skip(1))
+when "doctor-no-list"
+  go_on ReleaseKit::Forwarder.new("Example Tool").doctor(ARGV.skip(1))
 else
   puts "example-tool: a stand-in app whose update and doctor forward"
 end

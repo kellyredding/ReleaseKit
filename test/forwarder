@@ -89,7 +89,8 @@
 #      parts in it, exiting as the plain doctor does: the helper's line and
 #      each of the program's own checks, all in the line form; and with no
 #      helper beside it, or one that isn't executable, ReleaseKit's line for
-#      that, off and "checked": false
+#      that, off and "checked": false; and a list of the program's own checks
+#      that comes back empty fails, where a program with no list passes
 #
 # Each run gets an environment of nothing but a sandbox HOME and TMPDIR,
 # PATH (the decoy's folder, then the system's) and LANG. The decoy never runs:
@@ -835,15 +836,25 @@ fw_json() { plutil -extract "$1" raw -o - "$fw_sandbox/stdout" 2>/dev/null || tr
 # as the first. Sets fw_lines, how many checks the first printed.
 # Usage: fw_doctor_json BEHAVIOUR WHAT
 fw_doctor_json() {
-  local fw_plain fw_true=false
+  local fw_plain fw_true=false fw_n fw_held
   fw_run --waits-unread "$1"
   fw_plain="$fw_status"
+  # ReleaseForward and update-forward.cr say an empty list in this line, an off
+  # check nothing below can tell from another.
+  ! grep -qxF "off  $fw_app's own checks printed no checks" "$fw_sandbox/stdout" \
+    || fw_fail "10 with $2, the app's list of its own checks came back empty: make at least one check, or give the forwarder no list at all ($fw_sandbox/stdout)"
   fw_lines="$(grep -cE '^(ok|info|warn|off) +[^ ]' "$fw_sandbox/stdout" || true)"
   fw_run --waits-unread "$1" --json
   ! fw_decoy_ran || fw_fail "10 with $2, doctor --json ran the releasekit-update PATH finds"
   { plutil -convert json -o /dev/null "$fw_sandbox/stdout" >/dev/null 2>&1 && [ "$(fw_json schema)" = 1 ]; } \
     || fw_fail "10 with $2, doctor --json printed other than ReleaseKit's one JSON object on stdout ($fw_sandbox/stdout): take --json and pass it on, to rk_doctor_forward_all or releasekit-forward doctor, and print nothing on stdout yourself"
   [ "$(fw_json app)" = "$fw_app" ] || fw_fail "10 with $2, doctor --json names the app '$(fw_json app)', not $fw_app: $fw_sandbox/stdout"
+  # Before the statuses, which such a check parts: it fails the JSON alone.
+  fw_held="$(fw_json checks)"
+  for ((fw_n = 0; fw_n < fw_held; fw_n++)); do
+    [ "$(fw_json "checks.$fw_n.part")/$(fw_json "checks.$fw_n.checked")" != app/false ] \
+      || fw_fail "10 with $2, doctor --json couldn't read the program's own checks: $(fw_json "checks.$fw_n.detail"). Print each on a line of its own, ok, info, warn or off, spaces, then the text"
+  done
   [ "$fw_status" = "$fw_plain" ] || fw_fail "10 with $2, doctor exits $fw_plain and doctor --json $fw_status"
   [ "$fw_status" != 0 ] || fw_true=true
   [ "$(fw_json ok)" = "$fw_true" ] || fw_fail "10 with $2, doctor --json exits $fw_status and says ok is $(fw_json ok): $fw_sandbox/stdout"
@@ -859,8 +870,6 @@ fw_check_10() {
       || fw_fail "10 with $fw_what, doctor --json leaves out the helper's check: $fw_sandbox/stdout"
     fw_app_checks=0 fw_held="$(fw_json checks)"
     for ((fw_n = 1; fw_n < fw_held; fw_n++)); do
-      [ "$(fw_json "checks.$fw_n.checked")" != false ] \
-        || fw_fail "10 with $fw_what, doctor --json couldn't read the program's own checks: $(fw_json "checks.$fw_n.detail"). Print each on a line of its own, ok, info, warn or off, spaces, then the text"
       [ "$(fw_json "checks.$fw_n.part")" != app ] || fw_app_checks=$((fw_app_checks + 1))
     done
     [ "$fw_app_checks" = $((fw_lines - 1)) ] \

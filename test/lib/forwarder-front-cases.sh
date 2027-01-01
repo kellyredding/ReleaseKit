@@ -4,7 +4,8 @@
 # scripts/update-forward.cr alike: one list of cases, which
 # forwarder-swift-spec and forwarder-crystal-spec each run over a program built
 # with theirs, so neither changes alone. What only one front has is its own
-# spec's. The spec sets rkt_tmp, and sources helpers.sh, before this.
+# spec's. The spec sets rkt_tmp, and sources helpers.sh, before this, and sets
+# app, the vendored app, and program, its build, before front_cases.
 #
 # The program is the front's own fixture (fixtures/forwarder/forward.swift and
 # forward.cr). Each ignores SIGPIPE and blocks every signal as it starts, has a
@@ -19,6 +20,9 @@
 #                           come a moment after a blank line
 #   EXAMPLE_TOOL_NO_CHECKS  it has no checks of its own
 #   EXAMPLE_TOOL_GONE       its own file is removed before it hands over
+# The vendored test/forwarder gives a program none of these, so two words of its
+# own run the doctor with checks that are none (doctor-made-none) and with no
+# list of them (doctor-no-list).
 # When bash can't be started, so the front returns, it prints how SIGPIPE and
 # SIGUSR2 then are, and exits with what the front returned.
 
@@ -90,7 +94,9 @@ warn the cache is large"
   tool doctor-own-checks
   rkt_check "its own checks, given no status: 1" test "$rkt_status" = 1
   tool EXAMPLE_TOOL_MADE_NONE=1 doctor-own-checks 0
-  rkt_check "its own checks, none made: nothing printed, 0" printed "0/"
+  rkt_check "its own checks, none made: an off check saying so, and 1" \
+    printed "1/
+off  Example Tool's own checks printed no checks"
   tool EXAMPLE_TOOL_OFF=1 doctor --json
   rkt_check "doctor --json: both parts in ReleaseKit's one object, exiting 1 the same" \
     printed '1/{"schema": 1, "app": "Example Tool", "ok": false, "checks": [
@@ -106,6 +112,11 @@ warn the cache is large"
   {"part": "app", "level": "ok", "detail": "the app'"'"'s own check"},
   {"part": "app", "level": "warn", "detail": "the cache is large"}]}'
   done
+  tool EXAMPLE_TOOL_MADE_NONE=1 doctor --json
+  rkt_check "doctor --json, its own checks asked for and none there: not ok, saying so, and 1" \
+    printed '1/{"schema": 1, "app": "Example Tool", "ok": false, "checks": [
+  {"part": "install", "level": "ok", "detail": "the install record"},
+  {"part": "app", "level": "off", "detail": "Example Tool'"'"'s own checks printed no checks"}]}'
   tool EXAMPLE_TOOL_NO_CHECKS=1 HELPER_STATUS=4 doctor
   rkt_check "doctor of a program with no checks of its own: ReleaseKit's alone, and its status" printed "4/ok   the install record"
   tool EXAMPLE_TOOL_NO_CHECKS=1 doctor --json
@@ -141,4 +152,16 @@ SIGPIPE ignored, SIGUSR2 blocked"
 
   tool EXAMPLE_TOOL_GONE=1 update
   rkt_check "update, its own file gone since it started: the helper beside where it was" printed "0/the helper: "
+
+  # Usage: held WORD: check 10 of the vendored test, over the program's WORD.
+  held() {
+    rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+      --only-check 10 --app "Example Tool" --doctor-command "example-tool $1" "$program"
+  }
+  held doctor-made-none
+  rkt_check "the forwarder test, a program whose list of checks comes back empty: fails check 10, saying so" \
+    eval 'test "$rkt_status" = 1 && rkt_says "FAIL  10 with a helper beside it that exits 0" && rkt_says "came back empty"'
+  held doctor-no-list
+  rkt_check "...and one with no list of checks at all passes it" \
+    eval 'test "$rkt_status" = 0 && rkt_says "ok    10 doctor --json"'
 }

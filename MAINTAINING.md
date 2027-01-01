@@ -443,11 +443,16 @@ says how in its README commit.
   so a doctor that fails them pays for none of the update's runs.
 - `doctor --json` is made from the lines the plain doctor prints
   (`rk_doctor_forward_json`), never by the helper or an app, so the two can't
-  disagree. The helper is exec'd inside the `$(…)` that captures it, so it is
-  still the program's own child: MEASURED (`/bin/bash` 3.2 and bash 5.3), its
-  parent is the shell itself, which waits out a lone signal, or one to the
-  group, as it reads. The JSON's shape, and the line form it reads, only ever
-  gain: an app's checks and what reads the JSON are built apart from the kit.
+  disagree, but in one thing: it is never ok when a part printed no check it
+  can read, which the plain doctor, capturing nothing, can't tell from a part
+  with nothing wrong. `ReleaseForward` and `update-forward.cr` can tell for an
+  app's own, holding the list, so they print an `off` check for an empty one
+  and the two agree. The helper is exec'd inside the `$(…)` that captures it,
+  so it is still the program's own child: MEASURED (`/bin/bash` 3.2 and bash
+  5.3), its parent is the shell itself, which waits out a lone signal, or one
+  to the group, as it reads. The JSON's shape, and the line form it reads, only
+  ever gain: an app's checks and what reads the JSON are built apart from the
+  kit.
 - `test/forwarder`'s stand-in sends check 4's lone signals to the program,
   the process the test started, found up the helper's parents. A program
   that exec'd the helper leaves it no parent but the test itself, which it

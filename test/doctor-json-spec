@@ -115,10 +115,10 @@ same_stderr() {
   test "$(grep -v 'Terminated: ' "$rkt_tmp/plain.err")" = "$(cat "$rkt_tmp/json.err")" || shows "$rkt_tmp/plain.err" "$rkt_tmp/json.err"
 }
 # Usage: holds NAME FORM STATUS CHECK...: FORM's doctor plain and with --json:
-# both exit STATUS, the same stderr, and the JSON holds each CHECK, ok only
-# for 0.
+# both exit STATUS, or PLAIN/JSON where they part, the same stderr, and the JSON
+# holds each CHECK, ok only for 0.
 holds() {
-  local name="$1" form="$2" status="$3" want="" ok=false one
+  local name="$1" form="$2" plain="${3%/*}" status="${3#*/}" want="" ok=false one
   shift 3
   [ "$status" != 0 ] || ok=true
   for one in "$@"; do want="$want${want:+,}"$'\n'"  $one"; done
@@ -126,7 +126,8 @@ holds() {
   runs plain "$form"
   runs json "$form" --json
   rkt_check "$sh_name, $form: $name" \
-    eval 'is_json "$want" && same_status && same_stderr && test "$(cat "$rkt_tmp/json.status")" = "$status"'
+    eval 'is_json "$want" && same_stderr && { test "$(cat "$rkt_tmp/plain.status")/$(cat "$rkt_tmp/json.status")" = '"$plain/$status"' \
+      || shows "$rkt_tmp/plain.status" "$rkt_tmp/json.status"; }'
 }
 kit_ok="$(check install ok '"the record: ~/.example-tool, 1.2.3"')"
 own_ok="$(check app ok '"the config"')"
@@ -190,10 +191,13 @@ stdin the input"
       "$(check app off "\"$owns exited 1 with no off line to say why\"" unread)"
     usual
     : >"$rkt_tmp/own"
-    holds "the app's checks printing nothing" "$form" 0 "$kit_ok" "$(check app off "\"$owns printed no checks\"" unread)"
+    holds "the app's checks printing nothing: not ok" "$form" 0/1 "$kit_ok" "$(check app off "\"$owns printed no checks\"" unread)"
     printf 'CONFIG  fine\n  and more\nok   the config\n' >"$rkt_tmp/own"
-    holds "a line not in the line form, before any that is" "$form" 0 "$kit_ok" \
+    holds "a line not in the line form, before any that is: not ok" "$form" 0/1 "$kit_ok" \
       "$(check app off "\"$owns printed a line that starts with no level (ok, info, warn or off), so it can't be read as a check: CONFIG  fine\\u000a  and more\"" unread)" "$own_ok"
+    usual
+    : >"$rkt_tmp/kit"
+    holds "the helper printing nothing: not ok" "$form" 0/1 "$(check install off "\"$kits printed no checks\"" unread)" "$own_ok"
 
     echo "doctor --json, $sh_name, $form: started with a descriptor closed"
     usual
@@ -253,6 +257,10 @@ stdin the input"
     eval 'is_json "{\"schema\": 1, \"app\": \"Example \\\"Tool\\\"\", \"ok\": true, \"checks\": [
   $kit_ok]}" && test "$(cat "$rkt_tmp/json.err")" = "kit stderr
 after 0" && test "$(head -n 1 "$rkt_tmp/log")" = "words --doctor --apps-dir /Apps"'
+  : >"$rkt_tmp/kit"
+  runs json update --doctor --json
+  rkt_check "$sh_name: update --doctor --json, the helper printing nothing and exiting 0: 1, and the step after given that 1" \
+    eval 'test "$(cat "$rkt_tmp/json.status")/$(tail -n 1 "$rkt_tmp/json.err")" = "1/after 1"'
   rm -f "$none/releasekit-update"
   folder="$none"
   runs plain update --doctor

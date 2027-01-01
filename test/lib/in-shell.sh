@@ -102,9 +102,14 @@ rkt_in_shell_exec() {
 # Asks the file tools for NAME, or starts the real one for a form they don't do.
 # Usage: rkt_tool NAME [ARG]...
 rkt_tool() {
-  local rkt_said rkt_out rkt_err
-  printf '%s\0' "$(($# + 2))" "$PWD" "$rkt_umask" "$@" >&18
-  if ! { IFS= read -r -d '' rkt_said && IFS= read -r -d '' rkt_out && IFS= read -r -d '' rkt_err; } <&19; then
+  # A caller killed as it waited leaves its answer, or the rest of it, in the pipe:
+  # all before this id is another's. A subshell has its parent's $$, but not its RANDOM.
+  local rkt_id_said="" rkt_said rkt_out rkt_err rkt_asked="$$ $RANDOM$RANDOM$RANDOM"
+  printf '%s\0' "$(($# + 3))" "$rkt_asked" "$PWD" "$rkt_umask" "$@" >&18
+  if ! {
+    while [ "$rkt_id_said" != "$rkt_asked" ]; do IFS= read -r -d '' rkt_id_said || break; done
+    [ "$rkt_id_said" = "$rkt_asked" ] && IFS= read -r -d '' rkt_said && IFS= read -r -d '' rkt_out && IFS= read -r -d '' rkt_err
+  } <&19; then
     echo "in-shell.sh: the file tools ended" >&2
     exit 70
   fi

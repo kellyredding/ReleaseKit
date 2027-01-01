@@ -401,6 +401,21 @@ EOF
     eval 'test "$(<"$rkt_tmp/out")" = "$(type -P rm)"$'"'\n'"'"$rkt_tmp/own-rm/rm" && test "$rkt_tmp/own-rm/rm" -ef "$(type -P rm)"'
 done
 
+# The script's own read kills it, before or after the answer's first word is read.
+echo one >"$rkt_tmp/one"
+echo two >"$rkt_tmp/two"
+for shell in "${rkt_shells[@]}"; do
+  echo "a script killed as it waits for an answer ($shell)"
+  for read in 'kill -KILL "$$"' 'builtin read "$@"; kill -KILL "$$"'; do
+    echo "read() { $read; }" >"$rkt_tmp/stand-ins"
+    echo "cmp -s '$rkt_tmp/one' '$rkt_tmp/one'" >"$rkt_tmp/script"
+    rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+    differ=0
+    cmp -s "$rkt_tmp/one" "$rkt_tmp/two" || differ=$?
+    rkt_check "by ${read%% *}: the next to ask is given its own answer" eval 'test "$rkt_status $differ" = "137 1" && cmp -s "$rkt_tmp/two" "$rkt_tmp/two"'
+  done
+done
+
 tools_end() { (cd "$rkt_tmp/tmp" && ! /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$@" </dev/null 2>/dev/null); }
 rkt_check "the file tools don't start without a folder's whole path" \
   eval 'tools_end && tools_end "" && tools_end . && tools_end / && tools_end "$rkt_tmp/gone"'

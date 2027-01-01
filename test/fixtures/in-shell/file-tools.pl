@@ -3,9 +3,9 @@
 # script that would start a hundred programs starts none: starting one is what a
 # spec's time goes on. test/lib/in-shell.sh starts it, and its functions ask it.
 #
-# A request is the number of its words, then each: the caller's folder, its
-# umask, the tool, its arguments. The answer is a status, what the tool prints
-# and what it says on stderr. Every part of both ends with a NUL.
+# A request is the number of its words, then each: an id, the caller's folder, its
+# umask, the tool, its arguments. The answer is that id, a status, what the tool
+# prints and what it says on stderr. Every part of both ends with a NUL.
 #
 # It does only the forms it knows, as macOS's own tools do them, and answers
 # "real" to any other, for the caller to start the tool itself. in-shell-spec
@@ -354,12 +354,12 @@ my %tool = (
 while (defined(my $count = <STDIN>)) {
   chomp $count;
   my @word = map { my $w = <STDIN>; exit unless defined $w; chomp $w; $w } 1 .. $count;
-  ($folder, my ($umask, $name, @args)) = @word;
+  (my $id, $folder, my ($umask, $name, @args)) = @word;
   ($said, $err) = ('', '');
   my $status;
   if ($tool{$name} && @args && $folder =~ m{\A/} && chdir $folder) {
     umask oct $umask;
     $status = $tool{$name}->(@args);
   }
-  print defined $status ? "$status\0$said\0$err\0" : "real\0\0\0";
+  print "$id\0", defined $status ? "$status\0$said\0$err\0" : "real\0\0\0";
 }

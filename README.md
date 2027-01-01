@@ -4582,11 +4582,14 @@ test/forwarder --build
 
 Builds what a run needs and ends: a small C program, which reads what the app's
 program is doing, and the stand-ins. For a check that builds everything first
-and then tests, as the run after it compiles nothing. They are kept in a folder
-of this user's alone under `TMPDIR`, and a run uses only what was made from its
-own text, all of it there; with none it makes its own, for itself, so an app
-that never calls `--build` needs no change. Exits 2, saying why, with no C
-compiler.
+and then tests, as the run after it compiles nothing. They are kept in
+`$TMPDIR/releasekit-forwarder.UID` (`/tmp` without a `TMPDIR`; `id -u` gives
+`UID`), a folder of this user's alone, and `--build` prints where. A run
+uses only what was made from its own text, every file as it was made, by its
+checksum, and this user's own; one changed, cut short, gone or another user's is
+never used. With none it makes its own, for itself, so an app that never calls
+`--build` needs no change. To clear them, remove that folder: nothing else is in
+it. Exits 2, saying why, with no C compiler.
 
 ## ReleaseUpdate
 

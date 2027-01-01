@@ -528,8 +528,11 @@ fw_read() {
   printf -v "$1" ''
   IFS= read -r -d '' "$1" 2>/dev/null <"$2" || true
 }
-# Sets fw_found to the folder kept for this very text, every file of it there;
-# 1 with none, or in a folder that isn't this user's alone.
+# What each file made in DIR holds, as a checksum a line. Usage: fw_sums DIR
+fw_sums() { (cd "$1" && shasum -a 256 "${fw_stand_ins[@]}") 2>/dev/null || true; }
+# Sets fw_found to the folder kept for this very text, every file of it as it was
+# made, this user's own and no link; 1 with none, or in a folder that isn't this
+# user's alone.
 fw_find_kept() {
   local fw_dir fw_name fw_text
   fw_found=""
@@ -538,7 +541,11 @@ fw_find_kept() {
     [ -f "$fw_dir/made-from" ] || continue
     fw_read fw_text "$fw_dir/made-from"
     [ "$fw_text" = "$fw_source" ] || continue
-    for fw_name in "${fw_stand_ins[@]}"; do [ -s "$fw_dir/$fw_name" ] || continue 2; done
+    for fw_name in "${fw_stand_ins[@]}"; do
+      { [ -f "$fw_dir/$fw_name" ] && [ ! -L "$fw_dir/$fw_name" ] && [ -O "$fw_dir/$fw_name" ]; } || continue 2
+    done
+    fw_read fw_text "$fw_dir/made-sums"
+    [ "$fw_text" = "$(fw_sums "$fw_dir")"$'\n' ] || continue
     fw_found="$fw_dir"
     return 0
   done
@@ -552,6 +559,7 @@ fw_keep_made() {
   fw_kept_is_ours || { echo "forwarder: $fw_kept isn't a folder of this user's alone, so nothing can be kept there" >&2; return 2; }
   fw_new="$(mktemp -d "$fw_kept/.making-XXXXXX")" || return 2
   fw_make_stand_ins "$fw_new" && printf '%s' "$fw_source" >"$fw_new/made-from" \
+    && fw_sums "$fw_new" >"$fw_new/made-sums" \
     && fw_found="$fw_kept/made-${fw_new##*-}" && mv "$fw_new" "$fw_found" && return 0
   rm -rf "${fw_new:?}"
   return 2

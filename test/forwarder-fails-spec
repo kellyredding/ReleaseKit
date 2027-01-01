@@ -224,7 +224,7 @@ kept_here() {
   local file files=() text
   kept="$rkt_tmp/tmp/releasekit-forwarder.$UID/made-1"
   mkdir -m 700 "${kept%/*}" "$kept"
-  for file in "$(<"$RKT_FWD_TMP/kept")"/*; do [ "${file##*/}" = made-from ] || files+=("$file"); done
+  for file in "$(<"$RKT_FWD_TMP/kept")"/*; do case "$file" in */made-from) ;; *) files+=("$file") ;; esac; done
   ln "${files[@]}" "$kept/"
   IFS= read -r -d '' text <"$(<"$RKT_FWD_TMP/kept")/made-from" || true
   printf '%s' "$text" >"$kept/made-from"
@@ -252,11 +252,38 @@ case_4build_02_another_text() {
   rkt_check "one kept from another text of the test is never used: with no compiler, exits 2, saying so" \
     eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
 }
-case_4build_03_part_gone() {
+case_4build_03_not_as_made() {
+  local text
   kept_here
-  mv "$kept/stand-in-foreign" "$rkt_tmp/gone"
+  # Each in turn, the one before it put back.
+  mv "$kept/stand-in-foreign" "$rkt_tmp/foreign"
   as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
   rkt_check "nor one with a part of it gone" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+  ln -s "$rkt_tmp/foreign" "$kept/stand-in-foreign"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "nor one with a link to a part of it" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+  mv -f "$rkt_tmp/foreign" "$kept/stand-in-foreign"
+  mv "$kept/stand-in-helper" "$rkt_tmp/helper"
+  IFS= read -r -d '' text <"$rkt_tmp/helper" || true
+  printf '%s\n' "$text" >"$kept/stand-in-helper"
+  chmod 555 "$kept/stand-in-helper"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "nor one with a part changed, by one line break" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+  mv -f "$rkt_tmp/helper" "$kept/stand-in-helper"
+  mv "$kept/stand-in-reader" "$rkt_tmp/reader"
+  head -c 20000 "$rkt_tmp/reader" >"$kept/stand-in-reader"
+  chmod 555 "$kept/stand-in-reader"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  rkt_check "nor one with a part cut short" eval 'test "$rkt_status" = 2 && rkt_says "$no_cc"'
+  mv -f "$rkt_tmp/reader" "$kept/stand-in-reader"
+  as_an_app "$RKT_FWD_TMP/no-cc" --app "Example Tool" "$apps/execs"
+  fails "...and with each put back, it is used again" 1 "the program exec'd the helper"
+}
+case_4build_08_another_users() {
+  # /usr/bin is a folder, no link, and root's.
+  forwarder_with "TMPDIR=$rkt_tmp/tmp" RKT_FORWARDER_TOOLS=/usr/bin -- --build
+  rkt_check "--build in a folder that is another user's: exits 2, saying so" \
+    eval 'test "$rkt_status" = 2 && rkt_says "forwarder: /usr/bin isn'"'"'t a folder of this user'"'"'s alone, so nothing can be kept there"'
 }
 case_4build_04_link() {
   kept_here
@@ -309,8 +336,8 @@ fwd_stand_ins
 # back the reader kept, or the one beside it; then that with a gunzip that fails,
 # and with a reader that ends, saying nothing, where it should send a lone TERM.
 mkdir "$rkt_tmp/no-cc" "$rkt_tmp/a-cc"
-ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil} "$rkt_tmp/no-cc/"
-ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil} "$rkt_tmp/a-cc/"
+ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil,shasum} "$rkt_tmp/no-cc/"
+ln -s /usr/bin/{base64,env,gunzip,mktemp,perl,pgrep,plutil,shasum} "$rkt_tmp/a-cc/"
 reader="$(<"$rkt_tmp/kept")/stand-in-reader"
 printf '%s\n' "reader='$reader'" '[ ! -e "${0%/*}/stand-in-reader" ] || reader="${0%/*}/stand-in-reader"' \
   'while [ "$1" != -o ]; do shift; done; cp "$reader" "$2"' >"$rkt_tmp/bodies/cc"

@@ -117,7 +117,7 @@ app="$RKT_CANARY_SHARED/app"
 bin="$RKT_CANARY_SHARED/bin"
 canary="$app/vendor/ReleaseKit/scripts/canary"
 own_tmp="$rkt_tmp/canary-tmp"
-mkdir "$own_tmp" "$rkt_tmp"/fake.{1,2,3,4,5,6,7,8,9,10,11,12}
+mkdir "$own_tmp" "$rkt_tmp"/fake.{1..16}
 
 fixed='echo "canary: fixed: a stand-in says so"'
 affected='echo "canary: affected: a stand-in says so"; exit 3'
@@ -312,6 +312,44 @@ run_canary "${clock[@]}"
 rkt_check "a compiler that ends when asked, its child ignoring SIGINT, and a child whose parent had gone: out of time" \
   eval 'unknown tuple "it did not compile within 120 s" && unknown var "it did not compile within 120 s"'
 rkt_check "...the first child killed too, and the second found by its group alone" gone 4
+# A grandchild seen by the first look, whose parent the SIGINT ends, and whose
+# number a later ps gives another start, as a reused one would have.
+stand_ins
+mkdir "$fake/ps-bin"
+cat >"$fake/ps-bin/ps" <<'EOF'
+#!/bin/bash
+case "$*" in *lstart*) ;; *) exec /bin/ps "$@" ;; esac
+if mkdir "$RKT_FAKE/looked" 2>/dev/null; then exec /bin/ps "$@"; fi
+read -r other <"$RKT_FAKE/grandchild"
+/bin/ps "$@" | while read -r pid parent start; do
+  [ "$pid" != "$other" ] || start="Mon Jan  1 00:00:00 2001"
+  echo "$pid $parent $start"
+done
+EOF
+chmod +x "$fake/ps-bin/ps"
+cat >"$fake/task-tuple.build" <<'EOF'
+. "$RKT_RECORD"
+trap "" INT
+: >"$RKT_FAKE/stubborn"
+/usr/bin/perl -e '$SIG{INT} = "DEFAULT"; my $g = fork // die; if (!$g) { setpgrp(0, 0); $SIG{INT} = "IGNORE"; exec "sleep", 7200 }
+  open my $f, ">", "$ENV{RKT_FAKE}/new" or die; print $f "$g\n"; close $f; rename "$ENV{RKT_FAKE}/new", "$ENV{RKT_FAKE}/grandchild"; sleep 7200' &
+until [ -s "$RKT_FAKE/grandchild" ]; do sleep 0.05; done
+rkt_record "$RKT_PIDS" $$ "$(<"$RKT_FAKE/grandchild")"
+wait
+sleep 7200
+EOF
+run_canary "${clock[@]}" PATH="$fake/ps-bin:$bin:$PATH"
+rkt_check "a child seen before, its number with another start by the next look: left alone" \
+  eval 'unknown tuple "it did not compile within 120 s" && kill -0 "$(<"$fake/grandchild")"'
+rkt_end_noted "$pids"
+stand_ins "$affected" "$affected"
+mkdir "$fake/no-ps"
+printf '%s\n' '#!/bin/dash' 'exit 127' >"$fake/no-ps/ps"
+chmod +x "$fake/no-ps/ps"
+printf '%s\n' '. "$RKT_RECORD"; trap "" INT; : >"$RKT_FAKE/stubborn"; sleep 7200 & rkt_record "$RKT_PIDS" $$ $!; echo running 1<>"$RKT_WORD"; wait' \
+  >"$fake/task-tuple.build"
+started running "${clock[@]}" PATH="$fake/no-ps:$bin:$PATH" bash "$canary"
+rkt_check "with no ps to run: the KILL still ends the wait, its group gone" eval 'ends && gone 2'
 }
 
 # Starts COMMAND against the stand-ins in a process group of its own, and waits
@@ -356,6 +394,28 @@ started running bash "$canary"
 rkt_signal TERM "$running"
 rkt_check "TERM to it alone, while it asks the version: it ends, no pass" ends
 rkt_check "TERM to it alone, while it asks the version: what it ran stopped, nothing left under TMPDIR" eval 'gone 2 && nothing_left'
+
+# Stopped, the script signals its job and never a number, which is another's to
+# have once the job has ended: bash then sends nothing at all. Its kill is noted
+# with its status, and the second time its wait returns with the signal.
+printf '%s\n' 'unset BASH_ENV' \
+  'kill() { local s=0; builtin kill "$@" 2>/dev/null || s=$?; echo "$* $s" >>"$RKT_FAKE/kills"; return "$s"; }' >"$rkt_tmp/noted-kill"
+{
+  cat "$rkt_tmp/noted-kill"
+  echo 'wait() { local s=0; builtin wait "$@" || s=$?; [ -e "$RKT_FAKE/sent" ] || { : >"$RKT_FAKE/sent"; builtin kill -TERM "$$"; }; return "$s"; }'
+} >"$rkt_tmp/ended-kill"
+for shell in /bin/bash bash; do
+  stand_ins
+  printf '%s\n' "$hang" >"$fake/version.hang"
+  started running BASH_ENV="$rkt_tmp/noted-kill" "$shell" "$canary"
+  rkt_signal TERM "$running"
+  rkt_check "$shell, stopped as its job runs: that job signalled, by no number" \
+    eval 'ends && test "$(<"$fake/kills")" = "%% 0" && gone 2'
+  stand_ins
+  rkt_run "$app" against BASH_ENV="$rkt_tmp/ended-kill" "$shell" "$canary"
+  rkt_check "$shell, stopped once its job has ended: no signal sent" \
+    eval 'test "$rkt_status" = 143 && test "$(<"$fake/kills")" = "%% 1"'
+done
 
 # Stopped as a runner stops a job, or Ctrl-C a terminal: its whole group, make
 # and all, which then signals its recipe a second time.

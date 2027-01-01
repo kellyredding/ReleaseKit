@@ -1,32 +1,82 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
-# sign.sh and the keychain search list: security found once and never another,
-# a list that names no keychain or reads empty, keychains gone by the restore,
-# a broken pipe in the cleanup, two signings at once and a second Ctrl-C; then
-# the suite guard every spec's EXIT trap runs. op, security and codesign are
-# fakes (codesign signs ad hoc), PATH holds nothing else but the system's, and
-# HOME is a sandbox, so no case reaches 1Password or a keychain, and this
-# machine's search list stays as it is. The setup is lib/sign-setup.sh.
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# sign.sh and the keychain search list, under /bin/bash and this bash: security
+# found once and never another, a list that names no keychain or reads empty,
+# keychains gone by the restore, a broken pipe in the cleanup, two signings at
+# once and a second Ctrl-C; then the suite guard every spec's EXIT trap runs. A
+# signing that is stopped, cut off or one of two is a process of its own, its
+# every tool a program. op, security and codesign are fakes, PATH holds nothing
+# else but the system's, and HOME is a sandbox, so no case reaches 1Password or
+# a keychain, and this machine's search list stays as it is. The setup is
+# lib/sign-setup.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-keychain-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves sign-keychain-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
 
+# --- What guards a signing of its own process ---------------------------------------
+
+echo "a signing of its own process, $rkt_bash"
+
+# Every name, path and option it must refuse, in a script and in a bash it starts,
+# each called only where a function stands there, so a guard that is gone runs
+# nothing.
+printf '%s\n' 'reach() { [ "$(type -t "$1")" = function ] || return 0; "$@"; echo "answered $?"; }' \
+  'reach /usr/bin/security list-keychains' 'reach /usr/local/bin/op --version' 'reach /opt/homebrew/bin/op --version' \
+  'reach /usr/bin/codesign --force --sign "A Name" "$1"' 'reach /usr/bin/codesign -fs "A Name" "$1"' \
+  'reach security list-keychains' 'reach codesign --sign="A Name" "$1"' \
+  '[ -n "${2:-}" ] || "$BASH" "$0" "$1" again' >"$rkt_tmp/reaches"
+rkt_refusing=1
+rkt_own "$rkt_tmp" PATH="$program_path" -- "$BASH" "$rkt_tmp/reaches" "$rkt_tmp/stand-in"
+rkt_refusing=
+rkt_check "this machine's op, security and a named identity, by path and by name: refused, in a bash it starts too" \
+  test "$(grep -cx 'answered 70' "$rkt_tmp/out")" = 14
+# The spec's own stand-ins are let by: only the paths are functions then.
+rkt_own "$rkt_tmp" PATH="$fakebin:$program_path" -- "$BASH" -c 'type -t op security codesign; type -t /usr/bin/security'
+rkt_check "...the spec's own stand-ins let by" test "$(<"$rkt_tmp/out")" = $'file\nfile\nfile\nfunction'
+
 # --- The keychain search list -----------------------------------------------------
 
-echo "sign.sh, the keychain search list"
+echo "sign.sh, the keychain search list, $rkt_bash"
+
+# A signing of its own process, each of its tools a program, in the background:
+# its stderr in FILE, its stdout aside, holding none of the file tools' pipe.
+# Usage: starts FILE ARTIFACT [NAME=VALUE]...; its pid in started
+starts() {
+  local said="$1" artifact="$2"
+  shift 2
+  env PATH="$fakebin:$program_path" BASH_ENV="$own_guard" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" "$@" \
+    "$BASH" "$driver" op "$artifact" >"$rkt_tmp/stdout" 2>"$said" 18>&- 19<&- &
+  started=$!
+}
+# codesign and the list's write each hold on a fifo of their own (rkt_fakes),
+# let go by a line written there. Written once a signal is sent, it is read only
+# by one the signal didn't end, so nothing waits for ever, whatever goes wrong.
+gate="$rkt_tmp/gate"
+new_gate() { rm -f "${gate:?}" "${gate:?}.waiting"; mkfifo "$gate"; }
+let_go() {
+  exec 15<>"$1"
+  echo "go on" >&15
+}
 
 # The incident it guards: the fake security gone before the signing's trap
 # runs, a working security later on PATH. The trap must never reach it.
 vanishing="$rkt_tmp/vanishing" tripwire="$rkt_tmp/tripwire"
 mkdir -p "$vanishing" "$tripwire"
 cp "$fakebin/security" "$vanishing/security"
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$tripwire/security"
+printf '#!/bin/dash\nprintf "%%s\\n" "$*" >>"$RKT_LOGS/tripwire"\n' >"$tripwire/security"
 chmod +x "$tripwire/security"
 rm -f "${rkt_tmp:?}/logs/tripwire"
 signs "the fake security gone before the trap" remote -- \
@@ -37,14 +87,10 @@ rkt_check "security gone before the trap: no other security is ever reached" tes
 rkt_check "security gone before the trap: the restore fails quietly" rkt_not_says "security"
 rkt_check "security gone before the trap: HOME is the sandbox's" test "$HOME" = "$rkt_tmp/signing-home"
 
-# No security on PATH at all: every other system tool is, and the fake op.
-# Linked in one ln, then security's link taken out: a process a tool was
-# seconds of this spec's run.
+# No security on PATH at all: the fake op is, and every other tool a function.
 nosecurity="$rkt_tmp/nosecurity"
 mkdir -p "$nosecurity"
 ln -s "$fakebin/op" "$nosecurity/op"
-ln -s /usr/bin/* "$nosecurity/"
-rm -f "${nosecurity:?}/security"
 signs "no security on PATH" local -- PATH="$nosecurity:/bin:/usr/sbin:/sbin"
 rkt_check "no security on PATH: nothing is signed (1)" test "$rkt_status" = 1
 rkt_check "no security on PATH: says so, in one plain line" \
@@ -129,31 +175,30 @@ rkt_check "every other keychain gone by the restore: says so, in one plain line"
 # when Ctrl-C has killed a tee, while the restore has a line to write. The
 # line can't be written, and the list, the keychain and the folder are still
 # dealt with. The reader ends while codesign holds.
-pipe_gate="$rkt_tmp/pipe-gate" pipe="$rkt_tmp/stderr.fifo"
-rm -f "${pipe_gate:?}" "${pipe_gate:?}.waiting" "${pipe:?}"
+pipe="$rkt_tmp/stderr.fifo"
+new_gate
 mkfifo "$pipe"
 : >"$rkt_tmp/keychains/extra.keychain-db"
 printf '%s\n' "$login" "$rkt_tmp/keychains/extra.keychain-db" >"$rkt_tmp/keychains/pipe-list"
 : >"$RKT_HOOKS"
 : >"$rkt_tmp/logs/security"
-cat "$pipe" >"$rkt_tmp/pipe.out" &
+/bin/cat "$pipe" >"$rkt_tmp/pipe.out" 18>&- 19<&- &
 pipe_reader=$!
-env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$pipe_gate" \
-  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/pipe-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db" \
-  bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$pipe" &
-pipe_pid=$!
-rkt_await test -e "$pipe_gate.waiting" || true
+starts "$pipe" "$rkt_tmp/stand-in" RKT_CODESIGN_GATE="$gate" \
+  RKT_KEYCHAIN_LIST="$rkt_tmp/keychains/pipe-list" RKT_CODESIGN_REMOVES="$rkt_tmp/keychains/extra.keychain-db"
+pipe_pid="$started"
+comes_to "$gate.waiting" "$pipe_pid" || true
 pipe_kc="$(kc_of_run)"
 kill "$pipe_reader"
 wait "$pipe_reader" 2>/dev/null || true
-: >"$pipe_gate"
+let_go "$gate"
 pipe_status=0
 wait "$pipe_pid" || pipe_status=$?
 rkt_check "stderr a broken pipe in the cleanup: the signing still ends 0" test "$pipe_status" = 0
 rkt_check "stderr a broken pipe in the cleanup: the list is put back" \
   test "$(cat "$rkt_tmp/keychains/pipe-list")" = "$login"
 rkt_check "stderr a broken pipe in the cleanup: no keychain file is left" test -n "$pipe_kc" -a ! -e "$pipe_kc"
-rkt_check "stderr a broken pipe in the cleanup: the work folder is gone" test ! -e "$(dirname "$pipe_kc")"
+rkt_check "stderr a broken pipe in the cleanup: the work folder is gone" test -n "$pipe_kc" -a ! -e "${pipe_kc%/*}"
 rkt_check "stderr a broken pipe in the cleanup: the key source still hears it signed" \
   grep -qx "key done sample-tool signed" "$RKT_HOOKS"
 
@@ -163,19 +208,17 @@ cp /usr/bin/true "$rkt_tmp/stand-in-first"
 cp /usr/bin/true "$rkt_tmp/stand-in-second"
 rkt_keychains_reset
 : >"$rkt_tmp/logs/security"
-gate="$rkt_tmp/gate"
-rm -f "${gate:?}" "${gate:?}.waiting"
-env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
-  bash "$driver" op "$rkt_tmp/stand-in-first" >"$rkt_tmp/first.out" 2>&1 &
-first_pid=$!
-rkt_await test -e "$gate.waiting" || true
+new_gate
+starts "$rkt_tmp/first.out" "$rkt_tmp/stand-in-first" RKT_CODESIGN_GATE="$gate"
+first_pid="$started"
+comes_to "$gate.waiting" "$first_pid" || true
 first_kc="$(kc_of_run)"
-rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" \
-  bash "$driver" op "$rkt_tmp/stand-in-second"
-second_status="$rkt_status"
+starts "$rkt_tmp/second.out" "$rkt_tmp/stand-in-second"
+second_status=0
+wait "$started" || second_status=$?
 second_kc="$(kc_of_run)"
 list_between="$(cat "$RKT_KEYCHAIN_LIST")"
-: >"$gate"
+let_go "$gate"
 first_status=0
 wait "$first_pid" || first_status=$?
 rkt_check "two signings at once: both sign" test "$first_status/$second_status" = 0/0
@@ -187,23 +230,28 @@ rkt_check "two signings at once: the list is as it was once both are done" test 
 
 # A second Ctrl-C while the list is being put back: the first while codesign
 # runs, the second once the restore's write has begun.
-rm -f "${gate:?}" "${gate:?}.waiting" "${rkt_tmp:?}/logs/set-begun"
+new_gate
+mkfifo "$rkt_tmp/logs/set-goes-on"
 rkt_keychains_reset
 : >"$rkt_tmp/logs/security"
 set -m
-env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
-  RKT_SLOW_SET=2 bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
-twice_pid=$!
+starts "$rkt_tmp/out" "$rkt_tmp/stand-in" RKT_CODESIGN_GATE="$gate" RKT_SLOW_SET=2
 set +m
-rkt_await test -e "$gate.waiting" || true
-twice_kc="$(kc_of_run)"
-kill -INT -- "-$twice_pid"
-rkt_await test -e "$rkt_tmp/logs/set-begun" || true
-twice_began="$(test -e "$rkt_tmp/logs/set-begun" && echo yes || echo no)"
-kill -INT -- "-$twice_pid" 2>/dev/null || true
+twice_pid="$started"
+twice_kc="" twice_began=no
+if comes_to "$gate.waiting" "$twice_pid"; then
+  twice_kc="$(kc_of_run)"
+  kill -INT -- "-$twice_pid" || true
+fi
+let_go "$gate"
+if comes_to "$rkt_tmp/logs/set-begun" "$twice_pid"; then
+  twice_began=yes
+  kill -INT -- "-$twice_pid" || true
+fi
+let_go "$rkt_tmp/logs/set-goes-on"
 twice_status=0
 wait "$twice_pid" || twice_status=$?
-twice_dead="$(grep -cxF "$twice_kc" "$RKT_KEYCHAIN_LIST" || true)"
+twice_dead="$(grep -cxF "${twice_kc:-none was made}" "$RKT_KEYCHAIN_LIST" || true)"
 rkt_check "a second Ctrl-C: reached while the list was being put back" test "$twice_began" = yes
 rkt_check "a second Ctrl-C: the first ends the signing (130)" test "$twice_status" = 130
 rkt_check "a second Ctrl-C: the list names no deleted keychain" test "$twice_dead" = 0
@@ -213,58 +261,55 @@ rkt_check "a second Ctrl-C: nothing of the signing is left running" eval '! kill
 # A second Ctrl-C while the key source's report runs: the first while codesign
 # runs, the second once rk_key_done has begun. The report comes last, so the
 # list, the keychain and the folder are dealt with before it begins, and the
-# second Ctrl-C stops the report, which never opens its gate. Under this spec's
-# own bash and the system's: MEASURED, bash 5.3 lets a second SIGINT end an
-# EXIT trap the first began, where bash 3.2 ignores it.
-done_gate="$rkt_tmp/done-gate"
-report_bashes=("$BASH")
-[ "$BASH" -ef /bin/bash ] || report_bashes+=(/bin/bash)
-for report_bash in "${report_bashes[@]}"; do
-  in_report="a second Ctrl-C in the report (bash $("$report_bash" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"'))"
-  rm -f "${gate:?}" "${gate:?}.waiting" "${done_gate:?}" "${done_gate:?}.waiting"
-  rkt_keychains_reset
-  : >"$RKT_HOOKS"
-  : >"$rkt_tmp/logs/security"
-  set -m
-  env PATH="$fakebin:$system_path" RKT_HOOK=remote RKT_HOOK_ARG="" "${account[@]}" RKT_CODESIGN_GATE="$gate" \
-    RKT_DONE_GATE="$done_gate" "$report_bash" "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
-  report_pid=$!
-  set +m
-  rkt_await test -e "$gate.waiting" || true
+# second Ctrl-C stops the report, which holds for that alone (RKT_DONE_HOLDS) and
+# never goes on. Under both bashes: MEASURED, bash 5.3 lets a second SIGINT end
+# an EXIT trap the first began, where bash 3.2 ignores it.
+done_holds="$rkt_tmp/done-holds"
+mkfifo "$done_holds"
+new_gate
+rkt_keychains_reset
+: >"$RKT_HOOKS"
+: >"$rkt_tmp/logs/security"
+set -m
+starts "$rkt_tmp/out" "$rkt_tmp/stand-in" RKT_CODESIGN_GATE="$gate" RKT_DONE_HOLDS="$done_holds"
+set +m
+report_pid="$started"
+report_kc="" report_began=no
+if comes_to "$gate.waiting" "$report_pid"; then
   report_kc="$(kc_of_run)"
-  kill -INT -- "-$report_pid"
-  rkt_await test -e "$done_gate.waiting" || true
-  report_began="$(test -e "$done_gate.waiting" && echo yes || echo no)"
-  # What the cleanup had done when the report began.
-  report_kc_before="$(test -e "$report_kc" && echo "on disk" || echo gone)"
-  report_list_before="$(cat "$RKT_KEYCHAIN_LIST")"
-  report_work_before="$(test -e "$(dirname "$report_kc")" && echo there || echo gone)"
-  # Sent until the signing has ended, since bash 3.2 ignores one that comes
-  # before the report's first sleep. The gate stays shut: a report no Ctrl-C
-  # stops waits out its ten seconds, then logs its line.
-  report_until=$((SECONDS + 9))
-  while [ "$SECONDS" -lt "$report_until" ] && kill -INT -- "-$report_pid" 2>/dev/null; do
-    sleep 0.1
-  done
-  report_status=0
-  wait "$report_pid" || report_status=$?
-  rkt_check "$in_report: reached while rk_key_done ran" test "$report_began" = yes
-  rkt_check "$in_report: the first ends the signing (130)" test "$report_status" = 130
-  rkt_check "$in_report: the keychain was deleted before the report began" test "$report_kc_before" = gone
-  rkt_check "$in_report: the list was put back before the report began" test "$report_list_before" = "$login"
-  rkt_check "$in_report: the work folder was gone before the report began" test "$report_work_before" = gone
-  rkt_check "$in_report: the second Ctrl-C stops the report" \
-    test "$(grep -c '^key done' "$RKT_HOOKS" || true)" = 0
-  rkt_check "$in_report: no keychain file is left" test -n "$report_kc" -a ! -e "$report_kc"
-  rkt_check "$in_report: the list names no keychain of the signing's" \
-    test "$(grep -cxF "$report_kc" "$RKT_KEYCHAIN_LIST" || true)" = 0
-  rkt_check "$in_report: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
-  rkt_check "$in_report: the work folder is gone" test ! -e "$(dirname "$report_kc")"
-  rkt_check "$in_report: nothing of the signing is left running" eval '! kill -0 -- "-$report_pid" 2>/dev/null'
-done
+  kill -INT -- "-$report_pid" || true
+fi
+let_go "$gate"
+if comes_to "$done_holds.waiting" "$report_pid"; then report_began=yes; fi
+# What the cleanup had done when the report began.
+report_kc_before="$(test -n "$report_kc" -a ! -e "$report_kc" && echo gone || echo "on disk")"
+report_list_before="$(cat "$RKT_KEYCHAIN_LIST")"
+report_work_before="$(test -n "$report_kc" -a ! -e "${report_kc%/*}" && echo gone || echo there)"
+[ "$report_began" = no ] || kill -INT -- "-$report_pid" || true
+let_go "$done_holds"
+report_status=0
+wait "$report_pid" || report_status=$?
+in_report="a second Ctrl-C in the report"
+rkt_check "$in_report: reached while rk_key_done ran" test "$report_began" = yes
+rkt_check "$in_report: the first ends the signing (130)" test "$report_status" = 130
+rkt_check "$in_report: the keychain was deleted before the report began" test "$report_kc_before" = gone
+rkt_check "$in_report: the list was put back before the report began" test "$report_list_before" = "$login"
+rkt_check "$in_report: the work folder was gone before the report began" test "$report_work_before" = gone
+rkt_check "$in_report: the second Ctrl-C stops the report" \
+  test "$(grep -c '^key done' "$RKT_HOOKS" || true)" = 0
+rkt_check "$in_report: no keychain file is left" test -n "$report_kc" -a ! -e "$report_kc"
+rkt_check "$in_report: the list names no keychain of the signing's" \
+  test "$(grep -cxF "${report_kc:-none was made}" "$RKT_KEYCHAIN_LIST" || true)" = 0
+rkt_check "$in_report: the list is as it was" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
+rkt_check "$in_report: the work folder is gone" test -n "$report_kc" -a ! -e "${report_kc%/*}"
+rkt_check "$in_report: nothing of the signing is left running" eval '! kill -0 -- "-$report_pid" 2>/dev/null'
+exec 15>&-
+rkt_fork_counts
 
 # --- The suite guard --------------------------------------------------------------
 
+# The guard is the same sh of any bash, and each case starts one: this bash's half.
+rkt_system_half_ends sign-keychain-spec
 echo "the suite guard"
 
 # A spec in small, with the specs' EXIT trap, ending as END says. It reads this

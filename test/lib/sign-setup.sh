@@ -3,14 +3,29 @@
 # What the sign-*-spec files share: op, security and codesign as fakes
 # (codesign signs ad hoc), PATH holding nothing else but the system's, the
 # driver that signs through sign.sh's rk_sign with one of the hooks below, and
-# signs(), which runs it. The spec sets rkt_tmp, sources helpers.sh and sets
-# HOME to its sandbox (rkt_sandbox_home) before this.
+# signs(), which runs it in a fork of the spec where the fakes are functions and
+# codesign signs nothing (lib/in-fork.sh). A case that needs a signing of its own
+# process starts the driver itself, over the same fakes as programs, guarded as
+# a fork is (lib/own-process.sh). The spec sets rkt_tmp, sources helpers.sh and
+# sets HOME to its sandbox (rkt_sandbox_home) before this.
 
+# shellcheck source=SCRIPTDIR/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/in-fork.sh
+. "$here/lib/in-fork.sh"
+# shellcheck source=SCRIPTDIR/own-process.sh
+. "$here/lib/own-process.sh"
+rkt_in_fork_start
+rkt_own_start
 scripts="$(cd "$here/../scripts" && pwd)"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+rkt_fork_fakes "$fakebin"
 system_path="/usr/bin:/bin:/usr/sbin:/sbin"
-unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
+# For what is started as a program: the spec's own rm before the system's.
+program_path="$rkt_tmp/own-rm:$system_path"
+own_guard="$rkt_own_guard"
+unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM
 export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 
 # The app's settings, then one of the hooks below, then sign.sh's rk_sign:
@@ -25,11 +40,13 @@ export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0
 # rk_key_done first logs what it finds of the signing's keychain, on disk and
 # on the list ("at report: on disk no, listed 0"), and last the TMPDIR it sees
 # ("tmpdir: PATH, exists", "…, gone" or "tmpdir: unset"). With RKT_DONE_FAILS set, it
-# fails before its last line; with RKT_DONE_GATE set, it leaves GATE.waiting
-# and reports once GATE exists; with
+# fails before its last line; with RKT_DONE_HOLDS set, a fifo the case makes, it
+# leaves HOLDS.waiting and reports once a line is written there, or at once
+# where Ctrl-C is ignored, which then could never stop it; with
 # RKT_FETCH_HINT set, the app still defines rk_fetch_failed, a hook 0.6.0 had
 # and 0.7.0 took away, which would log its call and give advice:
-# nothing calls it now.
+# nothing calls it now. With RKT_NO_OP set, op is as the shell says of one that
+# isn't there, wherever the signing looks.
 driver="$rkt_tmp/driver.sh"
 cat >"$driver" <<'EOF'
 set -euo pipefail
@@ -41,14 +58,20 @@ RK_SIGNING_OP_ITEM_VAR=SAMPLE_TOOL_SIGNING_OP_ITEM
 RK_RELEASE_SHA1="${RKT_PIN_SET-$RKT_PIN}"
 [ -z "${RKT_KEY_SOURCE_NAME:-}" ] || RK_KEY_SOURCE_NAME="$RKT_KEY_SOURCE_NAME"
 rk_key_done() {
-  kc="$(sed -n 's/^create-keychain -p [^ ]* //p' "$RKT_LOGS/security" | tail -1)"
+  local line kc=""
+  while IFS= read -r line; do
+    case "$line" in "create-keychain -p "*) kc="${line#create-keychain -p * }" ;; esac
+  done <"$RKT_LOGS/security"
   printf 'at report: on disk %s, listed %s\n' "$([ -n "$kc" ] && [ -e "$kc" ] && echo yes || echo no)" \
     "$(grep -c 'release-signing' "$RKT_KEYCHAIN_LIST" || true)" >>"$RKT_HOOKS"
   [ -z "${RKT_DONE_FAILS:-}" ] || false
-  if [ -n "${RKT_DONE_GATE:-}" ]; then
-    : >"$RKT_DONE_GATE.waiting"
-    for _ in $(seq 100); do [ ! -e "$RKT_DONE_GATE" ] || break; sleep 0.1; done
-  fi
+  [ -z "${RKT_DONE_HOLDS:-}" ] || /usr/bin/perl -e '
+    my $ignored = ($SIG{INT} // "") eq "IGNORE";
+    open my $waiting, ">", "$ARGV[0].waiting" or die;
+    close $waiting;
+    exit if $ignored;
+    open my $holds, "<", $ARGV[0] or die;
+    my $line = <$holds>;' "$RKT_DONE_HOLDS"
   echo "key done $*" >>"$RKT_HOOKS"
   if [ -z "${TMPDIR+set}" ]; then echo "tmpdir: unset" >>"$RKT_HOOKS"
   elif [ -d "$TMPDIR" ]; then echo "tmpdir: $TMPDIR, exists" >>"$RKT_HOOKS"
@@ -60,6 +83,7 @@ if [ -n "${RKT_FETCH_HINT:-}" ]; then
     echo "The app's advice: relaunch the app, then run again."
   }
 fi
+[ -z "${RKT_NO_OP:-}" ] || op() { echo "op: command not found" >&2; return 127; }
 case "$RKT_HOOK" in
   none) unset -f rk_key_done ;;
   remote) rk_key_source() { printf 'p12' >"$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; } ;;
@@ -77,24 +101,41 @@ EOF
 export RKT_SCRIPTS="$scripts"
 
 account=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
+cp /usr/bin/true "$rkt_tmp/stand-in"
 
-# Usage: signs NAME HOOK [ARG] -- ENV...; signs a fresh stand-in binary.
-signs() {
-  local hook="$2" arg=""
-  shift 2
+# Usage: signs NAME HOOK [ARG] -- [NAME=VALUE | -u NAME]...: signs the stand-in
+# binary; signs_apart leaves stdout in $rkt_tmp/stdout and stderr in $rkt_tmp/out.
+signs() { signs_by rkt_fork "$@"; }
+signs_apart() { signs_by rkt_fork_apart "$@"; }
+signs_by() {
+  local fork="$1" hook="$3" arg=""
+  shift 3
   if [ "$1" != -- ]; then arg="$1"; shift; fi
   shift
-  cp /usr/bin/true "$rkt_tmp/stand-in"
   : >"$RKT_HOOKS"
-  rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/security"
+  rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/op-ended" "${rkt_tmp:?}/logs/security"
   rkt_keychains_reset
-  rkt_run "$rkt_tmp" env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="$arg" \
-    "${account[@]}" "$@" bash "$driver" op "$rkt_tmp/stand-in"
+  "$fork" "$rkt_tmp" PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="$arg" \
+    "${account[@]}" "$@" -- . "$driver" op "$rkt_tmp/stand-in"
 }
 # The keychain the fake security starts its list with, and the throwaway one
 # the last signing made.
 login="$rkt_tmp/keychains/login.keychain-db"
-kc_of_run() { sed -n 's/^create-keychain -p [^ ]* //p' "$rkt_tmp/logs/security" | tail -1; }
+kc_of_run() {
+  local line kc=""
+  while IFS= read -r line; do
+    case "$line" in "create-keychain -p "*) kc="${line#create-keychain -p * }" ;; esac
+  done <"$rkt_tmp/logs/security"
+  echo "$kc"
+}
 
 # How many of the fake op's asks ran to their end (RKT_OP_SLEEP's op-ended).
-ended() { if [ -f "$rkt_tmp/logs/op-ended" ]; then wc -l <"$rkt_tmp/logs/op-ended" | tr -d ' '; else echo 0; fi; }
+ended() { rkt_calls op-ended; }
+
+# Waits for FILE, which the signing whose process is PID leaves as it gets there;
+# 1, at once, where it ended first. Usage: comes_to FILE PID
+comes_to() {
+  rkt_await came_or_ended "$1" "$2" || true
+  [ -e "$1" ]
+}
+came_or_ended() { [ -e "$1" ] || ! kill -0 "$2" 2>/dev/null; }

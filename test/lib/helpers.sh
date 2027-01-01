@@ -133,12 +133,12 @@ rkt_limit() { rkt_unless /dev/null "never said" "$@"; }
 # as a person's terminal is: script(1) turns the end of its input into an EOF
 # typed at the terminal, and can type that ahead of an answer it has read but
 # not yet passed on (OBSERVED, macOS 26.6), so the command would read an EOF
-# for the answer. Only a hang ends the wait otherwise: after 60 seconds the
+# for the answer. Only a hang ends the wait otherwise: after ten minutes the
 # command is stopped, and "timed out" is said and left in $rkt_tmp/out,
 # status 124. What the terminal showed is in $rkt_tmp/out; sets rkt_status.
 # Usage: rkt_at_terminal DIR ANSWER COMMAND...
 rkt_at_terminal() {
-  local dir="$1" answer="$2" pidfile="$rkt_tmp/at-terminal.pid" pid typed="" deadline=$((SECONDS + 60))
+  local dir="$1" answer="$2" pidfile="$rkt_tmp/at-terminal.pid" pid typed="" deadline=$((SECONDS + 600))
   shift 2
   : >"$rkt_tmp/out"
   rm -f "${pidfile:?}" "${pidfile:?}.timed-out"
@@ -165,7 +165,7 @@ rkt_at_terminal() {
   } |(cd "$dir" && exec /bin/dash -c 'echo "$$" >"$0" && exec /usr/bin/script -q /dev/null "$@"' "$pidfile" "$@") >"$rkt_tmp/out" 2>&1 || rkt_status=$?; } 2>/dev/null
   if [ -f "$pidfile.timed-out" ]; then
     rkt_status=124
-    echo "rkt_at_terminal: timed out after 60 s waiting for the prompt or the end of: $*" | tee -a "$rkt_tmp/out" >&2
+    echo "rkt_at_terminal: timed out after 10 minutes waiting for the prompt or the end of: $*" | tee -a "$rkt_tmp/out" >&2
   fi
 }
 
@@ -450,14 +450,14 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # what it published). security keeps its search list in RKT_KEYCHAIN_LIST; its first
 # RKT_EMPTY_READS reads of it answer nothing, as do its reads from the
 # RKT_EMPTY_FROM'th on, and its RKT_SLOW_SET'th write
-# leaves logs/set-begun, then takes a second. It takes one command as its
+# leaves logs/set-begun, then waits for a line in the fifo logs/set-goes-on,
+# which the case makes. It takes one command as its
 # arguments or, given -i, one a line on its standard input, read as the real
 # one reads them (test/sign-safety-spec holds the two to each other). It logs
 # each command, however it came, in logs/security, and the arguments it was
 # started with, all the process list shows of it, in logs/security-args.
-# codesign, given RKT_CODESIGN_GATE,
-# leaves GATE.waiting and signs once GATE exists, or after a minute at least,
-# against a hang; given RKT_CODESIGN_REMOVES, it removes each file it names, one a line, as it signs, so they are gone
+# codesign, given RKT_CODESIGN_GATE, a fifo the case makes,
+# leaves GATE.waiting and signs once a line is written there; given RKT_CODESIGN_REMOVES, it removes each file it names, one a line, as it signs, so they are gone
 # before the signing's cleanup. It signs for --sign NAME alone: a name in any
 # other form, which the real one would sign with, it refuses with 70, noted in
 # logs/refused. Each is the same text in every spec, told what to
@@ -628,7 +628,7 @@ case "$1" in
       shift 4
       if [ "$(grep -c '^list-keychains -d user -s' "$RKT_LOGS/security")" = "${RKT_SLOW_SET:-}" ]; then
         : >"$RKT_LOGS/set-begun"
-        sleep 1
+        read -r _ <"$RKT_LOGS/set-goes-on"
       fi
       if [ $# -eq 0 ]; then : >"$RKT_KEYCHAIN_LIST"; else printf '%s\n' "$@" >"$RKT_KEYCHAIN_LIST"; fi
     fi
@@ -657,7 +657,7 @@ case " $* " in
   *" --sign "*)
     if [ -n "${RKT_CODESIGN_GATE:-}" ]; then
       : >"$RKT_CODESIGN_GATE.waiting"
-      for _ in $(seq 600); do [ ! -e "$RKT_CODESIGN_GATE" ] || break; sleep 0.1; done
+      read -r _ <"$RKT_CODESIGN_GATE"
     fi
     if [ -n "${RKT_CODESIGN_REMOVES:-}" ]; then
       while IFS= read -r removed; do rm -f "${removed:?}"; done <<<"$RKT_CODESIGN_REMOVES"

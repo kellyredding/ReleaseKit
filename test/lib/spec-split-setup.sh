@@ -214,7 +214,7 @@ $rkt_text
       case "$*" in
         "--no-print-directory dev") rkt_beside ;;
         "--no-print-directory broken") echo "broken's own words"; exit 3 ;;
-        "--no-print-directory nested") set +eu; . "$RKT_FIXTURES/nested"; exit "$nested" ;;
+        "--no-print-directory nested") set +eu; . "$RKT_FIXTURES/nested"; [ "$nested" = 0 ]; exit ;;
         *) echo "stand-in make: no answer for: make $*" >&2; exit 2 ;;
       esac
     )
@@ -465,7 +465,7 @@ hold_drained() {
   while [ "$rkt_line" != drained ]; do IFS= read -r rkt_line <&6; done
 }
 # One build holds. Usage: build_held
-build_held() { IFS= read -r -t "${RKT_HANG:-600}" _ <&7; }
+build_held() { IFS= read -r -t "${RKT_HANG:-600}" _ <&7 || echo "        the build never held" >&2; }
 
 # Whether each process left running still is, and none of them has the run's lock open,
 # which would hold the next run up; each that has is named. This shell has it open too,

@@ -19,6 +19,9 @@ set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-safety-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -27,8 +30,6 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-# shellcheck source=SCRIPTDIR/lib/in-fork.sh
-. "$here/lib/in-fork.sh"
 
 # What `security -i` is given to read, each as it is, with its name: unknown
 # names alone, starting zz as no command does, so the real security does
@@ -59,7 +60,6 @@ if [ -z "${RKT_REAL_READINGS:-}" ]; then
   done
 fi
 rkt_halves sign-safety-spec
-rkt_half_shell "$0"
 rkt_in_fork_start
 rkt_sandbox_home
 
@@ -140,7 +140,8 @@ rkt_check "...nor a word of shell tracing, which is off" rkt_not_says "Shell tra
 signs remote RKT_IMPORT_FAILS=1
 rkt_check "a remote key whose password fails: refused" test "$rkt_status" = 1
 rkt_check "...its password nowhere in what it printed" rkt_not_says "rkt-remote-secret-0451"
-signs none RKT_OP_FAILS=1
+echo 0 >"$rkt_tmp/clock"
+signs none RKT_OP_FAILS=1 RKT_CLOCK="$rkt_tmp/clock"
 rkt_check "1Password at this machine: signs" test "$rkt_status" = 0
 rkt_check "...the password 1Password gave nowhere in what it printed" rkt_not_says "stand-in-password"
 signs none RKT_IMPORT_FAILS=1
@@ -360,10 +361,10 @@ opened="$(RKT_OPENS="$identity_password" command /usr/bin/openssl pkcs12 -in "$R
 opened="${opened#*=}"
 rkt_check "...and it opens the key file stored beside it, whose certificate is the SHA-1 stored" \
   test "${opened//:/}" = "$(cat "$RKT_STATE/sha1")"
+identity_creates RKT_NO_FIELD=1
+rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
+  eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'
 if rkt_runs_unlooped; then
-  identity_creates RKT_NO_FIELD=1
-  rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
-    eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'
   found="$(awk 'FNR == 1 { off = 0 }
     /^[[:space:]]*rk_no_trace$/ { off = 1 }
     !/^[[:space:]]*#/ && /openssl rand|op read / && !off { print FILENAME ":" FNR }' "$scripts"/*)"

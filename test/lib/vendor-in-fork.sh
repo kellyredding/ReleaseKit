@@ -128,6 +128,9 @@ rkt_git_said() {
   cat "$rkt_k.out"
   return "$(<"$rkt_k.status")"
 }
+# Has git asked COMMAND of the kit again, where a spec changed what that alone says.
+# Usage: rkt_git_forgets COMMAND
+rkt_git_forgets() { rm -f "${rkt_git_kept:?}/$rkt_kit_is ${1:?} "*; }
 # Whether git would find a repository at FOLDER, for one in the spec's own.
 rkt_in_git() {
   local rkt_d="$1"

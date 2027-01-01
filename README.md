@@ -1208,16 +1208,17 @@ check: lint releasekit-check wiring-check scripts-lint
   --xcode-components`: whether this machine's Xcode has each component the
   app's build needs (`RK_XCODE_COMPONENTS`), refused in the preflight's
   words, exit 1. A build target that needs them depends on it (`build:
-  releasekit-xcode-components`), and an app keeps no check of its own. A pass
-  is stamped for the Xcode it passed on, its folder (`DEVELOPER_DIR`, else
-  `xcode-select -p`) and its `version.plist`'s checksum, under
-  `~/Library/Caches/ReleaseKit/xcode-components/`, so a build asks
-  `xcodebuild` once an Xcode, not once a build, and another Xcode, or this
-  one updated, asks again; the preflight asks every time, and stamps a pass
-  too. Under `RK_SANDBOX`, nothing is stamped or trusted unless `HOME` is a
-  sandbox, so a build of `releasekit-xcode.mk`'s, which marks all it runs that
-  way, asks every time, two or three seconds. An app that sets no components has
-  no use for it.
+  releasekit-xcode-components`), and an app keeps no check of its own. It asks
+  `xcodebuild` every time, two or three seconds, as a build of
+  `releasekit-xcode.mk`'s does. Run from outside make, `bin/package
+  --xcode-components` asks once an Xcode: a pass is stamped for the Xcode it
+  passed on, its folder (`DEVELOPER_DIR`, else `xcode-select -p`) and its
+  `version.plist`'s checksum, under
+  `~/Library/Caches/ReleaseKit/xcode-components/`, and another Xcode, or this
+  one updated, asks again. The preflight asks every time, and stamps a pass
+  too. Under `RK_SANDBOX`, which both make files set for all they run, nothing is
+  stamped or trusted unless `HOME` is a sandbox. An app that sets no components
+  has no use for it.
 - **`make releasekit-sweep`** and **`make releasekit-canary`** are for an app
   with Swift ("Code Swift miscompiles").
 - **`make hooks`** turns on the git hooks in `.githooks/` for this checkout,

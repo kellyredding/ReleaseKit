@@ -1069,10 +1069,10 @@ says how in its README commit.
   `RK_PACKAGE_OUTSIDE`, by whether it was given `--local` and by nothing else: a
   build signed ahead and `APP update --local` of a clean checkout run alike but for
   that word. It is refused in the build, since only the build knows its sources.
-- `RK_XCODE_COMPONENTS` is asked at every build of `releasekit-xcode.mk`'s, no
-  stamp trusted: the make file marks all it runs a test, and the script can't tell
-  that mark from a harness's, whose stand-in `xcodebuild` would stamp a pass in
-  the real store.
+- `RK_XCODE_COMPONENTS` is asked at every build make starts, no stamp trusted:
+  both make files mark all they run a test, and the script can't tell that mark
+  from a harness's, whose stand-in `xcodebuild` would stamp a pass in the real
+  store.
 - `test/xcode-app-spec` alone runs the real `xcodebuild`, `xcodegen` and
   `lsregister`, and `test/xcode-build-spec`'s stand-ins are held to nothing else:
   a case about what one of them does goes there.

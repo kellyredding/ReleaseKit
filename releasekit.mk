@@ -96,8 +96,8 @@ full-check:
 #
 #   build: releasekit-xcode-components
 #
-# and a pass stamped for this Xcode isn't asked again, so a build pays for
-# xcodebuild's start-up once an Xcode.
+# and it is asked at every build, two or three seconds: what make runs here is
+# marked a test (RK_SANDBOX), and under that mark a stamped pass isn't trusted.
 .PHONY: releasekit-xcode-components
 releasekit-xcode-components:
 	@$(RK_MK_DIR)/../../bin/package --xcode-components

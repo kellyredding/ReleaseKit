@@ -48,7 +48,7 @@ printf 'v9.9.9\n' >"$app/vendor/ReleaseKit/VERSION"
 package "${update[@]}"
 cp "$rkt_tmp/VERSION" "$app/vendor/ReleaseKit/VERSION"
 rkt_check "another ReleaseKit version: a folder of its own" test "$rkt_status/$(kept | grep -c .)/$(compiles)" = 0/3/3
-printf '#!/bin/sh\n' >"$kept_14/arm64/out/Products/Release/releasekit-update"
+printf '#!/bin/dash\n' >"$kept_14/arm64/out/Products/Release/releasekit-update"
 chmod +x "$kept_14/arm64/out/Products/Release/releasekit-update"
 package "${update[@]}"
 rkt_check "a folder whose helper is no longer one: built again from scratch, the helper as it should be" \

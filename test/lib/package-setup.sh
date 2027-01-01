@@ -184,11 +184,14 @@ rkt_prebuilt_install "$app/bin/lib/app.sh"
 # A gate of the spec's own beside the sample's: its words, then it fails when
 # RKT_GATE_FAILS is set, logging each run; and the sample's check, recording.
 # The gates read RKT_NARROW, and the build BUILDDIR, which the Makefile names.
+# Its first line, before releasekit.mk asks anything of a shell: /bin/sh, make's
+# own, can take seconds to start where dash takes none.
+makefile="$(<"$app/Makefile")"
 # shellcheck disable=SC2016 # make's own words
-printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW BUILDDIR' 'spec-gate:' \
+printf '%s\n' 'SHELL := /bin/dash' "$makefile" '' 'RK_GATE_VARIABLES = RKT_NARROW BUILDDIR' 'spec-gate:' \
   '	@echo "spec-gate ran" >>"$$RKT_HOOKS"' \
   '	@echo "the gate'"'"'s own words"' \
-  '	@[ -z "$$RKT_GATE_FAILS" ]' >>"$app/Makefile"
+  '	@[ -z "$$RKT_GATE_FAILS" ]' >"$app/Makefile"
 # Its own installer, so the programs each case builds needn't be named in an
 # install.app.sh; "the program list" below holds an assembled one to them.
 printf 'installer=own\n' >>"$app/releasekit.conf"

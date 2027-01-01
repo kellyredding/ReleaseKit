@@ -485,57 +485,50 @@ else
 fi
 it_ok "3 the same release through $fetch is up to date, and nothing moved"
 
-# What a release run must put back, each broken in turn: HOW|PATH. The last run
-# is up to date only if none of them keeps the installer installing.
+# What one release run must put back, all broken at once: HOW|PATH, each of this
+# app's own names. That an installer sees any one of them alone is not checked
+# here: ReleaseKit's own install-core-repair-spec breaks each by itself.
 broken=()
 if [ -n "$version_cmd" ]; then
   binary="$(readlink -f "$home/$version_cmd")"
   binary="${binary#"$(cd "$home" && pwd -P)/"}"
-  broken+=("deleted|$binary" "a folder in its place|$binary")
+  broken+=("a folder in its place|$binary")
   [ "$binary" = "$version_cmd" ] || broken+=("deleted|$version_cmd")
 fi
-for h in ${helpers[@]+"${helpers[@]}"}; do broken+=("deleted|$h" "no execute bit|$h" "a folder in its place|$h"); done
+for h in ${helpers[@]+"${helpers[@]}"}; do broken+=("a folder in its place|$h"); done
 for b in "${archive_manifest%/*}"/*.app; do
   [ -d "$b" ] || continue
   b="$(find "$home" -type d -name "${b##*/}" -prune -print -quit)"
   [ -z "$b" ] || broken+=("deleted|${b#"$home/"}")
 done
-it_broken_stamps() { it_stamps ${expects[@]+"${expects[@]}"} "${broken[@]#*|}"; }
 if [ "${#broken[@]}" = 0 ]; then
   it_ok "3 not checked with a file gone: no --version-cmd, no --helper and no bundle in the archive"
 else
-  broken_words=""
-  i=0
+  # Only a bundle is a folder, and -x is true of any. Asked before any is broken,
+  # since the link reaches the binary.
+  kinds=()
   for b in "${broken[@]}"; do
-    how="${b%%|*}"
-    b="${b#*|}"
-    # Only a bundle is a folder, and -x is true of any.
-    kind=-f
-    [ ! -d "$home/$b" ] || kind=-d
-    case "$how" in
-      "no execute bit") chmod a-x "$home/$b" ;;
-      *)
-        # Moved out of the home, which leaves nothing there, and goes with the
-        # sandbox.
-        mv "$home/$b" "$sandbox/gone-$i"
-        i=$((i + 1)) ;;
-    esac
+    if [ -d "$home/${b#*|}" ]; then kinds+=(-d); else kinds+=(-f); fi
+  done
+  broken_words=""
+  for i in "${!broken[@]}"; do
+    how="${broken[i]%%|*}"
+    b="${broken[i]#*|}"
+    # Moved out of the home, which leaves nothing there, and goes with the sandbox.
+    mv "$home/$b" "$sandbox/gone-$i"
     [ "$how" != "a folder in its place" ] || mkdir "$home/$b"
-    it_run "$home" "$sandbox/out/repair.log"
-    [ "$it_status" = 0 ] || it_fail "3 the release run with $b broken ($how) exits $it_status: $sandbox/out/repair.log"
-    { test "$kind" "$home/$b" && [ -x "$home/$b" ]; } \
-      || it_fail "3 the release run left $b broken ($how): a release is up to date only with all it installs there and able to run: $sandbox/out/repair.log"
     broken_words="$broken_words${broken_words:+, }$b ($how)"
+  done
+  it_run "$home" "$sandbox/out/repair.log"
+  [ "$it_status" = 0 ] || it_fail "3 the release run with all of these broken exits $it_status: $broken_words: $sandbox/out/repair.log"
+  for i in "${!broken[@]}"; do
+    b="${broken[i]#*|}"
+    { test "${kinds[i]}" "$home/$b" && [ -x "$home/$b" ]; } \
+      || it_fail "3 the release run left $b broken (${broken[i]%%|*}): a release is up to date only with all it installs there and able to run: $sandbox/out/repair.log"
   done
   it_absent 3
   it_helpers 3
-  before="$(it_broken_stamps)"
-  it_run "$home" "$sandbox/out/repaired.log"
-  [ "$it_status" = 0 ] || it_fail "3 the release run after a repair exits $it_status: $sandbox/out/repaired.log"
-  it_says "$sandbox/out/repaired.log" 'up to date' \
-    || it_fail "3 the release run after a repair does not say it is up to date: $sandbox/out/repaired.log"
-  [ "$(it_broken_stamps)" = "$before" ] || it_fail "3 the up-to-date run after a repair moved something it had put back"
-  it_ok "3 each put back by the release run, which is then up to date: $broken_words"
+  it_ok "3 all broken at once, and put back by one release run: $broken_words"
 fi
 
 if [ -n "$version_cmd" ]; then

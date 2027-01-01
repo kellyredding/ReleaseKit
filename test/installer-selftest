@@ -371,7 +371,7 @@ if ! st_says "ok    2 --from installs: 2 expected path(s), none of 1 absent one(
   cat "$scratch/out" >&2
   st_fail "checks 2 and 4 did not hold the helper absent from .local/bin and to rule 12"
 fi
-st_says $'ok    3 each put back by the release run, which is then up to date: .sample-tool/bin/sample-tool (deleted), .sample-tool/bin/sample-tool (a folder in its place), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (deleted), .sample-tool/bin/sample-update (no execute bit), .sample-tool/bin/sample-update (a folder in its place), Applications/Sample Viewer.app (deleted)\n' \
+st_says $'ok    3 all broken at once, and put back by one release run: .sample-tool/bin/sample-tool (a folder in its place), .local/bin/sample-tool (deleted), .sample-tool/bin/sample-update (a folder in its place), Applications/Sample Viewer.app (deleted)\n' \
   || { cat "$scratch/out" >&2; st_fail "check 3 did not break and see put back each of what the sample installs"; }
 
 # Installers of the app's own that break rule 12 one way each, made from the
@@ -410,10 +410,11 @@ st_helper "$scratch/linked-elsewhere.sh" --helper .sample-tool/bin/sample-update
 st_fails "2 linked .sample-tool/bin/sample-update: bin/sample-update reaches it, and a helper is never linked"
 }
 
-# Installers that judge up to date wrongly, one way each: by the record alone,
-# by whether a file is there and never whether it runs, by the execute bit,
-# which a folder has too, and with no look at the bundles or the links; and two
-# whose repair mends nothing, the file left gone or moved into a folder there.
+# Installers that leave an install broken, one way each: up to date by the record
+# alone, and a repair that leaves one thing of those broken with the rest: the
+# file moved into a folder in its place, a command with no link, a bundle left
+# gone, and a file gone again. One that judges a single broken thing wrongly is
+# install-core-repair-spec's to see, which breaks each alone.
 part_misjudged() {
 st_helper_setup
 # Usage: st_misjudges NAME WHAT SAYS OLD NEW
@@ -426,19 +427,15 @@ st_misjudges() {
 }
 # shellcheck disable=SC2016 # the installer's own variables
 {
-  st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (deleted)" \
+  st_misjudges by-record "up to date by its record alone" ".sample-tool/bin/sample-tool broken (a folder in its place)" \
     '  rki_repairs="$(rki_needs_repair)"' '  rki_repairs=""'
-  st_misjudges by-presence "up to date with a helper that can't be run" ".sample-tool/bin/sample-update broken (no execute bit)" \
-    '  if test "${2:--f}" "$1" && [[ -x "$1" ]]; then return 1; fi' '  if test "${2:--f}" "$1"; then return 1; fi'
-  st_misjudges by-execute-bit "up to date with a folder where its binary belongs" ".sample-tool/bin/sample-tool broken (a folder in its place)" \
-    '  if test "${2:--f}" "$1" && [[ -x "$1" ]]; then return 1; fi' '  if [[ -x "$1" ]]; then return 1; fi'
   st_misjudges moved-inside "that moves a helper into a folder in its place" ".sample-tool/bin/sample-update broken (a folder in its place)" \
     '  rki_make_way "$RK_BIN_DIR/$rki_h" "$rki_h" ".$rki_h.new"' ''
-  st_misjudges no-bundles "up to date with its bundle gone" "Applications/Sample Viewer.app broken (deleted)" \
-    '    if rki_unusable "$RK_APPS_DIR/$rki_a" -d; then return 0; fi' '    continue'
-  st_misjudges no-links "up to date with its command's link gone" ".local/bin/sample-tool broken (deleted)" \
-    '    if rki_unusable "$RK_LOCAL_BIN/$rki_b"; then return 0; fi' '    continue'
-  st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (deleted)" \
+  st_misjudges no-bundles "that mends all but a bundle gone" "Applications/Sample Viewer.app broken (deleted)" \
+    '  mv "$rki_dest.new" "$rki_dest"' '  if [[ -n "$rki_repairs" ]]; then continue; fi; mv "$rki_dest.new" "$rki_dest"'
+  st_misjudges no-links "that mends all but a command's link gone" ".local/bin/sample-tool broken (deleted)" \
+    '  ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"' '  [[ -n "$rki_repairs" ]] || ln -sfn "$RK_BIN_DIR/$rki_b" "$RK_LOCAL_BIN/$rki_b"'
+  st_misjudges never-mended "that mends nothing it says it repairs" ".sample-tool/bin/sample-tool broken (a folder in its place)" \
     'mv -f "$rki_new" "$rki_record"' \
     'mv -f "$rki_new" "$rki_record"; if [[ -n "$rki_repairs" ]]; then rm -f "${RK_BIN_DIR:?}/${rki_main:?}"; fi'
 }

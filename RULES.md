@@ -83,12 +83,13 @@ is not checked there.
    that isn't JSON with a version and a commit, or can't be read.
    - Check 2 installs with `--from`; check 3 runs the same release again and
      expects "up to date", with no expected path's inode or time moved. Then
-     it breaks the install one way at a time and runs the release again, which
-     must put each back: the binary `--version-cmd` runs deleted, then an
-     empty folder in its place, its link deleted, each `--helper` deleted,
-     then left with no execute bit, then an empty folder in its place, and
-     each bundle the archive holds deleted. A last run must say "up to date"
-     and move none of them.
+     it breaks all of this at once and runs the release again, which must put
+     each back: an empty folder in place of the binary `--version-cmd` runs
+     and of each `--helper`, and that binary's link and each bundle the
+     archive holds deleted.
+   - Any one of them broken alone, a program without its execute bit, and
+     "up to date" once it is mended are not checked here:
+     `test/install-core-repair-spec` holds the assembled installer to each.
    - The record is not checked here: `test/install-core-record-spec` holds the
      assembled installer to it.
 

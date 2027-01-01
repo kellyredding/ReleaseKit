@@ -24,6 +24,11 @@ rkt_in_shell_start
 . "$here/lib/install-core-setup.sh"
 
 install_core_release_setup
+# A second and a third helper, so that one after the first is broken alone too.
+later_helpers="example-second example-third"
+for b in $later_helpers; do cp "$stage/bin/example-helper" "$stage/bin/$b"; done
+rearchive
+names[1]="RK_HELPERS=\"example-helper $later_helpers\""
 sh="$rkt_tmp/repair.sh"
 assembled "$sh" "${names[@]}"
 
@@ -43,7 +48,7 @@ rm -f "${h:?}/${helper:?}"
 previewed "$helper" missing
 app="Applications/Example.app"
 for gone in .example-tool/bin/example-helper .example-tool/bin/example-tool .example-tool/bin/example-other .local/bin/example-other \
-            "$app" "$app/Contents/MacOS/Example" .example-tool/lib/source.sh .example-tool/skills/two/SKILL.md \
+            .local/bin/example-tool "$app" "$app/Contents/MacOS/Example" .example-tool/lib/source.sh .example-tool/skills/two/SKILL.md \
             .example-tool/skills/one/README.md; do
   rm -rf "${h:?}/${gone:?}"
   mends "$gone deleted" "$gone" missing
@@ -54,6 +59,15 @@ for stuck in .example-tool/bin/example-helper .example-tool/bin/example-tool "$a
              .example-tool/skills/one/run.sh; do
   chmod 644 "$h/$stuck"
   mends "$stuck with no execute bit" "$stuck" "can't be run"
+done
+for b in $later_helpers; do
+  rm -f "${h:?}/.example-tool/bin/${b:?}"
+  mends "a later helper, $b, deleted" ".example-tool/bin/$b" missing
+  chmod 644 "$h/.example-tool/bin/$b"
+  mends "a later helper, $b, with no execute bit" ".example-tool/bin/$b" "can't be run"
+  rm -f "${h:?}/.example-tool/bin/${b:?}"
+  mkdir "$h/.example-tool/bin/$b"
+  mends "an empty folder in place of a later helper, $b" ".example-tool/bin/$b" "something else is there"
 done
 ln -sfn "$rkt_tmp/nothing-here" "$h/.local/bin/example-tool"
 mends "a command's link reaching nothing" .local/bin/example-tool missing
@@ -97,6 +111,7 @@ else_there="something else is there"
 older_force() { mkdir "$1" && cp /usr/bin/true "$1/.${1##*/}.new" && cp /usr/bin/true "$1/${1##*/}"; }
 runnable_file() { cp /usr/bin/true "$1"; }
 instead "an empty folder" "$helper" "$else_there" mkdir
+instead "an empty folder" .example-tool/bin/example-tool "$else_there" mkdir
 instead "a folder an older --force moved the new file into" .example-tool/bin/example-tool "$else_there" older_force
 instead "a link to a folder" "$helper" "$else_there" ln -s "$theirs/folder"
 instead "a link to something that runs" .example-tool/bin/example-other "$else_there" ln -s "$theirs/runs"

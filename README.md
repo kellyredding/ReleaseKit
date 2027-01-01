@@ -146,6 +146,14 @@ An app moving from 0.11 changes what this touches:
   own, adds the target to its `make check`, and fixes what `shellcheck` finds
   in the scripts nobody linted before, in the commit that vendors the release.
   Checks then need `shellcheck` wherever they run, and stop at once without it.
+- **`make install-test` breaks an install once** ("The installer test"), all of
+  its programs, the command's link and its bundles together, where 0.11 broke
+  each in turn and ran the installer after every one. Check 3's second line
+  begins `3 all broken at once` now. An app with an assembled installer changes
+  nothing: ReleaseKit's own specs hold that installer to each one broken alone.
+  One that keeps its own `install.sh` (`installer=own`) has only the one repair
+  checked, so one that notices some broken things and not others can pass; no
+  app keeps its own as this release is made.
 - **A gate records nothing with any of twelve more variables set, and no release
   or package runs then** ("A gate's record"), whatever the app names: those
   that change the gates or builds of every app that has such a thing, such as
@@ -5161,11 +5169,11 @@ fakes for `gh`, `curl`, `launchctl`, `lsregister`, `security` and `codesign`
 (which only shows and verifies). `gh` and `curl` serve the archive as the
 latest release, `curl` at the release's download URLs alone, so nothing
 reaches the network either way; check 3 requires the release run to fetch
-the way `--fetch` says, then deletes in turn the binary `--version-cmd` runs,
-its link, each helper and each of the archive's bundles, takes each helper's
-execute bit away, and puts an empty folder in that binary's place and each
-helper's, and requires the release run to put each back and
-the one after to be up to date (`RULES.md`, rule 6). `--certificate` makes every signature the fake
+the way `--fetch` says, then puts an empty folder in place of the binary
+`--version-cmd` runs and of each helper, deletes that binary's link and each
+of the archive's bundles, all at once, and requires one release run to put
+each back (`RULES.md`, rule 6, which says what ReleaseKit's own specs hold in
+its place). `--certificate` makes every signature the fake
 `codesign` shows have that certificate (DER, as
 `codesign --extract-certificates` writes it), and `--authority` shows each as
 signed by that name, `--verify` staying the real one's: an installer that

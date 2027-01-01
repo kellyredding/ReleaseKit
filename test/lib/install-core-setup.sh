@@ -146,10 +146,12 @@ logged() { grep -qxF -- "$1" "$h/hooks.log" || { sed 's/^/        /' "$h/hooks.l
 mode_of() { stat -f %Lp "$1"; }
 
 # The latest release of the installed commit, what runs a release install of it
-# into $h through a fake gh, and what a repair spec asks of each run: stage,
-# names, rearchive, releases, stamps, shapes, settled, previewed, mends and
-# refuses. The spec sets sh, its installer; h, the HOME; and whole, the shapes of
-# a whole install. Usage: install_core_release_setup
+# into $h, and what a repair spec asks of each run: stage, names, rearchive,
+# releases, stamps, shapes, settled, previewed, mends and refuses. Each installer is
+# a process of its own with its tools as functions, so the spec starts
+# lib/in-shell.sh before this; $releasing is a file of those it calls beside them,
+# and standing_in makes one with more. The spec sets sh, its installer; h, the HOME;
+# and whole, the shapes of a whole install. Usage: install_core_release_setup
 install_core_release_setup() {
   # The full archive with a helper, a second binary and an installed script that runs.
   full_archive "$rkt_tmp/full" one two
@@ -159,22 +161,27 @@ install_core_release_setup() {
   chmod 755 "$stage/skills/one/run.sh"
   ln -s SKILL.md "$stage/skills/one/README.md"
   rearchive
-  mkdir -p "$rkt_tmp/gh"
+  releasing="$rkt_tmp/releasing.sh"
+  # Signed ad hoc, as its binaries are, and no copy of the app running.
   {
-    echo '#!/bin/bash'
-    printf 'from=%q\n' "$rkt_tmp/full"
-    cat <<'FAKE'
-case "$1 $2" in
-  "auth status") exit 0 ;;
-  "release view") echo v0.0.2; exit 0 ;;
-  "release download")
-    while [ $# -gt 0 ]; do [ "$1" != --dir ] || cp "$from"/example-tool-darwin-arm64.tar.gz* "$2/"; shift; done
-    exit 0 ;;
-esac
-exit 1
-FAKE
-  } >"$rkt_tmp/gh/gh"
-  chmod +x "$rkt_tmp/gh/gh"
+    printf '%s\n' "$folder_forms"
+    rkt_text <<'EOF'
+gh() {
+  local rkt_f
+  case "$1 $2" in
+    "auth status") ;;
+    "release view") echo v0.0.2 ;;
+    "release download")
+      while [ "$1" != --dir ]; do shift; done
+      for rkt_f in example-tool-darwin-arm64.tar.gz example-tool-darwin-arm64.tar.gz.sha256; do cp "$rkt_tmp/full/$rkt_f" "$2/$rkt_f"; done ;;
+    *) return 1 ;;
+  esac
+}
+codesign() { echo "Signature=adhoc" >&2; }
+ps() { :; }
+awk() { :; }
+EOF
+  } >"$releasing"
   names=('RK_BINARIES="example-tool example-other"' 'RK_HELPERS="example-helper"' 'RK_INSTALLED_PATHS="skills lib/source.sh lib/never-staged.sh"')
 }
 # Usage: rearchive: the stage as it is now, as the latest release's archive
@@ -187,10 +194,9 @@ releases() {
   local script="$1"
   shift
   mkdir -p "$h"
-  rkt_run "$rkt_tmp" env -i HOME="$h" PATH="${first_on_path:-}$rkt_tmp/gh:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
-    bash "$script" --no-register "$@"
+  rkt_in_shell /bin/bash "$h" /usr/bin:/bin:/usr/sbin:/sbin "${stand_ins:-$releasing}" "$script" --no-register "$@"
 }
-stamps() { (cd "$h" && find . -exec stat -f '%N %i %Fm %Lp' {} +) | LC_ALL=C sort; }
+stamps() { rkt_tool listed '%N %i %Fm %Lp' "$h"; }
 
 # Builds signed with a stand-in release identity, ad hoc ones, and what installs
 # them into $h under $shell, each a person's own way: takes, released, typed. Each
@@ -318,7 +324,19 @@ holding() {
 
 # Each path, what it is, its mode and what a link names, so nothing is left
 # over and nothing is of another kind. Usage: shapes FOLDER
-shapes() { (cd "$1" && find . -exec stat -f '%N %HT %Lp %Y' {} +) | LC_ALL=C sort; }
+shapes() { rkt_tool listed '%N %HT %Lp %Y' "$1"; }
+# Whether the last output holds LINE, a whole line, and how many name a repair.
+# Usage: says_line LINE
+says_line() {
+  local line
+  while IFS= read -r line; do [ "$line" != "$1" ] || return 0; done <"$rkt_tmp/out"
+  return 1
+}
+repairs_said() {
+  local line n=0
+  while IFS= read -r line; do case "$line" in *"Repairs:"*) n=$((n + 1)) ;; esac; done <"$rkt_tmp/out"
+  echo "$n"
+}
 # The next release run says up to date and moves nothing. Usage: settled INSTALL-SH
 settled() {
   local before
@@ -334,7 +352,7 @@ previewed() {
   before="$(stamps)"
   releases "$sh" --preview
   rkt_check "$1 ($2): a preview says so, and changes nothing" \
-    eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_says "Preview only: nothing was changed." && test "$(stamps)" = "$before"'
+    eval 'test "$rkt_status" = 0 && says_line "$line" && rkt_says "Preview only: nothing was changed." && test "$(stamps)" = "$before"'
 }
 # Usage: mends WHAT PATH SAID: with PATH broken already, a release run says
 # "Repairs:   PATH (SAID)" once and leaves all as the first install did, and the
@@ -344,7 +362,7 @@ mends() {
   local line="  Repairs:   $h/$2 ($3)"
   releases "$sh"
   rkt_check "$1: a release run says so in one line, and installs" \
-    eval 'test "$rkt_status" = 0 && grep -qxF -- "$line" "$rkt_tmp/out" && test "$(grep -c "Repairs:" "$rkt_tmp/out")" = 1 \
+    eval 'test "$rkt_status" = 0 && says_line "$line" && test "$(repairs_said)" = 1 \
       && rkt_says "example-tool 0.0.2 (0123456789ac) is installed."'
   rkt_check "$1: put back, and then up to date with nothing moved" eval 'test "$(shapes "$h")" = "$whole" && settled "$sh"'
 }
@@ -357,5 +375,5 @@ refuses() {
   before="$(stamps)"
   releases "$sh" "$@"
   rkt_check "$what, ${1:-a release run}: refused, nothing changed" \
-    eval 'test "$rkt_status" = 1 && grep -qxF -- "$line" "$rkt_tmp/out" && rkt_not_says "Installed " && test "$(stamps)" = "$before"'
+    eval 'test "$rkt_status" = 1 && says_line "$line" && rkt_not_says "Installed " && test "$(stamps)" = "$before"'
 }

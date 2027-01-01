@@ -4,14 +4,20 @@
 # a release run mends it, says so in one line, and is up to date the next time;
 # --force and --from mend it too; and a sound record, however it is laid out, is
 # left alone. What is damaged is what the doctor calls so: fixtures/install-record
-# holds both to it (DoctorTests reads it too). The setup is
-# lib/install-core-setup.sh.
+# holds both to it (DoctorTests reads it too). Each installer runs with its tools as
+# functions (lib/in-shell.sh), but for plutil on what isn't plain JSON, which is the
+# real one's to judge. The setup is lib/install-core-setup.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-record-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 install_core_release_setup
@@ -32,7 +38,7 @@ echo "install-core.sh, an install record that is damaged, or isn't one"
 hooked_sh="$rkt_tmp/hooked.sh"
 assembled "$hooked_sh" "${names[@]}" 'rk_after_install() { rk_say "hook: first=$RK_FIRST_INSTALL previous=$RK_PREVIOUS_VERSION."; }'
 record=.example-tool/installed-manifest.json
-as_released() { cmp "$stage/manifest.json" "$h/$record"; }
+as_released() { cmp -s "$stage/manifest.json" "$h/$record"; }
 # Usage: record_mends WHAT SAID: with the record broken already, a release run
 # says so, and the release's own record is put back.
 record_mends() {
@@ -47,7 +53,7 @@ cp "$rkt_root/test/fixtures/install-record/damaged/cut-off-after-the-commit" "$h
 previewed "$record" damaged
 for f in "$rkt_root"/test/fixtures/install-record/sound/*; do
   cp "$f" "$h/$record"
-  rkt_check "a sound record, ${f##*/}: up to date, left as it is" eval 'settled "$sh" && cmp "$f" "$h/$record"'
+  rkt_check "a sound record, ${f##*/}: up to date, left as it is" eval 'settled "$sh" && cmp -s "$f" "$h/$record"'
 done
 
 # Where the doctor finds none to read, whatever is there: each put there by a
@@ -92,26 +98,25 @@ hooks_read damaged/cut-off-after-the-commit 0.0.2
 hooks_read damaged/bytes-after-it 0.0.2
 hooks_read sound/one-line 0.0.2
 hooks_read damaged/empty ""
-rkt_check "a record with no version to read: said unknown" grep -qxF "  Installed: unknown" "$rkt_tmp/out"
+rkt_check "a record with no version to read: said unknown" says_line "  Installed: unknown"
 
 # Where plutil can't answer, no record is judged, so none is mended forever.
-mkdir -p "$rkt_tmp/no-plutil" "$rkt_tmp/failing"
-printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
-chmod +x "$rkt_tmp/no-plutil/plutil"
+standing_in "$rkt_tmp/no-plutil.sh" "$releasing" <<<'plutil() { return 1; }'
 cp "$rkt_root/test/fixtures/install-record/damaged/cut-off-after-the-commit" "$h/$record"
-first_on_path="$rkt_tmp/no-plutil:"
+stand_ins="$rkt_tmp/no-plutil.sh"
 rkt_check "plutil can't answer: nothing is installed again for it" settled "$sh"
-first_on_path=""
+stand_ins=""
 releases "$sh" --force
 
 # An install that can't write the record leaves the one before it.
-printf '#!/bin/dash\ncase "$*" in *installed-manifest.json*) exit 1 ;; esac\nexec /bin/cp "$@"\n' >"$rkt_tmp/failing/cp"
-chmod +x "$rkt_tmp/failing/cp"
+standing_in "$rkt_tmp/no-record.sh" "$releasing" <<'EOF'
+cp() { case "$*" in *installed-manifest.json*) return 1 ;; esac; rkt_tool cp "$@"; }
+EOF
 cp "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"
-first_on_path="$rkt_tmp/failing:"
+stand_ins="$rkt_tmp/no-record.sh"
 releases "$sh" --force
-first_on_path=""
+stand_ins=""
 rkt_check "a record that can't be written: fails, the one before it whole" \
-  eval 'test "$rkt_status" != 0 && cmp "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"'
+  eval 'test "$rkt_status" != 0 && cmp -s "$rkt_root/test/fixtures/install-record/sound/one-line" "$h/$record"'
 
 rkt_done install-core-record-spec

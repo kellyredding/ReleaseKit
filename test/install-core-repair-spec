@@ -6,15 +6,20 @@
 # what isn't missing, a retired binary or a link of the person's own say, never
 # makes it install; and a folder that may be the person's, where a program or a
 # command's link goes, is refused by every install, with nothing changed. The
-# installer is a stand-in app's, assembled as bin/vendor assembles one, run
-# through a fake gh in a sandboxed HOME, so nothing is fetched. The setup is
-# lib/install-core-setup.sh.
+# installer is a stand-in app's, assembled as bin/vendor assembles one, run with its
+# tools as functions (lib/in-shell.sh) and a stand-in gh in a sandboxed HOME, so
+# nothing is fetched. The setup is lib/install-core-setup.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-repair-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
 # shellcheck source=SCRIPTDIR/lib/install-core-setup.sh
 . "$here/lib/install-core-setup.sh"
 
@@ -32,7 +37,7 @@ rkt_check "whole, one installed path never in the archive: up to date, nothing m
 whole="$(shapes "$h")"
 
 helper=.example-tool/bin/example-helper
-chmod a-x "$h/$helper"
+chmod 644 "$h/$helper"
 previewed "$helper" "can't be run"
 rm -f "${h:?}/${helper:?}"
 previewed "$helper" missing
@@ -47,7 +52,7 @@ done
 releases "$sh" --force
 for stuck in .example-tool/bin/example-helper .example-tool/bin/example-tool "$app/Contents/MacOS/Example" \
              .example-tool/skills/one/run.sh; do
-  chmod a-x "$h/$stuck"
+  chmod 644 "$h/$stuck"
   mends "$stuck with no execute bit" "$stuck" "can't be run"
 done
 ln -sfn "$rkt_tmp/nothing-here" "$h/.local/bin/example-tool"
@@ -125,21 +130,22 @@ installed="$h"
 h="$rkt_tmp/home-first"
 break_each
 releases "$sh"
+now="$(shapes "$h")"
 rkt_check "a first install: each replaced, then up to date" \
-  eval 'test "$rkt_status" = 0 && rkt_says "Installed: not installed" && test "$(shapes "$h" | sed "s|$h|$installed|")" = "$whole" && settled "$sh"'
+  eval 'test "$rkt_status" = 0 && rkt_says "Installed: not installed" && test "${now//"$h"/$installed}" = "$whole" && settled "$sh"'
 h="$installed"
 rkt_check "what each link reached is as it was, again" test "$(shapes "$theirs")" = "$theirs_before"
 
 # An install that fails making the new file ready leaves the folder there.
-mkdir -p "$rkt_tmp/failing"
-printf '#!/bin/dash\ncase "$*" in *example-helper*) exit 1 ;; esac\nexec /usr/bin/install "$@"\n' >"$rkt_tmp/failing/install"
-chmod +x "$rkt_tmp/failing/install"
+standing_in "$rkt_tmp/no-install.sh" "$releasing" <<'EOF'
+install() { case "$*" in *example-helper*) return 1 ;; esac; rkt_tool install "$@"; }
+EOF
 rm -f "${h:?}/${helper:?}"
 older_force "$h/$helper"
 before="$(shapes "$h/$helper")"
-first_on_path="$rkt_tmp/failing:"
+stand_ins="$rkt_tmp/no-install.sh"
 releases "$sh"
-first_on_path=""
+stand_ins=""
 rkt_check "a repair whose new file can't be made: fails, and the folder is still there" \
   eval 'test "$rkt_status" != 0 && test "$(shapes "$h/$helper")" = "$before"'
 releases "$sh" --force
@@ -186,38 +192,38 @@ rkt_check "a helper named .: fails, the bin folder as it was" eval 'test "$rkt_s
 echo "install-core.sh, an install missing nothing it put in place"
 
 releases "$sh" --force
-ln -sfn /usr/bin/true "$h/.local/bin/example-other"
+ln -sfn "$theirs/runs" "$h/.local/bin/example-other"
 rkt_check "a command's link the person pointed at something else that runs: up to date, the link theirs" \
-  eval 'settled "$sh" && test "$(readlink "$h/.local/bin/example-other")" = /usr/bin/true'
+  eval 'settled "$sh" && test "$(readlink "$h/.local/bin/example-other")" = "$theirs/runs"'
 releases "$sh" --force
 
 # A bundle whose program can't be read from its Info.plist has none to look for.
-mkdir -p "$rkt_tmp/no-plutil"
-printf '#!/bin/dash\nexit 1\n' >"$rkt_tmp/no-plutil/plutil"
-chmod +x "$rkt_tmp/no-plutil/plutil"
-first_on_path="$rkt_tmp/no-plutil:"
+standing_in "$rkt_tmp/no-plutil.sh" "$releasing" <<<'plutil() { return 1; }'
+stand_ins="$rkt_tmp/no-plutil.sh"
 rkt_check "a bundle whose program plutil can't name: up to date, not installed again" settled "$sh"
-first_on_path=""
+stand_ins=""
 
 # What the doctor sends a person to --force for (Doctor.swift's installAgain).
 # Usage: only_forced WHAT PATH COMMAND...: COMMAND run to damage PATH, an update
 # says up to date and leaves it, and --force puts back all the archive holds.
 as_shipped() {
-  diff -r "$stage/bin" "$h/.example-tool/bin" && diff -r "$stage/Example.app" "$h/Applications/Example.app" \
-    && diff "$stage/manifest.json" "$h/.example-tool/installed-manifest.json"
+  same_bytes "$stage/bin" "$h/.example-tool/bin" && same_bytes "$stage/Example.app" "$h/Applications/Example.app" \
+    && cmp -s "$stage/manifest.json" "$h/.example-tool/installed-manifest.json"
 }
+same_bytes() { test "$(rkt_tool listed '%N %HT %sum' "$1")" = "$(rkt_tool listed '%N %HT %sum' "$2")"; }
 only_forced() {
   local what="$1" path="$2"
   shift 2
   "$@" "$h/$path"
-  rkt_check "$what: up to date, and left as it is" eval 'settled "$sh" && ! as_shipped >/dev/null'
+  rkt_check "$what: up to date, and left as it is" eval 'settled "$sh" && ! as_shipped'
   releases "$sh" --force
   rkt_check "$what: --force puts it back" eval 'test "$rkt_status" = 0 && as_shipped && test "$(shapes "$h")" = "$whole"'
 }
 other_bytes() { printf 'more' >>"$1"; }
 bad_pin() {
-  awk '{ print } NR == 1 { print "  \"certificate_sha1\": \"not one\"," }' "$1" >"$1.new"
-  mv "$1.new" "$1"
+  local held
+  held="$(<"$1")"
+  printf '{\n  "certificate_sha1": "not one",%s\n' "${held#?}" >"$1"
 }
 only_forced "a program's bytes changed" .example-tool/bin/example-tool other_bytes
 only_forced "a helper's bytes changed" "$helper" other_bytes

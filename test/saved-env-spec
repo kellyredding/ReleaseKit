@@ -68,7 +68,10 @@ echo "saved-env: what is no pass"
 rkt_check "a folder with nothing written since: says so, since nothing was looked at" rkt_says "silent has nothing written since"
 rkt_check "a folder gone: says so" rkt_says "gone isn't there"
 rkt_check "a file it can't read: says so" rkt_says "couldn't read build/shut"
-# Each of those three fails by itself, with nothing found.
+# A value found fails by itself, and each of those three does with nothing found.
+looks build -- 'echo "$V" >build/text'
+rkt_check "a value found, with nothing else wrong: fails" \
+  eval 'test "$rkt_status" = 1 && found text && never_shown && rkt_says "looked at 1 files written in build"'
 looks clean -- 'echo clean >clean/clean'
 rkt_check "none holding it: passes, saying how many it looked at" \
   eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files written in clean" && rkt_says "none holds the environment"'

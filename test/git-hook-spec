@@ -4,8 +4,8 @@
 # decides is asked of the script itself, read by a fork of this shell with git's
 # answers given (asked), since a start of each program it calls, hundreds of
 # times over, was all this spec's time. Then git itself, in a throwaway
-# repository whose .githooks are what bin/vendor writes: real commits, a merge
-# and a push hold that git runs each hook and heeds it, and a worktree, a
+# repository whose .githooks are what bin/vendor writes: under each bash, real
+# commits, a merge and a push hold that git runs each hook and heeds it, and a worktree, a
 # stopped rebase and a range that it answers as the answers given do. The check for private details is a stand-in that
 # logs its words (disclosure-boundary-spec runs the real one through these
 # hooks). Then ReleaseKit's own hooks, and the README's account of all of it.
@@ -701,6 +701,29 @@ rkt_check "$with: ...and no other line" eval 'rest="${named//[!|]/}"; test "${#r
 
 # --- git itself ---------------------------------------------------------------
 
+# git starts each hook under the bash PATH has, so where a newer one is installed it
+# runs them. Its commit above shows one; these, that git heeds the other three there.
+if [ -z "$with_git" ]; then
+  echo "git-hook, the other hooks as git runs them ($with)"
+  fresh
+  commit --allow-empty -m "Fixed stuff"
+  rkt_check "$with: a message that breaks a rule: refused, in the kit's words, whole" eval 'stayed && whole "$message_line"'
+  rkt_git -C "$r" commit -q --allow-empty -m "fix: side"
+  echo "$began" >"$r/.git/refs/heads/development"
+  echo "ref: refs/heads/development" >"$r/.git/HEAD"
+  before="$began"
+  rkt_run "$r" git merge --no-ff --no-edit side
+  rkt_check "$with: a merge: refused by pre-merge-commit, in the kit's words, whole" eval 'stayed && whole "$merge_line"'
+  git -C "$r" merge --abort
+  git init -q --bare "$r.origin"
+  printf '%s\n' '[remote "origin"]' "  url = $r.origin" >>"$r/.git/config"
+  RKT_CHECK_FAILS=--push rkt_run "$r" git push -q origin side
+  rkt_check "$with: what the check finds in a push: refused, naming pre-push, nothing pushed" \
+    eval 'refused "pre-push: refused by the disclosure audit" && test ! -e "$r.origin/refs/heads/side"'
+  rkt_run "$r" git push -q origin side
+  rkt_check "$with: a clean push: goes through" eval 'passes && test -e "$r.origin/refs/heads/side"'
+fi
+
 if [ -n "$with_git" ]; then
   echo "git-hook, a commit git makes ($with)"
   fresh
@@ -821,6 +844,8 @@ if [ -n "$with_git" ]; then
     eval 'refused "pre-push: refused by the disclosure audit" && test ! -e "$r.origin/refs/heads/side"'
   rkt_check "$with: ...it is given the remote's name, and git's own lines on its input" \
     eval 'log="$(<"$RKT_CHECK_LOG")"; [[ $log == "--push origin$nl"*"${nl}refs/heads/side $side_at refs/heads/side "* ]]'
+  rkt_run "$r" git push -q origin side
+  rkt_check "$with: a clean push: goes through" eval 'passes && test -e "$r.origin/refs/heads/side"'
   echo "git-hook range, a real one ($with)"
   git -C "$r" rebase --abort
   fresh

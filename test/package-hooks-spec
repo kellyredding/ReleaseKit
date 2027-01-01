@@ -60,6 +60,10 @@ last_is() {
 preflight "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain"
 rkt_check "a component that isn't installed: refused, naming it and how to get it, the last line" \
   eval 'test "$rkt_status" = 1 && last_is "bin/package: this machine can'"'"'t build sample-tool: Xcode'"'"'s OtherKit component isn'"'"'t installed. Run: xcodebuild -downloadComponent OtherKit."'
+# A real package goes on to build where --preflight stops.
+package_in_shell "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain OtherKit" RKT_XCODE_HAS="MetalToolchain"
+rkt_check "...and a real package: refused in the same last line, nothing built" \
+  eval 'test "$rkt_status/$(builds)" = 1/0 && last_is "bin/package: this machine can'"'"'t build sample-tool: Xcode'"'"'s OtherKit component isn'"'"'t installed. Run: xcodebuild -downloadComponent OtherKit."'
 : >"$rkt_tmp/logs/xcodebuild"
 preflight "${xcode[@]}" RK_XCODE_COMPONENTS="MetalToolchain" RKT_XCODE_FAILS=1
 rkt_check "xcodebuild refusing to answer, a pass stamped: the preflight asks again, refused as not installed" \

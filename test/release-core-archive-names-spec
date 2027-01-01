@@ -11,9 +11,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-names-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -64,14 +65,13 @@ rkt_fake_swift "$fakebin"
 mkdir -p "$rkt_tmp/tmp"
 updating=("${signing[@]}" TMPDIR="$rkt_tmp/tmp")
 printf '%s\n' 'RK_HELPERS="releasekit-update"' >>"$app/install.app.sh"
-"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_assemble
 printf '%s\n' \
   'RK_UPDATE_INSTALLS="Updates ~/.sample-tool and Sample Viewer.app."' \
   'if [ -n "${RKT_PACKAGE_UPDATE:-}" ] && [ "${0##*/}" = package ]; then RK_UPDATE_COMMAND="$RKT_PACKAGE_UPDATE"; fi' \
   '[ -z "${RKT_OWN_LINE:-}" ] || rk_description_preamble() { echo "Later updates: \`sample-tool update\`."; }' \
   >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool ships releasekit-update"
-rkt_git -C "$app" push -q origin main
+rkt_landed "sample-tool ships releasekit-update"
 # Usage: described LINE...: the description holds just these paragraphs, a
 # line each, between the install steps and the notes.
 described() {
@@ -91,7 +91,8 @@ rkt_check "...and with no part of the app's own, after the install steps" \
 rkt_run "$app" "${updating[@]}" RKT_OWN_LINE=1 bin/release --dry-run
 rkt_check "an app whose own part still says it: said twice, and nothing refused" \
   eval 'test "$rkt_status" = 0 && described "Later updates: \`sample-tool update\`." "Later updates: \`sample-tool update\`."'
-rkt_run "$app" "${updating[@]}" RKT_PACKAGE_UPDATE="sample-tool --update" bin/release --fresh --dry-run
+rm -rf "${app:?}/dist"
+rkt_run "$app" "${updating[@]}" RKT_PACKAGE_UPDATE="sample-tool --update" bin/release --dry-run
 rkt_check "RK_UPDATE_COMMAND, set where only bin/package sees it: the command the description gives" \
   eval 'test "$rkt_status" = 0 && described "Sample Viewer 0.0.1 installs into ~/Applications." "Later updates: \`sample-tool --update\`."'
 # That dry run's archive, its update's command no longer text and its checksum

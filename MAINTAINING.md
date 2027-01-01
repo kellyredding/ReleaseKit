@@ -286,9 +286,10 @@ cases would fail every time.
   `bin/vendor`, and the `bin/check` and `bin/assemble` it writes, the same way, each
   script they start in a fork as new again, so a vendoring starts nothing where it
   started about 130 programs. What git says of the kit is asked once. It needs
-  `/bin/bash`, so the real runs are where the newer bash is held.
-  `test/vendor-assembled-spec` holds a copy made so, file for file, to one
-  `bin/vendor` makes as a program with every real tool.
+  `/bin/bash`; the newer bash runs these scripts where they are programs.
+  `test/vendor-assembled-spec` holds a copy made so, file for file, to the sample app
+  the specs keep (`rkt_sample_app`), which `bin/vendor` makes of this very tree as a
+  program with every real tool.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never
@@ -1121,8 +1122,9 @@ says how in its README commit.
   `claim` link to its pid: a run that finds it held builds in its own scratch
   folder, cold. The checksum holds the vendored `VERSION`, whose second line
   is the snapshot's commit, so any change to the working tree builds cold,
-  and the old folder is removed. `vendor-assembled-spec`'s build of the same
-  source is never kept: it builds cold offline every run.
+  and the old folder is removed. `forwarder-swift-spec`'s build of the same
+  source is never kept: it builds offline every run, after `ReleaseForward`'s and
+  in the same folder, which had nothing of it until then.
 - `bin/clean-env` starts with `#!/bin/bash -p`, and refuses to run without
   it: MEASURED (`/bin/bash` 3.2), a bash script loads `BASH_ENV`'s file before
   its first line, so one that changes `PATH` would change what the build is

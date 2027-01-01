@@ -8,16 +8,17 @@
 #
 # A spec, run by /bin/bash, sets rkt_tmp to a whole path with no link in it,
 # sources helpers.sh and vendor-setup.sh, then this, and calls rkt_vendor_start.
-# Each script is read and run whole, and so is each it starts, as new again. One
-# thing is left to a spec's real runs: which bash the first line finds.
+# Each script is read and run whole, and so is each it starts, as new again.
 #
 # Each tool knows the forms these scripts use, and starts the real one for any
-# other. vendor-assembled-spec holds a copy vendored so to a real bin/vendor's.
+# other. vendor-assembled-spec holds a copy vendored so to one bin/vendor makes as
+# a program, every tool the system's own.
 
 # shellcheck source=SCRIPTDIR/in-shell.sh
 . "$rkt_root/test/lib/in-shell.sh"
 # shellcheck source=SCRIPTDIR/in-fork.sh
 . "$rkt_root/test/lib/in-fork.sh"
+rkt_fork_keeps="$rkt_fork_keeps bash git env sort comm xargs "
 
 # The kit it vendors from is rkt_kit. What git says of it is asked for once for
 # each name in rkt_kit_is, so a spec that changes the kit gives it another, and is
@@ -28,11 +29,17 @@ rkt_vendor_start() {
   # A part is handed the file tools of the spec that started it, and bash 3.2 would
   # go on with those: each would then read the others' answers.
   exec 18>&- 19<&-
+  # What this machine says of itself, asked once for a spec and its parts.
+  if [ -n "${RKT_MACHINE:-}" ]; then
+    id() { echo "${RKT_MACHINE%% *}"; }
+    uname() { case "$1" in -s) set -- "${RKT_MACHINE#* }" ;; *) set -- "${RKT_MACHINE#* * }" ;; esac; echo "${1%% *}"; }
+    sw_vers() { echo "${RKT_MACHINE##* }"; }
+  fi
   rkt_in_fork_start
+  export RKT_MACHINE="$rkt_id $rkt_system $rkt_machine $rkt_macos"
   rkt_kit="$snapshot"
   rkt_kit_is=made
   rkt_git_kept="${RKT_GIT_SAID:-$rkt_tmp/git-said}"
-  rkt_fork_keeps="$rkt_fork_keeps bash git env sort comm xargs "
   mkdir -p "$rkt_tmp/git-said" "$rkt_tmp/openssl-said"
   rkt_vendor_tools
 }
@@ -44,6 +51,23 @@ rkt_vendor() {
 }
 # APP's vendored bin/check or bin/assemble, as rkt_vendor. Usage: rkt_vendored check|assemble APP
 rkt_vendored() { rkt_fork "$2" -- rkt_runs_wrapper "$2/vendor/ReleaseKit/bin/$1"; }
+# The same as the program it is, started by its first line, under whichever bash
+# that finds: each bash it becomes loads the same tools as functions (BASH_ENV).
+# Three programs, not forty. Usage: rkt_vendored_program check|assemble APP
+rkt_vendored_program() {
+  {
+    printf '%s\n' "$rkt_in_shell_given"
+    printf '%s=%q\n' rkt_root "$rkt_root" rkt_kit "$rkt_kit" rkt_kit_is "$rkt_kit_is" rkt_git_kept "$rkt_git_kept" rkt_fork_own "$rkt_fork_own" \
+      rkt_fork_dir "" rkt_umask "$rkt_umask"
+    printf '%s\n' 'rkt_program="$0"' '. "$rkt_root/test/lib/vendor-in-fork.sh"' rkt_in_shell_tools rkt_in_fork_tools rkt_vendor_tools
+  } >"$rkt_tmp/program-tools.sh"
+  rkt_run "$2" rkt_loading "$rkt_tmp/program-tools.sh" "vendor/ReleaseKit/bin/$1"
+  : >|"$rkt_waiting"
+}
+rkt_loading() {
+  export BASH_ENV="$1"
+  exec "$2"
+}
 
 # SCRIPT in this shell, which a script it starts is never in. Usage: rkt_runs SCRIPT [ARG]...
 rkt_runs() {
@@ -161,9 +185,6 @@ rkt_vendor_tools() {
   git() {
     local rkt_d rkt_f
     case "${1:-} ${3:-}" in
-      "-C ls-files")
-        if ! rkt_in_git "$2"; then echo "fatal: not a git repository (or any of the parent directories): .git" >&2; return 128; fi
-        rkt_real git "$@" ;;
       # bin/vendor asks these of a clean checkout at the very commit alone.
       "-C cat-file")
         if [ "$2 $4" = "$rkt_kit -e" ]; then [ -e "$2/${5#*:}" ]; else rkt_real git "$@"; fi ;;
@@ -234,7 +255,7 @@ rkt_vendor_tools() {
   }
   # By bytes alone, and quick for lines all but in order.
   sort() {
-    if [ "${LC_ALL:-}" != C ] || [ $# -gt 1 ] || [ "${1#-}" != "${1:-}" ]; then rkt_real sort "$@"; return; fi
+    case "${LC_ALL:-} $# ${1:-}" in "C 0 " | "C 1 "[!-]*) ;; *) rkt_real sort "$@"; return ;; esac
     if [ $# = 1 ]; then sort <"$1"; return; fi
     local rkt_l rkt_i rkt_all=()
     while IFS= read -r rkt_l || [ -n "$rkt_l" ]; do
@@ -300,6 +321,12 @@ rkt_vendor_tools() {
     rkt_one="$(<"$2")"
     [ -e "$3" ] || { echo "cmp: $3: No such file or directory" >&2; return 2; }
     rkt_fork_read "$3" && [ "$rkt_one"$'\n' = "$rkt_text" ]
+  }
+  # The reader of an app's build lines asks git itself, and ends 3 where git fails,
+  # as it does for an app in no repository.
+  /usr/bin/perl() {
+    if [ "$#${1:-}" = 3- ] && [ -d "$2" ] && ! rkt_in_git "$2"; then return 3; fi
+    rkt_real /usr/bin/perl "$@"
   }
   # Whether FILE is a certificate: the real one's answer, once for each file's bytes.
   /usr/bin/openssl() {

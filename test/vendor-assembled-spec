@@ -2,14 +2,15 @@
 # shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, and reads some names alone
 # bin/vendor and the vendored bin/check and bin/assemble, for an assembled
 # installer: what bin/vendor refuses and writes, what bin/check finds, the pin
-# written in, and the git hooks, as bin/check holds them. Then ReleaseUpdate's
-# vendored source, built by path with the network out of reach.
+# written in, and the git hooks, as bin/check holds them. What is built from the
+# vendored source is forwarder-swift-spec's and vendor-update-spec's.
 #
 # They run in forks of this shell, which start no program (lib/vendor-in-fork.sh),
-# so it is macOS's own bash. The part "programs" runs bin/vendor as itself, with
-# every real tool, and holds a fork's copy to it, file for file; bin/check runs so
-# once too, where it finds an edit. The parts run side by side (rkt_parts), each
-# this spec again with RKT_PART naming it, over one snapshot and one vendored copy.
+# so it is macOS's own bash. A fork's copy is held, file for file, to the one
+# bin/vendor makes of this very tree as a program with every real tool, which the
+# specs keep (rkt_sample_app); bin/check runs as a program once, where it finds an
+# edit. Two parts run side by side (rkt_parts), each this spec again with RKT_PART
+# naming it, over one snapshot and one vendored copy.
 set -euo pipefail
 here="$(cd "${0%/*}" && pwd)"
 if [ -n "${RKT_PARTS_DIR:-}" ]; then
@@ -27,6 +28,17 @@ fi
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
 . "$here/lib/vendor-setup.sh"
+if [ -z "${RKT_VENDORED:-}" ]; then
+  # Before the tools are functions. Should it not be made, the case about it fails.
+  export RKT_BY_PROGRAM="$rkt_tmp/by-program"
+  set +e
+  (
+    set -e
+    rkt_snapshot_for_app "$rkt_tmp/plain"
+    rkt_sample_app "$rkt_tmp/plain" "$RKT_BY_PROGRAM"
+  )
+  set -e
+fi
 # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
 . "$here/lib/vendor-in-fork.sh"
 rkt_vendor_start
@@ -38,7 +50,7 @@ if [ -z "${RKT_VENDORED:-}" ]; then
   rkt_vendor "$RKT_VENDORED" v0.0.0
 fi
 if [ -z "${RKT_PART:-}" ]; then
-  parts=(programs layout findings hooks by-path)
+  parts=(written findings)
   mkdir -p "$rkt_tmp/parts"
   (cd "$rkt_tmp/parts" && mkdir "${parts[@]/%/.files}")
   rkt_parts "$here/vendor-assembled-spec" "${parts[@]}"
@@ -48,19 +60,19 @@ fi
 app="$rkt_tmp/app"
 kit="$app/vendor/ReleaseKit"
 
-# What a folder holds: each path, its kind, mode, sum and link. Usage: all_in FOLDER
-all_in() { rkt_tool listed '%N %HT %Lp %sum %Y' "$1"; }
-
-# --- bin/vendor and bin/check as programs --------------------------------------
-
-part_programs() {
-echo "bin/vendor as a program, every tool the system's own"
-
-rkt_fresh_app "$app"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
-rkt_check "it vendors" rkt_has_line "bin/vendor: vendored ReleaseKit v0.0.0 into $app/vendor/ReleaseKit (installer=assembled)"
-rkt_check "...exiting 0" test "$rkt_status" = 0
-rkt_check "...and the app is, file for file, the one a fork vendors" test "$(all_in "$app")" = "$(all_in "$RKT_VENDORED")"
+# What APP holds, each path, its kind, mode, sum and link, and what its
+# SHA256SUMS says; but its repository, and VERSION's own bytes, which name the
+# commit it was vendored from. Usage: all_in APP
+all_in() {
+  local LC_ALL=C line sum file
+  while IFS= read -r line; do
+    case "$line" in
+      "./.git "* | ./.git/*) ;;
+      ./vendor/ReleaseKit/VERSION\ * | ./vendor/ReleaseKit/SHA256SUMS\ *) read -r file _ _ line _ <<<"$line"; echo "$file $line" ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done <<<"$(rkt_tool listed '%N %HT %Lp %sum %Y' "$1")"
+  while read -r sum file; do [ "$file" = VERSION ] || echo "$sum  $file"; done <"$1/vendor/ReleaseKit/SHA256SUMS"
 }
 
 # --- What bin/vendor refuses, and what it writes --------------------------------
@@ -115,8 +127,12 @@ summed() {
   for path; do [[ "$text" == *"  $path"$'\n'* ]] || { echo "        not listed: $path" >&2; return 1; }; done
 }
 
-part_layout() {
+part_written() {
 echo "bin/vendor"
+
+by_program="$(all_in "$RKT_BY_PROGRAM" || echo "none was made")"
+rkt_check "as a program, every tool the system's own, it vendors file for file what a fork does" \
+  test "$by_program" = "$(all_in "$RKT_VENDORED")" -a "$(head -1 "$RKT_BY_PROGRAM/vendor/ReleaseKit/VERSION")" = v0.0.0
 
 refused="$rkt_tmp/refused"
 rkt_fresh_app "$refused"
@@ -237,6 +253,7 @@ rkt_check "assembles install.sh: install.app.sh before install-core.sh" \
 rkt_check "assembles install.sh: ending in }" test "$(tail -1 "$app/install.sh")" = "}"
 rkt_vendored check "$app"
 rkt_check "bin/check passes on what bin/vendor wrote" test "$rkt_status" = 0
+git_hooks
 }
 
 # --- What bin/check finds ---------------------------------------------------------
@@ -277,7 +294,30 @@ linted() { cp "$app/install.sh" "$rkt_tmp/lint/$1.sh"; }
 # shellcheck disable=SC2329 # rkt_check calls it
 lints() { test "$rkt_status" = 0 || { test "$rkt_status" = 1 && rkt_not_says "In $1.sh line"; }; }
 
+# Whether COMMAND..., its input LINES, answers as the real one: the same words and
+# status. Usage: as_real LINES COMMAND...
+# shellcheck disable=SC2329 # rkt_check calls it
+as_real() {
+  local one two lines="$1"
+  shift
+  one="$("$@" <<<"$lines" 2>/dev/null; echo "$?")"
+  two="$(command "$@" <<<"$lines" 2>/dev/null; echo "$?")"
+  [ "$one" = "$two" ] || { printf '        %s\n' "$*" "a fork: $one" "the real one: $two" >&2; return 1; }
+}
+
 part_findings() {
+echo "the tools a fork answers, where no vendored copy shows it"
+
+cd "$rkt_tmp"
+printf '%s\n' "vendor-check: one" b "RK_RELEASE_SHA1=AB   # two" a a/b a-b "RK_RELEASE_SHA1=CD" >lines
+printf '%s\n' a a/b c "vendor-check: one" >others
+rkt_check "sed, over a file" eval 'as_real "" sed -n 2p lines && as_real "" sed -n "1,8{s/^RK_RELEASE_SHA1=\([^ ]*\) .*/\1/p;}" lines \
+  && as_real "" sed "s/^vendor-check: //" lines && as_real "" sed "s/^/bin\/vendor: /" lines'
+LC_ALL=C command sort lines >sorted
+rkt_check "sort, by bytes" test "$(LC_ALL=C sort lines)" = "$(<sorted)"
+LC_ALL=C rkt_check "comm, a line in one of two" as_real "" comm -13 others sorted
+cd "$here"
+
 echo "bin/check and bin/assemble"
 
 cp -R "$RKT_VENDORED" "$app"
@@ -285,8 +325,8 @@ mkdir -p "$rkt_tmp/lint"
 linted as-vendored
 cp "$kit/scripts/sign.sh" "$rkt_tmp/sign.sh"
 printf '# edited\n' >>"$kit/scripts/sign.sh"
-# As a program, every tool real: it finds the edit, and nothing else to say.
-rkt_run "$app" vendor/ReleaseKit/bin/check
+# As a program: it finds the edit, and nothing else to say.
+rkt_vendored_program check "$app"
 rkt_check "a vendored file edited: bin/check, a program, fails" test "$rkt_status" = 1
 rkt_check "...naming it, and it alone" \
   eval 'rkt_has_line "vendor-check: vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0'"'"'s" && test "$(rkt_lines_like "*" "$rkt_tmp/out")" = 2'
@@ -420,10 +460,9 @@ done
 
 # --- The git hooks ----------------------------------------------------------------
 
-part_hooks() {
+git_hooks() {
 echo "bin/vendor and bin/check: the git hooks"
 
-cp -R "$RKT_VENDORED" "$app"
 hooks=(pre-commit commit-msg pre-merge-commit pre-push)
 # The two lines of the hook NAME. Usage: two_lines NAME
 two_lines() {
@@ -514,55 +553,6 @@ rkt_vendored check "$app"
 rkt_check "...and passes" test "$rkt_status" = 0
 cp "$rkt_root/test/sample-app/releasekit.conf" "$app/releasekit.conf"
 hook_fails "the setting taken out, not vendored again: the missing hooks" "vendor-check: .githooks/pre-commit is missing"
-}
-
-# --- ReleaseUpdate by path, with the network out of reach --------------------
-
-part_by_path() {
-echo "ReleaseUpdate, built from the vendored source"
-
-cp -R "$RKT_VENDORED" "$app"
-update_pkg="$app/tools/example-update"
-mkdir -p "$update_pkg/Sources/example-update"
-cat >"$update_pkg/Package.swift" <<'EOF'
-// swift-tools-version: 6.0
-import PackageDescription
-
-let package = Package(
-    name: "example-update",
-    platforms: [.macOS(.v14)],
-    dependencies: [.package(path: "../../vendor/ReleaseKit")],
-    targets: [
-        .executableTarget(name: "example-update",
-                          dependencies: [.product(name: "ReleaseUpdate", package: "ReleaseKit")]),
-    ],
-    swiftLanguageModes: [.v5]
-)
-EOF
-cat >"$update_pkg/Sources/example-update/main.swift" <<'EOF'
-import Foundation
-import ReleaseUpdate
-
-let settings = UpdateSettings(command: "sample-tool update", repository: "example/sample-tool",
-                              assetName: "sample-tool-darwin-arm64.tar.gz",
-                              checkoutMarkers: ["bin/package", "install.sh"],
-                              installs: "Updates ~/.sample-tool and its command in ~/.local/bin.")
-exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
-EOF
-update_build="$rkt_tmp/update-build"
-rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
-rkt_check "the network is out of reach behind clean-env too" \
-  test "$(<"$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
-rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
-rkt_check "a package depending on vendor/ReleaseKit by path builds with the network out of reach" test "$rkt_status" = 0
-rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
-  test -z "$(command find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null)"
-rkt_check "...and pinning nothing by URL" eval 'test ! -f "$update_pkg/Package.resolved" || ! grep -qF "https://" "$update_pkg/Package.resolved"'
-rkt_run "$app" "$update_build/release/example-update" help
-rkt_check "what it built is the update command" \
-  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
-rkt_vendored check "$app"
-rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 }
 
 "part_${RKT_PART//-/_}"

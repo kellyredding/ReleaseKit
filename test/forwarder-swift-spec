@@ -6,7 +6,8 @@
 # as vendored, and passes the vendored test/forwarder. Then what that test
 # doesn't look at, the cases both fronts are held to
 # (lib/forwarder-front-cases.sh): what the app printed before it hands over, how
-# its own checks and ReleaseKit's exit together, and a bash that won't start.
+# its own checks and ReleaseKit's exit together, and a bash that won't start. Last,
+# a program built with ReleaseUpdate from the same copy, offline too.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
@@ -46,8 +47,6 @@ rkt_check "a program depending on vendor/ReleaseKit by path builds with the netw
 rkt_check "...with nothing of ReleaseUpdate's in its build" \
   eval 'test -n "$(find "$build" -name "ReleaseForward*" -print -quit)" && test -z "$(find "$build" -name "ReleaseUpdate*" -print -quit)"'
 rkt_check "...and no lock file for it" test ! -e "$app/tool/Package.resolved"
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "...and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 
 program="$build/release/example-tool"
 mkdir -p "$rkt_tmp/tmp"
@@ -62,5 +61,50 @@ echo "ReleaseForward: what both fronts do"
 
 front_app "$program"
 front_cases
+
+# Last, and in the folder the first build left, so what both need is built once:
+# the first must hold nothing of this library.
+echo "ReleaseUpdate: a program built with it, from the same vendor/ReleaseKit"
+
+mkdir -p "$app/tool/Sources/example-update"
+cat >"$app/tool/Package.swift" <<'EOF'
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "example-tool",
+    platforms: [.macOS(.v14)],
+    dependencies: [.package(path: "../vendor/ReleaseKit")],
+    targets: [
+        .executableTarget(name: "example-tool", dependencies: [.product(name: "ReleaseForward", package: "ReleaseKit")]),
+        .executableTarget(name: "example-update", dependencies: [.product(name: "ReleaseUpdate", package: "ReleaseKit")]),
+    ],
+    swiftLanguageModes: [.v5]
+)
+EOF
+cat >"$app/tool/Sources/example-update/main.swift" <<'EOF'
+import Foundation
+import ReleaseUpdate
+
+let settings = UpdateSettings(command: "sample-tool update", repository: "example/sample-tool",
+                              assetName: "sample-tool-darwin-arm64.tar.gz",
+                              checkoutMarkers: ["bin/package", "install.sh"],
+                              installs: "Updates ~/.sample-tool and its command in ~/.local/bin.")
+exit(await Updater(settings: settings).run(arguments: Array(CommandLine.arguments.dropFirst())))
+EOF
+rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
+rkt_check "the network is out of reach behind clean-env too" \
+  test "$(<"$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
+rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build" --product example-update
+rkt_check "a program depending on ReleaseUpdate by path builds with the network out of reach" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
+  test -z "$(find "$build/checkouts" "$build/repositories" -mindepth 1 2>/dev/null)"
+rkt_check "...and pinning nothing by URL" test ! -e "$app/tool/Package.resolved"
+rkt_run "$app" "$build/release/example-update" help
+rkt_check "what it built is the update command" \
+  eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "both built, and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 
 rkt_done forwarder-swift-spec

@@ -1,81 +1,79 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check, and each stand-in, is expanded when it runs
-# releasekit.mk's full-check and bin/full-check, run from a stand-in app's
-# vendor/ReleaseKit/ with tiny targets: the unit and app checks side by side,
-# then the install test once every one of them passed and recorded; a line
-# for each check with its time; a failing unit or app check stopping the
-# install test, a failing install test, each exiting non-zero; a clean
-# tree's records trusted, an amended commit's too, never a tree with changes
-# (gate-record-spec holds what a record is trusted for); make's options to
-# full-check reaching no check; the keychain guard
-# around it; and
-# the refusals, in plain words. Nothing signs, and HOME is a sandbox, where
-# the records go.
+# shellcheck disable=SC2016,SC2034 # each eval'd check, and each stand-in, is expanded when it runs
+# releasekit.mk's full-check and bin/full-check, run from a small app's
+# vendor/ReleaseKit/ (lib/gate-app.sh) with tiny targets. Through real makes: the
+# unit and app checks side by side, then the install test once every one of them
+# passed and recorded; each check trusting its record the next time; the keychain
+# guard around it; make's options to full-check reaching no check; and no record of
+# a check that make, or the shell, gave a variable, whatever else they blanked. Then
+# bin/full-check itself, its tools functions of its shell (lib/in-shell.sh) and make
+# one too: an amended commit's records trusted, never a tree with changes
+# (gate-record-spec holds what a record is trusted for); a failing unit or app check
+# stopping the install test, a failing install test, each exiting 1; and the
+# refusals, in plain words. Nothing signs, and HOME is a sandbox, where the records go.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-full-check-spec.XXXXXX")"
-# Resolved, as make's own folder is, which a gate's record holds to the app's.
-rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/gate-app.sh
+. "$here/lib/gate-app.sh"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-full-check-spec.XXXXXX")"
+trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# Resolved, as make's own folder is, which a gate's record holds to the app's.
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
 
 rkt_sandbox_home
+rkt_in_shell_start
+mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/pipes"
 rkt_fake_shellcheck "$rkt_tmp/tools"
-export PATH="$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin"
-unset RK_GATE_ROOT RK_GATE_START RK_GATE_ENVIRONMENT MAKELEVEL MAKEFLAGS MFLAGS
+export PATH="$rkt_tmp/own-rm:$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp"
+unset MAKELEVEL MAKEFLAGS MFLAGS CRYSTAL_PATH SHELL
 
-# The stand-in app: the kit's scripts, the runner and the guard where
-# bin/vendor puts them, a bin/package that only says a toolchain, and a
-# Makefile whose checks are the stand-ins below, all committed.
 app="$rkt_tmp/app"
-mkdir -p "$app/vendor/ReleaseKit/bin" "$app/bin" "$rkt_tmp/tmp"
-cp -R "$rkt_root/scripts" "$app/vendor/ReleaseKit/"
-cp "$rkt_root/bin/full-check" "$rkt_root/bin/keychain-list-guard" "$app/vendor/ReleaseKit/bin/"
-cp "$rkt_root/releasekit.mk" "$app/vendor/ReleaseKit/"
-printf '%s\n' '#!/bin/dash' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
-chmod +x "$app/bin/package"
-printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' \
-  'RK_FULL_CHECK_UNIT = unit-a unit-b' 'RK_FULL_CHECK_APP = app-a' 'RK_FULL_CHECK_INSTALL = install-a' '' \
+rkt_gate_app "$app" 'RK_FULL_CHECK_UNIT = unit-a unit-b' 'RK_FULL_CHECK_APP = app-a' 'RK_FULL_CHECK_INSTALL = install-a' '' \
   '.PHONY: unit-a unit-b app-a install-a' \
   'unit-a:' '	@"$(RKT_JOB)" unit-a' '	@$(RK_GATE_PASSED)' \
   'unit-b:' '	@"$(RKT_JOB)" unit-b' '	@$(RK_GATE_PASSED)' \
   'app-a:' '	@"$(RKT_JOB)" app-a' '	@$(RK_GATE_PASSED)' \
-  'install-a:' '	@"$(RKT_INSTALL)" install-a' >"$app/Makefile"
-rkt_git -C "$app" init -q
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "a stand-in app"
-head_commit="$(git -C "$app" rev-parse HEAD)"
+  'install-a:' '	@"$(RKT_INSTALL)" install-a'
+head_line="$(git -C "$app" rev-parse HEAD 'HEAD^{tree}')"
+head_commit="${head_line%%$'\n'*}" head_tree="${head_line#*$'\n'}"
 store="$HOME/Library/Caches/ReleaseKit/gate-records"
-tree_records="$store/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')"
+tree_records="$store/trees/$head_tree"
 
-# A unit or app check: notes it started, fails at once when RKT_FAILS names
-# it, else waits until every check of RKT_TOGETHER has started (so they pass
-# only side by side; 30 s at most, against a hang), then notes it ended.
+# A unit or app check: notes it started, and fails at once when RKT_FAILS names it.
+# With RKT_MEETS set, it tells each of the others that it is here and waits to hear
+# the same from both, so they pass only side by side. Each has a pipe, which the spec
+# holds open, so a word waits there for its reader; ten minutes end a wait for one
+# that never comes. Then it notes it ended.
+mkfifo "$rkt_tmp/pipes/unit-a" "$rkt_tmp/pipes/unit-b" "$rkt_tmp/pipes/app-a"
+exec 10<>"$rkt_tmp/pipes/unit-a" 11<>"$rkt_tmp/pipes/unit-b" 12<>"$rkt_tmp/pipes/app-a"
 cat >"$rkt_tmp/job" <<'EOF'
 #!/bin/bash
 set -eu
 echo "$1 started" >>"$RKT_RUNS"
 case " ${RKT_FAILS:-} " in *" $1 "*) echo "$1's own words as it fails"; exit 3 ;; esac
-deadline=$((SECONDS + 30))
-for other in $RKT_TOGETHER; do
-  until grep -qx "$other started" "$RKT_RUNS"; do
-    [ "$SECONDS" -lt "$deadline" ] || { echo "$1 timed out waiting for $other to start" >>"$RKT_RUNS"; exit 1; }
-    sleep 0.1
+if [ -n "${RKT_MEETS:-}" ]; then
+  for other in unit-a unit-b app-a; do [ "$other" = "$1" ] || echo here >"$RKT_PIPES/$other"; done
+  for _ in 1 2; do
+    read -r -t 600 _ <"$RKT_PIPES/$1" || { echo "$1 timed out waiting for the others to start" >>"$RKT_RUNS"; exit 1; }
   done
-done
+fi
 echo "$1 ended" >>"$RKT_RUNS"
 EOF
 # The install test: notes how many checks had ended when it started, and
 # whether unit-a's record was there to trust; changes the keychain list with
-# RKT_SPOILS; fails when RKT_FAILS names it.
+# RKT_SPOILS.
 cat >"$rkt_tmp/install" <<'EOF'
 #!/bin/bash
 set -eu
-echo "$1 started after $(grep -c ' ended$' "$RKT_RUNS" || true) ended" >>"$RKT_RUNS"
+ended=0
+while read -r line; do case "$line" in *" ended") ended=$((ended + 1)) ;; esac; done <"$RKT_RUNS"
+echo "$1 started after $ended ended" >>"$RKT_RUNS"
 if vendor/ReleaseKit/scripts/gate-record --has unit-a; then echo "$1 found unit-a's record" >>"$RKT_RUNS"; fi
 [ -z "${RKT_SPOILS:-}" ] || echo "$HOME/Library/Keychains/another.keychain-db" >>"$RKT_LIST"
-case " ${RKT_FAILS:-} " in *" $1 "*) echo "$1's own words as it fails"; exit 4 ;; esac
 EOF
 # security for the guard: the search list is a file, the login keychain first.
 cat >"$rkt_tmp/security" <<'EOF'
@@ -85,7 +83,7 @@ while IFS= read -r kc; do printf '    "%s"\n' "$kc"; done <"$RKT_LIST"
 EOF
 chmod +x "$rkt_tmp/job" "$rkt_tmp/install" "$rkt_tmp/security"
 export RKT_JOB="$rkt_tmp/job" RKT_INSTALL="$rkt_tmp/install" RKT_RUNS="$rkt_tmp/runs" RKT_LIST="$rkt_tmp/list" \
-  RKT_TOGETHER="unit-a unit-b app-a" RK_GUARD_SECURITY="$rkt_tmp/security" TMPDIR="$rkt_tmp/tmp"
+  RKT_PIPES="$rkt_tmp/pipes" RK_GUARD_SECURITY="$rkt_tmp/security"
 
 # Usage: full_check [VAR=VALUE]... [MAKE-WORD]...: make full-check in the app,
 # with what each check did noted afresh, and the keychain list reset.
@@ -97,141 +95,195 @@ full_check() {
     vars+=("$1")
     shift
   done
-  rkt_run "$app" env ${vars[@]+"${vars[@]}"} make "$@" full-check
+  rkt_run_held "$app" env ${vars[@]+"${vars[@]}"} make "$@" full-check
+}
+# FILE's text, each line set in, and a failure. Usage: shown FILE
+shown() {
+  local line
+  while IFS= read -r line; do echo "        $line" >&2; done <"$1"
+  return 1
 }
 # What the checks noted holds LINE once. Usage: ran LINE
-ran() { test "$(grep -cxF -- "$1" "$RKT_RUNS")" = 1 || { sed 's/^/        /' "$RKT_RUNS" >&2; return 1; }; }
-not_ran() { ! grep -qF -- "$1" "$RKT_RUNS" || { sed 's/^/        /' "$RKT_RUNS" >&2; return 1; }; }
-# The summary's line for NAME is WORDS. Usage: summary_says NAME WORDS
-summary_says() {
-  grep -qE "^    $1 +$2\$" "$rkt_tmp/out" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+ran() {
+  local line n=0
+  while IFS= read -r line; do [ "$line" != "$1" ] || n=$((n + 1)); done <"$RKT_RUNS"
+  [ "$n" = 1 ] || shown "$RKT_RUNS"
 }
-# The summary, from its heading on, and its line for the whole run, the first
-# after its lines for each check (make's own line about a failure comes after).
-summary() { sed -n '/^==> Every check, and how it ended:$/,$p' "$rkt_tmp/out"; }
-last_line() { summary | sed 1d | grep -v '^    ' | head -n 1; }
-no_logs_left() { test -z "$(find "$rkt_tmp/tmp" -maxdepth 1 -name 'releasekit-full-check.*' | head -1)"; }
+not_ran() { [[ "$(<"$RKT_RUNS")" != *"$1"* ]] || shown "$RKT_RUNS"; }
+# The summary, after its heading, a line each.
+summary() {
+  local said heading=$'\n==> Every check, and how it ended:\n'
+  said=$'\n'"$(<"$rkt_tmp/out")"
+  case "$said" in *"$heading"*) printf '%s\n' "${said#*"$heading"}" ;; esac
+}
+# The summary's line for NAME is like REGEX. Usage: summary_says NAME REGEX
+summary_says() {
+  local line
+  while IFS= read -r line; do [[ ! "$line" =~ ^\ \ \ \ $1\ +$2$ ]] || return 0; done <<<"$(summary)"
+  shown "$rkt_tmp/out"
+}
+# The names it gives, in its order.
+summary_names() { local name rest; while IFS= read -r rest; do case "$rest" in "    "*) read -r name _ <<<"$rest"; printf '%s ' "$name" ;; esac; done <<<"$(summary)"; }
+# Its line for the whole run, the first after its lines for each check (make's own
+# line about a failure comes after).
+last_line() {
+  local line
+  while IFS= read -r line; do case "$line" in "    "*) ;; *) echo "$line"; return 0 ;; esac; done <<<"$(summary)"
+}
+# Usage: last_says REGEX
+last_says() { [[ "$(last_line)" =~ ^$1$ ]] || shown "$rkt_tmp/out"; }
+plain_words() { [[ "$(summary)" != *exit* ]] || shown "$rkt_tmp/out"; }
+before="passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again"
+trusting="==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make unit-a, make unit-b, make app-a"
 
 echo "make full-check: every check passing"
 
-full_check
-rkt_check "passes" test "$rkt_status" = 0
+full_check RKT_MEETS=1
+rkt_check "passes" eval 'test "$rkt_status" = 0 || shown "$rkt_tmp/out"'
 rkt_check "the unit and app checks ran side by side, each waiting on the others' start" \
   eval 'ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended" && not_ran "timed out"'
 rkt_check "says what it runs side by side" rkt_says "==> The unit and app checks, side by side: make unit-a unit-b app-a"
 rkt_check "each gate it ran recorded on the clean commit, by the gate's own last line" \
   test -f "$tree_records/unit-a" -a -f "$tree_records/unit-b" -a -f "$tree_records/app-a"
-rkt_check "the install test once, after all three had ended" \
-  eval 'test "$(grep -c "^install-a started" "$RKT_RUNS")" = 1 && ran "install-a started after 3 ended"'
+rkt_check "the install test once, after all three had ended" ran "install-a started after 3 ended"
 rkt_check "the install test after their records, so it trusts what they covered" ran "install-a found unit-a's record"
 rkt_check "says the install test comes next" rkt_says "==> Then the install test: make install-a"
 rkt_check "the summary: each check with its time" \
   eval 'summary_says unit-a "passed in [0-9]+ s" && summary_says unit-b "passed in [0-9]+ s" \
     && summary_says app-a "passed in [0-9]+ s" && summary_says install-a "passed in [0-9]+ s"'
-rkt_check "the summary: in the order the app named them" \
-  test "$(summary | sed -n 's/^    \([a-z-]*\) .*/\1/p' | tr '\n' ' ')" = "unit-a unit-b app-a install-a "
-rkt_check "the summary: its last line, for the whole run" eval 'last_line | grep -qx "4 checks passed in [0-9]* s"'
-rkt_check "the summary: plain words, no exit status" eval 'test "$(summary | grep -c exit)" = 0'
-rkt_check "no log folder left" no_logs_left
+rkt_check "the summary: in the order the app named them" test "$(summary_names)" = "unit-a unit-b app-a install-a "
+rkt_check "the summary: its last line, for the whole run" last_says "4 checks passed in [0-9]+ s"
+rkt_check "the summary: plain words, no exit status" plain_words
+rkt_check "no log folder left" eval '! compgen -G "$TMPDIR/releasekit-full-check.*" >/dev/null'
 rkt_check "the tree as it was" test -z "$(git -C "$app" status --porcelain)"
 
-echo "make full-check: a clean commit's records"
+echo "make full-check: a clean commit's records, and the keychain guard"
 
-full_check
-rkt_check "again on the same clean commit: passes" test "$rkt_status" = 0
-rkt_check "...trusting each gate's record, saying so" \
-  rkt_says "==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make unit-a, make unit-b, make app-a"
+full_check RKT_SPOILS=1
+rkt_check "again on the same clean commit: trusting each gate's record, saying so" rkt_says "$trusting"
 rkt_check "...running none of them" eval 'not_ran "unit-a started" && not_ran "unit-b started" && not_ran "app-a started"'
 rkt_check "...the install test, which keeps no record, run again" ran "install-a started after 0 ended"
 rkt_check "...the summary saying which were trusted, and the commit they passed on" \
-  eval 'summary_says unit-a "passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again" \
-    && summary_says install-a "passed in [0-9]+ s"'
-rkt_git -C "$app" commit -q --amend -m "a stand-in app, amended"
-full_check
-rkt_check "the commit amended, the same tree: passes, trusting each gate's record" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Passed before, on this same tree (commit ${head_commit:0:12}), so not run again: make unit-a, make unit-b, make app-a" \
-    && not_ran "unit-a started"'
-rkt_check "...the summary naming the commit they passed on, not this one" \
-  summary_says unit-b "passed before, on this same tree \\(commit ${head_commit:0:12}\\): not run again"
-rkt_git -C "$app" reset -q --hard "$head_commit"
-: >"$app/untracked"
-full_check
-rkt_check "a tree with changes: no record trusted, every check run" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "Passed before" && ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended"'
-rm -f "${app:?}/untracked"
-
-echo "make full-check: the keychain guard"
-
-full_check RKT_SPOILS=1
-rkt_check "a check that changes the keychain search list: fails, saying so" \
+  eval 'summary_says unit-a "$before" && summary_says install-a "passed in [0-9]+ s" && last_says "4 checks passed in [0-9]+ s"'
+rkt_check "a check that changed the keychain search list: fails, saying so" \
   eval 'test "$rkt_status" != 0 && rkt_says "keychain-list-guard: the keychain search list changed while"'
 
-echo "make full-check: a failing check"
+echo "bin/full-check: what it trusts"
 
-# With the other three trusted from their records, so only it runs.
-full_check RKT_FAILS=install-a
-rkt_check "a failing install test: exits non-zero, the summary showing it" \
-  eval 'test "$rkt_status" != 0 && ran "install-a started after 0 ended" && summary_says install-a "FAILED in [0-9]+ s" \
-    && last_line | grep -q "^1 of 4 checks failed in [0-9]* s: install-a. Logs: "'
-
-rm -rf "${store:?}"
-full_check RKT_FAILS=unit-b
-rkt_check "a failing unit check: exits non-zero" test "$rkt_status" != 0
-rkt_check "...the install test never run" not_ran "install-a started"
-rkt_check "...the other checks run to their end" eval 'ran "unit-a ended" && ran "app-a ended"'
-rkt_check "...the summary shows it failed, and the install test not run" \
-  eval 'summary_says unit-b "FAILED in [0-9]+ s" && summary_says install-a "not run, since a check before it failed"'
-# shellcheck disable=SC2034 # read by the eval'd check below
-logs="$(last_line | sed -n 's/.*Logs: //p')"
-rkt_check "...its last line names it and keeps its log" \
-  eval 'last_line | grep -qx "1 of 4 checks failed in [0-9]* s: unit-b. Logs: $rkt_tmp/tmp/releasekit-full-check\..*" \
-    && grep -qx "unit-b'"'"'s own words as it fails" "$logs/unit-b.log"'
-rkt_check "...no record of it" test ! -e "$tree_records/unit-b"
-rkt_check "...the summary in plain words" eval 'test "$(summary | grep -c exit)" = 0'
-rm -rf "${store:?}"
-full_check RKT_FAILS=app-a
-rkt_check "a failing app check: exits non-zero, the install test never run" \
-  eval 'test "$rkt_status" != 0 && not_ran "install-a started" && summary_says app-a "FAILED in [0-9]+ s" \
-    && summary_says install-a "not run, since a check before it failed"'
-rm -rf "${store:?}"
-full_check RKT_FAILS=unit-b -i
-rkt_check "make -i full-check: the checks still run as their Makefile says, a failure failing" \
-  eval 'not_ran "install-a started" && summary_says unit-b "FAILED in [0-9]+ s" && rkt_not_says "unit-a passed on"'
-rkt_run "$app" env MAKEFLAGS=RKT_ANY=one make full-check
-rkt_check "a variable in MAKEFLAGS, which make exports to every check: each passes, and none is recorded" \
-  eval 'test "$rkt_status" = 0 && summary_says unit-a "passed in [0-9]+ s" && test ! -e "$tree_records"'
-# What full-check's checks go by, blanked by its own name as the variable is given.
-for blanked in "MAKEFLAGS=RK_GATE_GIVEN= RKT_ANY=one" "RK_GATE_GIVEN=|MAKEFLAGS=e RKT_ANY=one" \
-  "RK_GATE_ENVIRONMENT=|MAKEFLAGS=e|SPEC_SPLIT=0%4"; do
-  IFS='|' read -r -a vars <<<"$blanked"
-  rkt_run "$app" env "${vars[@]}" make full-check
-  rkt_check "...$blanked: the same" \
-    eval 'test "$rkt_status" = 0 && summary_says unit-a "passed in [0-9]+ s" && test ! -e "$tree_records"'
-done
-rkt_run "$app" env RKT_FAILS=unit-a "$BASH" vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a --install install-a
-rkt_check "run as itself, under this spec's bash: a failure exits 1" eval 'test "$rkt_status" = 1 && summary_says unit-a "FAILED in [0-9]+ s"'
-
-for option in n t i; do
-  rm -rf "${store:?}"
+# The checks, and git's answers, as functions of its own shell: a check notes it
+# started and ended, and any option of make's it was given, or fails as RKT_FAILS has it.
+IFS= read -r -d '' stand_ins <<'EOF' || true
+make() {
+  echo "$2 started" >>"$RKT_RUNS"
+  [ -z "${MAKEFLAGS+set}${MFLAGS+set}" ] || echo "$2 was given make's options" >>"$RKT_RUNS"
+  case " ${RKT_FAILS:-} " in *" $2 "*) echo "$2's own words as it fails"; return 3 ;; esac
+  echo "$2 ended" >>"$RKT_RUNS"
+}
+git() {
+  case "$*" in
+    *"rev-parse -q --verify HEAD^{commit}") echo "$given_commit" ;;
+    *"rev-parse -q --verify HEAD^{tree}") echo "$given_tree" ;;
+    *"status --porcelain --untracked-files=normal") [ -z "$given_changes" ] || echo "?? untracked" ;;
+    *) rkt_real git "$@" ;;
+  esac
+}
+EOF
+# Usage: itself [NAME=VALUE]... [-- OPTION...]: bin/full-check in that shell, under
+# RKT_SHELL (/bin/bash), by default with the app's checks.
+itself() {
+  local options=(--unit "unit-a unit-b" --app app-a --install install-a)
   : >"$RKT_RUNS"
-  rkt_run "$app" env MAKEFLAGS="$option" RKT_FAILS=unit-a vendor/ReleaseKit/bin/full-check --unit "unit-a unit-b" --app app-a
-  rkt_check "run as itself, MAKEFLAGS=$option in the shell: every check still run, a failure failing" \
-    eval 'test "$rkt_status" = 1 && ran "unit-b ended" && summary_says unit-a "FAILED in [0-9]+ s"'
+  {
+    printf 'export RKT_RUNS=%q\ngiven_commit=%q given_tree=%q given_changes=""\n' "$RKT_RUNS" "$head_commit" "$head_tree"
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do
+      printf 'export %s=%q\n' "${1%%=*}" "${1#*=}"
+      shift
+    done
+    printf '%s' "$stand_ins"
+  } >"$rkt_tmp/case.sh"
+  [ $# -eq 0 ] || { shift; options=("$@"); }
+  rkt_in_shell "${RKT_SHELL:-/bin/bash}" "$HOME" "$PATH" "$rkt_tmp/case.sh" "$app/vendor/ReleaseKit/bin/full-check" "${options[@]}"
+}
+itself given_commit=0123456789012345678901234567890123456789
+rkt_check "the commit amended, the same tree: passes, trusting each gate's record" \
+  eval 'test "$rkt_status" = 0 && rkt_says "$trusting" && not_ran "unit-a started" && ran "install-a ended"'
+rkt_check "...the summary naming the commit they passed on, not this one" summary_says unit-b "$before"
+itself given_changes=yes
+rkt_check "a tree with changes: no record trusted, every check run" \
+  eval 'test "$rkt_status" = 0 && rkt_not_says "Passed before" && ran "unit-a ended" && ran "unit-b ended" && ran "app-a ended"'
+
+echo "bin/full-check: a failing check"
+
+itself RKT_FAILS=install-a
+rkt_check "a failing install test: exits 1, the summary showing it" \
+  eval 'test "$rkt_status" = 1 && not_ran "unit-a started" && summary_says install-a "FAILED in [0-9]+ s" \
+    && last_says "1 of 4 checks failed in [0-9]+ s: install-a\. Logs: .*"'
+
+# A shell's own MAKEFLAGS could have every check pass unrun (n, t) or failing (i).
+for RKT_SHELL in /bin/bash "$BASH"; do
+  itself given_changes=yes MAKEFLAGS=n MFLAGS=-n RKT_FAILS=unit-b
+  rkt_check "$RKT_SHELL, a failing unit check: exits 1" eval 'test "$rkt_status" = 1 || shown "$rkt_tmp/out"'
+  rkt_check "...the install test never run" not_ran "install-a started"
+  rkt_check "...the other checks run to their end, none given the options in the shell's MAKEFLAGS" \
+    eval 'ran "unit-a ended" && ran "app-a ended" && not_ran "make'"'"'s options"'
+  rkt_check "...the summary shows it failed, and the install test not run" \
+    eval 'summary_says unit-b "FAILED in [0-9]+ s" && summary_says install-a "not run, since a check before it failed"'
+  logs="$(last_line)"
+  logs="${logs#*Logs: }"
+  rkt_check "...its last line names it and keeps its log" \
+    eval 'last_says "1 of 4 checks failed in [0-9]+ s: unit-b\. Logs: $rkt_tmp/tmp/releasekit-full-check\..*" \
+      && test "$(<"$logs/unit-b.log")" = "unit-b'"'"'s own words as it fails"'
+  rkt_check "...the summary in plain words" plain_words
 done
+RKT_SHELL=/bin/bash
+itself given_changes=yes RKT_FAILS=app-a
+rkt_check "a failing app check: exits 1, the install test never run" \
+  eval 'test "$rkt_status" = 1 && not_ran "install-a started" && summary_says app-a "FAILED in [0-9]+ s" \
+    && summary_says install-a "not run, since a check before it failed"'
 
-echo "make full-check: refusals"
+echo "bin/full-check: refusals"
 
-full_check RK_FULL_CHECK_UNIT= RK_FULL_CHECK_APP= RK_FULL_CHECK_INSTALL=
-rkt_check "no checks named: refused, saying what to set" \
-  eval 'test "$rkt_status" != 0 && rkt_says "full-check: the app names no check to run: set RK_FULL_CHECK_UNIT, RK_FULL_CHECK_APP and RK_FULL_CHECK_INSTALL in its Makefile"'
-full_check RK_FULL_CHECK_INSTALL=unit-a
-rkt_check "a check named twice: refused, running nothing" \
-  eval 'test "$rkt_status" != 0 && rkt_says "full-check: unit-a is named twice; each check runs once" && test ! -s "$RKT_RUNS"'
-rkt_run "$app" vendor/ReleaseKit/bin/full-check --unit "unit-a a/b"
+itself -- --unit "" --app "" --install ""
+rkt_check "no checks named: refused, 2, saying what to set" \
+  eval 'test "$rkt_status" = 2 && rkt_says "full-check: the app names no check to run: set RK_FULL_CHECK_UNIT, RK_FULL_CHECK_APP and RK_FULL_CHECK_INSTALL in its Makefile"'
+itself -- --unit "unit-a unit-b" --app app-a --install unit-a
+rkt_check "a check named twice: refused, 2, running nothing" \
+  eval 'test "$rkt_status" = 2 && rkt_says "full-check: unit-a is named twice; each check runs once" && test ! -s "$RKT_RUNS"'
+itself -- --unit "unit-a a/b"
 rkt_check "a word that can't name a target: refused, 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "full-check: \"a/b\" can'"'"'t name a make target"'
-rkt_run "$app" vendor/ReleaseKit/bin/full-check --units unit-a
+itself -- --units unit-a
 rkt_check "an option it doesn't know: its usage, 2" \
   eval 'test "$rkt_status" = 2 && rkt_says "usage: full-check --unit \"TARGET...\" --app \"TARGET...\" --install \"TARGET...\""'
+
+echo "make full-check: what make was told"
+
+rm -rf "${store:?}"
+full_check RKT_FAILS=unit-b -i
+rkt_check "make -i full-check: the checks still run as their Makefile says, a failure failing, and none recorded" \
+  eval 'not_ran "install-a started" && ran "unit-a ended" && summary_says unit-b "FAILED in [0-9]+ s" && test ! -e "$tree_records"'
+
+# An app of one check, which does nothing but end with its record. Its checks no
+# longer have make's own options to go by, so they go by the two lists releasekit.mk
+# hands them, which a shell can blank by name.
+only="$rkt_tmp/only"
+rkt_gate_app "$only" 'RK_FULL_CHECK_UNIT = only-one' '.PHONY: only-one' 'only-one:' '	@$(RK_GATE_PASSED)'
+# Usage: only_check yes|no WHAT NAME=VALUE...: make full-check there passes, its
+# environment holding each NAME, and its one check is recorded, or not.
+only_check() {
+  local oc_recorded="$1" oc_what="$2" oc_found=no
+  shift 2
+  rm -rf "${store:?}"
+  rkt_run_held "$only" env RK_GUARD_SECURITY=/nonexistent "$@" make full-check
+  ! compgen -G "$store/trees/*/only-one" >/dev/null || oc_found=yes
+  rkt_check "$*: $oc_what" \
+    eval 'test "$rkt_status/$oc_found" = "0/$oc_recorded" && last_says "1 check passed in [0-9]+ s" || shown "$rkt_tmp/out"'
+}
+only_check yes "the lists blanked and nothing given: recorded" RK_GATE_GIVEN= RK_GATE_ENVIRONMENT= MAKEFLAGS=e
+only_check no "a variable in MAKEFLAGS, which make exports to every check: not recorded, though the list that says so is blanked there" \
+  MAKEFLAGS="RK_GATE_GIVEN= RKT_ANY=one"
+only_check no "...or blanked in the shell, which make is told to let win" RK_GATE_GIVEN= MAKEFLAGS="e RKT_ANY=one"
+only_check no "a variable of the kit's list in the shell: not recorded, the list of those blanked the same way" \
+  RK_GATE_ENVIRONMENT= MAKEFLAGS=e SPEC_SPLIT=0%4
 
 rkt_done full-check-spec

@@ -17,10 +17,13 @@ rkt_jq_start() {
   rkt_jq_program="$2"
   rm -f "${rkt_tmp:?}/jq-asked" "${rkt_tmp:?}/jq-said"
   mkfifo "$rkt_tmp/jq-asked" "$rkt_tmp/jq-said"
-  # A \1 begins what the program failed with, and a \4 ends each answer.
-  "$1" --unbuffered -r '. as {$text, $names, $others, $want, $words} | null | (try ('"$2"'
-    ) catch "\u0001\(.)"), "\u0004"' <"$rkt_tmp/jq-asked" >"$rkt_tmp/jq-said" 2>"$rkt_tmp/jq-failed" 18>&- 19<&- &
-  exec 13>"$rkt_tmp/jq-asked" 14<"$rkt_tmp/jq-said"
+  # Opened as in-shell.sh opens the file tools' two.
+  {
+    # A \1 begins what the program failed with, and a \4 ends each answer.
+    "$1" --unbuffered -r '. as {$text, $names, $others, $want, $words} | null | (try ('"$2"'
+      ) catch "\u0001\(.)"), "\u0004"' <"$rkt_tmp/jq-asked" >"$rkt_tmp/jq-said" 2>"$rkt_tmp/jq-failed" 16>&- 17>&- 18>&- 19<&- &
+    exec 13>"$rkt_tmp/jq-asked" 14<"$rkt_tmp/jq-said"
+  } 16<>"$rkt_tmp/jq-asked" 17<>"$rkt_tmp/jq-said"
 }
 # Ends it: it reads to the end of what it is asked.
 rkt_jq_stop() { exec 13>&- 14<&-; }

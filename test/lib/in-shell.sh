@@ -51,7 +51,7 @@
 #   - A script's own redirect (>FILE) is bash's, and follows a link out of rkt_tmp
 #     as it would in any script: nothing here sees it.
 #   - Another tool's own work: git, codesign, make, otool and the compilers.
-#   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
+#   - fds 15 to 19 are the spec's here: 17 to 19 this file's, and 16 as it starts.
 
 rkt_in_shell_lib="${BASH_SOURCE[0]}"
 # Not empty while this shell waits for the file tools' answer. The file $rkt_waiting
@@ -72,9 +72,14 @@ rkt_in_shell_start() {
   mkdir "$rkt_tmp/own-rm"
   ln -s "$rkt_own_rm" "$rkt_tmp/own-rm/rm"
   mkfifo "$rkt_to" "$rkt_from"
-  /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$rkt_tmp" <"$rkt_to" >"$rkt_from" &
-  # They end when the last process holding this does, however the spec ends.
-  exec 18>"$rkt_to" 19<"$rkt_from"
+  # A fifo's opening waits for its other end, for good where the spec is stopped first,
+  # so each is held open both ways, here and there, until both have opened theirs. Not
+  # on 18 and 19: MEASURED, bash 3.2 leaves a descriptor that is open as it was.
+  {
+    /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$rkt_tmp" <"$rkt_to" >"$rkt_from" 16>&- 17>&- &
+    # They end when the last process holding this does, however the spec ends.
+    exec 18>"$rkt_to" 19<"$rkt_from"
+  } 16<>"$rkt_to" 17<>"$rkt_from"
   # What every script's shell is given before the script: its functions, and these.
   rkt_in_shell_given="$(printf 'rkt_tmp=%q rkt_id=%q rkt_system=%q rkt_machine=%q rkt_macos=%q rkt_own_rm=%q rkt_real_starts=%q rkt_waiting=%q' \
     "$rkt_tmp" "$(id -un)" "$(uname -s)" "$(uname -m)" "$(sw_vers -productVersion)" "$rkt_own_rm" "$rkt_tmp/real-starts" "$rkt_tmp/waiting")"

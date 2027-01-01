@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs; what they read
+# What install-core.sh reads and looks at in bash, where it once started a program
+# for each: a manifest's fields and the bundles it lists, who signed a program, the
+# folder a path is in, and whether anything is at a path. Its functions are taken
+# from the script as it is, and asked with no program to be found, so an answer
+# is bash's own; then what bash leaves to sed: text that isn't plain, and a file
+# that can't be read, which is never taken for one with nothing in it. Each in a
+# fork of the half that is its bash, /bin/bash or the one running this.
+set -euo pipefail
+unset BASH_ENV
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-reads-spec.XXXXXX")"
+trap 'chmod -R u+rwx "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves install-core-reads-spec
+rkt_half_setup
+
+# Each function as install-core.sh has it, to its } in the first column.
+core="$(<"$rkt_root/scripts/install-core.sh")" close=$'\n}\n'
+for name in rki_plain rki_read_json rki_manifest_field rki_manifest_bundles rki_signer_of rki_is_record rki_above rki_nothing_at; do
+  text="${core#*$'\n'"$name() {"}"
+  [ "$text" != "$core" ] || { echo "install-core.sh has no $name of its own line" >&2; exit 1; }
+  case "${text%%$'\n'*}" in
+    *\}) printf '%s\n' "$name() {${text%%$'\n'*}" ;;
+    *) printf '%s\n}\n' "$name() {${text%%"$close"*}" ;;
+  esac
+done >"$rkt_tmp/readers.sh"
+
+# shellcheck source=/dev/null
+. "$rkt_tmp/readers.sh"
+# Usage: asked COMMANDS [ARG]...: what $(…) has of them, their errors too, in $said,
+# and how they ended in $ended, in a fork with the PATH $finds.
+asked() {
+  local commands="$1"
+  shift
+  ended=0
+  said="$(PATH="$finds"; exec 2>&1; set +e; eval "$commands")" || ended=$?
+}
+# Usage: says WHAT ANSWER COMMANDS [ARG]...: they say just that, and do well.
+says() {
+  local what="$1" answer="$2"
+  shift 2
+  asked "$@"
+  [ "$said/$ended" = "$answer/0" ] || printf '        it said: %s, and ended %s\n' "$said" "$ended" >&2
+  rkt_check "$what" test "$said/$ended" = "$answer/0"
+}
+m="$rkt_tmp/manifest.json"
+# A manifest with LINE where its version goes. Usage: reads WHAT ANSWER LINE
+reads() {
+  printf '{\n%s\n  "commit": "0123456789ab"\n}\n' "$3" >"$m"
+  says "$1" "$2" 'rki_manifest_field version "$1"' "$m"
+}
+
+export LC_ALL=en_US.UTF-8
+for shell in "${rkt_shells[@]}"; do
+  rkt_check "...in a fork of that bash" test "$BASH" -ef "$shell"
+  echo "install-core.sh, a manifest's fields, in bash alone ($shell)"
+  finds=/nowhere
+  reads "as bin/package writes it" 1.2.3 '  "version": "1.2.3",'
+  reads "with no quotes, a number or a word" true '  "version": true,'
+  reads "the last of them, with no comma" 1.2.3 '  "version": "1.2.3"'
+  reads "empty" "" '  "version": "",'
+  reads "one that isn't there: nothing" "" '  "signing": "op",'
+  reads "its closing quote lost: still read" 1.2.3 '  "version": "1.2.3,'
+  reads "its opening quote lost: still read" 1.2.3 '  "version": 1.2.3",'
+  reads "a quote within it: that line is none" "" '  "version": "1"2",'
+  reads "a comma within it: that line is none" "" '  "version": "1,2",'
+  reads "two commas after it: that line is none" "" '  "version": "1.2.3",,'
+  reads "a damaged line, then a whole one: the whole one" 1.2.3 $'  "version": "1"2",\n  "version": "1.2.3",'
+  reads "two whole ones: the first" 1.2.3 $'  "version": "1.2.3",\n  "version": "4.5.6",'
+  reads "deeper in, or not as deep: not the field" "" $'    "version": "1",\n "version": "1",\n"version": "1",'
+  reads "a name that only begins so, and a blank before its colon: not the field" "" $'  "versions": "1",\n  "version" : "1",'
+  reads "what a shell would expand or match: as it is" '$(id) `id` * [a] \n ~' '  "version": "$(id) `id` * [a] \n ~",'
+  printf '  "version": "1.2.3",\n}\n' >"$m"
+  says "on the very first line" 1.2.3 'rki_manifest_field version "$1"' "$m"
+
+  # macOS's bash takes seconds over each look at a long one, and ever longer as it grows.
+  long="$(printf '  "pad": "%0100d",\n' {1..100})"$'\n  "version": "1.2.3",'
+  printf '{\n%s\n  "commit": "0123456789ab"\n}\n' "$long" >"$m"
+  asked 'rki_manifest_field version "$1"' "$m"
+  rkt_check "a long one: left to sed, which isn't to be found here" eval '[[ "$said" == *sed* && "$ended" != 0 ]]'
+
+  echo "install-core.sh, the bundles a manifest lists, in bash alone ($shell)"
+  printf '{\n  "bundles": [\n    %s,\n    %s,\n    %s\n  ]\n}\n' '{"name": "A.app", "version": "1"}' '{"name": "B C.app"}' '{"name": "D.app' >"$m"
+  says "each, in order, one with a space, and none from a line cut short" $'A.app\nB C.app' 'rki_manifest_bundles "$1"' "$m"
+  printf '{\n  "version": "1"\n}\n' >"$m"
+  says "none listed" "" 'rki_manifest_bundles "$1"' "$m"
+
+  # Where plutil takes it: what the doctor judges is install-core-record-spec's.
+  echo "install-core.sh, whether a record is one, in bash alone ($shell)"
+  # Usage: judged WHAT 0|1 LINE: one with LINE in it is a record, or isn't
+  judged() {
+    printf '{\n  "version": "1.2.3",\n%s\n}\n' "$3" >"$m"
+    asked 'plutil() { echo x; }; rki_is_record "$1"' "$m"
+    rkt_check "$1" test "$said/$ended" = "/$2"
+  }
+  judged "strings, words and numbers" 0 '  "a": [true, false, null, -2.5e+3, {}], "b": "what // is, in $(a) string"'
+  judged "a comment" 1 '  // true'
+  judged "another word" 1 '  "a": yes'
+  judged "a string with no end on its line, however the next line ends it" 1 $'  "a": "b,\n  c": "d"'
+  judged "a word left by taking another out of it" 1 '  "a": nfalseull'
+  judged "a word split by a string, which is out first" 0 '  "a": tr"b"ue'
+
+  echo "install-core.sh, who signed a program, in bash alone ($shell)"
+  # Usage: signed WHAT ANSWER SHOWN: what codesign shows
+  signed() { says "$1" "$2" 'shown="$1"; codesign() { printf "%s\n" "$shown" >&2; }; rki_signer_of a-program' "$3"; }
+  signed "the first of its authorities" "Example Signing" $'Executable=/x\nAuthority=Example Signing\nAuthority=Example Root\nTeamIdentifier=not set'
+  signed "the same one twice: once" "Example Signing" $'x\nAuthority=Example Signing\nAuthority=Example Signing'
+  signed "no line of one: nothing" "" $'Executable=/x\nSignature=adhoc'
+  signed "a line that only holds the word: nothing" "" $'x Authority=no\n Authority=no\nauthority=no'
+  signed "a name with what a shell would match" "*[a]=b" 'Authority=*[a]=b'
+  asked 'codesign() { echo "Authority=Example Signing"; return 3; }; rki_signer_of a-program'
+  rkt_check "a codesign that fails: fails as it did, naming no one" test "$said/$ended" = /3
+
+  echo "install-core.sh, the folder a path is in, in bash alone ($shell)"
+  for pair in "/a/b|/a" "/a/b/|/a" "/a//b//|/a" "/a|/" "/|/" "//a|/" "a|." "a/|." "a/b|a" "/a b/*|/a b" "/a/b/..|/a/b"; do
+    says "${pair%|*}: ${pair#*|}, as dirname says" "${pair#*|}" 'rki_above "$1"; echo "$rki_up"' "${pair%|*}"
+  done
+
+  echo "install-core.sh, whether anything is at a path, in bash alone ($shell)"
+  at="$rkt_tmp/at"
+  mkdir -p "$at/folder" "$at/locked"
+  : >"$at/file"
+  ln -sfn "$at/nowhere" "$at/link"
+  : >"$at/locked/file"
+  chmod 000 "$at/locked"
+  says "nothing there" none 'if rki_nothing_at "$@"; then echo none; fi' "$at/gone" "$at/gone too"
+  for what in "a file|file" "a folder|folder" "a link to nothing|link" "in a folder that can't be looked into, so not known|locked/file" \
+              "in a folder that isn't there, so left to rm|gone/file" "under a file, so left to rm|file/gone"; do
+    says "${what%|*}: not nothing" some 'if rki_nothing_at "$@"; then echo none; else echo some; fi' "$at/gone" "$at/${what#*|}"
+  done
+  chmod 755 "$at/locked"
+
+  echo "install-core.sh, what bash leaves to sed ($shell)"
+  finds=/usr/bin:/bin
+  reads "a letter that isn't ASCII" café $'  "version": "caf\303\251",'
+  reads "a tab" $'a\tb' $'  "version": "a\tb",'
+  reads "a line that ends as another system's does: none, as sed has it" "" $'  "version": "1.2.3",\r'
+  reads "a long one" 1.2.3 "$long"
+  printf '{\n  "version": "1.2.3"' >"$m"
+  says "cut short: as far as it still shows" 1.2.3 'rki_manifest_field version "$1"' "$m"
+  printf '{\n  "version": "1.2.3",\n  "x": "\0"\n}\n' >"$m"
+  says "a NUL further on" 1.2.3 'rki_manifest_field version "$1"' "$m"
+  printf '{\n  "bundles": [\n    {"name": "Caf\303\251.app"}\n  ]\n}\n' >"$m"
+  says "a bundle's name that isn't ASCII" "Café.app" 'rki_manifest_bundles "$1"' "$m"
+  signed "a signer that isn't ASCII" "Café Signing" $'x\nAuthority=Caf\303\251 Signing\nAuthority=Example Root'
+  # Never taken for a manifest without the field.
+  printf '{\n  "version": "1.2.3",\n  "x": "\377"\n}\n' >"$m"
+  asked 'rki_manifest_field signing "$1"' "$m"
+  rkt_check "a byte no text has: fails, and sed says so" eval '[[ "$said" == *"illegal byte sequence"* && "$ended" != 0 ]]'
+  printf '{\n  "version": "1.2.3"\n}\n' >"$m"
+  chmod 000 "$m"
+  asked 'rki_manifest_field signing "$1"' "$m"
+  rkt_check "a file that can't be read: fails, and sed says so" \
+    eval '[[ "$said" == *"Permission denied"* && "$ended" != 0 ]]'
+  chmod 644 "$m"
+  asked 'rki_manifest_field signing "$1"' "$rkt_tmp/gone"
+  rkt_check "one that isn't there: the same" eval '[[ "$said" == *"No such file"* && "$ended" != 0 ]]'
+  says "the same file, read: nothing, and well" "" 'rki_manifest_field signing "$1"' "$m"
+  asked 'ulimit -n 3; rki_manifest_field signing "$1"' "$m"
+  rkt_check "no file left to open: fails" test "$ended" != 0
+done
+
+rkt_done install-core-reads-spec

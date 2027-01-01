@@ -285,7 +285,8 @@ for rki_arch in ${RK_ARCHS:-arm64}; do
     *) rk_die "RK_ARCHS takes arm64 and x86_64, not $rki_arch" ;;
   esac
 done
-[[ " ${RK_ARCHS:-arm64} " == *" $(uname -m) "* ]] || rk_die "$RK_DISPLAY_NAME releases are built for $rki_archs only."
+rki_machine="$(uname -m)" || true
+[[ " ${RK_ARCHS:-arm64} " == *" $rki_machine "* ]] || rk_die "$RK_DISPLAY_NAME releases are built for $rki_archs only."
 rki_macos="$(sw_vers -productVersion)"
 (( ${rki_macos%%.*} >= RK_MIN_MACOS )) || rk_die "$RK_DISPLAY_NAME needs macOS $RK_MIN_MACOS or later; this machine runs $rki_macos."
 
@@ -314,7 +315,68 @@ rki_said_path() {
   # shellcheck disable=SC2088 # the ~ the user reads, not one to expand
   if [[ "$1" == "$HOME"/* ]]; then printf '~/%s' "${1#"$HOME"/}"; else printf '%s' "$1"; fi
 }
-rki_manifest_field() { sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1; }
+# A program is slow to start, so what can be read or looked at in bash is. Bash
+# and a tool may read odd bytes differently, and bash says alike that a file ended
+# and that it couldn't be read: so bash answers only for plain text that is there
+# to its end, and the tool for all else, as it always did.
+# Usage: rki_plain TEXT: whether it is ASCII, with no control character but newlines.
+# shellcheck disable=SC2101 # a class and a newline, in one […]
+rki_plain() { [[ "$1" != *[![:ascii:]]* && "$1" != *[![:print:]$'\n']* ]]; }
+# Usage: rki_read_json FILE: its text in rki_text, after a newline, so each line
+# has one before it; 1 unless it is plain, with a last line of }, as bin/package
+# writes a manifest, and short, since macOS's bash takes minutes over a long one,
+# which the tool reads at once. read returns 0 only at a NUL.
+rki_read_json() {
+  rki_text=""
+  if { IFS= read -r -d '' rki_text <"$1"; } 2>/dev/null; then return 1; fi
+  rki_text=$'\n'"$rki_text"
+  [[ ${#rki_text} -le 8192 && "$rki_text" == *$'\n}\n' ]] && rki_plain "$rki_text"
+}
+# The value of FILE's first line that is `  "NAME": VALUE`, its quotes and comma
+# left out; nothing when no line is. Usage: rki_manifest_field NAME FILE
+rki_manifest_field() {
+  local rki_text rki_value
+  if ! rki_read_json "$2"; then
+    sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" "$2" | head -1
+    return
+  fi
+  while [[ "$rki_text" == *$'\n'"  \"$1\": "* ]]; do
+    rki_text="${rki_text#*$'\n'"  \"$1\": "}"
+    rki_value="${rki_text%%$'\n'*}"
+    rki_value="${rki_value%,}"
+    rki_value="${rki_value%\"}"
+    rki_value="${rki_value#\"}"
+    if [[ "$rki_value" != *[\",]* ]]; then printf '%s\n' "$rki_value"; return 0; fi
+  done
+}
+# Each bundle FILE, a manifest, lists, one a line. Usage: rki_manifest_bundles FILE
+rki_manifest_bundles() {
+  local rki_text rki_value rki_lead=$'\n    {"name": "'
+  if ! rki_read_json "$1"; then sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' "$1"; return; fi
+  while [[ "$rki_text" == *"$rki_lead"* ]]; do
+    rki_text="${rki_text#*"$rki_lead"}"
+    rki_value="${rki_text%%$'\n'*}"
+    if [[ "$rki_value" == *\"* ]]; then printf '%s\n' "${rki_value%%\"*}"; fi
+  done
+}
+# Whether it is sure that nothing is at any PATH, not even a link to nothing, so that
+# no rm is started to remove nothing. It isn't sure where a folder can't be looked
+# into: rm is asked there, as it always was. Usage: rki_nothing_at PATH...
+rki_nothing_at() {
+  local rki_p
+  for rki_p in "$@"; do
+    [[ ! -e "$rki_p" && ! -L "$rki_p" && -d "${rki_p%/*}" && -x "${rki_p%/*}" ]] || return 1
+  done
+}
+# The folder PATH is in, as dirname says it, in rki_up. Usage: rki_above PATH
+rki_above() {
+  rki_up="$1"
+  while [[ "$rki_up" == ?*/ ]]; do rki_up="${rki_up%/}"; done
+  if [[ "$rki_up" != */* ]]; then rki_up=.; return 0; fi
+  rki_up="${rki_up%/*}"
+  while [[ "$rki_up" == */ ]]; do rki_up="${rki_up%/}"; done
+  rki_up="${rki_up:-/}"
+}
 rki_describe() { printf '%s' "$1"; [[ -n "$2" ]] && printf ' (%s%s)' "$2" "$([[ "$3" == true ]] && echo ', uncommitted changes')"; }
 
 # --- The packages kept, and the way back ---------------------------------------
@@ -571,19 +633,19 @@ for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
 done
 rki_bundles=()
 for rki_a in "$rki_pkg"/*.app; do
-  if [[ -d "$rki_a" ]]; then rki_bundles+=("$(basename "$rki_a")"); fi
+  if [[ -d "$rki_a" ]]; then rki_bundles+=("${rki_a##*/}"); fi
 done
 # Each bundle the manifest lists must be in the archive: one without it would
 # install the binaries and leave the app's bundle as it was.
 while IFS= read -r rki_a; do
   [[ -d "$rki_pkg/$rki_a" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no $rki_a, which its manifest lists)"
-done < <(sed -n 's/^    {"name": "\([^"]*\)".*/\1/p' "$rki_pkg/manifest.json")
+done < <(rki_manifest_bundles "$rki_pkg/manifest.json")
 
 # What the archive itself says it runs on, where it says: an archive may run on
 # less than this installer's own RK_ARCHS and RK_MIN_MACOS, checked above.
 rki_runs_on="$(rki_manifest_field archs "$rki_pkg/manifest.json")"
-if [[ -n "$rki_runs_on" && " $rki_runs_on " != *" $(uname -m) "* ]]; then
-  rk_die "this archive runs on ${rki_runs_on// / and } only; this machine is $(uname -m). Nothing was installed."
+if [[ -n "$rki_runs_on" && " $rki_runs_on " != *" $rki_machine "* ]]; then
+  rk_die "this archive runs on ${rki_runs_on// / and } only; this machine is $rki_machine. Nothing was installed."
 fi
 rki_needs="$(rki_manifest_field min_macos "$rki_pkg/manifest.json")"
 if [[ "$rki_needs" =~ ^[0-9]+$ ]] && (( ${rki_macos%%.*} < 10#$rki_needs )); then
@@ -622,7 +684,9 @@ if [[ -n "$rki_pin" ]]; then
     codesign -d --extract-certificates="$rki_work/certificates/$rki_n/cert" "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 || true
     rki_sha1="unreadable (signed ad hoc?)"
     if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then
-      rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+      rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0")"
+      rki_sha1="${rki_sha1%% *}"
+      for rki_c in aA bB cC dD eE fF; do rki_sha1="${rki_sha1//${rki_c%?}/${rki_c#?}}"; done
     fi
     [[ "$rki_sha1" == "$rki_pin" ]] \
       || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
@@ -639,26 +703,51 @@ rki_new_dirty="$(rki_manifest_field dirty "$rki_pkg/manifest.json")"
 # Whether FILE is an install record, as the doctor judges one (Doctor.swift):
 # JSON with a version and a commit, both text. plutil takes looser JSON and
 # property lists too, so nothing outside the strings may be what JSON hasn't.
-# Usage: rki_is_record FILE
+# Leaves the two in rki_judged. Usage: rki_is_record FILE
 rki_is_record() {
-  local rki_f
+  local rki_f rki_v rki_text rki_left=""
+  rki_judged=()
   for rki_f in version commit; do
-    plutil -extract "$rki_f" raw -expect string -o - -- "$1" </dev/null >/dev/null 2>&1 || return 1
+    rki_v="$(plutil -extract "$rki_f" raw -expect string -o - -- "$1" </dev/null 2>/dev/null)" || return 1
+    rki_judged+=("$rki_v")
   done
-  [[ -z "$(LC_ALL=C sed -E 's/"([^"\[:cntrl:]]|\\["\/bfnrtu])*"//g; s/true|false|null//g' "$1" \
-             | LC_ALL=C tr -d '][{}:,0-9.eE+ \t\r\n-')" ]]
-}
-# Says how what is in the record's place isn't a record; nothing when it is one
-# or nothing is there. Judged only where the archive's own manifest, which an
-# install puts there, passes, so no repair is ever repeated.
-rki_record_damage() {
-  if [[ -L "$rki_record" && ! -e "$rki_record" ]]; then printf '%s (missing)' "$rki_record"
-  elif [[ ! -e "$rki_record" ]]; then return 0
-  elif [[ ! -f "$rki_record" ]]; then printf '%s (something else is there)' "$rki_record"
-  elif [[ ! -r "$rki_record" ]]; then printf "%s (can't be read)" "$rki_record"
-  elif rki_is_record "$rki_pkg/manifest.json" && ! rki_is_record "$rki_record"; then printf '%s (damaged)' "$rki_record"
+  if ! rki_read_json "$1" || [[ "$rki_text" == *\\* ]]; then
+    [[ -z "$(LC_ALL=C sed -E 's/"([^"\[:cntrl:]]|\\["\/bfnrtu])*"//g; s/true|false|null//g' "$1" \
+               | LC_ALL=C tr -d '][{}:,0-9.eE+ \t\r\n-')" ]]
+    return
   fi
+  # The same in bash: a string opens and closes on one line.
+  while [[ "$rki_text" == *\"* ]]; do
+    rki_left+="${rki_text%%\"*}"
+    rki_text="${rki_text#*\"}"
+    [[ "${rki_text%%$'\n'*}" == *\"* ]] || return 1
+    rki_text="${rki_text#*\"}"
+  done
+  rki_left+="$rki_text"
+  # One by one, as ${…//…} takes macOS's bash seconds over a few KB.
+  for rki_f in true false null; do
+    rki_text=""
+    while [[ "$rki_left" == *"$rki_f"* ]]; do
+      rki_text+="${rki_left%%"$rki_f"*} "
+      rki_left="${rki_left#*"$rki_f"}"
+    done
+    rki_left="$rki_text$rki_left"
+  done
+  [[ "$rki_left" != *[!][{}:,0123456789.eE+\ $'\n'-]* ]]
 }
+# Says in rki_damage how what is in the record's place isn't a record; nothing when
+# it is one, rki_sound then, or nothing is there. Called damaged only where the
+# archive's own manifest, which an install puts there, passes, so no repair is
+# ever repeated.
+rki_damage=""
+rki_sound=false
+if [[ -L "$rki_record" && ! -e "$rki_record" ]]; then rki_damage="$rki_record (missing)"
+elif [[ ! -e "$rki_record" ]]; then :
+elif [[ ! -f "$rki_record" ]]; then rki_damage="$rki_record (something else is there)"
+elif [[ ! -r "$rki_record" ]]; then rki_damage="$rki_record (can't be read)"
+elif rki_is_record "$rki_record"; then rki_sound=true
+elif rki_is_record "$rki_pkg/manifest.json"; then rki_damage="$rki_record (damaged)"
+fi
 # A field of the record, however it is laid out, or as far as a damaged one
 # still shows it. Usage: rki_record_field NAME
 rki_record_field() {
@@ -667,10 +756,13 @@ rki_record_field() {
     || rki_v="$(LC_ALL=C rki_manifest_field "$1" "$rki_record" 2>/dev/null)" || rki_v=""
   printf '%s' "$rki_v"
 }
-rki_damage="$(rki_record_damage)"
 if [[ -f "$rki_record" ]]; then
-  rki_cur_version="$(rki_record_field version)"
-  rki_cur_commit="$(rki_record_field commit)"
+  if $rki_sound; then
+    rki_cur_version="${rki_judged[0]}" rki_cur_commit="${rki_judged[1]}"
+  else
+    rki_cur_version="$(rki_record_field version)"
+    rki_cur_commit="$(rki_record_field commit)"
+  fi
   rki_cur_dirty="$(rki_record_field dirty)"
 elif [[ -n "$rki_damage" ]]; then
   rki_cur_version=""; rki_cur_commit=""; rki_cur_dirty=""
@@ -793,7 +885,17 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
 done
 # macOS tells a program's background items apart by its signature, and
 # announces one whose signature it hasn't seen.
-rki_signer_of() { codesign -dv --verbose=2 "$1" 2>&1 | sed -n 's/^Authority=//p' | head -1; }
+# Usage: rki_signer_of PATH: the first signer codesign names, or nothing; fails when
+# codesign does.
+rki_signer_of() {
+  local rki_shown
+  rki_shown="$(codesign -dv --verbose=2 "$1" 2>&1)" || return
+  if ! rki_plain "$rki_shown"; then printf '%s\n' "$rki_shown" | sed -n 's/^Authority=//p' | head -1; return; fi
+  rki_shown=$'\n'"$rki_shown"
+  [[ "$rki_shown" == *$'\n'Authority=* ]] || return 0
+  rki_shown="${rki_shown#*$'\n'Authority=}"
+  printf '%s\n' "${rki_shown%%$'\n'*}"
+}
 rki_signer="$(rki_signer_of "$rki_pkg/bin/$rki_main")"
 # Each artifact's signer, named with it, when they aren't all one.
 rki_signers=()
@@ -858,13 +960,13 @@ rki_make_way() {
   local rki_to="${1:?}"
   if [[ ! -d "$rki_to" ]]; then return 0; fi
   if [[ -L "$rki_to" ]]; then rm -f "${rki_to:?}"; return 0; fi
-  rm -f "${rki_to:?}/${2:?}" "${rki_to:?}/${3:?}"
+  rki_nothing_at "$rki_to/$2" "$rki_to/$3" || rm -f "${rki_to:?}/${2:?}" "${rki_to:?}/${3:?}"
   rmdir "${rki_to:?}"
 }
 # A new file moved over the old one, rather than copied onto it, so a running
 # copy keeps its pages and macOS sees a fresh signature.
 for rki_b in "${rki_binaries[@]}"; do
-  rm -rf "${RK_BIN_DIR:?}/.${rki_b:?}.new"
+  rki_nothing_at "$RK_BIN_DIR/.$rki_b.new" || rm -rf "${RK_BIN_DIR:?}/.${rki_b:?}.new"
   install -m 755 "$rki_pkg/bin/$rki_b" "$RK_BIN_DIR/.$rki_b.new"
   rki_make_way "$RK_BIN_DIR/$rki_b" "$rki_b" ".$rki_b.new"
   mv -f "$RK_BIN_DIR/.$rki_b.new" "$RK_BIN_DIR/$rki_b"
@@ -875,7 +977,7 @@ done
 # A helper is run by the app's own commands alone, so it stays off PATH: a link
 # an older install made to it goes.
 for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do
-  rm -rf "${RK_BIN_DIR:?}/.${rki_h:?}.new"
+  rki_nothing_at "$RK_BIN_DIR/.$rki_h.new" || rm -rf "${RK_BIN_DIR:?}/.${rki_h:?}.new"
   install -m 755 "$rki_pkg/bin/$rki_h" "$RK_BIN_DIR/.$rki_h.new"
   rki_make_way "$RK_BIN_DIR/$rki_h" "$rki_h" ".$rki_h.new"
   mv -f "$RK_BIN_DIR/.$rki_h.new" "$RK_BIN_DIR/$rki_h"
@@ -904,7 +1006,7 @@ done
 if (( ${#rki_bundles[@]} > 0 )); then mkdir -p "$RK_APPS_DIR"; fi
 for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
   rki_dest="$RK_APPS_DIR/$rki_a"
-  rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
+  rki_nothing_at "$rki_dest.new" "$rki_dest.old" || rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
   ditto "$rki_pkg/$rki_a" "$rki_dest.new"
   if [[ -L "$rki_dest" ]]; then
     rm -f "${rki_dest:?}"
@@ -912,7 +1014,7 @@ for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do
     mv "$rki_dest" "$rki_dest.old"
   fi
   mv "$rki_dest.new" "$rki_dest"
-  rm -rf "${rki_dest:?}.old"
+  rki_nothing_at "$rki_dest.old" || rm -rf "${rki_dest:?}.old"
   rk_step "Installed $rki_a"
 done
 # Each path renamed into place as a bundle is, never writable by group or
@@ -924,15 +1026,15 @@ done
 for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
   [[ -e "$rki_pkg/$rki_p" ]] || continue
   rki_dest="$RK_ROOT_DIR/$rki_p"
-  mkdir -p "$(dirname "$rki_dest")"
-  rki_up="$(dirname "$rki_dest")"
+  rki_above "$rki_dest"
+  mkdir -p "$rki_up"
   while [[ "$rki_up" == "$RK_ROOT_DIR" || "$rki_up" == "$RK_ROOT_DIR"/* ]]; do
     if [[ -O "$rki_up" && "$rki_up" != "$HOME" && "$RK_LOCAL_BIN" != "$rki_up"/* ]]; then
       chmod go-w "$rki_up"
     fi
-    rki_up="$(dirname "$rki_up")"
+    rki_above "$rki_up"
   done
-  rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
+  rki_nothing_at "$rki_dest.new" "$rki_dest.old" || rm -rf "${rki_dest:?}.new" "${rki_dest:?}.old"
   ditto "$rki_pkg/$rki_p" "$rki_dest.new"
   chmod -R go-w "$rki_dest.new"
   # mv renames a file over a file, but never a folder over one, nor over a folder
@@ -941,7 +1043,7 @@ for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
     mv "$rki_dest" "$rki_dest.old"
   fi
   mv -f "$rki_dest.new" "$rki_dest"
-  rm -rf "${rki_dest:?}.old"
+  rki_nothing_at "$rki_dest.old" || rm -rf "${rki_dest:?}.old"
   rk_step "Installed $rki_p"
 done
 # Each path the app no longer installs, as an older install left it, removed,
@@ -1008,10 +1110,10 @@ if declare -F rk_before_record >/dev/null; then
 fi
 
 # When the install before this one was recorded, local time as digits to the
-# second (the last millisecond of it), for the privacy check below; 0 without
-# one.
+# second (the last millisecond of it), for the privacy check below, which alone
+# reads it; 0 without one.
 rki_before=0
-if [[ -f "$rki_record" ]]; then
+if [[ -n "${RK_PRIVACY_GRANTS:-}" && -f "$rki_record" ]] && $RK_REGISTER; then
   rki_before="$(date -r "$(stat -f %m "$rki_record")" +%Y%m%d%H%M%S 2>/dev/null)999" || rki_before=0
   [[ "$rki_before" =~ ^[0-9]{17}$ ]] || rki_before=0
 fi
@@ -1023,7 +1125,7 @@ if $rki_locked; then (rki_keep_ready) </dev/null >/dev/null 2>&1; fi
 set -e
 # Last, so the record never names a half-installed build, and by rename, so one
 # cut short is never left as the record.
-rm -rf "${rki_new:?}"
+rki_nothing_at "$rki_new" || rm -rf "${rki_new:?}"
 cp "$rki_pkg/manifest.json" "$rki_new"
 rki_make_way "$rki_record" manifest.json "${rki_record##*/}.new"
 mv -f "$rki_new" "$rki_record"

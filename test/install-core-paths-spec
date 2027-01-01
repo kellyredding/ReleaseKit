@@ -77,8 +77,16 @@ full_installs "$rkt_tmp/home-root" "$home_root_sh" "$full" --no-register
 umask "$umask_was"
 rkt_check "HOME as the app's root: as it was, the folder in it without group write" \
   test "$rkt_status/$(mode_of "$rkt_tmp/home-root")/$(mode_of "$rkt_tmp/home-root/lib")" = 0/775/755
+deep_sh="$rkt_tmp/deep.sh"
+assembled "$deep_sh" 'RK_INSTALLED_PATHS="skills/one/SKILL.md"'
+umask 002
+full_installs "$rkt_tmp/home-deep" "$deep_sh" "$full" --no-register
+umask "$umask_was"
+rkt_check "a file two folders down: each folder up to the app's own, without group write" \
+  test "$rkt_status/$(mode_of "$rkt_tmp/home-deep/.example-tool")/$(mode_of "$rkt_tmp/home-deep/.example-tool/skills")/$(mode_of "$rkt_tmp/home-deep/.example-tool/skills/one")" \
+    = 0/755/755/755
 mkdir -p "$h/.example-tool/lib"
-echo "another app's" >"$h/.example-tool/lib/unlisted.sh"
+echo "another app's">"$h/.example-tool/lib/unlisted.sh"
 full_archive "$rkt_tmp/full2" one
 full_installs "$h" "$full_sh" "$rkt_tmp/full2/example-tool-darwin-arm64.tar.gz" --no-register
 rkt_check "an update: neither hook sees a first install, both see the version before" \
@@ -183,5 +191,70 @@ rkt_check "an archive missing a bundle its manifest lists: refused, naming it, n
     && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no Example.app, which its manifest lists)"'
 rkt_check "an archive holding the bundle its manifest lists: installs (above, every full install)" \
   test -d "$rkt_tmp/home-full/Applications/Example.app"
+
+echo "install-core.sh, what an install stopped partway left beside what it installs"
+
+# Its programs, a helper, a bundle, a folder and a file, each made ready beside its
+# place, or moved aside there.
+full_archive "$rkt_tmp/left" one
+cp "$rkt_tmp/left/stage/example-tool/bin/example-tool" "$rkt_tmp/left/stage/example-tool/bin/example-helper"
+left="$rkt_tmp/left/example-tool-darwin-arm64.tar.gz"
+(cd "$rkt_tmp/left/stage" && COPYFILE_DISABLE=1 tar -czf "$left" example-tool)
+left_sh="$rkt_tmp/left.sh"
+assembled "$left_sh" 'RK_HELPERS="example-helper"' 'RK_INSTALLED_PATHS="skills lib/source.sh"'
+was="$ins_stand_ins"
+{ cat "$was"; echo 'rm() { echo "$*" >>"$HOME/../removed"; rkt_tool rm "$@"; }'; } >"$rkt_tmp/removing.sh"
+ins_stand_ins="$rkt_tmp/removing.sh"
+h="$rkt_tmp/home-left"
+: >"$rkt_tmp/removed"
+installs "$h" "$left_sh" "$left"
+# shellcheck disable=SC2034 # read by the eval'd checks below
+whole="$(shapes "$h")"
+rkt_check "nothing there, a first install: one rm, of its own work folder" \
+  eval 'test "$rkt_status" = 0 && test "$(count_like "*" "$rkt_tmp/removed")" = 1 && test "$(count_like "-rf $rkt_tmp/tmp/example-tool-install.*" "$rkt_tmp/removed")" = 1'
+theirs="$rkt_tmp/theirs"
+mkdir -p "$theirs/folder"
+echo "a file of theirs" >"$theirs/folder/kept"
+theirs_before="$(shapes "$theirs")"
+left_file() { echo "left" >"$1"; }
+left_folder() { mkdir -p "$1/deep" && echo "left" >"$1/deep/file"; }
+left_link_to_nothing() { ln -s "$theirs/nowhere" "$1"; }
+left_link_to_a_folder() { ln -s "$theirs/folder" "$1"; }
+places=(.example-tool/bin/.example-tool.new .example-tool/bin/.example-helper.new Applications/Example.app.new Applications/Example.app.old \
+  .example-tool/skills.new .example-tool/skills.old .example-tool/lib/source.sh.new .example-tool/lib/source.sh.old \
+  .example-tool/installed-manifest.json.new)
+for what in left_file left_folder left_link_to_nothing left_link_to_a_folder; do
+  for place in "${places[@]}"; do "$what" "$h/$place"; done
+  installs "$h" "$left_sh" "$left"
+  words="${what//_/ }"
+  rkt_check "a ${words#left } left in every such place: installs, and each is gone" \
+    eval 'test "$rkt_status" = 0 && test "$(shapes "$h")" = "$whole"'
+done
+rkt_check "what each link reached is as it was" test "$(shapes "$theirs")" = "$theirs_before"
+for place in "${places[@]}"; do case "$place" in *.old) left_file "$h/$place" ;; esac; done
+installs "$h" "$left_sh" "$left"
+rkt_check "a file only where an old bundle or path is moved aside: installs, and each is gone" \
+  eval 'test "$rkt_status" = 0 && test "$(shapes "$h")" = "$whole"'
+# One rm can't remove, and a bin folder that can't be looked into, by the real rm.
+echo 'rm() { echo "$*" >>"$HOME/../removed"; rkt_real rm "$@"; }' >>"$rkt_tmp/removing.sh"
+stuck=.example-tool/bin/.example-tool.new
+left_folder "$h/$stuck"
+chmod 500 "$h/$stuck/deep"
+# shellcheck disable=SC2034 # read by the eval'd check below
+before="$(shapes "$h")"
+installs "$h" "$left_sh" "$left"
+rkt_check "a leftover rm can't remove: fails there, rm saying why, with nothing put in it or anywhere" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$stuck/deep/file: Permission denied" && test "$(shapes "$h")" = "$before"'
+chmod 755 "$h/$stuck/deep"
+installs "$h" "$left_sh" "$left"
+rkt_check "...once it can: installs, and it is gone" eval 'test "$rkt_status" = 0 && test "$(shapes "$h")" = "$whole"'
+: >"$rkt_tmp/removed"
+chmod 600 "$h/.example-tool/bin"
+installs "$h" "$left_sh" "$left"
+chmod 755 "$h/.example-tool/bin"
+rkt_check "a bin folder that can't be looked into: rm is asked as ever, and the install fails with nothing in it changed" \
+  eval 'test "$rkt_status" != 0 && test "$(count_like "-rf $h/$stuck" "$rkt_tmp/removed")" = 1 && rkt_says "Permission denied" \
+    && rkt_not_says "Installed example-tool" && test "$(shapes "$h")" = "$whole"'
+ins_stand_ins="$was"
 
 rkt_done install-core-paths-spec

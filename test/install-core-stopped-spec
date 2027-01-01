@@ -124,7 +124,7 @@ ended=0
 /bin/bash -c '. "$0/heard.sh"; rkt_tmp="$0/gone"; heard 16 never' "$rkt_tmp" || ended=$?
 rkt_check "an install waiting for the other's word ends by itself once the spec's folder is gone" test "$ended" = 1
 cat >"$rkt_tmp/halfway.sh" <<'EOF'
-rm() {
+cp() {
   case "${!#}" in
     */installed-manifest.json.new*)
       read -r step <"$HOME/../stop-at"
@@ -134,7 +134,7 @@ rm() {
         heard 16 "$step"
       fi ;;
   esac
-  rkt_tool rm "$@"
+  rkt_tool cp "$@"
 }
 EOF
 cat "$signed" "$rkt_tmp/heard.sh" >>"$rkt_tmp/halfway.sh"

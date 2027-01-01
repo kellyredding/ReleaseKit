@@ -157,12 +157,12 @@ cases would fail every time.
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
-  install-core spec eight,
+  install-core spec nine,
   `test/package-*-spec`, `test/release-core-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
   `test/vendor-{assembled,update,own}-spec` and
-  `test/install-core-{closing,paths,harness,helper,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
+  `test/install-core-{closing,paths,harness,helper,reads,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a package, release or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
@@ -192,7 +192,7 @@ cases would fail every time.
 - **A script run with its tools as functions:** `test/lib/in-shell.sh` runs a
   script under test, a bash of its own still, with `mv`, `cp`, `cmp`, `sed` and
   the like as functions that start nothing, so a whole install starts about five
-  programs and not about ninety. `test/in-shell-spec` holds each form it answers to the real
+  programs and not about fifty. `test/in-shell-spec` holds each form it answers to the real
   tool, and a form it doesn't know starts the real one. A case whose subject is a
   real tool (`codesign`'s own verdict, `tar` on a real archive's flags) runs it, and
   each script keeps one case at least that runs it with every real tool. For the
@@ -704,6 +704,14 @@ says how in its README commit.
   checked too. The archive's own manifest is judged first, and one that fails,
   as where `plutil` can't answer, leaves the record unjudged: a repair writes
   that manifest, so nothing else keeps one from repeating at every update.
+- The installer starts a program only for what bash can't do as well, since an
+  install on a busy machine is mostly starts. Bash answers for a manifest only
+  when it has all of it and it is plain (`rki_read_json`): `read` ends alike at
+  a file's end and where it can't read on, and bash 3.2, bash 5 and `sed` differ
+  over bytes that aren't ASCII, so the tool still answers for any other, and
+  says what it can't read. Nothing is removed without a look first
+  (`rki_nothing_at`), which a link to nothing passes as there, and a folder it
+  can't look into as not known. `test/install-core-reads-spec` holds both.
 - What the installer checks leaves out whether an installed program's bytes
   are the release's: the archive has them to compare, cheaply and running
   nothing, but an app's developer install copies its own build over the

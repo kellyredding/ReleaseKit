@@ -63,6 +63,13 @@ by_hand() {
   echo "a store" >"$kept/$1/store.db"
   chmod 400 "$kept/$1/store.db"
 }
+# A link where the installer works, to a package a person keeps elsewhere.
+# Usage: linked COMMIT
+linked() {
+  mkdir "$h/theirs"
+  cp "$builds/$1/$asset" "$builds/$1/$asset.sha256" "$builds/$1/install.sh" "$builds/$1/stage/example-tool/manifest.json" "$h/theirs/"
+  ln -s "$h/theirs" "$kept/.next"
+}
 # Everything in a folder, to tell whether it was touched. Usage: as_it_is FOLDER
 as_it_is() { (cd "$1" && find . -exec stat -f '%N %i %Fm %z %Lp' {} +) | LC_ALL=C sort; }
 # Holds the lock an install takes, as one still running does, until let_go.
@@ -288,6 +295,20 @@ for shell in "${rkt_shells[@]}"; do
   takes ddd-1
   rkt_check "...and one that fails leaves them alone too" eval 'test "$rkt_status" = 1 && test "$(as_it_is "$kept")" = "$before"'
   let_go
+  fresh another-records-last
+  mkdir -p "$rkt_tmp/records-last"
+  printf '#!/bin/bash\n/bin/mv "$@" || exit\ncase "${!#}" in */installed-manifest.json) exec /bin/cp %q "${!#}" ;; esac\n' \
+    "$builds/bbb/stage/example-tool/manifest.json" >"$rkt_tmp/records-last/mv"
+  chmod +x "$rkt_tmp/records-last/mv"
+  takes aaa
+  takes bbb
+  another_runs
+  first_on_path="$rkt_tmp/records-last:"
+  takes ccc
+  first_on_path=""
+  let_go
+  rkt_check "...and recorded after this one, its package the one kept: this one says its own isn't" \
+    eval 'test "$rkt_status" = 0 && rkt_says "$couldnt" && test "$(packages)" = "installed=bbb previous=aaa"'
   fresh another-ends
   mkdir -p "$rkt_tmp/ends"
   # The other one ends just as this one's record goes into place.
@@ -301,6 +322,16 @@ for shell in "${rkt_shells[@]}"; do
   wait || true
   rkt_check "...and done before this one is: what is kept agrees with the record" \
     eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "previous=aaa" bbb'
+  fresh another-ends-link
+  takes aaa
+  linked ccc
+  another_runs
+  first_on_path="$rkt_tmp/ends:"
+  takes bbb
+  first_on_path=""
+  wait || true
+  rkt_check "...with a link where the installer works: moved aside, never taken for the package installed" \
+    eval 'offers "$(way_back previous aaa)" && rkt_says "$couldnt" && holding "by-hand-1=ccc previous=aaa" bbb'
   build jjj signed 'rk_after_install() { sleep 60 </dev/null >/dev/null 2>&1 & echo "$!" >"$HOME/left"; }'
   fresh leaves-one-running
   takes jjj
@@ -364,6 +395,19 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "a file of theirs beside a package: moved aside when that goes" \
     eval 'offers "$(way_back previous bbb)" && holding "by-hand-1 by-hand-2 installed=ccc previous=bbb" ccc \
       && test "$(ls -A "$kept/by-hand-2")/$(cat "$kept/by-hand-2/store.db")" = "store.db/a store"'
+  fresh looked-in
+  takes aaa
+  takes bbb
+  echo "how it was shown" >"$kept/previous/.DS_Store"
+  takes ccc
+  rkt_check "what Finder leaves in a package someone looked in: goes with it, nothing moved aside" \
+    eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb" ccc'
+  fresh by-hand-link
+  takes aaa
+  linked ccc
+  takes bbb
+  rkt_check "a link where the installer works: moved aside, and what it leads to is left whole" \
+    eval 'offers "$(way_back previous aaa)" && holding "by-hand-1=ccc installed=bbb previous=aaa" bbb'
 
   echo "install-core.sh, where it is kept ($shell)"
 

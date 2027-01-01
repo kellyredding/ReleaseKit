@@ -367,10 +367,12 @@ rki_same_build() {
   rki_says_signed "$1" && rki_says_signed "$2"
 }
 # Removes a package of the installer's own, its manifest last, so one cut short
-# is still known for its own. Usage: rki_remove_kept FOLDER
+# is still known for its own. Fails at a link, whose files aren't the installer's.
+# Usage: rki_remove_kept FOLDER
 rki_remove_kept() {
   local rki_f
-  for rki_f in manifest.json.new "${rki_kept_files[@]}"; do rm -f "${1:?}/${rki_f:?}"; done
+  [[ ! -L "$1" ]] || return 1
+  for rki_f in .DS_Store manifest.json.new "${rki_kept_files[@]}"; do rm -f "${1:?}/${rki_f:?}"; done
   rmdir "${1:?}" 2>/dev/null
 }
 # Usage: rki_own FOLDER: whether this installer made it, which its manifest says:
@@ -455,7 +457,7 @@ rki_keep_done() {
   if $rki_locked && [[ -d "$rki_packages" && -O "$rki_packages" ]]; then
     # Another install, without the lock, may write the record at any moment: hence
     # this, and moving them twice, which does nothing when the record stayed.
-    cmp -s "$rki_next/manifest.json" "$rki_record" || rki_remove_kept "$rki_next"
+    cmp -s "$rki_next/manifest.json" "$rki_record" || rki_remove_kept "$rki_next" || rki_drop "$rki_next"
     if [[ -e "$rki_work/rki-drop" ]]; then
       for rki_f in "$rki_i" "$rki_packages/previous"; do
         if rki_own "$rki_f" && ! rki_same_build "$rki_record" "$rki_f/manifest.json"; then rki_drop "$rki_f"; fi
@@ -465,7 +467,7 @@ rki_keep_done() {
     rki_rotate
     rmdir "${rki_packages:?}" 2>/dev/null
   fi
-  ! $rki_keep || { rki_kept "$rki_i" && rki_same_build "$rki_record" "$rki_i/manifest.json"; }
+  ! $rki_keep || { rki_kept "$rki_i" && rki_same_build "$rki_pkg/manifest.json" "$rki_i/manifest.json"; }
 }
 # Of two installs at once, only the one holding this touches packages/. The system
 # lets it go when the last process with fd 9 ends, so one killed leaves none. The

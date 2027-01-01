@@ -12,11 +12,14 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
+# The gate that logs each run too, or "no check ran" would be so whatever happened.
+export RKT_RELEASE_GATES="check spec-check"
 
 echo "release-core: refusals, and an approval source"
 
@@ -168,13 +171,11 @@ refuses "main ahead of origin/main" 1 "main is not origin/main" env "$(tip_env N
 tip_never_said NOT_PUSHED "main is not origin/main"
 rkt_git -C "$app" reset -q --hard origin/main
 
-rkt_git -C "$app" rm -q release-notes/v0.0.1.md
-rkt_git -C "$app" commit -qm "no notes"
-rkt_git -C "$app" push -q origin main
+rm -f "${app:?}/release-notes/v0.0.1.md"
+rkt_committed "no notes"
 refuses "missing release notes" 1 "release-notes/v0.0.1.md is missing" env "$(tip_env NO_NOTES)" bin/release --dry-run
 tip_never_said NO_NOTES "release-notes/v0.0.1.md is missing"
-rkt_git -C "$app" revert --no-edit HEAD >/dev/null
-rkt_git -C "$app" push -q origin main
+rkt_as_ready
 
 refuses "gh signed out" 1 "gh is not signed in" env "$(tip_env GH_SIGNED_OUT)" RKT_GH_SIGNED_OUT=1 bin/release --dry-run
 tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
@@ -182,9 +183,8 @@ tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
 # An app with no half of the check for private details, whatever it keeps as the
 # whole of it: nothing would look in its files, so no release goes on, nor a dry run.
 no_half="bin/release: there's no scripts/check-disclosure.app.sh, so nothing would look for private details in this repository's files, and every release needs that check. Write it (\"Private details\" in ReleaseKit's own README.md),"
-rkt_git -C "$app" rm -q scripts/check-disclosure.app.sh
-rkt_git -C "$app" commit -qm "no half"
-rkt_git -C "$app" push -q origin main
+rm -f "${app:?}/scripts/check-disclosure.app.sh"
+rkt_committed "no half"
 : >"$RKT_HOOKS"
 refuses "no half of the check for private details, a dry run" 1 \
   "$no_half run vendor/ReleaseKit/bin/assemble, commit both files, then release again." "${signing[@]}" bin/release --dry-run
@@ -194,53 +194,43 @@ rkt_check "...in the dry run's very words" cmp "$rkt_tmp/dry-run-said" "$rkt_tmp
 rkt_check "...before any preflight, check or package" \
   eval '! grep -qE "^(preflight|checks)" "$RKT_HOOKS" && test ! -e "$app/dist/$RKT_ASSET"'
 # bin/vendor writes no bin/assemble for an app with its own installer and no half.
-rkt_git -C "$app" rm -q vendor/ReleaseKit/bin/assemble
-rkt_git -C "$app" commit -qm "nothing to assemble"
-rkt_git -C "$app" push -q origin main
+rm -f "${app:?}/vendor/ReleaseKit/bin/assemble"
+rkt_committed "nothing to assemble"
 refuses "no half, and no bin/assemble to run" 1 \
   "$no_half vendor ReleaseKit again, which assembles scripts/check-disclosure.sh from it, commit both files, then release again." \
   "${signing[@]}" bin/release --dry-run
-rkt_git -C "$app" revert --no-edit HEAD HEAD~1 >/dev/null
-rkt_git -C "$app" push -q origin main
+rkt_as_ready
 
 # The half that refusal gives, taken from its own line: never assembled, then
 # assembled, which the release goes on past to its next refusal.
 sed -n 's/^    \(rk_disclosure_kinds() {.*}\)$/\1/p' "$rkt_tmp/dry-run-said" >"$app/scripts/check-disclosure.app.sh"
 rkt_check "no half: the refusal gives the least one, a line by itself" test -s "$app/scripts/check-disclosure.app.sh"
-rkt_git -C "$app" rm -q scripts/check-disclosure.sh
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "that half, never assembled"
-rkt_git -C "$app" push -q origin main
+rm -f "${app:?}/scripts/check-disclosure.sh"
+rkt_committed "that half, never assembled"
 refuses "a half never assembled" 1 \
   "bin/release: scripts/check-disclosure.app.sh was never assembled: there's no scripts/check-disclosure.sh, so nothing would look for private details. To write it, run vendor/ReleaseKit/bin/assemble, commit it, then release again." \
   bin/release --dry-run
 rkt_check "...in no words of bash's" rkt_not_says "No such file"
-(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "that half, assembled"
-rkt_git -C "$app" push -q origin main
+rkt_assemble
+rkt_committed "that half, assembled"
 refuses "that half, assembled, goes on" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
 rkt_check "...its files looked at" eval 'rkt_says "private details: looked at " && grep -qx clean "$rkt_tmp/out"'
 # A whole that isn't its assembly may look for nothing, and say so of anything.
 printf '%s\n' '#!/bin/bash' 'echo fine' >"$app/scripts/check-disclosure.sh"
-rkt_git -C "$app" commit -qam "a check that only says fine"
-rkt_git -C "$app" push -q origin main
+rkt_committed "a check that only says fine"
 refuses "a whole that isn't its half's assembly" 1 \
   "bin/release: scripts/check-disclosure.sh isn't what scripts/check-disclosure.app.sh and ReleaseKit assemble to, so nothing says what it looks for. Put what is the app's own in scripts/check-disclosure.app.sh, run vendor/ReleaseKit/bin/assemble, commit both files, then release again." \
   "${signing[@]}" bin/release --dry-run
 rkt_check "...and is never run" eval '! grep -qx fine "$rkt_tmp/out"'
-rkt_git -C "$app" revert --no-edit HEAD HEAD~1 HEAD~2 >/dev/null
-rkt_git -C "$app" push -q origin main
+rkt_as_ready
 
 # The kit runs the check for private details itself, so no record, setting or
 # list of the environment's lets a release out without the app's own list.
 mkdir -p "$HOME/.config/sample-tool"
 printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
   'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
-(cd "$app" && vendor/ReleaseKit/bin/assemble >/dev/null)
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "a check for private details"
-rkt_git -C "$app" push -q origin main
+rkt_assemble
+rkt_committed "a check for private details"
 printf 'nothing-here\n' >"$rkt_tmp/another-list"
 ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
 no_details=(PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" RK_NO_PRIVATE_LIST=1 SAMPLE_TOOL_WORDS="$rkt_tmp/another-list")
@@ -250,8 +240,8 @@ rkt_check "...saying which list" rkt_says "there's no list of private words at ~
 printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
 refuses "a clean look with the app's own list goes on" 1 "the 1Password CLI (op) is not installed." \
   env "${no_details[@]}" bin/release --dry-run
-rkt_git -C "$app" revert --no-edit HEAD >/dev/null
-rkt_git -C "$app" push -q origin main
+rm -rf "${HOME:?}/.config"
+rkt_as_ready
 
 rkt_git -C "$app" tag v0.0.1 HEAD~1
 rkt_run "$app" env "$(tip_env TAG_EXISTS)" bin/release --dry-run
@@ -281,7 +271,7 @@ refuses "bin/package refuses an unknown signing" 2 "--sign takes op or adhoc, no
 refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then release again." \
   "${signing[@]}" "$(tip_env CHECK_FAILED)" RKT_CHECKS=fail-first bin/release --dry-run
 rkt_check "a failing check that isn't the last line of its gate still fails the release" \
-  test "$(grep -c '^spec-check went on' "$RKT_HOOKS")" = 0
+  eval 'grep -qx checks "$RKT_HOOKS" && ! grep -q "^spec-check went on" "$RKT_HOOKS"'
 rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
 rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
 rkt_check "a failing check: named once as failed" test "$(grep -c "^    spec-check FAILED" "$rkt_tmp/out")" = 1
@@ -293,7 +283,7 @@ refuses "a check writing into the tree" 1 "the checks modified the working tree"
 rm -f "${app:?}/untracked-by-a-check"
 # package-tree-spec holds the package to the whole of it.
 refuses "a file edited while the package is built" 1 "the checkout changed while it was being built, so what was built isn't commit" \
-  "${signing[@]}" RKT_BUILD_EDITS=1 bin/release --dry-run
+  "${signing[@]}" RKT_RELEASE_GATES=check RKT_BUILD_EDITS=1 bin/release --dry-run
 rkt_check "a file edited while the package is built: named, no archive or stamp left" \
   eval 'grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && test ! -e "$app/dist/$RKT_ASSET" && test ! -e "$app/dist/.checked-commit"'
 rkt_git -C "$app" checkout -q -- src/sample-tool.c
@@ -324,8 +314,9 @@ EOF
 chmod go-w "$source_file"
 sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
 : >"$RKT_HOOKS"
-# The one full run of what follows: the dry runs after it reuse its archive.
-rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --fresh --dry-run --word yes
+# Each dry run from here reuses the archive of the ready app's own.
+rkt_archive_back
+rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run --word yes
 rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
   eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "different version"'
 rkt_check "...its own option taken, its record line ending the description" rkt_says "Released on the source's word: yes"

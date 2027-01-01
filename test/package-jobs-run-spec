@@ -99,7 +99,9 @@ rkt_check "...nothing signed, nothing written" unsigned
 
 echo "package-core: an app whose whole build is package jobs"
 
-whole=(RKT_WHOLE=1 RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS="build-tool build-viewer")
+# As an app has it: a gate and a smoke test's build beside its two builds, and
+# the smoke run in the step after them.
+whole=(RKT_WHOLE=1 RKT_PACKAGE_GATES=syntax RKT_PACKAGE_JOBS="build-tool build-viewer smoke-build")
 # Whether the archive holds what the two builds made, and nothing changed.
 whole_archive() {
   tar -xzf "$out/$RKT_ASSET" -C "$rkt_tmp/$1" && test -f "$rkt_tmp/$1/sample-tool/bin/sample-tool" \
@@ -109,10 +111,17 @@ whole_archive() {
 mkdir -p "$rkt_tmp/listed" "$rkt_tmp/nested"
 package "${whole[@]}"
 rkt_check "rk_build only printing their paths: packages what they made" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer" && whole_archive listed'
-rkt_check "...each a job of the one run, with rk_build's" \
-  eval 'out_line "    build-tool passed in [0-9]* s" && out_line "    build-viewer passed in [0-9]* s" && out_line "3 jobs passed side by side in [0-9]* s"'
-package "${whole[@]}" RKT_HOLD=1 RKT_VIEWER_FAILS=1
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer, make smoke-build" && whole_archive listed'
+rkt_check "...each a job of the one run, with rk_build's and the gate" \
+  eval 'out_line "    build-tool passed in [0-9]* s" && out_line "    build-viewer passed in [0-9]* s" && out_line "    syntax passed in [0-9]* s" && out_line "5 jobs passed side by side in [0-9]* s"'
+rkt_check "...and the smoke test run in the step after them" \
+  eval 'test -n "$(hook_line "smoke ran")" && test "$(hook_line "after build")" -lt "$(hook_line "smoke ran")"'
+# Over what that package built: its build/ stays, as it does from one of an app's
+# packages to the next.
+: >"$RKT_HOOKS"
+: >"$rkt_tmp/logs/codesign"
+rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}"
+rkt_run_held "$app" env "${whole[@]}" RKT_HOLD=1 RKT_VIEWER_FAILS=1 bin/package --local --sign adhoc --out "$out"
 # The output's last line, and how many of its lines are like PATTERN.
 last_line() { local line last=""; while IFS= read -r line; do last="$line"; done <"$rkt_tmp/out"; echo "$last"; }
 # shellcheck disable=SC2053 # a pattern
@@ -125,6 +134,8 @@ rkt_check "...named once with its log, and no other log shown" \
   eval 'test "$(how_many "--- * failed; its log*")/$(how_many "--- build-viewer failed; its log, *")/$(how_many "*the viewer'"'"'s own words*")" = 1/1/1'
 rkt_check "...rk_after_build never run, nothing signed or written" \
   eval 'test -z "$(hook_line "after build")" && unsigned'
+rkt_check "...though the earlier build's programs were all still there to package" \
+  eval 'test -x "$app/build/sample-tool" && test -x "$app/build/Sample Viewer.app/Contents/MacOS/Sample Viewer"'
 # Its job builds something else than the paths it prints.
 package RKT_WHOLE=1 RKT_PACKAGE_GATES=""
 rkt_check "rk_build naming a path no job made: refused once the jobs have ended, nothing written" \

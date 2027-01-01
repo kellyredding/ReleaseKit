@@ -61,7 +61,7 @@ printf '%s\n' \
   'rk_after_build() {' \
   '  echo "after build" >>"$RKT_HOOKS"' \
   '  echo "after build: install test $RK_INSTALL_TEST" >>"$RKT_HOOKS"' \
-  '  [ -z "$RK_PACKAGE_JOBS" ] || [ -n "${RKT_WHOLE:-}" ] || "$RKT_SMOKE_DIR/smoke" "smoke ran" >>"$RKT_HOOKS"' \
+  '  case " $RK_PACKAGE_JOBS " in *" smoke-build "*) "$RKT_SMOKE_DIR/smoke" "smoke ran" >>"$RKT_HOOKS" ;; esac' \
   '}' >>"$app/bin/lib/app.sh"
 # With RKT_WHOLE set, an app whose whole build is package jobs, build-tool and
 # build-viewer below: its rk_build only prints the paths of what they make. With

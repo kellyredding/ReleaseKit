@@ -117,10 +117,13 @@ rkt_check "RK_KEY_SOURCE_NAME: names the key source the password came from" \
   rkt_says "Nothing was signed: the password from Example Vault didn't open its identity file."
 rkt_check "RK_KEY_SOURCE_NAME: the key source's own report is as before" \
   grep -qx "key done sample-tool failed the password didn't open the identity" "$RKT_HOOKS"
+: >"$rkt_tmp/logs/codesign"
 signs "RK_KEY_SOURCE_NAME, a key read from 1Password" local -- \
   RKT_KEY_SOURCE_NAME="the signing service" RKT_FOUND_SHA1=0000000000000000000000000000000000000000
 rkt_check "RK_KEY_SOURCE_NAME: a local key is still 1Password's" \
   rkt_says "1Password's identity isn't the pinned $RKT_PIN"
+rkt_check "1Password's identity, not the pinned one: exits 1, nothing signed" \
+  eval 'test "$rkt_status" = 1 && ! grep -q -- "--sign" "$rkt_tmp/logs/codesign"'
 
 # An installed key source, the app setting nothing but RK_KEY_SOURCE_PATH: the
 # full file's command, example-signer, only in the sandbox's ~/.local/bin.

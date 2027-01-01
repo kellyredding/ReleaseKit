@@ -123,6 +123,11 @@ An app moving from 0.11 changes what this touches:
   ReleaseKit's own files, two pieces of `test/forwarder` and three variables of
   its scripts, it drops: the kit allows them to `_op_ids` and `_references`
   itself, though a rule of the app's own for IDs still needs the first two.
+- **`releasekit.mk` marks everything make runs as a test, and sets `GH_GIT`**
+  ("In every app", "Fetching private packages"), where each app wrote both. An
+  app drops its `export RK_SANDBOX := 1` and its `GH_GIT = …`. A Makefile in a
+  folder below that set either, or `RK_CLEAN_ENV`, includes `releasekit.mk` by
+  its own path in their place.
 - **A Swift app's `update` and `doctor` come from a library,
   `ReleaseForward`** ("A Swift program"), where 0.11 had each app embed the
   forwarder and exec bash with it itself. The app depends on
@@ -1048,8 +1053,8 @@ included, and the vendoring is its one pin.
 
 ### In every app
 
-The same five commands, under the same names, wherever an app is checked,
-from `vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
+The same commands, under the same names, wherever an app is checked, from
+`vendor/ReleaseKit/releasekit.mk`, which the app's Makefile includes:
 
 ```make
 include vendor/ReleaseKit/releasekit.mk
@@ -1115,6 +1120,12 @@ check: lint releasekit-check
   sandbox. An app that sets no components has no use for it.
 - **`make releasekit-sweep`** and **`make releasekit-canary`** are for an app
   with Swift ("Code Swift miscompiles").
+- **Everything make runs is marked a test** (`RK_SANDBOX=1`, exported to every
+  target), so an install one reaches goes only into a sandboxed `HOME`, or is
+  refused. So a target never runs `install.sh` to install the app on this
+  machine.
+- **`$(GH_GIT)`** goes in front of each command that fetches a private package,
+  and lends it `gh`'s sign-in ("Fetching private packages", below).
 - **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
   targets it ran: on a clean tree it records the gate as passed on that
   commit, so the release and its package step don't run it, or what it
@@ -2240,12 +2251,10 @@ the last ones, it adds nothing. Signed out, or
 with no `gh`, it refuses in one line saying to run `gh auth login`. No git
 config file is written, so `gh auth setup-git` isn't needed, and no token is
 printed. The helper is `rk_git_credentials_from_gh` in
-`scripts/git-credentials.sh`, and needs bash. An app's Makefile gives each
-build command one prefix:
+`scripts/git-credentials.sh`, and needs bash. `releasekit.mk` sets `GH_GIT` to
+it, which an app's Makefile puts in front of each build command:
 
 ```make
-GH_GIT = . vendor/ReleaseKit/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
-
 build:
 	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
 ```
@@ -3747,10 +3756,10 @@ a build tool's daemon.
    it as it takes signing's; one that reads something else from 1Password
    waits through `rk_signing_at_machine` ("The 1Password wait, for a script
    of the app's own"). Never a loop of its own.
-9. Give every build command in the Makefile the `GH_GIT` prefix, so it
-   borrows gh's sign-in. `bin/package` already does this for its own checks
-   and build. Put `$(RK_CLEAN_ENV)` after it, right in front of every
-   `xcodebuild`, `swift build` and `swift test`, and
+9. Give every build command in the Makefile the `$(GH_GIT)` prefix, which
+   `releasekit.mk` sets (step 10), so it borrows gh's sign-in. `bin/package`
+   already does this for its own checks and build. Put `$(RK_CLEAN_ENV)` after
+   it, right in front of every `xcodebuild`, `swift build` and `swift test`, and
    `vendor/ReleaseKit/bin/clean-env` in front of one in a script; run the
    app's check of its build under
    `vendor/ReleaseKit/test/saved-env`; and name in `RK_CLEAN_KEEP`, in the

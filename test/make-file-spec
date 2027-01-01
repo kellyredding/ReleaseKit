@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check, and each stand-in's line, is expanded when it runs
+# What releasekit.mk gives every app beside its checks, under macOS's make 3.81
+# in a stand-in app, with the include at the top, in the middle and at the end
+# of its Makefile: the marker that keeps an install out of this account's home,
+# and the sign-in for private packages, from a folder below too.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+
+# Its parts side by side (rkt_parts), each this spec again with an app and a
+# HOME of its own.
+if [ -z "${RKT_PART:-}" ]; then
+  rkt_parts "$here/make-file-spec" given
+  rkt_done make-file-spec
+  exit
+fi
+
+rkt_sandbox_home
+unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES
+
+# The tools the targets run that macOS lacks, and a gh that is signed in unless
+# RKT_SIGNED_OUT is set.
+tools="$rkt_tmp/tools"
+mkdir -p "$tools" "$rkt_tmp/real home"
+for tool in jq shellcheck; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+printf '%s\n' '#!/bin/sh' '[ "$1 $2" = "auth status" ] && [ -z "$RKT_SIGNED_OUT" ]' >"$tools/gh"
+chmod +x "$tools/gh"
+system=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH="$tools:$system"
+
+app="$rkt_tmp/app"
+mkdir -p "$app/vendor/ReleaseKit" "$app/Example App"
+cp -R "$rkt_root/scripts" "$rkt_root/bin" "$rkt_root/releasekit.mk" "$app/vendor/ReleaseKit/"
+rkt_git -C "$app" init -q
+# Nothing of this account's or the machine's git settings reaches a case.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+
+# The app's Makefile, LINES with the include at its top, its middle or its end.
+# The middle is right after the first line. Usage: makefile PLACE LINE...
+makefile() {
+  local place="$1" first="$2" include='include vendor/ReleaseKit/releasekit.mk'
+  shift 2
+  case "$place" in
+    top) printf '%s\n' "$include" "$first" "$@" ;;
+    middle) printf '%s\n' "$first" "$include" "$@" ;;
+    end) printf '%s\n' "$first" "$@" "$include" ;;
+  esac >"$app/Makefile"
+}
+# Usage: makes [NAME=VALUE]... TARGET...: make 3.81 in the app, four at once.
+makes() {
+  local envs=()
+  while [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
+  rkt_run "$app" env ${envs[@]+"${envs[@]}"} /usr/bin/make -j4 "$@"
+}
+# shellcheck disable=SC2329 # run by rkt_check
+ended() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+# shellcheck disable=SC2329 # run by rkt_check
+failed() { [ "$rkt_status" != 0 ] || { echo "        it passed" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+# shellcheck disable=SC2329 # run by rkt_check
+said_alone() { [ "$(cat "$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+
+part_given() {
+makes --version
+rkt_check "macOS's make is 3.81" rkt_says "GNU Make 3.81"
+
+echo "the test marker and the sign-in"
+
+lent='!HOME='"'$rkt_tmp/real home'"' gh auth git-credential'
+for place in top middle end; do
+  makefile "$place" 'first:;@echo "marked: $$RK_SANDBOX"; $(MAKE) -s below' 'below:;@echo "below: $$RK_SANDBOX"' \
+    'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper' \
+    'built:;@$(GH_GIT) $(RK_CLEAN_ENV) /usr/bin/env | /usr/bin/grep -c gh.auth.git-credential'
+  makes RK_SANDBOX=0 -s
+  rkt_check "$place: the app's own first target, marked a test, and so is a make it starts, whatever the shell says" \
+    eval 'ended 0 && said_alone "marked: 1"$'"'"'\n'"'"'"below: 1"'
+  makes GH_GIT= RK_REAL_HOME="$rkt_tmp/real home" -s signed
+  rkt_check "$place: GH_GIT lends gh's sign-in, and the shell's own GH_GIT never replaces it" \
+    eval 'ended 0 && said_alone $'"'"'\n'"'"'"$lent"'
+  makes RK_REAL_HOME="$rkt_tmp/real home" -s built
+  rkt_check "$place: ...through RK_CLEAN_ENV too" eval 'ended 0 && said_alone 1'
+  makes RK_REAL_HOME="$rkt_tmp/real home" RKT_SIGNED_OUT=1 -s signed
+  rkt_check "$place: ...signed out, the command never runs" eval 'failed && rkt_says "gh is not signed in"'
+done
+printf '%s\n' 'include ../vendor/ReleaseKit/releasekit.mk' \
+  'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper; echo "marked: $$RK_SANDBOX"' >"$app/Example App/Makefile"
+rkt_run "$app/Example App" env RK_REAL_HOME="$rkt_tmp/real home" /usr/bin/make -s signed
+rkt_check "a folder below, its own include: both there too" eval 'ended 0 && rkt_says "$lent" && rkt_says "marked: 1"'
+}
+
+"part_$RKT_PART"
+rkt_done make-file-spec

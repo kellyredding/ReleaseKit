@@ -8,9 +8,9 @@
 # make runs recipes with, is bash).
 #
 # It exports into the caller, so call it in the process that builds, or in a
-# subshell around the build. In a Makefile, one prefix for each build command:
+# subshell around the build. In a Makefile, releasekit.mk's GH_GIT does so, in
+# front of each build command:
 #
-#   GH_GIT = . vendor/ReleaseKit/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
 #   build:
 #   	$(GH_GIT) $(RK_CLEAN_ENV) swift build -c release
 

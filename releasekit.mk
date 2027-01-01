@@ -45,6 +45,12 @@ RK_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 RK_MK_DEFAULT_GOAL := $(.DEFAULT_GOAL)
 # := so a variable of the same name in the environment never replaces it.
 RK_CLEAN_ENV := $(RK_MK_DIR)/bin/clean-env
+# In front of each command that fetches a private package, before RK_CLEAN_ENV:
+# gh's sign-in, lent to it alone ("Fetching private packages").
+GH_GIT := . $(RK_MK_DIR)/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&
+# Nothing make runs installs the app on this machine, so to the installer it
+# is all a test: an install goes only into a sandboxed HOME, or is refused.
+export RK_SANDBOX := 1
 
 .PHONY: releasekit-check install-test forwarder-test full-check
 

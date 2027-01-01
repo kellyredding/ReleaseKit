@@ -231,6 +231,13 @@ if bundles_here; then
     case "$rkt_what" in
       find) find() { rkt_real find "$@" | { IFS= read -r -d '' rkt_f; printf '%s\0' "$rkt_f"; }; return 1; } ;;
       sort) sort() { rkt_real cat >/dev/null; return 1; } ;;
+      # Of its files alone: the one of its folders, which fails too above, would hide it.
+      "the files' find") find() { case "$*" in *"-type f"*) rkt_real find "$@" | { IFS= read -r -d '' rkt_f; printf '%s\0' "$rkt_f"; }; return 1 ;; *) rkt_real find "$@" ;; esac; } ;;
+      # Every tool passing, and the list read no further than its first path.
+      "the reading")
+        # shellcheck disable=SC2162 # the caller's words, its -r among them
+        read() { if [ "$#$1$2${4:-}" = 4-r-dpath ]; then [ -z "${rkt_was_read:-}" ] || return 1; rkt_was_read=1; fi; builtin read "$@"; } ;;
+      silent) find() { :; } ;;
     esac
     "$@"
   }
@@ -249,7 +256,7 @@ if bundles_here; then
   rm -rf "${rkt_tmp:?}/signed-unread"
   cp -R "${signed_plain%/*}" "$rkt_tmp/signed-unread"
   unread="$rkt_tmp/signed-unread/Tiny Thing.app"
-  for lost in find sort; do
+  for lost in find "the files' find" "the reading" sort; do
     : >"$rkt_tmp/logs/codesign"
     rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool \
       -- rkt_losing "$lost" rkt_rk_sign adhoc "$bundle" "${bundle%/*}/plain"
@@ -258,6 +265,14 @@ if bundles_here; then
       -- rkt_losing "$lost" rkt_verifies "$signed_plain"
     rkt_check "...and verification refuses a bundle that is signed right, having looked at only some of it" never_verified
   done
+  # MEASURED (macOS's find): with six files allowed, it names nothing and passes.
+  : >"$rkt_tmp/logs/codesign"
+  rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool \
+    -- rkt_losing silent rkt_rk_sign adhoc "$bundle"
+  rkt_check "find naming nothing and passing: refused, and the bundle never signed as if it held no code" never_signed
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" RK_BINARY_ID_PREFIX=com.example.sample-tool \
+    -- rkt_losing silent rkt_verifies "$signed_plain"
+  rkt_check "...and verification refuses, having looked at none of it" never_verified
   : >"$rkt_tmp/logs/codesign"
   rkt_fork "$rkt_tmp" PATH="$fakebin:$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool RK_ROOT="$rkt_tmp/root" \
     RK_ENTITLEMENTS="$tiny_jit" -- rkt_losing find rkt_rk_sign adhoc "$bundle"

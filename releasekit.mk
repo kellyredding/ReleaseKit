@@ -44,6 +44,8 @@
 # Including it leaves the app's default goal its own, at the top of the
 # Makefile too. Written for macOS's make 3.81.
 
+# SHELL stays make's own, /bin/sh, which is bash on macOS: GH_GIT needs bash, and
+# in dash `if [[ ... ]]` is quietly false, so a check behind one would pass unrun.
 RK_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 RK_MK_DEFAULT_GOAL := $(.DEFAULT_GOAL)
 # := so a variable of the same name in the environment never replaces it.
@@ -103,11 +105,13 @@ releasekit-xcode-components:
 # A machine without shellcheck is told before an app's first check, not by
 # scripts-lint after the others. `make` alone is told at its first recipe
 # (RK_GATE_ENVIRONMENT), since its goal is known only once every line is read.
+# Looked for in PATH's folders by make itself: a builtin or a redirect in a
+# $(shell) starts /bin/sh on every make, so that is only for when none has it.
 RK_MK_LINTING := check full-check scripts-lint
 RK_MK_NO_SHELLCHECK :=
 ifeq ($(RK_MK_DIR),vendor/ReleaseKit)
 ifneq ($(if $(MAKECMDGOALS),$(filter $(RK_MK_LINTING),$(MAKECMDGOALS)),alone),)
-ifeq ($(shell command -v shellcheck 2>/dev/null),)
+ifeq ($(or $(wildcard $(addsuffix /shellcheck,$(subst :, ,$(PATH)))),$(shell command -v shellcheck 2>/dev/null)),)
 RK_MK_NO_SHELLCHECK = $(error shellcheck is missing, and this app's checks need it. Run: brew install shellcheck)
 endif
 endif
@@ -119,11 +123,12 @@ endif
 # The tree as the first make here found it, read once, as it reads this file:
 # its commit and the tree's id when clean ("COMMIT TREE"). Exported, so the
 # makes a gate starts in this folder inherit it rather than read it again; a
-# make in another folder reads its own.
+# make in another folder reads its own. A plain command, since a redirect, a pipe
+# or a builtin here starts /bin/sh on every make.
 RK_MK_GATE_FIRST :=
 ifneq ($(RK_GATE_ROOT),$(CURDIR))
 RK_GATE_ROOT := $(CURDIR)
-RK_GATE_START := $(shell $(RK_MK_DIR)/scripts/gate-record --start 2>/dev/null)
+RK_GATE_START := $(shell $(RK_MK_DIR)/scripts/gate-record --start)
 export RK_GATE_ROOT RK_GATE_START
 RK_MK_GATE_FIRST := yes
 endif
@@ -185,12 +190,13 @@ releasekit-gate-why:
 # rules the later one wins with a warning.
 .PHONY: hooks wiring-check scripts-lint
 # make's own words for it ("both : and :: entries") name only the rule it read
-# last, so first a look at the text, which misses a name a variable holds.
+# last, so first a look at the text, which misses a name a variable holds. Plain
+# too: the pipe, and its /bin/sh, only once there is a line to name.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_MK_OWN := ${shell /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check|scripts-lint)( [^:=]*)?:([^=]|$$)' \
-  /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST)) | /usr/bin/cut -d : -f 1,2}
-ifneq ($(RK_MK_OWN),)
-$(error ReleaseKit makes hooks, wiring-check and scripts-lint for every app. Delete the app's own, at $(RK_MK_OWN))
+RK_MK_OWN := /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check|scripts-lint)( [^:=]*)?:([^=]|$$)' \
+  /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST))
+ifneq ($(shell $(RK_MK_OWN)),)
+$(error ReleaseKit makes hooks, wiring-check and scripts-lint for every app. Delete the app's own, at $(shell $(RK_MK_OWN) | /usr/bin/cut -d : -f 1,2))
 endif
 endif
 

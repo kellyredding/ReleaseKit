@@ -24,14 +24,14 @@ if [ -z "${RKT_PART:-}" ]; then
 fi
 
 rkt_sandbox_home
-unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH
+unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH BASH_ENV
 
 # The tools the targets run that macOS lacks, and a gh that is signed in unless
 # RKT_SIGNED_OUT is set.
 tools="$rkt_tmp/tools"
 mkdir -p "$tools" "$rkt_tmp/real home"
 for tool in jq shellcheck; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
-printf '%s\n' '#!/bin/sh' '[ "$1 $2" = "auth status" ] && [ -z "$RKT_SIGNED_OUT" ]' >"$tools/gh"
+printf '%s\n' '#!/bin/dash' '[ "$1 $2" = "auth status" ] && [ -z "$RKT_SIGNED_OUT" ]' >"$tools/gh"
 chmod +x "$tools/gh"
 system=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH="$tools:$system"
@@ -71,6 +71,18 @@ part_given() {
 makes --version
 rkt_check "macOS's make is 3.81" rkt_says "GNU Make 3.81"
 
+echo "the shells it starts"
+
+# macOS's sh is bash, which SHELLOPTS has say what it runs, and PS4 by its name.
+makefile top 'first:;@echo "first ran" && true'
+traced=(SHELLOPTS=xtrace 'PS4=+[$0] ')
+makes "${traced[@]}" first
+rkt_check "a recipe that needs a shell: its /bin/sh seen" eval 'ended 0 && rkt_says "+[/bin/sh] echo"'
+for goal in first scripts-lint; do
+  makes "${traced[@]}" -n "$goal"
+  rkt_check "make -n $goal: none, to read the Makefile" eval 'ended 0 && rkt_not_says "[/bin/sh]"'
+done
+
 echo "the test marker and the sign-in"
 
 lent='!HOME='"'$rkt_tmp/real home'"' gh auth git-credential'
@@ -107,7 +119,7 @@ rkt_check "no .githooks/: fails, naming each, and sets nothing" \
 hooks=(pre-commit commit-msg pre-merge-commit pre-push)
 mkdir "$app/.githooks"
 for hook in "${hooks[@]}"; do
-  printf '%s\n' '#!/bin/sh' 'echo "the hook ran" >&2' >"$app/.githooks/$hook"
+  printf '%s\n' '#!/bin/dash' 'echo "the hook ran" >&2' >"$app/.githooks/$hook"
   chmod +x "$app/.githooks/$hook"
 done
 printf '%s\n' 'not a hook' >"$app/.githooks/README"
@@ -433,7 +445,7 @@ part_variables() {
 echo "the variables no app names"
 
 mkdir -p "$app/bin"
-printf '%s\n' '#!/bin/sh' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
+printf '%s\n' '#!/bin/dash' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
 chmod +x "$app/bin/package"
 : >"$rkt_tmp/extra.mk"
 # Usage: gate_app PLACE LINE...: the app, committed with that Makefile.

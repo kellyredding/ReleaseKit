@@ -44,6 +44,6 @@ done <"$rksl_files"
 # shellcheck disable=SC2016 # expanded by the shell each starts in
 printf './%s\0' "${rksl_scripts[@]}" \
   | env -u SHELLCHECK_OPTS xargs -0 -n 4 -P "$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" \
-    /bin/sh -c 'said="$(shellcheck --norc -x "$@" 2>&1)" || { printf "%s\n" "$said"; exit 1; }' _ \
+    /bin/dash -c 'said="$(shellcheck --norc -x "$@" 2>&1)" || { printf "%s\n" "$said"; exit 1; }' _ \
   || rksl_die "shellcheck didn't pass every one of ${#rksl_scripts[@]} scripts, as the lines above say"
 echo "scripts-lint: shellcheck passed all ${#rksl_scripts[@]} scripts"

@@ -820,6 +820,13 @@ says how in its README commit.
   look at the Makefiles' text says the app's line first; add a new target's name
   there as well. An app can't give such a target a prerequisite, which
   `forwarder-test` needs, so the older targets stay `:` rules.
+- What every make runs as it reads `releasekit.mk` is a plain command, with no
+  redirect, pipe or shell builtin. MEASURED (GNU Make 3.81): make runs such a
+  command itself, and starts `/bin/sh` for any other, which has taken a second and
+  more on a busy machine. That holds only while `SHELL` is make's own, so the kit
+  leaves it alone. It is the apps' shell too: under `/bin/dash`, `if [[ … ]]` is no error but
+  false, so a check behind one would pass unrun, and `GH_GIT` needs bash; under
+  `/bin/bash`, each step first loads `BASH_ENV`'s file.
 - `make scripts-lint` runs `shellcheck` with `--norc` and no `SHELLCHECK_OPTS`,
   since a `.shellcheckrc` in any folder above the checkout counts otherwise,
   the person's home among them, and a gate would pass by it. That `shellcheck` is

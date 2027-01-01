@@ -96,6 +96,9 @@ plant() {
     unexecutable) cp "$root/releasekit-update" "$broken/releasekit-update"; chmod 644 "$broken/releasekit-update" ;;
     script) printf 'echo "run as a script" >>"$RKT_LOG"\n' >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
     empty) : >"$broken/releasekit-update"; chmod 755 "$broken/releasekit-update" ;;
+    mute)
+      printf '#!/bin/sh\n[ "$*" = --start-check ] || echo "helper run with $*" >>"$RKT_LOG"\n' >"$broken/releasekit-update"
+      chmod 755 "$broken/releasekit-update" ;;
     folder) mkdir "$broken/releasekit-update" ;;
     dangling) ln -s nothing-here "$broken/releasekit-update" ;;
     foreign) fw_foreign_program "$broken/releasekit-update" ;;
@@ -194,7 +197,8 @@ app let go"
     eval 'test "$rkt_status" = 1 && said "Error: there'"'"'s no releasekit-update in $broken, so this copy of Example Tool can'"'"'t update itself; run the installed copy'"'"'s update, or install Example Tool again."'
 
   echo "update-forward.sh, $sh_name: a helper beside it that can't be run"
-  for how in "unexecutable:not executable" "script:an executable line of shell with no #!" "empty:an empty executable file" "folder:a folder"; do
+  for how in "unexecutable:not executable" "script:an executable line of shell with no #!" "empty:an empty executable file" \
+    "mute:a program that starts and exits 0 without the start check's answer" "folder:a folder"; do
     plant "${how%%:*}"
     runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" RKT_TOOL=example-tool RKT_AFTER=: -- --version 1.2.3
     rkt_check "$sh_name: ${how#*:}: exits 1, running nothing, saying the line for a helper that can't be run, nothing on stdout, then the step after, not-started" \

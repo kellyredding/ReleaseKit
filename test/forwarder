@@ -107,7 +107,7 @@
 # inspection; 2 for words it doesn't take, or with no C compiler (cc) to build
 # the stand-in's reader of the program's system calls, where --build kept none.
 # The stand-in judges the program once it has
-# settled, never after a moment, and waits for that only so long (10
+# settled, never after a moment, and waits for that only so long (120
 # seconds), a guard against a hang: should the wait run out, the check is
 # reported not checked, the machine too busy to tell, and the run exits 3.
 set -euo pipefail
@@ -627,7 +627,7 @@ echo "$$" >"$fw_sandbox/forwarder.pid"
 # How long the stand-in waits for the program to settle before it gives up, a
 # guard against a hang alone. RKT_FORWARDER_SETTLE_WAIT sets it for this kit's
 # own specs, and only under its harness's marker, RK_SANDBOX.
-fw_settle_wait=10
+fw_settle_wait=120
 if [ "${RK_SANDBOX:-}" = 1 ] && [ -n "${RKT_FORWARDER_SETTLE_WAIT:-}" ]; then
   case "$RKT_FORWARDER_SETTLE_WAIT" in
     *[!0-9]*) echo "forwarder: RKT_FORWARDER_SETTLE_WAIT takes whole seconds, not '$RKT_FORWARDER_SETTLE_WAIT'" >&2; exit 2 ;;

@@ -48,7 +48,7 @@ rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "...and nothing written into vendor/ReleaseKit: bin/check passes, holding the file with the rest" \
   eval 'test "$rkt_status" = 0 && grep -q "  scripts/update-forward.cr$" "$app/vendor/ReleaseKit/SHA256SUMS"'
 
-rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
   --app "Example Tool" --doctor --after-removes .example-tool/installing "$program"
 rkt_check "it passes the vendored forwarder test, every check, the step after an update among them" \
   eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-9]|10) " "$rkt_tmp/out")" = 10 \

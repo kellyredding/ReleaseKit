@@ -159,6 +159,13 @@ case_2fail_31d_short_wait_outside_the_harness() {
   kept_here
   forwarder_with "TMPDIR=$rkt_tmp/tmp" RK_SANDBOX= RKT_FORWARDER_SETTLE_WAIT=0 -- --app "Example Tool" --only-check 4 "$apps/passes-term-late"
   fails "RKT_FORWARDER_SETTLE_WAIT without the harness's marker, ignored" 4 "a SIGTERM sent to the program alone reached the helper"
+  # The sandbox a failed run keeps holds the wait its stand-in was given.
+  local line sandbox=""
+  while IFS= read -r line; do
+    case "$line" in "forwarder: the sandbox is kept for inspection: "*) sandbox="${line#*inspection: }" ;; esac
+  done <"$rkt_tmp/out"
+  rkt_check "...and an app's run waits 120 seconds for its program to settle" \
+    eval 'test -n "$sandbox" && test "$(<"$sandbox/settle-wait")" = 120'
 }
 case_2fail_32_doctor_untrapped() {
   forwarder --app "Example Tool" --only-check 4 --doctor "$apps/doctor-untrapped"

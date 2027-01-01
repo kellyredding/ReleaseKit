@@ -50,7 +50,7 @@ rkt_check "...and no lock file for it" test ! -e "$app/tool/Package.resolved"
 
 program="$build/release/example-tool"
 mkdir -p "$rkt_tmp/tmp"
-rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
   --app "Example Tool" --doctor "$program"
 rkt_check "it passes the vendored forwarder test, every check but 9, the step after an update that the library has none of" \
   eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9 \

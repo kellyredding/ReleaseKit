@@ -596,11 +596,11 @@ says how in its README commit.
   `sig` and `sigmask` columns read 0 even with a signal pending and blocked,
   so a signal not yet acted on is read from the state alone; that a signal
   posted to a sleeping process wakes it is the kernel's (inferred, not
-  measured). The wait is a guard against a hang alone, 10 seconds: run out,
+  measured). The wait is a guard against a hang alone, 120 seconds: run out,
   the check is reported not checked, the machine too busy to tell, and the
   run exits 3, never passing, so a busy machine neither passes a broken
   forwarder nor fails a correct one. `RKT_FORWARDER_SETTLE_WAIT` sets it for
-  the kit's own specs (a minute, since one not checked fails them), honoured
+  the kit's own specs (to none, to see the check reported so), honoured
   only under `RK_SANDBOX=1`, as `RKT_SKIP_INSTALL_TEST` is; no app sets it.
   That program sends the signals too, the count of the program's calls read just
   before, so a signal not yet acted on is never taken for one that was. The test

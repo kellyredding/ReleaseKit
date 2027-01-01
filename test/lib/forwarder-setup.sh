@@ -20,10 +20,8 @@ flags=(--update-command "example-tool --update" --doctor-command "example-tool -
 # first compiles nothing here, and a spec run by itself makes them once.
 fwd_tools="${TMPDIR:-/tmp}/releasekit-forwarder.$UID"
 
-# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out. Its
-# stand-in waits a minute for a program to settle, not an app's 10 seconds: a
-# case here fails should the wait run out, and a busy machine may take that long.
-forwarder() { forwarder_with "TMPDIR=$rkt_tmp/tmp" RKT_FORWARDER_SETTLE_WAIT=60 -- "$@"; }
+# Usage: forwarder [ARG]...: test/forwarder, its output in $rkt_tmp/out.
+forwarder() { forwarder_with "TMPDIR=$rkt_tmp/tmp" -- "$@"; }
 # Usage: forwarder_with [NAME=VALUE]... -- [ARG]...: the same, those set, and
 # RK_SANDBOX and the kept stand-ins unless given otherwise.
 forwarder_with() {

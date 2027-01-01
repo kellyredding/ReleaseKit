@@ -155,7 +155,7 @@ SIGPIPE ignored, SIGUSR2 blocked"
 
   # Usage: held WORD: check 10 of the vendored test, over the program's WORD.
   held() {
-    rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_SETTLE_WAIT=60 vendor/ReleaseKit/test/forwarder \
+    rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
       --only-check 10 --app "Example Tool" --doctor-command "example-tool $1" "$program"
   }
   held doctor-made-none

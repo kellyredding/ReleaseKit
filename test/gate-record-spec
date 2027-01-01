@@ -218,8 +218,8 @@ listed_one="RKT_LISTED was set in its environment"
 unrecorded listed "$listed_one" 0 env RKT_LISTED=one make listed
 unrecorded listed "$listed_one" 0 env RKT_LISTED= make listed
 unrecorded listed "RKT_DEFAULTED was set in its environment" 0 env RKT_DEFAULTED=one make listed
-unrecorded listed "RKT_LISTED and RKT_DEFAULTED were set in its environment" 0 env RKT_DEFAULTED=one RKT_LISTED=one make listed
-unrecorded listed "RKT_LISTED, RKT_DEFAULTED and RKT_EXPORTED were set in its environment" 0 \
+unrecorded listed "RKT_DEFAULTED and RKT_LISTED were set in its environment" 0 env RKT_DEFAULTED=one RKT_LISTED=one make listed
+unrecorded listed "RKT_DEFAULTED, RKT_EXPORTED and RKT_LISTED were set in its environment" 0 \
   env RKT_EXPORTED=one RKT_DEFAULTED=one RKT_LISTED=one make listed
 unrecorded listed "$listed_one" 2 env RKT_LISTED=one make -k listed failing
 unrecorded listed "$listed_one" 0 env RKT_LISTED=one make listed-outer
@@ -259,7 +259,7 @@ why_says() {
 why_says "" make -s releasekit-gate-why
 why_says "" env RKT_UNLISTED=one RKT_ASSIGNED=one make -s releasekit-gate-why
 why_says $'RKT_LISTED is set in the environment\nUnset RKT_LISTED' env RKT_LISTED=one make -s releasekit-gate-why
-why_says $'RKT_LISTED and RKT_DEFAULTED are set in the environment\nUnset RKT_LISTED and RKT_DEFAULTED' \
+why_says $'RKT_DEFAULTED and RKT_LISTED are set in the environment\nUnset RKT_DEFAULTED and RKT_LISTED' \
   env RKT_DEFAULTED=one RKT_LISTED=one make -s releasekit-gate-why
 why_says $'make was told to ignore failing commands\nUnset MAKEFLAGS' env MAKEFLAGS=i make -s releasekit-gate-why
 why_says $'make was told to take some targets as up to date or as changed\nRun it from a shell rather than from inside a make' \

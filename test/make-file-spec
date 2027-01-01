@@ -5,8 +5,8 @@
 # of its Makefile: the marker that keeps an install out of this account's home,
 # the sign-in for private packages, from a folder below too, make hooks, make
 # wiring-check, both its runs, and make scripts-lint, each script it finds and
-# each way it could find none; and how make stops at an app's own target of one
-# of their names.
+# each way it could find none; how make stops at an app's own target of one of
+# their names; and the variables no app names that keep a gate unrecorded.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
@@ -18,13 +18,13 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # Its parts side by side (rkt_parts), each this spec again with an app and a
 # HOME of its own.
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/make-file-spec" given hooks names wiring lint
+  rkt_parts "$here/make-file-spec" given hooks names wiring lint variables
   rkt_done make-file-spec
   exit
 fi
 
 rkt_sandbox_home
-unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES
+unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH
 
 # The tools the targets run that macOS lacks, and a gh that is signed in unless
 # RKT_SIGNED_OUT is set.
@@ -427,6 +427,59 @@ rkt_check "...scripts-lint run by itself: fails, saying how to get it" eval 'fai
 rm -rf "${lint:?}/.git"
 rkt_run "$lint" /usr/bin/make scripts-lint
 rkt_check "no git checkout: fails" eval 'failed && rkt_says "git can'"'"'t list this app'"'"'s files, so no script was looked at"'
+}
+
+part_variables() {
+echo "the variables no app names"
+
+mkdir -p "$app/bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" = --toolchain ] && echo "a stand-in toolchain"' >"$app/bin/package"
+chmod +x "$app/bin/package"
+: >"$rkt_tmp/extra.mk"
+# Usage: gate_app PLACE LINE...: the app, committed with that Makefile.
+gate_app() {
+  makefile "$@" 'gate:' '	@$(RK_GATE_PASSED)'
+  rkt_git -C "$app" add -A
+  rkt_git -C "$app" commit -qm "a stand-in app" --allow-empty
+}
+# The app's line after the include (top) and before it (end), where one that
+# joined the two as the file is read would lose the kit's.
+for place in top end; do for how in = := '?='; do
+  gate_app "$place" "RK_GATE_VARIABLES $how RKT_OWN_ONE SPEC_SPLIT"
+  makes gate
+  rkt_check "$place, $how: none set: recorded" eval 'ended 0 && rkt_says "gate passed on" && rkt_says ": recorded"'
+  makes RKT_OWN_ONE=1 SPEC_SPLIT=1 BUILDDIR=elsewhere gate
+  rkt_check "$place, $how: the app's own and the kit's, one both name said once" \
+    eval 'ended 0 && rkt_says "gate ran, but BUILDDIR, RKT_OWN_ONE and SPEC_SPLIT were set in its environment, so it wasn'"'"'t recorded"'
+done; done
+gate_app top 'RK_GATE_VARIABLES = %'
+makes CRYSTAL_OPTS=--no-codegen gate
+rkt_check "a list of the app's own that matches any name: the kit's still count" \
+  eval 'ended 0 && said_alone "gate ran, but CRYSTAL_OPTS was set in its environment, so it wasn'"'"'t recorded"'
+gate_app top 'first:;@echo first'
+for given in BUILDDIR SPEC_SPLIT SPEC_FOCUS_NO_FAIL CRYSTAL CRYSTAL_OPTS SHARDS_OPTS SHARDS_OVERRIDE SHARDS_INSTALL_PATH \
+  SHARDS_BIN_PATH RK_CLEAN_KEEP MAKE MAKE_COMMAND MAKEFILES VPATH; do
+  makes "$given=$rkt_tmp/extra.mk" gate
+  rkt_check "$given set, in an app that names no variable: not recorded, saying so" \
+    eval 'ended 0 && said_alone "gate ran, but $given was set in its environment, so it wasn'"'"'t recorded"'
+done
+makes CRYSTAL_OPTS=--no-codegen -s releasekit-gate-why
+rkt_check "...and a release or a package refuses to run, saying what to change" eval 'ended 0 && rkt_says "Unset CRYSTAL_OPTS"'
+for given in "$rkt_tmp/other:lib:/opt/crystal/src" "$rkt_tmp/other" libs:/opt/crystal/src "a folder:lib:/opt/crystal/src" ''; do
+  makes CRYSTAL_PATH="$given" gate
+  rkt_check "CRYSTAL_PATH='$given', which looks elsewhere before the app's own libraries: not recorded" \
+    eval 'ended 0 && said_alone "gate ran, but CRYSTAL_PATH was set in its environment, so it wasn'"'"'t recorded"'
+done
+makes CRYSTAL_PATH="lib:/opt/crystal/src:/opt/crystal/share/crystal/src" gate
+rkt_check "...with the app's own libraries first, as a tool manager sets it in every shell: recorded" \
+  eval 'ended 0 && rkt_says ": recorded"'
+gate_app top 'CRYSTAL_OPTS = --error-trace'
+makes CRYSTAL_OPTS=--no-codegen gate
+rkt_check "one the Makefile sets itself: recorded" eval 'ended 0 && rkt_says ": recorded"'
+gate_app top 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' 'kept:;@echo "kept: $$RK_CLEAN_KEEP"'
+makes RK_CLEAN_KEEP=RKT_ONE gate kept
+rkt_check "one the Makefile takes from the shell outright, as a test's copy does: recorded, and handed on" \
+  eval 'ended 0 && rkt_says ": recorded" && rkt_says "kept: RKT_ONE"'
 }
 
 "part_$RKT_PART"

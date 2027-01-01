@@ -735,15 +735,20 @@ says how in its README commit.
   exported as `RK_GATE_ENVIRONMENT` for the makes below it, MEASURED (GNU
   Make 3.81): a default the Makefile exports with `export VAR ?=` reaches a
   make below as `environment`, so a sub-make asking for itself would refuse
-  every gate it records. An app that names none is still asked about
-  `RK_SWEEP_FOLDERS`, which `releasekit.mk` counts named or not: set in the
+  every gate it records. The kit adds its own (`RK_MK_GATE_VARIABLES`) as that
+  variable is read, never with `+=`, which an app's `=` after the `include`
+  would drop. One goes in only when it changes the gates or builds of every app
+  that has such a thing and no shell sets it as a matter of course: each refuses
+  every release while it is set, so never `BASH_ENV`. `CRYSTAL_PATH` is in only
+  where its first folder isn't `lib`: a tool manager sets it in every shell, to
+  `lib` and then the Crystal it picks (OBSERVED), while a folder before `lib`
+  ships another version of a library than `shard.lock` names. An app that names
+  none is still asked about `RK_SWEEP_FOLDERS`, which is in the kit's: set in the
   environment, it stops the record and refuses a package or release, whether or
-  not the app sweeps. Of the rest the kit can't know what a Makefile reads, and
-  refusing every app that names none would change its release. A gate
-  `bin/release` or `bin/package` runs itself is trusted as a record is, so
-  before running anything, each calls `rk_gate_why` (`gates.sh`), which runs
-  `releasekit-gate-why` under a make of its own, in the same environment the
-  gates get, and refuses on any
+  not the app sweeps. What else a Makefile reads, the kit can't know. A gate `bin/release` or `bin/package` runs
+  itself is trusted as a record is, so before running anything, each calls
+  `rk_gate_why` (`gates.sh`), which runs `releasekit-gate-why` under a make
+  of its own, in the same environment the gates get, and refuses on any
   answer: that target's `gate-record --why` gives the reasons the last line
   would, from the same functions, so the two never disagree. It asks make
   rather than require each run gate's record afterwards, since a gate

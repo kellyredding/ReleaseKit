@@ -25,6 +25,9 @@
 #
 #   RK_GATE_VARIABLES = TOOLS SPEC_FILTER
 #
+# beside those every app's gates and builds read, which are here already
+# (RK_MK_GATE_VARIABLES),
+#
 # and any gate, or target a gate covers, that reads more than the tree (the
 # commit, its history or tags), so its record is trusted only on the commit it
 # passed on:
@@ -127,16 +130,29 @@ endif
 ifeq ($(MAKELEVEL),0)
 RK_MK_GATE_FIRST := yes
 endif
-# Which of RK_GATE_VARIABLES came from the first make's environment, where
-# $(origin) says so ("environment", or "environment override" under -e), and
-# not from the Makefile (?= loses to the environment; = and override win).
+# What changes the gates or the builds of every app that has such a thing, which
+# no app names itself: where a build writes, which specs Crystal runs and
+# whether focused ones alone may pass, its compiler's own options (--no-codegen
+# builds nothing and passes, leaving the last build to ship), the compiler
+# shards runs, where libraries come from, what clean-env hands a build, makefiles
+# read first, what $(MAKE) starts (`true` runs nothing and passes), and where else
+# a file named as a target counts as it made (VPATH). CRYSTAL_PATH counts only when
+# it looks elsewhere before lib/, the app's own libraries: a tool manager sets it,
+# lib first, in every shell.
+RK_MK_GATE_VARIABLES = BUILDDIR SPEC_SPLIT SPEC_FOCUS_NO_FAIL CRYSTAL CRYSTAL_OPTS \
+  SHARDS_OPTS SHARDS_OVERRIDE SHARDS_INSTALL_PATH SHARDS_BIN_PATH RK_CLEAN_KEEP \
+  MAKE MAKE_COMMAND MAKEFILES VPATH RK_SWEEP_FOLDERS \
+  $(if $(filter lib:%,$(firstword $(CRYSTAL_PATH))),,CRYSTAL_PATH)
+# Which of them and RK_GATE_VARIABLES came from the first make's environment,
+# where $(origin) says so ("environment", or "environment override" under -e),
+# and not from the Makefile (?= loses to the environment; = and override win).
 # Recursive, so it is read when a recipe runs, the whole Makefile read, and
 # exported, so a make a gate starts here hands on that first make's view
 # rather than take a default the Makefile exported as set from outside.
 # RK_SWEEP_FOLDERS counts as one of them, named or not.
 ifeq ($(RK_MK_GATE_FIRST),yes)
 RK_GATE_ENVIRONMENT = $(if $(filter $(RK_MK_LINTING),$(.DEFAULT_GOAL)),$(if $(MAKECMDGOALS),,$(RK_MK_NO_SHELLCHECK)))$(strip \
-  $(foreach rk_mk_var,$(RK_GATE_VARIABLES) $(filter-out $(RK_GATE_VARIABLES),RK_SWEEP_FOLDERS),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
+  $(foreach rk_mk_var,$(sort $(RK_GATE_VARIABLES) $(RK_MK_GATE_VARIABLES)),$(if $(filter environment%,$(origin $(rk_mk_var))),$(rk_mk_var))))
 endif
 export RK_GATE_ENVIRONMENT
 # A gate target's last line: records the target, and the targets it names

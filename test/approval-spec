@@ -170,7 +170,8 @@ while IFS= read -r rkt_jq; do
   rkt_as_started $'Notes look good,\n\trelease q plus now' "release Q+"
   rkt_as_started "Go ahead" "Go ahead"
   rkt_as_started "release q+ viewer" "release Q+"
-  rkt_as_started 'release Q+, not q+ viewer: \"here\" \n' "release q+ viewer"
+  # Its example, the words around the name, gives the backslashes back.
+  rkt_as_started 'release \"here\" Q+, not q+ viewer: \n' "release q+ viewer"
   rkt_as_started $'it’s “Sample Tools’ fix\r' "Sample Tools"
   rkt_as_started "release r and d 1.2" ""
   rkt_others=""

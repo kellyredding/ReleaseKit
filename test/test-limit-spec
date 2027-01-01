@@ -1,0 +1,441 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each run's body is expanded by the run's own shell
+# bin/test-limit: a run that ends by itself and one that is stopped, each held
+# to what is left of it, by the processes it recorded: a plain job, runs three
+# deep, one behind bin/clean-env, one that left its group, one that closed its
+# files, one that did both and lost its parent, one that ignores a stop, one
+# whose parent has gone, a run inside a run, a stop when this script itself is
+# killed or a make above it is, one over its limit, a daemon spared, and
+# Gradle's, by stand-ins: one the run started, and one there before it. Beside every case three bystanders must live: one
+# in a group of its own, one in the group test-limit itself is in, and one that
+# holds the run's own mark open, but never was the run's. Then the one look,
+# over a made-up process table: a number used again, for a process and for a
+# group, is never the run's.
+# Nothing here passes or fails on how long it took. Every case runs under
+# /bin/bash and this spec's bash.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-test-limit-spec.XXXXXX")"
+
+# Every process a case recorded, and the bystanders, ended however this ends:
+# each only while it is still the process recorded, by the second it started.
+rkl_spec_started() { LC_ALL=C TZ=UTC0 /bin/ps -o lstart= -p "$1" 2>/dev/null | awk -v OFS=_ '{ $1 = $1; print }'; }
+rkl_spec_cleanup() {
+  local file pid began
+  for file in "$rkt_tmp"/*/*/pids "$rkt_tmp"/*/*/before/pids "$rkt_tmp"/*/*/bystanders; do
+    [ -f "$file" ] || continue
+    while read -r pid began; do
+      [ -z "$began" ] || [ "$(rkl_spec_started "$pid")" != "$began" ] || kill -KILL "$pid" 2>/dev/null || true
+    done <"$file"
+  done
+}
+trap 'rkl_spec_cleanup; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves test-limit-spec
+rkt_half_setup
+
+export RKT_ROOT="$rkt_root"
+
+# What every run's script starts with: note records this shell, and a process
+# already started, in the case's pids, with when it started, so what is asked
+# later is asked of that process alone; rest records this shell and a sleep it
+# starts, which outlasts every wait here, so each rest is two of the pids.
+cat >"$rkt_tmp/start" <<'EOF'
+note() {
+  local pid="${1:-$(exec sh -c 'echo "$PPID"')}"
+  echo "$pid $(LC_ALL=C TZ=UTC0 /bin/ps -o lstart= -p "$pid" | awk -v OFS=_ '{ $1 = $1; print }')" >>"$RKT_CASE/pids"
+}
+rest() { note; sleep 900 & note "$!"; while kill -0 "$!" 2>/dev/null; do wait; done; }
+rest_deaf() { trap '' TERM INT HUP; rest; }
+EOF
+
+# Usage: limit_case NAME BODY: a fresh folder for the case, and its run.
+limit_case() {
+  RKT_CASE="$rkt_tmp/$label/$1"
+  export RKT_CASE
+  mkdir -p "$RKT_CASE/tmp"
+  : >"$RKT_CASE/pids"
+  : >"$RKT_CASE/bystanders"
+  { cat "$rkt_tmp/start"; printf '%s\n' "$2"; } >"$RKT_CASE/run"
+}
+# Usage: bystander PID: one that must be left running. Disowned where it is this
+# shell's own, so bash says nothing when the cleanup ends it.
+bystander() {
+  echo "$1 $(rkl_spec_started "$1")" >>"$RKT_CASE/bystanders"
+  disown "$1" 2>/dev/null || true
+}
+
+# Usage: limit_start PIDS [OPTION...]: the case's run under test-limit in the
+# background, once it has recorded PIDS processes and a look has seen them, or
+# it ended. Its group holds a bystander, started just before it.
+limit_start() {
+  local pids="$1"
+  shift
+  (exec sleep 300) &
+  bystander "$!"
+  set -m
+  (
+    set +m
+    sleep 300 &
+    echo "$!" >"$RKT_CASE/beside"
+    TMPDIR="$RKT_CASE/tmp" exec "$shell" "$rkt_root/bin/test-limit" "$@" -- "$shell" "$RKT_CASE/run"
+  ) >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+  limit=$!
+  set +m
+  rkt_await test -s "$RKT_CASE/beside"
+  bystander "$(cat "$RKT_CASE/beside")"
+  rkt_await find_mark
+  # shellcheck disable=SC2217 # it only holds the mark open, under another number
+  (exec sleep 300 <"$mark") &
+  bystander "$!"
+  rkt_await has_pids "$pids"
+}
+# The run's own mark, or the first of them for a run inside a run.
+find_mark() {
+  local marks=("$RKT_CASE"/tmp/test-limit.*/mark)
+  mark="${marks[0]}"
+  test -e "$mark"
+}
+has_pids() { [ "$(wc -l <"$RKT_CASE/pids" | tr -d ' ')" -ge "$1" ]; }
+# A look of the run's has seen every process recorded.
+looked() {
+  local pid began
+  while read -r pid began; do
+    cat "$RKT_CASE"/tmp/test-limit.*/seen 2>/dev/null | grep -qx "seen $pid $began" || return 1
+  done <"$RKT_CASE/pids"
+}
+# Usage: limit_end [SIGNAL]: stops the run, or waits for it; its status in rkt_status.
+limit_end() {
+  [ -z "${1:-}" ] || kill -s "$1" "$limit"
+  rkt_status=0
+  wait "$limit" 2>/dev/null || rkt_status=$?
+}
+# Which of FILE's processes still run, each by when it started, zombies aside.
+# Usage: running FILE
+running() {
+  local pid began
+  while read -r pid began; do
+    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in '' | Z*) continue ;; esac
+    [ "$(rkl_spec_started "$pid")" != "$began" ] || echo "$pid"
+  done <"$1"
+}
+none_running() { test -z "$(running "$RKT_CASE/pids")"; }
+none_left() {
+  local left
+  left="$(running "$RKT_CASE/pids" | tr '\n' ' ')"
+  [ -z "$left" ] || {
+    echo "        still running: $left" >&2
+    sed 's/^/        /' "$rkt_tmp/err" >&2
+    return 1
+  }
+}
+bystanders_live() { test "$(running "$RKT_CASE/bystanders" | wc -l | tr -d ' ')" = 3; }
+no_folder_left() { test -z "$(ls "$RKT_CASE/tmp")"; }
+err_says() {
+  grep -qF -- "$1" "$rkt_tmp/err" || {
+    sed 's/^/        /' "$rkt_tmp/err" >&2
+    return 1
+  }
+}
+quiet() { test ! -s "$rkt_tmp/err" || { sed 's/^/        /' "$rkt_tmp/err" >&2; return 1; }; }
+
+# Usage: stopped WHAT: the run recorded WHAT and was sent a TERM; what is left.
+stopped() {
+  limit_end TERM
+  rkt_check "$v, $1: a stop leaves none of it" none_left
+  rkt_check "$v, $1: the bystanders live" bystanders_live
+  rkt_check "$v, $1: ends by the TERM it was sent" test "$rkt_status" = 143
+  rkt_check "$v, $1: nothing said, no folder left" eval 'quiet && no_folder_left'
+}
+
+n=0
+for shell in "${rkt_shells[@]}"; do
+  n=$((n + 1))
+  label="bash$n"
+  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "test-limit ($v)"
+
+  # --- A run that ends by itself ------------------------------------------------
+  limit_case passes 'note
+if read -r line; then echo "read: $line"; else echo "no input"; fi'
+  limit_start 1
+  limit_end
+  rkt_check "$v, a pass: exits 0, its output its own, nothing else said" \
+    eval 'test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/no input" && quiet'
+  rkt_check "$v, a pass: the bystanders live, no folder left" eval 'bystanders_live && no_folder_left'
+
+  limit_case fails 'note
+exit 7'
+  limit_start 1
+  limit_end
+  rkt_check "$v, a failure: its own status" test "$rkt_status" = 7
+
+  limit_case leaves '(rest) &
+until [ "$(wc -l <"$RKT_CASE/pids" | tr -d " ")" -ge 2 ]; do sleep 0.1; done'
+  limit_start 2
+  limit_end
+  rkt_check "$v, a pass that left a process: none left" none_left
+  rkt_check "$v, a pass that left a process: still a pass, and says what it left" \
+    eval 'test "$rkt_status" = 0 && err_says "the run ended and left these running, so they are ended now: $(basename "$shell") $RKT_CASE/run (pid "'
+  rkt_check "$v, a pass that left a process: the bystanders live" bystanders_live
+
+  # The daemon rests, with one of its own below it that isn't named as it is.
+  limit_case spared 'bash "$RKT_CASE/example-daemon" &
+until [ "$(wc -l <"$RKT_CASE/pids" | tr -d " ")" -ge 2 ]; do sleep 0.1; done'
+  { cat "$rkt_tmp/start"; echo rest; } >"$RKT_CASE/example-daemon"
+  limit_start 2 --spare "$RKT_CASE/example-daemon"
+  limit_end
+  rkt_check "$v, a daemon spared: it and what it started live, and it says so" \
+    eval 'test "$rkt_status/$(running "$RKT_CASE/pids" | wc -l | tr -d " ")" = 0/2 && err_says "left running, as other work may share it: bash $RKT_CASE/example-daemon (pid "'
+  rkl_spec_cleanup
+
+  # Gradle's shape, by stand-ins: a client that starts a daemon, in a session of
+  # its own with every file closed, whose tests run in a process below it. One
+  # such daemon, with one below it, was there before the run.
+  # Usage: gradle_case NAME AFTER: AFTER is what the client does, once a look has
+  # seen the daemon.
+  gradle_case() {
+    limit_case "$1" '/usr/bin/perl -MPOSIX -e '\''
+  POSIX::setsid(); POSIX::close($_) for 3 .. 255; exec @ARGV'\'' bash "$RKT_CASE/$daemon" &
+until [ -e "$RKT_CASE/looked" ]; do sleep 0.1; done
+'"$2"
+    { cat "$rkt_tmp/start"; echo '(rest_deaf) & rest_deaf'; } >"$RKT_CASE/$daemon"
+    { cat "$rkt_tmp/start"; echo 'RKT_CASE="$RKT_CASE/before"; (rest) & rest'; } >"$RKT_CASE/before-$daemon"
+    mkdir "$RKT_CASE/before"
+    : >"$RKT_CASE/before/pids"
+    bash "$RKT_CASE/before-$daemon" &
+    disown "$!"
+    rkt_await eval 'test "$(wc -l <"$RKT_CASE/before/pids" | tr -d " ")" -ge 4'
+    limit_start 4
+    rkt_await looked
+    : >"$RKT_CASE/looked"
+  }
+  before_lives() { test "$(running "$RKT_CASE/before/pids" | wc -l | tr -d ' ')" = 4; }
+  # Usage: end_before: the daemon that was there before, ended by the spec.
+  end_before() {
+    local pid began
+    while read -r pid began; do
+      [ "$(rkl_spec_started "$pid")" != "$began" ] || kill -KILL "$pid" 2>/dev/null || true
+    done <"$RKT_CASE/before/pids"
+  }
+  export daemon=org.gradle.launcher.daemon.bootstrap.GradleDaemon
+  gradle_case gradle-stopped 'rest'
+  rkt_await has_pids 6
+  stopped "a Gradle daemon it started, its tests running (stand-ins)"
+  rkt_check "$v, a Gradle daemon there before, and what runs below it (stand-ins): left alone" before_lives
+  end_before
+  gradle_case gradle-ended ':'
+  limit_end
+  rkt_check "$v, a Gradle daemon it started, ended by itself (stand-ins): left, and says so" \
+    eval 'test "$rkt_status/$(running "$RKT_CASE/pids" | wc -l | tr -d " ")" = 0/4 && err_says "left running, as other work may share it: bash "'
+  rkt_check "$v, a Gradle daemon there before (stand-ins): left alone, and not said" \
+    eval 'before_lives && ! grep -q "before-$daemon" "$rkt_tmp/err"'
+  end_before
+  rkl_spec_cleanup
+
+  # --- A run that is stopped ----------------------------------------------------
+  limit_case plain '(rest) &
+rest'
+  limit_start 4
+  stopped "a plain job"
+
+  limit_case deaf '(rest_deaf) &
+rest_deaf'
+  limit_start 4
+  stopped "one that ignores a stop"
+
+  # Each level a run of scripts/side-by-side.sh's, its job the next one.
+  limit_case deep '. "$RKT_ROOT/scripts/side-by-side.sh"
+depth=0
+rk_job() {
+  depth=$((depth + 1))
+  mkdir "$RKT_CASE/logs$depth"
+  if [ "$depth" = 3 ]; then rest_deaf; else note; rk_side_by_side "$RKT_CASE/logs$depth" "level$depth"; fi
+}
+mkdir "$RKT_CASE/logs"
+rk_side_by_side "$RKT_CASE/logs" level0'
+  limit_start 4
+  stopped "runs three deep"
+
+  limit_case nested 'note
+"$BASH" "$RKT_ROOT/bin/test-limit" -- "$BASH" -c '\''. "$1"; (rest_deaf) & rest'\'' _ "$RKT_CASE/start"'
+  cp "$rkt_tmp/start" "$RKT_CASE/start"
+  limit_start 5
+  stopped "a run inside a run"
+
+  # What it runs behind clean-env starts a run of its own, whose job ignores
+  # the stop: the case side-by-side.sh says it can't reach.
+  limit_case clean-env '"$RKT_ROOT/bin/clean-env" RKT_CASE="$RKT_CASE" RKT_ROOT="$RKT_ROOT" "$BASH" "$RKT_CASE/behind"'
+  { cat "$rkt_tmp/start"; printf '%s\n' 'note
+. "$RKT_ROOT/scripts/side-by-side.sh"
+rk_job() { rest_deaf; }
+mkdir "$RKT_CASE/logs"
+rk_side_by_side "$RKT_CASE/logs" behind'; } >"$RKT_CASE/behind"
+  limit_start 3
+  stopped "one behind clean-env"
+
+  # In a session of its own, so a group too, and its parent gone.
+  limit_case leaves-group '/usr/bin/perl -MPOSIX -e '\''
+  fork and exit; POSIX::setsid(); exec @ARGV'\'' "$BASH" -c '\''. "$1"; rest_deaf'\'' _ "$RKT_CASE/start"
+rest'
+  cp "$rkt_tmp/start" "$RKT_CASE/start"
+  limit_start 4
+  rkt_check "$v, one that left its group: it leads one of its own, and its parent has gone" \
+    eval 'while read -r pid began; do ps -o pid=,ppid=,pgid= -p "$pid"; done <"$RKT_CASE/pids" | awk "\$2 == 1 && \$1 == \$3 { found = 1 } END { exit !found }"'
+  stopped "one that left its group, its parent gone"
+
+  limit_case orphan '(rest_deaf &)
+rest'
+  limit_start 4
+  stopped "one whose parent has gone"
+
+  # Every file but the three closed, in a group of its own, its parent there.
+  limit_case closes-files '/usr/bin/perl -MPOSIX -e '\''
+  POSIX::setsid(); POSIX::close($_) for 3 .. 255; system @ARGV'\'' "$BASH" -c '\''. "$1"; rest_deaf'\'' _ "$RKT_CASE/start" &
+rest'
+  cp "$rkt_tmp/start" "$RKT_CASE/start"
+  limit_start 4
+  rkt_check "$v, one that closed its files: it did, with what it started" \
+    eval 'test "$(/usr/sbin/lsof -nP -w -a -d 200 -F p -- "$mark" | grep -cxf <(sed "s/ .*//; s/^/p/" "$RKT_CASE/pids"))" = 2'
+  stopped "one that closed its files"
+
+  # Both, and its parent gone, once a look has seen it: only that look knows.
+  limit_case closes-leaves '/usr/bin/perl -MPOSIX -e '\''
+  if (fork) { sleep 1 until -e "$ENV{RKT_CASE}/looked"; exit }
+  POSIX::setsid(); POSIX::close($_) for 3 .. 255; exec @ARGV'\'' "$BASH" -c '\''. "$1"; rest_deaf'\'' _ "$RKT_CASE/start"
+rest'
+  cp "$rkt_tmp/start" "$RKT_CASE/start"
+  limit_start 2
+  rkt_await looked
+  : >"$RKT_CASE/looked"
+  rkt_await has_pids 4
+  stopped "one that closed its files, left its group and lost its parent after a look"
+
+  # --- test-limit itself killed -------------------------------------------------
+  limit_case killed '(rest_deaf) &
+rest'
+  limit_start 4
+  limit_end KILL
+  rkt_check "$v, test-limit killed: its guard ends the run" rkt_await none_running
+  rkt_check "$v, test-limit killed: and leaves no folder" rkt_await no_folder_left
+  rkt_check "$v, test-limit killed: the bystanders live" bystanders_live
+  rkl_spec_cleanup
+
+  # --- What started it killed ---------------------------------------------------
+  # A make under a make, and the topmost one killed: test-limit's own parent
+  # lives on, as it would under a shell or a script a make runs.
+  limit_case make-killed 'rest'
+  printf 'outer:\n\t@$(MAKE) inner; true\ninner:\n\t@%s\n' \
+    '"$(SHELL_USED)" "$(RKT_ROOT)/bin/test-limit" -- "$(SHELL_USED)" "$(RKT_CASE)/run"; true' >"$RKT_CASE/Makefile"
+  (exec sleep 300) &
+  bystander "$!"
+  TMPDIR="$RKT_CASE/tmp" SHELL_USED="$shell" /usr/bin/make -s -C "$RKT_CASE" outer >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+  limit=$!
+  rkt_await has_pids 2
+  rkt_await looked
+  limit_end KILL
+  rkt_check "$v, the make above it killed: the run ends" rkt_await none_running
+  rkt_check "$v, the make above it killed: says why" rkt_await grep -qx "test-limit: what started the run has gone, so it is stopped" "$rkt_tmp/err"
+  rkt_check "$v, the make above it killed: leaves no folder" rkt_await no_folder_left
+  rkt_check "$v, the make above it killed: a bystander lives" test "$(running "$RKT_CASE/bystanders" | wc -l | tr -d ' ')" = 1
+
+  # --- Over its limit -----------------------------------------------------------
+  # The run never ends by itself, so the limit ends it whenever it comes, and
+  # whatever it had started by then is none of it left.
+  limit_case over '(rest_deaf) &
+rest'
+  (exec sleep 300) &
+  bystander "$!"
+  TMPDIR="$RKT_CASE/tmp" "$shell" "$rkt_root/bin/test-limit" --limit 1 --running "$RKT_CASE/running" \
+    -- "$shell" "$RKT_CASE/run" >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+  limit=$!
+  limit_end
+  rkt_check "$v, over its limit: none of it left, no folder either" eval 'none_left && no_folder_left'
+  rkt_check "$v, over its limit: exits 124, and says so" \
+    eval 'test "$rkt_status" = 124 && err_says "the run went over its limit of 1 s, so it is stopped"'
+  rkt_check "$v, over its limit: says what was running" test -s "$RKT_CASE/running"
+  rkt_check "$v, over its limit: a bystander lives" test "$(running "$RKT_CASE/bystanders" | wc -l | tr -d ' ')" = 1
+
+  # A stop by a signal says it as well, so here once all of it has started.
+  limit_case says-running '(rest_deaf) &
+rest'
+  limit_start 4 --running "$RKT_CASE/running"
+  limit_end TERM
+  rkt_check "$v, what was running: each by its number and its parent's" \
+    test "$(cut -f1 "$RKT_CASE/running" | sort)" = "$(cut -d" " -f1 "$RKT_CASE/pids" | sort)"
+  rkt_check "$v, what was running: and by its name, with its script's" \
+    test "$(cut -f4 "$RKT_CASE/running" | sort | uniq -c | tr -s " " | tr "\n" ,)" = " 2 $(basename "$shell") $RKT_CASE/run, 2 sleep,"
+
+  limit_case under 'note'
+  limit_start 1 --limit 86400
+  limit_end
+  rkt_check "$v, within its limit: as with none" eval 'test "$rkt_status" = 0 && quiet'
+
+  # --- One look, over a made-up table -------------------------------------------
+  # Process 10 is this script, 11 its guard, 20 the run. Each case gives what
+  # the last look kept and the table; the look gives the run's processes.
+  # Usage: looks KEPT TABLE [HOLDS]: the numbers it takes, in a line.
+  looks() {
+    "$shell" -c '
+      . "$1"
+      rkl_dir="$2" rkl_run=20 rkl_runner=10 rkl_self=11 rkl_origin=1
+      printf "%s\n" "$3" >"$rkl_dir/seen"
+      printf "%s\n" "$5" >"$rkl_dir/hold"
+      table="$4"
+      rkl_table() { printf "%s\n" "$table" | sed "s/@\([0-9]*\)/S Fri Jan 1 08:00:\1 2027 x/"; }
+      rkl_look "$rkl_dir/hold" && cut -d" " -f1 "$rkl_dir/found" | tr "\n" " "' \
+      _ "$rkt_root/bin/test-limit" "$RKT_CASE" "$1" "$2" "${3:-}"
+  }
+  at() { printf 'Fri_Jan_1_08:00:%s_2027' "$1"; }
+  base='10 1 10 @10
+11 10 11 @11
+20 10 20 @20'
+  limit_case look ''
+  rkt_check "$v, a look: the run, its children and theirs, in any order" \
+    test "$(looks '' "9 21 9 @40
+$base
+21 20 21 @21")" = "9 20 21 "
+  rkt_check "$v, a look: not this script, its guard, what the guard starts, or a bystander" \
+    test "$(looks '' "$base
+12 11 11 @30
+30 1 30 @30
+31 10 10 @31")" = "20 "
+  rkt_check "$v, a look: one seen before, its parent gone" \
+    test "$(looks "seen 25 $(at 25)" "$base
+25 1 25 @25")" = "20 25 "
+  rkt_check "$v, a number used again: not the run's" \
+    test "$(looks "seen 25 $(at 25)" "$base
+25 1 25 @59")" = "20 "
+  rkt_check "$v, a number used again for the run itself: not the run's" \
+    test "$(looks "seen 20 $(at 20)" '10 1 10 @10
+11 10 11 @11
+20 1 20 @59')" = ""
+  rkt_check "$v, one that held the mark, used again since: not the run's" \
+    test "$(looks '' "$base
+25 1 25 @59
+26 1 26 @26" "hold 25 $(at 25)
+hold 26 $(at 26)")" = "20 26 "
+  rkt_check "$v, a group one of the run's started, one of them still in it: all of it" \
+    test "$(looks "seen 26 $(at 26)
+led 25" "$base
+26 1 25 @26
+27 1 25 @27")" = "20 26 27 "
+  rkt_check "$v, a group's number used again: not the run's" \
+    test "$(looks "seen 26 $(at 26)
+led 25" "$base
+25 1 25 @58
+27 1 25 @59")" = "20 "
+  rkt_check "$v, a group one of the run's only joined: not the run's" \
+    test "$(looks "seen 26 $(at 26)" "$base
+26 1 25 @26
+27 1 25 @27")" = "20 26 "
+  rkt_check "$v, one ended and not yet waited for: nothing to end" \
+    test "$(looks "seen 25 $(at 25)" "$base
+25 1 25 Z Fri Jan 1 08:00:25 2027 x")" = "20 "
+  rkt_check "$v, no table: no answer, not none left" eval '! looks "" "" >/dev/null'
+done
+
+rkt_done test-limit-spec

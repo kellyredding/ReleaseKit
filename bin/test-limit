@@ -1,0 +1,406 @@
+#!/usr/bin/env bash
+# Runs COMMAND, for SECONDS at most when given a limit, and ends everything it
+# started once it ends, goes over, or is stopped:
+#
+#   test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]...
+#
+# It stands by itself: one file, with nothing to install and nothing beside it.
+# COMMAND runs in a process group of its own, with no input. It is stopped by
+# its limit, by an INT, TERM or HUP to this script, by this script's own death,
+# and by the death of what started it: its parent, and each one above that up to
+# the first make, since a make that is killed passes no signal on.
+#
+# A process is COMMAND's, and may be ended, only by one of these, each asked of
+# the system again just before:
+#
+#   the mark    it holds a file that only COMMAND was given, open under the
+#               same number: kept through a changed environment, a new group or
+#               session, and the death of its parents
+#   its parent  is COMMAND's, for one that closed the mark
+#   its group   was started by one of COMMAND's, and one is still in it
+#   a look      one every 2 seconds found it so, and it is the same process: its
+#               number and the second it started
+#
+# So what it can't reach is a process that closed the mark, left its group and
+# lost its parent, all between two looks; what COMMAND asked another program to
+# start, which the system or that program did; and another user's.
+#
+# --running FILE gets a line for each process COMMAND had running when it was
+# stopped, the longest first, tabs between: its number, its parent's, for how
+# long ([[days-]hours:]minutes:seconds) and its name.
+# --spare TEXT leaves running, and says so, a process whose command line holds
+# TEXT, with all it started: a daemon that other work may share. adb's and git's
+# are always spared, and Gradle's and Kotlin's once COMMAND has ended by itself:
+# stopped, one that COMMAND started may be running its tests, so it goes too. A
+# daemon that was there before COMMAND is never COMMAND's.
+#
+# Exits as COMMAND did; 124 when it went over its limit; by the signal it was
+# sent; 2 when it can't run it. All it says is on stderr.
+set -uo pipefail
+
+rkl_spare=("fork-server server" "fsmonitor--daemon")
+rkl_spare_ended=(org.gradle.launcher.daemon.bootstrap.GradleDaemon org.jetbrains.kotlin.daemon.KotlinCompileDaemon)
+rkl_how=stop   # or ended, once COMMAND has by itself
+rkl_every=2    # seconds from one look to the next
+rkl_first=5    # seconds COMMAND's own group has, after its TERM, to stop the rest itself
+rkl_second=1   # seconds what is left then has, after a TERM of its own, before KILL
+
+rkl_say() { echo "test-limit: $*" >&2; }
+
+# Every process: its number, its parent's, its group, its state, when it
+# started and its name. Never its environment.
+rkl_table() { LC_ALL=C TZ=UTC0 /bin/ps -A -o pid=,ppid=,pgid=,stat=,lstart=,ucomm=; }
+
+# The numbers of the processes that hold the mark, this shell among them, as it
+# holds it meanwhile: an answer without it is no answer.
+rkl_holders() { /usr/sbin/lsof -nP -w -a -d "$rkl_fd" -F p -- "$rkl_dir/mark" 2>/dev/null; }
+
+# One look: $rkl_dir/found has a line for each process that is COMMAND's and
+# not ended, "PID PARENT GROUP", and $rkl_dir/seen what the next look starts
+# from. Sets rkl_state to gone when this script is, to alone when what started
+# it is, else to here. Returns 1 when the system gave no table.
+# Usage: rkl_look [HOLD-FILE]
+rkl_look() {
+  local rkl_told
+  rkl_told="$({
+    cat "$rkl_dir/seen" ${1+"$1"}
+    rkl_table
+  } | /usr/bin/awk -v run="$rkl_run" -v runner="$rkl_runner" -v self="$rkl_self" -v origin="$rkl_origin" \
+    -v found="$rkl_dir/found.new" -v seen="$rkl_dir/seen.new" '
+    function take(pid) {
+      ours[pid] = 1
+      if (group[pid] == pid) led[pid] = 1
+      if (group[pid] in led) shared[group[pid]] = 1
+      more = 1
+    }
+    $1 == "seen" { was[$2] = $3; next }
+    $1 == "hold" { holds[$2] = $3; next }
+    $1 == "led" { led[$2] = 1; next }
+    $1 == "above" { above[$2] = $3; next }
+    $1 == "new" { new = 1; next }
+    { order[++n] = $1; parent[$1] = $2; group[$1] = $3; state[$1] = $4; name[$1] = $10
+      start[$1] = $5 "_" $6 "_" $7 "_" $8 "_" $9 }
+    END {
+      if (!(self in start)) exit 1
+      printf "" >found
+      printf "" >seen
+      for (i = 1; i <= n; i++) {
+        pid = order[i]
+        if (pid == self || pid == runner || pid <= 1) continue
+        if (was[pid] == start[pid] || holds[pid] == start[pid] || (pid == run && parent[pid] == runner)) take(pid)
+      }
+      while (more) {
+        more = 0
+        for (i = 1; i <= n; i++) {
+          pid = order[i]
+          if (pid in ours || pid == self || pid == runner || pid <= 1) continue
+          if (parent[pid] in ours || group[pid] in shared) take(pid)
+        }
+      }
+      for (i = 1; i <= n; i++) if (order[i] in ours) {
+        pid = order[i]
+        print "seen", pid, start[pid] >seen
+        if (state[pid] !~ /^Z/) print pid, parent[pid], group[pid] >found
+      }
+      for (g in shared) print "led", g >seen
+      # What started this script: its parent, or all up to the first make.
+      if (new) {
+        for (pid = parent[runner]; pid > 1 && pid in start; pid = parent[pid]) {
+          path[++k] = pid
+          # The make that macOS has is gnumake in the table.
+          if (name[pid] ~ /^(g|gnu)?make$/) top = k
+        }
+        if (!top && k) top = 1
+        for (i = 1; i <= top; i++) above[path[i]] = start[path[i]]
+      }
+      alone = (parent[runner] != origin)
+      for (pid in above) {
+        print "above", pid, above[pid] >seen
+        if (start[pid] != above[pid]) alone = 1
+      }
+      print (self != runner && parent[self] != runner) ? "gone" : alone ? "alone" : "here"
+    }')" || return 1
+  mv -f "$rkl_dir/seen.new" "$rkl_dir/seen" && mv -f "$rkl_dir/found.new" "$rkl_dir/found" || return 1
+  rkl_state="$rkl_told"
+}
+
+# A look that asks who holds the mark as well. One that holds it is taken only
+# when it was the same process before the asking and after. Then $rkl_dir/end
+# has each process to end, its number a line, and $rkl_dir/left each one spared.
+rkl_sweep() {
+  rkl_table >"$rkl_dir/before"
+  eval "rkl_holders $rkl_fd<\"\$rkl_dir/mark\"" >"$rkl_dir/holders" 2>/dev/null
+  rkl_blind=false
+  grep -qx "p$rkl_self" "$rkl_dir/holders" 2>/dev/null || rkl_blind=true
+  /usr/bin/awk '
+    /^p/ { asked[substr($1, 2)] = 1; next }
+    $1 in asked { print "hold", $1, $5 "_" $6 "_" $7 "_" $8 "_" $9 }
+  ' "$rkl_dir/holders" "$rkl_dir/before" >"$rkl_dir/hold"
+  rkl_look "$rkl_dir/hold" || rkl_blind=true
+  rkl_part
+}
+
+# Parts $rkl_dir/found into end and left, by each one's command line.
+rkl_part() {
+  local rkl_pids rkl_texts=("${rkl_spare[@]}")
+  [ "$rkl_how" = stop ] || rkl_texts+=("${rkl_spare_ended[@]}")
+  : >"$rkl_dir/end"
+  : >"$rkl_dir/left"
+  rkl_pids="$(cut -d' ' -f1 "$rkl_dir/found" | tr '\n' ,)"
+  [ -n "$rkl_pids" ] || return 0
+  LC_ALL=C /bin/ps -ww -o pid=,etime=,command= -p "${rkl_pids%,}" >"$rkl_dir/commands"
+  RKL_SPARE="$(printf '%s\n' "${rkl_texts[@]}")" /usr/bin/awk -v end="$rkl_dir/end" -v left="$rkl_dir/left" \
+    -v commands="$rkl_dir/commands" '
+    BEGIN { k = split(ENVIRON["RKL_SPARE"], text, "\n") }
+    FILENAME == commands { for (i = 1; i <= k; i++) if (text[i] != "" && index($0, text[i])) spared[$1] = 1; next }
+    { order[++n] = $1; parent[$1] = $2 }
+    END {
+      do {
+        more = 0
+        for (i = 1; i <= n; i++) if (!(order[i] in spared) && parent[order[i]] in spared) more = spared[order[i]] = 1
+      } while (more)
+      for (i = 1; i <= n; i++) print order[i] >(order[i] in spared ? left : end)
+    }' "$rkl_dir/commands" "$rkl_dir/found"
+}
+
+# The processes FILE lists, as rkl_look and rkl_part left them, the longest
+# running first: PID, PARENT, for how long and the name, tabs between. A name is
+# its program, and for one that runs a script or a target, which; never more of
+# its command line, which may hold anything. Usage: rkl_list FILE
+rkl_list() {
+  /usr/bin/awk -v commands="$rkl_dir/commands" -v found="$rkl_dir/found" '
+    FILENAME == found { parent[$1] = $2; next }
+    FILENAME != commands { wanted[$1] = 1; next }
+    $1 in wanted {
+      name = $3
+      sub(/.*\//, "", name)
+      if (name ~ /^(ba|z|da)?sh$|^(make|gnumake|node|perl|ruby|[Pp]ython[0-9.]*)$/ && $4 != "" && $4 !~ /^-|=/) name = name " " $4
+      k = split($2, t, /[-:]/)
+      s = 0
+      for (i = 1; i <= k; i++) s = s * (k - i == 2 && k == 4 ? 24 : 60) + t[i]
+      printf "%d\t%s\t%s\t%s\t%s\n", s, $1, parent[$1], $2, name
+    }' "$rkl_dir/found" "$1" "$rkl_dir/commands" | sort -t "$(printf '\t')" -k1,1nr -k2,2n | cut -f2-
+}
+# Usage: rkl_names FILE: the same in a line, "make check (pid 12), sleep (pid 13)".
+rkl_names() { rkl_list "$1" | /usr/bin/awk -F'\t' '{ printf "%s%s (pid %s)", (NR > 1 ? ", " : ""), $4, $1 }'; }
+
+# Usage: rkl_signal SIGNAL FILE: SIGNAL to each process FILE lists.
+rkl_signal() {
+  local rkl_pid
+  while IFS= read -r rkl_pid; do
+    kill -s "$1" "$rkl_pid" 2>/dev/null || true
+  done <"$2"
+}
+
+# Looks until none of COMMAND's but the spared is left, for SECONDS at most.
+# Usage: rkl_until_none SECONDS
+rkl_until_none() {
+  local rkl_end=$((SECONDS + $1)) rkl_n=0
+  while :; do
+    if rkl_look; then
+      rkl_part
+      [ -s "$rkl_dir/end" ] || return 0
+    fi
+    rkl_n=$((rkl_n + 1))
+    [ "$rkl_n" -lt $(($1 * 5)) ] && [ "$SECONDS" -le "$rkl_end" ] || return 1
+    /bin/sleep 0.2
+  done
+}
+
+# KILL to all that is left, each held still first, so none starts another
+# unseen as its parent goes; then again, until a sweep finds none.
+rkl_kill() {
+  local rkl_round=0 rkl_held
+  while [ "$rkl_round" -lt 10 ]; do
+    rkl_sweep
+    [ -s "$rkl_dir/end" ] || return 0
+    rkl_held=""
+    while [ "$rkl_held" != "$(cat "$rkl_dir/end")" ]; do
+      rkl_held="$(cat "$rkl_dir/end")"
+      rkl_signal STOP "$rkl_dir/end"
+      rkl_look && rkl_part
+    done
+    rkl_signal KILL "$rkl_dir/end"
+    rkl_round=$((rkl_round + 1))
+    /bin/sleep 0.1
+  done
+  rkl_sweep
+  [ ! -s "$rkl_dir/end" ]
+}
+
+# Ends all that is COMMAND's: with "stop", a TERM to COMMAND's own group, as a
+# Ctrl-C would reach it, and time to stop the rest in its own way; then a TERM
+# to each one left outside that group, as a second one there would cut short a
+# stop of its own; then KILL. With "ended", COMMAND has ended by itself: what
+# is still ending gets a moment, and what stays is named. Returns 1 when
+# something is left that it couldn't end, or couldn't ask about.
+# Usage: rkl_close stop|ended
+rkl_close() {
+  local rkl_ok=true rkl_told=""
+  rkl_how="$1"
+  rkl_sweep
+  [ "$1" != stop ] || [ -z "$rkl_running" ] || rkl_list "$rkl_dir/end" >"$rkl_running"
+  if [ "$1" = stop ] && grep -q " $rkl_run\$" "$rkl_dir/found"; then
+    kill -TERM -- "-$rkl_run" 2>/dev/null || true
+    rkl_told="$rkl_run"
+    rkl_until_none "$rkl_first" || true
+  elif [ -s "$rkl_dir/end" ]; then
+    rkl_until_none 1 || true
+  fi
+  rkl_sweep
+  if [ -s "$rkl_dir/end" ]; then
+    [ "$1" = stop ] || rkl_say "the run ended and left these running, so they are ended now: $(rkl_names "$rkl_dir/end")"
+    /usr/bin/awk -v told="$rkl_told" -v end="$rkl_dir/end" '
+      FILENAME == end { wanted[$1] = 1; next }
+      $1 in wanted && $3 != told { print $1 }' "$rkl_dir/end" "$rkl_dir/found" >"$rkl_dir/untold"
+    rkl_signal TERM "$rkl_dir/untold"
+    rkl_until_none "$rkl_second" || true
+    rkl_kill || rkl_ok=false
+  fi
+  $rkl_ok || rkl_say "couldn't end: $(rkl_names "$rkl_dir/end")"
+  [ ! -s "$rkl_dir/left" ] || rkl_say "left running, as other work may share it: $(rkl_names "$rkl_dir/left")"
+  if $rkl_blind; then
+    rkl_say "couldn't ask the system which processes are the run's, so some may be left running"
+    rkl_ok=false
+  fi
+  $rkl_ok
+}
+
+# Looks every 2 seconds until this script says COMMAND has ended or is to stop,
+# or until COMMAND goes over its limit or is left alone, then ends what is
+# COMMAND's. In a group of its own and deaf to the signals that stop a run, so
+# it outlives a KILL of this script's group.
+rkl_guard() {
+  local rkl_word="" rkl_next rkl_began=$SECONDS
+  trap '' INT TERM HUP
+  set +m
+  exec 210>&-
+  rkl_self="$(exec /bin/sh -c 'echo "$PPID"')"
+  rkl_look || true
+  while [ "$rkl_state" = here ]; do
+    rkl_next=$rkl_every
+    if [ -n "$rkl_limit" ]; then
+      rkl_next=$((rkl_began + rkl_limit - SECONDS))
+      if [ "$rkl_next" -le 0 ]; then
+        : >"$rkl_dir/over"
+        rkl_say "the run went over its limit of $rkl_limit s, so it is stopped"
+        break
+      fi
+      [ "$rkl_next" -le "$rkl_every" ] || rkl_next=$rkl_every
+    fi
+    # An end of file comes at once, when this script is gone; the look after it says so.
+    ! IFS= read -r -t "$rkl_next" -u 212 rkl_word || break
+    rkl_look || true
+  done
+  [ -n "$rkl_word" ] || [ "$rkl_state" != alone ] || rkl_say "what started the run has gone, so it is stopped"
+  rkl_close "${rkl_word:-stop}"
+  rkl_word=$?
+  [ "$rkl_state" != gone ] || rm -rf "${rkl_dir:?}"
+  exit "$rkl_word"
+}
+
+# COMMAND itself, holding the mark and none of this script's own files.
+rkl_command() {
+  set +m
+  trap - INT TERM HUP
+  exec 210>&- 212<&-
+  eval "exec $rkl_fd<\"\$rkl_dir/mark\""
+  exec "$@" </dev/null
+}
+
+# Usage: rkl_wait PID: until PID has ended, a signal meanwhile or not; its
+# status in rkl_status.
+rkl_wait() {
+  while :; do
+    wait "$1" 2>/dev/null
+    rkl_status=$?
+    kill -0 "$1" 2>/dev/null || return 0
+  done
+}
+
+# Usage: rkl_asked SIGNAL: a signal to this script stops COMMAND, once.
+rkl_asked() {
+  [ -z "$rkl_sent" ] || return 0
+  rkl_sent="$1"
+  echo stop >&210
+}
+
+# A spec sources this file for what is above.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
+rkl_usage() {
+  echo "usage: test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]..." >&2
+  exit 2
+}
+rkl_limit=""
+rkl_running=""
+while [ "${1:-}" != -- ]; do
+  [ -n "${2:-}" ] || rkl_usage
+  case "$1" in
+    --limit) rkl_limit="$2" ;;
+    --running) rkl_running="$2" ;;
+    --spare) rkl_spare+=("$2") ;;
+    *) rkl_usage ;;
+  esac
+  shift 2
+done
+shift
+[ $# -gt 0 ] || rkl_usage
+case "$rkl_limit" in
+  *[!0-9]* | 0*) rkl_say "the limit must be a whole number of seconds above 0, not \"$rkl_limit\""; exit 2 ;;
+esac
+if ! command -v "$1" >/dev/null 2>&1; then
+  rkl_say "$1 isn't a command here"
+  exit 2
+fi
+
+# A run inside another holds that one's mark too, so its own has the next number.
+rkl_fd=200
+while [ "$rkl_fd" -lt 210 ] && eval "{ true <&$rkl_fd; } 2>/dev/null"; do rkl_fd=$((rkl_fd + 1)); done
+[ "$rkl_fd" -lt 210 ] || { rkl_say "too many runs inside each other"; exit 2; }
+
+rkl_runner=$$
+rkl_self=$$
+rkl_origin=$PPID
+rkl_sent=""
+rkl_blind=false
+rkl_state=here
+# Its folder is in the run's it is inside, if any: that one may have to end this
+# one's guard before it has removed its own.
+rkl_within="${TMPDIR:-/tmp}"
+[ ! -d "${RKL_WITHIN:-}" ] || rkl_within="$RKL_WITHIN"
+rkl_dir="$(mktemp -d "$rkl_within/test-limit.XXXXXX")" || exit 2
+export RKL_WITHIN="$rkl_dir"
+: >"$rkl_dir/mark"
+: >"$rkl_dir/found"
+echo new >"$rkl_dir/seen"
+mkfifo "$rkl_dir/line" || exit 2
+exec 210<>"$rkl_dir/line"
+exec 212<"$rkl_dir/line"
+trap 'rkl_asked INT' INT
+trap 'rkl_asked TERM' TERM
+trap 'rkl_asked HUP' HUP
+# Job control for the two forks alone, which gives each a group of its own. On
+# a busy machine bash can say it couldn't, though it did: that line goes nowhere.
+set -m
+{ rkl_command "$@" 2>&211 211>&- & } 211>&2 2>/dev/null
+rkl_run=$!
+{ rkl_guard 2>&211 211>&- </dev/null & } 211>&2 2>/dev/null
+rkl_guard_pid=$!
+set +m
+exec 212<&-
+
+rkl_wait "$rkl_run"
+rkl_ended=$rkl_status
+echo ended >&210
+rkl_wait "$rkl_guard_pid"
+# The guard ended by itself has said what it left. One that was killed left the
+# end of COMMAND's processes to this script.
+[ "$rkl_status" -le 1 ] || rkl_close stop || true
+[ ! -e "$rkl_dir/over" ] || rkl_ended=124
+rm -rf "${rkl_dir:?}"
+if [ -n "$rkl_sent" ]; then
+  trap - "$rkl_sent"
+  kill -s "$rkl_sent" "$$"
+fi
+exit "$rkl_ended"

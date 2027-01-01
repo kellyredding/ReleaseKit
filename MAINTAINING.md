@@ -237,6 +237,13 @@ cases would fail every time.
   own for a signal, the lock and one process. `test/spec-split-spec` holds that to one
   run with every tool real, word for word. A new half or option of the splitter's is
   tried in the fork first (`split`), and in the whole run where a real program decides.
+- **A vendoring in a fork of the spec:** `test/lib/vendor-in-fork.sh` runs
+  `bin/vendor`, and the `bin/check` and `bin/assemble` it writes, the same way, each
+  script they start in a fork as new again, so a vendoring starts nothing where it
+  started about 130 programs. What git says of the kit is asked once. It needs
+  `/bin/bash`, so the real runs are where the newer bash is held.
+  `test/vendor-assembled-spec` holds a copy made so, file for file, to one
+  `bin/vendor` makes as a program with every real tool.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never

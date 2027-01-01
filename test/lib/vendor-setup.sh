@@ -3,21 +3,24 @@
 # What the vendor-*-spec files share: a snapshot of this working tree with the
 # repository's own tooling committed at a fixed time, a fresh or vendored copy
 # of the sample app, and the offline environment. The spec sets rkt_tmp, and
-# sources helpers.sh, before this.
+# sources helpers.sh, before this. Parts that only read the snapshot take the one
+# their spec made (RKT_SNAPSHOT_SHARED, exported).
 
-snapshot="$rkt_tmp/snapshot"
-rkt_snapshot "$snapshot"
+snapshot="${RKT_SNAPSHOT_SHARED:-$rkt_tmp/snapshot}"
 # The repository's own tooling at the root, the workspace config and its local
 # settings (which git ignores, so a snapshot of what is not ignored lacks it),
 # both in the tag: a vendored copy must hold neither. Spelled apart so this
 # file names no tool. Committed at a fixed time, so the tag is the same commit
 # in every part, and the sample app vendored from it comes from the cache.
-printf 'commands:\n' >"$snapshot/.k""x"
-printf 'commands:\n' >"$snapshot/.k""x.local"
-rkt_git -C "$snapshot" add -f ".k""x" ".k""x.local"
-GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000" \
-  rkt_git -C "$snapshot" commit -qm "the repository's own tooling"
-rkt_git -C "$snapshot" tag -f v0.0.0 >/dev/null
+if [ -z "${RKT_SNAPSHOT_SHARED:-}" ]; then
+  rkt_snapshot "$snapshot"
+  printf 'commands:\n' >"$snapshot/.k""x"
+  printf 'commands:\n' >"$snapshot/.k""x.local"
+  rkt_git -C "$snapshot" add -f ".k""x" ".k""x.local"
+  GIT_AUTHOR_DATE="1700000000 +0000" GIT_COMMITTER_DATE="1700000000 +0000" \
+    rkt_git -C "$snapshot" commit -qm "the repository's own tooling"
+  rkt_git -C "$snapshot" tag -f v0.0.0 >/dev/null
+fi
 
 # A fresh copy of the sample app, not yet vendored. Usage: fresh_app DIR
 fresh_app() {

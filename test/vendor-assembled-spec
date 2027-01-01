@@ -1,208 +1,255 @@
-#!/usr/bin/env bash
-# shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
+#!/bin/bash
+# shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, and reads some names alone
 # bin/vendor and the vendored bin/check and bin/assemble, for an assembled
-# installer, with the vendored installer test reading the app's wrapped
-# setting. Then ReleaseUpdate's vendored source, built by path with the network
-# out of reach, and the git hooks bin/vendor writes, as bin/check holds them.
-# Its parts run side by side (rkt_parts), each this spec again with RKT_PART
-# naming it; the setup is lib/vendor-setup.sh.
+# installer: what bin/vendor refuses and writes, what bin/check finds, the pin
+# written in, and the git hooks, as bin/check holds them. Then ReleaseUpdate's
+# vendored source, built by path with the network out of reach.
+#
+# They run in forks of this shell, which start no program (lib/vendor-in-fork.sh),
+# so it is macOS's own bash. The part "programs" runs bin/vendor as itself, with
+# every real tool, and holds a fork's copy to it, file for file; bin/check runs so
+# once too, where it finds an edit. The parts run side by side (rkt_parts), each
+# this spec again with RKT_PART naming it, over one snapshot and one vendored copy.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-assembled-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+here="$(cd "${0%/*}" && pwd)"
+if [ -n "${RKT_PARTS_DIR:-}" ]; then
+  # Gone with the spec's own folder.
+  rkt_tmp="$RKT_PARTS_DIR/$RKT_PART.files"
+  trap 'rkt_exit_guard' EXIT
+else
+  rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor-assembled-spec.XXXXXX")"
+  # Its whole path, no link or // in it, as the file tools want it. `command`,
+  # since a function ends this shell when the file tools have ended.
+  rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+  trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+fi
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
+. "$here/lib/vendor-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
+. "$here/lib/vendor-in-fork.sh"
+rkt_vendor_start
 
+# The copy each part starts from. Should it not be made, "vendors: exits 0" fails.
+if [ -z "${RKT_VENDORED:-}" ]; then
+  export RKT_SNAPSHOT_SHARED="$snapshot" RKT_GIT_SAID="$rkt_tmp/git-said" RKT_VENDORED="$rkt_tmp/vendored"
+  rkt_fresh_app "$RKT_VENDORED"
+  rkt_vendor "$RKT_VENDORED" v0.0.0
+fi
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/vendor-assembled-spec" vendor by-path hooks
+  parts=(programs layout findings hooks by-path)
+  mkdir -p "$rkt_tmp/parts"
+  (cd "$rkt_tmp/parts" && mkdir "${parts[@]/%/.files}")
+  rkt_parts "$here/vendor-assembled-spec" "${parts[@]}"
   rkt_done vendor-assembled-spec
   exit
 fi
+app="$rkt_tmp/app"
+kit="$app/vendor/ReleaseKit"
 
-# shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
-. "$here/lib/vendor-setup.sh"
+# What a folder holds: each path, its kind, mode, sum and link. Usage: all_in FOLDER
+all_in() { rkt_tool listed '%N %HT %Lp %sum %Y' "$1"; }
 
-part_vendor() {
+# --- bin/vendor and bin/check as programs --------------------------------------
+
+part_programs() {
+echo "bin/vendor as a program, every tool the system's own"
+
+rkt_fresh_app "$app"
+rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_check "it vendors" rkt_has_line "bin/vendor: vendored ReleaseKit v0.0.0 into $app/vendor/ReleaseKit (installer=assembled)"
+rkt_check "...exiting 0" test "$rkt_status" = 0
+rkt_check "...and the app is, file for file, the one a fork vendors" test "$(all_in "$app")" = "$(all_in "$RKT_VENDORED")"
+}
+
+# --- What bin/vendor refuses, and what it writes --------------------------------
+
+# What a script vendored in the app does, sourced in a fork from the app's root.
+# Who may change the key source is its own spec's to judge.
+# shellcheck disable=SC2329 # a fork calls it
+rkt_loads_key_source() {
+  ls() { echo "-rw------- 1 $EUID 0"; }
+  # shellcheck source=/dev/null
+  . vendor/ReleaseKit/scripts/signing-env.sh
+  rk_key_source_load
+  echo "$RK_KEY_SOURCE_STATE"
+}
+# shellcheck disable=SC2329 # a fork calls it
+rkt_first_api_call() {
+  # shellcheck source=/dev/null
+  . vendor/ReleaseKit/scripts/key-source-api.sh
+  echo "${RK_KEY_SOURCE_API_CALLS[0]}"
+}
+# This machine's keychain list is never read: these two are given one.
+# shellcheck disable=SC2329 # a fork calls it
+rkt_with_list() {
+  /usr/bin/security() { printf '    "%s"\n' "$HOME/Library/Keychains/login.keychain-db"; }
+  "$@"
+}
+# shellcheck disable=SC2329 # a fork calls it
+rkt_makes_sandbox() {
+  # shellcheck source=/dev/null
+  . vendor/ReleaseKit/scripts/sandbox-home.sh
+  rk_sandbox_home "$HOME/sandbox"
+  echo "$HOME"
+}
+# shellcheck disable=SC2329 # a fork calls it
+rkt_with_openssl() {
+  openssl() { /usr/bin/openssl "$@"; }
+  "$@"
+}
+# A keytool, which makes an empty keystore.
+# shellcheck disable=SC2329 # the script under test calls it
+rkt_keytool() {
+  local word was=""
+  for word; do
+    [ "$was" != -keystore ] || : >"$word"
+    was="$word"
+  done
+}
+# Whether SHA256SUMS lists each PATH. Usage: summed PATH...
+summed() {
+  local LC_ALL=C text path
+  text=$'\n'"$(<"$kit/SHA256SUMS")"$'\n'
+  for path; do [[ "$text" == *"  $path"$'\n'* ]] || { echo "        not listed: $path" >&2; return 1; }; done
+}
+
+part_layout() {
 echo "bin/vendor"
 
-app="$rkt_tmp/app"
-fresh_app "$app"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" 0.0.0
+refused="$rkt_tmp/refused"
+rkt_fresh_app "$refused"
+rkt_vendor "$refused" 0.0.0
 rkt_check "refuses a tag that isn't vX.Y.Z" rkt_says "'0.0.0' is not a release tag like v1.2.3, nor the full sha of a commit of main."
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v9.9.9
+rkt_vendor "$refused" v9.9.9
 rkt_check "refuses a tag the checkout doesn't have" rkt_says "this ReleaseKit checkout has no tag v9.9.9."
-: >"$snapshot/untracked"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+# In a copy, since the other parts read the one.
+rkt_kit="$rkt_tmp/changed" rkt_kit_is=changed
+cp -R "$snapshot" "$rkt_kit"
+: >"$rkt_kit/untracked"
+rkt_vendor "$refused" v0.0.0
 rkt_check "refuses a ReleaseKit tree with changes" rkt_says "this ReleaseKit checkout has changes"
-rm -f "${snapshot:?}/untracked"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$snapshot" v0.0.0
+rkt_kit="$snapshot" rkt_kit_is=made
+rkt_vendor "$snapshot" v0.0.0
 rkt_check "refuses to vendor into ReleaseKit itself" rkt_says "an app vendors ReleaseKit, not ReleaseKit itself."
-rkt_check "every refusal left the app unvendored" test ! -e "$app/vendor" -a ! -e "$app/install.sh"
+rkt_check "every refusal left the app unvendored" test ! -e "$refused/vendor" -a ! -e "$refused/install.sh"
 
-printf 'installer=sometimes\n' >"$app/releasekit.conf"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+printf 'installer=sometimes\n' >"$refused/releasekit.conf"
+rkt_vendor "$refused" v0.0.0
 rkt_check "refuses a releasekit.conf it doesn't know" rkt_says "releasekit.conf: not a setting: installer=sometimes"
-rm -f "${app:?}/releasekit.conf" "${app:?}/install.app.sh"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rm -f "${refused:?}/releasekit.conf" "${refused:?}/install.app.sh"
+rkt_vendor "$refused" v0.0.0
 rkt_check "refuses an assembled installer without install.app.sh, naming installer=own" rkt_says "installer=own"
 
-# --- An assembled installer -----------------------------------------------------
-
-fresh_app "$app"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
+rkt_fresh_app "$app"
+rkt_vendor "$app" v0.0.0
 rkt_check "vendors: exits 0" test "$rkt_status" = 0
-rkt_check "vendors: VERSION's first line is the tag" test "$(head -1 "$app/vendor/ReleaseKit/VERSION")" = v0.0.0
+rkt_check "vendors: VERSION's first line is the tag" test "$(head -1 "$kit/VERSION")" = v0.0.0
 rkt_check "vendors: VERSION's second line is the tag's commit" \
-  test "$(sed -n 2p "$app/vendor/ReleaseKit/VERSION")" = "$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}')"
+  test "$(sed -n 2p "$kit/VERSION")" = "$(git -C "$snapshot" rev-parse 'v0.0.0^{commit}')"
 rkt_check "vendors: the cores, what they share, sign.sh and the installer test" \
-  test -f "$app/vendor/ReleaseKit/scripts/release-core.sh" -a -f "$app/vendor/ReleaseKit/scripts/sign.sh" \
-  -a -f "$app/vendor/ReleaseKit/scripts/settings.sh" -a -f "$app/vendor/ReleaseKit/scripts/artifacts.sh" \
-  -a -f "$app/vendor/ReleaseKit/scripts/git-credentials.sh" -a -f "$app/vendor/ReleaseKit/scripts/op-ask.sh" \
-  -a -x "$app/vendor/ReleaseKit/test/installer"
+  test -f "$kit/scripts/release-core.sh" -a -f "$kit/scripts/sign.sh" -a -f "$kit/scripts/settings.sh" -a -f "$kit/scripts/artifacts.sh" \
+  -a -f "$kit/scripts/git-credentials.sh" -a -f "$kit/scripts/op-ask.sh" -a -x "$kit/test/installer"
 rkt_key_source_file "$rkt_tmp/installed/key-source.sh" plain
-# shellcheck disable=SC2016 # expanded by the vendored scripts' own bash
-rkt_run "$app" env -i PATH=/usr/bin:/bin RKT_HOOKS="$rkt_tmp/hooks.log" RK_KEY_SOURCE_PATH="$rkt_tmp/installed/key-source.sh" \
-  bash -c '. vendor/ReleaseKit/scripts/signing-env.sh; rk_key_source_load; echo "$RK_KEY_SOURCE_STATE"'
+rkt_fork "$app" -i PATH=/usr/bin:/bin RKT_HOOKS="$rkt_tmp/hooks.log" RK_KEY_SOURCE_PATH="$rkt_tmp/installed/key-source.sh" -- rkt_loads_key_source
 rkt_check "vendors: the key source loader, which loads from vendor/ReleaseKit/scripts" \
-  test -f "$app/vendor/ReleaseKit/scripts/key-source-load.sh" -a "$rkt_status/$(cat "$rkt_tmp/out")" = 0/ready
-# shellcheck disable=SC2016 # expanded by the vendored list's own bash
-rkt_run "$app" env -i PATH=/usr/bin:/bin bash -c '. vendor/ReleaseKit/scripts/key-source-api.sh; echo "${RK_KEY_SOURCE_API_CALLS[0]}"'
+  test -f "$kit/scripts/key-source-load.sh" -a "$rkt_status/$(<"$rkt_tmp/out")" = 0/ready
+rkt_fork "$app" -i PATH=/usr/bin:/bin -- rkt_first_api_call
 rkt_check "vendors: the names a key source may use, for its own check to read" \
-  test "$rkt_status/$(cat "$rkt_tmp/out")" = 0/rk_op_ask
+  test "$rkt_status/$(<"$rkt_tmp/out")" = 0/rk_op_ask
 rkt_check "vendors: the side-by-side runner, its script and its library" \
-  test -x "$app/vendor/ReleaseKit/bin/side-by-side" -a -f "$app/vendor/ReleaseKit/scripts/side-by-side.sh"
-rkt_run "$app" vendor/ReleaseKit/bin/keychain-list-guard true
+  test -x "$kit/bin/side-by-side" -a -f "$kit/scripts/side-by-side.sh"
+rkt_fork "$app" -- rkt_with_list rkt_runs "$kit/bin/keychain-list-guard" true
 rkt_check "vendors: the keychain guard, which runs from vendor/ReleaseKit/bin" \
-  test -x "$app/vendor/ReleaseKit/bin/keychain-list-guard" -a "$rkt_status" = 0
+  test -x "$kit/bin/keychain-list-guard" -a "$rkt_status" = 0
 rkt_check "vendors: bin/install-test and releasekit.mk, which an app runs from there" \
-  test -x "$app/vendor/ReleaseKit/bin/install-test" -a -f "$app/vendor/ReleaseKit/releasekit.mk"
-rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/full-check"
-rkt_check "vendors: bin/spec-split, which spec-split-spec runs from there" test -x "$app/vendor/ReleaseKit/bin/spec-split"
-rkt_run "$app" vendor/ReleaseKit/test/saved-env vendor -- vendor/ReleaseKit/bin/clean-env touch vendor/ReleaseKit/VERSION
+  test -x "$kit/bin/install-test" -a -f "$kit/releasekit.mk"
+rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$kit/bin/full-check"
+rkt_check "vendors: bin/spec-split, which spec-split-spec runs from there" test -x "$kit/bin/spec-split"
+rkt_fork "$app" -- rkt_runs "$kit/test/saved-env" vendor -- vendor/ReleaseKit/bin/clean-env touch vendor/ReleaseKit/VERSION
 rkt_check "vendors: bin/clean-env and test/saved-env, which run from vendor/ReleaseKit" \
-  eval 'test "$rkt_status" = 0 && rkt_says "saved-env: none holds the environment"'
-rkt_check "...each listed in SHA256SUMS" \
-  eval 'grep -q "  bin/install-test$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  releasekit.mk$" "$app/vendor/ReleaseKit/SHA256SUMS" \
-    && grep -q "  bin/full-check$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  bin/spec-split$" "$app/vendor/ReleaseKit/SHA256SUMS"'
-rkt_run "$app" env -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" \
-  bash -c '. vendor/ReleaseKit/scripts/sandbox-home.sh; rk_sandbox_home "$HOME/sandbox"; echo "$HOME"'
+  eval 'test "$rkt_status" = 0 -a -x "$kit/test/saved-env" && rkt_says "saved-env: none holds the environment"'
+rkt_check "...each listed in SHA256SUMS" summed bin/install-test releasekit.mk bin/full-check bin/spec-split
+mkdir -p "$rkt_tmp/vendored-home"
+rkt_fork "$app" -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" -- rkt_with_list rkt_makes_sandbox
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \
-  test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
-ks_java="$rkt_tmp/ks-java"
-mkdir -p "$ks_java/bin" "$app/tools"
-printf '%s\n' '#!/bin/dash' 'for a in "$@"; do [ "$prev" = -keystore ] && : >"$a"; prev="$a"; done' >"$ks_java/bin/keytool"
+  test "$rkt_status/$(<"$rkt_tmp/out")" = "0/$rkt_tmp/vendored-home/sandbox"
+mkdir -p "$app/tools"
+eval "$rkt_tmp/java/bin/keytool() { rkt_keytool \"\$@\"; }"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'RK_TOOL=sample-tool RK_KEYSTORE_ALIAS=sample' \
   'RK_KEYSTORE_FILE_VAR=SAMPLE_KEYSTORE RK_KEYSTORE_PASSWORD_VAR=SAMPLE_KEYSTORE_PASSWORD' \
   'rk_keystore_build() { echo "built with $SAMPLE_KEYSTORE throwaway=$RK_KEYSTORE_THROWAWAY"; }' \
   '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-core.sh" "$@"' >"$app/tools/build-release"
 printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' '. "$(dirname "$0")/../vendor/ReleaseKit/scripts/keystore-new.sh"' \
   >"$app/tools/new-release-key"
-chmod +x "$ks_java/bin/keytool" "$app/tools/build-release" "$app/tools/new-release-key"
-rkt_run "$app" env -i PATH=/usr/bin:/bin JAVA_HOME="$ks_java" TMPDIR="$rkt_tmp" tools/build-release --throwaway
+rkt_fork "$app" -i PATH=/usr/bin:/bin JAVA_HOME="$rkt_tmp/java" TMPDIR="$rkt_tmp/tmp" -- \
+  rkt_with_openssl rkt_runs "$app/tools/build-release" --throwaway
 rkt_check "vendors: keystore-core.sh and keystore.sh, which build from vendor/ReleaseKit/scripts" \
-  eval 'test "$rkt_status" = 0 && rkt_says "built with $rkt_tmp/sample-tool-keystore." && rkt_says "throwaway=true"'
-rkt_run "$app" env -i PATH=/usr/bin:/bin tools/new-release-key
+  eval 'test "$rkt_status" = 0 && rkt_says "built with $rkt_tmp/tmp/sample-tool-keystore." && rkt_says "throwaway=true"'
+rkt_fork "$app" -i PATH=/usr/bin:/bin -- rkt_runs "$app/tools/new-release-key"
 rkt_check "vendors: keystore-new.sh, which loads from vendor/ReleaseKit/scripts and asks for its settings" \
-  eval 'test "$rkt_status" = 2 && rkt_says "new-release-key: the app sets no RK_KEYSTORE_ALIAS"'
+  eval 'test "$rkt_status" = 2 && rkt_says ": the app sets no RK_KEYSTORE_ALIAS"'
 rm -rf "${app:?}/tools"
 rkt_check "vendors: ReleaseUpdate's package and source, for bin/package to build releasekit-update from" \
-  test -f "$app/vendor/ReleaseKit/Package.swift" -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" \
-  -a -f "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Runner.swift"
-rkt_check "vendors: SHA256SUMS covers the package and its source" \
-  eval 'grep -q "  Package.swift$" "$app/vendor/ReleaseKit/SHA256SUMS" && grep -q "  Sources/ReleaseUpdate/Update.swift$" "$app/vendor/ReleaseKit/SHA256SUMS"'
-rkt_check "vendors: ReleaseForward's source, each file in SHA256SUMS" \
-  eval 'test "$(ls "$app/vendor/ReleaseKit/Sources/ReleaseForward")" = "$(ls "$rkt_root/Sources/ReleaseForward")" \
-    && test "$(grep -c "  Sources/ReleaseForward/" "$app/vendor/ReleaseKit/SHA256SUMS")" = "$(ls "$rkt_root/Sources/ReleaseForward" | wc -l | tr -d " ")"'
-rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$app/vendor/ReleaseKit/Tests"
+  test -f "$kit/Package.swift" -a -f "$kit/Sources/ReleaseUpdate/Update.swift" -a -f "$kit/Sources/ReleaseUpdate/Runner.swift"
+rkt_check "vendors: SHA256SUMS covers the package and its source" summed Package.swift Sources/ReleaseUpdate/Update.swift
+forwards="$(cd "$rkt_root/Sources/ReleaseForward" && echo *)"
+rkt_check "vendors: ReleaseForward's source" test "$(cd "$kit/Sources/ReleaseForward" && echo *)" = "$forwards"
+# shellcheck disable=SC2086 # a word for each
+rkt_check "...each file in SHA256SUMS" eval '(cd "$rkt_root" && summed Sources/ReleaseForward/*) \
+  && test "$(rkt_lines_like "*  Sources/ReleaseForward/*" "$kit/SHA256SUMS")" = "$(set -- $forwards; echo $#)"'
+rkt_check "vendors: not ReleaseUpdate's specs" test ! -e "$kit/Tests"
 rkt_check "vendors: the two lint rules and no other" \
-  test "$(cd "$app/vendor/ReleaseKit/Lint/rules" && echo *)" = "task-closure-reassigned-var.yml task-closure-tuple-await.yml"
+  test "$(cd "$kit/Lint/rules" && echo *)" = "task-closure-reassigned-var.yml task-closure-tuple-await.yml"
 rkt_check "vendors: the two canaries" \
-  test "$(cd "$app/vendor/ReleaseKit/Lint/Canary" && echo *)" = "task-tuple.swift task-var.swift"
+  test "$(cd "$kit/Lint/Canary" && echo *)" = "task-tuple.swift task-var.swift"
 rkt_check "vendors: the two rules' tests, which the sweep runs" \
-  test "$(cd "$app/vendor/ReleaseKit/Lint/rule-tests" 2>/dev/null && echo *)" = "task-closure-reassigned-var-test.yml task-closure-tuple-await-test.yml"
+  test "$(cd "$kit/Lint/rule-tests" 2>/dev/null && echo *)" = "task-closure-reassigned-var-test.yml task-closure-tuple-await-test.yml"
 rkt_check "vendors: each rule, test and canary listed in SHA256SUMS" \
-  test "$(grep -cE "  Lint/(rules/task-closure-[a-z-]+[.]yml|rule-tests/task-closure-[a-z-]+-test[.]yml|Canary/task-[a-z]+[.]swift)$" "$app/vendor/ReleaseKit/SHA256SUMS")" = 6
+  eval 'test "$(rkt_lines_like "*  Lint/*" "$kit/SHA256SUMS")" = 6 && (cd "$kit" && summed Lint/rules/*.yml Lint/rule-tests/*-test.yml Lint/Canary/task-*.swift)'
+in_tag=$'\n'"$(git -C "$snapshot" ls-tree --name-only v0.0.0)"$'\n'
 rkt_check "the tag holds the repository's own tooling at its root" \
-  eval 'git -C "$snapshot" cat-file -e "v0.0.0:.k""x" && git -C "$snapshot" cat-file -e "v0.0.0:.k""x.local" && git -C "$snapshot" cat-file -e v0.0.0:.gitignore'
+  eval '[[ "$in_tag" == *$'"'\\n.k'"'"x"$'"'\\n'"'* && "$in_tag" == *$'"'\\n.k'"'"x.local"$'"'\\n'"'* && "$in_tag" == *$'"'\\n.gitignore\\n'"'* ]]'
+copied="$(rkt_tool listed %N "$app/vendor")"
+sums="$(<"$kit/SHA256SUMS")"
 rkt_check "vendors: none of it, in the copy or the app's root, and none in SHA256SUMS" \
-  eval 'test -z "$(find "$app/vendor/ReleaseKit" \( -name ".k""x*" -o -name .gitignore \) -print)" \
-    && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local" && ! grep -Eq "[.]k""x|[.]gitignore" "$app/vendor/ReleaseKit/SHA256SUMS"'
-rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+  eval '[[ "$copied" != *"/.k""x"* && "$copied" != *"/.gitignore"* && "$sums" != *".k""x"* && "$sums" != *".gitignore"* ]] \
+    && test ! -e "$app/.k""x" -a ! -e "$app/.k""x.local"'
+rkt_fork "$app" -- rkt_runs vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+settings="$(<"$rkt_tmp/out")"
 rkt_check "vendor-check.sh settings: every choice, the sample's hardened_runtime=bundles among them" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op git_hooks=kit main_commits=refused "
+  test "${settings//$'\n'/ }" = "installer=assembled wrapped=true hardened_runtime=bundles fetch=gh local_sign=op git_hooks=kit main_commits=refused"
 mv "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
-rkt_run "$app" bash vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+rkt_fork "$app" -- rkt_runs vendor/ReleaseKit/scripts/vendor-check.sh settings "$app"
+settings="$(<"$rkt_tmp/out")"
 rkt_check "vendor-check.sh settings: with no releasekit.conf, every choice's default" \
-  test "$(tr '\n' ' ' <"$rkt_tmp/out")" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op git_hooks=kit main_commits=refused "
+  test "${settings//$'\n'/ }" = "installer=assembled wrapped=true hardened_runtime=none fetch=gh local_sign=op git_hooks=kit main_commits=refused"
 mv "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
 rkt_check "vendors: no self-test, fixture or sample" \
-  test ! -e "$app/vendor/ReleaseKit/test/installer-selftest" -a ! -e "$app/vendor/ReleaseKit/test/fixtures"
-rkt_check "assembles install.sh with one line { of its own" test "$(grep -cx '{' "$app/install.sh")" = 1
+  test ! -e "$kit/test/installer-selftest" -a ! -e "$kit/test/fixtures"
+rkt_check "assembles install.sh with one line { of its own" test "$(rkt_lines_like '{' "$app/install.sh")" = 1
+text="$(<"$app/install.sh")"
+before_record="${text%%rki_record=*}"
 rkt_check "assembles install.sh: install.app.sh before install-core.sh" \
-  test "$(grep -n 'RK_REPO="example/sample-tool"' "$app/install.sh" | cut -d: -f1)" -lt \
-  "$(grep -n 'rki_record=' "$app/install.sh" | cut -d: -f1)"
+  eval '[[ "$before_record" != "$text" && "$before_record" == *'"'RK_REPO=\"example/sample-tool\"'"'* ]]'
 rkt_check "assembles install.sh: ending in }" test "$(tail -1 "$app/install.sh")" = "}"
-rkt_run "$app" shellcheck install.sh
-rkt_check "assembles install.sh: shellcheck passes it" test "$rkt_status" = 0
-rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_vendored check "$app"
 rkt_check "bin/check passes on what bin/vendor wrote" test "$rkt_status" = 0
+}
 
-check_fails() { # name says
-  rkt_run "$app" vendor/ReleaseKit/bin/check
+# --- What bin/check finds ---------------------------------------------------------
+
+# Usage: check_says NAME SAYS: of the check just run
+check_says() {
   rkt_check "$1: bin/check fails" test "$rkt_status" = 1
   rkt_check "$1: names it" rkt_says "$2"
 }
-cp "$app/vendor/ReleaseKit/scripts/sign.sh" "$rkt_tmp/sign.sh"
-printf '# edited\n' >>"$app/vendor/ReleaseKit/scripts/sign.sh"
-check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
-cp "$rkt_tmp/sign.sh" "$app/vendor/ReleaseKit/scripts/sign.sh"
-for held in Lint/rules/task-closure-tuple-await.yml Lint/rule-tests/task-closure-tuple-await-test.yml Lint/Canary/task-var.swift; do
-  cp "$app/vendor/ReleaseKit/$held" "$rkt_tmp/held"
-  printf '\n' >>"$app/vendor/ReleaseKit/$held"
-  check_fails "$held edited" "vendor/ReleaseKit/$held differs from ReleaseKit v0.0.0's"
-  rm -f "${app:?}/vendor/ReleaseKit/$held"
-  check_fails "$held removed" "vendor/ReleaseKit/$held is missing"
-  cp "$rkt_tmp/held" "$app/vendor/ReleaseKit/$held"
-done
-cp "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift" "$rkt_tmp/Update.swift"
-printf '// edited\n' >>"$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
-check_fails "ReleaseUpdate's vendored source edited" "vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift differs from ReleaseKit v0.0.0's"
-cp "$rkt_tmp/Update.swift" "$app/vendor/ReleaseKit/Sources/ReleaseUpdate/Update.swift"
-: >"$app/vendor/ReleaseKit/scripts/extra.sh"
-check_fails "a file added" "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's"
-rm -f "${app:?}/vendor/ReleaseKit/scripts/extra.sh"
-mv "$app/vendor/ReleaseKit/test/installer" "$rkt_tmp/installer"
-check_fails "a file removed" "vendor/ReleaseKit/test/installer is missing"
-mv "$rkt_tmp/installer" "$app/vendor/ReleaseKit/test/installer"
-cp "$app/install.sh" "$rkt_tmp/install.sh"
-printf '# edited\n' >>"$app/install.sh"
-check_fails "install.sh edited by hand" "install.sh differs from its assembly"
-cp "$rkt_tmp/install.sh" "$app/install.sh"
-printf '# a new line\n' >>"$app/install.app.sh"
-check_fails "install.app.sh edited, not assembled" "edit install.app.sh, then run vendor/ReleaseKit/bin/assemble"
-rkt_run "$app" vendor/ReleaseKit/bin/assemble
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "bin/assemble, then bin/check passes" test "$rkt_status" = 0
-cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
-printf 'installer=own\n' >"$app/releasekit.conf"
-check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
-cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
-rkt_check "the assembly carries fetch=gh by default" grep -qx 'rki_fetch=gh   # releasekit.conf.s fetch' "$app/install.sh"
-printf 'fetch=curl\n' >>"$app/releasekit.conf"
-check_fails "fetch=curl, not assembled again" "install.sh differs from its assembly"
-rkt_run "$app" vendor/ReleaseKit/bin/assemble
-rkt_check "fetch=curl, assembled again: the assembly carries it" grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$app/install.sh"
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "fetch=curl, assembled again: bin/check passes" test "$rkt_status" = 0
-rkt_run "$app" shellcheck install.sh
-rkt_check "fetch=curl, assembled again: shellcheck passes it" test "$rkt_status" = 0
-cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
-rkt_run "$app" vendor/ReleaseKit/bin/assemble
-rkt_check "no RK_CERTIFICATE: the assembly's header holds no pin" \
-  test -z "$(sed -n '1,8{/^RK_RELEASE_SHA1=/p;}' "$app/install.sh")"
-
-# --- RK_CERTIFICATE: the pin written in, never read at install --------------------
-
+# Usage: check_fails NAME SAYS
+check_fails() {
+  rkt_vendored check "$app"
+  check_says "$@"
+}
 # A DER certificate made for the run. Usage: make_der FILE
 make_der() {
   mkdir -p "$(dirname "$1")"
@@ -210,43 +257,148 @@ make_der() {
     -subj "/CN=Sample Tool Release Signing" >/dev/null 2>&1
 }
 sha1_of() { shasum -a 1 "$1" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]'; }
+# The pin's line of install.sh, its eighth, as LINE, or taken out without one.
+# Usage: pin_line_as [LINE]
+pin_line_as() {
+  local LC_ALL=C text head="" line n
+  IFS= read -r -d '' text <"$app/install.sh" || :
+  for n in 1 2 3 4 5 6 7; do
+    head="$head${text%%$'\n'*}"$'\n'
+    text="${text#*$'\n'}"
+  done
+  text="${text#*$'\n'}"
+  printf '%s' "$head${1:+$1$'\n'}$text" >"$app/install.sh"
+}
+# The app's install.sh as it is now, for shellcheck to see beside the rest.
+# Usage: linted NAME
+linted() { cp "$app/install.sh" "$rkt_tmp/lint/$1.sh"; }
+# Whether shellcheck's one run found nothing in NAME. Usage: lints NAME
+# shellcheck disable=SC2329 # rkt_check calls it
+lints() { test "$rkt_status" = 0 || { test "$rkt_status" = 1 && rkt_not_says "In $1.sh line"; }; }
+
+part_findings() {
+echo "bin/check and bin/assemble"
+
+cp -R "$RKT_VENDORED" "$app"
+mkdir -p "$rkt_tmp/lint"
+linted as-vendored
+cp "$kit/scripts/sign.sh" "$rkt_tmp/sign.sh"
+printf '# edited\n' >>"$kit/scripts/sign.sh"
+# As a program, every tool real: it finds the edit, and nothing else to say.
+rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_check "a vendored file edited: bin/check, a program, fails" test "$rkt_status" = 1
+rkt_check "...naming it, and it alone" \
+  eval 'rkt_has_line "vendor-check: vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0'"'"'s" && test "$(rkt_lines_like "*" "$rkt_tmp/out")" = 2'
+check_fails "a vendored file edited" "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's"
+cp "$rkt_tmp/sign.sh" "$kit/scripts/sign.sh"
+# Several files broken at once and checked once: each is named by itself. One
+# fault alone is seen to fail the check above, and with install.sh below.
+rule=Lint/rules/task-closure-tuple-await.yml
+rule_test=Lint/rule-tests/task-closure-tuple-await-test.yml
+canary=Lint/Canary/task-var.swift
+update=Sources/ReleaseUpdate/Update.swift
+for file in "$rule" "$rule_test" "$canary" "$update"; do cp "$kit/$file" "$rkt_tmp/${file##*/}"; done
+printf '\n' >>"$kit/$rule"
+rm -f "${kit:?}/$rule_test"
+printf '\n' >>"$kit/$canary"
+printf '// edited\n' >>"$kit/$update"
+: >"$kit/scripts/extra.sh"
+mv "$kit/test/installer" "$rkt_tmp/installer"
+rkt_vendored check "$app"
+check_says "$rule edited" "vendor/ReleaseKit/$rule differs from ReleaseKit v0.0.0's"
+check_says "$rule_test removed" "vendor/ReleaseKit/$rule_test is missing"
+check_says "$canary edited" "vendor/ReleaseKit/$canary differs from ReleaseKit v0.0.0's"
+check_says "ReleaseUpdate's vendored source edited" "vendor/ReleaseKit/$update differs from ReleaseKit v0.0.0's"
+check_says "a file added" "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's"
+# The whole line: a path the release vendors has another, that it's missing though
+# the release has it.
+rkt_check "a file removed: names it" rkt_has_line "vendor-check: vendor/ReleaseKit/test/installer is missing"
+cp "$rkt_tmp/${update##*/}" "$kit/$update"
+rm -f "${kit:?}/scripts/extra.sh"
+mv "$rkt_tmp/installer" "$kit/test/installer"
+# Then each of the three the other way.
+rm -f "${kit:?}/$rule" "${kit:?}/$canary"
+cp "$rkt_tmp/${rule_test##*/}" "$kit/$rule_test"
+printf '\n' >>"$kit/$rule_test"
+rkt_vendored check "$app"
+check_says "$rule removed" "vendor/ReleaseKit/$rule is missing"
+check_says "$rule_test edited" "vendor/ReleaseKit/$rule_test differs from ReleaseKit v0.0.0's"
+check_says "$canary removed" "vendor/ReleaseKit/$canary is missing"
+for file in "$rule" "$rule_test" "$canary"; do cp "$rkt_tmp/${file##*/}" "$kit/$file"; done
+cp "$app/install.sh" "$rkt_tmp/install.sh"
+printf '# edited\n' >>"$app/install.sh"
+check_fails "install.sh edited by hand" "install.sh differs from its assembly"
+cp "$rkt_tmp/install.sh" "$app/install.sh"
+printf '# a new line\n' >>"$app/install.app.sh"
+check_fails "install.app.sh edited, not assembled" "edit install.app.sh, then run vendor/ReleaseKit/bin/assemble"
+rkt_vendored assemble "$app"
+rkt_vendored check "$app"
+rkt_check "bin/assemble, then bin/check passes" test "$rkt_status" = 0
+cp "$app/releasekit.conf" "$rkt_tmp/releasekit.conf"
+printf 'installer=own\n' >"$app/releasekit.conf"
+check_fails "installer=own after an assembled vendoring" "releasekit.conf says installer=own: vendor again"
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_check "the assembly carries fetch=gh by default" rkt_has_line "rki_fetch=gh   # releasekit.conf's fetch" "$app/install.sh"
+printf 'fetch=curl\n' >>"$app/releasekit.conf"
+check_fails "fetch=curl, not assembled again" "install.sh differs from its assembly"
+rkt_vendored assemble "$app"
+rkt_check "fetch=curl, assembled again: the assembly carries it" rkt_has_line "rki_fetch=curl   # releasekit.conf's fetch" "$app/install.sh"
+rkt_vendored check "$app"
+rkt_check "fetch=curl, assembled again: bin/check passes" test "$rkt_status" = 0
+linted fetch-curl
+cp "$rkt_tmp/releasekit.conf" "$app/releasekit.conf"
+rkt_vendored assemble "$app"
+rkt_check "no RK_CERTIFICATE: the assembly's header holds no pin" \
+  test "$(rkt_lines_like 'RK_RELEASE_SHA1=*' "$app/install.sh")" = 0
+
+# --- RK_CERTIFICATE: the pin written in, never read at install
+
 make_der "$app/certificates/release.der"
+make_der "$rkt_tmp/other.der"
 der_sha1="$(sha1_of "$app/certificates/release.der")"
 cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
 printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$app/install.app.sh"
-rkt_run "$app" vendor/ReleaseKit/bin/assemble
+rkt_vendored assemble "$app"
+{ for _ in 1 2 3 4 5 6 7 8; do IFS= read -r line; done; } <"$app/install.sh"
 rkt_check "bin/assemble writes the DER's SHA-1 into the header, naming the file" \
-  test "$(sed -n 8p "$app/install.sh")" = "RK_RELEASE_SHA1=$der_sha1   # the SHA-1 of install.app.sh's RK_CERTIFICATE, certificates/release.der"
-rkt_run "$app" vendor/ReleaseKit/bin/check
+  test "$line" = "RK_RELEASE_SHA1=$der_sha1   # the SHA-1 of install.app.sh's RK_CERTIFICATE, certificates/release.der"
+rkt_vendored check "$app"
 rkt_check "...and bin/check passes it" test "$rkt_status" = 0
-rkt_run "$app" shellcheck install.sh
-rkt_check "...and shellcheck passes it" test "$rkt_status" = 0
+linted pinned
+rkt_run "$rkt_tmp/lint" shellcheck as-vendored.sh fetch-curl.sh pinned.sh
+rkt_check "...and shellcheck passes it" lints pinned
+rkt_check "assembles install.sh: shellcheck passes it" lints as-vendored
+rkt_check "fetch=curl, assembled again: shellcheck passes it" lints fetch-curl
 cp "$app/certificates/release.der" "$rkt_tmp/release.der"
-make_der "$app/certificates/release.der"
+cp "$rkt_tmp/other.der" "$app/certificates/release.der"
 check_fails "the certificate replaced, not assembled again" \
-  "install.sh pins certificate SHA-1 $der_sha1, but install.app.sh's RK_CERTIFICATE, certificates/release.der, is $(sha1_of "$app/certificates/release.der"): run vendor/ReleaseKit/bin/assemble"
+  "install.sh pins certificate SHA-1 $der_sha1, but install.app.sh's RK_CERTIFICATE, certificates/release.der, is $(sha1_of "$rkt_tmp/other.der"): run vendor/ReleaseKit/bin/assemble"
 cp "$rkt_tmp/release.der" "$app/certificates/release.der"
 cp "$app/install.sh" "$rkt_tmp/pinned-install.sh"
-sed -i '' "8s/=$der_sha1/=0123456789ABCDEF0123456789ABCDEF01234567/" "$app/install.sh"
+pin_line_as "${line/$der_sha1/0123456789ABCDEF0123456789ABCDEF01234567}"
 check_fails "the pin edited by hand" "install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but"
-sed -i '' '8d' "$app/install.sh"
+pin_line_as
 check_fails "an install.sh with the certificate and no pin" "install.sh pins certificate SHA-1 none, but"
-mkdir -p "$rkt_tmp/elsewhere"
-rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" --no-register
+# The installers themselves, each a bash of its own, its tools as functions.
+elsewhere="$rkt_tmp/elsewhere"
+installs() { (cd "$elsewhere" && rkt_in_shell /bin/bash "$elsewhere" /usr/bin:/bin "$here/fixtures/in-shell/install-tools.sh" "$app/install.sh" "$@"; exit "$rkt_status"); }
+mkdir -p "$elsewhere/certificates"
+rkt_status=0
+installs --no-register || rkt_status=$?
 rkt_check "...which refuses before anything is fetched" \
   eval 'test "$rkt_status" = 1 && rkt_says "install.sh: this installer names a pinned certificate but holds no pin; nothing was installed."'
 cp "$rkt_tmp/pinned-install.sh" "$app/install.sh"
 # A file planted where the downloaded install.sh runs is never the pin.
-make_der "$rkt_tmp/elsewhere/certificates/release.der"
+cp "$rkt_tmp/other.der" "$elsewhere/certificates/release.der"
 mkdir -p "$rkt_tmp/pin-stage/sample-tool/bin"
-cp /usr/bin/true "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool"
-codesign --force --sign - "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool" 2>/dev/null
+printf '#!/bin/dash\n' >"$rkt_tmp/pin-stage/sample-tool/bin/sample-tool"
+chmod 755 "$rkt_tmp/pin-stage/sample-tool/bin/sample-tool"
 printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n  "dirty": false\n}\n' >"$rkt_tmp/pin-stage/sample-tool/manifest.json"
 (cd "$rkt_tmp/pin-stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/pin-archive.tar.gz" sample-tool)
-rkt_run "$rkt_tmp/elsewhere" env -i HOME="$rkt_tmp/elsewhere" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp" bash "$app/install.sh" \
-  --from "$rkt_tmp/pin-archive.tar.gz" --no-register
+rkt_status=0
+installs --from "$rkt_tmp/pin-archive.tar.gz" --no-register || rkt_status=$?
 rkt_check "a certificate planted where install.sh runs: never read, the written-in pin holds" \
-  rkt_says "not the pinned $der_sha1"
+  eval 'test "$rkt_status" = 1 && rkt_says "not the pinned $der_sha1"'
 # shellcheck disable=SC2034 # says is read by the eval'd checks
 for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der" "certificates/text.der"; do
   cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
@@ -258,14 +410,109 @@ for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der"
     *) printf 'not a certificate\n' >"$app/certificates/text.der"
        printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="$bad isn't a DER certificate." ;;
   esac
-  rkt_run "$app" vendor/ReleaseKit/bin/assemble
+  rkt_vendored assemble "$app"
   rkt_check "bin/assemble refuses RK_CERTIFICATE $bad, naming it" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
-  rkt_run "$app" vendor/ReleaseKit/bin/check
+  rkt_vendored check "$app"
   rkt_check "bin/check refuses RK_CERTIFICATE $bad too" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
 done
-cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
-rm -rf "${app:?}/certificates"
-rkt_run "$app" vendor/ReleaseKit/bin/assemble
+}
+
+# --- The git hooks ----------------------------------------------------------------
+
+part_hooks() {
+echo "bin/vendor and bin/check: the git hooks"
+
+cp -R "$RKT_VENDORED" "$app"
+hooks=(pre-commit commit-msg pre-merge-commit pre-push)
+# The two lines of the hook NAME. Usage: two_lines NAME
+two_lines() {
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
+}
+# shellcheck disable=SC2329 # rkt_check calls it
+kits() {
+  local name
+  for name in "${hooks[@]}"; do
+    test -x "$app/.githooks/$name" && cmp -s <(two_lines "$name") "$app/.githooks/$name" || return 1
+  done
+}
+# shellcheck disable=SC2329 # rkt_check calls it
+none_written() {
+  local name
+  for name in "${hooks[@]}"; do test ! -e "$app/.githooks/$name" || return 1; done
+}
+rkt_check "writes the four, two lines each calling the vendored script, and can be run" kits
+rkt_check "...and no other file in .githooks/" \
+  test "$(rkt_tool listed %N "$app/.githooks")" = $'.\n./commit-msg\n./pre-commit\n./pre-merge-commit\n./pre-push'
+rkt_check "...and the script they call is vendored, and can be run" test -x "$kit/scripts/git-hook"
+rkt_vendored check "$app"
+rkt_check "bin/check passes them" test "$rkt_status" = 0
+
+# Usage: hook_fails NAME SAYS
+hook_fails() {
+  rkt_vendored check "$app"
+  rkt_check "$1: bin/check fails, naming it" eval 'test "$rkt_status" = 1 && rkt_says "'"$2"'"'
+}
+echo 'exit 0' >>"$app/.githooks/pre-push"
+hook_fails "a hook edited" "vendor-check: .githooks/pre-push differs from ReleaseKit v0.0.0's: vendor again"
+rm -f "${app:?}/.githooks/pre-push"
+hook_fails "a hook missing" "vendor-check: .githooks/pre-push is missing: vendor again, or set git_hooks=none"
+two_lines pre-push >"$app/.githooks/pre-push"
+chmod 644 "$app/.githooks/pre-push"
+hook_fails "a hook git would pass over, not executable" "vendor-check: .githooks/pre-push can't be run, so git passes it over"
+chmod 755 "$app/.githooks/pre-push"
+printf '#!/bin/sh\n' >"$app/.githooks/prepare-commit-msg"
+hook_fails "an extra file" "vendor-check: .githooks/prepare-commit-msg isn't one of ReleaseKit's hooks"
+rkt_vendor "$app" v0.0.0
+rkt_check "bin/vendor over it: vendors, keeps the file and says bin/check fails until it is gone" \
+  eval 'test "$rkt_status" = 0 && test -f "$app/.githooks/prepare-commit-msg" && rkt_says "bin/vendor: .githooks/prepare-commit-msg isn'"'"'t one of ReleaseKit'"'"'s hooks: vendor/ReleaseKit/bin/check fails until it is gone."'
+rm -f "${app:?}/.githooks/prepare-commit-msg"
+
+# An app's own hooks, from before: written over, and a link not followed.
+printf '#!/bin/sh\nexit 0\n' >"$app/.githooks/pre-commit"
+printf 'a file of the app'"'"'s\n' >"$rkt_tmp/linked"
+ln -sfn "$rkt_tmp/linked" "$app/.githooks/commit-msg"
+rkt_vendor "$app" v0.0.0
+rkt_check "bin/vendor writes over a hook the app had, and replaces a link without writing through it" \
+  eval 'test "$rkt_status" = 0 && kits && test ! -L "$app/.githooks/commit-msg" && test "$(<"$rkt_tmp/linked")" = "a file of the app'"'"'s"'
+
+# The vendored hooks, through git itself, each tool real.
+rkt_git -C "$app" init -q
+printf '[core]\n\thooksPath = .githooks\n' >>"$app/.git/config"
+# shellcheck disable=SC2329 # rkt_run calls it
+commits() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com \
+    GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
+  command git commit -q --allow-empty -m "chore: x"
+}
+rkt_run "$app" commits
+rkt_check "a commit on main in the vendored app: refused by the vendored script" \
+  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; never commit on main"'
+echo "ref: refs/heads/side" >"$app/.git/HEAD"
+rm -f "${app:?}/scripts/check-disclosure.sh"
+rkt_run "$app" commits
+rkt_check "an app with hooks and no check for private details: refused, saying what is missing" \
+  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; scripts/check-disclosure.sh isn'"'"'t here to run"'
+rm -rf "${app:?}/.git"
+
+# git_hooks=none: none written, and an app's own left as they are.
+printf 'git_hooks=none\n' >>"$app/releasekit.conf"
+printf '#!/bin/sh\n# the app'"'"'s own\n' >"$app/.githooks/pre-commit"
+cp "$app/.githooks/pre-commit" "$rkt_tmp/own-hook"
+rkt_vendor "$app" v0.0.0
+rkt_check "git_hooks=none after the kit's were written: bin/vendor takes the kit's away" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$app/.githooks/commit-msg" -a ! -e "$app/.githooks/pre-push" -a ! -e "$app/.githooks/pre-merge-commit"'
+rkt_check "...and leaves one the app wrote" cmp -s "$rkt_tmp/own-hook" "$app/.githooks/pre-commit"
+rkt_vendored check "$app"
+rkt_check "...and bin/check passes, looking at none" test "$rkt_status" = 0
+rkt_fresh_app "$app"
+printf 'git_hooks=none\n' >>"$app/releasekit.conf"
+rkt_vendor "$app" v0.0.0
+rkt_check "an app that takes no hooks gets none" eval 'test "$rkt_status" = 0 && none_written && test ! -e "$app/.githooks"'
+rkt_vendored check "$app"
+rkt_check "...and passes" test "$rkt_status" = 0
+cp "$rkt_root/test/sample-app/releasekit.conf" "$app/releasekit.conf"
+hook_fails "the setting taken out, not vendored again: the missing hooks" "vendor-check: .githooks/pre-commit is missing"
 }
 
 # --- ReleaseUpdate by path, with the network out of reach --------------------
@@ -273,8 +520,7 @@ rkt_run "$app" vendor/ReleaseKit/bin/assemble
 part_by_path() {
 echo "ReleaseUpdate, built from the vendored source"
 
-app="$rkt_tmp/app"
-vendored_app "$app"
+cp -R "$RKT_VENDORED" "$app"
 update_pkg="$app/tools/example-update"
 mkdir -p "$update_pkg/Sources/example-update"
 cat >"$update_pkg/Package.swift" <<'EOF'
@@ -305,114 +551,17 @@ EOF
 update_build="$rkt_tmp/update-build"
 rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
 rkt_check "the network is out of reach behind clean-env too" \
-  test "$(cat "$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
+  test "$(<"$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
 rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path "$update_pkg" --scratch-path "$update_build"
 rkt_check "a package depending on vendor/ReleaseKit by path builds with the network out of reach" test "$rkt_status" = 0
 rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
-  test -z "$(find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null | head -1)"
-rkt_check "...and pinning nothing by URL" test ! -f "$update_pkg/Package.resolved" -o -z "$(grep -l 'https://' "$update_pkg/Package.resolved" 2>/dev/null)"
+  test -z "$(command find "$update_build/checkouts" "$update_build/repositories" -mindepth 1 2>/dev/null)"
+rkt_check "...and pinning nothing by URL" eval 'test ! -f "$update_pkg/Package.resolved" || ! grep -qF "https://" "$update_pkg/Package.resolved"'
 rkt_run "$app" "$update_build/release/example-update" help
 rkt_check "what it built is the update command" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
-rkt_run "$app" vendor/ReleaseKit/bin/check
+rkt_vendored check "$app"
 rkt_check "building by path wrote nothing into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
-rm -rf "${app:?}/tools"
-}
-
-# --- The git hooks ----------------------------------------------------------------
-
-part_hooks() {
-echo "bin/vendor and bin/check: the git hooks"
-
-app="$rkt_tmp/app"
-vendored_app "$app"
-hooks=(pre-commit commit-msg pre-merge-commit pre-push)
-# The two lines of the hook NAME. Usage: two_lines NAME
-two_lines() {
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
-}
-# shellcheck disable=SC2329 # rkt_check calls it
-kits() {
-  local name
-  for name in "${hooks[@]}"; do
-    test -x "$app/.githooks/$name" && cmp -s <(two_lines "$name") "$app/.githooks/$name" || return 1
-  done
-}
-# shellcheck disable=SC2329 # rkt_check calls it
-none_written() {
-  local name
-  for name in "${hooks[@]}"; do test ! -e "$app/.githooks/$name" || return 1; done
-}
-rkt_check "writes the four, two lines each calling the vendored script, and can be run" kits
-rkt_check "...and no other file in .githooks/" test "$(find "$app/.githooks" -mindepth 1 | wc -l | tr -d ' ')" = 4
-rkt_check "...and the script they call is vendored, and can be run" test -x "$app/vendor/ReleaseKit/scripts/git-hook"
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "bin/check passes them" test "$rkt_status" = 0
-
-# Usage: hook_fails NAME SAYS
-hook_fails() {
-  rkt_run "$app" vendor/ReleaseKit/bin/check
-  rkt_check "$1: bin/check fails, naming it" eval 'test "$rkt_status" = 1 && rkt_says "'"$2"'"'
-}
-echo 'exit 0' >>"$app/.githooks/pre-push"
-hook_fails "a hook edited" "vendor-check: .githooks/pre-push differs from ReleaseKit v0.0.0's: vendor again"
-rm -f "${app:?}/.githooks/pre-push"
-hook_fails "a hook missing" "vendor-check: .githooks/pre-push is missing: vendor again, or set git_hooks=none"
-two_lines pre-push >"$app/.githooks/pre-push"
-chmod 644 "$app/.githooks/pre-push"
-hook_fails "a hook git would pass over, not executable" "vendor-check: .githooks/pre-push can't be run, so git passes it over"
-chmod 755 "$app/.githooks/pre-push"
-printf '#!/bin/sh\n' >"$app/.githooks/prepare-commit-msg"
-hook_fails "an extra file" "vendor-check: .githooks/prepare-commit-msg isn't one of ReleaseKit's hooks"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
-rkt_check "bin/vendor over it: vendors, keeps the file and says bin/check fails until it is gone" \
-  eval 'test "$rkt_status" = 0 && test -f "$app/.githooks/prepare-commit-msg" && rkt_says "bin/vendor: .githooks/prepare-commit-msg isn'"'"'t one of ReleaseKit'"'"'s hooks: vendor/ReleaseKit/bin/check fails until it is gone."'
-rm -f "${app:?}/.githooks/prepare-commit-msg"
-
-# An app's own hooks, from before: written over, and a link not followed.
-printf '#!/bin/sh\nexit 0\n' >"$app/.githooks/pre-commit"
-printf 'a file of the app'"'"'s\n' >"$rkt_tmp/linked"
-ln -sf "$rkt_tmp/linked" "$app/.githooks/commit-msg"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
-rkt_check "bin/vendor writes over a hook the app had, and replaces a link without writing through it" \
-  eval 'test "$rkt_status" = 0 && kits && test ! -L "$app/.githooks/commit-msg" && test "$(cat "$rkt_tmp/linked")" = "a file of the app'"'"'s"'
-
-# The vendored hooks, through git itself.
-rkt_git -C "$app" init -q
-rkt_git -C "$app" add -A
-rkt_git -C "$app" commit -qm "chore: start"
-git -C "$app" config core.hooksPath .githooks
-git_env=(env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=Example
-  GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com)
-rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
-rkt_check "a commit on main in the vendored app: refused by the vendored script" \
-  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; never commit on main"'
-git -C "$app" switch -q -c side
-rm -f "${app:?}/scripts/check-disclosure.sh"
-rkt_run "$app" "${git_env[@]}" git commit -q --allow-empty -m "chore: x"
-rkt_check "an app with hooks and no check for private details: refused, saying what is missing" \
-  eval 'test "$rkt_status" != 0 && rkt_says "pre-commit: refused; scripts/check-disclosure.sh isn'"'"'t here to run"'
-rm -rf "${app:?}/.git"
-
-# git_hooks=none: none written, and an app's own left as they are.
-printf 'git_hooks=none\n' >>"$app/releasekit.conf"
-printf '#!/bin/sh\n# the app'"'"'s own\n' >"$app/.githooks/pre-commit"
-cp "$app/.githooks/pre-commit" "$rkt_tmp/own-hook"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
-rkt_check "git_hooks=none after the kit's were written: bin/vendor takes the kit's away" \
-  eval 'test "$rkt_status" = 0 && test ! -e "$app/.githooks/commit-msg" -a ! -e "$app/.githooks/pre-push" -a ! -e "$app/.githooks/pre-merge-commit"'
-rkt_check "...and leaves one the app wrote" cmp -s "$rkt_tmp/own-hook" "$app/.githooks/pre-commit"
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "...and bin/check passes, looking at none" test "$rkt_status" = 0
-fresh_app "$app"
-printf 'git_hooks=none\n' >>"$app/releasekit.conf"
-rkt_run "$rkt_tmp" "$snapshot/bin/vendor" "$app" v0.0.0
-rkt_check "an app that takes no hooks gets none" eval 'test "$rkt_status" = 0 && none_written && test ! -e "$app/.githooks"'
-rkt_run "$app" vendor/ReleaseKit/bin/check
-rkt_check "...and passes" test "$rkt_status" = 0
-sed -i '' '/^git_hooks=none$/d' "$app/releasekit.conf"
-hook_fails "the setting taken out, not vendored again: the missing hooks" "vendor-check: .githooks/pre-commit is missing"
 }
 
 "part_${RKT_PART//-/_}"

@@ -58,8 +58,8 @@ only one app takes, and never an app's name.
 
 - **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
   `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
-  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/test-limit`,
-  `bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules`,
+  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/two-stage`,
+  `bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`, `Lint/rules`,
   `Lint/rule-tests`, `Lint/Canary`, `Package.swift` and `Sources/` into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
@@ -958,6 +958,13 @@ says how in its README commit.
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or
   the kit's caches, and are rewritten by rename, from a clean run alone.
+- `bin/two-stage` is the one printer of the `full check:` lines, which
+  projects outside this repository are told to the letter: a change to a
+  word is a change to them all. It needs only `bin/test-limit` and
+  `scripts/side-by-side.sh`, and `test/two-stage-spec` runs it from a folder
+  holding no more. It reads what ran from files, since a stopped run leaves
+  nothing else, and its 300 seconds have no setting: a limit a project could
+  raise would not be one.
 - `bin/test-limit` ends a process only on a proof, asked for again just before
   it is ended, since a wrong kill costs someone else their work and a missed one
   only a leftover. A new way to find a run's processes is one more such proof,

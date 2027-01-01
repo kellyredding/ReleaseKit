@@ -2,7 +2,7 @@
 # Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: that
 # tag's or commit's scripts/, test/installer,
 # test/forwarder, test/saved-env, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
-# bin/full-check, bin/test-limit, bin/spec-split, bin/clean-env, releasekit.mk (the app's
+# bin/full-check, bin/two-stage, bin/test-limit, bin/spec-split, bin/clean-env, releasekit.mk (the app's
 # Makefile's targets), Lint/rules, Lint/rule-tests and Lint/Canary, Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
 # releasekit-update from, and ReleaseForward's, which a Swift app links) into

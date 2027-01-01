@@ -1,0 +1,689 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each job's body, and each eval'd check, is expanded when it runs
+# bin/two-stage, run from a folder holding only it, scripts/side-by-side.sh and
+# a stand-in test-limit, in a project with no bin/package and no gates: each
+# ending, in the words every project prints; the builds before any test; a
+# failed test stopping no other; the one limit of 300 s; the programs whose tests
+# must show up; a run's id and BASH_ENV; a stop at the limit, a test-limit
+# killed and an interrupt, each leaving the lines of what had finished; make as
+# the default runner; the refusals; what is read of a job's tests, from each of
+# the three places; and the words README.md and MAINTAINING.md hold it to. With
+# bin/test-limit here, or RKT_TEST_LIMIT_FILE naming one, a stop at the limit
+# runs under the real one too.
+#
+# The runs start together, each with a folder of its own. No case passes or fails
+# on how long anything took: the script's clock and load are stand-ins a case
+# sets, and the stand-in test-limit stops when a case says. The cases bash could
+# change run under /bin/bash and this spec's bash, the rest under this spec's.
+# The clock, the load, make and the jobs are this bash's functions, handed on to
+# the script, so that none of them is a program to start.
+set -euo pipefail
+# A file it names could put the real programs ahead of the stand-ins.
+unset BASH_ENV
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-two-stage-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves two-stage-spec
+rkt_half_setup
+shell="${rkt_shells[0]}"
+
+kit="$rkt_tmp/kit" bare="$rkt_tmp/bare" project="$rkt_tmp/project"
+mkdir -p "$kit/bin" "$kit/scripts" "$bare/bin" "$bare/scripts" "$project"
+cp "$rkt_root/bin/two-stage" "$kit/bin/"
+cp "$rkt_root/scripts/side-by-side.sh" "$kit/scripts/"
+# The same with no test-limit beside it.
+cp "$rkt_root/bin/two-stage" "$bare/bin/"
+cp "$rkt_root/scripts/side-by-side.sh" "$bare/scripts/"
+
+# The clock and the load: whatever the case's files say.
+# shellcheck disable=SC2329 # the script calls it
+date() {
+  local now
+  case "$*" in
+    +%s | "-r "*) read -r now <"$RKT_CASE/clock"; echo "$now" ;;
+    *) command date "$@" ;;
+  esac
+}
+# shellcheck disable=SC2329 # the script calls it
+sysctl() {
+  local load
+  [ "$*" = "-n vm.loadavg" ] || { command sysctl "$@"; return; }
+  read -r load <"$RKT_CASE/load"
+  echo "{ $load 1.00 1.00 }"
+}
+# make, for the run with no --with: notes what it was given; "bad" fails.
+# shellcheck disable=SC2329 # the script calls it
+make() {
+  echo "$* ${MAKEFLAGS-no MAKEFLAGS}" >>"$RKT_CASE/ran"
+  [ "$2" != bad ]
+}
+# The one job every case runs, named by its last argument: it notes that it
+# ran, then does what the case's NAME.sh says. note writes a line of NAME.tests;
+# await waits for a file, ten minutes at least, against a hang.
+job() {
+  local name logs="${RK_TESTS_FILE%/*}"
+  for name; do :; done
+  echo "$name" >>"$RKT_CASE/ran"
+  echo "$*" >>"$RKT_CASE/args"
+  # shellcheck source=/dev/null
+  [ ! -f "$RKT_CASE/$name.sh" ] || . "$RKT_CASE/$name.sh"
+}
+note() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$RK_TESTS_FILE"; }
+await() {
+  local n=0
+  while [ "$n" -lt 6000 ]; do
+    [ ! -f "$1" ] || return 0
+    sleep 0.1
+    n=$((n + 1))
+  done
+  echo "timed out waiting for $1"
+  exit 9
+}
+export -f date sysctl make job note await
+
+# test-limit's interface, with no clock. A case to be stopped has the file
+# "polled": the limit is reached when the file "stop" is there, and a stop, at
+# the limit or by a signal, writes --running and sends TERM to the command's
+# group. The file "124" has it exit 124 of the command's own, with no --running.
+cat >"$kit/bin/test-limit" <<'EOF'
+#!/bin/bash
+limit="" running=""
+while [ "$1" != -- ]; do
+  case "$1" in --limit) limit="$2" ;; --running) running="$2" ;; *) exit 2 ;; esac
+  shift 2
+done
+shift
+echo "limit=${limit:-none}" >>"$RKT_CASE/calls"
+export RKT_LIMIT_PID=$$ RKT_RUNNER_PID=$PPID
+sent="" over=""
+trap 'sent=INT' INT
+trap 'sent=TERM' TERM
+set -m
+"$@" </dev/null &
+pid=$!
+set +m
+stop() {
+  printf '%s\t%s\t00:01\tsleep\n' "$pid" "$$" >"$running"
+  kill -TERM -- "-$pid" 2>/dev/null
+}
+while [ -f "$RKT_CASE/polled" ] && kill -0 "$pid" 2>/dev/null; do
+  if [ -n "$sent" ]; then stop; break; fi
+  if [ -n "$limit" ] && [ -f "$RKT_CASE/stop" ]; then over=1; stop; break; fi
+  sleep 0.1
+done
+wait "$pid"
+status=$?
+[ -z "$over" ] || exit 124
+[ -z "$sent" ] || { trap - "$sent"; kill -s "$sent" "$$"; }
+[ ! -f "$RKT_CASE/124" ] || exit 124
+exit "$status"
+EOF
+
+# Usage: new_case NAME: a case of its own, the clock at 1000 and the load 14.2,
+# and a TMPDIR of its own, where a run keeps its logs.
+new_case() {
+  export RKT_CASE="$rkt_tmp/$1" TMPDIR="$rkt_tmp/$1"
+  mkdir "$RKT_CASE"
+  echo 1000 >"$RKT_CASE/clock"
+  echo 14.2 >"$RKT_CASE/load"
+  : >"$RKT_CASE/ran"
+  : >"$RKT_CASE/args"
+  : >"$RKT_CASE/calls"
+}
+# Usage: job_does NAME BODY
+job_does() { printf '%s\n' "$2" >"$RKT_CASE/$1.sh"; }
+# Usage: two_stage ARG...: a run for the case there is, its output and status in
+# the case's folder.
+two_stage() {
+  local status=0
+  (cd "$project" && "$shell" "${run_from:-$kit}/bin/two-stage" --with "${with:-job}" "$@") \
+    >"$RKT_CASE/out" 2>&1 || status=$?
+  echo "$status" >"$RKT_CASE/status"
+}
+# The same in the background. Job control leaves it INT, as a run at a terminal
+# has it.
+start() {
+  set -m
+  two_stage "$@" &
+  set +m
+}
+# Usage: of CASE: what is asked about from here on is CASE's run.
+of() {
+  export RKT_CASE="$rkt_tmp/$1"
+  rkt_status="$(<"$RKT_CASE/status")"
+  printf '%s\n' "$(<"$RKT_CASE/out")" >"$rkt_tmp/out"
+}
+
+shown() { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }
+# The last output's "full check:" lines are exactly LINES, with nothing after
+# the first of them but more. A job with no times of its own is timed by the
+# runner, in whole seconds: "N" stands for those of a job named "whole".
+# Usage: ends_with LINES
+ends_with() {
+  local line got="" begun=false stray=false
+  while IFS= read -r line; do
+    case "$line" in
+      "full check: "*)
+        case "$line" in *" s, whole") line="${line% * s, whole} N s, whole" ;; esac
+        got+="$line"$'\n'
+        begun=true ;;
+      *) ! $begun || stray=true ;;
+    esac
+  done <"$rkt_tmp/out"
+  if $stray || [ "$got" != "$1"$'\n' ]; then shown; fi
+}
+# The tests the output says failed are exactly NAMES, in that order.
+failed_are() {
+  local line got=""
+  while IFS= read -r line; do
+    case "$line" in "full check: failed test "*) got+="${line#full check: failed test } " ;; esac
+  done <"$rkt_tmp/out"
+  [ "$got" = "${1:+$1 }" ] || shown
+}
+# The lines of the case's FILE, joined, are WORDS. Usage: holds FILE WORDS
+holds() {
+  local word got=""
+  while IFS= read -r word; do got+="$word "; done <"$RKT_CASE/$1"
+  [ "$got" = "${2:+$2 }" ] || { echo "        $1 holds: $got" >&2; return 1; }
+}
+kept() { local left=("$RKT_CASE"/releasekit-two-stage.*); [ -d "${left[0]}" ]; }
+no_logs() { ! kept; }
+
+stopped_words="full check: STOPPED at the limit: make the slowest tests faster, don't just run it again"
+
+# --- The runs, all started before any is judged ---------------------------------
+
+new_case pass
+job_does one 'echo 1134 >"$RKT_CASE/clock"'
+job_does unit 'test -f "$logs/one.status" -a -f "$logs/two.status" || exit 1
+note started 1134 "spec/install_spec.cr:40 installs over an old copy"
+note passed 41.2 "spec/install_spec.cr:40 installs over an old copy"
+echo 1346 >"$RKT_CASE/clock"; echo 30.6 >"$RKT_CASE/load"'
+start --limit 300 --builds "one two" --tests "unit whole"
+
+new_case part
+job_does unit 'note passed 1 one'
+start --limit 300 --builds "" --tests unit \
+  --not-run "slow-test|passed before on this same code, commit 1a2b3c4d5e6f" --not-run "install-test|not asked for"
+
+new_case build
+job_does cli-dev 'echo 1048 >"$RKT_CASE/clock"; echo 22.4 >"$RKT_CASE/load"; echo "cli-dev broke"; exit 2'
+start --limit 300 --builds "cli-dev b2 b3 b4 b5" --tests unit --counted never
+
+new_case failed
+job_does unit 'note passed 10 "one that passes"
+note failed 25 "spec/install_spec.cr:52 keeps the old settings"
+note skipped 0 "spec/page_spec.cr:9 draws the page"'
+job_does whole 'exit 3'
+job_does late 'await "$logs/whole.status"; note passed 5 "one after a failure"'
+job_does shot 'note passed 30 ScreenTests.drag'
+start --limit 300 --builds "" --tests "unit whole late shot"
+
+# The names come by both options, two from one job's lines, one from files in a
+# folder for each task, and one from a job's own NAME.tests.
+new_case counted
+job_does smoke 'echo "ListSmoke: 3 passed, 0 failed"; echo "LockSmoke: 2 passed, 0 failed"'
+job_does gradle 'mkdir -p "$RK_JUNIT_DIR/testDebugUnitTest"
+echo "<testsuite><testcase name=\"adds\" classname=\"SumTest\" time=\"0.5\"/></testsuite>" \
+  >"$RK_JUNIT_DIR/testDebugUnitTest/TEST-SumTest.xml"'
+job_does files 'note passed 1 one'
+with="job extra" start --builds "" --tests "smoke gradle files" \
+  --counted "ListSmoke LockSmoke" --counted "gradle files"
+
+new_case uncounted
+job_does smoke 'echo "Hidden: 2 passed, 1 failed"; echo "Nothing: 0 passed, 0 failed"
+echo "and Missing: 1 passed, 0 failed"; echo "Missing: 1 passed, 0 failed, 1 skipped"'
+job_does skips 'note skipped 0 "a test left for later"'
+job_does empty 'mkdir "$RK_JUNIT_DIR"'
+job_does broken 'exit 4'
+start --builds "" --tests "smoke skips empty dead broken" \
+  --counted "Hidden Nothing Missing skips empty dead broken"
+
+# Two runs in one folder: the first fails, its logs and results kept.
+new_case again
+job_does made 'echo "build ${RK_CHECK_RUN-none} ${BASH_ENV-unset}" >>"$RKT_CASE/seen"'
+job_does unit 'echo "test ${RK_CHECK_RUN-none} ${BASH_ENV-unset}" >>"$RKT_CASE/seen"
+[ -f "$RKT_CASE/second" ] || { note passed 5 "one of an earlier run"; exit 1; }'
+: >"$RKT_CASE/bash-env"
+twice() {
+  BASH_ENV="$RKT_CASE/bash-env" two_stage --builds made --tests unit
+  mv "$RKT_CASE/out" "$RKT_CASE/first-out"
+  : >"$RKT_CASE/second"
+  BASH_ENV="$RKT_CASE/bash-env" two_stage --builds made --tests unit
+}
+set -m
+twice &
+set +m
+
+new_case lowered
+start --limit 120 --builds "" --tests unit
+
+new_case stopped
+: >"$RKT_CASE/polled"
+job_does cli 'echo 1134 >"$RKT_CASE/clock"'
+job_does quick 'note passed 96 install-test; note failed 2 "one that failed"'
+job_does hang 'await "$logs/quick.status"
+note started 1221.6 "spec/restart_spec.cr:88 restarts twice"
+echo 1434 >"$RKT_CASE/clock"; echo 30.6 >"$RKT_CASE/load"; : >"$RKT_CASE/stop"; exec sleep 300'
+job_does quiet 'exec sleep 300'
+start --limit 300 --builds cli --tests "quick hang quiet" --counted "quiet never"
+
+new_case interrupted
+: >"$RKT_CASE/polled"
+job_does done-one 'note passed 5 "one that finished"'
+job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
+echo 1007 >"$RKT_CASE/clock"; kill -INT "$RKT_RUNNER_PID"; exec sleep 300'
+start --limit 300 --builds "" --tests "done-one cut" --counted never
+
+# Under this spec's bash alone from here to the halves' end: nothing below turns
+# on which bash runs it.
+new_case no-tests && start --builds a
+new_case over-300 && start --limit 301 --builds a --tests b
+new_case twice-named && start --builds a --tests a
+new_case nothing && start --builds "" --tests ""
+if rkt_runs_unlooped; then
+  new_case left-out && start --builds "" --tests "" --not-run "unit|passed before on this same code"
+  new_case unknown && start --builds a --tests b --jobz 2
+  new_case screen && start --builds a --tests b --screen c
+  new_case screen-limit && start --screen-limit 600 --builds a --tests b
+  new_case fraction && start --limit 1.5 --builds a --tests b
+  new_case zero && start --limit 0 --builds a --tests b
+  new_case blank && start --limit "" --builds a --tests b
+  new_case slash && start --builds a/b --tests c
+  new_case no-why && start --builds a --tests b --not-run x
+  new_case no-limiter && run_from="$bare" start --builds a --tests b
+
+  new_case its-own-124
+  : >"$RKT_CASE/124"
+  start --limit 300 --builds "" --tests unit
+
+  new_case killed
+  job_does done-one 'note passed 5 "one that finished"'
+  # The run goes on without test-limit and says how its jobs ended, so the kill
+  # waits until it has said so of the first.
+  job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
+while [[ "$(<"$RKT_CASE/out")" != *"done-one passed"* ]]; do sleep 0.1; done
+kill -KILL "$RKT_LIMIT_PID"; await "$RKT_CASE/release"'
+  start --limit 300 --builds "" --tests "done-one cut" --counted never
+
+  new_case make
+  set -m
+  (cd "$project" && MAKEFLAGS=i exec "$shell" "$kit/bin/two-stage" --builds build --tests "good bad") \
+    >"$RKT_CASE/out" 2>&1 && echo 0 >"$RKT_CASE/status" || echo "$?" >"$RKT_CASE/status" &
+  set +m
+fi
+
+# What the stand-in stands in for, once under the real test-limit: its --limit,
+# --running and 124. In the half with less to do, /bin/bash's.
+real="${RKT_TEST_LIMIT_FILE:-$rkt_root/bin/test-limit}"
+if [ "${RKT_HALF:-}" != own ] && [ -f "$real" ]; then
+  mkdir -p "$rkt_tmp/kit-real/bin" "$rkt_tmp/kit-real/scripts"
+  cp "$rkt_root/bin/two-stage" "$rkt_tmp/kit-real/bin/"
+  cp "$rkt_root/scripts/side-by-side.sh" "$rkt_tmp/kit-real/scripts/"
+  cp "$real" "$rkt_tmp/kit-real/bin/test-limit"
+  # Its own clock reaches the limit; the script's says the tests began at 1000.
+  new_case real-stop
+  job_does hang 'exec sleep 300'
+  run_from="$rkt_tmp/kit-real" start --limit 1 --builds "" --tests hang
+fi
+
+wait
+
+# --- Judged ---------------------------------------------------------------------
+
+echo "two-stage: a pass ($("$shell" -c 'echo "bash $BASH_VERSION"'))"
+
+of pass
+total=41
+! rkt_out_has "all tests added up 42 s" || total=42
+rkt_check "the lines of a pass: compile and running time, load, the tests" ends_with "full check: compile time 134 s, 2 builds
+full check: running time 212 s, limit 300 s, load 14 to 31
+full check: all tests added up $total s, 2 tests
+full check: slowest test 41.2 s, spec/install_spec.cr:40 installs over an old copy
+full check: slowest test N s, whole
+full check: PASSED"
+rkt_check "...exits 0, its logs removed, the tests under test-limit with the limit" \
+  eval 'test "$rkt_status" = 0 && no_logs && holds calls "limit=300"'
+
+of part
+rkt_check "something left out: a line for each, and PASSED IN PART" ends_with "full check: compile time 0 s, 0 builds
+full check: running time 0 s, limit 300 s, load 14 to 14
+full check: all tests added up 1 s, 1 tests
+full check: slowest test 1.0 s, one
+full check: not run slow-test, passed before on this same code, commit 1a2b3c4d5e6f
+full check: not run install-test, not asked for
+full check: PASSED IN PART"
+rkt_check "...exits 0, its logs removed" eval 'test "$rkt_status" = 0 && no_logs'
+
+echo "two-stage: a failure"
+
+of build
+rkt_check "a failed build: its lines" ends_with "full check: compile time 48 s, 5 builds
+full check: running time 0 s, limit 300 s, load 14 to 22
+full check: all tests added up 0 s, 0 tests
+full check: slowest test none
+full check: failed build cli-dev
+full check: FAILED"
+rkt_check "...exits 1, no test run, the failed build's log shown and kept" \
+  eval 'test "$rkt_status" = 1 && holds calls "" && rkt_not_says "Testing" && rkt_says "cli-dev broke" && rkt_says "==> Logs kept: " && kept'
+
+of failed
+total=70
+! rkt_out_has "all tests added up 71 s" || total=71
+rkt_check "a failed test and a skipped one: a line for each, after the times" ends_with "full check: compile time 0 s, 0 builds
+full check: running time 0 s, limit 300 s, load 14 to 14
+full check: all tests added up $total s, 5 tests
+full check: slowest test 30.0 s, ScreenTests.drag
+full check: slowest test 25.0 s, spec/install_spec.cr:52 keeps the old settings
+full check: slowest test 10.0 s, one that passes
+full check: slowest test 5.0 s, one after a failure
+full check: slowest test N s, whole
+full check: failed test spec/install_spec.cr:52 keeps the old settings
+full check: failed test whole
+full check: skipped test spec/page_spec.cr:9 draws the page
+full check: FAILED"
+rkt_check "...exits 1, the other tests run all the same" \
+  eval 'test "$rkt_status" = 1 && rkt_says "late passed" && holds calls "limit=300" && kept'
+
+echo "two-stage: the tests that must show up"
+
+of counted
+rkt_check "each named program said a test passed, by a line or by result files: a pass" \
+  eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" && failed_are "" && rkt_says ", 3 tests"'
+rkt_check "--with \"PROGRAM ARG\": each job runs as PROGRAM ARG NAME" \
+  eval 'grep -qx "extra smoke" "$RKT_CASE/args" && grep -qx "extra gradle" "$RKT_CASE/args"'
+
+of uncounted
+rkt_check "a name with no line, 0 passed, a failure its job passed over, or no test in its files: failed" \
+  failed_are "broken Hidden Nothing Missing skips empty dead"
+rkt_check "...each said why, and FAILED" eval 'test "$rkt_status" = 1 && rkt_says "full check: FAILED" \
+  && rkt_says "two-stage: Hidden must show a test that passed: it says it failed, and its job smoke passed" \
+  && rkt_says "two-stage: Nothing must show a test that passed: a line of it in smoke says 0 passed" \
+  && rkt_says "two-stage: dead must show a test that passed: no line \"dead: N passed, M failed\" and no result file" \
+  && rkt_says "two-stage: skips must show a test that passed: no test passed in its result files"'
+
+echo "two-stage: one run from another"
+
+of again
+# Each run's build and test, as each saw its id and BASH_ENV.
+ids_and_env() {
+  local side id env ids=() envs=()
+  while read -r side id env; do
+    ids+=("$id")
+    envs+=("$side:${env##*/}")
+  done <"$RKT_CASE/seen"
+  [ "${envs[*]}" = "build:bash-env test:unset build:bash-env test:unset" ] && [ "$1" = env ] && return 0
+  [ "$1" = ids ] && [ "${#ids[@]}" = 4 ] && [ "${ids[0]}" != none ] && [ "${ids[0]}" = "${ids[1]}" ] \
+    && [ "${ids[2]}" = "${ids[3]}" ] && [ "${ids[0]}" != "${ids[2]}" ] && return 0
+  echo "        seen: $(<"$RKT_CASE/seen")" >&2
+  return 1
+}
+rkt_check "each job has its run's id, builds and tests alike, and the next run another" ids_and_env ids
+rkt_check "BASH_ENV: as it was for the builds, cleared for the tests" ids_and_env env
+rkt_check "an earlier run's result files never count" \
+  eval 'test "$rkt_status" = 0 && grep -q "one of an earlier run" "$RKT_CASE/first-out" && rkt_not_says "earlier run" && rkt_says "1 tests"'
+
+echo "two-stage: the one limit"
+
+of lowered
+rkt_check "--limit lowers the 300 s" \
+  eval 'rkt_says "limit 120 s, load" && holds calls "limit=120"'
+of counted
+rkt_check "no --limit: the tests have 300 s all the same" \
+  eval 'rkt_says "limit 300 s, load" && holds calls "limit=300"'
+
+echo "two-stage: a run cut short"
+
+of stopped
+rkt_check "stopped at the limit: what finished, and what was still running, longest first" ends_with "full check: compile time 134 s, 1 builds
+full check: running time 300 s, limit 300 s, load 14 to 31
+full check: all tests added up 98 s, 2 tests
+full check: slowest test 96.0 s, install-test
+full check: slowest test 2.0 s, one that failed
+full check: still running 300.0 s, quiet
+full check: still running 212.4 s, spec/restart_spec.cr:88 restarts twice
+full check: failed test one that failed
+$stopped_words"
+rkt_check "...exits 1, its logs kept" eval 'test "$rkt_status" = 1 && holds calls "limit=300" && kept'
+
+of interrupted
+rkt_check "interrupted: the lines of what had finished, and no ending" ends_with "full check: compile time 0 s, 0 builds
+full check: running time 7 s, limit 300 s, load 14 to 14
+full check: all tests added up 5 s, 1 tests
+full check: slowest test 5.0 s, one that finished
+full check: still running 7.0 s, one cut short"
+rkt_check "...ends by that signal, its jobs stopped" \
+  eval 'test "$rkt_status" = 130 && rkt_says "Interrupted: stopped cut" && holds calls "limit=300"'
+
+echo "two-stage: what it refuses"
+
+# Usage: refused CASE WORDS: exits 2 saying WORDS, with nothing run.
+refused() {
+  of "$1"
+  [ "$rkt_status" = 2 ] && rkt_says "$2" && holds ran "" && no_logs
+}
+rkt_check "no --tests: its usage" refused no-tests "usage: two-stage"
+rkt_check "a limit over 300" refused over-300 "--limit is 300 s at most, not 301"
+rkt_check "a name given twice" refused twice-named "a is named twice"
+rkt_check "nothing to run at all" refused nothing "nothing to run"
+
+if rkt_runs_unlooped; then
+  rkt_check "no builds and no tests, though something is left out" refused left-out "nothing to run"
+  rkt_check "an option it doesn't know: its usage" refused unknown "usage: two-stage"
+  rkt_check "no second stage: --screen is no option" refused screen "usage: two-stage"
+  rkt_check "...nor is --screen-limit" refused screen-limit "usage: two-stage"
+  rkt_check "a limit that is no whole number" refused fraction 'above 0, not "1.5"'
+  rkt_check "a limit of 0" refused zero 'above 0, not "0"'
+  rkt_check "an empty limit, never taken for none" refused blank 'above 0, not ""'
+  rkt_check "a name that can't name a job's log" refused slash '"a/b" can'"'"'t name a job'
+  rkt_check "--not-run without why" refused no-why 'as "NAME|WHY", not "x"'
+  rkt_check "no test-limit beside it: refused before anything is built" refused no-limiter "bin/test-limit isn't there"
+
+  echo "two-stage: the other runs"
+
+  of its-own-124
+  rkt_check "124 with no --running file is not the limit: FAILED" \
+    eval 'test "$rkt_status" = 1 && rkt_says "full check: FAILED" && rkt_not_says "STOPPED"'
+
+  of killed
+  rkt_check "test-limit killed: the lines of what had finished, and FAILED" ends_with "full check: compile time 0 s, 0 builds
+full check: running time 0 s, limit 300 s, load 14 to 14
+full check: all tests added up 5 s, 1 tests
+full check: slowest test 5.0 s, one that finished
+full check: failed test one cut short
+full check: FAILED"
+  rkt_check "...exits 1" eval 'test "$rkt_status" = 1 && holds calls "limit=300"'
+  # The stand-in, unlike the real one, leaves its jobs running: let them end.
+  left=("$RKT_CASE"/releasekit-two-stage.*)
+  : >"$RKT_CASE/release"
+  rkt_check "...the job left behind ends once let go" rkt_await test -f "${left[0]}/cut.status"
+
+  of make
+  rkt_check "with no --with each job is make's target, and make -i reaches none" \
+    eval 'test "$rkt_status" = 1 && rkt_says "full check: failed test bad" && rkt_says "full check: compile time 0 s, 1 builds" \
+      && rkt_not_says "failed test good" && rkt_says "full check: FAILED" \
+      && grep -qx -- "--no-print-directory good no MAKEFLAGS" "$RKT_CASE/ran"'
+fi
+
+if [ "${RKT_HALF:-}" != own ]; then
+  if [ -f "$real" ]; then
+    echo "two-stage: under the real test-limit"
+    of real-stop
+    rkt_check "real: a stop at the limit" ends_with "full check: compile time 0 s, 0 builds
+full check: running time 1 s, limit 1 s, load 14 to 14
+full check: all tests added up 0 s, 0 tests
+full check: slowest test none
+full check: still running 1.0 s, hang
+$stopped_words"
+    rkt_check "...exits 1" test "$rkt_status" = 1
+  else
+    echo "two-stage: the case under the real test-limit was not run: no $real"
+  fi
+fi
+
+rkt_system_half_ends two-stage-spec
+
+echo "two-stage: what is read of a job's tests"
+
+# The stand-ins were for the runs.
+unset -f date sysctl make
+# shellcheck source=SCRIPTDIR/../bin/two-stage
+. "$rkt_root/bin/two-stage"
+logs="$rkt_tmp/read"
+mkdir -p "$logs/crystal.junit" "$logs/gradle.junit" "$logs/tasks.junit/testDebugUnitTest" "$logs/tasks.junit/lintVital"
+cd "$project"
+
+# reads LINES NAME STOP: job NAME, its tests begun at 100, comes to exactly
+# LINES, a | for each tab. Usage: reads LINES NAME [STOP]
+reads() {
+  local got
+  got="$(rk2_read "$logs" "$2" 100 "${3:-}")"
+  got="${got//$'\t'/|}"
+  [ "$got" = "$1" ] || { printf '%s\n' "$got" | sed 's/^/        /' >&2; return 1; }
+}
+
+printf 'started\t100\ta\npassed\t1.5\ta\nstarted\t101\ta loop\nstarted\t102\ta loop\npassed\t2\ta loop\n' >"$logs/lines.tests"
+printf 'pending\t0\tlater\nexploded\t1\todd\nfailed\t3\ta name\twith a tab\nhalf a li' >>"$logs/lines.tests"
+read_of="T|1.500|a
+T|2.000|a loop
+S|later
+T|1.000|odd
+F|odd
+T|3.000|a name with a tab
+F|a name with a tab"
+rkt_check "NAME.tests, stopped: the one never ended is still running, since it started" reads "$read_of
+R|9.5|a loop
+C|2|lines" lines 111.5
+echo "0 9" >"$logs/lines.status"
+rkt_check "NAME.tests: a pending one skipped, an unknown one failed, and one never ended failed" reads "$read_of
+F|a loop
+C|2|lines" lines
+
+printf 'passed\t2\tfirst\n' >"$logs/between.tests"
+rkt_check "...stopped between its tests: the job is what is still running" reads "T|2.000|first
+C|1|between
+R|30.0|between" between 130
+rkt_check "...its job cut short otherwise, no test open: the job failed" reads "T|2.000|first
+C|1|between
+F|between" between
+echo "1 4" >"$logs/between.status"
+rkt_check "...every test passed and the job failed: the job failed" reads "T|2.000|first
+C|1|between
+F|between" between
+
+cat >"$logs/crystal.junit/output.xml" <<EOF
+<?xml version="1.0"?>
+<testsuite tests="3" failures="1">
+  <testcase file="$(pwd -P)/spec/a_spec.cr" classname="spec.a_spec" name="keeps &quot;x&quot; &amp; &lt;y&gt;" line="7" time="1.5e-1"/>
+  <testcase file="spec/b_spec.cr" classname="spec.b_spec" name="breaks a&gt;b" line="3" time="2.0"><failure message="a &lt;testcase&gt;"/></testcase>
+  <testcase file="spec/b_spec.cr" name="waits" line="9" time="0.0">
+    <skipped/>
+  </testcase>
+</testsuite>
+EOF
+echo "1 3" >"$logs/crystal.status"
+rkt_check "JUnit XML with a file and a line: FILE:LINE and the name, from here" reads 'T|0.150|spec/a_spec.cr:7 keeps "x" & <y>
+T|2.000|spec/b_spec.cr:3 breaks a>b
+F|spec/b_spec.cr:3 breaks a>b
+S|spec/b_spec.cr:9 waits
+C|1|crystal' crystal
+
+cat >"$logs/gradle.junit/TEST-a.xml" <<'EOF'
+<testsuite>
+  <testcase name="adds()" classname="com.example.SumTest" time="0.25" />
+  <system-out><![CDATA[ a log's own <testcase name="no" time="9"> ]]></system-out>
+  <testcase name="takes > away()" classname="com.example.SumTest" time="1,000.5">
+    <error message="gone">trace</error>
+  </testcase>
+</testsuite>
+EOF
+cat >"$logs/gradle.junit/TEST-b.xml" <<'EOF'
+<testsuite><testcase name="ends" classname="com.example.EndTest" time="2"/></testsuite>
+EOF
+echo "1 3" >"$logs/gradle.status"
+rkt_check "JUnit XML of a file a class: Class.method, a CDATA's text read as no test" reads "T|0.250|com.example.SumTest.adds
+T|1000.500|com.example.SumTest.takes > away
+F|com.example.SumTest.takes > away
+T|2.000|com.example.EndTest.ends
+C|2|gradle" gradle
+
+# Gradle's results copied a folder for each task, as an app's runner copies them.
+printf '<testsuite><testcase name="adds" classname="SumTest" time="1"/></testsuite>\n' \
+  >"$logs/tasks.junit/testDebugUnitTest/TEST-SumTest.xml"
+printf '<testsuite><testcase name="lints" classname="LintTest" time="2"/></testsuite>\n' \
+  >"$logs/tasks.junit/lintVital/TEST-LintTest.xml"
+echo "0 30" >"$logs/tasks.status"
+rkt_check "JUnit XML a folder for each task down: every case read, not one test for the job" reads "T|2.000|LintTest.lints
+T|1.000|SumTest.adds
+C|2|tasks" tasks
+
+cat >"$logs/swift.log" <<'EOF'
+Test Suite 'SumTests' started at 2026-01-01 00:00:00.000.
+Test Case '-[ExampleTests.SumTests testAdds]' started.
+Test Case '-[ExampleTests.SumTests testAdds]' passed (1.250 seconds).
+Test Case '-[ExampleTests.SumTests testTakes]' started.
+printed with no line breakTest Case '-[ExampleTests.SumTests testTakes]' failed (0.750 seconds).
+Test Case '-[ExampleTests.SumTests testLater]' started.
+Test Case '-[ExampleTests.SumTests testLater]' skipped (0.001 seconds).
+Test Case '-[ExampleTests.SumTests testHangs]' started.
+EOF
+read_of="T|1.250|SumTests.testAdds
+T|0.750|SumTests.testTakes
+F|SumTests.testTakes
+S|SumTests.testLater"
+rkt_check "XCTest's own lines: Class.method, one never ended failed" reads "$read_of
+F|SumTests.testHangs
+C|1|swift" swift
+rkt_check "...stopped: it has run what its job ran less its finished tests" reads "$read_of
+R|28.0|SumTests.testHangs
+C|1|swift" swift 130
+
+echo "nothing a test runner says" >"$logs/plain.log"
+echo "0 38" >"$logs/plain.status"
+echo "2 3" >"$logs/empty.status"
+: >"$logs/empty.tests"
+rkt_check "none of them: the job is one test, its seconds the runner's" eval 'reads "T|38.000|plain" plain && reads "T|3.000|empty
+F|empty" empty'
+rkt_check "...never ended: still running at a stop, failed without one" \
+  eval 'reads "R|30.0|gone" gone 130 && reads "F|gone" gone'
+
+# Twelve tests, out of order, and two still running.
+for n in 3 12 1 7 5 9 2 11 4 10 6 8; do printf 'T\t%s.04\tt%s\n' "$n" "$n"; done >"$rkt_tmp/results"
+printf 'R\t2.5\tshort\nF\tt3\nC\t12\tunit\nR\t9.0\tlong\nS\tlater\n' >>"$rkt_tmp/results"
+printf '%s\n' "full check: all tests added up 78 s, 12 tests" >"$rkt_tmp/expected"
+for n in 12 11 10 9 8 7 6 5 4 3; do echo "full check: slowest test $n.0 s, t$n"; done >>"$rkt_tmp/expected"
+printf '%s\n' "full check: still running 9.0 s, long" "full check: still running 2.5 s, short" \
+  "full check: failed test t3" "full check: skipped test later" >>"$rkt_tmp/expected"
+rk2_summary "$rkt_tmp/results" >"$rkt_tmp/out"
+rkt_check "the ten slowest, longest first, then all still running, failed and skipped" cmp "$rkt_tmp/expected" "$rkt_tmp/out"
+
+echo "two-stage: what the docs say"
+# Usage: says_in FILE WORDS...: each on a line of FILE's.
+says_in() {
+  local text words file="$1"
+  shift
+  text="$(<"$rkt_root/$file")"
+  for words; do
+    [[ $text == *"$words"* ]] || { echo "        $file lacks: $words" >&2; return 1; }
+  done
+}
+rkt_check "README.md: the limit, what is refused and what must show up" says_in README.md \
+  'The tests have 300 seconds' \
+  '`--limit` only lowers that' \
+  'A run that names no builds and no tests is refused' \
+  '`--counted "NAME..."` names the programs whose tests must show up' \
+  '`NAME: N passed, M failed`' \
+  "an earlier run's never count" \
+  'RK_CHECK_RUN' \
+  '`BASH_ENV` is cleared for the tests'
+rkt_check "...and no second clock" eval '! grep -qE -- "--screen|limit off|screen running time" "$rkt_root/README.md"'
+rkt_check "MAINTAINING.md: the one printer of the lines" says_in MAINTAINING.md \
+  '`bin/two-stage` is the one printer of the `full check:` lines'
+rkt_check "bin/vendor, README.md and MAINTAINING.md list bin/test-limit with what is vendored" eval \
+  'says_in bin/vendor "bin/test-limit" && says_in README.md "\`bin/two-stage\`, \`bin/test-limit\`" && says_in MAINTAINING.md "\`bin/test-limit\`"'
+
+rkt_done two-stage-spec

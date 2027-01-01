@@ -1081,8 +1081,9 @@ hold is refused. Every app words its commit of the copy the same way:
 `bin/vendor` copies that tag's (or commit's) `scripts/`, `test/installer`,
 `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
 `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`,
-`bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`,
-`Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`, `Package.swift` and `Sources/`
+`bin/two-stage`, `bin/test-limit`, `bin/spec-split`, `bin/clean-env`,
+`releasekit.mk`, `Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`,
+`Package.swift` and `Sources/`
 (`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
 the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
@@ -2743,6 +2744,74 @@ RK_FULL_CHECK_INSTALL = install-test    # last, alone
 - **Refused before anything runs,** saying why: no check named at all, a
   check named twice, or a word that can't name a make target. A group may be
   left empty, an app with no app checks of its own, say.
+
+`full-check` doesn't split builds from tests or limit how long they take; that
+is `two-stage`'s, next.
+
+### Builds, then tests on a clock
+
+`vendor/ReleaseKit/bin/two-stage` runs a project's builds side by side, then,
+only once every build passed, its tests side by side, and ends with fixed lines,
+each starting `full check: `: the compile time, the running time with its limit
+and the load, the ten slowest tests, each failed, skipped and left-out thing,
+and `PASSED`, `PASSED IN PART`, `FAILED` or `STOPPED at the limit`.
+
+```make
+check:
+	@vendor/ReleaseKit/bin/two-stage \
+	  --builds "app specs-build" --tests "lint specs-run app-smoke-run" \
+	  --counted "ExampleSmoke"
+```
+
+```text
+full check: compile time 134 s, 2 builds
+full check: running time 212 s, limit 300 s, load 14 to 31
+full check: all tests added up 1840 s, 912 tests
+full check: slowest test 41.2 s, spec/install_spec.cr:40 installs over an old copy
+full check: PASSED
+```
+
+- **Each name is a job,** `make NAME`, or with `--with "PROGRAM ARG"`,
+  `PROGRAM ARG NAME`. A test only runs what a build already made.
+  A run that names no builds and no tests is refused, whatever `--not-run` holds.
+- **Builds that write in the same folder take turns.** The kit's do, by its
+  lock (`rk_lock`); others have to be one job in `--builds`, or wait for each
+  other by their own means.
+- **The tests have 300 seconds,** under `bin/test-limit` (next). `--limit S`
+  is for a run that wants less: `--limit` only lowers that, and no option or
+  variable raises it or turns it off. At the limit everything the tests started
+  is ended. A failed test stops no other. Tests on a screen, an emulator or a
+  client are tests like the others, on the same clock.
+- **`--counted "NAME..."` names the programs whose tests must show up.** A job
+  that dies early and still reports success, or runs none of its tests, is
+  otherwise one passing test. Each NAME needs a line of a test job's output that
+  holds nothing else, `NAME: N passed, M failed`, or, for a NAME that is a test
+  job, result files with a test that passed. With neither, with 0 passed, or
+  with M above 0 in a job that passed, the run fails. One job may print several
+  names. A run that leaves a job out with `--not-run` leaves its names out too.
+- **`--not-run "NAME|WHY"`** names what this run leaves out, and why. A pass
+  then ends `PASSED IN PART`. A skipped test fails the run.
+- **A test job says what each test took** in the file `RK_TESTS_FILE` names,
+  in JUnit XML in the folder `RK_JUNIT_DIR` names (the job makes it, and may
+  give each task a folder in it, as Gradle's results are copied), or by XCTest's
+  own lines in its output. With none of these the job is one test. The file's
+  format is at the top of the script.
+- **Results are read only from a folder made for the run,** so
+  an earlier run's never count. A job that copies them out of a tool's own folder
+  clears that folder first.
+- **Every job has the run's id in `RK_CHECK_RUN`,** so a build can mark what it
+  makes and a test can refuse what this run didn't build. `bin/clean-env` drops
+  it, with `RK_TESTS_FILE` and `RK_JUNIT_DIR`: a job that goes through it hands
+  on by name the ones it needs.
+- **`BASH_ENV` is cleared for the tests,** never for the builds: the file it
+  names loads in every bash script a test starts, and can put real programs
+  ahead of the test's stand-ins.
+- **It exits 0 only for the two passes,** 1 for a failure or a stop, its logs
+  kept, and 2 when it can't run. An interrupt ends it by that signal, with no
+  last line.
+
+It needs `bin/test-limit` and `scripts/side-by-side.sh` beside it, and nothing
+to install.
 
 ### Ending a run with all it started
 

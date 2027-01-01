@@ -183,11 +183,12 @@ rkt_check "vendors: bin/install-test and releasekit.mk, which an app runs from t
   test -x "$kit/bin/install-test" -a -f "$kit/releasekit.mk"
 rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$kit/bin/full-check"
 rkt_check "vendors: bin/spec-split, which spec-split-spec runs from there" test -x "$kit/bin/spec-split"
+rkt_check "vendors: bin/two-stage, which an app runs from there" test -x "$kit/bin/two-stage"
 rkt_check "vendors: bin/test-limit, which an app runs from there" test -x "$kit/bin/test-limit"
 rkt_fork "$app" -- rkt_runs "$kit/test/saved-env" vendor -- vendor/ReleaseKit/bin/clean-env touch vendor/ReleaseKit/VERSION
 rkt_check "vendors: bin/clean-env and test/saved-env, which run from vendor/ReleaseKit" \
   eval 'test "$rkt_status" = 0 -a -x "$kit/test/saved-env" && rkt_says "saved-env: none holds the environment"'
-rkt_check "...each listed in SHA256SUMS" summed bin/install-test releasekit.mk bin/full-check bin/spec-split bin/test-limit
+rkt_check "...each listed in SHA256SUMS" summed bin/install-test releasekit.mk bin/full-check bin/spec-split bin/two-stage bin/test-limit
 mkdir -p "$rkt_tmp/vendored-home"
 rkt_fork "$app" -i PATH=/usr/bin:/bin HOME="$rkt_tmp/vendored-home" -- rkt_with_list rkt_makes_sandbox
 rkt_check "vendors: the test sandbox, which loads from vendor/ReleaseKit/scripts" \

@@ -41,7 +41,7 @@ set -euo pipefail
 
 rkv_paths() {
   printf '%s\n' scripts test/installer test/forwarder test/saved-env bin/side-by-side bin/keychain-list-guard \
-    bin/install-test bin/full-check bin/test-limit bin/spec-split bin/clean-env releasekit.mk Package.swift Sources \
+    bin/install-test bin/full-check bin/two-stage bin/test-limit bin/spec-split bin/clean-env releasekit.mk Package.swift Sources \
     Lint/rules Lint/rule-tests Lint/Canary
 }
 if [[ $# -eq 1 && "$1" == paths ]]; then rkv_paths; exit 0; fi

@@ -11,8 +11,9 @@
 # (fixtures/in-shell/file-tools.pl), which does the very same to the same files, and sed, head,
 # cut, tr and a few that only say what machine this is are answered in bash. Each
 # knows the forms the kit's scripts use, and starts the real tool for any other,
-# so a form nobody thought of is slower, never wrong. in-shell-spec holds every
-# form to the real tool's status, output and files.
+# so a form nobody thought of is slower, not wrong. in-shell-spec holds each form it
+# lists to the real tool's status, output and files, and not to what it says on
+# stderr.
 #
 # A spec sets rkt_tmp, sources helpers.sh then this, and calls rkt_in_shell_start.
 # From then on its own mv, cp, rm, cmp… are these too:
@@ -30,8 +31,12 @@
 #     a pipeline holds one of the file tools' at most, its others being bash's.
 #   - A script the script starts, and what find, xargs, env or make starts: a
 #     function isn't handed on, so there each tool is a program again.
-#   - A tool called by its path (/usr/bin/tar), and one a case puts on PATH, which
-#     the function comes before: make that stand-in a function too.
+#   - A tool called by its path (/usr/bin/tar) or as `command tar`, whose start isn't
+#     counted either, and one a case puts on PATH, which the function comes before:
+#     make that stand-in a function too.
+#   - The folder a script runs in: it's the caller's, where rkt_run is given one.
+#   - A tool a trap calls while the script waits for another's answer, and one that
+#     reads a pipe or anything in /dev, as <(…) is: the real tool's.
 #   - A change to a path that isn't plainly below rkt_tmp: one through a link or ..,
 #     ending in a slash, to rkt_tmp itself, to a file with a second name (ln), or
 #     copied or unpacked over what is there. file-tools.pl says it exactly. It is
@@ -46,12 +51,19 @@
 #   - fds 15 to 19 are the spec's here: 17 to 19 this file's.
 
 rkt_in_shell_lib="${BASH_SOURCE[0]}"
+# Not empty while this shell waits for the file tools' answer.
+rkt_waits=""
 
 # Starts the file tools, and reads what this machine says of itself once.
 # Usage: rkt_in_shell_start
 rkt_in_shell_start() {
   local rkt_to="${rkt_tmp:?}/tools-asked" rkt_from="$rkt_tmp/tools-said"
-  rkt_own_rm="$(type -P rm)"
+  rkt_own_rm="$(type -P rm)" || true
+  # Another would be one thing here and another, or nothing, where a script runs.
+  case "$rkt_own_rm" in
+    /*) ;;
+    *) echo "in-shell.sh: the rm that PATH finds isn't a whole path: ${rkt_own_rm:-none}" >&2; exit 1 ;;
+  esac
   mkdir "$rkt_tmp/own-rm"
   ln -s "$rkt_own_rm" "$rkt_tmp/own-rm/rm"
   mkfifo "$rkt_to" "$rkt_from"
@@ -80,6 +92,9 @@ rkt_in_shell() {
   rkt_status=0
   rkt_held="$(rkt_in_shell_exec "$@" 17>&1 >"$rkt_tmp/out" 2>&1 </dev/null)" || rkt_status=$?
   : "$rkt_held"
+  # The file tools don't hold that pipe: what a killed script asked of them last is
+  # done once they answer this.
+  rkt_tool stat -f %Lp "$rkt_tmp" >/dev/null
 }
 # Becomes that script. Usage: rkt_in_shell_exec SHELL HOME PATH STAND-INS SCRIPT [ARG]...
 rkt_in_shell_exec() {
@@ -102,10 +117,15 @@ rkt_in_shell_exec() {
 # Asks the file tools for NAME, or starts the real one for a form they don't do.
 # Usage: rkt_tool NAME [ARG]...
 rkt_tool() {
+  # A trap run as this shell waits would read past the answer it waits for, and a \3
+  # is what begins a request.
+  if [ -n "$rkt_waits" ]; then rkt_real "$@"; return; fi
+  case "$PWD$*" in *$'\003'*) rkt_real "$@"; return ;; esac
   # A caller killed as it waited leaves its answer, or the rest of it, in the pipe:
   # all before this id is another's. A subshell has its parent's $$, but not its RANDOM.
   local rkt_id_said="" rkt_said rkt_out rkt_err rkt_asked="$$ $RANDOM$RANDOM$RANDOM"
-  printf '%s\0' "$(($# + 3))" "$rkt_asked" "$PWD" "$rkt_umask" "$@" >&18
+  rkt_waits=1
+  printf '%s\0' $'\003'"ask $rkt_asked" "$(($# + 2))" "$PWD" "$rkt_umask" "$@" >&18
   if ! {
     while [ "$rkt_id_said" != "$rkt_asked" ]; do IFS= read -r -d '' rkt_id_said || break; done
     [ "$rkt_id_said" = "$rkt_asked" ] && IFS= read -r -d '' rkt_said && IFS= read -r -d '' rkt_out && IFS= read -r -d '' rkt_err
@@ -113,6 +133,7 @@ rkt_tool() {
     echo "in-shell.sh: the file tools ended" >&2
     exit 70
   fi
+  rkt_waits=""
   if [ "$rkt_said" = real ]; then
     rkt_real "$@"
     return
@@ -171,11 +192,12 @@ rkt_in_shell_tools() {
     if IFS= read -r rkt_l; then printf '%s\n' "$rkt_l"; else printf '%s' "$rkt_l"; fi
   }
   cut() {
-    local rkt_l
+    local rkt_l rkt_o=""
     [ "$*" = "-d  -f1" ] || { rkt_real cut "$@"; return; }
-    while IFS= read -r rkt_l; do printf '%s\n' "${rkt_l%% *}"; done
+    while IFS= read -r rkt_l; do rkt_o="$rkt_o${rkt_l%% *}"$'\n'; done
     # A last line with no line break gets one only where there was a blank to cut at.
-    case "$rkt_l" in *' '*) printf '%s\n' "${rkt_l%% *}" ;; *) printf '%s' "$rkt_l" ;; esac
+    case "$rkt_l" in *' '*) rkt_l="${rkt_l%% *}"$'\n' ;; esac
+    printf '%s' "$rkt_o$rkt_l"
   }
   tr() {
     local LC_ALL=C rkt_t="" rkt_o="" rkt_i rkt_c rkt_b=abcdefghijklmnopqrstuvwxyz rkt_u=ABCDEFGHIJKLMNOPQRSTUVWXYZ
@@ -200,8 +222,9 @@ rkt_in_shell_tools() {
   # The installer's five: a field of a manifest, the bundles it lists, who signed,
   # a checksum's file by another name, and what a record holds outside its strings.
   sed() {
-    # rkt_n ends each line but a last one that has no line break.
-    local rkt_l rkt_k rkt_n=$'\n' rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
+    # rkt_n ends each line but a last one that has no line break. All of it is
+    # printed at once: `sed | head -1` can end before a second print, which fails.
+    local rkt_l rkt_k rkt_o="" rkt_n=$'\n' rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
     case "$#$1 ${2:-}" in
       '3-n s/^  "'*"$rkt_field")
         rkt_k="${2#'s/^  "'}"
@@ -212,21 +235,22 @@ rkt_in_shell_tools() {
           rkt_l="${rkt_l%,}"
           rkt_l="${rkt_l#\"}"
           rkt_l="${rkt_l%\"}"
-          case "$rkt_l" in *[\",]*) ;; *) printf '%s%s' "$rkt_l" "$rkt_n" ;; esac
-        done <"$3" ;;
+          case "$rkt_l" in *[\",]*) ;; *) rkt_o="$rkt_o$rkt_l$rkt_n" ;; esac
+        done <"$3" && printf '%s' "$rkt_o" ;;
       '3-n s/^    {"name": "\([^"]*\)".*/\1/p')
         while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
-          case "$rkt_l" in '    {"name": "'*\"*) rkt_l="${rkt_l#'    {"name": "'}"; printf '%s%s' "${rkt_l%%\"*}" "$rkt_n" ;; esac
-        done <"$3" ;;
+          case "$rkt_l" in '    {"name": "'*\"*) rkt_l="${rkt_l#'    {"name": "'}"; rkt_o="$rkt_o${rkt_l%%\"*}$rkt_n" ;; esac
+        done <"$3" && printf '%s' "$rkt_o" ;;
       '2-n s/^Authority=//p')
         while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
-          case "$rkt_l" in Authority=*) printf '%s%s' "${rkt_l#Authority=}" "$rkt_n" ;; esac
-        done ;;
+          case "$rkt_l" in Authority=*) rkt_o="$rkt_o${rkt_l#Authority=}$rkt_n" ;; esac
+        done
+        printf '%s' "$rkt_o" ;;
       '2s/[^ ]*$/'[A-Za-z]*[A-Za-z]/*)
         rkt_k="${1#'s/[^ ]*$/'}"
         while IFS= read -r rkt_l || { rkt_n="" && [ -n "$rkt_l" ]; }; do
-          printf '%s%s' "${rkt_l%"${rkt_l##* }"}${rkt_k%/}" "$rkt_n"
-        done <"$2" ;;
+          rkt_o="$rkt_o${rkt_l%"${rkt_l##* }"}${rkt_k%/}$rkt_n"
+        done <"$2" && printf '%s' "$rkt_o" ;;
       '3-E '*) rkt_tool sed "$@" ;;
       *) rkt_real sed "$@" ;;
     esac

@@ -188,8 +188,8 @@ cases would fail every time.
   by side don't buy it back. So a case counts its starts, not its seconds.
 - **A script run with its tools as functions:** `test/lib/in-shell.sh` runs a
   script under test, a bash of its own still, with `mv`, `cp`, `cmp`, `sed` and
-  the like as functions that start nothing, so a whole install starts two programs
-  and not about ninety. `test/in-shell-spec` holds each form it answers to the real
+  the like as functions that start nothing, so a whole install starts about five
+  programs and not about ninety. `test/in-shell-spec` holds each form it answers to the real
   tool, and a form it doesn't know starts the real one. A case whose subject is a
   real tool (`codesign`'s own verdict, `tar` on a real archive's flags) runs it, and
   each script keeps one case at least that runs it with every real tool.

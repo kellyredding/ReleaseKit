@@ -11,7 +11,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-stopped-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
@@ -87,15 +88,26 @@ EOF
 mkfifo "$rkt_tmp/says" "$rkt_tmp/go-on"
 exec 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/go-on"
 # heard FD STEP: the word for that step, in said; those of a step before are left.
+# It looks up every 2 s, so that none is left waiting once the spec has been stopped
+# and its folder, with this fifo, is gone.
 cat >"$rkt_tmp/heard.sh" <<'EOF'
 heard() {
-  local of=""
+  local of="" looks=0
   said=nothing
-  while [ "$of" != "$2" ]; do read -r -t 600 of said <&"$1" || { said=nothing; return 0; }; done
+  while [ "$of" != "$2" ]; do
+    if read -r -t 2 of said <&"$1"; then continue; fi
+    of="" said=nothing looks=$((looks + 1))
+    [ -p "$rkt_tmp/says" ] || exit 1
+    [ "$looks" -lt 300 ] || return 0
+  done
 }
 EOF
 # shellcheck source=/dev/null
 . "$rkt_tmp/heard.sh"
+ended=0
+# shellcheck disable=SC2016 # expanded by that bash
+/bin/bash -c '. "$0/heard.sh"; rkt_tmp="$0/gone"; heard 16 never' "$rkt_tmp" || ended=$?
+rkt_check "an install waiting for the other's word ends by itself once the spec's folder is gone" test "$ended" = 1
 cat >"$rkt_tmp/halfway.sh" <<'EOF'
 rm() {
   case "${!#}" in

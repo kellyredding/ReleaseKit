@@ -3,9 +3,11 @@
 # script that would start a hundred programs starts none: starting one is what a
 # spec's time goes on. test/lib/in-shell.sh starts it, and its functions ask it.
 #
-# A request is the number of its words, then each: an id, the caller's folder, its
-# umask, the tool, its arguments. The answer is that id, a status, what the tool
-# prints and what it says on stderr. Every part of both ends with a NUL.
+# A request is a \3, "ask " and its id, the number of words that follow, then each:
+# the caller's folder, its umask, the tool, its arguments. The answer is that id, a
+# status, what the tool prints and what it says on stderr. Every part of both ends
+# with a NUL. A caller can be killed partway through asking, so a \3 always begins a
+# request, and drops one that isn't whole.
 #
 # It does only the forms it knows, as macOS's own tools do them, and answers
 # "real" to any other, for the caller to start the tool itself. in-shell-spec
@@ -19,7 +21,9 @@
 #   - In a tree, a link is removed or copied as a link, and chmod -R leaves it.
 #   - cp -R makes a new folder, and tar fills an empty one: no other.
 #   - rm, and ln -sfn in a link's place, take a path that is a link itself.
-# What it only reads may be anywhere.
+# What it only reads may be anywhere, but is a file or a folder, and nothing of
+# /dev, which would be this process's own. A source that is or holds its own target
+# is "real" too.
 # Usage: file-tools.pl FOLDER, its whole path
 use strict;
 use warnings;
@@ -37,9 +41,38 @@ my $err;
 sub fails { $err .= "$_[0]\n"; return 1 }
 sub in_folder { my ($from, $to) = @_; return $to unless -d $to; $from =~ s{/+\z}{}; $from =~ s{.*/}{}s; $to =~ s{/+\z}{}; return "$to/$from" }
 sub there { return defined((lstat $_[0])[0]) }
+# Whether two paths are one file, as it is found following links.
+sub same_file { my ($one, $other) = map { join ' ', (stat $_)[0, 1] } grep { -e } @_; return defined $other && $one eq $other }
+# The caller's folder, whatever it asks.
+my $folder = '';
+# Whether each path can be read here: a file or a folder, or nothing at all, which
+# the tool says. Read from a pipe, or from stdin, this process would wait for good.
+sub readable {
+  for my $at (@_) {
+    return 0 if $at eq '-' || ($at =~ m{\A/} ? $at : "$folder/$at") =~ m{(?:\A|/)dev/};
+    return 0 if there($at) && !-f $at && !-d $at;
+  }
+  return 1;
+}
+# ...and all in it, a link being only itself.
+sub readable_each {
+  my ($at) = @_;
+  return 1 if -l $at || -f _;
+  return 0 unless -d _;
+  opendir my $d, $at or return 0;
+  for my $name (grep { $_ ne '.' && $_ ne '..' } readdir $d) { return 0 unless readable_each("$at/$name") }
+  return 1;
+}
+# Usage: into_itself(FROM, TO): TO is FROM, or somewhere in it.
+sub into_itself {
+  my ($from, $to) = @_;
+  $to = "$folder/$to" unless $to =~ m{\A/};
+  do { return 1 if same_file($from, $to) } while $to =~ s{/+[^/]*\z}{} && length $to;
+  return 0;
+}
 
 # FOLDER as given and as it really is, since a caller's own folder may be either.
-my ($folder, $given) = ('', $ARGV[0] // '');
+my $given = $ARGV[0] // '';
 $given =~ tr{/}{}s;
 $given =~ s{/\z}{};
 # abs_path takes an empty path for the current folder.
@@ -131,22 +164,31 @@ sub change_mode {
 }
 sub sum_of { my ($bits, $at) = @_; my $sum = eval { Digest::SHA->new($bits)->addfile($at, 'b')->hexdigest }; return $sum }
 
-# A gzipped archive's files, folders and links, as bsdtar writes one.
+# A gzipped archive's files, folders and links, as bsdtar writes one: whole, each
+# link's name in its header, and with the empty block that ends it.
 sub unpack_archive {
   my ($from, $to) = @_;
   require IO::Uncompress::Gunzip;
   my $all;
-  return fails("tar: Error opening archive: $from") unless -f $from && IO::Uncompress::Gunzip::gunzip($from => \$all, Transparent => 0) && length $all;
+  return undef unless readable($from);
+  return fails("tar: Error opening archive: $from") unless -f $from;
+  return undef unless IO::Uncompress::Gunzip::gunzip($from => \$all, Transparent => 0) && length $all;
   my ($at, $long) = (0, undef);
-  while ($at + 512 <= length $all) {
+  while (1) {
+    return undef if $at + 512 > length $all;
     my $head = substr $all, $at, 512;
     last if $head =~ /\A\0+\z/;
     my ($name, $mode, $size, $kind, $link, $magic, $prefix) = unpack 'Z100 A8 x16 A12 x20 a1 Z100 a8 x80 Z155', $head;
-    return fails("tar: Unrecognized archive format") unless $magic =~ /\Austar/;
-    ($size) = map { oct } $size =~ /([0-7]+)/;
+    return undef unless $magic =~ /\Austar/ && $size =~ /\A([0-7]+)\s*\z/;
+    $size = oct $1;
     my $body = substr $all, $at + 512, $size;
+    return undef if length $body < $size;
     $at += 512 + 512 * POSIX::ceil($size / 512);
-    if ($kind eq 'x') { $long = $1 if $body =~ /^\d+ path=(.*)$/m; next }
+    if ($kind eq 'x') {
+      return undef if $body =~ /^\d+ linkpath=/m;
+      $long = $1 if $body =~ /^\d+ path=(.*)$/m;
+      next;
+    }
     return undef unless $kind =~ /\A[0\x005 2]\z/;
     $name = defined $long ? $long : length $prefix ? "$prefix/$name" : $name;
     $long = undef;
@@ -157,6 +199,8 @@ sub unpack_archive {
     # A link this archive has just made is one too. The real tar then unpacks it
     # all again, over what is there.
     return undef unless plain($put);
+    # The real tar closes a folder only once all in it is written.
+    return undef if $kind eq '5' && ($mode & 0700) != 0700;
     if ($kind eq '5') { make_parents($put); chmod $mode, $put; next }
     my ($up) = $put =~ m{\A(.*)/}s; make_parents($up); unlink $put;
     if ($kind eq '2') { symlink $link, $put or return fails("tar: $put: $!"); next }
@@ -169,6 +213,7 @@ sub unpack_archive {
 # What `plutil -extract KEY raw` says of a JSON file's own field, or nothing.
 sub json_field {
   my ($key, $at, $string) = @_;
+  return undef unless readable($at);
   require JSON::PP;
   open my $in, '<:raw', $at or return 1;
   local $/;
@@ -195,7 +240,10 @@ my %tool = (
     return undef unless @_ == 2 && $_[0] !~ /\A-/ && plain($_[0]) && plain($_[1]);
     my ($from, $to) = ($_[0], in_folder(@_));
     return fails("mv: rename $from to $to: No such file or directory") unless there($from);
-    return rename($from, $to) ? 0 : fails("mv: rename $from to $to: $!");
+    return undef if into_itself($from, $to);
+    return 0 if rename $from, $to;
+    # The real one copies to another volume.
+    return $!{EXDEV} ? undef : fails("mv: rename $from to $to: $!");
   },
   rm => sub {
     my $how = shift;
@@ -225,7 +273,7 @@ my %tool = (
     my $how = $_[0] =~ /\A-(.*)/ ? do { shift; $1 } : '';
     return undef unless @_ == 2 && $how =~ /\A(?:|s|sfn)\z/ && plain($_[1], $how eq 'sfn');
     my ($from, $to) = @_;
-    return undef if (there($to) && -d _) || (!$how && !plain($from));
+    return undef if $from eq $to || (there($to) && -d _) || (!$how && !plain($from));
     unlink $to if $how eq 'sfn' && there($to);
     return ($how ? symlink($from, $to) : link($from, $to)) ? 0 : fails("ln: $to: $!");
   },
@@ -235,6 +283,7 @@ my %tool = (
     my $to = in_folder(@_);
     # With a slash after it, cp -R copies what is in the folder, not the folder.
     return undef if $deep ? $_[0] =~ m{/\z} || !plain($to) || there($to) : !one_name($to);
+    return undef if !readable($_[0]) || into_itself($_[0], $to) || ($deep && there($_[0]) && !readable_each($_[0]));
     return fails("cp: $_[0]: No such file or directory") unless there($_[0]);
     return $deep ? copy_tree($_[0], $to) : copy_bytes($_[0], $to);
   },
@@ -247,7 +296,7 @@ my %tool = (
     return $bad;
   },
   cmp => sub {
-    return undef unless @_ == 3 && shift eq '-s' && !grep { $_ eq '-' } @_;
+    return undef unless @_ == 3 && shift eq '-s' && readable(@_);
     my @held;
     for my $at (@_) {
       open my $in, '<:raw', $at or return 2;
@@ -261,7 +310,7 @@ my %tool = (
     return undef unless @_ == 4 && $_[0] eq '-m' && $_[1] =~ /\A[0-7]{3}\z/ && plain($_[3]);
     my (undef, $mode, $from, $to) = @_;
     $to = in_folder($from, $to);
-    return undef unless one_name($to);
+    return undef if !one_name($to) || !readable($from) || into_itself($from, $to);
     unless (-f $from) { fails("install: $from: No such file or directory"); return 71 }
     unlink $to;
     my $bad = copy_bytes($from, $to, 0600, 1);
@@ -286,7 +335,7 @@ my %tool = (
     return unpack_archive($_[1], $_[3]);
   },
   shasum => sub {
-    return undef unless @_ >= 3 && $_[0] eq '-a' && $_[1] =~ /\A(?:1|256)\z/ && !grep { /\A-./ } $_[-1];
+    return undef unless @_ >= 3 && $_[0] eq '-a' && $_[1] =~ /\A(?:1|256)\z/ && $_[-1] !~ /\A-/ && readable($_[-1]);
     my (undef, $bits, @rest) = @_;
     if (@rest == 1) {
       my $sum = sum_of($bits, $rest[0]);
@@ -301,6 +350,7 @@ my %tool = (
     while (my $line = <$in>) {
       return undef unless $line =~ /\A([0-9a-f]{40,64})  (.+)\n?\z/;
       my ($want, $at) = ($1, $2);
+      return undef unless readable($at);
       my $sum = sum_of($bits, $at);
       my $good = defined $sum && $sum eq $want;
       $said .= "$at: " . ($good ? 'OK' : defined $sum ? 'FAILED' : 'FAILED open or read') . "\n";
@@ -328,7 +378,7 @@ my %tool = (
   },
   # The one sed the server does: what it prints goes to a pipe.
   sed => sub {
-    return undef unless @_ == 3 && $_[0] eq '-E' && $_[1] eq $outside;
+    return undef unless @_ == 3 && $_[0] eq '-E' && $_[1] eq $outside && readable($_[2]);
     open my $in, '<:raw', $_[2] or return fails("sed: $_[2]: $!");
     local $/ = "\n";
     while (my $line = <$in>) {
@@ -342,7 +392,7 @@ my %tool = (
   # Not a tool: the first COUNT bytes of FROM as TO, a copy cut short. So "real"
   # fails, no program having that name.
   'cut-short' => sub {
-    return undef unless @_ == 3 && one_name($_[2]);
+    return undef unless @_ == 3 && one_name($_[2]) && readable($_[1]) && !into_itself($_[1], $_[2]);
     open my $in, '<:raw', $_[1] or return fails("$_[1]: $!");
     read $in, my $held, $_[0];
     open my $out, '>:raw', $_[2] or return fails("$_[2]: $!");
@@ -351,10 +401,15 @@ my %tool = (
   },
 );
 
-while (defined(my $count = <STDIN>)) {
-  chomp $count;
-  my @word = map { my $w = <STDIN>; exit unless defined $w; chomp $w; $w } 1 .. $count;
-  (my $id, $folder, my ($umask, $name, @args)) = @word;
+my ($id, @word);
+while (defined(my $next = <STDIN>)) {
+  chomp $next;
+  # The end of a word cut short may come before it.
+  if ($next =~ /\x03ask ([^\x03]*)\z/) { ($id, @word) = $1; next }
+  push @word, $next;
+  next unless defined $id && @word > $word[0];
+  (undef, $folder, my ($umask, $name, @args)) = @word;
+  @word = ();
   ($said, $err) = ('', '');
   my $status;
   if ($tool{$name} && @args && $folder =~ m{\A/} && chdir $folder) {
@@ -362,4 +417,5 @@ while (defined(my $count = <STDIN>)) {
     $status = $tool{$name}->(@args);
   }
   print "$id\0", defined $status ? "$status\0$said\0$err\0" : "real\0\0\0";
+  undef $id;
 }

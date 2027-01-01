@@ -9,7 +9,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# `command`, since the function ends this shell when the file tools have ended.
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
@@ -24,7 +25,7 @@ mkdir -p "$fixture"
 (
   cd "$fixture"
   mkdir -p mv/{into,tree/in,tree2/in,full/tree3,tree3,linked} rm/{tree/a/b,folder,linked} mkdir/there rmdir/{empty,full,linked} \
-    ln/{into,linked,real} cp/{into,tree/in,tree2,there} chmod/{tree/in,a,b} install/into mktemp tar/{to,to2,src/tool/bin} many
+    ln/{into,linked,real} cp/{into,tree/in,tree2,there} chmod/{tree/in,a,b} install/into mktemp tar/{to,to2,to3,to4,to5,shut,src/tool/bin}
   for f in mv/{1,2,3,4,5,6,7,8,9,10,tree/in/f,tree2/in/f,onto} rm/{1,2,3,tree/a/b/f,tree/f} rmdir/full/f mkdir/file \
     ln/{1,2,3,4,there,real/f} cp/{1,2,3,over,behind,tree/in/f,tree/run} chmod/{1,2,3,tree/in/f} install/{1,2,3,behind} cmp-a; do
     printf 'the bytes of %s\n' "$f" >"$f"
@@ -52,6 +53,15 @@ mkdir -p "$fixture"
   ln -s bin/run tar/src/tool/to-run
   COPYFILE_DISABLE=1 tar -czf tar/archive.tar.gz -C tar/src tool
   echo "no archive" >tar/text.gz
+  ln -s "$long$long" tar/to-long
+  COPYFILE_DISABLE=1 tar -czf tar/long-link.tar.gz -C tar to-long
+  printf '%02000d' 0 >tar/big
+  COPYFILE_DISABLE=1 tar -cf tar/big.tar -C tar big
+  head -c 1500 tar/big.tar | gzip -n >tar/cut-short.tar.gz
+  echo text >tar/shut/f
+  chmod 500 tar/shut
+  COPYFILE_DISABLE=1 tar -czf tar/shut.tar.gz -C tar shut
+  chmod 700 tar/shut
   shasum -a 256 cmp-a >sums
   { shasum -a 256 cmp-a; printf '%064d  cmp-b\n' 0; } >sums-wrong
   printf '%064d  gone\n' 0 >sums-gone
@@ -86,10 +96,9 @@ t "mv onto a link to a file" mv mv/7 mv/to-file
 t "mv a link to a folder" mv mv/to-folder mv/link-new
 t "mv nothing" mv mv/gone mv/8
 t "mv to no folder" mv mv/9 mv/gone/9
-t "rm -f" rm -f rm/1
-t "rm -f two, one gone" rm -f rm/gone rm/2
-t "rm -f a folder" rm -f rm/folder
-t "rm -f a link to a folder" rm -f rm/to-folder
+t "mv a file onto itself" mv mv/8 mv/8
+t "rm -f two, and one gone" rm -f rm/1 rm/gone rm/2
+t "rm -f a folder, which stays, a link to one and a file" rm -f rm/folder rm/to-folder rm/3
 t "rm -rf" rm -rf rm/tree rm/gone
 t "mkdir" mkdir mkdir/new
 t "mkdir where one is" mkdir mkdir/there
@@ -113,6 +122,8 @@ t "cp to a new name, its mode kept" cp cp/1 cp/new
 t "cp over a file, whose mode stays" cp cp/1 cp/over
 t "cp into a folder" cp cp/2 cp/into
 t "cp through a link" cp cp/3 cp/to-file
+t "cp a file onto itself" cp cp/2 cp/2
+t "cp a file onto itself, by a link" cp cp/to-file cp/behind
 t "cp a folder" cp cp/tree cp/tree-new
 t "cp nothing" cp cp/gone cp/new2
 t "cp -R to a new name" cp -R cp/tree cp/tree-new
@@ -135,6 +146,7 @@ t "install -m" install -m 755 install/1 install/new
 t "install -m over a file" install -m 700 install/2 install/new
 t "install -m over a link" install -m 755 install/3 install/to-file
 t "install -m into a folder" install -m 755 install/1 install/into
+t "install -m of a file onto itself" install -m 755 install/1 install/1
 t "install -m nothing" install -m 755 install/gone install/new2
 t "mktemp -d" eval 'd="$(mktemp -d mktemp/folder.XXXXXXXX)" && test -d "$d" && echo "${#d} ${d%.*}" && mv "$d" mktemp/made'
 t "mktemp" eval 'f="$(mktemp mktemp/file.XXXXXX)" && test -f "$f" && echo "${#f} ${f%.*}" && mv "$f" mktemp/made-file'
@@ -143,6 +155,9 @@ t "tar -xzf" tar -xzf tar/archive.tar.gz -C tar/to
 t "tar -xzf twice" tar -xzf tar/archive.tar.gz -C tar/to
 t "tar -xzf no archive" tar -xzf tar/text.gz -C tar/to2
 t "tar -xzf nothing" tar -xzf tar/gone.gz -C tar/to2
+t "tar -xzf of one cut short" tar -xzf tar/cut-short.tar.gz -C tar/to3
+t "tar -xzf of a link to a long name" tar -xzf tar/long-link.tar.gz -C tar/to4
+t "tar -xzf of a closed folder" eval 'tar -xzf tar/shut.tar.gz -C tar/to5; echo "$? $(stat -f %Lp tar/to5/shut)"; chmod 700 tar/to5/shut'
 t "shasum -a 256" shasum -a 256 cmp-a
 t "shasum -a 1" shasum -a 1 cmp-a
 t "shasum nothing" shasum -a 256 gone
@@ -191,30 +206,37 @@ umask 022
 # Forms no function answers: the real tool does.
 t "uname -p" uname -p
 t "basename, a slash at its end" basename a/b/
-t "rm -r" rm -r many
 t "sed of another kind" sed 's/first/1st/' two-lines
 t "tr of another kind" tr a b <two-lines
 t "plutil of looser JSON" plutil -extract a raw -o - -- loose.json
 EOF
 forms="$(grep -c '^ *t "\|^for ' "$rkt_tmp/lines")"
 # Each one of them the real tool does, and no more: paths that aren't plain, a file
-# of two names, what is there already, and the forms above.
+# of two names or onto itself, what is there already, an archive that isn't whole or
+# has a long link or a closed folder, and the forms above.
 cat >"$rkt_tmp/real-ones" <<'EOF'
 mv mv/6 mv/to-folder
 mv mv/7 mv/to-file
 mv mv/to-folder mv/link-new
+mv mv/8 mv/8
 rmdir rmdir/to-folder
 ln ln/2 ln/into/
 ln -sfn elsewhere ln/real
 cp cp/3 cp/to-file
+cp cp/2 cp/2
+cp cp/to-file cp/behind
 cp -R cp/tree/ cp/slash
 cp cp/1 ln/new
 chmod 600 ln/new
 install -m 755 install/3 install/to-file
+install -m 755 install/1 install/1
 tar -xzf tar/archive.tar.gz -C tar/to
+tar -xzf tar/text.gz -C tar/to2
+tar -xzf tar/cut-short.tar.gz -C tar/to3
+tar -xzf tar/long-link.tar.gz -C tar/to4
+tar -xzf tar/shut.tar.gz -C tar/to5
 uname -p
 basename a/b/
-rm -r many
 sed s/first/1st/ two-lines
 tr a b
 plutil -extract a raw -o - -- loose.json
@@ -273,12 +295,18 @@ for shell in "${rkt_shells[@]}"; do
     rkt_check "a ${signal%:*} ends it as it ends a script of its own" \
       eval 'test "$rkt_status" = "${signal#*:}" && rkt_not_says "went on" && test "$(grep -c "its exit trap" "$rkt_tmp/out")" = "$trapped"'
   done
-  # What it leaves running is waited for: the file is there because it has ended.
-  mkfifo "$rkt_tmp/hold"
-  printf '%s\n' "(read -r _ <'$rkt_tmp/hold'; : >'$rkt_tmp/ended') &" "(echo go >'$rkt_tmp/hold') 17>&- &" 'exit 0' >"$rkt_tmp/script"
+  # The second is how long what it leaves running outlives it, so a run that doesn't
+  # wait finds no file; one that does finds it however slow the machine is.
+  ended="$rkt_tmp/ended${shell//\//-}"
+  printf '%s\n' "(sleep 1; : >'$ended') &" 'exit 0' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
-  rkt_check "it returns once all it started has ended" test -e "$rkt_tmp/ended"
-  rm -f "$rkt_tmp/ended" "$rkt_tmp/hold"
+  rkt_check "it returns once all it started has ended" test -e "$ended"
+  for _ in {1..100}; do echo "Authority=One Two"; done >"$rkt_tmp/many"
+  printf '%s\n' 'set -o pipefail' 'failed=0' 'for n in {1..20}; do' \
+    "sed -n 's/^Authority=//p' <'$rkt_tmp/many' | head -1 >/dev/null || failed=\$((failed + 1))" \
+    "cut -d' ' -f1 <'$rkt_tmp/many' | head -1 >/dev/null || failed=\$((failed + 1))" 'done' 'echo "$failed failed"' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+  rkt_check "the first line of many, piped to head, never fails the pipe" test "$(<"$rkt_tmp/out")" = "0 failed"
   printf '%s\n' 'answer() { echo "the stand-in"; }' >"$rkt_tmp/stand-ins"
   echo answer >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
@@ -287,24 +315,29 @@ done
 
 # A second scratch folder, whose name only begins as the spec's own does.
 outside="$rkt_tmp-outside"
-trap 'rm -rf "${outside:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${outside:?}" "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 in="$rkt_tmp/in"
 archives="$rkt_tmp/archives"
-mkdir -p "$archives/1/tool" "$archives/2" "$archives/3/way"
-echo inside | tee "$archives/1/tool/f" >"$archives/3/way/f"
+mkdir -p "$archives/1/tool" "$archives/2" "$archives/3/way" "$archives/piped"
+mkfifo "$archives/pipe" "$archives/piped/pipe"
+echo inside >"$archives/1/tool/f"
+echo inside >"$archives/3/way/f"
 ln -s "$outside/folder" "$archives/2/way"
 COPYFILE_DISABLE=1 tar -czf "$archives/folder.tar.gz" -C "$archives/1" tool
 COPYFILE_DISABLE=1 tar -czf "$archives/link-first.tar.gz" -C "$archives/2" way -C "$archives/3" way/f
 
-# Both folders as they begin, the links in $in leading to what is in $outside.
-both_folders() {
+(
+  umask 022
+  mkdir -p "$outside/folder" "$outside/empty"
+  echo outside >"$outside/file"
+  echo outside >"$outside/folder/f"
+)
+# $in as it begins, its links leading to what is in $outside.
+links_out() {
   rm -rf "${in:?}"
-  rm -rf "${outside:?}"
-  mkdir -p "$outside/folder" "$outside/empty" "$in/tree/sub" "$in/into" "$in/holds/tree" "$in/linked" "$in/unpacked" "$in/blank" "$in/spot"
-  echo outside | tee "$outside/file" >"$outside/folder/f"
-  chmod 755 "$outside/folder" "$outside/empty"
-  chmod 644 "$outside/file" "$outside/folder/f"
-  echo inside | tee "$in/f" >"$in/tree/sub/f"
+  mkdir -p "$in/tree/sub" "$in/into" "$in/holds/tree" "$in/linked" "$in/unpacked" "$in/blank" "$in/spot"
+  echo inside >"$in/f"
+  echo inside >"$in/tree/sub/f"
   ln -s "$outside/folder" "$in/way-out"
   ln -s "$outside/folder" "$in/holds/tree/sub"
   ln -s "$outside/folder" "$in/unpacked/tool"
@@ -313,32 +346,17 @@ both_folders() {
   ln -s "$outside/file" "$in/into/f"
   ln -s "$outside/new" "$in/to-nothing"
   ln "$outside/file" "$in/hard"
-  ln "$outside/file" "$in/linked/hard"
+  ln "$in/hard" "$in/linked/hard"
 }
 untouched() {
   test "$(cd "$outside" && echo * */*)" = "empty file folder folder/f" && test "$(<"$outside/file") $(<"$outside/folder/f")" = "outside outside" \
     && test "$(for at in file folder/f folder empty; do stat -f %Lp "$outside/$at"; done)" = $'644\n644\n755\n755'
 }
 # The real tool only says it was asked, so what changes out there, the file tools
-# changed. Usage: real_one LINE...: run in $in, the last is the real tool's.
+# changed.
 echo 'rkt_real() { echo "real: $*"; }' >"$rkt_tmp/says-real"
-real_one() {
-  local line="${!#}"
-  [ -z "$changed" ] || both_folders
-  changed=""
-  printf '%s\n' "cd '$in'" "$@" >"$rkt_tmp/script"
-  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
-  if test "$(<"$rkt_tmp/out")" = "real: ${line#rkt_tool }" && untouched; then :; else
-    changed=1
-    sed 's/^/        said: /' "$rkt_tmp/out" >&2
-  fi
-  rkt_check "the real one's: ${line//"$rkt_tmp"/…}" test -z "$changed"
-}
-
-for shell in "${rkt_shells[@]}"; do
-  echo "what isn't plainly in the spec's own folder ($shell)"
-  changed=1
-  while IFS= read -r line <&5; do real_one "$line"; done 5<<EOF
+# Each is the real tool's, run in $in: a command, or what comes first :: a command.
+cat >"$rkt_tmp/not-plain" <<EOF
 rm -rf way-out/
 rm -rf way-out/f
 rm -rf $outside/folder
@@ -375,35 +393,70 @@ tar -xzf $archives/folder.tar.gz -C unpacked
 tar -xzf $archives/link-first.tar.gz -C blank
 rkt_tool cut-short 1 f to-file
 rkt_tool cut-short 1 f hard
+cp -R tree tree/copy
+mv tree tree/moved
+cmp -s /dev/fd/63 /dev/fd/62
+cp /dev/null new
+shasum -a 256 /dev/null
+install -m 755 $archives/pipe new
+cd way-out :: rm -f f
+cd spot; mv $in/spot $in/moved; (cd $in; ln -s $outside/folder spot) :: rm -f f
 EOF
-  real_one "cd way-out" "rm -f f"
-  changed=1
-  real_one "cd spot" "mv '$in/spot' '$in/moved'" "(cd '$in' && ln -s '$outside/folder' spot)" "rm -f f"
+# One script for them all, a line said for each.
+{
+  echo "cd '$in'"
+  while IFS= read -r line; do
+    first=:
+    case "$line" in *' :: '*) first="${line%% :: *}" ;; esac
+    printf 'said="$({ %s; %s; } 2>/dev/null)"; echo "${said:-the file tools did it}"\n' "$first" "${line##* :: }"
+  done <"$rkt_tmp/not-plain"
+} >"$rkt_tmp/asks-each"
 
-  both_folders
+for shell in "${rkt_shells[@]}"; do
+  echo "what isn't plainly in the spec's own folder, or plain to read ($shell)"
+  links_out
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/asks-each"
+  while IFS= read -r line <&5; do
+    IFS= read -r said <&6 || said="nothing: the script had ended"
+    want="${line##* :: }"
+    want="real: ${want#rkt_tool }"
+    rkt_check "the real one's: ${line//"$rkt_tmp"/…}" test "$said" = "$want"
+    [ "$said" = "$want" ] || echo "        said: $said" >&2
+  done 5<"$rkt_tmp/not-plain" 6<"$rkt_tmp/out"
+  rkt_check "...and nothing outside is changed by any of them" untouched
+  # The writer is for file tools that would read the pipe: they come to its end.
+  printf '%s\n' "echo x >'$archives/piped/pipe' & writer=\$!" "cp -R '$archives/piped' '$in/new'" 'kill "$writer" 2>/dev/null' 'wait "$writer"' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
+  rkt_check "the real one's: cp -R of a folder that holds a pipe" rkt_says "real: cp -R $archives/piped $in/new"
+
   printf '%s\n' "cd '$in'" "chmod -R 700 holds" "cp -R holds copy" "test -L copy/tree/sub" "rm -rf holds copy" \
     "ln -sfn f way-out" 'test "$(<way-out)" = inside' "rm -f way-out" "rm -rf to-file to-empty" "echo *" >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/script"
   rkt_check "a link out is put in place, copied, left by chmod -R and removed as a link, with no real tool" \
-    eval 'test "$(<"$rkt_tmp/out")" = "blank f hard into linked spot to-nothing tree unpacked" && untouched'
+    eval 'test "$(<"$rkt_tmp/out")" = "blank f hard into linked moved spot to-nothing tree unpacked" && untouched'
 
   mkdir -p "$rkt_tmp/asked"
   printf '#!/bin/dash\necho "the rm the case put on PATH: $*"\n' >"$rkt_tmp/asked/rm"
-  printf '#!/bin/dash\necho "the own rm: $*"\n' >"$rkt_tmp/asked/own"
-  chmod +x "$rkt_tmp/asked/rm" "$rkt_tmp/asked/own"
-  echo "rkt_own_rm='$rkt_tmp/asked/own'" >"$rkt_tmp/stand-ins"
-  echo "rm -rf '$outside/folder'" >"$rkt_tmp/script"
+  chmod +x "$rkt_tmp/asked/rm"
+  # A function in the place of the spec's own rm: it says its words, and no rm starts.
+  printf '%s\n' 'echo "$rkt_own_rm"' 'says() { echo "the own rm: $*"; }' 'rkt_own_rm=says' >"$rkt_tmp/stand-ins"
+  printf '%s\n' 'type -P rm' "rm -rf '$outside/folder'" "rm -r '$in/f'" >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "$rkt_tmp/stand-ins" "$rkt_tmp/script"
-  rkt_check "a real rm is the spec's own, not one on the case's PATH" rkt_says "the own rm: -rf $outside/folder"
-  printf '%s\n' 'echo "$rkt_own_rm"' 'type -P rm' >"$rkt_tmp/script"
-  rkt_in_shell "$shell" "$rkt_tmp/home" "$rkt_tmp/asked:/usr/bin:/bin" "" "$rkt_tmp/script"
-  rkt_check "...which is the one the spec's PATH finds, and the first that find, xargs or env would" \
-    eval 'test "$(<"$rkt_tmp/out")" = "$(type -P rm)"$'"'\n'"'"$rkt_tmp/own-rm/rm" && test "$rkt_tmp/own-rm/rm" -ef "$(type -P rm)"'
+  printf '%s\n' "$(type -P rm)" "$rkt_tmp/own-rm/rm" "the own rm: -rf $outside/folder" "the own rm: -r $in/f" >"$rkt_tmp/want"
+  rkt_check "a real rm is the one the spec's PATH finds, not the case's, for a path outside and a form none answers" \
+    eval 'test "$(<"$rkt_tmp/out")" = "$(<"$rkt_tmp/want")"'
+  rkt_check "...and the first that find, xargs or env would start" test "$rkt_tmp/own-rm/rm" -ef "$(type -P rm)"
 done
+
+refused=0
+/bin/bash -c 'cd "$0" && rkt_root="$1" rkt_tmp="$0/tmp" PATH="asked:$PATH" && . "$1/test/lib/in-shell.sh" && rkt_in_shell_start' \
+  "$rkt_tmp" "$rkt_root" 2>/dev/null || refused=$?
+rkt_check "they don't start with an rm that isn't a whole path" eval 'test "$refused" = 1 && test ! -e "$rkt_tmp/tmp/own-rm"'
 
 # The script's own read kills it, before or after the answer's first word is read.
 echo one >"$rkt_tmp/one"
 echo two >"$rkt_tmp/two"
+dd if=/dev/zero of="$rkt_tmp/big" bs=1048576 count=64 2>/dev/null
 for shell in "${rkt_shells[@]}"; do
   echo "a script killed as it waits for an answer ($shell)"
   for read in 'kill -KILL "$$"' 'builtin read "$@"; kill -KILL "$$"'; do
@@ -414,6 +467,30 @@ for shell in "${rkt_shells[@]}"; do
     cmp -s "$rkt_tmp/one" "$rkt_tmp/two" || differ=$?
     rkt_check "by ${read%% *}: the next to ask is given its own answer" eval 'test "$rkt_status $differ" = "137 1" && cmp -s "$rkt_tmp/two" "$rkt_tmp/two"'
   done
+  # Its mode is the last thing an install of it sets, and a builtin looks: to ask
+  # the file tools would be to wait for them.
+  echo 'read() { kill -KILL "$$"; }' >"$rkt_tmp/stand-ins"
+  big="$rkt_tmp/big${shell//\//-}"
+  echo "install -m 755 '$rkt_tmp/big' '$big'" >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+  rkt_check "what it asked for last is done once the run returns" test -x "$big"
+  : >"$big"
+
+  # Each asks whether two files differ, and looks 20 s at most for the answer.
+  printf '%s\n' 'differ=0' "cmp -s '$rkt_tmp/one' '$rkt_tmp/two' || differ=\$?" 'echo "$differ"' >"$rkt_tmp/asks"
+  { echo "trap \"mkdir '$rkt_tmp/by-trap'\" TERM"; echo ". '$rkt_tmp/asks'"; } >"$rkt_tmp/script"
+  printf '%s\n' 'sent=""' 'read() { if [ -z "$sent" ]; then sent=1; kill -TERM "$$"; fi; builtin read -t 20 "$@"; }' \
+    'rkt_real() { local IFS=" "; echo "real: $*"; }' >"$rkt_tmp/stand-ins"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
+  rkt_check "a trap that calls a tool as the script waits: the real one's, and the script has its answer" \
+    test "$(<"$rkt_tmp/out")" = "real: mkdir $rkt_tmp/by-trap"$'\n1'
+
+  # Killed with its request half written: the first words, and a part of the next.
+  printf '%s\n' 'printf() { builtin printf "%s\0" "${@:2:4}"; builtin printf half; kill -KILL "$$"; }' >"$rkt_tmp/stand-ins"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/asks"
+  echo 'read() { builtin read -t 20 "$@"; }' >"$rkt_tmp/stand-ins"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/asks"
+  rkt_check "killed partway through asking: the next to ask is answered" test "$(<"$rkt_tmp/out")" = 1
 done
 
 tools_end() { (cd "$rkt_tmp/tmp" && ! /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$@" </dev/null 2>/dev/null); }

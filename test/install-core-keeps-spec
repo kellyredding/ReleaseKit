@@ -72,6 +72,11 @@ mv() {
   rkt_tool mv "$@"
 }
 EOF
+# Notes what rm is asked.
+rms="$rkt_tmp/rms.sh"
+standing_in "$rms" "$signing" <<'EOF'
+rm() { echo "$*" >>"$HOME/rms"; rkt_tool rm "$@"; }
+EOF
 # What runs beside an install ends at a word on fd 16, or with the spec, and says
 # on fd 15 how far it is, so nothing goes by how long anything takes: ten minutes
 # without its word is a hang.
@@ -439,6 +444,41 @@ for shell in "${rkt_shells[@]}"; do
   takes ccc
   rkt_check "what Finder leaves in a package someone looked in: goes with it, nothing moved aside" \
     eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb" ccc'
+  # What rm is asked to remove under packages/, a line for each. Usage: asks_rm COUNT
+  asks_rm() {
+    local asked=0 line
+    while IFS= read -r line; do case "$line" in */packages/*) asked=$((asked + 1)) ;; esac; done <"$h/rms"
+    [ "$asked" = "$1" ] || { echo "        rm was asked $asked times" >&2; return 1; }
+  }
+  stand_ins="$rms"
+  fresh nothing-there
+  takes aaa
+  rkt_check "nothing there from an install before: no rm asked" eval 'offers_none && holding "installed=aaa" aaa && asks_rm 0'
+  fresh one-goes "$two"
+  takes ccc
+  rkt_check "one pushed out: rm asked for each of its four files, and no more" \
+    eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb" ccc && asks_rm 4'
+  fresh kept-link "$two"
+  rm -f "${kept:?}/previous/install.sh"
+  ln -s "$h/nowhere" "$kept/previous/install.sh"
+  takes ccc
+  rkt_check "a file of it a link to nothing: goes with it, nothing moved aside" \
+    eval 'offers "$(way_back previous bbb)" && holding "installed=ccc previous=bbb" ccc && asks_rm 4'
+  fresh kept-stuck "$two"
+  chmod 500 "$kept/previous"
+  takes ccc
+  rkt_check "files of it rm can't remove: it installs, and the package is moved aside whole" \
+    eval 'offers "$(way_back previous bbb)" && holding "by-hand-1=aaa installed=ccc previous=bbb" ccc'
+  chmod 700 "$kept/by-hand-1"
+  fresh kept-closed "$one"
+  mkdir "$kept/.next"
+  echo "left" >"$kept/.next/install.sh"
+  chmod 000 "$kept/.next"
+  takes bbb
+  chmod 700 "$kept/by-hand-1"
+  rkt_check "a folder that can't be looked into: rm asked for each file, as it always was, and it is moved aside" \
+    eval 'offers "$(way_back previous aaa)" && holding "by-hand-1 installed=bbb previous=aaa" bbb && asks_rm 6 && test "$(<"$kept/by-hand-1/install.sh")" = left'
+  stand_ins=""
   fresh by-hand-link "$one"
   linked ccc
   takes bbb

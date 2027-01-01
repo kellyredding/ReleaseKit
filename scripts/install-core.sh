@@ -434,7 +434,9 @@ rki_same_build() {
 rki_remove_kept() {
   local rki_f
   [[ ! -L "$1" ]] || return 1
-  for rki_f in .DS_Store manifest.json.new "${rki_kept_files[@]}"; do rm -f "${1:?}/${rki_f:?}"; done
+  if ! rki_nothing_at "$1"; then
+    for rki_f in .DS_Store manifest.json.new "${rki_kept_files[@]}"; do rki_nothing_at "$1/$rki_f" || rm -f "${1:?}/${rki_f:?}"; done
+  fi
   rmdir "${1:?}" 2>/dev/null
 }
 # Usage: rki_own FOLDER: whether this installer made it, which its manifest says:

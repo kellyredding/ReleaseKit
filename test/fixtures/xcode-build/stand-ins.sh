@@ -9,10 +9,10 @@
 called() { echo "$*" >>"$RKT_CALLS"; }
 # Whether NAME is in the environment, which a shell's own variable isn't.
 given() { [[ $'\n'"$(compgen -e)"$'\n' == *$'\n'"$1"$'\n'* ]]; }
-# Waits for FILE, or for the spec to be gone, in one process however long it is.
-# Usage: until_there FILE
+# Waits for FILE, or for the spec to be gone, in one process however long it is: an
+# hour at most, for a spec killed outright, whose folder stays. Usage: until_there FILE
 until_there() { command /usr/bin/perl -e "$until_there" "$1" "$RKT_CALLS"; }
-until_there='select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]'
+until_there='alarm 3600; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]'
 # Leaves a process running until RKT_RELEASE is there, its id in FILE, holding what a
 # program started here would. MEASURED (bash 3.2): what is closed for a function stays
 # open by a number of 10 or more, and a program it starts gets that, so those go; last

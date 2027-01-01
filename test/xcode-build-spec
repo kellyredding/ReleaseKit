@@ -76,9 +76,10 @@ over() {
   for one in ${left[@]+"${left[@]}"}; do case " $* " in *" $one "*) ;; *) kept+=("$one") ;; esac; done
   left=(${kept[@]+"${kept[@]}"})
 }
+# Waits for those alone: the file tools end only once this shell does.
 # shellcheck disable=SC2317 # run by the trap
 ends() {
-  { [ "${#left[@]}" = 0 ] || kill -KILL "${left[@]}" || true; wait; } 2>/dev/null
+  [ "${#left[@]}" = 0 ] || { kill -KILL "${left[@]}" || true; wait "${left[@]#-}" || true; } 2>/dev/null
   command rm -rf "${rkt_tmp:?}"
   rkt_exit_guard
 }

@@ -39,7 +39,9 @@ my $limit = shift;
 my ($told, $why, $kill_at, %seen);
 # Before the fork: bash starts this in the background with SIGINT ignored, which
 # exec would hand the command, while a caught signal goes back to its default.
-$SIG{$_} = sub { $told //= $_[0] } for qw(INT TERM HUP);
+my @stops = qw(INT TERM HUP);
+my $tells = sub { $told //= $_[0] };
+$SIG{$_} = $tells for @stops;
 my $pid = fork() // die "canary: fork: $!\n";
 if (!$pid) {
     setpgrp(0, 0);
@@ -51,7 +53,12 @@ setpgrp($pid, $pid);
 sub stop_all {
     my ($signal) = @_;
     my %children;
-    for (`ps -A -o pid=,ppid=`) {
+    # A second signal to this group would end ps, and a child in a group of its
+    # own would then be missed: ps ignores what this does as it starts.
+    $SIG{$_} = 'IGNORE' for @stops;
+    my @running = `ps -A -o pid=,ppid=`;
+    $SIG{$_} = $tells for @stops;
+    for (@running) {
         my ($child, $parent) = split;
         push @{ $children{$parent} }, $child;
     }
@@ -102,8 +109,14 @@ rkcn_stop() {
   # ignores the SIGINT bash started it with.
   local pid
   trap '' INT TERM HUP
-  for pid in $(jobs -p); do kill "$pid" 2>/dev/null || true; done
-  wait 2>/dev/null
+  for pid in $(jobs -p); do
+    kill "$pid" 2>/dev/null || true
+    # MEASURED (bash 5.3): make's second signal, landing as this trap begins,
+    # ends its first wait at once, so it waits until PID is gone, or no child.
+    while kill -0 "$pid" 2>/dev/null; do
+      wait "$pid" 2>/dev/null || [[ $? != 127 ]] || break
+    done
+  done
   exit "$1"
 }
 trap 'rkcn_stop 130' INT

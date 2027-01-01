@@ -92,4 +92,43 @@ package_in_shell
 rkt_check "no step: none run, nothing said of one" \
   eval 'test "$rkt_status" = 0 && rkt_not_says "step after the build" && ! hooks_match "after build.*"'
 
+echo "package-core: a check the step runs, held to a gate's record (rk_gate_check)"
+
+# With RKT_AFTER_CHECK set the step is that one check, which RKT_SPECS_FAIL fails
+# on a line before its last, so a failure nobody heeded runs on to the end.
+printf '%s\n' \
+  'rkt_after_specs() {' \
+  '  echo "after-specs ran" >>"$RKT_HOOKS"' \
+  '  [ -z "${RKT_SPECS_FAIL:-}" ] || false' \
+  '  echo "after-specs reached its end" >>"$RKT_HOOKS"' \
+  '}' \
+  '[ -z "${RKT_AFTER_CHECK:-}" ] || rk_after_build() { rk_gate_check after-specs rkt_after_specs; }' \
+  >>"$app/bin/lib/app.sh"
+# gate-record --has, asked with the last package's tools as functions, so both see
+# one commit, tree and toolchain: the bin/package it asks for the toolchain is the
+# app's, read in a subshell of the same shell. Sets rkt_status.
+has_record() {
+  printf '. %q\n%s() ( . "$rkt_app/bin/package" "$@" )\n' "$rkt_tmp/case.sh" \
+    "$(cd "$app" && pwd -P)/bin/package" >"$rkt_tmp/has.sh"
+  rkt_in_shell "${RKT_SHELL:-/bin/bash}" "$HOME" "$PATH" "$rkt_tmp/has.sh" \
+    "$app/vendor/ReleaseKit/scripts/gate-record" --has after-specs
+}
+package_in_shell RKT_AFTER_CHECK=1 RKT_SPECS_FAIL=1
+rkt_check "a failing check in the step: the package stops in the kit's words, exit 1" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the app'"'"'s own step after the build failed; nothing was packaged or signed. Its log: "'
+rkt_check "...the check ended at the line that failed, nothing signed, nothing written" \
+  eval 'hooks_match "after-specs ran" && ! hooks_match "after-specs reached its end" && ! signed_any && test ! -e "$out/$RKT_ASSET"'
+has_record
+rkt_check "...and no pass written: gate-record --has says 1" test "$rkt_status" = 1
+package_in_shell RKT_AFTER_CHECK=1
+rkt_check "no pass yet: the check run, and its pass written, saying so" \
+  eval 'test "$rkt_status" = 0 && hooks_match "after-specs reached its end" && rkt_says "==> after-specs passed on "'
+has_record
+rkt_check "...which gate-record --has finds" test "$rkt_status" = 0
+package_in_shell RKT_AFTER_CHECK=1
+rkt_check "the next package: the check not run, and said so" \
+  eval 'test "$rkt_status" = 0 && ! hooks_match "after-specs ran" && rkt_says "==> Passed before, on this same tree (commit " && rkt_says "), so not run again: after-specs"'
+has_record
+rkt_check "...the pass still there for gate-record --has" test "$rkt_status" = 0
+
 rkt_done package-helper-after-spec

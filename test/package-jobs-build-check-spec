@@ -33,18 +33,18 @@ rkt_check "its record: the check not run again, said in one line" \
   eval 'would_build && test "$(hooked "build-specs ran")" = 0 && rkt_says "$trusted_line build-specs"'
 decide RKT_PACKAGE_GATES=build-specs
 rkt_check "...and a gate of that name is spared by it" eval 'would_build && rkt_says "$trusted_line make build-specs" && rkt_not_says "Checking beside the build"'
-earlier="$given_commit"
 given_commit=3333333333333333333333333333333333333333
 decide
 rkt_check "a later commit, with the same tree: the earlier one's record never trusted, the check run" \
   eval 'would_build && test "$(hooked "build-specs ran")" = 1'
-given_commit="$earlier"
-rm -f "${build_record:?}"
+# The record is now this commit's, so only the changes keep it from being trusted.
+kept="$(<"$build_record")"
 given_dirty=yes
 decide
-rkt_check "a tree with changes: run, nothing recorded" \
-  eval 'would_build && test "$(hooked "build-specs ran")" = 1 && test ! -e "$build_record"'
+rkt_check "a tree with changes, the record there: run all the same, the record left as it was" \
+  eval 'would_build && test "$(hooked "build-specs ran")" = 1 && test "$(<"$build_record")" = "$kept" && rkt_not_says recorded'
 given_dirty=""
+rm -f "${build_record:?}"
 decide RKT_BUILD_CHECK=fail
 rkt_check "a failing check: the build fails with it, nothing recorded" \
   eval 'refused 1 && test "$(hooked "build-specs ran")" = 1 && test ! -e "$build_record" && rkt_not_says recorded'

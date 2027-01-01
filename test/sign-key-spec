@@ -1,33 +1,53 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016 # each bash -c script is expanded by its own bash
-# sign.sh: ad-hoc signing, the refusals before 1Password, the key source
-# hook's contract, an installed key source, 1Password at this machine and how
-# long it is waited for, and Ctrl-C. op, security and codesign are fakes
-# (codesign signs ad hoc), PATH holds nothing else but the system's, and HOME
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# sign.sh, under /bin/bash and this bash: ad-hoc signing, the refusals before
+# 1Password, the key source hook's contract, an installed key source, 1Password
+# at this machine and how long it is waited for, and Ctrl-C. op, security and
+# codesign are fakes, PATH holds nothing else but the system's, and HOME
 # is a sandbox, so no case reaches 1Password or a keychain, and this machine's
 # search list stays as it is. The setup is lib/sign-setup.sh.
 set -euo pipefail
+unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-key-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves sign-key-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
 
-echo "sign.sh"
+echo "sign.sh, $rkt_bash"
 
-cp /usr/bin/true "$rkt_tmp/true"
-rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=com.example.sample-tool "$scripts/sign.sh" adhoc "$rkt_tmp/true"
-rkt_check "sign.sh adhoc signs" test "$rkt_status" = 0
-rkt_check "sign.sh adhoc: the signature verifies" codesign --verify --strict "$rkt_tmp/true"
-codesign -dv "$rkt_tmp/true" >"$rkt_tmp/out" 2>&1 || true
-rkt_check "sign.sh adhoc: names the binary com.example.sample-tool.true" rkt_says "Identifier=com.example.sample-tool.true"
+# Run as a program, every tool it calls one too. The fake codesign hands the
+# system's own all it is given, but would take a name for ad hoc, so what it was
+# asked is held to as well.
+if rkt_runs_unlooped; then
+  cp /usr/bin/true "$rkt_tmp/true"
+  : >"$rkt_tmp/logs/codesign"
+  rkt_own "$rkt_tmp" PATH="$fakebin:$program_path" RK_BINARY_ID_PREFIX=com.example.sample-tool -- "$scripts/sign.sh" adhoc "$rkt_tmp/true"
+  rkt_check "sign.sh adhoc signs, asking for no identity" \
+    eval 'test "$rkt_status" = 0 && test "$(rkt_calls codesign)" = 1 && grep -q -- " --sign - .*$rkt_tmp/true\$" "$rkt_tmp/logs/codesign"'
+  rkt_check "sign.sh adhoc: the signature verifies" /usr/bin/codesign --verify --strict "$rkt_tmp/true"
+  /usr/bin/codesign -dv "$rkt_tmp/true" >"$rkt_tmp/out" 2>&1 || true
+  rkt_check "sign.sh adhoc: names the binary com.example.sample-tool.true" rkt_says "Identifier=com.example.sample-tool.true"
+fi
 
-rkt_run "$rkt_tmp" env PATH="$system_path" "$scripts/sign.sh" sometimes "$rkt_tmp/true"
-rkt_check "sign.sh refuses a mode it doesn't know" test "$rkt_status" = 2
-rkt_run "$rkt_tmp" env PATH="$system_path" RK_BINARY_ID_PREFIX=x "$scripts/sign.sh" adhoc "$rkt_tmp/none"
+# shellcheck disable=SC2329 # run in the fork
+rkt_rk_sign() {
+  # shellcheck source=/dev/null # checked as a script of its own
+  . "$RKT_SCRIPTS/sign.sh"
+  rk_sign "$@"
+}
+rkt_fork "$rkt_tmp" PATH="$system_path" -- rkt_rk_sign sometimes "$rkt_tmp/stand-in"
+rkt_check "sign.sh refuses a mode it doesn't know" eval 'test "$rkt_status" = 2 && rkt_says "usage: sign.sh op|adhoc"'
+rkt_fork "$rkt_tmp" PATH="$system_path" RK_BINARY_ID_PREFIX=x -- rkt_rk_sign adhoc "$rkt_tmp/none"
 rkt_check "sign.sh refuses a path that isn't a binary" rkt_says "sign.sh: not a binary"
 
 signs "an empty pin" remote -- RKT_PIN_SET=""
@@ -105,7 +125,7 @@ rkt_check "RK_KEY_SOURCE_NAME: a local key is still 1Password's" \
 installed="$HOME/key-sources"
 for kind in full plain old; do rkt_key_source_file "$installed/$kind.sh" "$kind"; done
 mkdir -p "$HOME/.local/bin"
-printf '#!/bin/bash\nexit 0\n' >"$HOME/.local/bin/example-signer"
+printf '#!/bin/dash\nexit 0\n' >"$HOME/.local/bin/example-signer"
 chmod +x "$HOME/.local/bin/example-signer"
 signs "an installed key source" none -- RK_KEY_SOURCE_PATH="$installed/full.sh" RKT_SHOW_PATH=1
 rkt_check "an installed key source: signs with its remote key" test "$rkt_status/$(rkt_calls op)" = 0/0
@@ -164,11 +184,7 @@ rkt_check "a key source failing once it answered remote: reported as failed" \
   test "$(grep -c '^key done sample-tool failed' "$RKT_HOOKS")" = 1
 rkt_check "a key source failing once it answered remote: the report sees the caller's TMPDIR" \
   grep -qxF "tmpdir: $caller_tmp, exists" "$RKT_HOOKS"
-cp /usr/bin/true "$rkt_tmp/stand-in"
-: >"$RKT_HOOKS"
-rkt_keychains_reset
-rkt_run "$rkt_tmp" env -u TMPDIR PATH="$fakebin:$system_path" RKT_HOOK=remotefail RKT_HOOK_ARG="" "${account[@]}" \
-  bash "$driver" op "$rkt_tmp/stand-in"
+signs "a key source failing once it answered remote, no TMPDIR" remotefail -- -u TMPDIR
 rkt_check "a key source failing once it answered remote, no TMPDIR: the report sees none" \
   grep -qx "tmpdir: unset" "$RKT_HOOKS"
 signs "a remote key, TMPDIR set" remote -- TMPDIR="$caller_tmp"
@@ -181,19 +197,14 @@ rkt_check "rk_key_done failing: set -e holds inside it" test "$(grep -c '^key do
 
 # --- An app that still defines rk_fetch_failed: never called -------------------
 
-# As signs does, but stdout apart, in $rkt_tmp/stdout; stderr in $rkt_tmp/out.
-signs_apart() {
-  local hook="$2"
-  shift 3
-  cp /usr/bin/true "$rkt_tmp/stand-in"
-  : >"$RKT_HOOKS"
-  rm -f "${rkt_tmp:?}/logs/op"
-  rkt_keychains_reset
-  rkt_status=0
-  (cd "$rkt_tmp" && env PATH="$fakebin:$system_path" RKT_HOOK="$hook" RKT_HOOK_ARG="" "${account[@]}" "$@" \
-    bash "$driver" op "$rkt_tmp/stand-in") >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" || rkt_status=$?
+# The number of the first line of the output that holds TEXT, or nothing.
+line_of() {
+  local line n=0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    [[ "$line" != *"$1"* ]] || { echo "$n"; return 0; }
+  done <"$rkt_tmp/out"
 }
-line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
 
 fetch_hook_calls() { grep -c '^fetch failed' "$RKT_HOOKS" || true; }
 no_advice() { ! grep -q "advice" "$rkt_tmp/out" && test ! -s "$rkt_tmp/stdout"; }
@@ -246,12 +257,9 @@ signs_apart "op signed out, through a key source hook falling back to 1Password 
   RKT_OP_FAILS=99 RKT_OP_ERROR="$signed_out" RKT_FETCH_HINT=1
 rkt_check "op signed out, through a hook running rk_signing_at_machine: stops at once, rk_fetch_failed never called" \
   test "$rkt_status/$(rkt_calls op)/$(fetch_hook_calls)" = 1/1/0
-# No op on PATH at all: FETCH fails with the shell's "command not found", 127.
-noop="$rkt_tmp/noop"
-mkdir -p "$noop"
-ln -s "$fakebin/security" "$noop/security"
-ln -s "$fakebin/codesign" "$noop/codesign"
-signs_apart "op not installed" none -- PATH="$noop:$system_path" RKT_FETCH_HINT=1 RK_SIGNING_WAIT=60
+# No op at all: FETCH fails with the shell's "command not found", 127, which
+# op-ask-spec has from the shell itself.
+signs_apart "op not installed" none -- RKT_NO_OP=1 RKT_FETCH_HINT=1 RK_SIGNING_WAIT=60
 rkt_check "op not installed: the signing fails 1, rk_fetch_failed never called" \
   test "$rkt_status/$(fetch_hook_calls)" = 1/0
 rkt_check "op not installed: says so in one line, then the signing's last words" \
@@ -269,35 +277,20 @@ run_tmp="$rkt_tmp/run-tmp"
 waits() {
   rm -rf "${run_tmp:?}"
   mkdir "$run_tmp"
-  rm -f "${rkt_tmp:?}/logs/op-ended"
   local began=$SECONDS
   signs_apart "$@" TMPDIR="$run_tmp"
   waited=$(( SECONDS - began ))
 }
-left_in_tmp() { find "$run_tmp" -mindepth 1 | wc -l | tr -d ' '; }
+left_in_tmp() { (shopt -s nullglob dotglob; set -- "$run_tmp"/*; echo "$#"); }
 
-# A made-up clock, as sign-settings-spec's, so a case reads what the wait did,
-# not how long a busy machine took: date prints RKT_CLOCK, and sleep, the fake
-# op's too, writes "sleep N" to RKT_TIMELINE and moves the clock on by its
-# whole seconds.
-ticker="$rkt_tmp/ticker"
-mkdir -p "$ticker"
-cat >"$ticker/date" <<'EOF'
-#!/bin/bash
-cat "$RKT_CLOCK"
-EOF
-cat >"$ticker/sleep" <<'EOF'
-#!/bin/bash
-echo "sleep $1" >>"$RKT_TIMELINE"
-whole="${1%%.*}"
-echo $(( $(cat "$RKT_CLOCK") + 10#0$whole )) >"$RKT_CLOCK"
-EOF
-chmod +x "$ticker/date" "$ticker/sleep"
+# A made-up clock (lib/in-fork.sh), so a case reads what the wait did, not how
+# long a busy machine took: date prints RKT_CLOCK, and sleep, the fake op's too,
+# writes "sleep N" to RKT_TIMELINE and moves the clock on by its whole seconds.
 # As waits, on that clock, from 0. Usage: waits_on_clock NAME HOOK -- ENV...
 waits_on_clock() {
   echo 0 >"$rkt_tmp/clock"
   : >"$rkt_tmp/timeline"
-  waits "$@" PATH="$ticker:$fakebin:$system_path" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
+  waits "$@" RKT_CLOCK="$rkt_tmp/clock" RKT_TIMELINE="$rkt_tmp/timeline"
 }
 # Every sleep the last run took, op's and the pauses', then where it left the
 # clock: "sleep 1 sleep 0 /1".
@@ -358,32 +351,49 @@ waits "1Password providing after a retry, in a TMPDIR of its own" none -- RKT_OP
 rkt_check "providing after a retry: signs, leaving nothing in TMPDIR" test "$rkt_status/$(left_in_tmp)" = 0/0
 
 # Ctrl-C, as a terminal sends it: SIGINT to the signing's whole process group,
-# while op's first ask is running; the search list reading empty once the
-# check before the ask has passed, as a 0.3.0 signing once read it and put the
-# empty list back.
+# while op's first ask is running, held on a fifo. The fifo is written only once
+# the signal is sent, so an op that goes on is one that Ctrl-C never reached,
+# and nothing waits for ever. A signing of its own process, its every tool a
+# program, as only that is a group; it holds none of the file tools' pipe. The
+# search list reading empty once the check before the ask has passed, as a 0.3.0
+# signing once read it and put the empty list back.
+holding="$rkt_tmp/holding"
+mkdir -p "$holding"
+printf '%s\n' '#!/bin/dash' 'echo "$*" >>"$RKT_LOGS/op"' '[ ! -e "$RKT_OP_HOLDS.met" ] || exit 1' ': >"$RKT_OP_HOLDS.met"' \
+  'read -r held <"$RKT_OP_HOLDS"' ': >"$RKT_OP_HOLDS.outlived"' 'exit 1' >"$holding/op"
+chmod +x "$holding/op"
 rm -rf "${run_tmp:?}"
 mkdir "$run_tmp"
-rm -f "${rkt_tmp:?}/logs/op" "${rkt_tmp:?}/logs/op-ended"
+rm -f "${rkt_tmp:?}/logs/op"
 : >"$rkt_tmp/logs/security"
 rkt_keychains_reset
-cp /usr/bin/true "$rkt_tmp/stand-in"
+mkfifo "$rkt_tmp/op-holds"
 set -m
-env PATH="$fakebin:$system_path" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" RKT_OP_FAILS=99 RKT_OP_SLEEP=5 \
-  RKT_EMPTY_FROM=2 RK_SIGNING_WAIT=60 TMPDIR="$run_tmp" bash "$driver" op "$rkt_tmp/stand-in" >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" &
+env PATH="$holding:$fakebin:$program_path" BASH_ENV="$own_guard" RKT_HOOK=none RKT_HOOK_ARG="" "${account[@]}" RKT_OP_HOLDS="$rkt_tmp/op-holds" \
+  RKT_EMPTY_FROM=2 RK_SIGNING_TRIES=2 TMPDIR="$run_tmp" "$BASH" "$driver" op "$rkt_tmp/stand-in" \
+  >"$rkt_tmp/stdout" 2>"$rkt_tmp/out" 18>&- 19<&- &
 ctrlc_pid=$!
 set +m
-rkt_await test -s "$rkt_tmp/logs/op" || true
-ctrlc_errors="$(find "$run_tmp" -path "$run_tmp/releasekit-sign.*/releasekit-op.*" | wc -l | tr -d ' ')"
-kill -INT -- "-$ctrlc_pid"
+ctrlc_errors="op never asked"
+if comes_to "$rkt_tmp/op-holds.met" "$ctrlc_pid"; then
+  ctrlc_errors="$(shopt -s nullglob; set -- "$run_tmp"/releasekit-sign.*/releasekit-op.*; echo "$#")"
+  kill -INT -- "-$ctrlc_pid" || true
+fi
+exec 15<>"$rkt_tmp/op-holds"
+echo "go on" >&15
 ctrlc_status=0
 wait "$ctrlc_pid" || ctrlc_status=$?
 rkt_check "Ctrl-C: op's error file was in the signing's work folder" test "$ctrlc_errors" = 1
 rkt_check "Ctrl-C: ends the signing (130)" test "$ctrlc_status" = 130
-rkt_check "Ctrl-C: nothing of the signing is left running" eval '! kill -0 -- "-$ctrlc_pid" 2>/dev/null'
+ctrlc_gone() { ! kill -0 -- "-$ctrlc_pid" 2>/dev/null; }
+rkt_check "Ctrl-C: nothing of the signing is left running" ctrlc_gone
+rkt_check "Ctrl-C: reaches op, which never goes on" eval 'rkt_await ctrlc_gone && test -e "$rkt_tmp/op-holds.met" && test ! -e "$rkt_tmp/op-holds.outlived"'
+exec 15>&-
 rkt_check "Ctrl-C: leaves nothing in TMPDIR" test "$(left_in_tmp)" = 0
 rkt_check "Ctrl-C before the throwaway keychain was added: sets no search list" \
   eval '! grep -q "^list-keychains -d user -s" "$rkt_tmp/logs/security"'
 rkt_check "Ctrl-C, the list reading empty: the login keychain stays on it" test "$(cat "$RKT_KEYCHAIN_LIST")" = "$login"
 rkt_check "Ctrl-C: says how to build without it" rkt_says "To build without it: bin/package --local --sign adhoc"
+rkt_fork_counts
 
 rkt_done sign-key-spec

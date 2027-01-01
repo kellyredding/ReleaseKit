@@ -477,8 +477,11 @@ says how in its README commit.
   install stopped at any step leaves whole every package but one being pushed
   out, and the next, which finds `.next/` naming what the record does, goes on
   from there. What no longer belongs is dropped after the record too, so an
-  install that fails at it leaves a way back. A new step
-  keeps to that, and `test/install-core-stopped-spec` stops an install at each.
+  install that fails at it leaves a way back; the price is that one killed
+  right after its record loses the note to drop it, so the way back can then
+  name a package, whole and correctly named, that isn't the one replaced. A new
+  step keeps to that, and `test/install-core-stopped-spec` stops an install at
+  each.
   Going back never writes, or removes, the package and the `install.sh` it runs
   from: they are only renamed, after the record. But a line from before an
   install that was killed just after its record can run from the package that

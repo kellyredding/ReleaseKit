@@ -1485,8 +1485,10 @@ change ends with the same line for the package that was there, in `installed/`.
   place is needed, then is moved whole to `packages/by-hand-N`. Any other file
   beside a package goes where that goes, and to `by-hand-N` once it is removed.
 
-Deleting `packages/` is always safe, and removing the app's folder removes it.
-Neither an update that says "up to date" nor the doctor looks in it.
+Deleting `packages/` is always safe for the app, but what is in a `by-hand-N`
+there is the person's own, perhaps their only copy. Removing the app's folder
+removes it all. Neither an update that says "up to date" nor the doctor looks
+in `packages/`.
 
 **A test's install never reaches this account's own home.** Every spec and
 test harness sets `RK_SANDBOX` (`rk_sandbox_home` exports it, and

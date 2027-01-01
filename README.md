@@ -4670,7 +4670,7 @@ test-serial: dev                 # one process, for a single file or a debugger
 | `--build-dir DIR` | where the spec binary, the logs and the kept times go, `DIR/spec-all` and `DIR/spec-split/`; `build` when not given, the app's own build folder |
 | `--tmpdir DIR` | the folder each process's `TMPDIR` is made under, its real path; `TMPDIR`, else `/tmp`, when not given. Crystal caps a Unix socket's path at 103 bytes, and a spec makes its socket under its process's `TMPDIR`, in a folder of its own, so the longest `TMPDIR` a process gets must leave a spec 64 of them: one that leaves fewer is refused before anything builds, saying so. macOS's own temp folder always leaves fewer, so an app gives `/tmp`, as the example does; a socket whose own name takes more than 64 bytes fails in the spec |
 | `--build-only` | the builds alone, then stop: the first half, for a check that builds before it tests ("Builds, then tests on a clock") |
-| `--run-only` | what this check's `--build-only` built, building nothing: the second half. `RK_CHECK_RUN` names the check, and both halves must be given the same one, as `two-stage` gives its jobs. With none, or after another check's build, a plain run or a build that failed, it runs nothing and exits 2, so no spec runs on another check's build |
+| `--run-only` | what this check's `--build-only` built, building nothing, so `--beside` with it is refused: the second half. `RK_CHECK_RUN` names the check, and both halves must be given the same one, as `two-stage` gives its jobs. With none, or after another check's build, a plain run or a build that failed, it runs nothing and exits 2, so no spec runs on another check's build |
 
 In order:
 

@@ -436,6 +436,9 @@ split RK_CHECK_RUN=one -- --processes 2 --beside dev --build-only
 rkt_check "$v: --build-only: builds the specs and what is beside them, runs nothing, not even a dry run" \
   eval 'test "$rkt_status" = 0 && has_line "$RKT_RUNS" "crystal ended" && has_line "$RKT_RUNS" "dev ended" && test -z "$(ran)"'
 split RK_CHECK_RUN=one -- --processes 2 --beside dev --run-only
+rkt_check "$v: --run-only with --beside, which it builds none of: refused, 2, nothing run" \
+  refused "spec-split: --beside builds, and --run-only builds nothing: give it to --build-only"
+split RK_CHECK_RUN=one -- --processes 2 --run-only
 rkt_check "$v: --run-only in the same check: runs every example, building nothing" \
   eval 'test "$rkt_status" = 0 && test ! -s "$RKT_CALLS" && ! has_line "$RKT_RUNS" "dev ended" && rkt_says "8 examples in 2 processes, "'
 split RK_CHECK_RUN=two -- --processes 2 --run-only

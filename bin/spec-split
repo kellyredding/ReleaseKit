@@ -97,6 +97,8 @@ done
 rksp_build="${rksp_build%/}"
 [ -n "$rksp_build" ] || rksp_refuse "the build folder can't be empty or /"
 if [ "$rksp_half" = --run-only ]; then
+  # Never passed over: a caller who names one expects it built.
+  [ "${#rksp_beside[@]}" = 0 ] || rksp_refuse "--beside builds, and --run-only builds nothing: give it to --build-only"
   [ -n "${RK_CHECK_RUN:-}" ] || rksp_refuse "--run-only runs what this check's --build-only built, and RK_CHECK_RUN, which names the check, isn't set"
 else
   command -v crystal >/dev/null 2>&1 || rksp_refuse "crystal isn't on PATH, so the specs can't be built"

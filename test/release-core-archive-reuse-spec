@@ -10,9 +10,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-reuse-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -54,11 +55,9 @@ rm -rf "${app:?}/dist"
 # verified anew.
 copying=(RK_BINARY_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
 # The installer names the copy too, as the program list holds it to.
-cp "$app/install.app.sh" "$rkt_tmp/install.app.sh"
 printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
-"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-rkt_git -C "$app" commit -qam "install.app.sh names the copy"
-rkt_git -C "$app" push -q origin main
+rkt_assemble
+rkt_landed "install.app.sh names the copy"
 rkt_run "$app" "${signing[@]}" "${copying[@]}" bin/release --dry-run
 rkt_check "binary_versions: a release verifies each listed binary's --version" test "$rkt_status" = 0
 mkdir -p "$rkt_tmp/fields"
@@ -109,10 +108,5 @@ repack "$rkt_tmp/fields"
 refuses "an archive holding a program install.app.sh doesn't name" 1 \
   "bin/release: the build made bin/sample-extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS" \
   "${signing[@]}" "${copying[@]}" bin/release --dry-run
-cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
-"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-rkt_git -C "$app" commit -qam "install.app.sh as it was"
-rkt_git -C "$app" push -q origin main
-rm -rf "${app:?}/dist" "${rkt_tmp:?}/fields" "${rkt_tmp:?}/fields.tar.gz"
 
 rkt_done release-core-archive-reuse-spec

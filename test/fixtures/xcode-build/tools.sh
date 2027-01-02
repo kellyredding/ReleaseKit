@@ -92,13 +92,16 @@ env() {
 
 # The build's tee, in this shell: the subshell that would become it is known by its
 # trap, and copies what it reads to the log and on, in place of the exec that would
-# follow. With RKT_TEE=real, as one a signal stops has, and in the part whole, it is
-# the real tee.
+# follow. Only where its line in the script still ends in that very tee, so any other
+# is the real one's to answer; as with RKT_TEE=real, which a build a signal stops has,
+# and in the part whole.
 # shellcheck disable=SC2031,SC2064 # rkxb_log is the script's; the words are handed on
 trap() {
   builtin trap "$@"
   [ "${FUNCNAME[1]:-},$*" = "source, INT TERM HUP" ] && [ -n "${rkxb_log:-}" ] && [ -z "${RKT_TEE:-}" ] || return 0
-  local line=""
+  local line="" here
+  mapfile -t -s "$((BASH_LINENO[0] - 1))" -n 1 here <"${BASH_SOURCE[1]}"
+  [[ "${here[0]:-}" == *"(trap '' INT TERM HUP; exec tee \"\$rkxb_log\") ||"* ]] || return 0
   while IFS= read -r line; do printf '%s\n' "$line"; printf '%s\n' "$line" >&9; done 9>"$rkxb_log"
   [ -z "$line" ] || { printf '%s' "$line"; printf '%s' "$line" >>"$rkxb_log"; }
   exit 0

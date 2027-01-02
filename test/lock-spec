@@ -165,6 +165,38 @@ unset -f kill
 reads_back='(^|[^_[:alnum:]])kill (-[A-Z]+ |"-\$signal" )?"\$\{?(1|pid|rkt_self|RKT_[A-Z]+_PID)[:?}"]'
 rkt_check "no spec or stand-in signals a number it has read back but by rkt_kill" \
   eval '! grep -rnE "$reads_back" "$here" >&2'
+# rkt_unless itself, but that ps says its command has started each of RKT_ROWS, and
+# each kill is a line in RKT_ASKED, of which none may be left in it.
+text="$(declare -f rkt_unless)"
+text="rkt_unless_noting ${text#rkt_unless }"
+was='`/bin/ps -axo pid=,ppid=`' now='map { "$_ $pid\n" } split(/,/, $ENV{RKT_ROWS}, -1)'
+text="${text/"$was"/$now}"
+was='my ($file, $text) =' now='sub asked { open(my $out, ">>", $ENV{RKT_ASKED}) or die; print $out "@_\n" } my ($file, $text) ='
+text="${text/"$was"/$now}"
+text="${text//kill STOP/asked STOP}"
+text="${text//kill KILL/asked KILL}"
+case "$text" in
+  *[Kk]ill* | *"/bin/ps"*) echo "rkt_unless holds a kill, or asks a ps, this doesn't know" >&2; exit 1 ;;
+  *"RKT_ROWS"*"asked STOP"*"asked KILL"*) eval "$text" ;;
+  *) echo "rkt_unless isn't as this knows it" >&2; exit 1 ;;
+esac
+# What it asks for its command and NUMBER: the command's own number left out.
+# Usage: started_number NUMBER WANT
+started_number() {
+  local own
+  rm -f "${rkt_tmp:?}/own" "${rkt_tmp:?}/says"
+  : >"$rkt_tmp/asked"
+  RKT_ROWS="$1,4300" RKT_ASKED="$rkt_tmp/asked" rkt_unless_noting "$rkt_tmp/says" "the fault" /bin/bash -c '
+    echo "$$" >"$0/own"; echo "the fault" >"$0/says"
+    until grep -q KILL "$0/asked" || [ ! -d "$0" ]; do sleep 0.1; done' "$rkt_tmp" || true
+  own="$(<"$rkt_tmp/own")"
+  text="$(<"$rkt_tmp/asked")"
+  [ "${text// $own/}" = "STOP 4300"$'\n'"KILL 4300" ] || { sed 's/^/        asked: /' "$rkt_tmp/asked" >&2; return 1; }
+}
+for number in 1 0 01 "" word -1 +5 4294967295; do
+  rkt_check "what ends a hung command, ps naming \"$number\" as one it started: that left alone, and the one beside it ended" \
+    started_number "$number"
+done
 
 # How long rkt_await waits, by a clock the command moves on STEP seconds at its
 # first look, succeeding at look ON; with no program to be had but what stands

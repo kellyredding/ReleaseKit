@@ -236,7 +236,8 @@ rkt_unless() {
       my %all;
       for (1 .. 5) {
         my (%under, @new);
-        for (`/bin/ps -axo pid=,ppid=`) { my ($p, $up) = split; push @{$under{$up}}, $p }
+        # Plain numbers above 1 alone: 0 is the whole group this is in.
+        for (`/bin/ps -axo pid=,ppid=`) { my ($p, $up) = split; next if ($p // "") !~ /^(?!1\z)[1-9][0-9]{0,8}\z/; push @{$under{$up}}, $p }
         my @look = ($pid);
         while (defined(my $p = shift @look)) { push @new, $p if !$all{$p}++; push @look, @{$under{$p} || []} }
         last if !@new;

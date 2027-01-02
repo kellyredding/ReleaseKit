@@ -32,6 +32,10 @@ rkt_fake_shellcheck "$rkt_tmp/tools"
 rkt_git_link "$rkt_tmp/tools"
 export PATH="$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 unset MAKELEVEL MAKEFLAGS MFLAGS CRYSTAL_PATH SHELL
+# make from the developer folder too, from beside the git linked above: through /usr/bin
+# it is two programs more, and in a new HOME an xcodebuild besides. Where xcrun found no
+# git, the link leads nowhere, and PATH goes on to /usr/bin's.
+ln -s "${RKT_XCODE_GIT%/*}/gnumake" "$rkt_tmp/tools/make"
 
 # A job: notes its name and the run's id as it starts, and its name as it ends. RKT_FAILS
 # names those that fail, RKT_WRITES one that writes a file git sees, and RKT_HOLDS one

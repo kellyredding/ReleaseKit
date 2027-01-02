@@ -11,7 +11,7 @@ import XCTest
 /// many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
-/// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec` those two side by side
+/// alone, and `RKT_ONLY_SPEC=sign-key-spec,lock-spec` those two side by side
 /// (`bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
 /// ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
@@ -281,8 +281,8 @@ final class ScriptsTests: XCTestCase {
     }
 
     static func shellScripts() throws -> [String] {
-        // scripts/ holds a data file (.txt), a Crystal one (.cr) and a Perl one beside the scripts: no shell.
-        let noShell = { (path: String) in path.hasSuffix(".txt") || path.hasSuffix(".cr") || path == "scripts/xcode-outside" }
+        // scripts/ holds a data file (.txt) and a Crystal one (.cr) beside the scripts: no shell.
+        let noShell = { (path: String) in path.hasSuffix(".txt") || path.hasSuffix(".cr") }
         var scripts = try files(in: "scripts").filter { !noShell($0) } + files(in: "bin")
             + files(in: "test", endingWith: "-spec") + files(in: "test/lib") + [
             "test/installer", "test/installer-selftest", "test/forwarder",
@@ -332,29 +332,25 @@ final class ScriptsTests: XCTestCase {
     /// the longest first; the rest follow by name. A job started last is one
     /// the whole waits on alone.
     private static let slowOrder = [
-        "test/xcode-app-spec", "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
-        "test/saved-env-spec", "test/installer-selftest", "test/xcode-build-spec",
+        "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
+        "test/saved-env-spec", "test/installer-selftest",
         "test/compat-release-spec", "test/bundle-spec",
-        "test/forwarder-crystal-spec", "test/package-jobs-run-spec", "test/vendor-update-spec",
+        "test/forwarder-crystal-spec",
         "test/make-file-spec", "test/keystore-spec",
-        "test/install-core-stopped-spec", "test/sweep-spec", "test/package-jobs-record-spec",
-        "test/install-core-repair-spec", "test/vendor-own-spec", "test/js-check-spec",
-        "test/package-gates-run-spec", "test/package-tree-spec",
-        "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec", "test/package-gates-records-spec",
+        "test/install-core-stopped-spec", "test/sweep-spec",
+        "test/install-core-repair-spec", "test/js-check-spec",
+        "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec",
         "test/in-shell-spec", "test/sign-keychain-spec",
-        "test/forwarder-fails-spec",
-        "test/compat-package-spec", "test/vendor-assembled-spec", "test/compat-key-source-spec",
-        "test/install-core-keeps-spec", "test/package-build-paths-spec", "test/device-push-spec",
+        "test/forwarder-fails-spec", "test/compat-key-source-spec",
+        "test/install-core-keeps-spec", "test/device-push-spec",
         "test/compat-signing-spec", "test/install-core-harness-spec",
         "test/git-credentials-spec", "test/install-core-paths-spec", "test/install-core-record-spec",
-        "test/package-artifacts-system-spec",
-        "test/update-forward-spec", "test/install-core-reads-spec", "test/package-failures-spec",
+        "test/update-forward-spec", "test/install-core-reads-spec",
         "test/forwarder-compiled-spec", "test/install-core-closing-spec", "test/key-source-spec",
-        "test/package-artifacts-bundle-spec", "test/forwarder-bash-spec", "test/in-fork-spec", "test/package-slices-spec",
+        "test/forwarder-bash-spec", "test/in-fork-spec",
         "test/check-tooling-spec", "test/sign-safety-spec", "test/spec-environment-spec",
-        "test/doctor-json-spec", "test/wiring-check-spec", "test/xcode-components-spec", "test/package-helper-kept-spec",
-        "test/sign-key-spec", "test/package-hooks-spec", "test/clean-env-spec", "test/package-versions-spec",
-        "test/package-helper-after-spec",
+        "test/doctor-json-spec", "test/wiring-check-spec",
+        "test/sign-key-spec", "test/clean-env-spec",
     ]
 
     /// The longest first.

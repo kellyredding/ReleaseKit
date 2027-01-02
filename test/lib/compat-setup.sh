@@ -37,7 +37,7 @@
 # app's release runs, and needs the app's half of: the sample's is the one file
 # here 0.10 didn't ask for.
 # The files run side by side, each with an app of its own, and between them
-# compare every golden once: compat-package-spec the help and the package,
+# compare every golden once (a package's help and manifest are PackageTests'):
 # compat-signing-spec 1Password at this machine, compat-key-source-spec an
 # installed key source, compat-release-spec the release and an installed
 # approval source, and compat-install-spec the installer.

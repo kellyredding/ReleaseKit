@@ -1,6 +1,0 @@
-#!/bin/bash
-# gh for xcode-app-spec. With a package, xcode-build asks whether gh is signed in
-# (scripts/git-credentials.sh): this says it is, from nothing of the account's, and
-# refuses anything else. Each call's words are a line in RKT_GH_ASKED.
-printf '%s\n' "$*" >>"${RKT_GH_ASKED:?}"
-[ "$*" = "auth status" ] || { echo "xcode-app-spec's gh: asked for more than the sign-in check: gh $*" >&2; exit 1; }

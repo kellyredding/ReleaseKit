@@ -17,6 +17,9 @@ struct World {
     /// ended and what it said, or nil where it couldn't be started.
     var program: (_ words: [String], _ folder: String?) -> Answer? = { _, _ in nil }
 
+    /// The same with all a program may be given (`start`).
+    var launch: (Start) -> Answer? = { $0.run() }
+
     static func starting(_ environment: [String: String]) -> (_ words: [String], _ folder: String?) -> Answer? {
         { words, folder in
             guard let path = words[0].contains("/") ? words[0] : Programs.find(words[0], path: environment["PATH"] ?? "/usr/bin:/bin") else { return nil }

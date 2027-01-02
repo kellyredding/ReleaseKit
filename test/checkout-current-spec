@@ -6,9 +6,9 @@
 # any other goes on. The real git, with origin a repository on disk, is for what
 # only it can say: its fetch, its words, and that each command a refusal names
 # mends the checkout. Every other case runs with git answered from the repository's
-# files, starting no program; then package-core.sh up to where its build would
-# start (lib/package-decides.sh) and device-push.sh up to its device. No case
-# reaches a network or waits on a clock.
+# files, starting no program; then device-push.sh up to its device. What
+# bin/package does with the answer is PackageRunTests'. No case reaches a network
+# or waits on a clock.
 set -euo pipefail
 here="$(cd "${0%/*}" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -311,45 +311,10 @@ given development "$c2" "$c2" "$c1"
 pushes
 rkt_check "as new as origin's: goes on to the device" eval '[ "$rkt_status" = 7 ] && started "${asks_origin}device "'
 
-echo "package-core: a package from an old checkout"
+echo "a test's package"
 
-# shellcheck source=SCRIPTDIR/lib/in-shell.sh
-. "$here/lib/in-shell.sh"
-# shellcheck source=SCRIPTDIR/lib/package-decides.sh
-. "$here/lib/package-decides.sh"
-eval "plain_$(declare -f decided_tools)"
-# origin answers, and the checkout is given_behind commits behind it.
-decided_tools() {
-  plain_decided_tools
-  eval "plain_$(declare -f git)"
-  git() {
-    case "$*" in
-      *" symbolic-ref -q HEAD") printf 'branch ' >>"$calls"; echo refs/heads/development ;;
-      *" rev-list --left-right --count "*) printf '0\t%s\n' "$given_behind" ;;
-      *) plain_git "$@" ;;
-    esac
-  }
-  /usr/bin/perl() { printf 'fetch ' >>"$calls"; echo fetched; }
-}
-export calls given_behind=2
-# Usage: decides [ENV=VALUE]... [-- ARGS...], RK_SANDBOX unset unless given
-decides() { : >"$calls"; decide RK_SANDBOX= "$@"; }
-old_code="bin/package: this checkout is 2 commits behind origin's development, so this would build old code; nothing was built."
-decides
-rkt_check "--local, as an update from a checkout runs it: refused before any build" eval 'refused 1 && rkt_says "$old_code"'
-signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item RKT_OP_HERE=1)
-decides "${signing[@]}" -- --sign op
-rkt_check "a signing from a checkout: refused, 1Password never asked" eval 'refused 1 && rkt_says "$old_code" && rkt_not_says "op was called"'
-decides given_behind=0 given_dirty=yes
-rkt_check "as new as origin's, with uncommitted changes: would build, marked as before" \
-  eval 'would_build && rkt_says "(${given_commit:0:12}, uncommitted changes), signing: adhoc" && started "branch fetch "'
-decides RK_SANDBOX=1
-rkt_check "a test's package: never asked, nothing fetched, never refused" eval 'would_build && started ""'
-decides RK_RELEASE_RUN="$PPID 0 $given_commit"
-rkt_check "a release's own, whose commit it has held to origin's: not asked again" eval 'would_build && started ""'
-for option in --preflight --toolchain --help; do
-  decides -- "$option"
-  rkt_check "$option, which builds nothing: not asked" eval 'refused 0 && started ""'
-done
+given development "$c1" "$c2" "$c1"
+ask RK_SANDBOX=1
+rkt_check "never asked, nothing fetched, never refused" eval 'goes_on && started ""'
 
 rkt_done checkout-current-spec

@@ -56,11 +56,9 @@ only one app takes, and never an app's name.
 
 ## What an app takes
 
-- **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies that tag's
-  `scripts/`, `test/installer`, `test/forwarder`, `test/saved-env`, `bin/side-by-side`,
-  `bin/keychain-list-guard`, `bin/install-test`, `bin/full-check`, `bin/two-stage`,
-  `bin/test-limit`, `bin/spec-split`, `bin/clean-env`, `releasekit.mk`,
-  `releasekit-xcode.mk`, `Lint/rules`, `Lint/rule-tests`, `Lint/Canary`, `Package.swift` and `Sources/` into
+- **The scripts**, vendored by tag: `bin/vendor APP vX.Y.Z` copies each path of that tag's
+  that `VendoredPaths` lists (`Sources/ReleaseTools/Vendoring/Assembly.swift`, the one
+  list of them) into
   `APP/vendor/ReleaseKit/`, and the app commits them. Its Makefile includes
   `releasekit.mk`, so its `make releasekit-check` runs
   `vendor/ReleaseKit/bin/check`, its `make install-test` runs
@@ -206,7 +204,7 @@ cases would fail every time.
 - **One spec alone:** `bash test/sign-key-spec`, or through the gate with
   `bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
-  side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec`).
+  side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,lock-spec`).
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
   variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
   but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`: the cores
@@ -239,23 +237,16 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are twenty files, the signing spec three, the compat spec five, the forwarder
+- **A spec in parts:** the signing spec is three files, the compat spec four, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
-  vendored copy, and run the same cases over it), the vendor spec three and the
+  vendored copy, and run the same cases over it) and the
   install-core spec nine,
-  `test/package-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
-  `test/forwarder-{compiled,bash,fails}-spec`,
-  `test/vendor-{assembled,update,own}-spec` and
+  `test/forwarder-{compiled,bash,fails}-spec` and
   `test/install-core-{closing,paths,harness,helper,reads,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
-  a scratch folder and a sandboxed `HOME` of its own (a package or
-  compat part a sample app too), and shares its setup through
-  `test/lib/package-setup.sh` (the gates' parts also
-  `test/lib/package-gates-setup.sh`, the jobs' parts
-  `test/lib/package-jobs-setup.sh` instead; a package part whose cases aren't
-  about gates sets `rkt_default_gates=""` before the setup, so its packagings
-  run without the sample's syntax gate, and the gates' parts keep it),
+  a scratch folder and a sandboxed `HOME` of its own (a compat part a sample
+  app too), and shares its setup through
   `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
   `test/lib/forwarder-setup.sh`, `test/lib/vendor-setup.sh` or
   `test/lib/install-core-setup.sh`; a case goes in
@@ -266,8 +257,7 @@ cases would fail every time.
   `/bin/bash` for the installer (`test/install-core-*`), `test/ended-spec`, the
   update text (`test/update-forward-spec`, and the other-language forms in
   `test/doctor-json-spec`), `bin/clean-env` (`test/clean-env-spec`) and
-  `test/git-credentials-spec`. The vendor specs still run there too, as does
-  the vendoring a forwarder spec starts with, since their forks need it. A
+  `test/git-credentials-spec`. A
   spec with a slow part of its own runs it as a job beside the rest
   (`rkt_halves`, in `test/lib/halves.sh`).
 - **What a spec's time goes on is starting programs,** not work: MEASURED (macOS
@@ -288,19 +278,13 @@ cases would fail every time.
   `test/lib/install-in-shell.sh`, the other install specs' setup, rests on it. For
   `test/installer` it is the `sample` part of `test/installer-selftest`, run as an
   app runs it.
-- **A package made so:** `test/lib/package-in-shell.sh` runs the sample app's
-  whole `bin/package` that way, its jobs still processes side by side, with git,
-  codesign, `lipo`, `otool` and the rest answering for a stand-in program: two
-  starts, not about a hundred. A case about what `bin/package` reads and decides
-  is one of those. What a real tool says is the real packages' to prove, those of
-  `package-artifacts-system-spec`, `package-build-paths-spec`,
-  `package-artifacts-bundle-spec` and `compat-package-spec`, so a stand-in's
-  answer that changes is held to one of them.
-- **What a package settles before it builds:** `test/lib/package-decides.sh` reads
-  `package-core.sh` in a fork of the spec and stops it where the gates and the build
-  would start, so it starts nothing. Which words it refuses, which gates a record
-  spares and how it would sign are such cases, and whole packages are kept for what
-  only they show.
+- **Packaging, vendoring and Xcode's tests** are native: what each decides, over values,
+  a folder or a made-up Xcode (`MadeXcode`), is a row in `PackageTests`, `VendorTests` or
+  `XcodeTests`. `PackageRunTests` runs whole packages of a small app whose programs are
+  compiled once, for what its shell, make and a signal have a part in, and its cases are
+  lines added to the app's half. `WholeAppTests` takes the sample app all the way with
+  nothing stood in for but `gh`, and `XcodeAppTests` holds the made-up Xcode to the real
+  one: a case about what a real tool does goes there.
 - **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
   make file, its scripts links to the kit's, nothing vendored or compiled.
   `FullCheckTests`, over such an app of its own, shows what make refuses and what a
@@ -331,14 +315,6 @@ cases would fail every time.
   signalled; or real runs of the program the tests built (`KitTestCase`), which record
   every process they start. `bin/spec-split`'s run the stand-ins in
   `test/fixtures/spec-split`.
-- **A vendoring in a fork of the spec:** `test/lib/vendor-in-fork.sh` runs
-  `bin/vendor`, and the `bin/check` and `bin/assemble` it writes, the same way, each
-  script they start in a fork as new again, so a vendoring starts nothing where it
-  started about 130 programs. What git says of the kit is asked once. It needs
-  `/bin/bash`; the newer bash runs these scripts where they are programs.
-  `test/vendor-assembled-spec` holds a copy made so, file for file, to the sample app
-  the specs keep (`rkt_sample_app`), which `bin/vendor` makes of this very tree as a
-  program with every real tool.
 - **`test/forwarder --only-check N`** runs checks N to 10 and skips those before
   N. It is an aid to the kit's own spec, whose planted failures are each aimed
   at one check and needn't pay for the ones before it; an app's own test never
@@ -380,8 +356,8 @@ Releases are tags only; there are no GitHub releases.
    would pass every check. Tag that commit with a lightweight tag `vX.Y.Z`, push
    the tag, and confirm with `git ls-remote --tags origin vX.Y.Z`.
 
-The five `test/compat-*-spec` files (`package`, `signing`, `key-source`,
-`release` and `install`) hold an app on the last minor's names, choices and
+The four `test/compat-*-spec` files (`signing`, `key-source`,
+`release` and `install`), and `PackageTests` for a package's help and manifest, hold an app on the last minor's names, choices and
 hooks to that minor's output, byte for byte, each golden compared by one of
 them: its fixtures, `test/fixtures/compat`, were written by the specs run
 against that tag's scripts. A change that sets nothing new must leave them as
@@ -1105,11 +1081,10 @@ says how in its README commit.
   the build passes: `xcodebuild` can pass and write nothing, and a package can't
   tell an app built just now from an earlier one. It takes the folder's lock
   first, and holds it while `--run`'s command runs, or a second build would
-  remove the programs under the first one's check. That command is started with
-  `8>&-`, so what it leaves running holds nothing up. So is `lsregister`, asked while
-  the project's lock is held, which the same build takes again: MEASURED (a stand-in
-  that left a process running), `rk_lock` then refused the build as one that would
-  wait for itself.
+  remove the programs under the first one's check. Only `xcodegen` and `xcodebuild`, which
+  write in the folder, are handed the lock: that command and `lsregister` aren't, so what
+  they leave running holds nothing up, this very build's next turn at the project's lock
+  least of all.
 - The Xcode project is made in a folder of its own and looked at first, since
   XcodeGen removes the old one before it writes, under a build that may be reading
   it. Never through its `--use-cache`, which MEASURED (2.45.4) keeps a project
@@ -1117,7 +1092,7 @@ says how in its README commit.
   outside the app's folder is written from where the project is, so the two
   differ. Each is held to its own last time. A folder of links in place of the
   second would look for `../Shared` beside itself, and not find it.
-- Whose build a product is, its record says (`rk_made`, in `lock.sh`), which every
+- Whose build a product is, its record says (`BuildRecord`), which every
   build of the kit's writes: emptied before the product is touched, and naming the
   `bin/package` run, or none, once it has passed. `bin/package` holds each artifact
   to it twice: once the jobs have ended, and again after the copy, where a record
@@ -1167,19 +1142,21 @@ says how in its README commit.
   long one is more than a command takes, and a pass is read from the reading's
   last line, not from `osascript`'s status. Whatever stops the check is said as
   that, never as a mistake in the app's script. `scripts/xcode-build` names it
-  what the project takes from beside the app's folder, by `scripts/xcode-outside`,
+  what the project takes from beside the app's folder (`Outside`),
   so it runs once the project is made.
-- `test/xcode-app-spec` alone runs the real `xcodebuild`, `xcodegen` and
-  `lsregister`, and `test/xcode-build-spec`'s stand-ins are held to nothing else:
-  a case about what one of them does goes there.
-- `rk_after_build` runs once `rk_side_by_side` has returned with every job
+- A package's jobs are its app's shell's (`AppJobs`), since `rk_build` is a function
+  only that shell has, and a gate or a job is to see what the app's script exported. The
+  program watches them, and one that is stopped ends only once every job has.
+- A package asks for its signing in `PackageSigning` alone, which asks the `rkp_sign_`
+  functions of `package-core.sh`: signing itself is shell still.
+- `rk_after_build` runs once every job has
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and
   the step, a smoke run that measures the machine say, gets it unloaded. It
   is called in a subshell under `set -e`, its status read with `set +e`
   around it and handed on as the packaging's own, and it learns of the
   helper only through `RK_UPDATE_BUILT`, exported, never the core's own
-  names. `test/package-helper-after-spec` proves the two builds still overlap without a
+  names. `PackageRunTests` proves that builds still overlap without a
   clock: each waits to see the other start.
 - `bin/package` reads the commit and the files once before it builds and once
   just before the signing, never between or later: the second read comes after
@@ -1198,7 +1175,7 @@ says how in its README commit.
   package to be signed with the release identity is held to it as a release is,
   or an approval is spent on a build marked otherwise. One that began with changes
   isn't: `APP update --local` installs work in progress that way, and a pinned
-  installer takes no ad hoc build. `test/package-tree-spec` holds each way it ends.
+  installer takes no ad hoc build. `PackageRunTests` holds each way it ends.
 - Whether a checkout is behind `origin` is asked in `checkout-current.sh` alone,
   for a package and a push. Its fetch runs in a session of its own, under perl:
   with no terminal there, neither git nor ssh can stop to ask for anything, and
@@ -1230,8 +1207,6 @@ says how in its README commit.
   the README holds the app to a job for every path, phony targets and its
   builds' variables in `RK_GATE_VARIABLES`, each of which shipped an earlier
   build as this commit's when missing.
-  `test/package-jobs-run-spec` holds each, a job and `rk_build` overlapping as
-  the app's build and the helper's do.
 - The preflight runs once a release: `bin/release` runs `bin/package
   --preflight`, then starts `bin/package` from a `sh` of its own with
   `RK_RELEASE_RUN` naming that one's process id, and that run skips the preflight only when the id is its
@@ -1337,11 +1312,9 @@ says how in its README commit.
   settings that choose among them. Only a run whose every check passed keeps one,
   and one that fails on a kept build drops it. A spec that keeps one shows that a
   changed source and a changed setting each name another build.
-- `vendor-update-spec` builds `releasekit-update` with the real swift, cold, once
+- `WholeAppTests` builds `releasekit-update` with the real swift, cold, once
   for each architecture, every run: a change to any file here would build it cold
-  anyway, so nothing is kept between runs. A call of `swift build` starts some
-  thirty programs even with nothing to do, MEASURED (Xcode 27.3, Swift 6.4.4), so the
-  packaging that `update --local` runs takes the slices the first one built.
+  anyway, so nothing is kept between runs.
   `forwarder-swift-spec` builds the same source offline too, after `ReleaseForward`'s
   and in the same folder, which had nothing of it until then, and keeps both builds
   between runs (above).

@@ -57,9 +57,17 @@ rkcc_commits() { if (( $1 == 1 )); then printf '1 commit'; else printf '%s commi
 rkcc_is_test() {
   [[ -n "${RK_SANDBOX:-}" ]] || return 1
   [[ "$1" == push ]] || return 0
-  # shellcheck source=SCRIPTDIR/xcode-components.sh
-  . "${BASH_SOURCE[0]%/*}/xcode-components.sh"
-  rkx_home_stamps
+  # A sandbox is a HOME that isn't this account's own, which comes from the
+  # password database (git-credentials.sh says why only such a name is expanded).
+  local rkcc_real="${RK_REAL_HOME:-}" rkcc_user
+  if [[ -z "$rkcc_real" ]]; then
+    rkcc_user="$(id -un 2>/dev/null)" || rkcc_user=""
+    case "$rkcc_user" in
+      '' | -* | *[!A-Za-z0-9._-]*) ;;
+      *[!0-9]*) eval "rkcc_real=~$rkcc_user" ;;
+    esac
+  fi
+  [[ "$rkcc_real" == /* && -d "$rkcc_real" && -d "$HOME" && ! "$HOME" -ef "$rkcc_real" ]]
 }
 
 # What rk_ask asks: each always says something, so silence is no answer.

@@ -607,7 +607,7 @@ st_moved="$(rkt_tool listed '%N %HT %Y' "$scratch/moves/real")"
 
 # The sample's archive with a second binary, sample-update, in $helper_archive,
 # and its installer with that as a helper, in helper.sh. What bin/package makes of
-# a helper is test/package-helper-build-spec's.
+# a helper is PackageRunTests'.
 st_helper_setup() {
   mkdir "$scratch/helper"
   tar -xzf "$sample_archive" -C "$scratch/helper"

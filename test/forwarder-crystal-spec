@@ -14,8 +14,6 @@ if ! command -v crystal >/dev/null 2>&1; then
   echo "forwarder-crystal-spec: crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal" >&2
   exit 1
 fi
-# The vendoring is a fork's (lib/vendor-in-fork.sh), which /bin/bash alone can make.
-[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-crystal-spec.XXXXXX")"
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -35,16 +33,7 @@ rkt_check "with no crystal on PATH this spec fails, saying so" \
   eval 'test "$rkt_status" = 1 && rkt_says "crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal"'
 
 app="$rkt_tmp/app"
-# In a shell of its own, which takes the file tools' functions with it.
-(
-  # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
-  . "$here/lib/vendor-in-fork.sh"
-  rkt_vendor_start
-  rkt_fresh_app "$app"
-  rkt_vendor "$app" v0.0.0
-  [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
-  exit "$rkt_status"
-)
+vendored_app "$app"
 mkdir -p "$app/tool/src"
 cp "$here/fixtures/forwarder/forward.cr" "$app/tool/src/example-tool.cr"
 # The program, and how its build ended.

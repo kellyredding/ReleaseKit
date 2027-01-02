@@ -4,7 +4,7 @@
 # files it reads, each read as Swift makes it and parsed, never run; the line it
 # names; each mark it refuses, and the string left unmarked; and what it says
 # when it can't run, or finds nothing. It needs macOS alone, no node and no
-# Xcode. xcode-build-spec holds xcode-build to running it. A run of osascript is
+# Xcode. XcodeTests holds xcode-build to running it. A run of osascript is
 # what takes the time, so the cases that are one app file each share one run.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

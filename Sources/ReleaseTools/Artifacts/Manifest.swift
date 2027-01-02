@@ -12,6 +12,8 @@ struct Manifest: Equatable {
 
     // MARK: - Writing one
 
+    init(fields: [Named], bundles: [Bundle] = []) { (self.fields, self.bundles) = (fields, bundles) }
+
     static func json(_ text: String) -> String {
         "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n") + "\""
     }

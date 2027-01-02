@@ -4,7 +4,7 @@
 # script, a Makefile and a CI file; clean-env seen through variables; which
 # files are read; the mark that leaves a line out; and what each refusal says.
 # Then this repository held to it. Nothing here builds: every case is text.
-# test/vendor-own-spec holds bin/check to running it.
+# VendorTests holds bin/check to running it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-build-lines-spec.XXXXXX")"
@@ -403,6 +403,6 @@ echo "build-lines: this repository"
 rkt_run "$rkt_root" scripts/build-lines .
 rkt_check "each build line of its own behind clean-env" passes
 rkt_run "$rkt_root" scripts/build-lines --list .
-rkt_check "...releasekit-update's among those it sees" rkt_says "scripts/package-core.sh:"
+rkt_check "...the program's among those it sees" rkt_says "scripts/program-build:"
 
 rkt_done build-lines-spec

@@ -6,10 +6,10 @@
 # test/installer's lines and the vendored check. Compared with fixtures/compat
 # (RKT_WRITE_GOLDEN=DIR writes there instead). The setup is lib/compat-setup.sh;
 # the app with fetch=curl is made here, for these cases alone. The archive is a
-# whole bin/package (lib/compat-in-shell.sh), and each installer is a bash of its
-# own, both with their tools as functions; codesign answers as the real one does
+# whole bin/package's, and each installer is a bash of its
+# own, with its tools as functions; codesign answers as the real one does
 # of an ad hoc signature, but for the unpinned refusal, which asks the real one.
-# out is lib/compat-in-shell.sh's to read, rkt_in_shell_given lib/in-shell.sh's.
+# rkt_in_shell_given is lib/in-shell.sh's.
 # shellcheck disable=SC2034,SC2154
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -30,27 +30,16 @@ rkt_sample_app "$rkt_tmp/snapshot" "$curl_app" "$(printf 'hardened_runtime=bundl
 printf '%s\n' "${installer_lines[@]}" >>"$curl_app/install.app.sh"
 "$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
 
-out="$rkt_tmp/dist"
 export RKT_HOOKS="$rkt_tmp/hooks.log"
-# shellcheck source=SCRIPTDIR/lib/compat-in-shell.sh
-. "$here/lib/compat-in-shell.sh"
 
 echo "compat: an app on 0.5's settings, installing"
 
-# The archive the installers install, packaged as compat-package-spec packages
-# it, its output compared there. bin/sample-tool alone is a real program, signed
-# ad hoc by the real codesign: the installer test runs it, and it is the first
-# thing the unpinned installer reads.
-cat >>"$rkt_package_tools" <<'EOF'
-/usr/bin/tar() {
-  local rkt_stage="${@: -2:1}/${@: -1}"
-  cp /usr/bin/true "$rkt_stage/bin/sample-tool"
-  command /usr/bin/codesign --force --sign - "$rkt_stage/bin/sample-tool" 2>/dev/null
-  command /usr/bin/tar "$@"
-}
-EOF
-package_in_shell
+# The archive the installers install.
+rkt_run "$app" bin/package --local --sign adhoc --out "$rkt_tmp/dist"
 [ "$rkt_status" = 0 ] || { cat "$rkt_tmp/out" >&2; echo "  FAIL  the sample's package for the installer runs" >&2; exit 1; }
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+rkt_in_shell_start
 
 # What each installer's bash loads before it: the file tools, its fakes read as
 # functions, no process to find running, and codesign as the fake on PATH says,

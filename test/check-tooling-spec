@@ -3,16 +3,11 @@
 # What an app's own checks share: bin/keychain-list-guard around a command;
 # scripts/sandbox-home.sh, a test's sandbox HOME and its guard, under set -e and
 # without, reading this machine's list and nothing more, and clearing its
-# installed key and approval sources but no setting of the app's;
-# bin/install-test, what it packages, what it hands the installer test, packaged
-# by it or a ready archive (RK_INSTALL_TEST_ARCHIVE), and how it ends; and
+# installed key and approval sources but no setting of the app's; and
 # releasekit.mk's targets under macOS's make.
 #
 # Each script is a bash of its own, with its tools as functions
-# (lib/in-shell.sh) and a keychain search list in a file. What
-# bin/install-test runs are stand-ins that note what they were given: its real
-# runs, on a real archive, are package-jobs-record-spec's and
-# ReleaseRunTests'.
+# (lib/in-shell.sh) and a keychain search list in a file.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"
@@ -177,159 +172,6 @@ rkt_run "$rkt_tmp" env HOME="$rkt_real_home" RK_KEY_SOURCE_PATH=/elsewhere/key-s
   "$rkt_tmp/settings-home" 'echo "$HOME ${RK_KEY_SOURCE_PATH-unset} ${RK_APPROVAL_SOURCE_PATH-unset} ${RK_SIGNING_WAIT-unset}"'
 rkt_check "the sandbox: this machine's key and approval sources unset, an app's own setting kept, the guard passing this machine's list" \
   eval 'test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$rkt_tmp/settings-home unset unset 5"'
-
-echo "bin/install-test"
-
-# An app with the kit's script in its place, and the two programs it runs, one
-# file under both names, which notes each word it is given, a line each.
-app="$rkt_tmp/app"
-kit="$app/vendor/ReleaseKit"
-mkdir -p "$app/bin" "$kit/bin" "$kit/scripts" "$kit/test"
-cp "$rkt_root/bin/install-test" "$kit/bin/install-test"
-for name in sandbox-home settings gates ended; do cp "$rkt_root/scripts/$name.sh" "$kit/scripts/$name.sh"; done
-echo "the app's installer" >"$app/install.sh"
-cat >"$app/bin/package" <<'EOF'
-#!/bin/dash
-# As bin/package, RKT_PACKAGES: one archive, the default, two, none or fails;
-# changes: one, and the keychain search list with it.
-# As test/installer, it ends with RKT_INSTALLER_STATUS.
-name="${0##*/}"
-{
-  echo "$name"
-  case "$HOME" in "$TMPDIR"/releasekit-install-test.*/home) echo "in a sandbox, marked ${RK_SANDBOX-no}" ;; esac
-  [ "${RK_INSTALL_TEST_RUN-}" != "$PPID" ] || echo "told it is the install test's"
-  [ -z "${RK_INSTALL_TEST_GATES_LATER-}" ] || echo "gates later: ${RK_INSTALL_TEST_GATES_LATER##*/}"
-  [ $# = 0 ] || printf '<%s>\n' "$@"
-} >>"$RKT_CALLS"
-[ "$name" = package ] || exit "${RKT_INSTALLER_STATUS:-0}"
-while [ "$1" != --out ]; do shift; done
-mkdir -p "$2"
-[ "${RKT_PACKAGES:-one}" != none ] || exit 0
-echo "an archive" >"$2/example-tool.tar.gz"
-case "${RKT_PACKAGES:-one}" in
-  two) echo "another" >"$2/other.tar.gz" ;;
-  fails) echo "the build failed"; exit 7 ;;
-  changes) : >"$RKT_LIST" ;;
-esac
-EOF
-chmod +x "$app/bin/package"
-ln "$app/bin/package" "$kit/test/installer"
-calls="$rkt_tmp/calls"
-tree="$(printf '%040d' 1)"
-{
-  printf 'export RKT_CALLS=%q RKT_LIST=%q RK_REAL_HOME=%q\n' "$calls" "$list" "$home"
-  cat "$rkt_tmp/stand-ins.sh"
-  # By its folder, which is where it takes itself to be by a bare $0.
-  printf 'git() { echo %s; }\ncd %q\n' "$tree" "$kit/bin"
-} >"$rkt_tmp/install-test.sh"
-# Usage: install_tests [NAME=VALUE]... [-- ARG...]
-install_tests() {
-  : >"$calls"
-  reset_list
-  {
-    while [ $# -gt 0 ] && [ "$1" != -- ]; do printf 'export %s=%q\n' "${1%%=*}" "${1#*=}"; shift; done
-    cat "$rkt_tmp/install-test.sh"
-  } >"$rkt_tmp/case.sh"
-  [ $# -eq 0 ] || shift
-  rkt_in_shell "$BASH" "$home" /usr/bin:/bin "$rkt_tmp/case.sh" "$kit/bin/install-test" "$@"
-}
-# What was called, the folder it made under TMPDIR as TEMP.
-called() {
-  local said
-  said="$(<"$calls")"
-  [[ ! "$said" =~ releasekit-install-test\.[A-Za-z0-9]+ ]] || said="${said//"$rkt_tmp/tmp/${BASH_REMATCH[0]}"/TEMP}"
-  test "$said" = "$1" || { printf '%s\n' "$said" | sed 's/^/        /' >&2; return 1; }
-}
-left_nothing() {
-  local folder
-  for folder in "$rkt_tmp"/tmp/releasekit-install-test.*; do [ ! -e "$folder" ] || { echo "        left: $folder" >&2; return 1; }; done
-}
-packaged="package
-in a sandbox, marked 1
-told it is the install test's
-<--local>
-<--sign>
-<adhoc>
-<--out>
-<TEMP/dist>"
-# Usage: installed ARCHIVE [WORD]...: the installer test's words after these.
-installed() {
-  printf '%s\n' installer "in a sandbox, marked 1" ${told:+"$told"} "<--install-sh>" "<$app/install.sh>" "<--archive>" "<$1>" "<--pass>" "<--no-register>"
-  shift
-  printf '<%s>\n' "$@"
-}
-ready="$rkt_tmp/ready.tar.gz"
-echo "a signed archive" >"$ready"
-
-told="told it is the install test's"
-echo 'RK_TOOL="example-tool"' >"$app/install.app.sh"
-install_tests -- --expect ".example-tool/a file" --version-cmd .local/bin/example-tool
-rkt_check "packages the app ad hoc, in a sandbox, then hands the installer test that archive, the sandbox flag and the app's own arguments" \
-  called "$packaged"$'\n'"$(installed TEMP/dist/example-tool.tar.gz --expect ".example-tool/a file" --version-cmd .local/bin/example-tool)"
-rkt_check "passes, with no line from its own guard, this machine's list only read" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "keychain search list changed" && only_read'
-rkt_check "its folder under TMPDIR is gone after" left_nothing
-
-# A ready archive, as bin/release hands it the one it signed, for an app pinned
-# to a certificate. There is no bin/package to start.
-told=""
-printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' 'RK_IDENTITY="Example Tool Release Signing"' >>"$app/install.app.sh"
-mv "$app/bin/package" "$rkt_tmp/held-package"
-install_tests RK_INSTALL_TEST_ARCHIVE="$ready" -- --expect .example-tool/bin/example-tool
-mv "$rkt_tmp/held-package" "$app/bin/package"
-rkt_check "a ready archive, the app pinned: nothing packaged, that archive tested, shown as its certificate's, by its name" \
-  called "$(installed "$ready" --certificate "$app/certificates/release.der" --authority "Example Tool Release Signing" --expect .example-tool/bin/example-tool)"
-rkt_check "a ready archive: passes, no line from the guard, its folder gone after" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "keychain search list changed" && left_nothing'
-rkt_check "a ready archive: left where it was, as it was" test "$(<"$ready")" = "a signed archive"
-install_tests RK_INSTALL_TEST_ARCHIVE="$ready" RKT_INSTALLER_STATUS=3
-rkt_check "an installer test that fails: its own status" eval 'test "$rkt_status" = 3 && left_nothing'
-install_tests RK_INSTALL_TEST_ARCHIVE="$rkt_tmp/nothing.tar.gz"
-rkt_check "a ready archive that isn't there: refused, exit 2, naming it, nothing run" \
-  eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "install-test: there is no archive at $rkt_tmp/nothing.tar.gz (RK_INSTALL_TEST_ARCHIVE)"'
-
-# The first half alone: the archive into a folder of this run's, no installer
-# test, and the file for the package's gates handed on.
-told="told it is the install test's"
-ahead="$rkt_tmp/ahead"
-install_tests RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later" -- --archive-only "$ahead"
-rkt_check "--archive-only: packages into that folder and runs no installer test, its gates' file handed on" \
-  eval 'test "$rkt_status" = 0 -a -f "$ahead/example-tool.tar.gz" && left_nothing && called "package
-in a sandbox, marked 1
-told it is the install test'"'"'s
-gates later: later
-<--local>
-<--sign>
-<adhoc>
-<--out>
-<$ahead>"'
-install_tests -- --archive-only "$ahead"
-rkt_check "...a folder that holds an archive already: refused, exit 2, nothing packaged" \
-  eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "holds an archive already"'
-install_tests -- --archive-only "$ahead.new" --expect .example-tool/bin/example-tool
-rkt_check "...with the installer test's words, which it would pass over: refused" \
-  eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "and nothing else"'
-install_tests RK_INSTALL_TEST_ARCHIVE="$ready" -- --archive-only "$ahead.new"
-rkt_check "...with a ready archive too: refused" \
-  eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "not both"'
-install_tests RK_INSTALL_TEST_GATES_LATER="$rkt_tmp/later"
-rkt_check "gates set aside with no --archive-only would never run: refused, nothing packaged" \
-  eval 'test "$rkt_status" = 2 && test ! -s "$calls" && rkt_says "goes with --archive-only"'
-
-install_tests RKT_PACKAGES=fails
-rkt_check "a package script that fails: its own status, nothing installed" \
-  eval 'test "$rkt_status" = 7 && rkt_says "the build failed" && called "$packaged" && left_nothing'
-for many in none:0 two:2; do
-  install_tests RKT_PACKAGES="${many%:*}"
-  rkt_check "a package script that writes ${many%:*}: refused, nothing installed" \
-    eval 'test "$rkt_status" = 1 && rkt_says "install-test: bin/package wrote ${many#*:} archives, not one" && called "$packaged"'
-done
-install_tests RKT_PACKAGES=changes
-rkt_check "this machine's list changed as it ran: fails, though the installer test passed" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$guard_says" && rkt_not_says "archives, not one"'
-
-rkt_check "README.md says how the install test comes apart, and what heeds the gates' file" \
-  eval 'text="$(<"$rkt_root/README.md")"; [[ "$text" == *"--archive-only DIR"* && "$text" == *"RK_INSTALL_TEST_GATES_LATER"* ]]'
 
 echo "releasekit.mk"
 

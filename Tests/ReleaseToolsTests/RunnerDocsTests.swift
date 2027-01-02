@@ -1,7 +1,7 @@
 import XCTest
 @testable import ReleaseTools
 
-/// What README.md, MAINTAINING.md and bin/vendor are held to about the runner, the limit and what runs on them.
+/// What README.md, MAINTAINING.md and what an app is given are held to about the runner, the limit and what runs on them.
 final class RunnerDocsTests: ToolsTestCase {
     /// The file's words, one space apart.
     private func words(_ file: String) throws -> String {
@@ -30,7 +30,7 @@ final class RunnerDocsTests: ToolsTestCase {
         XCTAssertFalse(readme.contains("as Gradle does where a task has no tests"))
         XCTAssertNil(readme.range(of: "--screen|limit off|screen running time", options: .regularExpression), "no second clock")
         try says("MAINTAINING.md", "`bin/two-stage` is the one printer of the `full check:` lines")
-        try says("bin/vendor", "bin/test-limit")
+        XCTAssertTrue(VendoredPaths.all.contains("bin/test-limit"))
         try says("README.md", "`bin/two-stage`, `bin/test-limit`")
         try says("MAINTAINING.md", "`bin/test-limit`")
     }
@@ -45,7 +45,7 @@ final class RunnerDocsTests: ToolsTestCase {
     }
 
     func testTheKitsOwnCheckIsNamedAndNoAppsIsGivenIt() throws {
-        for file in ["bin/vendor", "scripts/vendor-check.sh"] { XCTAssertFalse(try words(file).contains("kit-check"), file) }
+        XCTAssertFalse(VendoredPaths.all.contains("bin/kit-check"))
         try says("MAINTAINING.md", "1. `bin/kit-check` passes")
         try says("README.md", "`bin/kit-check` from the repository root runs everything")
     }

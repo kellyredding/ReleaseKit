@@ -70,6 +70,9 @@ rkah_take() {
   local rkah_count rkah_word
   rkah_asked=()
   IFS= read -r -d '' -u 180 rkah_count || rkah_gone
+  # MEASURED (/bin/bash 3.2): a Ctrl-C during the read can cost it a character. The
+  # program is ending by it then, and so does this.
+  case "$rkah_count" in '' | *[!0-9]*) rkah_gone ;; esac
   while [ "$rkah_count" -gt 0 ]; do
     IFS= read -r -d '' -u 180 rkah_word || rkah_gone
     rkah_asked+=("$rkah_word")

@@ -1,22 +1,12 @@
 #!/usr/bin/env bash
-# Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: that
-# tag's or commit's scripts/, test/installer,
-# test/forwarder, test/saved-env, bin/side-by-side, bin/keychain-list-guard, bin/install-test,
-# bin/full-check, bin/two-stage, bin/test-limit, bin/spec-split, bin/clean-env, releasekit.mk (the app's
-# Makefile's targets), releasekit-xcode.mk (the Makefile of an app built with
-# Xcode), Lint/rules, Lint/rule-tests and Lint/Canary, Package.swift and
-# Sources/ (ReleaseUpdate's source, which bin/package builds
-# releasekit-update from, ReleaseForward's, which a Swift app links, and that of
-# the kit's own program, which scripts/program.sh builds) into
-# APP/vendor/ReleaseKit/, with VERSION holding the
-# tag (or the word main) and, on its second line, the commit, and SHA256SUMS
-# every file's checksum, and writes vendor/ReleaseKit/bin/check for the app's
-# own checks. Nothing is fetched while the app builds. It runs only from a
-# clean checkout at that very commit, since which paths a release vendors is
-# its own. A commit of main is named by its full sha, and must be on the
-# checkout's origin/main, so the commit VERSION names is one anyone can fetch.
-# Last, it names each line of the app's that bin/check will refuse for starting
-# a build without clean-env: they are the app's to fix, the copy in place.
+# Vendors a tagged ReleaseKit, or an untagged commit of main, into an app: the
+# paths VendoredPaths lists (Sources/ReleaseTools/Vendoring/Assembly.swift), at
+# that tag or commit, into APP/vendor/ReleaseKit/, with VERSION holding the tag
+# (or the word main) and, on its second line, the commit, and SHA256SUMS every
+# file's checksum, and writes vendor/ReleaseKit/bin/check for the app's own
+# checks. It runs only from a clean checkout at that very commit, since which
+# paths a release vendors is its own. A commit of main is named by its full sha,
+# and must be on the checkout's origin/main.
 #
 # What it does with the installer follows the app's releasekit.conf:
 #
@@ -35,110 +25,8 @@
 #
 # Usage: bin/vendor APP vX.Y.Z|COMMIT
 set -euo pipefail
-
-root="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck source=SCRIPTDIR/../scripts/ended.sh
-. "$root/scripts/ended.sh"
-rkvd_die() { echo "bin/vendor: $*" >&2; exit 1; }
-[[ $# -eq 2 ]] || { echo "usage: bin/vendor APP vX.Y.Z|COMMIT" >&2; exit 2; }
-app="$1"
-tag="$2"
-
-if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  rkvd_on_main=false
-elif [[ "$tag" =~ ^[0-9a-f]{40}$ ]]; then
-  rkvd_on_main=true
-else
-  rkvd_die "'$tag' is not a release tag like v1.2.3, nor the full sha of a commit of main."
-fi
-[[ -z "$(git -C "$root" status --porcelain)" ]] \
-  || rkvd_die "this ReleaseKit checkout has changes; vendor from a clean tree."
-rkvd_at="$(git -C "$root" describe --tags --exact-match HEAD 2>/dev/null || true)"
-rkvd_head="$(git -C "$root" rev-parse --short HEAD)"
-# The checkout is the tag or the commit: which paths to take is this
-# bin/vendor's own knowledge, so a checkout at another would take that one's.
-if [[ "$rkvd_on_main" == false ]]; then
-  git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null \
-    || rkvd_die "this ReleaseKit checkout has no tag $tag."
-  rkvd_commit="$(git -C "$root" rev-parse "$tag^{commit}")"
-  rkvd_name="$tag"
-  [[ "$(git -C "$root" rev-parse HEAD)" == "$rkvd_commit" ]] \
-    || rkvd_die "this ReleaseKit checkout is at ${rkvd_at:+$rkvd_at, }$rkvd_head, not $tag ($(git -C "$root" rev-parse --short "$rkvd_commit")), so it would vendor another release's files; check out $tag here (git checkout $tag), then vendor again."
-else
-  git -C "$root" rev-parse -q --verify "$tag^{commit}" >/dev/null \
-    || rkvd_die "this ReleaseKit checkout has no commit $tag."
-  rkvd_commit="$tag"
-  rkvd_name=main
-  # Untagged, so VERSION says main: only a commit main holds, and one pushed.
-  git -C "$root" merge-base --is-ancestor "$tag" refs/remotes/origin/main 2>/dev/null \
-    || rkvd_die "${tag:0:12} is not on this checkout's origin/main: vendor only a commit of main that is pushed (git fetch origin, then check it out)."
-  [[ "$(git -C "$root" rev-parse HEAD)" == "$rkvd_commit" ]] \
-    || rkvd_die "this ReleaseKit checkout is at ${rkvd_at:+$rkvd_at, }$rkvd_head, not main's ${tag:0:12}, so it would vendor another commit's files; check out that commit here (git checkout $tag), then vendor again."
-fi
-[[ -d "$app" ]] || rkvd_die "no app checkout at $app."
-app="$(cd "$app" && pwd)"
-[[ "$app" != "$root" ]] || rkvd_die "an app vendors ReleaseKit, not ReleaseKit itself."
-
-stage="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-vendor.XXXXXX")"
-# shellcheck disable=SC2016 # expanded as it ends
-rk_on_exit 'rm -rf "${stage:?}"'
-vendored="$stage/ReleaseKit"
-mkdir -p "$vendored/bin"
-# The paths this release vendors, from the list its own bin/check holds a
-# copy to. Some came after the first tags, and git archive refuses a path a
-# tag lacks.
-rkvd_paths=()
-while IFS= read -r rkvd_path; do rkvd_paths+=("$rkvd_path"); done \
-  < <(bash "$root/scripts/vendor-check.sh" paths | xargs git -C "$root" ls-tree --name-only "$rkvd_commit" --)
-# With no path at all, git archive would take the whole tree.
-[[ "${#rkvd_paths[@]}" -gt 0 ]] || rkvd_die "couldn't read what ReleaseKit $tag vendors."
-git -C "$root" archive "$rkvd_commit" "${rkvd_paths[@]}" | tar -x -C "$vendored"
-printf '%s\n%s\n' "$rkvd_name" "$rkvd_commit" > "$vendored/VERSION"
-
-# The tag's own reading of releasekit.conf, which refuses what it doesn't know.
-settings="$(bash "$vendored/scripts/vendor-check.sh" settings "$app")" || exit
-installer="$(sed -n 's/^installer=//p' <<<"$settings")"
-wrappers=(check)
-if [[ "$installer" == assembled ]]; then
-  [[ -f "$app/install.app.sh" ]] \
-    || rkvd_die "$app has no install.app.sh, the app's half of an assembled install.sh. An app that keeps its own install.sh says installer=own in releasekit.conf (README.md)."
-  wrappers+=(assemble)
-else
-  rm -f "${vendored:?}/scripts/install-core.sh"
-  [[ ! -f "$app/scripts/check-disclosure.app.sh" ]] || wrappers+=(assemble)
-fi
-
-for rkvd_wrapper in "${wrappers[@]}"; do
-  # shellcheck disable=SC2016 # expanded by the wrapper, not here
-  {
-    printf '%s\n' \
-      '#!/usr/bin/env bash' \
-      "# Written by ReleaseKit's bin/vendor: scripts/vendor-check.sh $rkvd_wrapper, for this app." \
-      'set -euo pipefail' \
-      'vendored="$(cd "$(dirname "$0")/.." && pwd)"' \
-      "exec bash \"\$vendored/scripts/vendor-check.sh\" $rkvd_wrapper \"\$(cd \"\$vendored/../..\" && pwd)\""
-  } > "$vendored/bin/$rkvd_wrapper"
-  chmod 755 "$vendored/bin/$rkvd_wrapper"
-done
-
-(cd "$vendored" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 --) \
-  > "$stage/SHA256SUMS"
-mv "$stage/SHA256SUMS" "$vendored/SHA256SUMS"
-
-mkdir -p "$app/vendor"
-rm -rf "${app:?}/vendor/ReleaseKit"
-mv "$vendored" "$app/vendor/ReleaseKit"
-[[ ! -f "$app/vendor/ReleaseKit/bin/assemble" ]] || "$app/vendor/ReleaseKit/bin/assemble"
-bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" hooks "$app" >"$stage/hooks"
-bash "$app/vendor/ReleaseKit/scripts/vendor-check.sh" copy "$app"
-rkvd_said="$tag"
-[[ "$rkvd_on_main" == false ]] || rkvd_said="main at ${tag:0:12}"
-echo "bin/vendor: vendored ReleaseKit $rkvd_said into $app/vendor/ReleaseKit (installer=$installer)"
-if ! bash "$app/vendor/ReleaseKit/scripts/build-lines" "$app" >"$stage/lines" && [[ -s "$stage/lines" ]]; then
-  sed 's/^/bin\/vendor: /' "$stage/lines" >&2
-  echo "bin/vendor: vendor/ReleaseKit/bin/check fails until each line above is fixed." >&2
-fi
-while IFS= read -r rkvd_hook; do
-  echo "bin/vendor: .githooks/$rkvd_hook isn't one of ReleaseKit's hooks: vendor/ReleaseKit/bin/check fails until it is gone." >&2
-done < "$stage/hooks"
-rk_done
+rkvd_kit="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=SCRIPTDIR/../scripts/program.sh
+. "$rkvd_kit/scripts/program.sh"
+rk_program "" "$rkvd_kit" || exit 1
+exec "$rk_program_at" vendor "$rkvd_kit" "$@"

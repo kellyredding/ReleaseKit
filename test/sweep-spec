@@ -9,7 +9,9 @@
 # Its parts run side by side (rkt_parts), each this spec again with RKT_PART
 # naming it, with an app of its own.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="${0%/*}"
+[[ "$0" == */* ]] || here=.
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sweep-spec.XXXXXX")"
 # The process group of a sweep to be signalled, until it has ended.
 group=""
@@ -19,8 +21,24 @@ trap '[ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null || true; rm -rf "${
 # shellcheck source=SCRIPTDIR/lib/waits.sh
 . "$here/lib/waits.sh"
 
-# What every part reads: the sample app, and the stand-ins, one program under
-# each name so that macOS looks at it once.
+# The app of a part that needs no more than the sweep's own files, but for its
+# bin/package: made once, and copied by each such part (small_app). Its
+# Makefile's recipe is releasekit.mk's.
+small_template() {
+  local at="$RKT_SWEEP_SHARED/small"
+  local scripts="$at/vendor/ReleaseKit/scripts"
+  mkdir -p "$at/bin" "$scripts" "$at/Sources/App" "$at/Tests/AppTests" "$at/Other"
+  cp -R "$rkt_root/Lint" "$at/vendor/ReleaseKit/Lint"
+  cp "$rkt_root/scripts/sweep" "$rkt_root/scripts/ended.sh" "$scripts/"
+  echo v0.0.0 >"$at/vendor/ReleaseKit/VERSION"
+  printf '%s\n' 'releasekit-sweep:' '	@vendor/ReleaseKit/scripts/sweep $(RK_SWEEP_FOLDERS)' >"$at/Makefile"
+  echo 'let answer = 42' >"$at/Sources/App/Main.swift"
+  echo 'let answer = 42' >"$at/Tests/AppTests/MainTests.swift"
+  rkt_git -C "$at" init -q
+}
+
+# What every part reads: the sample app, the small one, and the stand-ins, one
+# program under each name so that macOS looks at it once.
 if [ -z "${RKT_SWEEP_SHARED:-}" ]; then
   export RKT_SWEEP_SHARED="$rkt_tmp/shared"
   mkdir -p "$RKT_SWEEP_SHARED/bin" "$RKT_SWEEP_SHARED/slow-rm" "$RKT_SWEEP_SHARED/early" "$RKT_SWEEP_SHARED/compiler" "$rkt_tmp/tools"
@@ -40,7 +58,7 @@ if [ -z "${RKT_SWEEP_SHARED:-}" ]; then
   RKT_RM="$(command -v rm)"
   RKT_REAL_AST_GREP="$(command -v ast-grep)"
   export RKT_RM RKT_REAL_AST_GREP
-  cat >"$RKT_SWEEP_SHARED/bin/ast-grep" <<'EOF'
+  IFS= read -r -d '' stand_in <<'EOF' || true
 #!/bin/bash
 case "${0##*/}" in
   # The real one, but for what RKT_AST_GREP says it does. The sweep of the app's
@@ -53,7 +71,9 @@ case "${0##*/}" in
       idle) ! $inspects || exit 0 ;;
       crashes) ! $inspects || exit 134 ;;
       untested) [ "$1" != test ] || exit 0 ;;
-      holds) ! $inspects || { echo reading 1<>"$RKT_WORD"; exec sleep 600; } ;;
+      # Read on the fifo rm's waits on: this one is ended long before a word is
+      # put there, and a read starts no sleep.
+      holds) ! $inspects || { echo reading 1<>"$RKT_WORD"; read -r -t 600 _ <>"$RKT_GO_ON"; exit; } ;;
     esac
     exec "$RKT_REAL_AST_GREP" "$@"
     ;;
@@ -83,8 +103,10 @@ case "${0##*/}" in
   task-*) echo "canary: fixed: a stand-in says so" ;;
 esac
 EOF
+  printf '%s' "$stand_in" >"$RKT_SWEEP_SHARED/bin/ast-grep"
   chmod +x "$RKT_SWEEP_SHARED/bin/ast-grep"
-  for name in slow-rm/rm early/mktemp compiler/xcrun compiler/swift package; do ln "$RKT_SWEEP_SHARED/bin/ast-grep" "$RKT_SWEEP_SHARED/$name"; done
+  for name in slow-rm/rm early/mktemp compiler/xcrun compiler/swift; do ln "$RKT_SWEEP_SHARED/bin/ast-grep" "$RKT_SWEEP_SHARED/$name"; done
+  small_template
 fi
 
 if [ -z "${RKT_PART:-}" ]; then
@@ -102,20 +124,12 @@ tuple_shape='let r = await Task { () async -> (Int, Bool) in
     do { return (42, try await probe()) } catch { return (42, false) }
 }.value'
 
-# The app of a part that needs no more than the sweep's own files. Its
-# Makefile's recipe is releasekit.mk's.
 app="$rkt_tmp/app"
 kit="$app/vendor/ReleaseKit"
+# A part's own copy of the small app (small_template), its bin/package a stand-in.
 small_app() {
-  mkdir -p "$app/bin" "$kit/scripts" "$app/Sources/App" "$app/Tests/AppTests" "$app/Other"
-  cp -R "$rkt_root/Lint" "$kit/Lint"
-  cp "$rkt_root/scripts/sweep" "$rkt_root/scripts/ended.sh" "$kit/scripts/"
-  ln "$RKT_SWEEP_SHARED/package" "$app/bin/package"
-  echo v0.0.0 >"$kit/VERSION"
-  printf '%s\n' 'releasekit-sweep:' '	@vendor/ReleaseKit/scripts/sweep $(RK_SWEEP_FOLDERS)' >"$app/Makefile"
-  rkt_git -C "$app" init -q
-  swift_file Sources/App/Main.swift
-  swift_file Tests/AppTests/MainTests.swift
+  cp -R "$RKT_SWEEP_SHARED/small" "$app"
+  ln "$RKT_SWEEP_SHARED/bin/ast-grep" "$app/bin/package"
 }
 # A Swift file in the app holding TEXT. Usage: swift_file PATH [TEXT]
 swift_file() {
@@ -140,14 +154,20 @@ repository() {
   rkt_git -C "$app/$1" add -A
   rkt_git -C "$app/$1" commit -qm inside
 }
+# Whether a line of what the app's git holds at PATH starts with MODE.
+# Usage: kept_as MODE PATH
+kept_as() {
+  local held
+  held="$(git -C "$app" ls-files -s "$2")" || return 1
+  [[ $'\n'"$held" == *$'\n'"$1 "* ]]
+}
 
 part_reads() {
 small_app
 # A hook's GIT_DIR, for a repository that ignores a file with the shape, and each
 # of git's own settings of how a pathspec matches, set for every sweep here: git
 # refuses some of them together, and any one alone lists other files.
-mkdir -p "$rkt_tmp/loose/.git"
-rkt_git -C "$rkt_tmp/loose" init -q
+rkt_git init -q "$rkt_tmp/loose"
 printf 'Skipped.swift\n' >"$rkt_tmp/loose/.git/info/exclude"
 handed=(GIT_DIR="$rkt_tmp/loose/.git" GIT_GLOB_PATHSPECS=1 GIT_LITERAL_PATHSPECS=1 GIT_NOGLOB_PATHSPECS=1 GIT_ICASE_PATHSPECS=1)
 
@@ -219,7 +239,10 @@ swift_file Sources/Deep/Canary/More/Break.swift "$tuple_shape"
 swift_file Other/Canary/Only.swift
 swift_file Sources/App/Locked.swift "$var_shape"
 chmod 000 "$app/Sources/App/Locked.swift"
-perl -e 'print "let a = 1\n" x 400000' >"$app/Sources/App/Big.swift"
+# 400,000 lines, made in bash: a line, ten times over five times, then four of those.
+big=$'let a = 1\n'
+for _ in 1 2 3 4 5; do big="$big$big$big$big$big$big$big$big$big$big"; done
+printf '%s' "$big$big$big$big" >"$app/Sources/App/Big.swift"
 sweep Sources Other/Canary
 chmod 600 "$app/Sources/App/Locked.swift"
 rkt_check "the app's own code in a folder named Canary, at any depth: refused, naming each file" \
@@ -242,8 +265,7 @@ mkdir -p "$app/Two/Deep"
 cp -R "$app/One/Deep/Nested" "$app/Two/Deep/Sub"
 ln -s ../Other "$app/Two/Linked"
 rkt_git -C "$app" add Two/Deep/Sub Two/Linked 2>/dev/null
-rkt_check "(the app's git holds it as a submodule)" \
-  eval 'git -C "$app" ls-files -s Two/Deep/Sub | grep -q "^160000 "'
+rkt_check "(the app's git holds it as a submodule)" kept_as 160000 Two/Deep/Sub
 sweep Two
 rkt_check "a submodule in a folder: refused, naming it" refused "sweep: Two/Deep/Sub is a repository of its own"
 
@@ -255,8 +277,7 @@ ln -s ../Other "$app/Three/Shared"
 sweep Three
 rkt_check "a link to a folder, not in git: refused, naming it" refused "sweep: Three/Shared is a link to a folder"
 rkt_git -C "$app" add Three/Shared
-rkt_check "(the app's git holds it as a link)" \
-  eval 'git -C "$app" ls-files -s Three/Shared | grep -q "^120000 "'
+rkt_check "(the app's git holds it as a link)" kept_as 120000 Three/Shared
 sweep ./Three/
 rkt_check "a link to a folder, in git: refused, naming it" refused "sweep: Three/Shared is a link to a folder"
 
@@ -333,7 +354,12 @@ sweep Sources
 rkt_check "a rule leaving a folder out by an ignore of its own: refused, its file read by one rule alone" \
   unread Sources/App/Main.swift
 printf '%s\n' "$was" >"$rules/$rule.yml"
-sed -E -i '' 's/kind: (call_suffix|value_argument|constructor_suffix)$/kind: comment/' "$rules/task-closure-reassigned-var.yml"
+renamed=""
+while IFS= read -r line; do
+  [[ ! "$line" =~ kind:\ (call_suffix|value_argument|constructor_suffix)$ ]] || line="${line%kind: *}kind: comment"
+  renamed+="$line"$'\n'
+done <"$rules/task-closure-reassigned-var.yml"
+printf '%s' "$renamed" >"$rules/task-closure-reassigned-var.yml"
 sweep Sources
 rkt_check "the kinds a task's other forms match by renamed in the rule, its sample still found: refused by its tests" \
   refused "sweep: the rules don't pass their own tests"
@@ -475,9 +501,23 @@ echo "README: how an app takes the sweep and the canaries"
 readme="$(<"$rkt_root/README.md")"
 # The fenced blocks of README that name releasekit-canary, in LANGUAGE.
 readme_block() {
-  awk -v fence="\`\`\`$1" '$0 == fence { inside = 1; block = ""; next }
-    /^```$/ { if (inside && block ~ /releasekit-canary/) printf "%s", block; inside = 0; next }
-    inside { block = block $0 "\n" }' <<<"$readme"
+  local line inside="" block=""
+  while IFS= read -r line; do
+    if [ "$line" = "\`\`\`$1" ]; then
+      inside=1 block=""
+    elif [ "$line" = '```' ]; then
+      [[ -z "$inside" || "$block" != *releasekit-canary* ]] || printf '%s' "$block"
+      inside=""
+    elif [ -n "$inside" ]; then
+      block+="$line"$'\n'
+    fi
+  done <<<"$readme"
+}
+# TEXT, its lines joined by spaces and each run of spaces made one, in joined.
+# Usage: join_lines TEXT
+join_lines() {
+  joined="${1//$'\n'/ }"
+  while [[ "$joined" == *"  "* ]]; do joined="${joined//  / }"; done
 }
 # Usage: readme_has WORDS...: README holds each, its lines as they are.
 # shellcheck disable=SC2329 # run by rkt_check
@@ -495,7 +535,18 @@ rkt_check "README has bin/package's lines, naming ast-grep as a tool and both as
   test "$bash_lines" = 'RK_TOOLS="ast-grep"   # with any other tools it names
 RK_PACKAGE_GATES="releasekit-sweep releasekit-canary"'
 # README's words on this, its lines joined.
-section="$(awk '/^### Code Swift miscompiles$/ { inside = 1; next } /^### / { inside = 0 } inside' <<<"$readme" | tr '\n' ' ' | tr -s ' ')"
+section="" inside=""
+while IFS= read -r line; do
+  if [ "$line" = '### Code Swift miscompiles' ]; then
+    inside=1
+  elif [[ "$line" == '### '* ]]; then
+    inside=""
+  elif [ -n "$inside" ]; then
+    section+="$line"$'\n'
+  fi
+done <<<"$readme"
+join_lines "$section"
+section="$joined"
 # Usage: readme_says WORDS...: the section holds each.
 # shellcheck disable=SC2329 # run by rkt_check
 readme_says() {
@@ -528,7 +579,9 @@ rkt_check "README says what the canaries' exit status means" \
   readme_has "It exits 0 when each is fixed or affected"
 # MAINTAINING's words on the one variable asked about unnamed, its lines joined.
 # shellcheck disable=SC2034 # read by the eval'd check
-maintaining="$(tr '\n' ' ' <"$rkt_root/MAINTAINING.md" | tr -s ' ')"
+IFS= read -r -d '' maintaining <"$rkt_root/MAINTAINING.md" || true
+join_lines "$maintaining"
+maintaining="$joined"
 rkt_check "MAINTAINING: an app that names no gate variables still has the sweep's folders asked about" \
   eval '[[ "$maintaining" == *"An app that names none is still asked about \`RK_SWEEP_FOLDERS\`"* \
     && "$maintaining" != *"records as 0.7.0 did"* ]]'

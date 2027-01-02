@@ -14,8 +14,21 @@ rkt_default_gates="${rkt_default_gates-syntax}"
 
 rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
+# Apple's /usr/bin names only find the developer folder's tools and start them, a
+# program more at each call, and finding git so asks xcodebuild about the license in a
+# new HOME besides: so git, make, lipo and otool are the folder's own, linked in
+# $fakebin ahead of /usr/bin. make only where no case is about gates: a gate's record
+# holds which make it was, and those specs write one under one PATH and read it under
+# another.
+rkt_developer="$(/usr/bin/xcode-select -p 2>/dev/null)" || rkt_developer=""
+[ -n "${RKT_XCODE_GIT:-}" ] || [ ! -x "$rkt_developer/usr/bin/git" ] || RKT_XCODE_GIT="$rkt_developer/usr/bin/git"
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
+[ -n "$rkt_default_gates" ] || [ ! -x "$rkt_developer/usr/bin/gnumake" ] || ln -s "$rkt_developer/usr/bin/gnumake" "$fakebin/make"
+for rkt_name in lipo otool; do
+  [ ! -x "$rkt_developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/$rkt_name" ] ||
+    ln -s "$rkt_developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/$rkt_name" "$fakebin/$rkt_name"
+done
 # A swift that builds releasekit-update as a stand-in, a C program compiled for
 # the triple it is given (RKT_SWIFT_TRIPLE's instead, to build for another),
 # from RKT_SWIFT_SOURCE's file when a case names one, where Swift 6.4's build

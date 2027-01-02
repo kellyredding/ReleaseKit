@@ -3,7 +3,9 @@
 # The installer's core. bin/vendor assembles an app's install.sh from ended.sh,
 # its install.app.sh and this file, in that order, inside one { … }, so bash reads
 # all of it before running any: piped in, a cut-off download or a command
-# reading stdin would otherwise end the script partway through an install.
+# reading stdin would otherwise end the script partway through an install. The
+# bash that reads it then hands it to macOS's own, 3.2, which runs it everywhere,
+# however it was started, so nothing here or in install.app.sh needs a newer one.
 #
 # install.app.sh sets:
 #
@@ -574,8 +576,10 @@ rki_cleanup() {
 rk_on_exit rki_cleanup
 
 # This script, copied before anything can change the file it runs from. Piped
-# in, it has none, and its package isn't kept.
-if [[ -n "$rki_from" && -f "${BASH_SOURCE[0]:-}" ]]; then cp "${BASH_SOURCE[0]}" "$rki_work/rki-install.sh" 2>/dev/null || true; fi
+# in, it has none, and its package isn't kept. An assembled one is told its file by
+# the bash that handed it over.
+rki_self="${rki_self-${BASH_SOURCE[0]:-}}"
+if [[ -n "$rki_from" && -f "$rki_self" ]]; then cp "$rki_self" "$rki_work/rki-install.sh" 2>/dev/null || true; fi
 
 # --- Fetch -------------------------------------------------------------------
 

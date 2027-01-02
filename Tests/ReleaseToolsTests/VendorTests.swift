@@ -169,16 +169,22 @@ final class VendorTests: ToolsTestCase {
         let installer = text("install.sh")
         XCTAssertTrue(installer.hasPrefix("#!/usr/bin/env bash\n# Assembled from install.app.sh and ReleaseKit v0.0.0's install-core.sh\n"))
         XCTAssertEqual(installer.components(separatedBy: "\n{\n").count, 2)
-        XCTAssertTrue(installer.contains("\n{\nrki_fetch=gh   # releasekit.conf's fetch\n") && installer.hasSuffix("\n}\n") && !installer.contains("\nRK_RELEASE_SHA1="))
+        XCTAssertTrue(installer.contains("\nshift\nrki_fetch=gh   # releasekit.conf's fetch\n") && installer.hasSuffix("\nRELEASEKIT_INSTALL_SH\n}\n") && !installer.contains("\nRK_RELEASE_SHA1="))
         XCTAssertLessThan(try XCTUnwrap(installer.range(of: "RK_REPO=\"example/sample-tool\"")).lowerBound, try XCTUnwrap(installer.range(of: "rki_record=")).lowerBound)
         XCTAssertTrue(Files.isProgram("\(app)/install.sh"))
         for name in Assembly.hooks { XCTAssertTrue(Files.isProgram("\(app)/.githooks/\(name)")) }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: "\(app)/.githooks").sorted(), Assembly.hooks.sorted())
         try write("\(app)/pinned.sh", bytes: Assembly.installer(tag: "v0.0.0", fetch: "curl", pin: .init(certificate: "certificates/release.der", sha1: String(repeating: "A", count: 40)),
                                                                ended: try Files.read("\(copy)/scripts/ended.sh"), half: try Files.read("\(app)/install.app.sh"), core: try Files.read("\(copy)/scripts/install-core.sh")))
-        let lint = try XCTUnwrap(Programs.run(try XCTUnwrap(Programs.find("shellcheck", path: Repo.path)), ["--norc", "install.sh", "pinned.sh", "vendor/ReleaseKit/bin/check", "vendor/ReleaseKit/bin/assemble"], in: app))
+        // And of the text each hands over, which the linter takes for no script.
+        func handed(_ file: String) throws { try write("\(app)/handed-\(file)", "#!/bin/bash\n" + XCTUnwrap(text(file).components(separatedBy: "9<<'RELEASEKIT_INSTALL_SH'\n").last).components(separatedBy: "RELEASEKIT_INSTALL_SH\n")[0]) }
+        for file in ["install.sh", "pinned.sh"] { try handed(file) }
+        let lint = try XCTUnwrap(Programs.run(try XCTUnwrap(Programs.find("shellcheck", path: Repo.path)), ["--norc", "install.sh", "pinned.sh", "handed-install.sh", "handed-pinned.sh", "vendor/ReleaseKit/bin/check", "vendor/ReleaseKit/bin/assemble"], in: app))
         XCTAssertEqual(lint.status, 0, RawText.decode(lint.out))
-        unlink("\(app)/pinned.sh")
+        for file in ["pinned.sh", "handed-install.sh", "handed-pinned.sh"] { unlink("\(app)/\(file)") }
+        // A half that holds the word its text would end at is still whole.
+        let odd = RawText.decode(Assembly.installer(tag: "v0.0.0", fetch: "gh", pin: nil, ended: [], half: Bytes("RELEASEKIT_INSTALL_SH\n".utf8), core: []))
+        XCTAssertTrue(odd.contains("9<<'RELEASEKIT_INSTALL_SH_'\n") && odd.hasSuffix("\nRELEASEKIT_INSTALL_SH\nRELEASEKIT_INSTALL_SH_\n}\n"), odd)
         finds()
         XCTAssertEqual(out, ["vendor-check: git can't list this app's files, so its build lines weren't looked at",
                              "vendor-check: vendor/ReleaseKit is ReleaseKit v0.0.0's, and install.sh is its assembly"])
@@ -309,7 +315,7 @@ final class VendorTests: ToolsTestCase {
         try write("\(app)/install.app.sh", half + "RK_CERTIFICATE=certificates/release.der")
         XCTAssertEqual(run("assemble"), 0)
         let line = "RK_RELEASE_SHA1=\(sha1)   # the SHA-1 of install.app.sh's RK_CERTIFICATE, certificates/release.der"
-        XCTAssertEqual(text("install.sh").components(separatedBy: "\n")[7], line)
+        XCTAssertEqual(text("install.sh").components(separatedBy: "\n")[12], line)
         finds()
         let pinned = text("install.sh")
 

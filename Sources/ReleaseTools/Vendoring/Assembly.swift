@@ -15,25 +15,38 @@ enum Assembly {
 
     /// The downloaded install.sh runs wherever it is piped in, so the pin is written in: a certificate
     /// planted beside it would be read for the app's.
+    ///
+    /// Whichever bash is given it, macOS's own runs it: the first hands it the whole text as a file of its own,
+    /// and becomes it, so its words, input, environment, status and signals are as they were. Cut off anywhere,
+    /// the { is never closed, and nothing runs.
     static func installer(tag: String, fetch: String, pin: Pin?, ended: Bytes, half: Bytes, core: Bytes) -> Bytes {
-        var head = """
+        var text = "rki_fetch=\(fetch)   # releasekit.conf's fetch\n"
+        if let pin { text += "RK_RELEASE_SHA1=\(pin.sha1)   # the SHA-1 of install.app.sh's RK_CERTIFICATE, \(pin.certificate)\n" }
+        let whole = RawText.encode(text) + ended + withoutShebang(half) + withoutShebang(core)
+        // Never a line of the app's own.
+        var end = "RELEASEKIT_INSTALL_SH"
+        while RawText.decode(whole).contains(end) { end += "_" }
+        let head = """
             #!/usr/bin/env bash
             # Assembled from install.app.sh and ReleaseKit \(tag)'s install-core.sh
             # (vendor/ReleaseKit/scripts). Edit install.app.sh, then run
             # vendor/ReleaseKit/bin/assemble; vendor/ReleaseKit/bin/check refuses any
             # other edit.
             {
-            rki_fetch=\(fetch)   # releasekit.conf's fetch
+            # macOS's own bash runs the rest, whichever was given it.
+            exec /bin/bash /dev/fd/9 "${BASH_SOURCE[0]:-}" "$@" 9<<'\(end)'
+            exec 9<&-
+            rki_self="$1" rk_end_name=install.sh
+            shift
 
             """
-        if let pin { head += "RK_RELEASE_SHA1=\(pin.sha1)   # the SHA-1 of install.app.sh's RK_CERTIFICATE, \(pin.certificate)\n" }
-        return RawText.encode(head) + ended + withoutShebang(half) + withoutShebang(core) + RawText.encode("}\n")
+        return RawText.encode(head) + whole + RawText.encode("\(end)\n}\n")
     }
 
     /// The pin written in an assembled installer, by its own line near the top.
     static func pin(in installer: Bytes) -> String? {
         let name = "RK_RELEASE_SHA1="
-        return RawText.decode(installer.prefix(4096)).split(separator: "\n", omittingEmptySubsequences: false).prefix(8)
+        return RawText.decode(installer.prefix(4096)).split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
             .first { $0.hasPrefix(name) && $0.contains(" ") }.map { String($0.dropFirst(name.count).prefix { $0 != " " }) }
     }
 

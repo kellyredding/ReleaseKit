@@ -376,6 +376,15 @@ An app moving from 0.11 changes what this touches:
     answers for it.
 
   Any other app changes nothing, and a person notices nothing.
+- **An assembled `install.sh` always runs under macOS's own bash** ("The
+  installer"), where 0.11 ran under whichever was given it. An app whose
+  `install.app.sh` uses what only a newer bash has rewrites that, as it already
+  failed on a machine with no other. A test of its own that runs `install.sh` with
+  functions in place of its tools puts programs first on `PATH` instead, since a
+  function doesn't reach the bash that runs it, and one that reads its text finds
+  more lines above `rki_fetch=`. To see each command run, `bash -x` has to be given
+  the text between `9<<` and its end. An app with its own `install.sh` changes
+  nothing.
 
 What it adds, each additive:
 
@@ -1814,8 +1823,10 @@ and refuses when that isn't what git lists.
 
 `install.sh` is fetched alone (`gh api …/contents/install.sh | bash`), so it
 can't load other files. By default bin/vendor assembles it from the app's
-`install.app.sh` and ReleaseKit's `install-core.sh`, inside one `{ … }`;
-`vendor/ReleaseKit/bin/check` fails when `install.sh` isn't that assembly, and
+`install.app.sh` and ReleaseKit's `install-core.sh`, inside one `{ … }`.
+Whichever bash it is given to, as a file or piped, macOS's own, `/bin/bash` 3.2,
+runs it, with the same words, input, environment and status, so `install.app.sh`
+is written for that one alone. `vendor/ReleaseKit/bin/check` fails when `install.sh` isn't that assembly, and
 `vendor/ReleaseKit/bin/assemble` writes it again after an edit to
 `install.app.sh`. `install.app.sh` sets the app's names and may define a hook:
 

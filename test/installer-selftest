@@ -261,11 +261,14 @@ mkdir "$scratch/answers"
 # other install specs' stand-in, every signature ad hoc as the sample's are; with
 # st_signs=real it is its fake, which asks the real one, each thing once
 # (st_codesign). Each run of the installer notes the bash it is under in
-# $scratch/bashes.
+# $scratch/bashes. An assembled one is handed by its first bash to another, which
+# loads this too, and what that one starts doesn't.
 {
-  printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" \
+  printf '%s\n' "$rkt_in_shell_given" \
     "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q st_bashes=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh" "$scratch/bashes")"
   st_write <<'EOF'
+[ -z "${st_loaded:-}" ] || unset BASH_ENV
+export st_loaded=1
 echo "$BASH" >>"$st_bashes"
 rkt_umask="$(builtin umask)"
 . "$rkt_in_shell_lib"
@@ -832,8 +835,10 @@ st_fails "3 the release run fetched nothing through gh"
 
 # A curl that answers nothing, so the URL a release by tag is fetched from shows
 # in the installer's refusal.
-echo 'curl() { return 22; }' >"$scratch/no-net.sh"
-rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/no-net.sh" "$curl_app/install.sh" --version 0.0.1 --no-register
+mkdir "$scratch/no-net"
+printf '#!/bin/dash\nexit 22\n' >"$scratch/no-net/curl"
+chmod +x "$scratch/no-net/curl"
+rkt_in_shell /bin/bash "$scratch/home" "$scratch/no-net:/usr/bin:/bin:/usr/sbin:/sbin" "" "$curl_app/install.sh" --version 0.0.1 --no-register
 rkt_says "could not download https://github.com/example/sample-tool/releases/download/v0.0.1/sample-tool-darwin-arm64.tar.gz (is v0.0.1 a release of sample-tool?)" \
   || st_fail "a release by tag is not fetched from its download URL"
 

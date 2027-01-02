@@ -163,6 +163,41 @@ rkt_check "assembles" test "$rkt_status" = 0
 rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 \
   RK_ARCHS="arm64 x86_64" /bin/bash -c '"$0" -s -- --from "$1" <"$2"' /bin/bash "$rkt_tmp/archive.tar.gz" "$made/install.sh"
 rkt_check "/bin/bash: an install that dies partway fails, and never says it is installed" \
-  eval 'test "$rkt_status" = 1 && rkt_says "Working files kept for inspection" && rkt_not_says "is installed"'
+  eval 'test "$rkt_status" = 1 && rkt_says "Working files kept for inspection" && rkt_says "install.sh: $died" && rkt_not_says "is installed"'
+
+# Given to the other bash there is, or to macOS's, as a file or on its input, it is
+# macOS's that runs it, with the same words, input, environment, process and status.
+# The half says what it was started with, then ends as its first word says; what reads
+# its names, where rki_self isn't set, passes that over.
+printf '%s\n' 'RK_TOOL=example-tool' 'RK_REPO=example/example-tool' 'RK_ASSET=example-tool.tar.gz' 'RK_ROOT_DIR="$HOME/.example-tool"' 'RK_MIN_MACOS=14' \
+  'if [ -n "${rki_self+set}" ]; then' 'IFS= read -r rkt_left || rkt_left=nothing' \
+  'echo "$BASH ${BASH_VERSINFO[0]}, pid $$ of $rkt_of, $#: <$1> <${2-}> <${3-}>, left <$rkt_left>, its file <$rki_self>, fd 9 $({ : <&9; } 2>/dev/null && echo open || echo closed)"' \
+  '[ "$1" != INT ] || { kill -INT $$; sleep 5; }' 'exit "$1"' 'fi' >"$made/install.app.sh"
+rkt_run "$made" /bin/bash "$rkt_root/scripts/vendor-check.sh" assemble "$made"
+rkt_check "assembles, its half one that says what it is given" test "$rkt_status" = 0
+ln -sf "$made/install.sh" "$rkt_tmp/install.sh"
+# Usage: handed BASH file|piped WORD...: what it says, and its status
+handed() {
+  rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp" /bin/bash -c '
+    export rkt_of=$$
+    given="$1" how="$2"
+    shift 2
+    if [ "$how" = file ]; then exec "$given" install.sh "$@" < <(echo "a line"); fi
+    exec "$given" -s -- "$@" < <(cat install.sh; echo "a line")' _ "$@"
+}
+for rkt_bash in /bin/bash "$(type -P bash)"; do
+  for how in file piped; do
+    its_file=install.sh
+    [ "$how" = file ] || its_file=""
+    handed "$rkt_bash" "$how" 7 "two words" ""
+    its_pid="$(<"$rkt_tmp/out")"
+    its_pid="${its_pid#*pid }"
+    its_pid="${its_pid%% *}"
+    rkt_check "$rkt_bash, $how: macOS's own runs it, all it was given as it was" \
+      eval 'test "$rkt_status" = 7 && rkt_says "/bin/bash 3, pid $its_pid of $its_pid, 3: <7> <two words> <>, left <a line>, its file <$its_file>, fd 9 closed"'
+    handed "$rkt_bash" "$how" INT
+    rkt_check "$rkt_bash, $how: a Ctrl-C ends it as ever" test "$rkt_status" = 130
+  done
+done
 
 rkt_done ended-spec

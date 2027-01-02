@@ -795,6 +795,14 @@ says how in its README commit.
   checked too. The archive's own manifest is judged first, and one that fails,
   as where `plutil` can't answer, leaves the record unjudged: a repair writes
   that manifest, so nothing else keeps one from repeating at every update.
+- An assembled `install.sh` is run by `/bin/bash`, whichever bash is given it: the
+  first hands it the whole text on fd 9, by a here-document, and becomes it
+  (`Assembly.installer`). Not by its own file again, since piped in it has none, nor
+  by `bash -c TEXT`, which would put the whole text in the process list, where a
+  hook's `pgrep -f` could take it for the app. MEASURED (`/bin/bash` 3.2 and bash
+  5.3): what is left of the input is still there, a text cut off anywhere runs
+  nothing, and it takes some 15 ms. The specs' own assembly leaves the hand-over
+  out, as their stand-ins are functions; `test/ended-spec` holds it.
 - The installer starts a program only for what bash can't do as well, since an
   install on a busy machine is mostly starts. Bash answers for a manifest only
   when it has all of it, it is plain and it is at most 4 KB (`rki_read_json`):

@@ -9,7 +9,8 @@
 #   rk_on_exit my_cleanup     in place of trap my_cleanup EXIT
 #   rk_done                   last of all, and in place of any exit 0 after it
 #
-# Each subshell that calls rk_on_exit is judged alone. Every name here is
+# Each subshell that calls rk_on_exit is judged alone. rk_end_name is the script's
+# name in its message, where $0 isn't. Every name here is
 # rk_on_exit, rk_done, rk_at_exit or starts rk_end_.
 
 # Runs CLEANUP, a command or a line of them, however this shell ends, with its
@@ -31,6 +32,6 @@ rk_at_exit() {
   [[ "$rk_end_status" != 0 || -n "$rk_end_reached" ]] || rk_end_status=1 rk_end_died=1
   set +e
   eval "$rk_end_cleanup"
-  [[ -z "$rk_end_died" ]] || echo "${0##*/}: it ended partway, so this is a failure" >&2
+  [[ -z "$rk_end_died" ]] || echo "${rk_end_name:-${0##*/}}: it ended partway, so this is a failure" >&2
   exit "$rk_end_status"
 }

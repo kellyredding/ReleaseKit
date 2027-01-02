@@ -39,6 +39,35 @@ st_fail() {
   exit 1
 }
 
+# What cat, grep, sort and diff would each be a program to do.
+# Usage: st_write <<'EOF': stdin, as it is.
+st_write() {
+  local st_text=""
+  IFS= read -r -d '' st_text || true
+  printf '%s' "$st_text"
+}
+# How many of FILE's lines match PATTERN, a glob, in st_n. Usage: st_count FILE PATTERN
+st_count() {
+  local st_line
+  st_n=0
+  while IFS= read -r st_line || [ -n "$st_line" ]; do
+    # shellcheck disable=SC2053 # a pattern, on purpose
+    [[ "$st_line" != $2 ]] || st_n=$((st_n + 1))
+  done <"$1"
+}
+# The lines of stdin in the order of their bytes.
+st_sort() {
+  local LC_ALL=C st_line st_i st_kept=()
+  while IFS= read -r st_line || [ -n "$st_line" ]; do
+    for ((st_i = ${#st_kept[@]}; st_i > 0; st_i--)); do
+      [[ "${st_kept[st_i - 1]}" > "$st_line" ]] || break
+      st_kept[st_i]="${st_kept[st_i - 1]}"
+    done
+    st_kept[st_i]="$st_line"
+  done
+  [ "${#st_kept[@]}" = 0 ] || printf '%s\n' "${st_kept[@]}"
+}
+
 rkt_tmp="$scratch"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -75,9 +104,15 @@ sample_archive="$RKT_SELFTEST_SHARED/dist/sample-tool-darwin-arm64.tar.gz"
 
 part_sample() {
 echo "installer-selftest: the sample app, vendored, packaged and installed"
-[ "$(grep -cx '{' "$app/install.sh")" = 1 ] || st_fail "the sample's assembled install.sh has no line { of its own"
-diff <(tar -tzf "$sample_archive" | LC_ALL=C sort) <(LC_ALL=C sort "$here/sample-app/expected-layout") \
-  || st_fail "the sample's archive is not laid out as sample-app/expected-layout says"
+st_count "$app/install.sh" '{'
+[ "$st_n" = 1 ] || st_fail "the sample's assembled install.sh has no line { of its own"
+local st_holds st_expected
+st_holds="$(tar -tzf "$sample_archive" | st_sort)"
+st_expected="$(st_sort <"$here/sample-app/expected-layout")"
+[ "$st_holds" = "$st_expected" ] || {
+  printf '%s\n' "the archive holds:" "$st_holds" "expected-layout:" "$st_expected" >&2
+  st_fail "the sample's archive is not laid out as sample-app/expected-layout says"
+}
 TMPDIR="$scratch" "$app/vendor/ReleaseKit/test/installer" --install-sh "$app/install.sh" --archive "$sample_archive" \
   --pass --no-register \
   --expect .sample-tool/bin/sample-tool \
@@ -117,7 +152,7 @@ rkt_in_shell_start
 {
   printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" \
     "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q st_bashes=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh" "$scratch/bashes")"
-  cat <<'EOF'
+  st_write <<'EOF'
 echo "$BASH" >>"$st_bashes"
 rkt_umask="$(builtin umask)"
 . "$rkt_in_shell_lib"
@@ -153,7 +188,7 @@ EOF
 # asks, and any other form the real one's. It starts what it tests as env -i
 # NAME=VALUE... COMMAND: the same environment and command, with no start for env.
 # The file tools list a folder or a file for its find and stat.
-cat >"$scratch/installer-tools.sh" <<'EOF'
+st_write >"$scratch/installer-tools.sh" <<'EOF'
 env() {
   [ "${1:-}" = -i ] || { rkt_real env "$@"; return; }
   shift
@@ -285,10 +320,18 @@ st_example() {
 
 # The negative fixture must differ from the installer only by its wrapper and
 # its comments.
-[ "$(grep -cx '{' "$fixtures/install.sh")" = 1 ] || st_fail "install.sh has no line { of its own"
-grep -qx '{' "$fixtures/unwrapped.sh" && st_fail "unwrapped.sh still has its {"
-st_code() { grep -vx -e '{' -e '}' -e '#.*' -e '' "$1"; }
-diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev/null \
+st_count "$fixtures/install.sh" '{'
+[ "$st_n" = 1 ] || st_fail "install.sh has no line { of its own"
+st_count "$fixtures/unwrapped.sh" '{'
+[ "$st_n" = 0 ] || st_fail "unwrapped.sh still has its {"
+# FILE's lines, but for each { and } alone, each comment and each empty one.
+st_code() {
+  local st_line
+  while IFS= read -r st_line || [ -n "$st_line" ]; do
+    case "$st_line" in '{' | '}' | '#'* | '') ;; *) printf '%s\n' "$st_line" ;; esac
+  done <"$1"
+}
+[ "$(st_code "$fixtures/install.sh")" = "$(st_code "$fixtures/unwrapped.sh")" ] \
   || st_fail "unwrapped.sh is not install.sh without its { … }"
 
 echo "installer-selftest: the example installer, with a comment of its own above its {"
@@ -339,9 +382,12 @@ echo b >"$st_same/.tool/installed-manifest.json"
 echo c >"$st_same/Applications/A Viewer.app/Contents/Info.plist"
 ln -s "$st_same/.tool/bin/tool" "$st_same/.local/bin/tool"
 ln -s nothing "$st_same/.local/bin/gone"
-# Whole seconds, which both print alike.
-command find "$st_same" -exec touch -h -t 202001010000.00 {} +
-cat >"$scratch/same.sh" <<'EOF'
+# Whole seconds, which both print alike: one touch, of every path above.
+touch -h -t 202001010000.00 "$st_same" \
+  "$st_same"/.local "$st_same"/.local/bin "$st_same"/.local/bin/{tool,gone} \
+  "$st_same"/.tool "$st_same"/.tool/bin "$st_same"/.tool/bin/tool "$st_same/.tool/installed-manifest.json" \
+  "$st_same/Applications" "$st_same/Applications/A Viewer.app" "$st_same/Applications/A Viewer.app"/Contents{,/Info.plist}
+st_write >"$scratch/same.sh" <<'EOF'
 cd "$1"
 stat -f '%N %i %Fm' "$1/.tool/bin/tool" "$1/.local/bin/tool" "$1/Applications/A Viewer.app" "$1/absent" 2>/dev/null || echo "status $?"
 stat -f '%N %i %Fm' "$1/.local/bin/gone"
@@ -477,12 +523,12 @@ st_retired=(--retired .sample-tool/lib/old-helper.sh --keep .other-tool/lib/old-
 st_retiring retire '[[ -e "$RK_ROOT_DIR/lib/old-helper.sh" || -L "$RK_ROOT_DIR/lib/old-helper.sh" ]]'
 st_sample "$scratch/retire.sh" "${st_retired[@]}"
 st_passes "the sample's installer retiring a file fails --retired"
-if ! grep -qx 'ok    1 seeded 1 kept path(s) with random bytes, and the retired .sample-tool/lib/old-helper.sh, for the install to remove' "$scratch/out" \
-  || ! grep -q '^ok    2 --from installs: .*, and the retired .sample-tool/lib/old-helper.sh removed$' "$scratch/out" \
-  || ! grep -q '^ok    4 --force reinstalls, .*; the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, removed$' "$scratch/out"; then
-  cat "$scratch/out" >&2
-  st_fail "checks 1, 2 and 4 did not name the retired file seeded and removed"
-fi
+for st_line in 'ok    1 seeded 1 kept path(s) with random bytes, and the retired .sample-tool/lib/old-helper.sh, for the install to remove' \
+  'ok    2 --from installs: *, and the retired .sample-tool/lib/old-helper.sh removed' \
+  'ok    4 --force reinstalls, *; the retired .sample-tool/lib/old-helper.sh, seeded as a link to nothing, removed'; do
+  st_count "$scratch/out" "$st_line"
+  [ "$st_n" != 0 ] || { cat "$scratch/out" >&2; st_fail "checks 1, 2 and 4 did not name the retired file seeded and removed"; }
+done
 echo "installer-selftest: the sample app, which leaves that file, held to --retired"
 st_sample "$app/install.sh" "${st_retired[@]}"
 st_fails "2 --from left the retired .sample-tool/lib/old-helper.sh, seeded as a file, in place: an install must remove it"
@@ -523,8 +569,8 @@ st_pinned --certificate "$scratch/other.der" --authority "Sample Tool Release Si
 st_refused_at_2 "not the pinned $pin; nothing was installed"
 st_pinned --certificate "$scratch/pinned.der" --authority "Sample Tool Release Signing"
 st_passes "the pinned installer fails with its certificate and authority given"
-grep -q '^ok    7 .*codesign only showed or verified' "$scratch/out" \
-  || st_fail "with --certificate, codesign did more than show or verify"
+st_count "$scratch/out" 'ok    7 *codesign only showed or verified*'
+[ "$st_n" != 0 ] || st_fail "with --certificate, codesign did more than show or verify"
 }
 
 # --- Fetching, and what it runs on -----------------------------------------------
@@ -536,7 +582,8 @@ rkt_clone "$RKT_SELFTEST_SHARED/plain-app" "$curl_app"
 printf 'hardened_runtime=bundles\nfetch=curl\n' >"$curl_app/releasekit.conf"
 printf 'RK_ARCHS="arm64 x86_64"\n' >>"$curl_app/install.app.sh"
 "$curl_app/vendor/ReleaseKit/bin/assemble" >/dev/null
-grep -qx 'rki_fetch=curl   # releasekit.conf.s fetch' "$curl_app/install.sh" || st_fail "the assembly does not carry fetch=curl"
+st_count "$curl_app/install.sh" 'rki_fetch=curl   # releasekit.conf?s fetch'
+[ "$st_n" != 0 ] || st_fail "the assembly does not carry fetch=curl"
 # The other parts' installers are made as this one is, without bin/assemble.
 st_with assembled 'RK_ARCHS="arm64 x86_64"'
 st_altered assembled "rki_fetch=gh   # releasekit.conf's fetch" "rki_fetch=curl   # releasekit.conf's fetch"

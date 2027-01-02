@@ -244,8 +244,11 @@ cases would fail every time.
   left. What a run started is known by the sandbox itself, which macOS hands on to
   everything in it: MEASURED (macOS 26.6), a process with no parent, a session of its own
   and every file closed is still seen in it, and no stranger is. What makes a sandbox of
-  its own is known as `bin/test-limit` knows a run's, by its parent, its group and its
-  session. Each gets a signal only while it is the process that started then. At a run's
+  its own is known as `bin/test-limit` knows a run's, by its parent, or by a group or a
+  session that one of the run's began. The run's own group and session prove nothing: an
+  interactive shell puts all of a pipeline in one group, so in `bash test/ended-spec | tail`
+  the `tail` is in the run's, and is none of its own. Nor is a child the run's number had
+  before it was the run's. Each gets a signal only while it is the process that started then. At a run's
   own end what it left is named as it is ended, and one that can't be told for the run's,
   or can't be ended, is named, left alone, and fails the run. So a test ends what it
   starts all the same, and the keeper is for the run that is cut off. Not held: a `KILL`

@@ -55,8 +55,13 @@ enum Tracker {
         var origin: pid_t
         /// The run started the one looking, which finds out for itself when the run is over (Keeper).
         var keeps = false
+        /// The run's children from before its number was the run's, each with when it started: none of its own.
+        var before: [pid_t: UInt64] = [:]
         /// One of the run's that waits to be told what it left, so is none of that itself.
         var asking: pid_t?
+        /// The run where whoever started it, a shell with its pipeline say, may have put others in its group and
+        /// its session: neither proves a thing then. The runner of any other run gives it a session of its own.
+        var shared: pid_t? { keeps ? run : nil }
     }
 
     /// One look. HELD is who was seen holding the mark, each with when it started. Nil where the table has no
@@ -85,7 +90,7 @@ enum Tracker {
         func take(_ pid: pid_t) {
             let row = rows[pid]!
             ours.insert(pid)
-            if row.group == pid { led.insert(pid) }
+            if row.group == pid, pid != who.shared { led.insert(pid) }
             if led.contains(row.group) { shared.insert(row.group) }
             if sessions[pid] == pid { begun[pid] = row.started }
             more = true
@@ -96,7 +101,7 @@ enum Tracker {
             guard let above = rows[row.parent], since != 0, row.started != 0, above.started != 0 else { return false }
             return row.started >= above.started && row.started >= since
         }
-        let others = order.filter { $0 != who.me && $0 != who.runner && $0 > 1 }
+        let others = order.filter { $0 != who.me && $0 != who.runner && $0 > 1 && who.before[$0] != rows[$0]!.started }
         for pid in others {
             let row = rows[pid]!
             let first = pid == who.run && row.parent == who.runner && begun[pid] != nil
@@ -106,7 +111,7 @@ enum Tracker {
             more = false
             for pid in others where !ours.contains(pid) {
                 let row = rows[pid]!, session = sessions[pid] ?? 0
-                if shared.contains(row.group) || (session > 1 && begun[session] != nil) {
+                if shared.contains(row.group) || (session > 1 && session != who.shared && begun[session] != nil) {
                     take(pid)
                 } else if ours.contains(row.parent) {
                     // Older than its parent or the run, as it is too once the clock was set back.

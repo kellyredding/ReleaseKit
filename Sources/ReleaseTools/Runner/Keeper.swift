@@ -12,6 +12,15 @@ import ReleaseSandbox
 /// FOLDER/asked says that the run is at its end and waits to hear whether all it left is gone: "clean", or
 /// "left". The folder goes with it.
 enum Keeper {
+    /// The children of RUN that aren't in its sandbox, asked before any test: a shell that became the run had
+    /// started them. Nil where the system gives no table.
+    static func before(_ run: pid_t, _ system: System) -> [pid_t: UInt64]? {
+        let none = FileID(device: 0, inode: 0)
+        return system.table().map { table in
+            Dictionary(uniqueKeysWithValues: table.filter { $0.parent == run && !system.holds($0.pid, -1, none) }.map { ($0.pid, $0.started) })
+        }
+    }
+
     /// What can be asked for by `test-keep`, in the run's own sandbox.
     static func keep(_ words: [String]) -> Int32 {
         for number in [SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGPIPE] { signal(number, SIG_IGN) }
@@ -30,11 +39,16 @@ enum Keeper {
             return 2
         }
 
+        guard let before = before(run, system) else {
+            put("unable\n", to: told)
+            return 2
+        }
+
         let events = Events()
         events.watch(process: run)
         if let runner { events.watch(process: runner) }
         events.watch(input: asked)
-        let closer = Closer(who: .init(run: run, runner: first.parent, me: getpid(), origin: first.parent, keeps: true), mark: (-1, none), spare: [], system: system)
+        let closer = Closer(who: .init(run: run, runner: first.parent, me: getpid(), origin: first.parent, keeps: true, before: before), mark: (-1, none), spare: [], system: system)
         closer.say = { put("the tests' keeper: \($0)\n", to: 2) }
         closer.sharing = false
         // Short of the 5 s that test-limit gives a run around this one.

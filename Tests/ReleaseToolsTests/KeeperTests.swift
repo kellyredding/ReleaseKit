@@ -202,6 +202,60 @@ final class KeeperTests: KitTestCase {
         none("hung")
     }
 
+    /// What reads a run's output is there to its end: in the run's own group, as an interactive shell's
+    /// pipeline is, and as a child of its number, started before that became the run.
+    func testWhatReadsARunsOutputIsNeverEndedWithIt() throws {
+        let spec = try spec(), reads = "{ /bin/cat >/dev/null; echo read >\"$RKT_CASE/read\"; }"
+        let piped = try write("\(folder)/piped-run", "set -m\n'\(Self.bash)' '\(spec)' 2>&1 | \(reads)\necho \"${PIPESTATUS[*]}\"")
+        let handed = try write("\(folder)/handed-run", "exec '\(Self.bash)' '\(spec)' > >(\(reads))")
+        let runs: [(name: String, script: String, ends: Ends, status: Int32, said: String)] = [
+            ("piped", piped, .passes, 0, "0 0\n"), ("piped-killed", piped, .hangs, 0, "137 0\n"),
+            ("handed", handed, .passes, 0, ""), ("handed-killed", handed, .hangs, 137, ""),
+        ]
+        var started: [String: pid_t] = [:]
+        for run in runs { started[run.name] = try start([Self.bash, run.script], name: run.name, try given(run.name, run.ends)) }
+        for run in runs {
+            let pid = ready(run.name)
+            if run.ends == .hangs { kill(pid, SIGKILL) }
+        }
+        for run in runs {
+            XCTAssertEqual(wait(started[run.name]!), run.status, "\(run.name)\n\(words(of: run.name))")
+            XCTAssertEqual(read("\(run.name).out"), run.said, run.name)
+            none(run.name)
+            until("\(run.name) read to its end", seconds: 10) { exists("\(run.name)/read") }
+        }
+    }
+
+    /// The same over a made-up system, where what the reader starts later is left alone too, and one of the
+    /// run's that is in no sandbox is still known by its parent.
+    func testTheRunsGroupAndSessionProveNothing() {
+        let n = Machine.number
+        for (how, there) in [(Closer.How.ended, true), (.stop, true), (.stop, false)] {
+            let machine = Machine()
+            var said: [String] = []
+            machine.add(10)
+            machine.add(20, parent: 10)
+            machine.add(11, parent: 20)
+            machine.add(21, parent: 20, group: 20)
+            machine.add(22, parent: 21, group: 20)
+            machine.add(30, parent: 10, group: 20)
+            machine.add(31, parent: 30, group: 20, started: 40)
+            machine.add(32, parent: 20, group: 20)
+            machine.add(33, parent: 32, group: 20, started: 41)
+            for pid in machine.processes.keys where pid != n(10) { machine.sessions[pid] = n(20) }
+            machine.holders = [n(20), n(11), n(21)]
+            let who = Tracker.Who(run: n(20), runner: n(10), me: n(11), origin: n(10), keeps: true, before: Keeper.before(n(20), machine.system) ?? [:], asking: how == .ended ? n(20) : nil)
+            XCTAssertEqual(who.before, [n(32): Machine.at(32)])
+            if !there { machine.processes[n(20)] = nil }
+            let closer = Closer(who: who, mark: (-1, FileID(device: 0, inode: 0)), spare: [], system: machine.system)
+            closer.sharing = false
+            closer.say = { said.append($0) }
+            XCTAssertTrue(closer.close(how), "\(said)")
+            XCTAssertEqual(Set(machine.processes.keys), Set(([10, 11, 30, 31, 32, 33] + (how == .ended ? [20] : [])).map(n)), "\(how) \(there) \(machine.sent)")
+            XCTAssertFalse(machine.sent.contains { $0.contains("-") }, "\(machine.sent)")
+        }
+    }
+
     // MARK: - What it can't tell
 
     /// A process said to be under one of the run's and older than it may be anyone's: it is named, left alone,

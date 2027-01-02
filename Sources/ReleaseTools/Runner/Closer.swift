@@ -158,7 +158,8 @@ final class Closer {
             for _ in 0..<3 where !parts.unread.isEmpty { if look() { part() } }
             let ending = Set(parts.end.map(\.pid))
             let group = found.filter { $0.group == run }
-            if group.allSatisfy({ ending.contains($0.pid) }) {
+            // One that others may be in is never signalled whole.
+            if who.shared == nil, group.allSatisfy({ ending.contains($0.pid) }) {
                 Signals.send(SIGTERM, toGroup: run, holding: group, system)
             } else {
                 signal(SIGTERM, group.filter { ending.contains($0.pid) })

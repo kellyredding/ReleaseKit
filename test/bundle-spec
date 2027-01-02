@@ -104,7 +104,7 @@ signs_alone() {
   : >"$RKT_HOOKS"
   rkt_run "$rkt_tmp" env -i PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" TMPDIR="$rkt_tmp" RK_SANDBOX=1 \
     GIT_CONFIG_NOSYSTEM=1 RKT_LOGS="$RKT_LOGS" RKT_HOOKS="$RKT_HOOKS" RKT_FILE="$1" RKT_PASSWORD="$2" RKT_PINNED="$pin" RKT_SCRIPTS="$here/../scripts" \
-    ACCOUNT=example.1password.com ITEM=op://Vault/Item /bin/bash -c '
+    ACCOUNT=example.1password.com ITEM=op://Vault/Item "$BASH" -c '
       set -euo pipefail
       RK_TOOL=sample-tool RK_BINARY_ID_PREFIX=com.example.sample-tool RK_RELEASE_SHA1="$RKT_PINNED"
       RK_SIGNING_OP_ACCOUNT_VAR=ACCOUNT RK_SIGNING_OP_ITEM_VAR=ITEM

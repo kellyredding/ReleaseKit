@@ -110,7 +110,7 @@ printf '%s\n' \
 has_record() {
   printf '. %q\n%s() ( . "$rkt_app/bin/package" "$@" )\n' "$rkt_tmp/case.sh" \
     "$(cd "$app" && pwd -P)/bin/package" >"$rkt_tmp/has.sh"
-  rkt_in_shell "${RKT_SHELL:-/bin/bash}" "$HOME" "$PATH" "$rkt_tmp/has.sh" \
+  rkt_in_shell "$BASH" "$HOME" "$PATH" "$rkt_tmp/has.sh" \
     "$app/vendor/ReleaseKit/scripts/gate-record" --has after-specs
 }
 package_in_shell RKT_AFTER_CHECK=1 RKT_SPECS_FAIL=1

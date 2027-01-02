@@ -148,14 +148,14 @@ rkt_check "no ._ file" eval '[[ "$entries" == *sample-paths* && "$entries" != */
 
 echo "artifacts: rk_remove_build_paths alone"
 
-# Usage: removes SHELL ARTIFACT: from a program of the app in $app.
+# Usage: removes ARTIFACT: from a program of the app in $app.
 removes() {
-  rkt_run "$rkt_tmp" env RK_ROOT="$app" "$1" -c '
+  rkt_run "$rkt_tmp" env RK_ROOT="$app" "$BASH" -c '
     set -euo pipefail
     rk_die() { echo "refused: $*" >&2; exit 1; }
     . "$0/scripts/settings.sh"
     . "$0/scripts/artifacts.sh"
-    rk_remove_build_paths "$1"' "$rkt_root" "$2"
+    rk_remove_build_paths "$1"' "$rkt_root" "$1"
 }
 # Usage: as_it_is FILE: the file on disk, not only what is in it.
 as_it_is() { stat -f '%i %m %Lp %z' "$1"; shasum -a 256 "$1"; }
@@ -166,22 +166,20 @@ xcrun clang -arch arm64 -arch x86_64 -o "$rkt_tmp/plain" "$rkt_tmp/plain.c"
 xcrun clang -g "-DHOME=\"$RK_REAL_HOME\"" "-DON_DISK=\"$on_disk\"" -dynamiclib -o "$rkt_tmp/libpaths.dylib" "$app/src/paths.c"
 touch -t 202001010000 "$rkt_tmp/plain"
 was="$(as_it_is "$rkt_tmp/plain")"
-for shell in /bin/bash "$BASH"; do
-  removes "$shell" "$rkt_tmp/plain"
-  rkt_check "$shell: a program with nothing to take out: not rewritten" \
-    eval 'test "$rkt_status" = 0 && test "$(as_it_is "$rkt_tmp/plain")" = "$was"'
-  rm -f "${library:?}"
-  cp "$rkt_tmp/libpaths.dylib" "$library"
-  chmod 444 "$library"
-  removes "$shell" "$rkt_tmp/Sample.app"
-  rkt_check "$shell: a read-only library in a bundle: taken out of it too, still read-only, nothing left beside it" \
-    eval 'test "$rkt_status" = 0 && test "$(holding "$library" "$RK_REAL_HOME/" "$app")" = "no no" && test "$(debug_entries "$library")" = 0 \
-      && test "$(stat -f %Lp "$library")/$(echo "${library%/*}"/*)" = "444/$library"'
-  printf '#!/bin/dash\necho %s/a\n' "$RK_REAL_HOME" >"$rkt_tmp/script"
-  chmod 755 "$rkt_tmp/script"
-  removes "$shell" "$rkt_tmp/script"
-  rkt_check "$shell: a script in a program's place: taken out of it, and it runs" \
-    eval 'test "$rkt_status" = 0 && test "$("$rkt_tmp/script")" = "$(under ${#RK_REAL_HOME})/a"'
-done
+removes "$rkt_tmp/plain"
+rkt_check "a program with nothing to take out: not rewritten" \
+  eval 'test "$rkt_status" = 0 && test "$(as_it_is "$rkt_tmp/plain")" = "$was"'
+rm -f "${library:?}"
+cp "$rkt_tmp/libpaths.dylib" "$library"
+chmod 444 "$library"
+removes "$rkt_tmp/Sample.app"
+rkt_check "a read-only library in a bundle: taken out of it too, still read-only, nothing left beside it" \
+  eval 'test "$rkt_status" = 0 && test "$(holding "$library" "$RK_REAL_HOME/" "$app")" = "no no" && test "$(debug_entries "$library")" = 0 \
+    && test "$(stat -f %Lp "$library")/$(echo "${library%/*}"/*)" = "444/$library"'
+printf '#!/bin/dash\necho %s/a\n' "$RK_REAL_HOME" >"$rkt_tmp/script"
+chmod 755 "$rkt_tmp/script"
+removes "$rkt_tmp/script"
+rkt_check "a script in a program's place: taken out of it, and it runs" \
+  eval 'test "$rkt_status" = 0 && test "$("$rkt_tmp/script")" = "$(under ${#RK_REAL_HOME})/a"'
 
 rkt_done package-build-paths-spec

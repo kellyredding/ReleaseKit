@@ -38,7 +38,7 @@ TOOLS=/dev/null
 asks() {
   local given=()
   while [[ "$1" == *=* ]]; do given+=("$1"); shift; done
-  rkt_run "$rkt_tmp" /bin/bash -c 'set -euo pipefail
+  rkt_run "$rkt_tmp" "$BASH" -c 'set -euo pipefail
     while [[ "$1" == *=* ]]; do export "$1"; shift; done
     rk_die() { echo "refused: $*" >&2; exit 1; }
     . "$0/scripts/artifacts.sh"; . "$TOOLS"; "$@"' "$rkt_root" TOOLS="$TOOLS" ${given[@]+"${given[@]}"} "$@"

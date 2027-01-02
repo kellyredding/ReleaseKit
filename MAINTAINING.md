@@ -112,15 +112,19 @@ name `test/*-spec`, so a new one needs no line in `Tests/`. A job is started by
 `xargs`, never a bare `&`, which leaves it ignoring SIGINT, so a spec's signal
 cases would fail every time.
 
-- **How many at once:** the whole stays near the core count (`sysctl -n
-  hw.ncpu`), not a multiple of it. A spec's own parts, halves and cases run at
-  most `RKT_PART_JOBS` at once (a spec run alone uses the cores), by default an
-  eighth of the cores, two at least; the specs run `RKT_SPEC_JOBS` at once (a
-  pool: `xargs -P`, the next job starting as one ends), by default the cores
-  over that, two at least, so the whole stays near the core count (a smaller
-  pool bounds the run by its slots). The run prints the
-  pool's size before it starts. Both are read from the environment of `swift
-  test`, and `swift test` hands the first to every spec it starts.
+- **How many at once:** the specs run `RKT_SPEC_JOBS` at once (a pool: `xargs
+  -P`, the next job starting as one ends), by default as many as the cores
+  (`sysctl -n hw.ncpu`). A spec's own parts, halves and cases run at most
+  `RKT_PART_JOBS` at once (a spec run alone uses the cores), by default an eighth
+  of the cores, two at least, so a pool of specs in parts runs more than the
+  cores. MEASURED (one 16-core host, 69 of the spec jobs, 2 parts each): 16 at
+  once took 259 s and 429 s where 8 took 397 s and 693 s, in two back-to-back
+  pairs, the 8-place run under the heavier load both times; 24, run once, took
+  245 s, next to nothing under the 259. The jobs mostly wait rather than compute,
+  0.95 to 2.7 cores busy on average, though their added-up time grew at 16, and
+  the machine's load moved a run's time as much as the places did. The run prints
+  the pool's size before it starts. Both are read from the environment of `swift
+  test`, and `swift test` hands `RKT_PART_JOBS` to every spec it starts.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift`: every job that took 25 s
   or more in a whole run, the longest first, the rest after them by name, so a
@@ -197,7 +201,7 @@ cases would fail every time.
   about 45 ms to start and 2 ms of the processor, one never run before, a
   stand-in just written among them, 230 ms, and a fork or a function under 1 ms.
   The system starts each file one at a time for everyone, so more specs side
-  by side don't buy it back. So a case counts its starts, not its seconds.
+  by side buy back only part of it. So a case counts its starts, not its seconds.
 - **A script run with its tools as functions:** `test/lib/in-shell.sh` runs a
   script under test, a bash of its own still, with `mv`, `cp`, `cmp`, `sed` and
   the like as functions that start nothing, so a whole install starts about five

@@ -7,7 +7,7 @@ import XCTest
 /// self-test against both stand-ins, and the boundary.
 ///
 /// Everything runs side by side, one job per script, the slowest first, as
-/// many at once as `RKT_SPEC_JOBS` (the cores over `RKT_PART_JOBS` by default),
+/// many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
 /// alone, and `RKT_ONLY_SPEC=sign-key-spec,vendor-own-spec` those two side by side
@@ -65,6 +65,34 @@ final class ScriptsTests: XCTestCase {
         for result in results where result.status != 0 {
             XCTFail("\(result.job) exited \(result.status):\n\(result.output)")
         }
+    }
+
+    func testThePoolTakesAPlaceForEachCoreUnlessTold() {
+        let names = ["RKT_SPEC_JOBS", "RKT_PART_JOBS"]
+        let given = names.map { ProcessInfo.processInfo.environment[$0] }
+        defer {
+            for (name, value) in zip(names, given) {
+                if let value { setenv(name, value, 1) } else { unsetenv(name) }
+            }
+        }
+        names.forEach { unsetenv($0) }
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        XCTAssertEqual(Self.specJobs, cores)
+        XCTAssertEqual(Self.partJobs, max(2, cores / 8))
+        setenv("RKT_PART_JOBS", "5", 1)
+        XCTAssertEqual(Self.partJobs, 5)
+        XCTAssertEqual(Self.specJobs, cores)
+        setenv("RKT_SPEC_JOBS", "3", 1)
+        XCTAssertEqual(Self.specJobs, 3)
+    }
+
+    func testSlowOrderNamesEachJobOnceTheReadyOnesLast() throws {
+        let jobs = try Self.files(in: "test", endingWith: "-spec") + ["test/installer-selftest", "bin/check-disclosure"]
+        XCTAssertEqual(Self.slowOrder.filter { !jobs.contains($0) }, [], "no such job")
+        XCTAssertEqual(Set(Self.slowOrder).count, Self.slowOrder.count, "a job listed twice")
+        let fromTheFirstReady = Self.slowOrder.drop { !Self.beginsReady($0) }
+        XCTAssertEqual(fromTheFirstReady.filter { !Self.beginsReady($0) }, [],
+                       "listed after a job that begins from the ready app")
     }
 
     override class func tearDown() {
@@ -306,17 +334,14 @@ final class ScriptsTests: XCTestCase {
 
     private static var jobCount: String { String(ProcessInfo.processInfo.activeProcessorCount) }
 
-    /// How many parts, halves or cases one spec runs at once (`RKT_PART_JOBS`,
-    /// which the specs read), and how many specs run at once (`RKT_SPEC_JOBS`).
-    /// By default a spec runs an eighth of the cores, two at least, and the
-    /// specs the cores over that, so the whole stays near the core count: a
-    /// smaller pool bounds the run by its slots (the jobs' summed time over
-    /// the slots), which cost more than the contention of the full count.
+    /// What one spec runs at once (`RKT_PART_JOBS`, which the specs read) and how
+    /// many specs do (`RKT_SPEC_JOBS`). MEASURED (one 16-core host, 69 spec jobs,
+    /// two pairs of runs): 16 specs at once took 35% and 38% less than 8.
     private static var partJobs: Int {
         positive("RKT_PART_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / 8)
     }
     private static var specJobs: Int {
-        positive("RKT_SPEC_JOBS") ?? max(2, ProcessInfo.processInfo.activeProcessorCount / partJobs)
+        positive("RKT_SPEC_JOBS") ?? ProcessInfo.processInfo.activeProcessorCount
     }
 
     private static func positive(_ name: String) -> Int? {
@@ -328,29 +353,37 @@ final class ScriptsTests: XCTestCase {
     /// the whole waits on alone. Those that begin from the ready app come last of
     /// them: started before it is made, each would hold a slot only to wait for it.
     private static let slowOrder = [
-        "test/js-check-spec", "test/xcode-build-spec", "test/installer-selftest", "test/git-hook-spec", "test/install-core-repair-spec", "test/install-core-stopped-spec",
-        "test/install-core-record-spec", "test/install-core-keeps-spec", "test/op-ask-spec",
-        "test/gate-record-spec", "test/package-programs-spec", "test/two-stage-spec", "test/test-limit-spec",
-        "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
-        "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
-        "test/compat-install-spec", "test/sweep-spec",
-        "test/sign-settings-spec", "test/vendor-own-spec", "test/canary-spec",
-        "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
-        "test/package-helper-kept-spec",
-        "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
-        "test/release-core-release-spec", "test/make-file-spec", "test/xcode-app-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
-        "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
-        "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/spec-times-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
-        "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",
-        "test/wiring-check-spec",
-        "test/answers-spec", "test/release-core-refusals-spec", "test/release-core-refusals-looks-spec",
-        "test/release-core-refusals-build-spec", "test/release-core-archive-details-spec",
-        "test/release-core-archive-details-list-spec",
-        "test/release-core-archive-names-spec", "test/release-core-archive-reuse-spec", "test/release-core-gate-records-spec",
-        "test/release-core-gate-records-fresh-spec",
-        "test/release-core-archs-spec", "test/release-core-fetch-spec", "test/release-core-archive-verify-spec",
-        "test/release-core-install-test-spec", "test/release-core-install-test-fresh-spec",
-        "test/release-core-install-test-reuse-spec",
+        "test/xcode-app-spec", "test/forwarder-swift-spec", "test/side-by-side-spec", "test/spec-times-crystal-spec",
+        "test/saved-env-spec", "test/installer-selftest", "test/xcode-build-spec", "test/full-check-spec",
+        "test/disclosure-spec", "test/disclosure-boundary-spec", "test/compat-release-spec", "test/bundle-spec",
+        "test/forwarder-crystal-spec", "test/gate-record-spec", "test/package-jobs-run-spec", "test/vendor-update-spec",
+        "test/make-file-spec", "test/release-core-release-spec", "test/keystore-spec", "test/canary-spec",
+        "test/install-core-stopped-spec", "test/lock-spec", "test/sweep-spec", "test/package-jobs-record-spec",
+        "test/install-core-repair-spec", "test/vendor-own-spec", "test/disclosure-assembled-spec", "test/js-check-spec",
+        "test/package-gates-run-spec", "test/approval-spec", "test/disclosure-kinds-spec", "test/package-tree-spec",
+        "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec", "test/package-gates-records-spec",
+        "test/in-shell-spec", "test/sign-keychain-spec", "test/test-limit-spec", "test/forwarder-fails-spec",
+        "test/compat-package-spec", "test/vendor-assembled-spec", "test/compat-key-source-spec",
+        "test/install-core-keeps-spec", "test/package-build-paths-spec", "test/git-hook-spec", "test/device-push-spec",
+        "test/compat-signing-spec", "test/install-core-harness-spec", "test/git-credentials-spec",
+        "test/install-core-paths-spec", "test/install-core-record-spec", "test/package-artifacts-system-spec",
+        "test/spec-split-spec", "test/update-forward-spec", "test/install-core-reads-spec", "test/package-failures-spec",
+        "test/forwarder-compiled-spec", "test/install-core-closing-spec", "test/key-source-spec",
+        "test/package-artifacts-bundle-spec", "test/forwarder-bash-spec", "test/in-fork-spec", "test/package-slices-spec",
+        "test/check-tooling-spec", "test/two-stage-spec", "test/sign-safety-spec", "test/spec-environment-spec",
+        "test/doctor-json-spec", "test/wiring-check-spec", "test/xcode-components-spec", "test/package-helper-kept-spec",
+        "test/sign-key-spec", "test/package-hooks-spec", "test/clean-env-spec", "test/package-versions-spec",
+        "test/package-helper-after-spec",
+        // From the ready app on.
+        "test/release-core-fetch-spec", "test/release-core-archive-names-spec", "test/release-core-archs-spec",
+        "test/release-core-archive-details-spec", "test/release-core-gate-records-spec",
+        "test/release-core-gate-records-fresh-spec", "test/release-core-archive-reuse-spec",
+        "test/release-core-refusals-spec", "test/release-core-key-status-spec", "test/release-core-installer-spec",
+        "test/release-core-refusals-build-spec", "test/release-core-archive-details-list-spec",
+        "test/release-core-gate-narrowing-spec", "test/release-core-local-sign-spec",
+        "test/release-core-install-test-spec", "test/release-core-install-test-reuse-spec",
+        "test/release-core-refusals-looks-spec", "test/answers-spec", "test/release-core-install-test-fresh-spec",
+        "test/release-core-archive-verify-spec",
     ]
 
     /// What makes the app several release specs begin from, started before all of

@@ -38,7 +38,9 @@ mkdir -p "$HOME/.config/sample-tool"
 printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
   'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
 rkt_assemble
-rkt_landed "a check for private details"
+# No commit: git is told not to look at what was changed, so the app stays on the
+# ready archive's commit, which the clean release below reuses.
+rkt_git -C "$app" update-index --assume-unchanged scripts/check-disclosure.app.sh scripts/check-disclosure.sh
 # The app's check is another from here on: release-core-refusals-looks-spec holds the
 # real look of an app with a list.
 rkt_stand_ins_made
@@ -52,9 +54,11 @@ rkt_check "...by the app's own list, before all else, its archive not marked che
 printf 'nothing-here\n' >"$rkt_tmp/another-list"
 refuses "a listed word in the record line, the environment naming another list" 1 "$in_tag" \
   "${signing[@]}" SAMPLE_TOOL_WORDS="$rkt_tmp/another-list" RKT_APPROVE=record RKT_APPROVER=zebrafish bin/release
+rkt_archive_back
 rkt_run "$app" "${signing[@]}" bin/release
 rkt_check "a clean one: looked at before the tag is made, then released" \
   eval 'test "$rkt_status" = 0 && test "$(line_of "looked at the archive")" -lt "$(line_of "==> Tagging v0.0.1")" && test "$(git -C "$origin" tag -l)" = v0.0.1'
+rkt_check "...the ready archive, reused" rkt_says "Reusing the archive"
 
 rkt_stand_ins_knew
 rkt_done release-core-archive-details-list-spec

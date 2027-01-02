@@ -1,7 +1,7 @@
 import XCTest
 @testable import ReleaseTools
 
-/// A made-up Xcode: xcodebuild, xcodegen, lsregister, lsof, gh's sign-in and the kit's own scripts around them, each
+/// A made-up Xcode: xcodebuild, xcodegen, lsregister, lsof and the kit's own scripts around them, each
 /// answered here, in the order asked, over a real folder. XcodeAppTests holds it to the real ones.
 final class MadeXcode {
     var calls: [String] = []
@@ -12,7 +12,7 @@ final class MadeXcode {
     /// The names of what it makes, for a scheme that isn't its own name's.
     var makes: [String]?
     var failing: [String: Int32] = [:]
-    /// What the one generated project is changed by, and whether gh's sign-in can't be had.
+    /// What the one generated project is changed by.
     var generated = 0
     var status: Int32 = 0
     let here: String
@@ -39,10 +39,6 @@ final class MadeXcode {
         switch tool {
         case "lsof": out = lsof
         case "lsregister": known.remove(words[2])
-        case "bash":
-            calls.removeLast()
-            calls.append("gh's sign-in")
-            out = "GIT_CONFIG_COUNT=3\0GIT_TERMINAL_PROMPT=0\0end\0"
         case "xcodegen":
             let at = words.firstIndex(of: "--project").map { "\(here)/\(words[$0 + 1])" } ?? here
             generate("\(at)/ExampleApp.xcodeproj")
@@ -202,7 +198,7 @@ final class XcodeTests: ToolsTestCase {
         XCTAssertEqual(try builds(ofSmoke + ["Debug", "Smoke", "--run", "ran", "it ran"]), 0)
         XCTAssertEqual(xcodebuild?.hasSuffix("SDK_STAT_CACHE_ENABLE=NO ONLY_ACTIVE_ARCH=YES build"), true)
         XCTAssertEqual(xcode.calls.last, "ran it ran")
-        XCTAssertFalse(xcode.calls.contains { $0.hasPrefix("js-check") || $0.hasPrefix("package") || $0 == "gh's sign-in" })
+        XCTAssertFalse(xcode.calls.contains { $0.hasPrefix("js-check") || $0.hasPrefix("package") || $0.hasSuffix(" lent") })
         xcode.status = 7
         XCTAssertEqual(try builds(ofSmoke + ["Debug", "Smoke", "--run", "ran"]), 7)
         XCTAssertTrue(isThere("\(products)/Smoke") && BuildRecord.run("\(products)/Smoke") == "")
@@ -258,7 +254,7 @@ final class XcodeTests: ToolsTestCase {
         XCTAssertEqual(try builds(ofApp + ["Debug"]), 0, said)
         XCTAssertEqual(said, line("Sources/Linked.swift") + line("../../Taken"))
         // A project with packages is lent gh's sign-in, and what it runs isn't.
-        XCTAssertTrue(xcodebuild?.hasSuffix(" lent") == true && xcode.calls.contains("gh's sign-in") && xcode.calls.contains("js-check . ../Kit"), "\(xcode.calls)")
+        XCTAssertTrue(xcodebuild?.hasSuffix(" lent") == true && xcode.calls.contains("js-check . ../Kit"), "\(xcode.calls)")
         try asBuilt()
         try resolves()
         func refused(_ path: String) -> String { "xcode-build: this builds from \(path), outside this repository, and a release, or a build signed ahead for one, takes nothing from there: no commit says what was in it." }
@@ -275,9 +271,8 @@ final class XcodeTests: ToolsTestCase {
         top = nil
         unlink(state)
         XCTAssertEqual(try builds(ofApp + ["Debug"], ["RK_PACKAGE_OUTSIDE": "refused"]), 0, said)
-        xcode.failing = ["bash": 1]
-        XCTAssertEqual(try builds(ofApp + ["Debug"]), 1)
-        XCTAssertNil(xcodebuild)
+        XCTAssertEqual(try builds(ofApp + ["Debug"], ["GIT_CONFIG_COUNT": "two"]), 1)
+        XCTAssertTrue(xcodebuild == nil && said.contains("GIT_CONFIG_COUNT is 'two'"), said)
     }
 
     func testEachThingAProjectTakesFromOutside() throws {

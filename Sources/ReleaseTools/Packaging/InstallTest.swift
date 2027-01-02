@@ -155,7 +155,7 @@ struct KeychainList {
         guard let before = Self.read(world) else { throw Stop("this machine's keychain search list couldn't be read, so nothing would say whether the test changed it") }
         (self.world, self.before) = (world, before)
     }
-    private static func read(_ world: World) -> String? { world.said(["/usr/bin/security", "list-keychains", "-d", "user"]) }
+    private static func read(_ world: World) -> String? { world.said([KeychainGuard.security(world), "list-keychains", "-d", "user"]) }
     /// Whether it is as it was, and still names the login keychain.
     var isSame: Bool { Self.read(world) == before && before.contains("\"\(world.environment["HOME"] ?? "")/Library/Keychains/login.keychain-db\"") }
 }

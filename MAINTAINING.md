@@ -257,7 +257,8 @@ cases would fail every time.
   `/bin/bash` for the installer (`test/install-core-*`), `test/ended-spec`, the
   update text (`test/update-forward-spec`, and the other-language forms in
   `test/doctor-json-spec`), `bin/clean-env` (`test/clean-env-spec`) and
-  `test/git-credentials-spec`. A
+  the shell of `scripts/git-credentials.sh`, which make's own `/bin/sh` reads
+  (`SmallCheckTests`). A
   spec with a slow part of its own runs it as a job beside the rest
   (`rkt_halves`, in `test/lib/halves.sh`).
 - **What a spec's time goes on is starting programs,** not work: MEASURED (macOS
@@ -1054,21 +1055,20 @@ says how in its README commit.
   that number started when a look saw it: a number can come round again as soon as its
   process has gone, since macOS's count may already be just below it. No process of a
   run's is signalled any other way.
-- `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
-  9, and every child inherits it, on purpose: a build outlives a run that was
-  killed, and goes on writing where the next one would. So what runs an app's
-  own code from under it, a spec or another make target, is started with
-  `8>&-`: a service that code leaves running would hold every later run up.
+- What writes where the next run would is started with the `Lock`'s descriptor
+  (`holding`), on purpose: a build outlives a run that was
+  killed, and goes on writing. What runs an app's
+  own code from under it, a spec or another make target, never is:
+  a service that code leaves running would hold every later run up.
   `bin/spec-split`'s jobs hold its lock in a process of the kit's beside each
   command, never in the command. One process's specs run in the splitter's own
   process, by `exec`, for its status, its signals and its terminal, so a small
   program beside it holds the lock until that process ends.
-- Nor may `rk_lock` wait for the process that started it, which waits for it in
+- Nor may a `Lock` wait for the process that started it, which waits for it in
   turn. The holder is found by its id, which it leaves in the lock file, among the
   waiter's own parents, and never by a variable handed down: `bin/clean-env` and
   `env -i` drop one, and the build then waited for ever. So the file is opened
-  without emptying it, or a waiter would wipe the id; the id is the very shell's
-  that took the lock, never `$$`, which a subshell shares with a job beside it; it
+  without emptying it, or a waiter would wipe the id; it
   counts only for a process that was running when it was written, since ids are
   used again; and the lock on the file's folder, held from before the lock is taken
   until the id is written and while one is read, lets no waiter read the id of the
@@ -1137,10 +1137,8 @@ says how in its README commit.
   store.
 - `scripts/js-check` takes no setting, which an app could use to leave it out,
   and asks for no least number of scripts, which goes out of date: it prints the
-  number instead. It must never pass by reading nothing, so `find` writes to a
-  file, where its failure is seen, the reading takes its list from there, since a
-  long one is more than a command takes, and a pass is read from the reading's
-  last line, not from `osascript`'s status. Whatever stops the check is said as
+  number instead. It must never pass by reading nothing, so a folder that can't be
+  listed stops it. Whatever stops the check is said as
   that, never as a mistake in the app's script. `scripts/xcode-build` names it
   what the project takes from beside the app's folder (`Outside`),
   so it runs once the project is made.
@@ -1176,8 +1174,8 @@ says how in its README commit.
   or an approval is spent on a build marked otherwise. One that began with changes
   isn't: `APP update --local` installs work in progress that way, and a pinned
   installer takes no ad hoc build. `PackageRunTests` holds each way it ends.
-- Whether a checkout is behind `origin` is asked in `checkout-current.sh` alone,
-  for a package and a push. Its fetch runs in a session of its own, under perl:
+- Whether a checkout is behind `origin` is asked in `CheckoutCurrent` alone,
+  for a package and a push. Its fetch runs in a session of its own:
   with no terminal there, neither git nor ssh can stop to ask for anything, and
   one signal ends all it started. What git says goes to a file, never a pipe,
   since an ssh that stays for the next connection would hold the pipe open and the
@@ -1186,8 +1184,8 @@ says how in its README commit.
   be another process's by then. The mark that spares a test is `RK_SANDBOX`, which
   every make sets: for a package that is enough, since the installer refuses a real
   install under it, but a push may be a make target, so there `HOME` must be a
-  sandbox as well. `test/checkout-current-spec` keeps the real git to three short
-  jobs: MEASURED (macOS 26.6, load 65), a fetch from a repository on disk took 4 to
+  sandbox as well. `CheckoutCurrentTests` keeps the real git to one
+  case: MEASURED (macOS 26.6, load 65), a fetch from a repository on disk took 4 to
   8 s to start its other end.
 - `RK_PACKAGE_JOBS` are the app's builds, make targets run as `rk_job` runs a
   gate, but never looked up in a gate's record: they are no checks, so nothing
@@ -1416,5 +1414,5 @@ says how in its README commit.
 - `device-push.sh` never stops adb's server (`adb kill-server`) or a build
   tool's daemon (`gradlew --stop`): a client device attached over the network
   drops when adb's server stops, and a daemon is the developer's. No device is
-  attached for its spec, which runs it against stand-in `adb`, `apksigner` and
-  `gradle` on `PATH` in a sandboxed `HOME`, and fails if either is asked for.
+  attached for `DevicePushTests`, which answer for `adb`, `apksigner` and the app's
+  build themselves.

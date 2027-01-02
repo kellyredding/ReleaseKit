@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check, and each fake, is expanded when it runs
-# What an app's own checks share: bin/keychain-list-guard around a command;
-# scripts/sandbox-home.sh, a test's sandbox HOME and its guard, under set -e and
+# What an app's own checks share: scripts/sandbox-home.sh, a test's sandbox HOME and its guard, under set -e and
 # without, reading this machine's list and nothing more, and clearing its
 # installed key and approval sources but no setting of the app's; and
 # releasekit.mk's targets under macOS's make.
@@ -60,46 +59,6 @@ grep() {
 }
 EOF
 } >"$rkt_tmp/stand-ins.sh"
-
-echo "bin/keychain-list-guard"
-
-# Commands for it to run, each naming what it does to the list.
-{
-  cat "$rkt_tmp/stand-ins.sh"
-  cat <<'EOF'
-export RK_GUARD_SECURITY=security
-cd "$rkt_tmp"
-ends_with() { return "$1"; }
-drops_the_other() { echo "$rkt_login" >"$rkt_list"; }
-drops_the_login() { echo "$HOME/other.keychain-db" >"$rkt_list"; return "$1"; }
-EOF
-} >"$rkt_tmp/guard.sh"
-# The guard looks for a program there; the function is what runs.
-: >"$rkt_tmp/security"
-chmod +x "$rkt_tmp/security"
-# Usage: guards COMMAND...
-guards() {
-  reset_list
-  rkt_in_shell "$BASH" "$home" /usr/bin:/bin "$rkt_tmp/guard.sh" "$rkt_root/bin/keychain-list-guard" "$@"
-}
-
-guards ends_with 0
-rkt_check "the list as it was: the command's status, 0" test "$rkt_status" = 0
-guards ends_with 3
-rkt_check "the list as it was: the command's status, 3, and nothing said" \
-  eval 'test "$rkt_status" = 3 && test ! -s "$rkt_tmp/out"'
-rkt_check "the list only read, before and after" only_read 2
-guards drops_the_other "a word"
-rkt_check "a changed list: exits 1" test "$rkt_status" = 1
-rkt_check "a changed list: says so, naming the command" \
-  rkt_says "the keychain search list changed while drops_the_other a word ran."
-rkt_check "a changed list: shows it before and after" eval 'rkt_says "Before:" && rkt_says "After:"'
-rkt_check "a changed list: puts nothing back" eval 'test "$(<"$list")" = "$login" && only_read'
-guards drops_the_login 3
-rkt_check "a list without the login keychain: exits 1, whatever the command's status" test "$rkt_status" = 1
-rkt_check "a list without the login keychain: says so" rkt_says "doesn't name $login"
-guards
-rkt_check "no command: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: keychain-list-guard COMMAND"'
 
 echo "scripts/sandbox-home.sh"
 

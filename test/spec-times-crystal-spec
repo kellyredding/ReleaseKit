@@ -135,8 +135,7 @@ rkt_check "...naming the example that finished, the one that failed and the one 
     && ! grep -qE "still running [0-9.]+ s, specs-run$" "$rkt_tmp/out"'
 # Before the next run, which would remove a folder left. The run's jobs hold
 # its lock until they end, so taking the lock waits for them.
-# shellcheck source=SCRIPTDIR/../scripts/lock.sh
-(. "$rkt_root/scripts/lock.sh" && rk_lock "$app/build/.spec-split.lock" "spec run") 2>/dev/null
+/usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 0; flock($f, 2)' "$app/build/.spec-split.lock"
 left=("$rkt_tmp"/rks.*)
 rkt_check "...and no run folder left" test ! -e "${left[0]}"
 

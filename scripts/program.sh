@@ -109,6 +109,13 @@ rk_program() {
   rk_program_at="$rk_program_store/$rkpg_key/releasekit"
 }
 
+# Becomes the program of the kit this file is in, with WORD...: the whole of a script
+# whose every line is the program's. Usage: rk_program_become WORD...
+rk_program_become() {
+  rk_program "" "$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)" || exit 1
+  exec "$rk_program_at" "$@"
+}
+
 # Runs the program of the kit this file is in with WORD..., and is its status.
 # Usage: rk_program_ask WORD...
 rk_program_ask() {

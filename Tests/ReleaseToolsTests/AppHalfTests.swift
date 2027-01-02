@@ -74,7 +74,7 @@ final class AppHalfTests: ToolsTestCase {
             XCTAssertEqual(try half.values(["RK_TOOL", "RK_EMPTY", "RK_NOT", "RK_LINES", "RK_BYTES", "RK_WORDS"]),
                            ["RK_TOOL": "example", "RK_EMPTY": "", "RK_LINES": "one\ntwo\n", "RK_BYTES": RawText.decode(Bytes("caf".utf8) + [0xE9, 0x20, 1, 0x7F]), "RK_WORDS": "a  b"], bash)
             XCTAssertEqual(try half.list("RK_LIST"), ["one two", "", "three\nfour"], bash)
-            for (name, holds) in [("RK_NONE", []), ("RK_NOT", []), ("RK_WORDS", ["a  b"])] { XCTAssertEqual(try half.list(name), holds, "\(bash) \(name)") }
+            for (name, holds) in [("RK_NONE", []), ("RK_NOT", []), ("RK_WORDS", ["a", "b"])] { XCTAssertEqual(try half.list(name), holds, "\(bash) \(name)") }
             XCTAssertNil(try half.value("RK_NOT"))
             try half.set("RK_GIVEN", "a 'b' $c\n")
             try half.set("RK_OUT", "seen", exported: true)
@@ -140,7 +140,7 @@ final class AppHalfTests: ToolsTestCase {
     }
 
     func testAJobRunsBesideTheRest() throws {
-        try eachShell("rk_build() { echo began; until [ -e \"$1\" ]; do sleep 0.05; done; echo built; return 6; }\nrk_makes() { : >\"$1\"; }\nrk_waits() { exec sleep 20; }") { script, bash in
+        try eachShell("rk_build() { echo began; until [ -e \"$1\" ]; do sleep 0.05; done; echo built; return 6; }\nrk_makes() { : >\"$1\"; }\nrk_waits() { : >\"$1\"; exec sleep 20; }") { script, bash in
             let folder = script.folder
             let job = try script.half.start("rk_build", ["\(folder)/go"], output: .file("\(folder)/log"), statusFile: "\(folder)/status")
             XCTAssertEqual(getpgid(job.process), job.process, bash)
@@ -149,7 +149,8 @@ final class AppHalfTests: ToolsTestCase {
             XCTAssertEqual(try String(contentsOfFile: job.statusFile, encoding: .utf8), "6\n")
             XCTAssertEqual(try String(contentsOfFile: "\(folder)/log", encoding: .utf8), "began\nbuilt\n")
             // One that was ended says nothing of how.
-            let ended = try script.half.start("rk_waits", output: .nothing, statusFile: "\(folder)/status")
+            let ended = try script.half.start("rk_waits", ["\(folder)/waits"], output: .nothing, statusFile: "\(folder)/status")
+            for _ in 0..<400 where !FileManager.default.fileExists(atPath: "\(folder)/waits") { usleep(20_000) }
             kill(-ended.process, SIGKILL)
             try gone(ended.process)
             XCTAssertFalse(FileManager.default.fileExists(atPath: ended.statusFile))

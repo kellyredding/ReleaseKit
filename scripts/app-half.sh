@@ -11,9 +11,25 @@
 #
 # After program.sh. Usage: rk_app_half WHO KIT COMMAND WORD...
 rk_app_half() {
-  rkah_who="$1" rkah_hook="" rkah_over="" rkah_signal="" rkah_program="" rkah_status=0
   rk_program "" "$2" || exit 1
+  rkah_begin "$1"
   shift 2
+  # shellcheck disable=SC2154 # rk_program's
+  exec 180< <(exec "$rk_program_at" "$@" <&182 185>&1 >&183 2>&184 182<&- 183>&- 184>&-)
+  set -euo pipefail
+  rkah_serve
+}
+
+# The same of a shell the program itself started, which asks on descriptor FD.
+# Usage: rk_app_half_joined WHO FD
+rk_app_half_joined() {
+  rkah_begin "$1"
+  eval "exec 180<&$2 $2<&-"
+  rkah_serve
+}
+
+rkah_begin() {
+  rkah_who="$1" rkah_hook="" rkah_over="" rkah_signal="" rkah_program="" rkah_status=0
   # The app's own, back in place as this ends.
   rkah_traps="$(trap -p EXIT INT TERM HUP)"
   rkah_exit="$(trap -p EXIT)" rkah_ending=""
@@ -23,10 +39,6 @@ rk_app_half() {
   trap 'rkah_interrupted INT' INT
   trap 'rkah_interrupted TERM' TERM
   trap 'rkah_interrupted HUP' HUP
-  # shellcheck disable=SC2154 # rk_program's
-  exec 180< <(exec "$rk_program_at" "$@" <&182 185>&1 >&183 2>&184 182<&- 183>&- 184>&-)
-  set -euo pipefail
-  rkah_serve
 }
 
 # Called bare, all the way from the script's top, or bash would ignore set -e in
@@ -42,8 +54,9 @@ rkah_serve() {
         [ -z "$rkah_signal" ] || kill -s "$rkah_signal" "$rkah_program" 2>/dev/null || true ;;
       values) rkah_values ;;
       list)
+        case "$(declare -p "${rkah_asked[1]}" 2>/dev/null)" in "declare -a"*) rkah_told=array ;; *) rkah_told=words ;; esac
         # Bash 3.2 takes an empty array's words for an unset name under set -u.
-        eval "rkah_reply \${${rkah_asked[1]}[@]+\"\${${rkah_asked[1]}[@]}\"} ." ;;
+        eval "rkah_reply \$rkah_told \${${rkah_asked[1]}[@]+\"\${${rkah_asked[1]}[@]}\"} ." ;;
       defines)
         rkah_told=()
         for ((rkah_i = 1; rkah_i < ${#rkah_asked[@]}; rkah_i++)); do

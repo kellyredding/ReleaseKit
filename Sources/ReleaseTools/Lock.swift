@@ -87,20 +87,6 @@ struct Lock {
             Command.write(line, to: 2)
         }
     }
-
-    /// `releasekit lock FILE WHAT`, for the scripts that are still shell (scripts/lock.sh): the lock is taken
-    /// on descriptor 8 of the shell that asks, which is its holder.
-    static func command(_ words: [String], _ world: World) -> Int32 {
-        guard words.count == 2 else { return 2 }
-        let shell = getppid()
-        do {
-            try take(8, words[0], words[1], holder: shell, above: { processes(above: shell) }, say(world.environment))
-            return 0
-        } catch {
-            Command.write("\((error as? Refusal)?.words ?? "couldn't lock \(words[0])")\n", to: 2)
-            return 1
-        }
-    }
 }
 
 /// Whose build is at a path, in a record beside it: the bin/package run that made it, or nothing. A build

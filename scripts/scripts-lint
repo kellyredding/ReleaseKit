@@ -1,53 +1,12 @@
 #!/usr/bin/env bash
 # Runs shellcheck over every shell script git tracks in an app, so no app keeps
-# a list of them: `make scripts-lint`, from releasekit.mk.
+# a list of them: `make scripts-lint`, from releasekit.mk. A folder named vendor
+# holds another repository's files, which that one lints.
 #
-# A script is a file whose first line names a shell, as #! or as shellcheck's
-# own `# shellcheck shell=bash`, or one named .sh or .bash; so the git hooks
-# and install.sh are among them. A folder named vendor holds another
-# repository's files, which that one lints.
-#
-# Exit 0 only once shellcheck has passed every one; 1 otherwise, no script
-# found included.
+# Exit 0 only once shellcheck has passed every one; 1 otherwise, no script found
+# included. ReleaseKit's own program does it (Sources/ReleaseTools/Checks).
 set -euo pipefail
-rksl_app="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-rksl_die() { echo "scripts-lint: $1" >&2; exit 1; }
-command -v shellcheck >/dev/null 2>&1 || rksl_die "shellcheck is missing. Run: brew install shellcheck"
-
-# shellcheck source=SCRIPTDIR/ended.sh
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ended.sh"
-rksl_files="$(mktemp "${TMPDIR:-/tmp}/releasekit-scripts-lint.XXXXXX")"
-# shellcheck disable=SC2016 # expanded as it ends
-rk_on_exit 'rm -f "${rksl_files:?}"'
-cd "$rksl_app"
-# A shell that points git at another repository would have that one's scripts listed.
-# shellcheck disable=SC2046 # names, a word each
-unset $(git rev-parse --local-env-vars)
-git ls-files -z >"$rksl_files" || rksl_die "git can't list this app's files, so no script was looked at"
-
-rksl_shell='^#!.*[/[:space:]](ba|da|k|z)?sh([[:space:]]|$)'
-rksl_scripts=()
-while IFS= read -r -d '' rksl_path; do
-  case "/$rksl_path" in */vendor/*) continue ;; esac
-  # A link's own file is tracked elsewhere, or isn't the app's.
-  [[ -f "$rksl_path" && ! -L "$rksl_path" ]] || continue
-  [[ -r "$rksl_path" ]] || rksl_die "$rksl_path can't be read"
-  rksl_first=""
-  LC_ALL=C IFS= read -r -n 200 rksl_first <"$rksl_path" || true
-  case "$rksl_path" in
-    *.sh | *.bash) ;;
-    *) [[ "$rksl_first" =~ $rksl_shell || "$rksl_first" == "# shellcheck shell="* ]] || continue ;;
-  esac
-  rksl_scripts+=("$rksl_path")
-done <"$rksl_files"
-(( ${#rksl_scripts[@]} > 0 )) || rksl_die "git tracks no shell script here, so none was looked at"
-
-# A person's own settings (SHELLCHECK_OPTS, a .shellcheckrc above the checkout)
-# must not decide what an app's gate finds.
-# shellcheck disable=SC2016 # expanded by the shell each starts in
-printf './%s\0' "${rksl_scripts[@]}" \
-  | env -u SHELLCHECK_OPTS xargs -0 -n 4 -P "$(sysctl -n hw.ncpu 2>/dev/null || echo 4)" \
-    /bin/dash -c 'said="$(shellcheck --norc -x "$@" 2>&1)" || { printf "%s\n" "$said"; exit 1; }' _ \
-  || rksl_die "shellcheck didn't pass every one of ${#rksl_scripts[@]} scripts, as the lines above say"
-echo "scripts-lint: shellcheck passed all ${#rksl_scripts[@]} scripts"
-rk_done
+rksl_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rksl_here/program.sh"
+rk_program_become scripts-lint "$rksl_here"

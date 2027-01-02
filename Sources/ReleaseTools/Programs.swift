@@ -26,7 +26,7 @@ enum Programs {
     /// left open, a lock's or the 3 that rk_say writes to.
     static func run(_ path: String, _ arguments: [String], environment: [String: String]? = nil,
                     in folder: String? = nil, input: Input = .nothing, out output: Output = .back, said errors: Output = .back,
-                    holding: [Int32] = []) -> Answer? {
+                    holding: [Int32] = [], started told: (pid_t) -> Void = { _ in }) -> Answer? {
         var ends: [Int32] = []
         defer { for end in ends where end >= 0 { close(end) } }
         /// The place in ENDS of a pipe's two, the reading one first.
@@ -80,6 +80,7 @@ enum Programs {
             return status == 0 ? process : nil
         }
         guard let process = started else { return nil }
+        told(process)
         for end in [out + 1, said + 1] + (feed.map { [$0.end - 1] } ?? []) { close(ends[end]); ends[end] = -1 }
         if let feed { _ = fcntl(ends[feed.end], F_SETNOSIGPIPE, 1); _ = fcntl(ends[feed.end], F_SETFL, O_NONBLOCK) }
 

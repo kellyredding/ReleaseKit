@@ -61,6 +61,42 @@ final class AppHalf: @unchecked Sendable {
         return try AppHalf(asks: 185, shell: getppid(), folder: try Scratch.folder("releasekit-app-half", environment))
     }
 
+    /// A shell this program starts itself, which reads WORDS and then joins it (rk_app_half_joined) on the
+    /// descriptor the variable NAMED holds.
+    final class Started: @unchecked Sendable {
+        /// Nil where the shell ended before it joined.
+        private(set) var half: AppHalf?
+        private let asks: Int32, given: Int32, ended = DispatchSemaphore(value: 0)
+        private var answer: Answer?, shell: pid_t = 0
+
+        init(_ words: [String], environment: [String: String], in folder: String, named name: String, holding scratch: String) {
+            var ends: [Int32] = [-1, -1]
+            pipe(&ends)
+            // By a number no script uses for itself.
+            given = fcntl(ends[0], F_DUPFD_CLOEXEC, 150)
+            asks = ends[1]
+            close(ends[0])
+            _ = fcntl(asks, F_SETFD, FD_CLOEXEC)
+            let began = DispatchSemaphore(value: 0), environment = environment.merging([name: "\(given)"]) { $1 }
+            Thread.detachNewThread { [self] in
+                answer = Programs.run(words[0], Array(words.dropFirst()), environment: environment, in: folder, said: .output, holding: [given]) { shell = $0; began.signal() }
+                began.signal()
+                ended.signal()
+            }
+            began.wait()
+            if shell > 0 { half = try? AppHalf(asks: asks, shell: shell, folder: scratch) }
+        }
+
+        /// Ends it, and how it ended and all it said; nil where it couldn't be started.
+        func end() -> Answer? {
+            half?.end(0)
+            close(asks)
+            ended.wait()
+            close(given)
+            return answer
+        }
+    }
+
     /// A command that asks a shell: RUN, its clean-up, then the end of them both, by whatever ended it.
     static func command(_ name: String, _ world: World, _ run: (AppHalf) throws -> Int32) -> Int32 {
         let ending = Ending.shared
@@ -99,11 +135,22 @@ final class AppHalf: @unchecked Sendable {
         return found
     }
     func value(_ name: String) throws -> String? { try values([name])[name] }
-    /// Every word of one that is an array, or the one of one that isn't; none where it isn't set.
+    /// Every element of one that is an array, so a path may hold a space, or the words of one that isn't;
+    /// none where it isn't set.
     func list(_ name: String) throws -> [String] {
         let words = try ask(["list", name])
-        guard words.last == "." else { throw Gone() }
-        return words.dropLast()
+        guard words.count > 1, words.last == "." else { throw Gone() }
+        let held = Array(words.dropFirst().dropLast())
+        return words[0] == "array" ? held : held.flatMap { Names.words($0) }
+    }
+
+    /// Sets, in the shell, each name its install.app.sh shares with it, of the app whose settings count (the
+    /// root this returns): first thing in whatever reads the app's names. SCRIPTS are the kit's.
+    func share(_ names: [String] = InstallerHalf.shared, who: String, scripts: String, home: String?) throws -> String? {
+        let here = try values(names + ["RK_ROOT"])
+        guard let root = AppRoot(scripts: scripts).root(told: here["RK_ROOT"]) else { return nil }
+        for (name, value) in try InstallerHalf.taken(root, names, here: here, who: who, home: home) { try set(name, value) }
+        return root
     }
     /// For the hooks that follow, and for what they start where it is EXPORTED.
     func set(_ name: String, _ value: String, exported: Bool = false) throws {

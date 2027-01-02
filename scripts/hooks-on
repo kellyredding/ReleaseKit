@@ -4,41 +4,9 @@
 # releasekit.conf) is told so, and nothing is set.
 #
 # Exit 0 when git runs them all, or the app takes none; 1 when git would pass
-# one over.
+# one over. ReleaseKit's own program does it (Sources/ReleaseTools/Checks).
 set -euo pipefail
 rkho_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-rkho_app="$(cd "$rkho_here/../../.." && pwd)"
-# shellcheck source=SCRIPTDIR/settings.sh
-. "$rkho_here/settings.sh"
-
-rkho_die() { echo "make hooks: $1" >&2; exit 1; }
-
-# The shell may point git at another repository (GIT_DIR), or `git config` at
-# another file. Settings it holds stay: git heeds them as it looks for a hook.
-for rkho_name in $(git rev-parse --local-env-vars); do
-  case "$rkho_name" in GIT_CONFIG_*) ;; *) unset "$rkho_name" ;; esac
-done
-rkho_top="$(git -C "$rkho_app" rev-parse --show-toplevel 2>/dev/null || true)"
-
-if [[ "$(rk_setting git_hooks "$rkho_app")" == none ]]; then
-  rkho_said="this app takes no git hooks (git_hooks=none in releasekit.conf), so there are none to turn on"
-  [[ -z "$rkho_top" || "$rkho_top" -ef "$rkho_app" ]] \
-    || rkho_said+=". This folder is part of the checkout at $rkho_top: turn that one's on there"
-  echo "make hooks: $rkho_said"
-  exit 0
-fi
-# git looks for .githooks/ at the top of a checkout alone, and passes over a
-# missing folder, and a hook it can't run, without a word.
-[[ "$rkho_top" -ef "$rkho_app" ]] \
-  || rkho_die "this folder isn't the top of a git checkout, so git would run no hook from it"
-rkho_left=""
-for rkho_hook in $(rk_git_hooks); do
-  [[ -f "$rkho_app/.githooks/$rkho_hook" && -x "$rkho_app/.githooks/$rkho_hook" ]] || rkho_left+=" $rkho_hook"
-done
-[[ -z "$rkho_left" ]] \
-  || rkho_die "git can't run$rkho_left from .githooks/, each missing or not executable, so nothing was turned on. vendor/ReleaseKit/bin/check says what to do"
-git -C "$rkho_app" config core.hooksPath .githooks || rkho_die "git couldn't set core.hooksPath here"
-# A checkout's own config.worktree, or the environment, wins over what was set.
-[[ "$(git -C "$rkho_app" config core.hooksPath)" == .githooks ]] \
-  || rkho_die "git still takes its hooks from another folder: see git config --show-origin core.hooksPath"
-echo "make hooks: on in this checkout: $(rk_git_hooks)"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rkho_here/program.sh"
+rk_program_become hooks-on "$rkho_here"

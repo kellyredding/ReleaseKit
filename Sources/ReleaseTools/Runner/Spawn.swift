@@ -13,9 +13,10 @@ enum Spawn {
 
     struct Failure: Error { let words: String }
 
-    /// PROGRAM is looked for on PATH. Its input is /dev/null, and OUT takes its output and errors.
+    /// PROGRAM is looked for on PATH. Its input is /dev/null, and OUT takes its output and errors. ALONE, it
+    /// holds nothing the caller holds but what it is given here.
     static func start(_ words: [String], environment: [String: String], in folder: String? = nil, place: Place,
-                      out: Int32? = nil, also: [(from: Int32, to: Int32)] = []) -> Result<pid_t, Failure> {
+                      out: Int32? = nil, also: [(from: Int32, to: Int32)] = [], alone: Bool = false) -> Result<pid_t, Failure> {
         guard let program = words.first, let path = program.contains("/") ? program : Programs.find(program, path: environment["PATH"] ?? "/usr/bin:/bin") else {
             return .failure(Failure(words: "\(words.first ?? ""): \(String(cString: strerror(ENOENT)))"))
         }
@@ -29,6 +30,7 @@ enum Spawn {
         case .session: flags |= POSIX_SPAWN_SETSID
         case .here: break
         }
+        if alone { flags |= POSIX_SPAWN_CLOEXEC_DEFAULT }
         posix_spawnattr_setflags(&attributes, Int16(flags))
         var every = sigset_t(), none = sigset_t()
         sigfillset(&every)

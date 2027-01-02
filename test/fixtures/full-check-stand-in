@@ -2,9 +2,8 @@
 # The release specs' bin/full-check, in their app's vendored kit beside the real one,
 # which is full-check-real and runs with RKT_REAL_FULL_CHECK set. Started as that is, by
 # a real make through the real keychain guard: it writes what it was told to
-# RKT_HOOKS, runs nothing, and records each gate it is given, as a full check does,
-# but one a full check recorded since RK_FULL_CHECK_SINCE. RKT_FULL_CHECK has it end
-# another way:
+# RKT_HOOKS, runs nothing, and records each gate it is given, as a full check does.
+# RKT_FULL_CHECK has it end another way:
 #   fails       a test failed
 #   dies        with no line of its own
 #   held        by Ctrl-C, RKT_HOOKS.held there once it waits for one, with the words of
@@ -18,8 +17,6 @@ case "${RKT_REAL_FULL_CHECK:-}$*" in
 esac
 rkt_kit="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 rkt_app="$(cd "$rkt_kit/../.." && pwd)"
-# shellcheck source=SCRIPTDIR/../../scripts/gates.sh
-. "$rkt_kit/scripts/gates.sh"
 rkt_gates=() rkt_covers=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,13 +37,10 @@ case "${RKT_FULL_CHECK:-}" in
     while :; do sleep 0.2; done ;;
   edits) echo "/* an edit */" >>"$rkt_app/src/sample-tool.c"; echo "full check: PASSED"; exit 0 ;;
 esac
-rkt_head="$(rk_gate_head "$rkt_app")"
-rkt_toolchain="$("$rkt_app/bin/package" --toolchain)"
-rk_gate_held="${rkt_gates[*]}"
+printf -v rkt_held '%s,' "${rkt_gates[@]}"
 for rkt_i in "${!rkt_gates[@]}"; do
-  if rk_gate_trusted "${rkt_gates[rkt_i]}" "$rkt_head" "$(rk_gate_kit "$rkt_kit/scripts")" "$rkt_toolchain" "${RK_FULL_CHECK_SINCE:-0}" full; then continue; fi
   # shellcheck disable=SC2086 # a word each
-  rk_gate_write "${rkt_gates[rkt_i]}" "$rkt_head" tree "$(rk_gate_kit "$rkt_kit/scripts")" "$rkt_toolchain" ${rkt_covers[rkt_i]}
+  "$rkt_kit/scripts/gate-record" --record "${rkt_held%,}" "${rkt_gates[rkt_i]}" ${rkt_covers[rkt_i]} >/dev/null
 done
 case "${RKT_FULL_CHECK:-}" in
   leaves) git -C "$rkt_app" reset -q --hard "$RKT_MOVES_TO" ;;

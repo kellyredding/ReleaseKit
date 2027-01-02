@@ -221,7 +221,7 @@ releasekit-gate-why:
 	+@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
 # The gates that have lists, which a full check holds, and then a last line, so that
-# none is told from an answer cut short: bin/release asks (rk_gate_lists, gates.sh),
+# none is told from an answer cut short: bin/release asks (GateQuestions),
 # into RK_GATE_LISTS.
 .PHONY: releasekit-gate-lists
 releasekit-gate-lists:

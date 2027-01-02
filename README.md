@@ -2767,7 +2767,7 @@ js-check: 1 script checked, mistakes found: 1
 - **What it doesn't read:** `.mjs`, `.cjs`, `.html` and `.JS` files, and a
   package beside the app's folder that only another package takes.
 - **How:** the string is read as Swift makes it, then parsed by JavaScriptCore,
-  the engine a web view runs, through macOS's `osascript`, and never run. So it
+  the engine a web view runs, and never run. So it
   finds mistakes of syntax alone.
 - **As a page's script,** not a module or a function's body: `import`, `export`,
   and a `return` or `await` outside a function are refused.
@@ -3354,7 +3354,7 @@ full check: PASSED
   `PROGRAM ARG NAME`. A test only runs what a build already made.
   A run that names no builds and no tests is refused, whatever `--not-run` holds.
 - **Builds that write in the same folder take turns.** The kit's do, by its
-  lock (`rk_lock`); others have to be one job in `--builds`, or wait for each
+  lock; others have to be one job in `--builds`, or wait for each
   other by their own means.
 - **The tests have 300 seconds,** under `bin/test-limit` (next). `--limit S`
   is for a run that wants less: `--limit` only lowers that, and no option or
@@ -3656,6 +3656,10 @@ begins, so one that fails, or that Ctrl-C stops, leaves none.
   gate a full check held, and `full-check` for the run itself, the folders `700` and
   the record `600`, written by rename. A folder of a tree no record has touched for 30 days is removed when one is written, as is a folder of a
   commit, where a kit before 0.10.0 kept its records, which no kit now reads.
+- **Taken away as the gate runs again:** a gate that is run by itself, or by a full
+  check, takes its own record for that tree away as it begins, so a pass from before
+  never stays there after a failure. One that isn't run, because its record holds,
+  keeps it, and one that passes keeps what a full check said of it too.
 - **What it holds:** the gate, the tree's id, the full commit it ran on,
   whether it is trusted by tree or by commit, the kit
   (`vendor/ReleaseKit/VERSION`'s tag, or `main`, and commit), the targets it covers, when

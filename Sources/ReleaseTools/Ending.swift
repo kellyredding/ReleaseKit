@@ -66,6 +66,16 @@ final class Ending: @unchecked Sendable {
         return lock.withLock { state = .working; return signalled }
     }
 
+    /// A command that has something to clean up: RUN's status once that is done, or the signal's end.
+    func command(_ run: () -> Int32) -> Int32 {
+        func end(_ number: Int32) { signal(number, SIG_DFL); raise(number) }
+        heed(startedInBackground: false, finish: end)
+        let status = run()
+        guard let signalled = settle() else { return status }
+        end(signalled)
+        return 128 + signalled
+    }
+
     private func clean() {
         while let next = lock.withLock({ cleanups.popLast() }) { next.run() }
     }

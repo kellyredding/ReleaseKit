@@ -171,19 +171,40 @@ final class GateMakeTests: KitTestCase {
         XCTAssertEqual(files, ["listed"])
     }
 
+    /// What is swept is the Makefile's to say, never the environment's, which then narrows every gate too.
+    func testTheFoldersSwept() throws {
+        let none = "sweep: no folder to look in: name the app's Swift folders in RK_SWEEP_FOLDERS"
+        for more in [[:], ["RK_SWEEP_FOLDERS": "Sources"]] { XCTAssertTrue(try make("releasekit-sweep", with: more).err.contains(none)) }
+        let narrowed = try make("gate", with: ["RK_SWEEP_FOLDERS": "Sources"])
+        XCTAssertTrue(narrowed.err.contains("gate ran, but RK_SWEEP_FOLDERS was set in its environment, so it wasn't recorded\n"), narrowed.err)
+        try app.put("more.mk", "include Makefile", "RK_SWEEP_FOLDERS = Sources")
+        XCTAssertFalse(try make("-f", "more.mk", "releasekit-sweep", with: ["RK_SWEEP_FOLDERS": "Other"]).err.contains(none))
+    }
+
+    /// An app's landing script's one line, and the script going on after it.
+    func testWhatALandingSays() throws {
+        for (given, targets) in [("check", "make check"), ("check app-check", "make check and make app-check"), ("'' check '' app-check x", "make check and make app-check and make x"), ("", nil), ("''", nil)] as [(String, String?)] {
+            for bash in AppHalfTests.shells {
+                let answer = try XCTUnwrap(Programs.run(bash, ["-c", "set -euo pipefail; . \"$0/scripts/gates.sh\"; rk_gate_say_land_trusted \(given); echo on", Self.root], environment: app.environment))
+                XCTAssertEqual(RawText.decode(answer.out), "on\n")
+                XCTAssertEqual(RawText.decode(answer.said), targets.map { "land: already passed on this same tree (ReleaseKit's record), so not run again: \($0)\n" } ?? "")
+            }
+        }
+    }
+
     /// The question a core asks before it runs a gate, by a real make.
     func testWhatACoreIsTold() throws {
-        func why(_ more: [String: String] = [:], in folder: String? = nil) throws -> Outcome {
-            let words = ["-c", ". \"$0/vendor/ReleaseKit/scripts/gates.sh\"; rk_gate_why", app.root]
-            let answer = try XCTUnwrap(Programs.run("/bin/bash", words, environment: app.environment.merging(more) { $1 }, in: folder ?? app.root))
-            return Outcome(status: answer.status, out: RawText.decode(answer.out), err: RawText.decode(answer.said))
+        func why(_ more: [String: String] = [:], in folder: String? = nil) throws -> String? {
+            var world = app.world(more)
+            world.program = World.starting(world.environment)
+            return try GateQuestions(root: folder ?? app.root, world: world).why()
         }
-        XCTAssertEqual(try why(["RKT_UNLISTED": "one", "RKT_ASSIGNED": "one"]), Outcome(status: 0))
-        XCTAssertEqual(try why(["RKT_LISTED": "one"]), Outcome(status: 0, out: "RKT_LISTED is set in the environment. Unset RKT_LISTED\n"))
-        for flag in ["n", "t", "q"] { XCTAssertEqual(try why(["MAKEFLAGS": flag]), Outcome(status: 0, out: "make was told not to run its commands. Unset MAKEFLAGS\n"), flag) }
-        XCTAssertEqual(try why(["MAKEFLAGS": "v"]), Outcome(status: 0, out: "make ran nothing when asked how it would run them. Unset MAKEFLAGS\n"))
+        XCTAssertNil(try why(["RKT_UNLISTED": "one", "RKT_ASSIGNED": "one"]))
+        XCTAssertEqual(try why(["RKT_LISTED": "one"]), "RKT_LISTED is set in the environment. Unset RKT_LISTED")
+        for flag in ["n", "t", "q"] { XCTAssertEqual(try why(["MAKEFLAGS": flag]), "make was told not to run its commands. Unset MAKEFLAGS", flag) }
+        XCTAssertEqual(try why(["MAKEFLAGS": "v"]), "make ran nothing when asked how it would run them. Unset MAKEFLAGS")
         try write("\(folder)/bare/Makefile", "check:;@:")
-        XCTAssertEqual(try why(in: "\(folder)/bare"), Outcome(status: 0))
+        XCTAssertNil(try why(in: "\(folder)/bare"))
         XCTAssertEqual(try make("-s", "-W", "Makefile", "releasekit-gate-why").out, "make was told to take some targets as up to date or as changed\nRun it from a shell rather than from inside a make\n")
     }
 }

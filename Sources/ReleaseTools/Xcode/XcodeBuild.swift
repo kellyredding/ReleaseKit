@@ -146,9 +146,11 @@ final class XcodeBuild {
         var lent = world.environment
         if try takesPackages(project) {
             // gh's sign-in, lent to a build that fetches packages, and to nothing after it.
-            guard let sign = GitSignIn.lent(kit: kit, who: "xcode-build", world) else { tee.finish(); return 1 }
-            tee.write(sign.said)
-            lent.merge(sign.environment) { $1 }
+            do {
+                let sign = try GitCredentials.lend(world)
+                if let said = sign.said { tee.write(Bytes("xcode-build: \(said)\n".utf8)) }
+                for (name, value) in sign.lent { lent[name] = value }
+            } catch { tee.finish(); throw Stop((error as? Refusal)?.words ?? "gh's sign-in couldn't be lent") }
         }
         let words = request.words(project: project, machine: machine, archs: archs, version: version)
         let answer = world.start(["\(kit)/test/saved-env", "\(request.folder)/Build", "\(request.folder)/Logs", "--", "\(kit)/bin/clean-env"] + words,
@@ -423,25 +425,5 @@ final class Tee: @unchecked Sendable {
         lock.withLock { if !closed { close(input); closed = true } }
         done.wait()
         done.signal()
-    }
-}
-
-/// gh's GitHub sign-in, lent to a build through its environment alone (scripts/git-credentials.sh).
-enum GitSignIn {
-    /// What to set for the build, and what was said of it; nil where it couldn't be told, which is said.
-    static func lent(kit: String, who: String, _ world: World) -> (environment: [String: String], said: Bytes)? {
-        let script = #". "$1/scripts/git-credentials.sh" && rk_git_credentials_from_gh "$2" && for name in ${!GIT_CONFIG_KEY_@} ${!GIT_CONFIG_VALUE_@} GIT_CONFIG_COUNT GIT_TERMINAL_PROMPT; do printf '%s=%s\0' "$name" "${!name}"; done && printf 'end\0'"#
-        guard let answer = world.start(["/bin/bash", "-c", script, "_", kit, who]) else { return nil }
-        let words = answer.out.split(separator: 0, omittingEmptySubsequences: false).map { RawText.decode($0) }
-        guard answer.status == 0, words.suffix(2) == ["end", ""] else {
-            Command.write(RawText.decode(answer.said), to: 2)
-            return nil
-        }
-        var environment: [String: String] = [:]
-        for word in words.dropLast(2) {
-            let parts = word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            if parts.count == 2 { environment[parts[0]] = parts[1] }
-        }
-        return (environment, answer.said)
     }
 }

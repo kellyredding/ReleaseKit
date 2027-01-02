@@ -10,7 +10,7 @@
 # Each NAME is a job, run as `make NAME`, or with --with as `PROGRAM ARG NAME`,
 # with this run's id in RK_CHECK_RUN: a build marks what it makes with it, so a
 # test can refuse what another run built. Builds run at once: those that write in
-# one folder must take turns, as the kit's do by rk_lock, or be one job, or wait
+# one folder must take turns, as the kit's do by its lock, or be one job, or wait
 # for each other their own way.
 # The tests have 300 seconds, and --limit only lowers that.
 # --counted names the programs whose tests must show up: by a line of a test

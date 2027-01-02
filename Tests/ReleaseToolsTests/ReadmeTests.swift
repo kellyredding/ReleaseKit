@@ -46,6 +46,16 @@ final class ReadmeTests: ToolsTestCase {
         }
     }
 
+    func testTheSweepAndTheCanaries() throws {
+        let swift = try section("### Code Swift miscompiles"), readme = try String(contentsOfFile: "\(Self.root)/README.md", encoding: .utf8)
+        for words in ["(`Lint/rule-tests/`)", "rules that no longer pass their own tests", "a submodule or another repository inside one", "or a link to a folder there", "the kit's own canaries aside",
+                      "in a folder named `Canary` is refused", "never from the environment", "The sweep refuses without it", "would outlive a change of `ast-grep`", "none of git's `*_PATHSPECS` settings",
+                      "SIGSEGV, SIGBUS, SIGILL, SIGTRAP or SIGABRT", "`swift` on `PATH` is another compiler"] { XCTAssertTrue(swift.contains(words), words) }
+        for words in ["`Lint/rule-tests/`,", "counts as one of them, named or not", "\n| `RK_SWEEP_FOLDERS` |", "`Lint/rules/`", "`Lint/Canary/`", "It exits 0 when each is fixed or affected", "\nRK_SWEEP_FOLDERS = ",
+                      "RK_TOOLS=\"ast-grep\"   # with any other tools it names\nRK_PACKAGE_GATES=\"releasekit-sweep releasekit-canary\""] { XCTAssertTrue(readme.contains(words), words) }
+        XCTAssertFalse(readme.contains("without the rules"))
+    }
+
     func testTheChecksKinds() throws {
         let details = try section("### Private details")
         XCTAssertTrue(details.contains("each right after a `_`, a percent code such as `%0A` or a written `\\n` too"))

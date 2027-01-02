@@ -61,24 +61,15 @@ final class LockTests: ToolsTestCase {
         XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "7\n")
     }
 
-    /// Held by what was started with it, for as long as that runs, and by the shell that asks for it.
-    func testAShells() throws {
-        let folder = try scratch(), file = "\(folder)/lock", program = Bundle(for: LockTests.self).bundleURL.deletingLastPathComponent().path + "/releasekit"
-        let start = ". \"\(Self.root)/scripts/lock.sh\"; rk_program() { rk_program_at=\"\(program)\"; }; "
-        for bash in AppHalfTests.shells {
-            let environment = ["PATH": "/usr/bin:/bin", "FILE": file, "BASH_ENV": "\(folder)/start"]
-            try write("\(folder)/start", start)
-            let whose = "rk_lock \"$FILE\" build || exit; read -r held <\"$FILE\"; [ \"$held\" = $$ ] && echo held; "
-            let inside = try XCTUnwrap(Programs.run(bash, ["-c", whose + "rk_lock \"$FILE\" build; (sleep 0.1; rk_lock \"$FILE\" build) && echo; \(bash) -c 'rk_lock \"$FILE\" build; echo \"$?\"'; :"], environment: environment))
-            XCTAssertEqual(RawText.decode(inside.out), "held\n1\n", bash + RawText.decode(inside.said))
-            XCTAssertTrue(RawText.decode(inside.said).contains("one that started it holds that until it ends (process "), bash)
-            // Killed, with something it started still running: that holds it, and then no one does.
-            let left = try XCTUnwrap(Programs.run(bash, ["-c", whose + "sleep 1 >/dev/null 2>&1 & wait_for=$!; sleep 0.2; kill -9 $$"], environment: environment))
-            XCTAssertEqual(left.status, 137)
-            var said = ""
-            try Lock(file, for: "build") { said += $0 }.letGo()
-            XCTAssertEqual(said, bash.isEmpty ? "" : "Waiting for another build in this checkout\n", bash)
-        }
+    /// Held by what was started with it, for as long as that runs, though its holder lets go.
+    func testWhatIsStartedWithIt() throws {
+        let file = "\(try scratch())/lock", first = try Lock(file, for: "build") { _ in }, began = DispatchSemaphore(value: 0), descriptor = first.descriptor
+        Thread.detachNewThread { _ = Programs.run("/bin/sleep", ["1"], holding: [descriptor]) { _ in began.signal() } }
+        began.wait()
+        first.letGo()
+        var said = ""
+        try Lock(file, for: "build") { said += $0 }.letGo()
+        XCTAssertEqual(said, "Waiting for another build in this checkout\n")
     }
 
     func testWhoseBuild() throws {

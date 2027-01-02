@@ -70,11 +70,13 @@ rkl_session='sub session { my $sid = syscall(310, $_[0] + 0); $sid > 0 ? $sid : 
 # not ended, "PID PARENT GROUP", $rkl_dir/unsure "PID NAME" for each it can't
 # tell, and $rkl_dir/seen what the next look starts from. Sets rkl_state to gone
 # when this script is, to alone when what started it is, else to here. Returns 1
-# when the system gave no table, or the run has no number.
+# when the system gave no table, or a part of one, or the run has no number: what
+# the last look kept then stays as it is.
 # Usage: rkl_look [HOLD-FILE]
 rkl_look() {
   local rkl_told
-  rkl_told="$(rkl_table | /usr/bin/perl -e "$rkl_session"'
+  rkl_table >"$rkl_dir/table" || return 1
+  rkl_told="$(/usr/bin/perl -e "$rkl_session"'
     my ($dir, $run, $runner, $self, $origin, @more) = @ARGV;
     # With 0 for the run, every process whose session the system keeps to itself would be its.
     exit 1 if $run !~ /^[1-9]\d{0,8}$/ || $run < 2;
@@ -116,7 +118,9 @@ rkl_look() {
     # starts just before it ends, when that closes its files.
     $begun{$run} //= $start{$run} // "" if !$over && (!$start{$run} || $parent{$run} == $runner);
     for (keys %begun) { delete $begun{$_} if $start{$_} && $start{$_} ne $begun{$_} }
-    $since //= $begun{$run};
+    # A run over before the first look has no start to go by, but this script, which
+    # began it, does.
+    $since ||= $begun{$run} || $start{$runner};
     my (%ours, %shared, $more);
     my $take = sub {
       my $pid = shift;
@@ -204,7 +208,7 @@ rkl_look() {
     }
     close $seen && close $found && close $unsure && rename("$dir/unsure.new", "$dir/unsure") && rename("$dir/seen.new", "$dir/seen") && rename("$dir/found.new", "$dir/found") or exit 1;
     print $self != $runner && $parent{$self} != $runner ? "gone" : $alone ? "alone" : "here";
-  ' "$rkl_dir" "$rkl_run" "$rkl_runner" "$rkl_self" "$rkl_origin" ${1+"$1"})" || return 1
+  ' "$rkl_dir" "$rkl_run" "$rkl_runner" "$rkl_self" "$rkl_origin" ${1+"$1"} <"$rkl_dir/table")" || return 1
   rkl_state="$rkl_told"
 }
 
@@ -213,9 +217,9 @@ rkl_look() {
 # has each process to end, its number a line, $rkl_dir/left each one spared, and
 # $rkl_dir/unread each one that may be either.
 rkl_sweep() {
-  rkl_table >"$rkl_dir/before"
-  eval "rkl_holders $rkl_fd<\"\$rkl_dir/mark\"" >"$rkl_dir/holders" 2>/dev/null
   rkl_blind=false
+  rkl_table >"$rkl_dir/before" || rkl_blind=true
+  eval "rkl_holders $rkl_fd<\"\$rkl_dir/mark\"" >"$rkl_dir/holders" 2>/dev/null
   case $'\n'"$(<"$rkl_dir/holders")"$'\n' in *$'\n'"p$rkl_self"$'\n'*) ;; *) rkl_blind=true ;; esac
   /usr/bin/awk '
     /^p/ { asked[substr($1, 2)] = 1; next }
@@ -498,17 +502,23 @@ rkl_command() {
 }
 
 # Usage: rkl_wait PID: until PID has ended, a signal meanwhile or not; its
-# status in rkl_status.
+# status in rkl_status. A signal ends a wait early, and then alone it waits again,
+# which gives the status once more if PID had ended by then. To ask whether PID is there
+# would not do: its number may be another process's already.
 rkl_wait() {
+  local rkl_had
   while :; do
+    rkl_had=$rkl_signals
     wait "$1" 2>/dev/null
     rkl_status=$?
-    if ! rkl_number "$1" || ! kill -0 "$1" 2>/dev/null; then return 0; fi
+    [ "$rkl_signals" != "$rkl_had" ] || return 0
   done
 }
 
 # Usage: rkl_asked SIGNAL: a signal to this script stops COMMAND, once.
+rkl_signals=0  # how many came
 rkl_asked() {
+  rkl_signals=$((rkl_signals + 1))
   [ -z "$rkl_sent" ] || return 0
   rkl_sent="$1"
   echo stop >&210

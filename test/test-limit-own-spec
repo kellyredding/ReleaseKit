@@ -215,8 +215,42 @@ echo "parent-no-time=$(look)/$(unsure)"
 seen="begun 7000020 Fri_Jan_1_08:00:20_2027"
 rows="${run_rows%%"7000020 "*}7000020 7000010 7000020 $(at 59)"
 echo "parent-of-the-run=$(look)"
+# The run over before the first look: what it left in its session, and a daemon of that one's.
+seen=""
+rows="${run_rows%%"7000020 "*}7000021 1 7000020 $(at 21)
+7000050 7000021 7000050 $(at 30)"
+echo "parent-run-gone=$(look)/$(unsure)"
+# One an earlier look couldn't tell, its number a stranger's by now.
+seen="unsure 7000060 Fri_Jan_1_08:00:05_2027"
+rows="$run_rows
+7000060 1 7000060 $(at 05)"
+echo "unsure-still=$(look)/$(unsure)"
+rows="$run_rows
+7000060 1 7000060 $(at 45)"
+echo "unsure-reused=$(look)/$(unsure)"
+# A daemon that only an earlier look could tell, through a table that failed partway.
+seen="seen 7000052 Fri_Jan_1_08:00:32_2027"
+table=partway
+look >"$rkl_dir/answer"
+seen="$(<"$rkl_dir/seen")"
+table=rows
+rows="$run_rows
+7000052 1 7000052 $(at 32)"
+echo "partway-then=$(<"$rkl_dir/answer")/$(look)"
 seen=""
 held="$mark"
+
+# --- Whether what started the run is still there ----------------------------------------
+# Usage: alone NAME PARENT: what a later look says, the script's parent said to be PARENT.
+alone() {
+  rows="${run_rows/7000010 1 /7000010 $2 }"
+  rkl_state=""
+  look >"$rkl_dir/answer"
+  echo "$1=$rkl_state"
+}
+alone alone-not 1
+alone alone-gone 7000099
+alone alone-its-own 7000010
 
 # --- Parents that go round ------------------------------------------------------------
 # Above the run, at the first look, when what started it is worked out: the script its
@@ -345,6 +379,24 @@ once="" stays="$odd_rows"
 table=empty
 rkl_close stop 2>"$rkl_dir/said"
 echo "never-answered=$(<"$RKT_SENT")/$(<"$rkl_dir/said")"
+# The first table of the last sweep failing partway: who holds the mark isn't known then.
+before() {
+  rkl_table() { rkl_table() { printf '%s\n' "$run_rows"; }; printf '%s\n' "$run_rows"; return 1; }
+  rkl_sweep
+  echo "before-partway=$rkl_blind"
+}
+before
+
+# --- A wait for a job whose number is another's by then ---------------------------------------
+# A second of the processor ends a wait that never would.
+(
+  ulimit -t 1
+  rkt_there() { return 0; }
+  (exit 7) &
+  rkl_wait "$!"
+  echo "waited=$rkl_status"
+) >"$rkl_dir/answer" 2>/dev/null
+echo "wait-$(<"$rkl_dir/answer")"
 echo "ran to its end"
 EOF
 
@@ -389,6 +441,17 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "$v, one whose start is no time: not taken by its parent, and named" says "parent-no-time=$run /7000062 x,"
 
   rkt_check "$v, the run's own number used again, its parent said to be the script: not taken" says "parent-of-the-run="
+
+  rkt_check "$v, a run over before the first look, a daemon of what it left: taken, as it is younger than the script" \
+    says "parent-run-gone=7000021 7000050 /"
+  rkt_check "$v, one an earlier look couldn't tell: named still, and not once its number is another's" \
+    eval 'says "unsure-still=$run /7000060 x," && says "unsure-reused=$run /"'
+  rkt_check "$v, a table that fails partway: what the look before it knew is known to the next" \
+    says "partway-then=no answer/$run 7000052 "
+  rkt_check "$v, ...and in a sweep, before it asks who holds the mark: it says it couldn't ask" says "before-partway=true"
+  rkt_check "$v, the script's parent there, gone, or said to be the script itself: alone only when it has gone" \
+    eval 'says "alone-not=here" && says "alone-gone=alone" && says "alone-its-own=here"'
+  rkt_check "$v, a wait for a job that has ended, its number another's by then: ends, with the job's status" says "wait-waited=7"
 
   round="test-limit: the parents above this run go round, so nothing tells what started it, and the end of that may not stop it"
   rkt_check "$v, the script its own parent: the look ends, takes the run's alone, and says what it can't tell" says "round-itself=$run /$round"

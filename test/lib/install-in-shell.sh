@@ -80,7 +80,7 @@ old_copy_shown() {
 older_copies_end() {
   local pid parent command
   while read -r pid parent command; do
-    if [ -n "$pid" ] && ! gone "$pid" && shown_as "$pid" "$parent" "$command"; then kill "$pid"; fi
+    if [ -n "$pid" ] && ! gone "$pid" && shown_as "$pid" "$parent" "$command"; then rkt_kill TERM "$pid"; fi
   done <<<"$older_copies"
 }
 # Usage: shown_as PID PARENT COMMAND: what ps shows of PID.

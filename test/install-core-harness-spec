@@ -50,6 +50,7 @@ every="$rkt_tmp/every"
 mkdir -p "$every"
 {
   printf '#!/bin/bash\nfakes=%q\n' "$fakes"
+  declare -f rkt_kill
   cat <<'EOF'
 case "${ins_tool:-${0##*/}}" in
   codesign)
@@ -62,7 +63,7 @@ case "${ins_tool:-${0##*/}}" in
   launchctl)
     echo "$*" >>"$HOME/launchctl.log"
     read -r pid <"$HOME/../old.pid"
-    kill "$pid"
+    rkt_kill TERM "$pid" || exit 1
     for ((i = 0; i < 6000; i++)); do kill -0 "$pid" 2>/dev/null || exit 0; command sleep 0.1; done
     exit 1 ;;
   privacy-log)

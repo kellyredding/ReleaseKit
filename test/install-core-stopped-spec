@@ -64,6 +64,7 @@ stops="$rkt_tmp/stops.sh"
 {
   cat "$signed"
   printf 'rkt_every=%q\n' "${RKT_EVERY_STEP:-}"
+  declare -f rkt_kill
   cat <<'EOF'
 for t in mv rm mkdir rmdir ln cp chmod; do eval "$t() { rkt_step $t \"\$@\"; }"; done
 rkt_step() {
@@ -82,7 +83,7 @@ rkt_step() {
     if [ ! -e "$HOME/../beside" ]; then
       if [ "$tool" = cp ]; then rkt_tool cut-short 40 "$1" "$2"; fi
       read -r signal <"$HOME/../stopped"
-      kill "-$signal" "${rkt_self:?}"
+      rkt_kill "$signal" "${rkt_self:?}"
       # Only a shell of the installer's own is left here: bash 3.2 can't name
       # itself to kill, but it has no trap and takes no other step.
       [ -z "${BASHPID:-}" ] || kill -KILL "$BASHPID"

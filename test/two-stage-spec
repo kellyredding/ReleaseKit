@@ -105,7 +105,7 @@ awk() {
   esac
   command awk "$@"
 }
-export -f date sysctl make job note await told awk
+export -f date sysctl make job note await told awk rkt_kill
 
 # test-limit's interface, with no clock. A case to be stopped has the file
 # "polled": the limit is reached when the file "stop" is there, and a stop, at
@@ -362,7 +362,7 @@ new_case interrupted
 : >"$RKT_CASE/polled"
 job_does done-one 'note passed 5 "one that finished"'
 job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
-echo 1007 >"$RKT_CASE/clock"; kill -INT "$RKT_RUNNER_PID"; exec sleep 300'
+echo 1007 >"$RKT_CASE/clock"; rkt_kill INT "$RKT_RUNNER_PID"; exec sleep 300'
 start --limit 300 --builds "" --tests "done-one cut" --counted never --passed "told who"
 
 # Under this spec's bash alone from here to the halves' end: nothing below turns
@@ -393,7 +393,7 @@ if rkt_runs_unlooped; then
   # waits until it has said so of the first.
   job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
 while [[ "$(<"$RKT_CASE/out")" != *"done-one passed"* ]]; do sleep 0.1; done
-kill -KILL "$RKT_LIMIT_PID"; await "$RKT_CASE/release"'
+rkt_kill KILL "$RKT_LIMIT_PID"; await "$RKT_CASE/release"'
   start --limit 300 --builds "" --tests "done-one cut" --counted never --passed "told who"
 
   new_case make

@@ -127,9 +127,49 @@ rkt_check "a held fork that ends when asked, its number still answering: never k
 unset -f kill
 rm -f "${rkt_tmp:?}/go"
 
+# What is signalled by a number read back from somewhere, each under a kill that only
+# writes down what it is asked and has no way to signal.
+# shellcheck disable=SC2329 # helpers.sh calls it
+kill() { [ "$1" = -0 ] || echo "$*" >>"$rkt_tmp/asked"; }
+# A process noted as NUMBER, and ps saying the same of it. Usage: noted_number NUMBER
+noted_number() (
+  # shellcheck disable=SC2329 # helpers.sh calls it
+  /bin/ps() { echo "$(<"$rkt_tmp/held.row")"; }
+  echo "${1:+$1 5 $start}" >"$rkt_tmp/held.row"
+  cp "$rkt_tmp/held.row" "$rkt_tmp/held.noted"
+  rkt_end_noted "$rkt_tmp/held"
+)
+# A command at a terminal, past its ten minutes at the first look, its file then
+# holding NUMBER in place of its own. Usage: typed_number NUMBER
+# shellcheck disable=SC2030,SC2329 # its clock is its own, and helpers.sh calls sleep
+typed_number() (
+  unset SECONDS
+  SECONDS=0 number="$1"
+  sleep() {
+    until [ -s "$rkt_tmp/at-terminal.pid" ]; do command sleep 0.05; done
+    echo "$number" >"$rkt_tmp/at-terminal.pid"
+    SECONDS=9999
+  }
+  rkt_at_terminal "$rkt_tmp" yes /usr/bin/true
+)
+rkt_check "a number read back, and a plain one: signalled" asked "-TERM 4242" rkt_kill TERM 4242
+rkt_check "...so noted, and as ps shows it: killed" asked "-KILL 4242" noted_number 4242
+rkt_check "...so left by a command at a terminal that is out of time: ended" asked "-TERM 4242" typed_number 4242
+for number in 1 0 01 "" word -1 +5 4294967295; do
+  rkt_check "\"$number\" read back: no signal" asked "" rkt_kill KILL "$number"
+  rkt_check "...noted so, and as ps shows it: none" asked "" noted_number "$number"
+  rkt_check "...left so by a command at a terminal that is out of time: none" asked "" typed_number "$number"
+done
+unset -f kill
+# By name, as each stand-in that reads one is a program of its own.
+reads_back='(^|[^_[:alnum:]])kill (-[A-Z]+ |"-\$signal" )?"\$\{?(1|pid|rkt_self|RKT_[A-Z]+_PID)[:?}"]'
+rkt_check "no spec or stand-in signals a number it has read back but by rkt_kill" \
+  eval '! grep -rnE "$reads_back" "$here" >&2'
+
 # How long rkt_await waits, by a clock the command moves on STEP seconds at its
 # first look, succeeding at look ON; with no program to be had but what stands
 # in for sleep. Usage: awaited STEP ON STATUS/LOOKS
+# shellcheck disable=SC2031 # this shell's clock, not typed_number's
 later() { looks=$((looks + 1)) SECONDS=$((SECONDS + step)) step=0; [ "$looks" = "$on" ]; }
 # shellcheck disable=SC2123,SC2329 # no program on PATH, and rkt_await calls sleep
 awaited() (

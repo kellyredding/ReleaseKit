@@ -135,6 +135,17 @@ rkt_signal() {
   rkt_running "${2#-}" || { echo "        $1 not sent to $2: no job still running" >&2; return 1; }
   kill -s "$1" -- "$2"
 }
+# kill's SIGNAL to PID, one process's number read back from a file, a pipe or a
+# variable: 1, saying so, and to none, unless it is a plain one above 1. 0 is this
+# shell's whole group, and -1 every process there is, which a number past nine digits
+# can come round to. Declared to a stand-in that ends what it read.
+# Usage: rkt_kill SIGNAL PID
+rkt_kill() {
+  case "$2" in
+    '' | 0* | 1 | *[!0-9]* | ??????????*) echo "        $1 not sent to \"$2\": not one process's number" >&2; return 1 ;;
+  esac
+  kill "-$1" "$2"
+}
 # Notes in FILE.noted each PID's group and start, by which rkt_end_noted knows it
 # again, for a process this shell didn't start. Usage: rkt_note FILE PID...
 rkt_note() {
@@ -173,7 +184,7 @@ rkt_end_noted() {
     rkt_now="$rkt_now$rkt_pid $rkt_group $rkt_start"$'\n'
   done < <(LC_ALL=C /bin/ps -o pid=,pgid=,lstart= -p "${rkt_pids#,}")
   for rkt_line in "${rkt_noted[@]}"; do
-    [[ "$rkt_now" != *$'\n'"$rkt_line"$'\n'* ]] || kill -KILL "${rkt_line%% *}" 2>/dev/null || true
+    [[ "$rkt_now" != *$'\n'"$rkt_line"$'\n'* ]] || rkt_kill KILL "${rkt_line%% *}" 2>/dev/null || true
   done
 }
 # For a spec's EXIT trap: KILL to each job of this shell still running, with its
@@ -280,7 +291,7 @@ rkt_at_terminal() {
       fi
       if [ "$SECONDS" -ge "$deadline" ]; then
         : >"$pidfile.timed-out"
-        [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+        [ -z "$pid" ] || rkt_kill TERM "$pid" 2>/dev/null || true
         exit 0
       fi
       sleep 0.1

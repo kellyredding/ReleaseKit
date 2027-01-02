@@ -27,10 +27,10 @@ install_core_full_setup
 # $HOME/clock, and each sleep moves it a second on and is logged, the copy
 # $HOME/sleep.ends names ending at 1003. ended PID returns once it is gone, as the
 # installer asks it, by kill -0; ten minutes of looks is a hang, and fails the case.
-cat "$ins_stand_ins" - >"$rkt_tmp/agents.sh" <<'EOF'
+{ cat "$ins_stand_ins"; declare -f rkt_kill; cat; } >"$rkt_tmp/agents.sh" <<'EOF'
 ended() {
   local looks=0
-  kill "$1"
+  rkt_kill TERM "$1" || return 1
   while kill -0 "$1" 2>/dev/null && [ "$looks" -lt 6000 ]; do command sleep 0.1; looks=$((looks + 1)); done
 }
 launchctl() {
@@ -271,7 +271,7 @@ helper_pid="$running_pid"
 app_installs "$h" "$extra_sh" "$helper_archive" --no-register
 rkt_check "...both running: the app's lines, then the helper's, each by its own name and command" \
   ends_with "$app_lines"$'\n'"$helper_lines"$'\n'"restart needed: true"
-kill "$binary_pid"
+rkt_kill TERM "$binary_pid"
 rkt_await gone "$binary_pid"
 app_installs "$h" "$extra_sh" "$helper_archive" --no-register
 want="$helper_lines"$'\n'"restart needed: true"

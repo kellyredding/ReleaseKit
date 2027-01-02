@@ -34,6 +34,11 @@ final class LockTests: ToolsTestCase {
             try Lock.take(other, file, "build", holder: 7, above: processes([getpid(): 0])) { _ in XCTFail("it waits") }
         }
         XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "\(getpid())\n")
+        // Another lock is taken inside it, and one further up than the waiter's own parent is found as well.
+        let inside = open("\((file as NSString).deletingLastPathComponent)/another", O_RDWR | O_CREAT, 0o644)
+        defer { close(inside) }
+        XCTAssertNoThrow(try Lock.take(inside, "another", "build", holder: 7, above: processes([getpid(): 0])) { _ in XCTFail("it waits") })
+        refuses("(process \(getpid()))") { try Lock.take(other, file, "build", holder: 7, above: processes([8: 0, 9: 0, getpid(): 0])) { _ in } }
         held.letGo()
         refuses("couldn't lock /nowhere/lock") { try Lock("/nowhere/lock", for: "build") { _ in } }
     }
@@ -115,6 +120,25 @@ final class LockTests: ToolsTestCase {
         XCTAssertEqual(unsafe(linked), .folder("/opt"))
         linked["/opt/it"] = About(mode: 0o666, owner: 501)
         XCTAssertEqual(unsafe(linked), .writable)
+    }
+
+    /// Each folder on the way to a file is looked at, as the one it is in is.
+    func testEachFolderOnTheWay() throws {
+        let folder = try scratch()
+        try write("\(folder)/safe/apps/it", "x")
+        for name in ["open", "mine"] { try FileManager.default.createDirectory(atPath: "\(folder)/\(name)", withIntermediateDirectories: true) }
+        chmod("\(folder)/safe/apps/it", 0o644)
+        symlink("../safe", "\(folder)/open/way")
+        symlink("../open/way/apps", "\(folder)/mine/apps")
+        for path in ["open/way/apps/it", "mine/apps/it"] { XCTAssertNil(SourceFile.unsafe("\(folder)/\(path)"), path) }
+        chmod("\(folder)/open", 0o777)
+        for path in ["open/way/apps/it", "mine/apps/it"] { XCTAssertEqual(SourceFile.unsafe("\(folder)/\(path)"), .folder("\(folder)/open"), path) }
+        XCTAssertNil(SourceFile.unsafe("\(folder)/safe/apps/it"))
+        // One that leads to itself has nothing to load at its end.
+        symlink("round", "\(folder)/safe/round")
+        XCTAssertNil(SourceFile.unsafe("\(folder)/safe/round/it"))
+        // Root's own file is no one's to hand this account.
+        XCTAssertEqual(SourceFile.unsafe("/private/etc/hosts"), .owner("root"))
     }
 
     func testARealOne() throws {

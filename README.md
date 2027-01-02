@@ -4254,7 +4254,8 @@ It returns 0 only when the file is ready, and leaves what it decided in
   chmod go-w FILE". It belongs to another user than the one running: "… the
   key source at FILE belongs to OWNER, not USER, so it wasn't loaded; install
   it again as USER". Or its group or anyone may write a folder above it (or
-  above the file a link names), up to `/`, one that isn't root's with the
+  above the file a link names, or any other on the way to it), up to
+  `/`, one that isn't root's with the
   sticky bit, as `/tmp` is: "… the key source at FILE is in FOLDER, which
   users other than its owner can change, so it wasn't loaded; to load it,
   run: chmod go-w FOLDER". Or a folder above it (or above the file a link

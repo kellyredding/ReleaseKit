@@ -49,6 +49,9 @@ final class KeyAskingTests: KitTestCase {
             Row(name: "a clock set back", answers: [no], settings: "clock=900; RK_OP_TRIES=3; sleep() { slept+=\"$1 \"; clock=0; }", result: "1 never \(no)", asks: 3, slept: "3 3 ", says: both),
             Row(name: "a long pause", answers: [no], settings: "RK_OP_WAIT=5 RK_OP_PAUSE=30", result: "1 never \(no)", asks: 2, slept: "5 ", says: Self.approve + Self.waiting("5 seconds")),
             Row(name: "a part of a second", answers: [no], settings: "RK_OP_TRIES=3 RK_OP_PAUSE=0.5", result: "1 never \(no)", asks: 3, slept: "0.5 0.5 ", says: both),
+            // One that takes its time is never cut short, and the wait is over by the clock and not by a count.
+            Row(name: "slow asks", answers: [no], settings: "takes=1 RK_OP_WAIT=3 RK_OP_PAUSE=0", result: "1 never \(no)", asks: 3, slept: "0 0 ", says: Self.approve + Self.waiting("3 seconds")),
+            Row(name: "an ask past the wait", answers: [no], settings: "takes=2 RK_OP_WAIT=1", result: "1 never \(no)", asks: 1, says: Self.approve),
             Row(name: "90", answers: [no], settings: "RK_OP_TRIES=2 RK_OP_WAIT=90", result: "1 never \(no)", asks: 2, slept: "3 ", says: Self.approve + Self.waiting("90 seconds")),
             Row(name: "60", answers: [no], settings: "RK_OP_TRIES=2 RK_OP_WAIT=060", result: "1 never \(no)", asks: 2, slept: "3 ", says: Self.approve + Self.waiting("1 minute")),
         ]
@@ -71,7 +74,7 @@ final class KeyAskingTests: KitTestCase {
         let setup = """
             . "$S/op-ask.sh"
             fetch() {
-              asked=$((asked + 1))
+              asked=$((asked + 1)) clock=$((clock + ${takes:-0}))
               case "$asked $(cd "$TMPDIR" && echo *)" in "1 releasekit-op."*) ;; "1 "*) echo "its errors are nowhere" >&3 ;; esac
               echo "its own output"
               [ "$asked" -le "${#answers[@]}" ] || asked_as=1
@@ -156,6 +159,9 @@ final class KeyAskingTests: KitTestCase {
         let has = Set(Self.matches(#"\b((?:rk_op_|RK_OP_)\w+)\b"#, wait))
         let scripts = try FileManager.default.contentsOfDirectory(atPath: "\(Self.root)/scripts").map { try text("scripts/\($0)") }.joined(separator: "\n")
         XCTAssertEqual(Set(Self.matches(#"\b((?:rk_op_|RK_OP_)\w+)\b"#, scripts)).subtracting(has), ["RK_OP_WAIT_TRIES"])
+        // No script gives a program a password as an argument, which every program on the machine can read.
+        let shown = scripts.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") && $0.range(of: #"pass:[$"]|"password=|-(store|key)pass [^ ]"#, options: .regularExpression) != nil }
+        XCTAssertEqual(shown, [])
     }
 
     /// What a key source's own check reads: every name on the list is there, and the README lists the same.
@@ -261,6 +267,11 @@ final class KeyAskingTests: KitTestCase {
             ("could", "rk_key_source_possible() { [ \"$1\" = a-signing ]; }; takes a-signing; takes another", "yes\nno\n", ""),
             ("could not", "rk_key_source_possible() { return 1; }; takes x", "no\n", ""), ("says something", "rk_key_source_possible() { echo well; }; takes x", "no\n", ""),
             ("says it on stderr", "rk_key_source_possible() { echo well >&2; }; takes x", "no\n", ""), ("no such slot", "rk_key_source() { :; }; takes x", "no\n", ""), ("no source", "takes x", "no\n", ""),
+            // A command of it that fails partway ends it, whatever it goes on to say, where its caller asks it bare.
+            ("fails partway", "rk_key_source_possible() { false; :; }; rk_key_source_can_take x; echo \"$?\"", "1\n", ""), ("fails partway, strict", "set -e; rk_key_source_possible() { false; :; }; rk_key_source_can_take x; echo went on", "", ""),
+            ("gives set -e back", "set -e; rk_key_source_possible() { :; }; rk_key_source_can_take x && echo took; echo \"${-//[!e]/}\"; set +e; rk_key_source_possible() { return 1; }; rk_key_source_can_take x; echo \"$? ${-//[!e]/}\"", "took\ne\n1 \n", ""),
+            ("leaves the shell alone", "trap 'echo usr1' USR1; for name in full short; do for strict in + -; do set ${strict}e ${strict}u; was=\"$- $(trap -p)\"; unset RK_KEY_SOURCE_STATE; RK_KEY_SOURCE_PATH=\"$R/installed/$name.sh\"; rk_key_source_load 2>/dev/null || true; rk_key_source_can_take x || true; [ \"$- $(trap -p)\" = \"$was\" ] && echo \"$name as it was\"; unset -f $(compgen -A function rk_key_source_possible) rk_key_source rk_key_done; done; done",
+             "full as it was\nfull as it was\nshort as it was\nshort as it was\n", ""),
             ("the way", "rk_key_source_way() { echo \"$2 by $1\"; echo more; }; says rk_key_source_say_way a b", "e off\n", "b by a\n"),
             ("the way, strict", "strict=1; rk_key_source_way() { echo \"$2 by $1\"; }; says rk_key_source_say_way a b", "e on\n", "b by a\n"),
             ("a way that fails", "rk_key_source_way() { echo a line; false; echo b; }; says rk_key_source_say_way a b", "e off\n", ""),
@@ -268,6 +279,8 @@ final class KeyAskingTests: KitTestCase {
             ("its help", "rk_key_source_help() { echo 'a line'; echo more; echo noise >&2; }; says rk_key_source_help_line", "a line\ne off\n", ""),
             ("help that fails", "strict=1; rk_key_source_help() { echo a; false; }; says rk_key_source_help_line", "e on\n", ""), ("no help", "says rk_key_source_help_line", "e off\n", ""),
         ]
+        try source("full.sh")
+        try source("short.sh", slots: "rk_key_source rk_key_done")
         try each(setup, rows.map { Case(name: $0.name, lines: $0.lines) }) { bash, ran in
             for row in rows { XCTAssertTrue(ran[row.name]!.out == row.out && ran[row.name]!.err == row.err, "\(bash) \(row.name): \(ran[row.name]!)") }
         }
@@ -314,16 +327,22 @@ final class KeyAskingTests: KitTestCase {
             ("its own status", "rk_key_source() { return 4; }", "4", "", "", ""),
             ("a failing command in it", "rk_key_source() { false; RK_KEY_VIA=remote; }", "1", "", "", ""),
             ("neither word", "rk_key_source() { RK_KEY_VIA=elsewhere; }", "1", "", "the app's key source answered 'elsewhere', not local or remote\n  (rk_key_source sets RK_KEY_VIA to local or remote.)\n", ""),
+            // Without set -e, as a script of the app's own may be, each is still its status.
+            ("loose, from 1Password", "loose=1 gives=1", "0", got, "", op), ("loose, giving up", "loose=1 RK_SIGNING_TRIES=1", "1", "", Self.approve + gaveUp, nil),
+            ("loose, its own status", "loose=1; rk_key_source() { return 4; }", "4", "", "", ""),
+            ("loose, a remote key", "loose=1; rk_key_source() { echo 'its p12' >\"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD='the far password'; }", "0", far, "", ""),
             // An installed one, by the README's one rule.
             ("one that could", "RK_KEY_SOURCE_PATH=\"$R/installed/ready.sh\" able=1", "0", far, "sample-tool goes to the stand-in signer\n", nil),
             ("one that could, op there", "RK_KEY_SOURCE_PATH=\"$R/installed/ready.sh\" able=1 gives=1", "0", got, "", op),
             ("one that could, no op", "RK_KEY_SOURCE_PATH=\"$R/installed/ready.sh\" able=1; unset -f op", "0", far, "sample-tool goes to the stand-in signer\n", nil),
             ("one that couldn't", "RK_KEY_SOURCE_PATH=\"$R/installed/ready.sh\" RK_SIGNING_TRIES=2 RK_SIGNING_PAUSE=7", "3", "", both + gaveUp, nil),
             ("one that couldn't, then could", "RK_KEY_SOURCE_PATH=\"$R/installed/ready.sh\" gives=2", "0", got, both, nil),
+            ("one others could change", "RK_KEY_SOURCE_PATH=\"$R/installed/anyones.sh\" able=1 gives=1", "0", got, "\(at)anyones.sh can be changed by users other than its owner, so it wasn't loaded; to load it, run: chmod go-w ~/installed/anyones.sh\n", op),
             ("one too old", "RK_KEY_SOURCE_PATH=\"$R/installed/old.sh\" gives=1", "0", got, "\(at)old.sh doesn't define what sample-tool's signing needs; install it again\n", op),
         ]
         try source("ready.sh", ready)
         try source("old.sh", slots: "rk_key_source")
+        chmod(try source("anyones.sh", ready), 0o666)
         let setup = """
             rkse_settled=yes RK_TOOL=sample-tool; . "$S/signing-env.sh"; rk_program_ask source-file x y /dev/null || true
             op() {
@@ -332,8 +351,10 @@ final class KeyAskingTests: KitTestCase {
               case "$*" in *--out-file*) echo 'a p12' >"$file" ;; *) [ -z "${no_password:-}" ] || return 1; echo 'the near password' ;; esac
             }
             obtains() {
-              set -euo pipefail
+              [ -n "${loose:-}" ] || set -euo pipefail
               rkse_obtain a-signing sample-tool "what it is" "$file" example.1password.com op://Vault/Item signing/p12
+              status=$?
+              [ "$status" = 0 ] || exit "$status"
               printf '%s|' "$RK_KEY_VIA" "$rkse_password" "$RK_KEY_PASSWORD"; cat "$file"
             }
             """

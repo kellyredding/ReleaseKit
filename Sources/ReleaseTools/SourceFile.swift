@@ -32,8 +32,10 @@ enum SourceFile {
         guard let about = reaches(file) else { return nil }
         if about.mode & others != 0 { return .writable }
         if about.owner != me { return .owner(name(about.owner)) }
-        var path = file
-        for _ in 0...32 {
+        // Each name that leads there: the file's, every link's on the way to it, and what each of those names.
+        var names = [file], seen: Set<String> = []
+        while let path = names.popLast() {
+            guard seen.insert(path).inserted, seen.count <= 100 else { continue }
             if var above = real(folder(of: path)) {
                 while true {
                     if let about = look(above) {
@@ -45,8 +47,12 @@ enum SourceFile {
                     above = folder(of: above)
                 }
             }
-            guard let link = look(path)?.link else { return nil }
-            path = link.hasPrefix("/") ? link : "\(folder(of: path))/\(link)"
+            if let link = look(path)?.link { names.append(link.hasPrefix("/") ? link : "\(folder(of: path))/\(link)") }
+            var way = folder(of: path)
+            while way != "/", way != "." {
+                if look(way)?.link != nil { names.append(way) }
+                way = folder(of: way)
+            }
         }
         return nil
     }

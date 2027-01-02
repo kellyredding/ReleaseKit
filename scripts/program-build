@@ -5,7 +5,8 @@
 # else. A build that fails leaves nothing, says what swift said, and exits 1.
 #
 # With a KEY, its sources have to come to that. With ROOT, what they come to is
-# kept in STORE/atROOT/key, as of the moment before they were read.
+# kept in STORE/atROOT/key, as of the moment before they were read, beside a link to
+# ROOT's Package.swift.
 #
 # Usage: program-build STORE KEY [ROOT]
 set -euo pipefail
@@ -24,12 +25,17 @@ if [ "${4:-}" != locked ]; then
   exec /usr/bin/lockf -k "$rkpb_store/lock" "$BASH" "${BASH_SOURCE[0]}" "$rkpb_store" "$rkpb_wanted" "$rkpb_root" locked
 fi
 
-rkpb_work="$rkpb_store/building"
+# A folder of this run's own. MEASURED (macOS 26.6): a lockf sent TERM by itself ends, and
+# lets the next build in, while what it runs goes on, which would take the next one's
+# program for its own. So that one's folder goes, with any a run that was killed left.
+rm -rf "${rkpb_store:?}"/building.*
+rkpb_work="$rkpb_store/building.$$"
 # shellcheck disable=SC2016 # expanded as it ends
 rk_on_exit 'rm -rf "${rkpb_work:?}"'
-rm -rf "${rkpb_work:?}"
 mkdir -m 700 "$rkpb_work"
 : >"$rkpb_work/began"
+# Where ROOT is on another disk there is no link, and each start asks again.
+[ -z "$rkpb_root" ] || ln "$rkpb_root/Package.swift" "$rkpb_work/Package.swift" 2>/dev/null || :
 rkpb_key="$(rk_program_key "$rkpb_kit")" || rkpb_die "its program's sources in $rkpb_kit couldn't be read"
 [ -z "$rkpb_wanted" ] || [ "$rkpb_key" = "$rkpb_wanted" ] || rkpb_die "its program's sources in $rkpb_kit changed as they were read"
 
@@ -53,6 +59,8 @@ if [ -n "$rkpb_root" ]; then
   mkdir -p "$rkpb_store/at$rkpb_root"
   printf '%s\n' "$rkpb_key" >"$rkpb_work/key"
   touch -r "$rkpb_work/began" "$rkpb_work/key"
+  # The key first: an old one beside the new link would pass for these sources'.
   mv -f "$rkpb_work/key" "$rkpb_store/at$rkpb_root/key"
+  [ ! -e "$rkpb_work/Package.swift" ] || mv -f "$rkpb_work/Package.swift" "$rkpb_store/at$rkpb_root/Package.swift"
 fi
 rk_done

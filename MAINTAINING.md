@@ -139,7 +139,9 @@ What an app writes stays bash: one bash reads it and hands the program what it s
   `swift test` runs each class as a job of the specs' pool ("Running the checks").
 - **The start** costs no program once it is built: `program.sh` holds each source's
   time to the moment before they were last summed, by bash's own `-nt`, and is
-  strict, so a source of the same second is summed again. A change to any file in
+  strict, so a source of the same second is summed again. Files put in their place may
+  be older than that (a vendored copy is as old as its commit), so it also holds
+  `Package.swift` to a link to the one it read, by `-ef`. A change to any file in
   `rk_program_key`'s list makes another program, so a file that the program or its
   build comes to read goes in that list, and in the one beside it that is looked at
   for a newer one.

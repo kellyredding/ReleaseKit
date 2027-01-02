@@ -72,7 +72,7 @@ rk_program_there() {
 # The program, in rk_program_at; 1, having said why, where there is none to run.
 # With a KEY, the program of those very sources, built from whichever ROOT has
 # them. With "", that of ROOT's sources as they are now: what they last came to
-# is kept by ROOT's own path, and holds while none of them is newer.
+# is kept by ROOT's own path, and holds while they are the same files and none is newer.
 # Usage: rk_program KEY ROOT...
 rk_program() {
   local rkpg_key="$1" rkpg_file rkpg_kept rkpg_root
@@ -94,6 +94,10 @@ rk_program() {
   else
     rkpg_kept="$rk_program_store/at$1/key"
     { IFS= read -r rkpg_key <"$rkpg_kept"; } 2>/dev/null || rkpg_key=""
+    # Files put in ROOT's place keep their own times: those bin/vendor writes are as old
+    # as their commit, and another checkout moved there has its own. So the very
+    # Package.swift that was read has to be there still, held by a link to it.
+    [ "${rkpg_kept%/*}/Package.swift" -ef "$1/Package.swift" ] || rkpg_key=""
     # A folder is newer once a file of it is added, taken away or put in another's place.
     for rkpg_file in "$1/Package.swift" "$1/Sources/ReleaseTools"{,/*,/*/*} "$1/Sources/releasekit"{,/*} \
       "$1/bin/clean-env" "$1/scripts/"{ended.sh,program-build,program.sh}; do

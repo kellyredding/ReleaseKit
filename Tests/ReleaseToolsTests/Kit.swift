@@ -28,6 +28,8 @@ class KitTestCase: ToolsTestCase {
         try? manager.removeItem(atPath: "\(store)/\(key)/releasekit")
         try manager.createSymbolicLink(atPath: "\(store)/\(key)/releasekit", withDestinationPath: program)
         try write("\(store)/at\(root)/key", key)
+        unlink("\(store)/at\(root)/Package.swift")
+        XCTAssertEqual(link("\(root)/Package.swift", "\(store)/at\(root)/Package.swift"), 0, "the kit's Package.swift couldn't be linked to")
         return store
     }
 

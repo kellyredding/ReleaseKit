@@ -92,7 +92,7 @@ final class RunTests: ToolsTestCase {
         XCTAssertEqual(Self.first.map { RawText.decode($0?.out ?? []) }, [program, program])
         XCTAssertEqual(Set(Self.first.map { RawText.decode($0?.said ?? []) }), [building, ""])
         XCTAssertEqual(try programs().count, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(store)/building"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store).filter { $0.hasPrefix("building") }, [])
         XCTAssertEqual(try check("--message", message), Outcome(status: 0, out: "private details: looked at the commit's message\n  word on the private list: 1 on ~/.config/example-tool/private-words.txt\nclean\n"))
 
         // Nothing is started to find it again: with a PATH of nothing, the shell still does.

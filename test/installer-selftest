@@ -51,6 +51,12 @@ if [ -z "${RKT_PART:-}" ]; then
   mkdir -p "$scratch/gh"
   printf '#!/bin/dash\n[ "$*" = "auth status" ]\n' >"$scratch/gh/gh"
   chmod +x "$scratch/gh/gh"
+  # git and make from the developer folder itself, for that packaging: through
+  # /usr/bin each git is two programs and each make three. make is beside the
+  # git xcrun finds; where it finds none, both links lead nowhere, and PATH goes
+  # on to /usr/bin's.
+  rkt_git_link "$scratch/gh"
+  ln -s "${RKT_XCODE_GIT%/*}/gnumake" "$scratch/gh/make"
   rkt_snapshot_for_app "$scratch/snapshot"
   rkt_sample_app "$scratch/snapshot" "$scratch/sample-app"
   # Before it is packaged: the plain app the part that changes one clones.

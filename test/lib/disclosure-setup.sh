@@ -3,11 +3,22 @@
 # What disclosure-spec and disclosure-kinds-spec share: a made-up app's check for
 # private details, put in a repository or by itself, run with its small tools as
 # functions, and each find of its output by kind and place, so that one check holds
-# many cases. The spec sets rkt_tmp, here and shell, the bash each check runs under.
+# many cases. The spec sets rkt_tmp, here and shell, the bash running it.
+#
+# A check looked at (look) runs in a fork of the spec's shell, so that no bash is
+# started for it, where $shell is that one; one a hook starts, and one a spec runs
+# by rkt_run, is a program.
 
 # shellcheck source=SCRIPTDIR/in-shell.sh
 . "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/in-fork.sh
+. "$here/lib/in-fork.sh"
 rkt_in_shell_start
+# What rkt_fork reads. rkt_in_fork_start isn't called: its tools are more than a
+# check started anew has, and one that isn't counted is still to fail it.
+rkt_fork_dir="" rkt_fork_own="$rkt_tmp"
+mkdir -p "$rkt_tmp/logs"
+: >"$rkt_tmp/logs/refused"
 
 export HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" GIT_CONFIG_GLOBAL="$rkt_tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_EDITOR=: \
   GIT_AUTHOR_NAME=Example GIT_AUTHOR_EMAIL=example@example.com GIT_COMMITTER_NAME=Example GIT_COMMITTER_EMAIL=example@example.com
@@ -31,6 +42,9 @@ repo_at() {
   echo 'ref: refs/heads/main' >"$app/.git/HEAD"
   printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n' >"$app/.git/config"
   echo /scripts/ >"$app/.git/info/exclude"
+  # Its number, by which git's kept answers know it (answered_git).
+  rkt_repos=$((${rkt_repos:-0} + 1))
+  echo "$rkt_repos" >"$app/.git/made"
   script_at "$script" "${@:2}"
 }
 # Usage: put PATH LINE...
@@ -75,13 +89,88 @@ for setting in GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM RIPGREP_CONFIG_PATH; do giv
 printf '%s' "$given" >"$rkt_tmp/given.sh"
 for tool in git rg awk gzip mktemp mkdir rm cp touch cat tr; do ln -s "$(type -P "$tool")" "$rkt_tmp/only/$tool"; done
 
+# In a looked-at check alone, two things git and awk would say again and again are
+# answered here: git's of where the repository is and of its empty tree, which it
+# is asked once for each repository repo_at makes, and awk's indenting of a
+# message, by bash. Each is noted as a start all the same, and any other form is
+# the real program's, as both are in every check a hook starts.
+IFS= read -r -d '' answered <<'EOF' || :
+git() {
+  started git
+  case "$*" in
+    'rev-parse --absolute-git-dir --show-cdup '* | 'hash-object -t tree /dev/null')
+      ! answer_holds || { answered_git "$@"; return; } ;;
+  esac
+  command git "$@"
+}
+# Whether what git says here is what it said: in a repository repo_at made, whose
+# number tells it from one made there before, not shallow, and with no GIT_ name
+# set that could say the repository is elsewhere.
+answer_holds() {
+  local name
+  [ -f .git/made ] && [ ! -e .git/shallow ] || return 1
+  for name in "${!GIT_@}"; do
+    case "$name" in
+      GIT_CONFIG_GLOBAL | GIT_CONFIG_NOSYSTEM | GIT_EDITOR | GIT_NO_REPLACE_OBJECTS | GIT_GRAFT_FILE) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+answered_git() {
+  local at="$rkt_tmp/answered/${PWD//\//-}.$(<.git/made).$1" said
+  if [ -f "$at" ]; then printf '%s\n' "$(<"$at")"; return; fi
+  said="$(command git "$@")" || return
+  printf '%s\n' "$said" >"$at"
+  printf '%s\n' "$said"
+}
+# Usage: answered_of NAME ARG...: what that program says of the input, asked once
+# for each input, which is to be a short line, and each language and arguments.
+answered_of() {
+  local input="" at said
+  started "$1"
+  IFS= read -r -d '' input || :
+  at="${LC_ALL:-} $* $input"
+  at="$rkt_tmp/answered/${at//\//-}"
+  if [ -f "$at" ]; then printf '%s\n' "$(<"$at")"; return; fi
+  said="$(printf %s "$input" | command "$@")" || return
+  printf '%s\n' "$said" >"$at"
+  printf '%s\n' "$said"
+}
+awk() {
+  local line
+  started awk
+  [ "$#$1" = '1{ print " " $0 }' ] || { command awk "$@"; return; }
+  while IFS= read -r line || [ -n "$line" ]; do printf ' %s\n' "$line"; done
+}
+EOF
+mkdir "$rkt_tmp/answered"
+printf '%s' "$answered" >"$rkt_tmp/answered.sh"
+
 # Usage: [with=LINES] [path=PATH] look [ARG]...: the check, run from another
 # repository, LINES run first in its shell, after $stand_ins, the spec's for each.
+# Where $shell is another bash than the spec's, which no fork can be, it is a bash
+# started for it.
 look() {
-  printf '%s\n' ". $(printf %q "$rkt_tmp/given.sh")" "export GIT_EDITOR=:" "${stand_ins:-}" "${with:-}" >"$rkt_tmp/case.sh"
+  printf '%s\n' ". $(printf %q "$rkt_tmp/given.sh")" ". $(printf %q "$rkt_tmp/answered.sh")" "export GIT_EDITOR=:" \
+    "${stand_ins:-}" "${with:-}" >"$rkt_tmp/case.sh"
   : >"$rkt_tmp/starts"
-  rkt_in_shell "$shell" "$HOME" "${path:-$rkt_tmp/only}" "$rkt_tmp/case.sh" "$script" "$@"
+  if [ ! "$shell" -ef "$BASH" ]; then
+    rkt_in_shell "$shell" "$HOME" "${path:-$rkt_tmp/only}" "$rkt_tmp/case.sh" "$script" "$@"
+  else
+    rkt_fork "$PWD" -i "HOME=$HOME" "PATH=$rkt_tmp/own-rm:${path:-$rkt_tmp/only}" "TMPDIR=$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+      -- rkt_look "$script" "$@"
+  fi
   read_out
+}
+# What that fork runs. Usage: rkt_look SCRIPT [ARG]...
+rkt_look() {
+  local rkt_script="$1"
+  shift
+  # in-shell.sh's, sourced above, though shellcheck takes it for a later one.
+  # shellcheck disable=SC2218
+  rkt_in_shell_tools
+  . "$rkt_tmp/case.sh"
+  . "$rkt_script" "$@"
 }
 
 everything=""

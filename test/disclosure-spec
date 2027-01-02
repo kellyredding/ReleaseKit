@@ -8,12 +8,15 @@
 #
 # One check is 10 to 30 programs, so one holds many cases, each a line or a file of
 # its own, and what no case names fails it. Its small tools are functions
-# (lib/in-shell.sh), but in the first. All of it is under the bash running it, in
-# two jobs side by side: what is found in a repository, and the rest (RKT_HALF=rest).
+# (lib/in-shell.sh), but in the first. A check runs in a fork of this shell
+# (lib/disclosure-setup.sh), but for the first and a hook's. All of it is under
+# the bash running it, in two jobs side by side: what is found in a repository,
+# and the rest (RKT_HALF=rest).
 set -euo pipefail
 # Every bash started from here would run the file this names first.
 unset BASH_ENV
-here="$(cd "$(dirname "$0")" && pwd)"
+case "$0" in */*) here="${0%/*}" ;; *) here=. ;; esac
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-disclosure-spec.XXXXXX")"
 trap 'chmod -R u+rwX "${rkt_tmp:?}"; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -87,6 +90,13 @@ commits() {
 }
 
 listed() { printf 'listed word (line %s of the list)' "$1"; }
+# Usage: no_line FILE PATTERN: FILE is read, and no line of it matches.
+no_line() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ ! "$line" =~ $2 ]] || { echo "        $line" >&2; return 1; }
+  done <"$1"
+}
 # Usage: at_most COUNT [RUN]: no more programs in that check, the first if not said.
 at_most() {
   local each run=0 count=0
@@ -97,7 +107,7 @@ at_most() {
   [ "$count" -gt 0 ] && [ "$count" -le "$1" ] || { echo "        $count programs" >&2; return 1; }
 }
 
-echo "disclosure, under $(dirname "$shell")'s bash"
+echo "disclosure, under ${shell%/*}'s bash"
 
 # Each of its programs its own, and by --release, which takes the app's own list
 # whatever a variable names.
@@ -222,8 +232,9 @@ found_by_hand() {
 in_a_repository() {
   found_by_hand
   usual_list
+  older='[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|[A-Za-z0-9-]+\.local([^A-Za-z0-9_]|$)|/(Users|home)/[A-Za-z0-9._-]+'
   rkt_check "nothing in the script itself stands before an @, or reads as a .local name or a home folder, where an older check of an app's would find one" \
-    eval '! grep -qE "[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|[A-Za-z0-9-]+\\.local([^A-Za-z0-9_]|\$)|/(Users|home)/[A-Za-z0-9._-]+" "$rkt_root/scripts/disclosure-core.sh"'
+    no_line "$rkt_root/scripts/disclosure-core.sh" "$older"
 
   echo "disclosure: a kind for some files"
 
@@ -498,7 +509,9 @@ in_a_repository() {
   rkt_check "...the first commit too" hits "$(listed 3)|${ids[1]} old:1"
   rkt_check "a push: a branch's name and a tag's message, by its place in it" \
     hits "$(listed 3)|message of ref v1:6" "$(listed 3)|ref 3: its name"
-  rkt_check "...nothing else, and nothing pushed" eval 'no_more && test -z "$(git -C "$rkt_tmp/origin.git" for-each-ref)"'
+  # A ref received is a file below refs, or a line of packed-refs.
+  rkt_check "...nothing else, and nothing pushed" \
+    eval 'no_more && ! compgen -G "$rkt_tmp/origin.git/refs/*/*" >/dev/null && [ ! -e "$rkt_tmp/origin.git/packed-refs" ]'
 
   # What a push leaves here of the remote's branches.
   mkdir -p "$app/.git/refs/remotes/origin"
@@ -764,6 +777,13 @@ the_rest() {
   with="$(silent 'reads == "home"')" look --file "$lone/excused"
   rkt_check "...and what is left of the finds once the allowed are taken out" refuses "what the lists allow for"
   usual_list
+  # A repository of one commit, made once and copied for each case that needs no
+  # more. Usage: committed_at DIR HALF-LINE...: repo_at, with that commit.
+  repo_at "$rkt_tmp/one"
+  put a fine
+  git -C "$app" add a
+  git -C "$app" commit -qm "in"
+  committed_at() { repo_at "$@"; put a fine; rm -rf "${app:?}/.git"; cp -R "$rkt_tmp/one/.git" "$app/.git"; echo "$rkt_repos" >"$app/.git/made"; }
   # This machine's name, with the two tools that prepare it, made up.
   made_up='scutil() { echo madeupbox; }; wc() { /usr/bin/wc "$@"; }; sed() { /usr/bin/sed "$@"; }'
   script="$lone/named"
@@ -775,10 +795,7 @@ the_rest() {
   rkt_check "...and refused where its length comes back empty, never passed over" refuses "this machine's name couldn't be read"
   with="$made_up; sed() { :; }" look --file "$lone/box"
   rkt_check "...or the name itself, made into a pattern" refuses "this machine's name couldn't be read"
-  repo_at "$rkt_tmp/unsaid" "$two_kinds"
-  put a fine
-  git -C "$app" add a
-  git -C "$app" commit -qm "in"
+  committed_at "$rkt_tmp/unsaid" "$two_kinds"
   with="export GIT_DIR=$rkt_tmp/elsewhere/.git; git() { [ \"\$*\" = 'rev-parse --absolute-git-dir' ] || command git \"\$@\"; }" look
   rkt_check "git told to work on another, its folder coming back empty: refused still" refuses "git is working on another repository"
   # Usage: unread_said PATTERN: what git said made unreadable once a call like it ends.
@@ -792,10 +809,7 @@ the_rest() {
   rkt_check "...and of the branches, one of them broken" refuses "what git said couldn't be read"
 
   echo "disclosure: a step that fails where set -e says nothing of it"
-  repo_at "$rkt_tmp/tagged" "$listing" "$two_kinds"
-  put a fine
-  git -C "$app" add a
-  git -C "$app" commit -qm "in"
+  committed_at "$rkt_tmp/tagged" "$listing" "$two_kinds"
   git -C "$app" tag -a v2 -m 'a zebrafish'
   # Its message is the only find. The awk that sets it out can't start.
   IFS= read -r -d '' stand_in <<'EOF' || :
@@ -855,16 +869,13 @@ EOF
   with="export RK_NO_PRIVATE_LIST=1" look --release "$lone/blank"
   rkt_check "...counting for nothing with --release and a file, which doesn't offer it" \
     eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
-  repo_at "$rkt_tmp/listless" "$listing" "$two_kinds"
-  put a fine
-  git -C "$app" add a
-  git -C "$app" commit -qm "in"
+  committed_at "$rkt_tmp/listless" "$listing" "$two_kinds"
   mkdir -p "$app/.git/refs/remotes/origin"
   cp "$app/.git/refs/heads/main" "$app/.git/refs/remotes/origin/main"
   look --staged
   rkt_check "...and with --staged: refused, and offered" \
     eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_says "RK_NO_PRIVATE_LIST=1"'
-  git -C "$app" remote add origin nowhere
+  printf '[remote "origin"]\n\turl = nowhere\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' >>"$app/.git/config"
   for args in "--commits HEAD" --history --release "--push origin"; do
     # Told of no ref, a push ends as a deletion's before it says a list is missing.
     # shellcheck disable=SC2086 # a mode and its argument

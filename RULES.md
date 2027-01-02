@@ -62,6 +62,8 @@ is not checked there.
 
 5. **The install record (`installed-manifest.json`) is written last,** a copy
    of the archive's `manifest.json`, so it never names a half-installed build.
+   One of a release made before the repository was renamed may name the
+   repository as it is now (`README.md`, "A repository that is renamed").
    - Check 2: after `--from`, the record must equal the archive's manifest.
    - That it is written last is not checked here: it would take stopping an
      install partway.

@@ -352,6 +352,11 @@ An app moving from 0.11 changes what this touches:
   that signs with a stand-in `codesign` has it write the pinned certificate to `cert0`
   for `codesign -d --extract-certificates=cert PATH`. The functions of
   `signing-env.sh` and `sign.sh` that this page doesn't name are gone.
+- **A renamed repository's former names go in `install.app.sh`** ("The
+  installer"), `RK_FORMER_REPOS="example/old-name"`, and the record of a release made
+  under one then holds the name of now. An app that was never renamed changes
+  nothing. One that was, with releases from before it, adds the line, or those no
+  longer install.
 
 What it adds, each additive:
 
@@ -2132,6 +2137,25 @@ the line then reads "Run COMMAND to install." `releasekit-update` does so; an
 `install.app.sh` never sets it, and a value holding a control character is
 ignored. An installer that doesn't read it ignores it, where an option it
 didn't know would refuse.
+
+**A repository that is renamed.** The installer takes a release whose update
+settings (the manifest's `update`) are those of `RK_REPO`; any other is refused,
+nothing installed: "ASSET is not a release archive of APP (its update settings
+aren't those of OWNER/NAME)". So the app that changes `RK_REPO` names what it was
+in the same commit, `RK_FORMER_REPOS="example/old-name"`, each former name a word.
+Then:
+
+- an install from before the rename updates as ever, as GitHub sends the old name on
+  to the new one, and the release it installs is recorded under the new;
+- a release made under an old name still installs, the latest until the next one
+  is made, and any older one with `APP update --version X.Y.Z`. Its record is its
+  manifest but for the repository, which is `RK_REPO`'s name;
+- `APP update --local` takes a checkout from after the rename, which names both.
+
+GitHub sends the old name on only while no repository has it, so never give it to
+another. A package kept for the way back goes back with the `install.sh` it came
+with, and so records the name that one had. An app with no `releasekit-update`, and
+so no such settings, names none.
 
 An app may keep its own `install.sh` instead, as long as it keeps
 `RULES.md`; it says so with `installer=own`, and bin/vendor then leaves out
@@ -4788,6 +4812,7 @@ reaches ReleaseKit.
 | `RK_DISPLAY_NAME` | every core | no (`RK_TOOL`) | its name in messages, the release's title and the tag's message |
 | `RK_DESCRIPTION_NOUN` | release | no (`RK_DISPLAY_NAME`) | what the release's description calls it: "NOUN is self-signed" (`the app`, say) |
 | `RK_REPO` | release, installer; package with `releasekit-update` | yes | `owner/name` on GitHub |
+| `RK_FORMER_REPOS` | installer | no (none) | names `RK_REPO` had before the repository was renamed, each `owner/name`, words: a release made under one installs, and its record takes `RK_REPO`'s ("A repository that is renamed"). Anything else, `RK_REPO` itself too, is refused before anything |
 | `RK_ASSET` | package, release, installer | yes | the archive's name, as releases carry it |
 | `RK_BINARY_ID_PREFIX` | package, release, signing | yes | each binary's identifier is `PREFIX.<its name>`; each bundle's is the prefix or under it |
 | `RK_MIN_MACOS` | package, release, installer | yes | the oldest macOS it runs on (a whole major version, `15`), and builds on unless `RK_BUILD_MIN_MACOS` says otherwise; the manifest's `min_macos`. Every build `bin/package` runs aims at it: `MACOSX_DEPLOYMENT_TARGET` is exported as `RK_MIN_MACOS.0`, replacing an inherited value, for its hooks, gates, jobs and build, and a build's own setting (`swift build`'s platforms, an Xcode project's, a Makefile's `=`, clang's `-mmacosx-version-min`) outranks it ("Every build aims at `RK_MIN_MACOS`"). With an assembled installer it is set once, in `install.app.sh`: `bin/package` and `bin/release` read it there when the app's own settings leave it unset, and refuse it set there to other words ("set it once, in install.app.sh"), as with `RK_ARCHS` |

@@ -582,6 +582,12 @@ says how in its README commit.
   or given a new meaning. Every installer keeps the record beside its bin
   folder (an own installer's too), and that layout is the helper's to rely on:
   `RULES.md`'s rule 12, which `test/installer --helper` holds an installer to.
+- The installer takes a manifest that names `RK_REPO`, or a former name of it
+  (`RK_FORMER_REPOS`), which it writes over before anything else
+  reads the manifest. The record and the kept package's manifest are then the same
+  file's copies, as `rki_rotate` needs. The former name is only ever compared,
+  never fetched from, and the value is set with `sed` and read back with `plutil`,
+  whose own `-replace` would set the manifest out as no reader here expects it.
 - `releasekit-update`'s guard on a test's update (`TestUpdateGuard`) knows a
   test without the test's help, since the update that once replaced an
   installed app ran from a spec with the real `HOME` and no marker: it takes

@@ -55,10 +55,15 @@ archived() {
     cp /usr/bin/true "$dir/stage/example-tool/bin/$b"
     codesign --force --sign - "$dir/stage/example-tool/bin/$b" 2>/dev/null
   done
-  # RKT_UPDATE_FIELD set: the manifest holds releasekit-update's settings.
+  # RKT_UPDATE_FIELD set: the manifest holds releasekit-update's settings, or that
+  # itself, where it is an object.
   {
     printf '{\n  "version": "0.0.1",\n  "commit": "0123456789ab",\n'
-    [ -z "${RKT_UPDATE_FIELD:-}" ] || printf '  "update": {"command": "example-tool update"},\n'
+    case "${RKT_UPDATE_FIELD:-}" in
+      '') ;;
+      '{'*) printf '  "update": %s,\n' "$RKT_UPDATE_FIELD" ;;
+      *) printf '  "update": {"command": "example-tool update", "repository": "example/example-tool"},\n' ;;
+    esac
     printf '  "dirty": false\n}\n'
   } >"$dir/stage/example-tool/manifest.json"
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)

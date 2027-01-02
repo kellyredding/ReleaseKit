@@ -495,25 +495,31 @@ final class UpdaterTests: BesideThePoolTestCase {
         }
     }
 
-    func testLocalTakesAnOwnInstallerThatNamesTheAppInItsOwnWords() async throws {
-        let ownInstaller = """
+    func testLocalTakesAnInstallerThatNamesTheAppInItsOwnWordsOrByAFormerName() async throws {
+        for installSh in ["""
             #   gh api -H 'Accept: application/vnd.github.raw' repos/example/example-tool/contents/install.sh | bash
             asset=example-tool-darwin-arm64.tar.gz
 
-            """
-        let repo = try makeCheckout(markers: ["bin/package", "install.sh", "src/app.swift"], installSh: ownInstaller)
-        var marked = settings
-        marked.checkoutMarkers = ["bin/package", "install.sh", "src/app.swift"]
-        let runner = FakeRunner(replies: [
-            ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
-            (["bash"], FakeReply()),
-        ], realGit: true)
-        let status = await Updater(settings: marked, runner: runner, console: ConsoleLines().console,
-                                   cwd: scratch.path, temporary: try makeTemporary())
-            .run(UpdateOptions(local: true, localPath: repo.path))
+            """, """
+            RK_REPO="example/its-new-name"
+            RK_FORMER_REPOS="example/first-name example/example-tool"
+            RK_ASSET="example-tool-darwin-arm64.tar.gz"
 
-        XCTAssertEqual(status, 0)
-        XCTAssertEqual(runner.programCalls.count, 2, "\(runner.programCalls)")
+            """] {
+            let repo = try makeCheckout(markers: ["bin/package", "install.sh", "src/app.swift"], installSh: installSh)
+            var marked = settings
+            marked.checkoutMarkers = ["bin/package", "install.sh", "src/app.swift"]
+            let runner = FakeRunner(replies: [
+                ([repo.appendingPathComponent("bin/package").path], FakeReply(effect: Self.writeArchive)),
+                (["bash"], FakeReply()),
+            ], realGit: true)
+            let status = await Updater(settings: marked, runner: runner, console: ConsoleLines().console,
+                                       cwd: scratch.path, temporary: try makeTemporary())
+                .run(UpdateOptions(local: true, localPath: repo.path))
+
+            XCTAssertEqual(status, 0, installSh)
+            XCTAssertEqual(runner.programCalls.count, 2, "\(runner.programCalls)")
+        }
     }
 
     func testANameCountsOnlyAsAWordOfItsOwn() {

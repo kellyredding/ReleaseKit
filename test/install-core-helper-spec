@@ -126,6 +126,35 @@ rkt_check "...and nothing said of a release that came before it" rkt_not_says "c
 installs "$rkt_tmp/home-update-no-helper" "$update_sh" "$rkt_tmp/update-no-helper/example-tool-darwin-arm64.tar.gz"
 rkt_check "a manifest with the update field but no helper: refused, nothing installed" \
   eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-update-no-helper/.example-tool" && rkt_says "$no_helper_line"'
+rkt_check "its record is the archive's manifest" \
+  cmp -s "$h/.example-tool/installed-manifest.json" "$rkt_tmp/update/stage/example-tool/manifest.json"
+
+# A repository that was renamed: a release made under its former name, as a version
+# from before the rename is, installs, and is recorded by the name it has now.
+renamed_sh="$rkt_tmp/renamed.sh"
+assembled "$renamed_sh" 'RK_HELPERS="releasekit-update"' 'RK_FORMER_REPOS="example/first-name example/old.name"'
+RKT_UPDATE_FIELD='{"command": "example-tool update", "repository": "example/old.name", "fetch": "gh"}' \
+  archived "$rkt_tmp/former" example-tool releasekit-update
+former_archive="$rkt_tmp/former/example-tool-darwin-arm64.tar.gz"
+h="$rkt_tmp/home-renamed"
+installs "$h" "$renamed_sh" "$former_archive"
+rkt_check "a release made under a former name: installed" \
+  eval 'test "$rkt_status" = 0 && test -x "$h/.example-tool/bin/releasekit-update"'
+# shellcheck disable=SC2034 # read in the eval'd check
+former_manifest="$(<"$rkt_tmp/former/stage/example-tool/manifest.json")"
+rkt_check "...and its record names the repository as it is now, and is else the archive's manifest" \
+  eval 'test "$(<"$h/.example-tool/installed-manifest.json")" = "${former_manifest/example\/old.name/example/example-tool}"'
+installs "$h" "$renamed_sh" "$update_archive"
+rkt_check "a release made since the rename, over it: installed, its record the archive's manifest" \
+  eval 'test "$rkt_status" = 0 && cmp -s "$h/.example-tool/installed-manifest.json" "$rkt_tmp/update/stage/example-tool/manifest.json"'
+for bad in old-name example/example-tool /example/old example/old/name 'example/old#name'; do
+  assembled "$rkt_tmp/bad-former.sh" "RK_FORMER_REPOS=\"$bad\""
+  installs "$rkt_tmp/home-bad-former" "$rkt_tmp/bad-former.sh" "$archive"
+  rkt_check "RK_FORMER_REPOS $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-bad-former/.example-tool" \
+      && rkt_says "RK_FORMER_REPOS takes the names RK_REPO had before, each OWNER/NAME, not $bad"'
+done
+
 both_sh="$rkt_tmp/both.sh"
 assembled "$both_sh" 'RK_BINARIES="example-tool example-helper"' 'RK_HELPERS="example-helper"'
 installs "$rkt_tmp/home-both" "$both_sh" "$helper_archive"

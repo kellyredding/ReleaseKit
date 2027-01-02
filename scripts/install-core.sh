@@ -9,6 +9,8 @@
 #
 #   RK_TOOL        the app's name: the archive's folder, and its messages
 #   RK_REPO        owner/name on GitHub
+#   RK_FORMER_REPOS  names the repository had before, words, whose releases it
+#                  still installs: the record takes RK_REPO's (default: none)
 #   RK_ASSET       the archive's name, as its releases carry it
 #   RK_ROOT_DIR    where it installs, under HOME: RK_ROOT_DIR/bin holds the
 #                  binaries, RK_ROOT_DIR/installed-manifest.json the record,
@@ -203,6 +205,11 @@ for rki_p in ${rki_retired[@]+"${rki_retired[@]}"}; do
     [[ "$rki_p" != "$rki_i" && "$rki_p" != "$rki_i"/* && "$rki_i" != "$rki_p"/* ]] || rki_ok=false
   done
   $rki_ok || rk_die "RK_RETIRED_PATHS takes paths under RK_ROOT_DIR that this installer doesn't install (bin/ itself, a binary's or helper's, packages/, the record or an installed path), not $rki_p"
+done
+read -r -a rki_former <<<"${RK_FORMER_REPOS:-}"
+for rki_p in ${rki_former[@]+"${rki_former[@]}"}; do
+  [[ "$rki_p" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$rki_p" != "$RK_REPO" ]] \
+    || rk_die "RK_FORMER_REPOS takes the names RK_REPO had before, each OWNER/NAME, not $rki_p"
 done
 # bin/assemble writes the certificate's SHA-1 in; the file itself is never
 # read here, where it would be whatever sits in the folder this runs from.
@@ -704,6 +711,29 @@ if [[ -n "$rki_pin" ]]; then
     [[ "$rki_sha1" == "$rki_pin" ]] \
       || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
   done
+fi
+
+# An archive's update settings are this app's own: of its repository, by the name it
+# has now, or by a former one, which is then written over.
+# Usage: rki_repository: the repository the manifest's update settings name, or nothing.
+rki_repository() {
+  plutil -extract update.repository raw -expect string -o - -- "$rki_pkg/manifest.json" </dev/null 2>/dev/null || true
+}
+rki_settings="$(LC_ALL=C tr -d '[:space:]' <"$rki_pkg/manifest.json" \
+  | LC_ALL=C grep -oE '"update":[{]|"repository":|\\u' | tr '\n' ' '; echo .)" && [[ "$rki_settings" == *. ]] \
+  || rk_die "$RK_ASSET's manifest couldn't be read; nothing was installed"
+if [[ "$rki_settings" != . || " ${rki_helpers[*]-} " == *" releasekit-update "* ]]; then
+  rki_named="$(rki_repository)"
+  rki_ok=false
+  if [[ "$rki_settings" == '"update":{ "repository": .' ]]; then
+    for rki_p in "$RK_REPO" ${rki_former[@]+"${rki_former[@]}"}; do [[ "$rki_named" != "$rki_p" ]] || rki_ok=true; done
+  fi
+  $rki_ok || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (its update settings aren't those of $RK_REPO); nothing was installed"
+  if [[ "$rki_named" != "$RK_REPO" ]]; then
+    { LC_ALL=C sed "s#\(\"repository\"[[:space:]]*:[[:space:]]*\"\)[^\"]*\"#\1$RK_REPO\"#" "$rki_pkg/manifest.json" >"$rki_work/manifest.json" \
+      && mv -f "$rki_work/manifest.json" "$rki_pkg/manifest.json" && [[ "$(rki_repository)" == "$RK_REPO" ]]; } \
+      || rk_die "$RK_ASSET's update settings couldn't be given $RK_REPO, the repository's name now; nothing was installed"
+  fi
 fi
 
 # Only what was held to a pin above is kept.

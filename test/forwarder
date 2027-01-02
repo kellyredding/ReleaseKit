@@ -323,6 +323,10 @@ int main(int argc, char **argv) {
   }
   if (sig) {
     int alone = !strcmp(argv[5], "alone");
+    // The test gives each run signalled by its group one of its own. In the test's
+    // instead, the signal would end the test, and the make that ran it.
+    pid_t tests = getpgid(test);
+    if (!alone && (tests <= 0 || tests == getpgrp())) return 2;
     // A signal to the group reaches the program only when it shares it.
     if (!gone && (alone || getpgid(program) == getpgid(helper))) since = calls(program);
     signal(sig, SIG_IGN);

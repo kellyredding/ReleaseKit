@@ -359,7 +359,8 @@ reader_noting() {
 # it is given for the test's; what it would signal is in asked.
 # Usage: reader_asks TEST alone|group
 reader_asks() {
-  "$BASH" -c '"$@"; exit "$?"' _ "$rkt_tmp/reader" "$1" 0 "$rkt_tmp/log" "$rkt_tmp/said" "$2" 15 >"$rkt_tmp/asked" 2>&1 || true
+  "$BASH" -c '"$@"; exit "$?"' _ "$rkt_tmp/reader" "$1" 0 "$rkt_tmp/log" "$rkt_tmp/said" "$2" 15 >"$rkt_tmp/asked" 2>&1 &
+  wait "$!" || true
   asked="$(<"$rkt_tmp/asked")"
 }
 case_5numbers_01_the_tests() {
@@ -372,6 +373,21 @@ case_5numbers_01_the_tests() {
     reader_asks "$number" alone
     rkt_check "...given \"$number\" for it: to none" test -z "$asked"
   done
+}
+case_5numbers_02_its_group() {
+  local asked number
+  reader_noting
+  reader_asks "$$" group
+  rkt_check "a signal to its group, which is the test's too: none" test -z "$asked"
+  # Each run from here on is a group of its own, as the test gives one it signals so.
+  set -m
+  reader_asks "$$" group
+  rkt_check "...in a group of its own: to that" test "$asked" = "asked 0 15"
+  for number in 1 0 01 "" word 4294967296 4294967297; do
+    reader_asks "$number" group
+    rkt_check "...in one of its own, given \"$number\" for the test's number: none" test -z "$asked"
+  done
+  set +m
 }
 
 fwd_case_child "$@"

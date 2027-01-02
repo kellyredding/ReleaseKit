@@ -88,7 +88,8 @@ final class CheckoutCurrentTests: KitTestCase {
         let git = try write("\(folder)/tools/git", "#!/bin/bash", "sleep 60 & echo $! >>\"$R/pids\"; echo $$ >>\"$R/pids\"; echo \"$GIT_TERMINAL_PROMPT\" >\"$R/prompt\"", "[ -n \"$LEAVES\" ] || { trap 'echo ended >\"$R/term\"; exit 1' TERM; wait; }")
         chmod(git, 0o755)
         var environment = try environment(["PATH": "\(folder)/tools:/usr/bin:/bin"])
-        XCTAssertEqual(CheckoutCurrent.fetch(folder, "main", environment, limit: 0.5), .failed)
+        // Time enough for a program never run before to start and note itself, beside every other job.
+        XCTAssertEqual(CheckoutCurrent.fetch(folder, "main", environment, limit: 3), .failed)
         XCTAssertTrue(read("prompt") == "0\n" && read("term") == "ended\n")
         noneAlive(2)
         environment["LEAVES"] = "1"

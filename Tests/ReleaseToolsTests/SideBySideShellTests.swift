@@ -7,7 +7,9 @@ final class SideBySideShellTests: KitTestCase {
     private static let bash = Programs.find("bash", path: Repo.path)!
 
     /// Each job is the file job-NAME, and `note` records the shell it is in.
+    /// What the test's process happens to hold as fd 9 is no part of a case.
     private static let head = """
+    exec 9>&-
     set -euo pipefail
     . "$KIT/scripts/side-by-side.sh"
     note() { echo "$(exec /bin/dash -c 'echo $PPID')" >>"$R/pids"; }

@@ -882,8 +882,11 @@ EOF
 
 # A swift in DIR that builds releasekit-update as a stand-in, a C program for
 # the triple it is given, where Swift's build puts it under the scratch path.
+# ReleaseKit's own program, which it can't build, is there before it.
 # Usage: rkt_fake_swift DIR
 rkt_fake_swift() {
+  # shellcheck source=SCRIPTDIR/../../scripts/program.sh
+  (. "$rkt_root/scripts/program.sh" && rk_program "" "$rkt_root")
   cat >"$1/swift" <<'EOF'
 #!/bin/bash
 case "${1:-}" in

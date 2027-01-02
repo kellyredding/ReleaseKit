@@ -41,7 +41,7 @@ final class ReleaseTests: ToolsTestCase {
         XCTAssertTrue(app.untouched)
         // The words a person reads name dist/ alone, never the folder it is made in.
         XCTAssertTrue(app.said.contains("==> Wrote \(app.root)/dist/\(asset) (4.0K)\n\(app.root)/dist/\(asset)\n"), app.said)
-        XCTAssertFalse(app.said.contains("-release-archive"))
+        XCTAssertFalse(app.said.contains("sample-tool-archive."))
         XCTAssertTrue(app.said.contains("    archive verified: sample-tool 0.0.1, signed by Example Signing (\(Made.pin))\n"))
         XCTAssertTrue(app.said.contains("==> Dry run: stopping before the tag. Archive: \(app.root)/dist/\(asset)\n==> The release description would be:\n\nInstall or update:\n"))
         let description = """

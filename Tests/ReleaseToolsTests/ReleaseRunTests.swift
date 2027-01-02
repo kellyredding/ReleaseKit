@@ -155,7 +155,7 @@ final class ReleaseRunTests: KitTestCase {
         for line in ["private details: looked at ", "==> Releasing sample-tool 0.0.1\n", "==> Running every check side by side: make spec-check\n", "==> Packaging\n", "==> Wrote \(app)/dist/sample-tool-darwin-arm64.tar.gz (",
                      "    archive verified: sample-tool 0.0.1, signed by Example Signing (\(Self.pin))\n", "==> Installing the archive in a throwaway home: make install-test\n    install-test passed in ",
                      "It is the sample.\n\n## What's new\n\n- The first release.\n\nReleased on the word: Release Sample Tool, please\n"] { XCTAssertTrue(said.contains(line), "\(line)\n\(said)") }
-        XCTAssertFalse(said.contains("went on") || said.contains("-release-archive"), said)
+        XCTAssertFalse(said.contains("went on") || said.contains("sample-tool-archive."), said)
         XCTAssertEqual(hooks.filter { !$0.hasPrefix("key sample") }, ["approve true sample-tool 0.0.1", "spec-check", "build", "key done signed", "verify sample-tool 0.0.1"])
         try untouched()
         let head = try git("rev-parse", "HEAD"), sum = try Checksum.sha256(file: "\(app)/dist/sample-tool-darwin-arm64.tar.gz")

@@ -137,7 +137,7 @@ final class Release {
     /// A folder of this run's own by NAME, gone when it ends.
     private func scratch(_ name: String) throws -> String {
         if let made = folders[name] { return made }
-        let made = try Scratch.folder("\(setting("RK_TOOL"))-release-\(name)", world.environment)
+        let made = try Scratch.folder("\(setting("RK_TOOL"))-\(name)", world.environment)
         folders[name] = made
         return made
     }

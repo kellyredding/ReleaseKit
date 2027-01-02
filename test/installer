@@ -12,7 +12,8 @@
 #       [--helper PATH]... [--retired PATH]... [--env NAME=VALUE]... \
 #       [--wrapped true|false] [--fetch gh|curl] [--certificate FILE] [--authority NAME]
 #
-#   --install-sh FILE   the installer under test, fed to `bash -s --` on stdin
+#   --install-sh FILE   the installer under test, fed to `/bin/bash -s --` on
+#                       stdin: macOS's own, the only one before Homebrew is there
 #   --archive FILE      a .tar.gz the app's package script wrote, holding a
 #                       manifest.json at its top or one folder down
 #   --pass ARG          passed to every run (the installer's sandbox flag)
@@ -351,7 +352,7 @@ it_run() {
   it_status=0
   (
     cd "$sandbox/tmp"
-    it_env "$run_home" bash -s -- "$@" ${passes[@]+"${passes[@]}"} <"$install_sh"
+    it_env "$run_home" /bin/bash -s -- "$@" ${passes[@]+"${passes[@]}"} <"$install_sh"
   ) >"$log" 2>&1 || it_status=$?
 }
 
@@ -593,7 +594,7 @@ if [ "$wrapped" = true ]; then
   it_status=0
   (
     cd "$sandbox/tmp"
-    it_half | it_env "$fresh" bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
+    it_half | it_env "$fresh" /bin/bash -s -- --from "$copy" ${passes[@]+"${passes[@]}"}
   ) >"$sandbox/out/cut.log" 2>&1 || it_status=$?
   [ "$it_status" != 0 ] || it_fail "6 the script cut in half exits 0: $sandbox/out/cut.log"
   [ -z "$(shopt -s dotglob nullglob; echo "$fresh"/*)" ] \

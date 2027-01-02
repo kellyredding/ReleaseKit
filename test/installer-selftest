@@ -106,11 +106,13 @@ rkt_in_shell_start
 # test/installer's fakes, first on its PATH, are read in a shell of the caller's
 # own rather than started, so what they answer and log is theirs. codesign is the
 # other install specs' stand-in, every signature ad hoc as the sample's are; with
-# st_signs=real it is its fake, which asks the real one.
+# st_signs=real it is its fake, which asks the real one. Each run of the installer
+# notes the bash it is under in $scratch/bashes.
 {
   printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" \
-    "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh")"
+    "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q st_bashes=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh" "$scratch/bashes")"
   cat <<'EOF'
+echo "$BASH" >>"$st_bashes"
 rkt_umask="$(builtin umask)"
 . "$rkt_in_shell_lib"
 rkt_in_shell_tools
@@ -206,10 +208,12 @@ EOF
 
 # Usage: st_run INSTALL-SH ARCHIVE [OPTION]...: test/installer on it, every run
 # of the installer sandboxed, what it says in $scratch/out; sets st_status.
+# test/installer runs under st_shell, /bin/bash unless set, with the folder
+# st_first first on its PATH.
 st_run() {
   local install_sh="$1" archive="$2"
   shift 2
-  rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$here/installer" \
+  rkt_in_shell "${st_shell:-/bin/bash}" "$scratch/home" "${st_first:+$st_first:}/usr/bin:/bin:/usr/sbin:/sbin" "$scratch/installer-tools.sh" "$here/installer" \
     --install-sh "$install_sh" --archive "$archive" --pass --no-register --env "BASH_ENV=$scratch/tools.sh" "$@"
   st_status="$rkt_status"
 }
@@ -284,8 +288,17 @@ diff <(st_code "$fixtures/install.sh") <(st_code "$fixtures/unwrapped.sh") >/dev
 echo "installer-selftest: the example installer, with a comment of its own above its {"
 text="$(<"$fixtures/install.sh")"
 printf '%s\n' "${text%%$'\n{\n'*}" "# A comment of its own, above the wrapper." "{" "${text#*$'\n{\n'}" >"$scratch/commented.sh"
-st_example "$scratch/commented.sh"
+# The same run holds every run of the installer to /bin/bash, macOS's own:
+# another bash by name, a link to it that $BASH tells apart, is first on PATH
+# and runs test/installer too, so a start by name or by $BASH shows.
+mkdir "$scratch/other-bash"
+ln -s /bin/bash "$scratch/other-bash/bash"
+: >"$scratch/bashes"
+st_shell="$scratch/other-bash/bash" st_first="$scratch/other-bash" st_example "$scratch/commented.sh"
 st_passes "the example installer with a comment above its { fails"
+# Six runs: --from, the release run, the repair, --force, --preview and the half.
+[ "$(<"$scratch/bashes")" = $'/bin/bash\n/bin/bash\n/bin/bash\n/bin/bash\n/bin/bash\n/bin/bash' ] \
+  || { cat "$scratch/bashes" >&2; st_fail "the installer's six runs are not each /bin/bash's, as listed above"; }
 
 echo "installer-selftest: the example installer without its { … }"
 st_example "$fixtures/unwrapped.sh"

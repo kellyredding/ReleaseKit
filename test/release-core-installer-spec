@@ -8,12 +8,15 @@
 # codesign are fakes, PATH holds nothing else but the system's, and HOME is a
 # sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-installer-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 rkt_ready=1
+rkt_answer_looks=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -21,12 +24,14 @@ echo "release-core: the installer's pin and names"
 
 # --- The installer's pin held to the release's, before the checks run ----------
 
-# Usage: installer_pins LINE...: install.app.sh as it was, plus the LINEs, committed and pushed.
+# Usage: installer_pins LINE...: install.app.sh as it was, plus the LINEs, and
+# install.sh assembled from it. Neither is committed: the release's own check for
+# changes is no case's subject here, and the app stays on the ready app's commit.
 installer_as_it_was="$(cat "$app/install.app.sh")"
+rkt_overlooked install.app.sh install.sh
 installer_pins() {
   printf '%s\n' "$installer_as_it_was" "$@" >"$app/install.app.sh"
   rkt_assemble
-  rkt_landed "install.app.sh: $1"
   rm -rf "${app:?}/dist"
 }
 installer_pins 'RK_RELEASE_SHA1="0123456789ABCDEF0123456789ABCDEF01234567"'
@@ -39,7 +44,6 @@ rkt_check "an install.sh pinned to another certificate: refused before the check
 # the shell that asks for RK_CERTIFICATE, and the app's other names are still read.
 printf '%s\n' "$installer_as_it_was" 'RK_RELEASE_SHA1="0123456789ABCDEF0123456789ABCDEF01234567"' \
   '[ "${2:-}" != RK_CERTIFICATE ] || exit 0' >"$app/install.app.sh"
-rkt_landed "install.app.sh: a pin that can't be read"
 : >"$RKT_HOOKS"
 refuses "an installer whose pin can't be read" 2 \
   "bin/release: install.app.sh couldn't be read whole, so whether it pins a certificate isn't known." \

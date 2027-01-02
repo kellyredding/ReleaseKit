@@ -5,6 +5,7 @@
 # settings given as variables; the status and the process its command's own.
 # test/saved-env-spec holds it to real builds, and test/build-lines-spec every
 # build line of this repository to it.
+# bin/clean-env runs under /bin/bash, which is what its first line starts it with.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-clean-env-spec.XXXXXX")"

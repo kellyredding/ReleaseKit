@@ -114,7 +114,7 @@ cases would fail every time.
 
 - **How many at once:** the specs run `RKT_SPEC_JOBS` at once (a pool: `xargs
   -P`, the next job starting as one ends), by default as many as the cores
-  (`sysctl -n hw.ncpu`). A spec's own parts, halves and cases run at most
+  (`sysctl -n hw.ncpu`). A spec's own parts, jobs and cases run at most
   `RKT_PART_JOBS` at once (a spec run alone uses the cores), by default an eighth
   of the cores, two at least, so a pool of specs in parts runs more than the
   cores. MEASURED (one 16-core host, 69 of the spec jobs, 2 parts each): 16 at
@@ -209,13 +209,15 @@ cases would fail every time.
   `test/lib/install-core-setup.sh`; a case goes in
   the part whose subject it is, with nothing of an earlier case's left for it
   to find.
-- **Both bashes side by side:** a spec that runs its cases under `/bin/bash`
-  and the bash running it starts itself twice (`rkt_halves`, in
-  `test/lib/halves.sh`), once per bash, as jobs of their own. `RKT_HALF=system`
-  or `RKT_HALF=own` runs one half alone, and the cases that run under no shell
-  of their own run in the `own` half. `test/disclosure-spec` has its `/bin/bash`
-  cases in two jobs, `system` and `rest`, and its `own` runs one check of each
-  kind, for what could differ in the other bash.
+- **One bash:** a spec's cases run once, under the bash that really runs what
+  they test. That is the latest, the spec's own (the one `env` finds), but
+  `/bin/bash` for the installer (`test/install-core-*`), `test/ended-spec`, the
+  update text (`test/update-forward-spec`, and the other-language forms in
+  `test/doctor-json-spec`), `bin/clean-env` (`test/clean-env-spec`) and
+  `test/git-credentials-spec`. The vendor specs still run there too, as does
+  the vendoring a forwarder spec starts with, since their forks need it. A
+  spec with a slow part of its own runs it as a job beside the rest
+  (`rkt_halves`, in `test/lib/halves.sh`).
 - **What a spec's time goes on is starting programs,** not work: MEASURED (macOS
   26.6, busy, with endpoint security), a program that has run before takes
   about 45 ms to start and 2 ms of the processor, one never run before, a

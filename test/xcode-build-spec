@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034,SC2329 # each eval'd check is expanded when it runs, and reads what is set for it
-# releasekit-xcode.mk and scripts/xcode-build, under macOS's make 3.81 and both
-# bashes: what xcodebuild is told; the order an app is taken out of Launch
+# releasekit-xcode.mk and scripts/xcode-build, under macOS's make 3.81 and the
+# latest bash: what xcodebuild is told; the order an app is taken out of Launch
 # Services, removed and built in; that nothing is at its path after a build that
 # failed, made nothing, was stopped or was killed and then run again; that one build
 # at a time uses a folder, and waits for what an earlier one is running from it;
@@ -14,28 +14,36 @@
 #
 # xcodebuild, xcodegen, lsregister and gh are stand-ins (fixtures/xcode-build), so
 # Xcode builds nothing and Launch Services is never asked: xcode-app-spec holds them
-# to the real ones. Each build is a bash of its own with its tools, and the kit's
-# scripts around it, as functions (lib/in-shell.sh); the part "whole" alone starts
-# make and every script and tool, in a repository whose path holds a space.
+# to the real ones. Each build is a fork of this shell with its tools, and the kit's
+# scripts around it, as functions (lib/in-fork.sh), so it starts no bash; one that a
+# signal stops is a bash of its own (lib/in-shell.sh). The part "whole" alone starts
+# make and every script and tool, in a repository whose path holds a space. The parts
+# run one after another in this one shell, on one set of file tools; RKT_PART=alone,
+# two, once or whole runs that one.
 set -euo pipefail
 unset BASH_ENV
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# A part that hangs ends, an hour on, rather than never.
-if [ -n "${RKT_PART:-}" ] && [ -z "${RKT_LIMITED:-}" ]; then
+# A spec that hangs ends, an hour on, rather than never.
+if [ -z "${RKT_LIMITED:-}" ]; then
   export RKT_LIMITED=1
   RKT_EXEC=1
-  rkt_limit "$here/xcode-build-spec"
+  rkt_limit "$BASH" "$here/xcode-build-spec"
 fi
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-xcode-build-spec.XXXXXX")"
 rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
+# shellcheck source=SCRIPTDIR/lib/in-shell.sh
+. "$here/lib/in-shell.sh"
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
 
 # RKT_PROGRAM, a program that can be found running: it ends once RKT_RELEASE is there,
-# or its parent isn't. With RKT_MAPS a file, it maps that one and says so. Made once
-# for every part, or by the part that needs it, run alone. Usage: has_program
+# or its parent isn't. With RKT_MAPS a file, it maps that one and says so. Usage:
+# has_program
 has_program() {
-  [ -z "${RKT_PROGRAM:-}" ] || return 0
   cat >"$rkt_tmp/program.c" <<'EOF'
 #include <fcntl.h>
 #include <stdio.h>
@@ -55,51 +63,85 @@ EOF
   export RKT_PROGRAM="$rkt_tmp/program"
   xcrun clang -o "$RKT_PROGRAM" "$rkt_tmp/program.c"
 }
-# Its parts side by side (rkt_parts), each this spec again with an app of its own.
-if [ -z "${RKT_PART:-}" ]; then
-  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-  has_program
-  parts=()
-  for part in alone two whole; do
-    parts+=("system-$part")
-    [ "$BASH" -ef /bin/bash ] || parts+=("own-$part")
-  done
-  rkt_parts "$here/xcode-build-spec" "${parts[@]}" once
-  rkt_done xcode-build-spec
-  exit
-fi
-# Its jobs still running, the file tools among them, and what a build left running,
-# noted for rkt_end_noted in left.noted. They are waited for, or one could write in
-# the folder as it goes.
+# Its jobs still running, the file tools among them. They are waited for, or one could
+# write in the folder as it goes. What a build left running is no job of this shell's:
+# it ends of itself once RKT_CALLS is gone (stand-ins.sh).
 # shellcheck disable=SC2317 # run by the trap
 ends() {
   local jobs
   jobs="$(jobs -rp)"
-  # shellcheck disable=SC2086 # a job a word
-  { rkt_end_left "$rkt_tmp/left"; wait $jobs || true; } 2>/dev/null
+  # shellcheck disable=SC2086,SC2119 # a job a word; and no file noted, so jobs alone
+  { rkt_end_left; wait $jobs || true; } 2>/dev/null
   command rm -rf "${rkt_tmp:?}"
   rkt_exit_guard
 }
 trap ends EXIT
 export HOME="$rkt_tmp/home" RK_SANDBOX=1
+rkt_in_fork_start
 mkdir -p "$HOME"
 unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CDPATH
-case "$RKT_PART" in system-*) shell=/bin/bash ;; *) shell="$BASH" ;; esac
-v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+# git and make from Xcode's folder itself: through /usr/bin each is a program or two
+# more, and in a new HOME an xcodebuild besides. The suite gives RKT_XCODE_GIT.
+if [ -z "${RKT_XCODE_GIT:-}" ]; then
+  export RKT_XCODE_GIT
+  RKT_XCODE_GIT="$(/usr/bin/xcode-select -p)/usr/bin/git"
+fi
+xcode_make="${RKT_XCODE_GIT%/git}/gnumake"
+[ -x "$xcode_make" ] || xcode_make=/usr/bin/make
 
 fixtures="$here/fixtures/xcode-build"
-# What was called, in order; what Launch Services knows; and the files that say a
-# build is held, and may go on.
+# What was called, in order; what Launch Services knows; the files that say a build is
+# held, and may go on; and a fifo nothing is written to, which a wait reads for a
+# moment, where a sleep would be a program each time.
 export RKT_STAND_INS="$fixtures/stand-ins.sh" RKT_CALLS="$rkt_tmp/calls" RKT_LS="$rkt_tmp/launch-services"
 export RKT_RELEASE="$rkt_tmp/release" RKT_HELD="$rkt_tmp/held" RK_REAL_HOME="$rkt_tmp/real home"
-: >"$RKT_LS"
-: >"$RKT_CALLS"
-# Usage: app_in REPOSITORY: its app, the kit vendored in it by a link.
+export RKT_NAP="$rkt_tmp/nap"
+mkfifo "$RKT_NAP" "$rkt_tmp/asked" "$rkt_tmp/said"
+# One perl, started once, for what bash has no way to ask: a lock, and a file's
+# numbers on this disk. A line is a word, then paths, tabs apart: "free" says yes
+# where no one holds a lock of theirs, "waits" once whoever holds one has let go, and
+# "numbers" says the first's device and inode.
+/usr/bin/perl -e '
+  use strict;
+  use warnings;
+  use Fcntl ":flock";
+  $| = 1;
+  while (defined(my $line = <STDIN>)) {
+    chomp $line;
+    my ($do, @paths) = split /\t/, $line;
+    if ($do eq "numbers") { my @at = stat $paths[0]; print "@at[0, 1]\n"; next }
+    my @held;
+    for (@paths) {
+      open(my $file, "<", $_) or last;
+      flock($file, $do eq "free" ? LOCK_EX | LOCK_NB : LOCK_EX) or last;
+      push @held, $file;
+    }
+    print @held == @paths ? "yes\n" : "no\n";
+  }' <"$rkt_tmp/asked" >"$rkt_tmp/said" &
+exec 13>"$rkt_tmp/asked" 14<"$rkt_tmp/said"
+# Sets said to its answer. Usage: asks WORD [PATH]...
+asks() {
+  local IFS=$'\t'
+  printf '%s\n' "$*" >&13
+  IFS= read -r said <&14
+}
+nap() { read -r -t 0.05 _ <>"$RKT_NAP" || true; }
+# As env would, in the subshell rkt_run makes, starting no env. Usage:
+# exporting [NAME=VALUE]... COMMAND [ARG]...
+exporting() {
+  while [[ "$1" == *=* ]]; do export "${1?}"; shift; done
+  "$@"
+}
+# Usage: app_in REPOSITORY [folder]: its app, the kit vendored in it by a link, or,
+# with "folder", left for the caller to make.
 app_in() {
   repo="$1"
   app="$repo/Example App"
-  mkdir -p "$app/Sources" "$repo/vendor" "$repo/bin" "$rkt_tmp/tmp" "$rkt_tmp/real home"
-  ln -s "$rkt_root" "$repo/vendor/ReleaseKit"
+  : >"$RKT_LS"
+  : >"$RKT_CALLS"
+  mkdir -p "$app/Sources" "$repo/vendor" "$repo/bin" "$rkt_tmp/real home"
+  [ "${2:-}" = folder ] || ln -s "$rkt_root" "$repo/vendor/ReleaseKit"
   ln -s "$fixtures/program" "$repo/bin/package"
   echo "  1.2.3" >"$repo/VERSION"
   echo 'RK_ARCHS="arm64 x86_64"' >"$repo/install.app.sh"
@@ -118,12 +160,11 @@ release_words="xcodebuild -project ExampleApp.xcodeproj -scheme ExampleApp -conf
 
 # --- Builds as functions -----------------------------------------------------
 
-# Usage: as_functions: from here on, builds and behind.
+# Usage: as_functions NAME: a part's app, in a repository of that name, and from here
+# on, builds and behind.
 as_functions() {
-  # shellcheck source=SCRIPTDIR/lib/in-shell.sh
-  . "$here/lib/in-shell.sh"
-  app_in "$rkt_tmp/repo"
-  rkt_in_shell_start
+  app_in "$rkt_tmp/$1"
+  rm -f "$RKT_HELD" "$RKT_RELEASE"
   cd "$app"
 }
 # Usage: to_say FILE [NAME=VALUE]...: what a build's shell is given before it.
@@ -132,10 +173,24 @@ to_say() {
   shift
   {
     printf 'export %q\n' "RKT_CALLS=$RKT_CALLS" "RKT_LS=$RKT_LS" "RKT_RELEASE=$RKT_RELEASE" "RKT_HELD=$RKT_HELD" \
-      "RK_REAL_HOME=$RK_REAL_HOME" "RKT_KIT=$repo/vendor/ReleaseKit" "RKT_REPO=$repo" "RKT_TOOL=$tool" "$@"
+      "RKT_NAP=$RKT_NAP" "RK_REAL_HOME=$RK_REAL_HOME" "RKT_KIT=$repo/vendor/ReleaseKit" "RKT_REPO=$repo" "RKT_TOOL=$tool" "$@"
     printf '. %q\n' "$fixtures/stand-ins.sh" "$fixtures/tools.sh"
   } >"$file"
 }
+# All a build's shell starts with, as rkt_in_shell starts one.
+builds_env=(-i HOME="$rkt_tmp/real home" PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp"
+  LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1)
+# In the fork: what GIVEN holds for a build's shell, then SCRIPT. Usage: rkt_build
+# GIVEN SCRIPT [WORD]...
+rkt_build() {
+  # shellcheck source=/dev/null
+  . "$1"
+  shift
+  # shellcheck source=/dev/null
+  . "$@"
+}
+# Usage: forked GIVEN SCRIPT [WORD]...: in this folder, as rkt_fork runs it.
+forked() { rkt_fork "$PWD" "${builds_env[@]}" -- rkt_build "$@"; }
 # xcode-build in the app, with what it was told and called alone in RKT_CALLS.
 # Usage: builds [NAME=VALUE]... WORD...
 builds() {
@@ -143,34 +198,48 @@ builds() {
   while [[ "${1:-}" == [A-Z]*=* ]]; do given+=("$1"); shift; done
   to_say "$rkt_tmp/given" ${given[@]+"${given[@]}"}
   : >"$RKT_CALLS"
-  rkt_in_shell "$shell" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given" "$tool" "$@"
+  forked "$rkt_tmp/given" "$tool" "$@"
 }
 # The same in the background, in a process group of its own, with the real locks;
 # sets behind_pid, its group too. Two are never both at work: one is held or waits,
-# so only one at a time asks for a file tool. Usage: behind OUT [NAME=VALUE]... WORD...
+# so only one at a time asks for a file tool. With --anew it is a bash of its own,
+# with the real tee, for one a signal is sent to: the script's trap ends itself by
+# kill -SIGNAL $$, which in a fork is this spec. Usage: behind [--anew] OUT
+# [NAME=VALUE]... WORD...
 behind_n=0
 behind() {
-  local out="$1" given=(RKT_LOCKS=real)
+  local anew="" out given=(RKT_LOCKS=real)
+  [ "$1" != --anew ] || { anew=1 given+=(RKT_TEE=real); shift; }
+  out="$1"
   shift
   while [[ "${1:-}" == [A-Z]*=* ]]; do given+=("$1"); shift; done
   behind_n=$((behind_n + 1))
   to_say "$rkt_tmp/given-$behind_n" "${given[@]}"
+  # Emptied here: the job's own redirect may come after the first look at it.
+  : >"$out"
   set -m
-  (rkt_in_shell_exec "$shell" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given-$behind_n" "$tool" "$@") \
-    >"$out" 2>&1 </dev/null 17>/dev/null &
+  if [ -n "$anew" ]; then
+    (rkt_in_shell_exec "$BASH" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given-$behind_n" "$tool" "$@") \
+      >"$out" 2>&1 </dev/null &
+  else
+    (rkt_waits="" && rkt_fork_as_new "$PWD" "${builds_env[@]}" -- rkt_build "$rkt_tmp/given-$behind_n" "$tool" "$@") \
+      >"$out" 2>&1 </dev/null &
+  fi
   behind_pid=$!
   set +m
 }
-# Waits, in one process, until FILE is there, and holds TEXT where it is given; 1
-# once PID has ended without that. Usage: comes PID FILE [TEXT]
+# Waits until FILE is there, and holds TEXT where it is given; 1 once PID has ended
+# without that. A subshell asks too, which has no job table of its parent's.
+# Usage: comes PID FILE [TEXT]
 comes() {
-  /usr/bin/perl -e 'my ($pid, $file, $text) = @ARGV;
-    while (1) {
-      my $gone = !kill 0, $pid;
-      if (open my $in, "<", $file) { local $/; exit 0 if !defined $text || index(<$in> // "", $text) >= 0 }
-      exit 1 if $gone;
-      select undef, undef, undef, 0.05;
-    }' "$@"
+  local gone
+  while :; do
+    gone=""
+    kill -0 "$1" 2>/dev/null || gone=1
+    if [ -e "$2" ] && { [ $# -lt 3 ] || [[ "$(<"$2")" == *"$3"* ]]; }; then return 0; fi
+    [ -z "$gone" ] || return 1
+    nap
+  done
 }
 
 # The build folder as a build that passed left it: an app in Debug, its record
@@ -184,6 +253,15 @@ as_built() {
   echo "$debug" >"$RKT_LS"
 }
 shown() { sed 's/^/        /' "$1" >&2; return 1; }
+# What listed's WORDS say of PATH itself, a file or a folder. Usage: itself WORDS PATH
+itself() {
+  local all
+  all="$(rkt_tool listed "%N $1" "$2")"
+  all="${all%%$'\n'*}"
+  echo "${all#. }"
+}
+# Whether FILE has the line LINE. Usage: has_line LINE FILE
+has_line() { [[ $'\n'"$(<"$2")"$'\n' == *$'\n'"$1"$'\n'* ]]; }
 ended() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; shown "$rkt_tmp/out"; }; }
 says_line() { [[ $'\n'"$(<"$rkt_tmp/out")"$'\n' == *$'\n'"$1"$'\n'* ]] || shown "$rkt_tmp/out"; }
 calls_are() { [ "$(<"$RKT_CALLS")" = "$1" ] || shown "$RKT_CALLS"; }
@@ -221,7 +299,7 @@ written() {
 }
 
 # Runs xcode-build once for each line of LINES, words as a shell reads them, all in
-# one bash, each in a subshell: what refuses them comes before anything is made.
+# one fork, each in a subshell: what refuses them comes before anything is made.
 # PLANTS, run before each with its first words, is "" or a function in the file of
 # that name; lines are "STATUS said", said's first line. Usage: each_of LINES
 cat >"$rkt_tmp/each" <<'EOF'
@@ -239,15 +317,15 @@ each_of() {
   to_say "$rkt_tmp/given"
   [ -z "${2:-}" ] || cat "$2" >>"$rkt_tmp/given"
   : >"$RKT_CALLS"
-  rkt_in_shell "$shell" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given" "$rkt_tmp/each" "$1"
+  forked "$rkt_tmp/given" "$rkt_tmp/each" "$1"
 }
 
 part_alone() {
-as_functions
+as_functions alone
 echo "xcode-build ($v): what xcodebuild is told, and the order"
 
 as_built
-was="$(stat -f %i "$debug")"
+was="$(itself %i "$debug")"
 builds "${of_app[@]}" Debug
 rkt_check "$v: the app: its record emptied, out of Launch Services and removed; the components; the project, looked at under its lock; the app's JavaScript; built behind saved-env and clean-env, for this machine, at VERSION's version; then out of Launch Services again" \
   eval 'ended 0 && calls_are "lock build/.releasekit/project.lock
@@ -270,14 +348,15 @@ git entries 0
 xcodebuild ended
 lsregister -u Example Tool.app, there"'
 rkt_check "$v: ...a new app, in a folder that is a new one, so its date is, and Launch Services knows none" \
-  eval 'test -d "$debug" && test ! -e "$debug/last" && test "$(stat -f %i "$debug")" != "$was" && unregistered && made_by ""'
-builds "${of_app[@]}" Release
+  eval 'test -d "$debug" && test ! -e "$debug/last" && test "$(itself %i "$debug")" != "$was" && unregistered && made_by ""'
+# What install.app.sh says is read by the real shell where it is what a case is about.
+builds RKT_INSTALLER=real "${of_app[@]}" Release
 rkt_check "$v: release: for both architectures install.app.sh lists" eval 'ended 0 && called "$release_words" && test -d "$release"'
 echo 'RK_TOOL=example' >"$repo/install.app.sh"
-builds "${of_app[@]}" Release
+builds RKT_INSTALLER=real "${of_app[@]}" Release
 rkt_check "$v: no RK_ARCHS: Apple silicon" eval 'ended 0 && called "${release_words/arm64 x86_64/arm64}"'
 echo 'RK_ARCHS="arm64 ppc"' >"$repo/install.app.sh"
-builds "${of_app[@]}" Release
+builds RKT_INSTALLER=real "${of_app[@]}" Release
 rkt_check "$v: an architecture it doesn't know: refused, nothing built" \
   eval 'ended 2 && rkt_says "RK_ARCHS takes arm64 and x86_64, not ppc" && not_called xcodebuild && test ! -e "$release"'
 echo 'RK_ARCHS="arm64 x86_64"' >"$repo/install.app.sh"
@@ -429,7 +508,7 @@ rkt_check "$v: clean: emptied before the app is touched, which leaves Launch Ser
 notes() {
   printf '%s\n' 'set -eu' '. "$RKT_KIT/scripts/lock.sh"' 'rk_made "$@"' 'cat "$(rk_made_record "$1")"' >"$rkt_tmp/notes"
   to_say "$rkt_tmp/given" ${1:+"RK_PACKAGE_RUN=$1"}
-  rkt_in_shell "$shell" "$rkt_tmp/real home" /usr/bin:/bin "$rkt_tmp/given" "$rkt_tmp/notes" "$rkt_tmp/made here/A Tool" ${2:+"$2"}
+  forked "$rkt_tmp/given" "$rkt_tmp/notes" "$rkt_tmp/made here/A Tool" ${2:+"$2"}
 }
 notes one-run passed
 rkt_check "lock.sh, $v: a build that passed under a package: a record beside the product, naming it" \
@@ -465,32 +544,38 @@ rkt_check "$v: a Release build of this check's: run" eval 'ended 0 && rkt_not_sa
 echo "xcode-build ($v): the project"
 project="$app/ExampleApp.xcodeproj"
 # Usage: rewrites NAME COMMAND: what is made next writes the project. `generate`
-# makes it as a build does.
+# makes it as a build does, told by the checksums `sums` names.
 rewrites() {
   eval "$2"
-  builds RKT_SUMS=real generate
+  builds RKT_SUMS="$sums" generate
   rkt_check "$v: $1: written" eval 'ended 0 && written 1'
 }
 mkdir -p "$repo/Shared"
 for name in One Two; do echo "$name" >"$repo/Shared/$name.swift"; done
+# Up to the project's deletion what it holds stands for its checksums. From there they
+# are the real find's and shasum's, for the script's choice of files to be held to by
+# the hand edits. The two are never compared: the write that changes over is of a
+# project that isn't there.
+sums=""
 rewrites "a fresh clone" 'rm -rf "$app/build" "$project"'
-builds RKT_SUMS=real generate
+builds generate
 rkt_check "$v: ...once" eval 'ended 0 && written 0'
 rewrites "a new source file" 'echo two >"$app/Sources/Two.swift"'
 rewrites "a changed project.yml, with a folder of sources beside the app's" 'echo "sources: [Sources, ../Shared]" >>"$app/project.yml"'
 rewrites "a file removed there" 'rm -f "$repo/Shared/Two.swift"'
+sums=real
+rewrites "the project deleted" 'rm -rf "$project"'
 rewrites "the project edited by hand" 'echo "// by hand" >>"$project/project.pbxproj"'
 rewrites "its workspace edited by hand" 'echo "<Mine/>" >"$project/project.xcworkspace/contents.xcworkspacedata"'
 rewrites "a scheme added by hand" 'echo "<Mine/>" >"$project/xcshareddata/xcschemes/Mine.xcscheme"'
-rewrites "the project deleted" 'rm -rf "$project"'
 versions="$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 echo '{"moved": 1}' >"$versions"
 mkdir -p "$project/xcuserdata/me.xcuserdatad"
 echo mine >"$project/xcuserdata/me.xcuserdatad/state"
-was="$(stat -f '%i %m' "$project/project.pbxproj")"
+was="$(itself '%i %Fm' "$project/project.pbxproj")"
 builds RKT_SUMS=real "${of_app[@]}" Debug
 rkt_check "$v: nothing else changed but what Xcode keeps there: left alone by a build" \
-  eval 'ended 0 && written 0 && test "$(stat -f "%i %m" "$project/project.pbxproj")" = "$was" && test -f "$project/xcuserdata/me.xcuserdatad/state"'
+  eval 'ended 0 && written 0 && test "$(itself "%i %Fm" "$project/project.pbxproj")" = "$was" && test -f "$project/xcuserdata/me.xcuserdatad/state"'
 echo three >"$app/Sources/Three.swift"
 builds generate
 rkt_check "$v: written again: the packages' versions are kept" eval 'ended 0 && written 1 && test "$(<"$versions")" = "{\"moved\": 1}"'
@@ -531,7 +616,9 @@ rkt_check "$v: ...and one of another kind" eval 'ended 65 && rkt_says "$went" &&
 echo "xcode-build ($v): a running app"
 as_built
 echo program >"$debug/Contents/MacOS/Example Tool"
-runs_it="$(/usr/bin/perl -e 'my @at = stat shift; printf "p4242\nftxt\nD0x%x\ni%d\nftxt\nD0x1\ni1\n", @at[0, 1]' "$debug/Contents/MacOS/Example Tool")"
+asks numbers "$debug/Contents/MacOS/Example Tool"
+# As lsof says that process 4242 runs it.
+printf -v runs_it 'p4242\nftxt\nD0x%x\ni%d\nftxt\nD0x1\ni1' "${said% *}" "${said#* }"
 refused="xcode-build: Example Tool.app is running from $debug (process 4242), which this would remove. Quit it, then run this again. Nothing was changed."
 still="test -e \"\$debug/last\" && made_by 'an earlier run' && not_called lsregister xcodebuild"
 builds RKT_LSOF="$runs_it" "${of_app[@]}" Debug
@@ -543,7 +630,7 @@ rkt_check "$v: a build of another kind, which leaves it be: builds" eval 'ended 
 rm -f "$app/build/.releasekit/checkout"
 builds RKT_LSOF="$runs_it" "${of_app[@]}" Release
 rkt_check "$v: ...one that would clear the folder: refused" eval 'ended 1 && says_line "$refused" && eval "$still"'
-if [ "$shell" = /bin/bash ]; then real_runs; fi
+real_runs
 
 echo "xcode-build ($v): a link in the build folder"
 # What another checkout, or an install, holds where the link leads.
@@ -650,7 +737,7 @@ real_runs() {
   [ "$low" -lt "$high" ] || low=$second high=$first
   builds RKT_LSOF=real "${of_app[@]}" Debug
   rkt_check "$v: its program and a helper, really running: refused, naming those two and neither the installed copy nor what has its file mapped" \
-    eval 'grep -qx mapped "$rkt_tmp/maps" && ended 1 && rkt_says "(process $low, $high), which this would remove" && test -e "$debug/last" && kill -0 "$first" "$second" "$maps" "$copy"'
+    eval 'has_line mapped "$rkt_tmp/maps" && ended 1 && rkt_says "(process $low, $high), which this would remove" && test -e "$debug/last" && kill -0 "$first" "$second" "$maps" "$copy"'
   : >"$RKT_RELEASE-app"
   wait "$first" "$second"
   builds RKT_LSOF=real "${of_app[@]}" Debug
@@ -665,9 +752,21 @@ real_runs() {
 # --- More than one process ---------------------------------------------------
 
 # Whether no process holds a lock of build's own.
-lock_free() { /usr/bin/perl -e 'for (@ARGV) { open(my $f, "<", $_) or exit 2; flock($f, 6) or exit 1 }' "$app/build/.releasekit.lock" "$app/build/.releasekit/project.lock"; }
+lock_free() { asks free "$app/build/.releasekit.lock" "$app/build/.releasekit/project.lock" && [ "$said" = yes ]; }
 # The same, once whoever holds one has let go.
-locks_go() { /usr/bin/perl -e 'for (@ARGV) { open(my $f, "<", $_) or exit 2; flock($f, 2) or exit 1 }' "$app/build/.releasekit.lock" "$app/build/.releasekit/project.lock"; }
+locks_go() { asks waits "$app/build/.releasekit.lock" "$app/build/.releasekit/project.lock" && [ "$said" = yes ]; }
+# The lines of RKT_CALLS that say an xcodebuild began or ended, in order, each by its
+# first two words and a comma.
+turns() {
+  local line said=""
+  while IFS= read -r line; do
+    case "$line" in
+      "xcodebuild -project"*) said+="xcodebuild -project," ;;
+      "xcodebuild ended"*) said+="xcodebuild ended," ;;
+    esac
+  done <"$RKT_CALLS"
+  echo "$said"
+}
 waits="Waiting for another build into Example App/build in this checkout"
 # Whether the first and the second of two builds behind both pass.
 both_end() {
@@ -678,7 +777,7 @@ both_end() {
 }
 
 part_two() {
-as_functions
+as_functions two
 echo "xcode-build ($v): one build at a time in a folder"
 as_built
 : >"$RKT_CALLS"
@@ -687,7 +786,7 @@ behind "$rkt_tmp/first" RKT_XCODE=hold "${of_app[@]}" Debug
 first=$behind_pid
 comes "$first" "$RKT_HELD" || true
 to_say "$rkt_tmp/given" RKT_LOCKS=never
-rkt_in_shell "$shell" "$rkt_tmp/real home" /usr/bin:/bin:/usr/sbin:/sbin "$rkt_tmp/given" "$tool" "${of_smoke[@]}" Release --folder beside Smoke
+forked "$rkt_tmp/given" "$tool" "${of_smoke[@]}" Release --folder beside Smoke
 rkt_check "$v: while one builds, another into a folder of its own: builds from start to end, and the project is left alone" \
   eval 'ended 0 && written 1 && times 2 "xcodebuild -project" && times 1 "xcodebuild ended"'
 behind "$rkt_tmp/second" RK_PACKAGE_RUN=one-run "${of_app[@]}" Debug 3>"$rkt_tmp/terminal"
@@ -699,7 +798,7 @@ rkt_check "$v: ...a package's, so on its terminal too, where its log isn't shown
 : >"$RKT_RELEASE"
 rkt_check "$v: ...both pass" eval 'both_end'
 rkt_check "$v: ...one after the other" \
-  test "$(grep -oE '^xcodebuild (-project|ended)' "$RKT_CALLS" | tr '\n' ',')" = "xcodebuild -project,xcodebuild -project,xcodebuild ended,xcodebuild ended,xcodebuild -project,xcodebuild ended,"
+  test "$(turns)" = "xcodebuild -project,xcodebuild -project,xcodebuild ended,xcodebuild ended,xcodebuild -project,xcodebuild ended,"
 
 echo "xcode-build ($v): what a build runs from its folder"
 program="$products/Smoke"
@@ -718,19 +817,18 @@ for how in build run; do
     eval 'test "$(<"$rkt_tmp/second")" = "$waits" && not_called xcodebuild && test -x "$program"'
   rkt_check "$v: ...and under no package writes nothing on a descriptor 3 that isn't its own" test ! -s "$rkt_tmp/terminal"
   : >"$RKT_RELEASE"
-  rkt_check "$v: ...and both pass" eval 'both_end && grep -qx "still there" "$rkt_tmp/first"'
+  rkt_check "$v: ...and both pass" eval 'both_end && has_line "still there" "$rkt_tmp/first"'
 done
 builds RKT_RAN=7 "${of_smoke[@]}" Debug Smoke --run ran it
 rkt_check "$v: it fails: so does the build, with its status, and the program stays, its record too" eval 'ended 7 && test -x "$program" && made_by "" "$program"'
 rm -f "$RKT_RELEASE"
 builds RKT_LOCKS=real "${of_smoke[@]}" Debug Smoke --run leaves "$rkt_tmp/left-pid"
-rkt_note "$rkt_tmp/left" "$(<"$rkt_tmp/left-pid")"
 rkt_check "$v: what it leaves running holds nothing up" eval 'ended 0 && kill -0 "$(<"$rkt_tmp/left-pid")" && lock_free'
 # What a build left running ends, which is no child of this shell's, to wait for.
 # Usage: left_ends PID
 left_ends() {
   : >"$RKT_RELEASE"
-  /usr/bin/perl -e 'select(undef, undef, undef, 0.05) while kill 0, $ARGV[0]' "$1"
+  while kill -0 "$1" 2>/dev/null; do nap; done
 }
 left_ends "$(<"$rkt_tmp/left-pid")"
 builds run --folder beside --run ran it
@@ -740,7 +838,6 @@ rkt_check "$v: a run in another folder: builds nothing" eval 'ended 0 && called 
 as_built
 rm -f "$RKT_RELEASE" "$app/build/.releasekit/checkout"
 builds RKT_LOCKS=never RKT_LS_LEAVES="$rkt_tmp/ls-pid" "${of_app[@]}" Debug
-rkt_note "$rkt_tmp/left" "$(<"$rkt_tmp/ls-pid")"
 rkt_check "$v: what Launch Services' tool leaves running holds nothing up, this very build least of all" \
   eval 'ended 0 && kill -0 "$(<"$rkt_tmp/ls-pid")" && lock_free'
 left_ends "$(<"$rkt_tmp/ls-pid")"
@@ -784,7 +881,7 @@ echo "xcode-build ($v): a build that is stopped"
 for signal in INT TERM HUP KILL; do
   as_built
   rm -f "$RKT_HELD" "$RKT_RELEASE"
-  behind "$rkt_tmp/out" RKT_XCODE=hold "${of_app[@]}" Debug
+  behind --anew "$rkt_tmp/out" RKT_XCODE=hold "${of_app[@]}" Debug
   comes "$behind_pid" "$RKT_HELD" || true
   rkt_check "$v: $signal: the app is there and registered as it comes" eval 'test "$(<"$RKT_LS")" = "$debug" && test -d "$debug" && test ! -e "$debug/last"'
   rkt_signal "$signal" "-$behind_pid"
@@ -793,7 +890,7 @@ for signal in INT TERM HUP KILL; do
   locks_go
   if [ "$signal" != KILL ]; then
     rkt_check "$v: $signal to all of it: ends by it, no app, nothing in Launch Services, nothing running, and it says so" \
-      eval 'test "$status" -gt 128 && none_left && ! pgrep -g "$behind_pid" >/dev/null && says_line "$app_gone"'
+      eval 'test "$status" -gt 128 && none_left && ! kill -0 -- "-$behind_pid" 2>/dev/null && says_line "$app_gone"'
   else
     rkt_check "$v: killed outright: the app stays, and Launch Services knows it" eval 'test "$(<"$RKT_LS")" = "$debug" && test -d "$debug"'
     builds RKT_XCODE=fails "${of_app[@]}" Debug
@@ -805,14 +902,15 @@ done
 # --- Every tool and script for real ------------------------------------------
 
 part_whole() {
-app_in "$rkt_tmp/the repo"
+app_in "$rkt_tmp/the repo" folder
 bins="$rkt_tmp/bin"
 mkdir -p "$bins"
 # A wrapper put first on PATH to check what rm removes still does.
 ln -s "$(type -P rm)" "$bins/rm"
-ln -s "$shell" "$bins/bash"
+ln -s "$BASH" "$bins/bash"
 for name in xcodebuild xcodegen lsregister gh; do ln -s "$fixtures/program" "$bins/$name"; done
 rkt_git_link "$bins"
+ln -s "$xcode_make" "$bins/make"
 export PATH="$bins:/usr/bin:/bin:/usr/sbin:/sbin"
 export RK_CLEAN_KEEP="RKT_STAND_INS RKT_CALLS RKT_LS RKT_XCODE"
 printf '%s\n' 'RK_XCODE_APP = Example Tool' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'RK_XCODE_SCHEME = ExampleApp' '.PHONY: smoke' \
@@ -822,56 +920,56 @@ mkdir -p "$repo/Shared"
 echo one >"$repo/Shared/Shared.swift"
 printf '%s\n' '// js-validate' 'let page = """' 'const a = 1;' '"""' >"$app/Sources/Page.swift"
 echo 'const b = 2;' >"$repo/Shared/page.js"
-# A folder of links in place of the one link: gate-record finds its app by its
-# folder's real path, as it is where bin/vendor puts it.
-rm -f "${repo:?}/vendor/ReleaseKit"
+# A folder of links, not one link: gate-record finds its app by its folder's real
+# path, as it is where bin/vendor puts it.
 mkdir -p "$repo/vendor/ReleaseKit/scripts"
-ln -s "$rkt_root"/scripts/* "$repo/vendor/ReleaseKit/scripts/"
-ln -s "$rkt_root/bin" "$rkt_root/test" "$rkt_root/releasekit.mk" "$rkt_root/releasekit-xcode.mk" "$repo/vendor/ReleaseKit/"
+# One a link, each named, which the file tools make.
+for file in "$rkt_root"/scripts/* "$rkt_root/bin" "$rkt_root/test" "$rkt_root/releasekit.mk" "$rkt_root/releasekit-xcode.mk"; do
+  link="${file#"$rkt_root/"}"
+  ln -s "$file" "$repo/vendor/ReleaseKit/$link"
+done
 printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' '.PHONY: app-smoke' 'app-smoke:' \
-  '	$(MAKE) -C "Example App" -f Makefile smoke' '	@$(RK_GATE_PASSED)' >"$repo/Makefile"
+  "	\$(MAKE) -C 'Example App' -f Makefile smoke" '	@$(RK_GATE_PASSED)' >"$repo/Makefile"
 printf '%s\n' 'Example App/build/' 'Example App/*.xcodeproj/' >"$repo/.gitignore"
 rkt_git -C "$repo" init -q
 rkt_git -C "$repo" add -A
 rkt_git -C "$repo" commit -qm "a stand-in app"
 makes() {
   : >"$RKT_CALLS"
-  rkt_run "$app" env "$@"
+  rkt_run "$app" exporting "$@"
 }
 echo "xcode-build ($v): every tool and script started"
 makes RK_XCODE_APP=Other RK_XCODE_SCHEME=Other RK_ROOT=/nowhere RK_ARCHS=arm64 ARCHS=arm64 XCODE_XCCONFIG_FILE=/nowhere/x \
-  RK_PACKAGE_RUN=one-run RK_PACKAGE_OUTSIDE=refused RKT_XCODE=saves /usr/bin/make release
+  RK_PACKAGE_RUN=one-run RK_PACKAGE_OUTSIDE=refused RKT_XCODE=saves make release
 rkt_check "$v: make release: the app, for both architectures, lent gh's sign-in, in a release" \
   eval 'ended 0 && called "$release_words" && called "git entries 3" && made_by one-run "$release" && unregistered'
 rkt_check "$v: ...its JavaScript read, and a package's beside it" says_line "js-check: 2 scripts checked"
 rkt_check "$v: ...the settings, RK_ROOT, RK_ARCHS, ARCHS and XCODE_XCCONFIG_FILE set outside: no effect, and none reaches xcodebuild" not_called "was given"
 rkt_check "$v: ...what it saves of its environment, looked for and found to be clean-env's short list" \
-  eval 'rkt_says "saved-env: none holds the environment it was built in" && grep -q "^RKT_CALLS=" "$app/build/Build/saved"'
+  eval 'rkt_says "saved-env: none holds the environment it was built in" && [[ $'"'"'\n'"'"'"$(<"$app/build/Build/saved")" == *$'"'"'\n'"'"'RKT_CALLS=* ]]'
 : >"$RKT_CALLS"
-rkt_run "$repo" /usr/bin/make app-smoke
+rkt_run "$repo" make app-smoke
 rkt_check "$v: make smoke, from the root: built, the project left alone, and run with its words" eval 'ended 0 && written 0 && says_line "it ran"'
 rkt_check "$v: ...a gate, so what it built left the tree clean, and it is recorded" rkt_says ": recorded, so a package of it won't run it again"
-if [ "$shell" = /bin/bash ]; then
-  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
-  rkt_check "$v: ...so nothing runs it again" ended 0
-  echo two >"$repo/Shared/Shared.swift"
-  rkt_git -C "$repo" commit -qam "a change beside the app"
-  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
-  rkt_check "$v: ...until a package beside the app's folder changes" ended 1
-  makes RKT_XCODE=saves RK_CLEAN_KEEP="$RK_CLEAN_KEEP RELEASEKIT_PLANTED_VALUE" /usr/bin/make
-  rkt_check "$v: a secret let through to a build that saves it: fails, naming the file, and no app is left" \
-    eval 'test "$rkt_status" != 0 && rkt_says "holds the environment it was built in: build/Build/saved" && none_left'
-  echo 'const b = (;' >"$repo/Shared/page.js"
-  makes /usr/bin/make
-  rkt_check "$v: a mistake in that package's JavaScript: fails, naming its file and line, before xcodebuild" \
-    eval 'test "$rkt_status" != 0 && rkt_says "../Shared/page.js:1: SyntaxError" && rkt_says "js-check: 2 scripts checked, mistakes found: 1" && not_called xcodebuild && none_left'
-fi
+rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
+rkt_check "$v: ...so nothing runs it again" ended 0
+echo two >"$repo/Shared/Shared.swift"
+rkt_git -C "$repo" commit -qam "a change beside the app"
+rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
+rkt_check "$v: ...until a package beside the app's folder changes" ended 1
+makes RKT_XCODE=saves RK_CLEAN_KEEP="$RK_CLEAN_KEEP RELEASEKIT_PLANTED_VALUE" make
+rkt_check "$v: a secret let through to a build that saves it: fails, naming the file, and no app is left" \
+  eval 'test "$rkt_status" != 0 && rkt_says "holds the environment it was built in: build/Build/saved" && none_left'
+echo 'const b = (;' >"$repo/Shared/page.js"
+makes make
+rkt_check "$v: a mistake in that package's JavaScript: fails, naming its file and line, before xcodebuild" \
+  eval 'test "$rkt_status" != 0 && rkt_says "../Shared/page.js:1: SyntaxError" && rkt_says "js-check: 2 scripts checked, mistakes found: 1" && not_called xcodebuild && none_left'
 }
 
 # --- What no bash of a build's has a part in ---------------------------------
 
 part_once() {
-app_in "$rkt_tmp/repo"
+app_in "$rkt_tmp/once"
 cd "$app"
 echo "releasekit-xcode.mk"
 makefile() { printf '%s\n' "$1" 'include ../vendor/ReleaseKit/releasekit-xcode.mk' "${@:2}" >"$app/Makefile"; }
@@ -879,8 +977,9 @@ settings='RK_XCODE_APP = Example Tool'
 makefile "$settings" 'RK_XCODE_SCHEME = ExampleApp' 'smoke:;$(call rk_xcode_build,Smoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/Smoke "it ran"' \
   'both:;$(call rk_xcode_build,Smoke,Release,One Two,beside)' 'again:;$(call rk_xcode_run) one' 'again-beside:;$(call rk_xcode_run,beside) one "two words"' 'again-release:;$(call rk_xcode_run,beside,Release) one' \
   'version:;$(MAKE_VERSION)'
-# What make would run for each target, a line each, as the words the tool gets.
-rkt_run "$app" env RK_XCODE_APP=Other RK_XCODE_SCHEME=Other /usr/bin/make -n version build release generate clean smoke both again again-beside again-release
+# What make would run for each target, a line each, as the words the tool gets: this
+# one by macOS's own make, as an app runs it, which says what it is.
+rkt_run "$app" exporting RK_XCODE_APP=Other RK_XCODE_SCHEME=Other /usr/bin/make -n version build release generate clean smoke both again again-beside again-release
 i=0
 words_are() {
   local line want got
@@ -913,23 +1012,23 @@ want_words=("$tool" run --folder beside --configuration Release --run one)
 rkt_check "...Release" words_are
 exec 5<&-
 printf '%s\n' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'RK_XCODE_APP = Example Tool  ' >"$app/Makefile"
-rkt_run "$app" env RK_XCODE_SCHEME=Other /usr/bin/make -n
+rkt_run "$app" exporting RK_XCODE_SCHEME=Other "$xcode_make" -n
 exec 5<"$rkt_tmp/out"
 want_words=("$tool" build --app "Example Tool" --scheme "Example Tool" --configuration Debug)
 rkt_check "the two lines alone, the setting after the include: make builds, and the scheme is the app's name, space and all" words_are
 exec 5<&-
-printf '%s\n' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'marked:;@echo "marked: $$RK_SANDBOX"' >"$app/Makefile"
-rkt_run "$app" env RK_XCODE_APP="Example Tool" RK_SANDBOX=0 /usr/bin/make -n build
+printf '%s\n' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'marked:;@printenv RK_SANDBOX' >"$app/Makefile"
+rkt_run "$app" exporting RK_XCODE_APP="Example Tool" RK_SANDBOX=0 "$xcode_make" -n build
 exec 5<"$rkt_tmp/out"
 want_words=("$tool" build --app "" --scheme "" --configuration Debug)
 rkt_check "no RK_XCODE_APP, though the shell has one: none, which xcode-build refuses" words_are
 exec 5<&-
-rkt_run "$app" env RK_SANDBOX=0 /usr/bin/make marked
-rkt_check "what make runs is marked a test" eval 'ended 0 && says_line "marked: 1"'
+rkt_run "$app" exporting RK_SANDBOX=0 "$xcode_make" marked
+rkt_check "what make runs is marked a test" eval 'ended 0 && says_line 1'
 for taken in build release generate clean; do
   for place in above below; do
     if [ "$place" = above ]; then makefile "$taken:;@echo own"; else makefile "$settings" "$taken:;@echo own"; fi
-    rkt_run "$app" /usr/bin/make -n "$taken"
+    rkt_run "$app" "$xcode_make" -n "$taken"
     rkt_check "an app's own $taken, $place the include: make stops" eval 'test "$rkt_status" != 0 && rkt_says "has both : and :: entries"'
   done
 done
@@ -937,14 +1036,22 @@ done
 # README.md's own root lines, over a folder that lost its Makefile and kept a
 # build: make takes the folder for the target, already made.
 mkdir -p "$rkt_tmp/root/ExampleApp/build"
-awk '/^```make$/ { text = ""; on = 1; next } /^```$/ { if (on && text ~ /app-build app-release app-clean: app-%/) printf "%s", text; on = 0 } on { text = text $0 "\n" }' \
-  "$rkt_root/README.md" >"$rkt_tmp/root/Makefile"
+# Each block of make there that holds those lines, and the root lines that name none.
+text="" on="" unnamed=""
+while IFS= read -r line || [ -n "$line" ]; do
+  [[ "$line" != *'$(MAKE) -C'* || "$line" == *' -f Makefile '* ]] || unnamed+="$line"$'\n'
+  if [ "$line" = '```make' ]; then text="" on=1; continue; fi
+  if [ "$line" = '```' ]; then
+    [[ -z "$on" || "$text" != *"app-build app-release app-clean: app-%"* ]] || printf '%s' "$text"
+    on=""
+  fi
+  [ -z "$on" ] || text+="$line"$'\n'
+done <"$rkt_root/README.md" >"$rkt_tmp/root/Makefile"
 for target in app-build app-release; do
-  rkt_run "$rkt_tmp/root" /usr/bin/make "$target"
+  rkt_run "$rkt_tmp/root" "$xcode_make" "$target"
   rkt_check "README.md's $target, the app's Makefile missing: fails" eval 'test "$rkt_status" != 0 && rkt_says "Makefile: No such file or directory"'
 done
-rkt_check "...and every root line there names its Makefile" \
-  test -z "$(grep -n '\$(MAKE) -C' "$rkt_root/README.md" | grep -v -e ' -f Makefile ')"
+rkt_check "...and every root line there names its Makefile" test -z "$unnamed"
 
 echo "xcode-outside"
 # All it looks at, in one project. Kit, Shared and Sources are the repository's.
@@ -1013,5 +1120,5 @@ outside "$repo" ExampleApp.xcodeproj
 rkt_check "a project it can't read: fails, and never passes for one with nothing outside" eval 'test "$rkt_status" != 0 && rkt_says "can'"'"'t be read"'
 }
 
-"part_${RKT_PART#*-}"
+for part in ${RKT_PART:-alone two once whole}; do "part_$part"; done
 rkt_done xcode-build-spec

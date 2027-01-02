@@ -78,8 +78,30 @@ git() {
   [ -n "${RKT_TOP-$RKT_REPO}" ] && echo "${RKT_TOP-$RKT_REPO}"
 }
 env() {
-  [ "${1:-}" = -u ] || { rkt_real env "$@"; return; }
-  (while [ "${1:-}" = -u ]; do unset "$2"; shift 2; done; "$@")
+  if [ "${1:-}" = -u ]; then
+    (while [ "${1:-}" = -u ]; do unset "$2"; shift 2; done; "$@")
+  elif [ "${1:-} ${4:-} ${5:-}" = "-i bash -c" ] && [ -z "${RKT_INSTALLER:-}" ]; then
+    # env -i HOME=… PATH=… bash -c TEXT _ FILE NAME…, which reads what an app's
+    # install.app.sh sets (settings.sh), in a subshell of this one with those names
+    # unset. With RKT_INSTALLER=real, and in the part whole, it is a bash of its own.
+    (text="$6"; shift 7; for name in "${@:2}"; do unset "$name"; done; set +euo pipefail; eval "$text")
+  else
+    rkt_real env "$@"
+  fi
+}
+
+# The build's tee, in this shell: the subshell that would become it is known by its
+# trap, and copies what it reads to the log and on, in place of the exec that would
+# follow. With RKT_TEE=real, as one a signal stops has, and in the part whole, it is
+# the real tee.
+# shellcheck disable=SC2031,SC2064 # rkxb_log is the script's; the words are handed on
+trap() {
+  builtin trap "$@"
+  [ "${FUNCNAME[1]:-},$*" = "source, INT TERM HUP" ] && [ -n "${rkxb_log:-}" ] && [ -z "${RKT_TEE:-}" ] || return 0
+  local line=""
+  while IFS= read -r line; do printf '%s\n' "$line"; printf '%s\n' "$line" >&9; done 9>"$rkxb_log"
+  [ -z "$line" ] || { printf '%s' "$line"; printf '%s' "$line" >>"$rkxb_log"; }
+  exit 0
 }
 
 cat() {
@@ -102,12 +124,51 @@ find() {
     [ ! -f "$file" ] || printf '%s: %s\n' "$file" "$(<"$file")"
   done
 }
+# With real sums, sort -k 2 as rkxb_sums asks it, by byte and from the first blank.
 sort() {
-  local one
-  if [ -n "${RKT_SUMS:-}" ]; then rkt_real sort "$@"; else while IFS= read -r one; do printf '%s\n' "$one"; done; fi
+  local LC_ALL=C one i all=()
+  if [ -z "${RKT_SUMS:-}" ]; then
+    while IFS= read -r one; do printf '%s\n' "$one"; done
+    return 0
+  fi
+  [ "$*" = "-k 2" ] || { rkt_real sort "$@"; return; }
+  while IFS= read -r one; do
+    for ((i = ${#all[@]}; i > 0; i--)); do
+      [[ "${all[i - 1]#* }" > "${one#* }" ]] || break
+      all[i]="${all[i - 1]}"
+    done
+    all[i]="$one"
+  done
+  [ "${#all[@]}" = 0 ] || printf '%s\n' "${all[@]}"
 }
+# What asks a project whether it takes packages, and a log whether the Metal tools
+# moved, and then whether it says so already.
 grep() {
-  if [ "$#$1" = 3-qE ] && [ -f "$3" ]; then [[ "$(<"$3")" =~ $2 ]]; else rkt_real grep "$@"; fi
+  local line met=1
+  case "$#$1" in
+    3-qE) [ ! -f "$3" ] || { [[ "$(<"$3")" =~ $2 ]]; return; } ;;
+    3-q)
+      if [ "$2" = 'unable to spawn process.*MetalToolchain' ] && [ -f "$3" ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+          [[ "$line" != *"unable to spawn process"*MetalToolchain* ]] || return 0
+        done <"$3"
+        return 1
+      fi ;;
+    3-F)
+      if [ "$2" = -- ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+          [[ "$line" != *"$3"* ]] || { printf '%s\n' "$line"; met=0; }
+        done
+        return "$met"
+      fi ;;
+  esac
+  rkt_real grep "$@"
+}
+tail() {
+  local all i
+  [ "$#${1:-} ${2:-}" = "3-n 40" ] && [ -f "$3" ] || { rkt_real tail "$@"; return; }
+  mapfile -t all <"$3"
+  for ((i = ${#all[@]} > 40 ? ${#all[@]} - 40 : 0; i < ${#all[@]}; i++)); do printf '%s\n' "${all[i]}"; done
 }
 
 # RKT_MISSING is a stand-in this machine doesn't have.

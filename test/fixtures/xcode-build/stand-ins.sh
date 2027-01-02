@@ -9,17 +9,28 @@
 called() { echo "$*" >>"$RKT_CALLS"; }
 # Whether NAME is in the environment, which a shell's own variable isn't.
 given() { [[ $'\n'"$(compgen -e)"$'\n' == *$'\n'"$1"$'\n'* ]]; }
-# Waits for FILE, or for the spec to be gone, in one process however long it is: an
+# Waits for FILE, or for the spec to be gone, starting nothing: each look ends in a
+# read of the spec's fifo RKT_NAP, where nothing is ever written, that times out. An
 # hour at most, for a spec killed outright, whose folder stays. Usage: until_there FILE
-until_there() { command /usr/bin/perl -e "$until_there" "$1" "$RKT_CALLS"; }
-until_there='alarm 3600; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]'
+until_there() {
+  local by=$((SECONDS + 3600))
+  until [ -e "$1" ] || [ ! -e "$RKT_CALLS" ]; do
+    [ "$SECONDS" -lt "$by" ] || return 1
+    read -r -t 0.05 _ <>"$RKT_NAP" || true
+  done
+}
 # Leaves a process running until RKT_RELEASE is there, its id in FILE, holding what a
 # program started here would. MEASURED (bash 3.2): what is closed for a function stays
 # open by a number of 10 or more, and a program it starts gets that, so those go; last
-# of them 17, whose end says a build as functions is over. Usage: leaves FILE
+# of them 17, whose end says a build as functions is over. It is a program, since what
+# one started here holds is the point, and ends on its own once RKT_CALLS is gone. It
+# writes the id itself, once it holds no more than it will, and this waits for that.
+# Usage: leaves FILE
 leaves() {
-  (exec /usr/bin/perl -e 'use POSIX (); POSIX::close($_) for 10 .. 16, 18 .. 255, 17;'"$until_there" "$RKT_RELEASE" "$RKT_CALLS") </dev/null >/dev/null 2>&1 &
-  echo "$!" >"$1"
+  (exec /usr/bin/perl -e 'use POSIX (); POSIX::close($_) for 10 .. 16, 18 .. 255, 17; alarm 3600;
+    open my $id, ">", $ARGV[2] or die; print $id "$$\n"; close $id;
+    select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]' "$RKT_RELEASE" "$RKT_CALLS" "$1") </dev/null >/dev/null 2>&1 &
+  until [ -s "$1" ] || ! kill -0 "$!" 2>/dev/null; do read -r -t 0.05 _ <>"$RKT_NAP" || true; done
 }
 
 # Makes what RKT_MAKES names, or the scheme's app or program, registering an app.
@@ -43,7 +54,8 @@ xcodebuild() (
   makes="${RKT_MAKES:-}"
   [ -n "$makes" ] || case "$scheme" in ExampleApp | "Example Tool") makes="Example Tool.app" ;; *) makes="$scheme" ;; esac
   products="$folder/Build/Products/$configuration"
-  mkdir -p "$products" "$folder/Logs"
+  # Asked first, since where this is a program, as in the part whole, so is mkdir.
+  [ -d "$products" ] && [ -d "$folder/Logs" ] || mkdir -p "$products" "$folder/Logs"
   [ ! -e "$products/$makes" ] || called "the last $makes was still there"
   echo log >"$folder/Logs/log"
   case "${RKT_XCODE:-}" in
@@ -53,7 +65,8 @@ xcodebuild() (
       echo "error: unable to spawn process '/var/MetalToolchain/usr/bin/metal' (No such file or directory)"
       mkdir -p "$folder/Build/Intermediates.noindex/XCBuildData"
       exit 65 ;;
-    saves) env >"$folder/Build/saved" ;;
+    # As env would print it.
+    saves) for name in $(compgen -e); do printf '%s=%s\n' "$name" "${!name}"; done >"$folder/Build/saved" ;;
   esac
   case "$makes" in
     *.app)
@@ -69,6 +82,10 @@ xcodebuild() (
     # or until the clean-up takes the app away, which has to wait for it.
     again() {
       trap '' INT TERM HUP
+      # Two programs, on purpose: the signal went to the whole group, so the shell to
+      # end may be dead and reaped already, its number another program's. ps says whose
+      # parent it is at this moment, and 1 is sent nothing. A number noted earlier
+      # would be fewer programs, and the rule on ending processes comes first.
       command /usr/bin/perl -e 'my $up = getppid; ($up) = `/bin/ps -o ppid= -p $up` =~ /(\d+)/; kill KILL => $up if ($up // 0) > 1;
         for (1 .. 100) { last if !-e $ARGV[0]; select undef, undef, undef, 0.05 }' "$products/$makes"
       mkdir -p "$products/$makes"
@@ -112,7 +129,7 @@ xcodegen() (
   versions=project.xcworkspace/xcshareddata/swiftpm/Package.resolved
   kept=""
   [ ! -f "$project/$versions" ] || kept="$(<"$project/$versions")"
-  rm -rf "$project"
+  [ ! -e "$project" ] || rm -rf "$project"
   mkdir -p "$project/${versions%/*}" "$project/xcshareddata/xcschemes"
   [ -z "$kept" ] || printf '%s\n' "$kept" >"$project/$versions"
   {

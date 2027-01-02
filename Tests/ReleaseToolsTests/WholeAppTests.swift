@@ -30,7 +30,7 @@ final class WholeAppTests: KitTestCase {
         // For both architectures and macOS 15, each set once, in install.app.sh.
         let half = RawText.decode(try Files.read("\(app)/install.app.sh")).replacingOccurrences(of: "RK_MIN_MACOS=14", with: "RK_MIN_MACOS=15")
         try write("\(app)/install.app.sh", half + "RK_ARCHS=\"arm64 x86_64\"\nRK_HELPERS=\"releasekit-update\"")
-        try write("\(app)/bin/lib/app.sh", RawText.decode(try Files.read("\(app)/bin/lib/app.sh")) + "RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\\nis restarted.'\nrk_after_build() { rk_say \"Its helper: $(bash -c '\"$RK_UPDATE_BUILT\" --start-check')\"; }")
+        try write("\(app)/bin/lib/app.sh", RawText.decode(try Files.read("\(app)/bin/lib/app.sh")) + "RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\\nis restarted.'\nrk_after_build() { rk_say \"Its helper, in an install test $RK_INSTALL_TEST: $(bash -c '\"$RK_UPDATE_BUILT\" --start-check')\"; }")
         XCTAssertEqual(try runs(["\(kit.root)/bin/vendor", app, "v0.0.0"], root: kit.root), 0, said)
         XCTAssertEqual(read("run.out").split(separator: "\n").map(String.init), [
             "vendor-check: wrote scripts/check-disclosure.sh", "vendor-check: wrote install.sh", "vendor-check: vendor/ReleaseKit is ReleaseKit v0.0.0's, and install.sh is its assembly",
@@ -58,18 +58,31 @@ final class WholeAppTests: KitTestCase {
             XCTAssertEqual(try runs(["/bin/bash", "-c", script], root: copy, ["APP": app, "RK_KEY_SOURCE_PATH": "\(folder)/installed/key-source.sh"]), status, said)
             XCTAssertTrue(said.contains(says), said)
         }
+        // A build of the app's for another platform, by a script of its own, with a key made for the run.
+        try write("\(app)/tools/build-release", "#!/usr/bin/env bash", "set -euo pipefail", "root=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"", "RK_KEYSTORE_ALIAS=sample RK_KEYSTORE_FILE_VAR=ITS_KEY RK_KEYSTORE_PASSWORD_VAR=ITS_PASSWORD",
+                  "RK_KEYSTORE_ARTIFACTS=(\"tools/an app.apk\")", "rk_keystore_build() { echo \"with ${ITS_KEY#\"$TMPDIR\"/}, made for it: $RK_KEYSTORE_THROWAWAY\"; cmp \"$ITS_KEY\" <(echo \"$ITS_PASSWORD\") && echo built >\"$root/tools/an app.apk\"; }",
+                  ". \"$root/vendor/ReleaseKit/scripts/keystore-core.sh\" \"$@\"")
+        try write("\(folder)/java/bin/keytool", "#!/bin/bash", "[ \"$1\" = -genkeypair ] || exit 1", "while [ \"$1\" != -keystore ]; do shift; done", "echo \"$RKKS_STOREPASS\" >\"$2\"")
+        for script in ["\(app)/tools/build-release", "\(folder)/java/bin/keytool"] { chmod(script, 0o755) }
+        XCTAssertEqual(try runs(["\(app)/tools/build-release", "--throwaway"], root: copy, ["JAVA_HOME": "\(folder)/java"]), 0, said)
+        XCTAssertNotNil(read("run.out").range(of: #"^with sample-tool-keystore\.\w+/\S+, made for it: true\n$"#, options: .regularExpression), said)
+        XCTAssertEqual(read("sample app/tools/an app.apk"), "built\n")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: temporary).filter { $0.hasPrefix("sample-tool-keystore") }, [])
+        try files.removeItem(atPath: "\(app)/tools")
         XCTAssertEqual(try repo.git("status", "--porcelain"), "")
 
         // Its installer test, as the app's Makefile runs it.
         XCTAssertEqual(try runs(["/usr/bin/make", "-C", app, "install-test"], root: copy), 0, said)
         XCTAssertTrue(read("run.out").contains("    releasekit-update passed in ") && read("run.out").contains("ok    1 "), said)
+        // Its package knows by the process it was started from that it is that test's, as a hook of the app's is told.
+        XCTAssertTrue(read("run.out").contains("==> Its helper, in an install test true: releasekit-update starts\n"), said)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: temporary).filter { $0.hasPrefix("releasekit-install-test") || $0.hasPrefix("sample-tool-package.") || $0.hasPrefix("sample-tool-stage.") }, [])
 
         // A package of its own, whose helper is the one built for that.
         let out = "\(folder)/dist", archive = "\(out)/sample-tool-darwin-arm64.tar.gz"
         XCTAssertEqual(try runs(["\(app)/bin/package", "--local", "--sign", "adhoc", "--out", out], root: copy), 0, said)
         // The app's own step after the build is handed the helper, and may start it.
-        XCTAssertTrue(read("run.out").contains("==> Its helper: releasekit-update starts\n"), said)
+        XCTAssertTrue(read("run.out").contains("==> Its helper, in an install test false: releasekit-update starts\n"), said)
         try files.createDirectory(atPath: "\(folder)/unpacked", withIntermediateDirectories: true)
         XCTAssertEqual(Programs.run("/usr/bin/tar", ["-xzf", archive, "-C", "\(folder)/unpacked"])?.status, 0)
         let package = "\(folder)/unpacked/sample-tool", helper = "\(package)/bin/releasekit-update"

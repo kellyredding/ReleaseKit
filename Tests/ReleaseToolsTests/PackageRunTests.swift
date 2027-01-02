@@ -37,9 +37,11 @@ final class PackageRunTests: KitTestCase {
         try write("app/Makefile", """
             include vendor/ReleaseKit/releasekit.mk
             RK_GATE_VARIABLES = NARROWED
-            .PHONY: syntax smoke-build slow-gate
+            .PHONY: syntax smoke-build slow-gate slow-tool
             slow-gate:
-            \t@until grep -q '^build ended' "$$R/hooks"; do sleep 0.05; done; sleep 0.3; echo "slow-gate ended" >>"$$R/hooks"
+            \t@until grep -q '^build ended' "$$R/hooks"; do sleep 0.05; done; sleep 0.3; echo "slow-gate ended" >>"$$R/hooks"; echo "past the gate's log" >&3
+            slow-tool:
+            \t@until grep -q '^printed' "$$R/hooks"; do sleep 0.05; done; sleep 0.3; mkdir -p dist; cp "$$MADE/sample-tool" dist/slow-tool
             syntax:
             \t@echo "the gate's own words"; echo syntax >>"$$R/hooks"; [ "$$FAILS" != syntax ]
             \t@$(RK_GATE_PASSED)
@@ -273,8 +275,8 @@ final class PackageRunTests: KitTestCase {
         XCTAssertTrue(gate.out.contains("    syntax FAILED in ") && gate.out.contains("the gate's own words\n") && !gate.hooks.contains("after"), gate.all)
         let job = try stops(1, "bin/package: smoke-build failed; nothing was packaged or signed.\n", "RK_PACKAGE_JOBS=smoke-build; during() { sleep 60; did 'never reached'; }", ["--local", "--sign", "adhoc"], ["FAILS": "smoke-build"], builds: true)
         XCTAssertTrue(job.out.contains("the job's own words\n") && job.out.contains("    build stopped after ") && !job.hooks.contains("never reached"), job.all)
-        let build = try stops(1, "bin/package: build failed; nothing was packaged or signed.\n", "lint() { rk_say 'lint passed'; echo 'lint noise'; return 1; }; during() { rk_run_logged lint lint; did 'never reached'; }", builds: true)
-        XCTAssertTrue(build.out.contains("bin/package: lint failed; nothing was packaged or signed. Full log: \(folder)/tmp/sample-tool-package.") && build.out.contains("lint noise\n") && !build.hooks.contains("never reached"), build.all)
+        let build = try stops(1, "bin/package: build failed; nothing was packaged or signed.\n", "lint() { rk_say 'lint passed'; echo 'lint noise'; echo 'on its stderr' >&2; return 1; }; during() { rk_run_logged lint lint; did 'never reached'; }", builds: true)
+        XCTAssertTrue(build.out.contains("bin/package: lint failed; nothing was packaged or signed. Full log: \(folder)/tmp/sample-tool-package.") && build.out.contains("lint noise\non its stderr\n") && !build.hooks.contains("never reached"), build.all)
         XCTAssertEqual(build.out.components(separatedBy: "==> lint passed").count, 2)
         // The update helper's own, its log shown, and the app's step never run.
         try write("\(folder)/tools/swift", "#!/bin/bash", "[ \"$1\" != --version ] || { echo 'Swift version 6.4.4 (stand-in)'; exit; }", "echo 'error: a stand-in build failure' >&2; exit 1")
@@ -305,7 +307,11 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(read("dist/other"), "another file\n")
         // Questions, which write nothing, leave an earlier archive.
         try write(archive, "old")
-        for words in [["--help"], ["--preflight"], ["--toolchain"], ["--xcode-components"]] { XCTAssertEqual(try packages("rk_preflight() { did preflight; }", words + ["--out", out]).status, 0, words[0]) }
+        for words in [["--help"], ["--preflight"], ["--toolchain"], ["--xcode-components"]] {
+            let asked = try packages("RK_PACKAGE_GATES=syntax RK_PACKAGE_JOBS=smoke-build; rk_preflight() { did preflight; }", words + ["--out", out])
+            XCTAssertEqual(asked.status, 0, words[0])
+            XCTAssertEqual(asked.hooks, words == ["--preflight"] ? ["preflight"] : [], "\(words[0]) builds and checks nothing")
+        }
         XCTAssertEqual(read("dist/sample-tool.tar.gz"), "old\n")
     }
 
@@ -411,6 +417,13 @@ final class PackageRunTests: KitTestCase {
         try marked(true)
         let committed = try packages("during() { cd \"$RK_ROOT\"; git commit -qam other; }")
         XCTAssertTrue(committed.status == 0 && !committed.out.contains("The checkout changed"), committed.all)
+        try marked(true)
+        try back()
+        // One that began clean, and is clean again on another commit, isn't the one it began on.
+        let moved = try packages("during() { cd \"$RK_ROOT\"; echo '/* an edit */' >>src/sample-tool.c; git commit -qam other; }")
+        XCTAssertEqual(moved.status, 0, moved.all)
+        XCTAssertTrue(moved.out.contains("so this is marked as \(head) with uncommitted changes. Since it began:\n    now on commit \(try app.git("rev-parse", "--short=12", "HEAD"))\n"), moved.out)
+        XCTAssertEqual(try app.git("status", "--porcelain"), "")
         try marked(true)
         try back()
         // What git ignores, and a tracked file's own bytes again, change nothing.
@@ -617,10 +630,17 @@ final class PackageRunTests: KitTestCase {
     /// CheckoutCurrent says of it, is refused before either, and asked about by no release's run or question.
     func testSideBySideAndFromAnOldCheckout() throws {
         // The app's own step waits for a gate that ends after both.
-        let met = try packages("RK_PACKAGE_GATES=slow-gate RK_PACKAGE_JOBS=smoke-build; rk_after_build() { did after; }\nduring() { : >\"$R/building\"; until grep -q smoke-build \"$R/hooks\"; do sleep 0.05; done; did 'build ended'; }",
+        let met = try packages("RK_PACKAGE_GATES='syntax slow-gate' RK_PACKAGE_JOBS=smoke-build; rk_after_build() { did after; }\nduring() { : >\"$R/building\"; until grep -q smoke-build \"$R/hooks\"; do sleep 0.05; done; did 'build ended'; }",
                                ["--local", "--sign", "adhoc"], ["MEETS": "1"])
         XCTAssertEqual(met.status, 0, met.all)
-        XCTAssertEqual(met.hooks.suffix(3), ["build ended", "slow-gate ended", "after"])
+        XCTAssertEqual(met.hooks.filter { $0 != "syntax" }.suffix(3), ["build ended", "slow-gate ended", "after"])
+        // Each gate is named, and what one says to the terminal is there, as an affected canary does.
+        XCTAssertTrue(met.out.contains("==> Checking beside the build: make syntax, make slow-gate\n") && met.out.contains("\npast the gate's log\n") && met.out.contains("4 jobs passed side by side in "), met.out)
+        // A build that is all jobs: what rk_build names may still be being made as it ends.
+        let whole = try packages("RK_PACKAGE_JOBS='slow-tool smoke-build'; rk_build() { echo \"$RK_ROOT/dist/slow-tool\"; did printed; }; rk_after_build() { did \"after $(\"$1\" --version)\"; }")
+        XCTAssertEqual(whole.status, 0, whole.all)
+        XCTAssertTrue(whole.out.contains("==> Building: make slow-tool, make smoke-build\n") && !whole.out.contains("Checking beside") && whole.hooks.last?.hasPrefix("after ") == true, whole.all)
+        XCTAssertTrue(try manifest().contains("\"binary_sha256\"") && exists("unpacked/sample-tool/bin/slow-tool"))
         // One that runs its builds through a runner of its own inside its build.
         let nested = try packages("rk_job() { did \"nested $1\"; }; during() { mkdir \"$RK_LOG_DIR/nested\"; rk_side_by_side \"$RK_LOG_DIR/nested\" one two >&3; }")
         XCTAssertEqual(nested.status, 0, nested.all)

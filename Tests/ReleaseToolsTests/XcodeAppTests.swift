@@ -99,14 +99,19 @@ final class XcodeAppTests: KitTestCase {
         try text("SharedKit/Sources/SharedKit/SharedKit.swift", "public let kit = \"kit edited\"")
         unlink("\(repo)/Shared/Gone.swift")
         try text("ExampleApp/Makefile", try block("make") + "RK_XCODE_SCHEME = ExampleApp\n.PHONY: smoke\nsmoke:\n\t$(call rk_xcode_build,ExampleSmoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/ExampleSmoke")
+        // All it writes is where README.md has git ignore it, or no check that builds could ever be on record.
+        let git = try Repo(repo, home: "\(folder)/home")
+        try text(".gitignore", "/vendor", "ExampleApp/build/", "ExampleApp/*.xcodeproj/")
+        try git.git("add", "-A")
+        try git.git("commit", "-qm", "an app")
         XCTAssertEqual(try makes("build", "smoke"), 0, String(read("run.out").suffix(4000)) + read("run.err"))
+        XCTAssertEqual(try git.git("status", "--porcelain"), "")
         XCTAssertEqual(says(), "edited added kit edited")
         XCTAssertTrue(read("run.out").contains("\nsmoke edited added\n") && !read("run.err").contains("outside this repository"), read("run.err"))
         XCTAssertFalse(Files.words(project)?.contains("Gone.swift") == true)
 
         // In a release, a package outside that one of the repository's own takes is found once Xcode has resolved it, and
         // a source that is a link out of it before that.
-        _ = try Repo(repo, home: "\(folder)/home")
         try text("../OutsideKit/Package.swift", "// swift-tools-version: 6.0", "import PackageDescription",
                  "let package = Package(name: \"OutsideKit\", products: [.library(name: \"OutsideKit\", targets: [\"OutsideKit\"])], targets: [.target(name: \"OutsideKit\")])")
         try text("../OutsideKit/Sources/OutsideKit/OutsideKit.swift", "public let other = \"other\"")
@@ -175,18 +180,19 @@ final class XcodeAppTests: KitTestCase {
 
     // MARK: - More than one process
 
-    /// Stand-ins for Xcode's own tools. xcodebuild makes its scheme's program or the app, and with HOLDS waits in it
-    /// until the folder has a file "go".
+    /// Stand-ins for Xcode's own tools. xcodebuild makes its scheme's program, which fails with FAILS, or the app, and with
+    /// HOLDS waits in it until the folder has a file "go". The project takes the package SharedKit where there is one.
     private func standIns() throws {
-        let project = "{ objects = { P = { isa = PBXProject; mainGroup = M; }; M = { isa = PBXGroup; children = (); }; }; rootObject = P; }"
+        let project = "{ objects = { P = { isa = PBXProject; mainGroup = M; }; M = { isa = PBXGroup; children = (); }; '\"$kit\"' }; rootObject = P; }"
         for (tool, lines) in [
-            ("xcodegen", ["at=.", "while [ $# -gt 0 ]; do case \"$1\" in --project) at=\"$2\" ;; esac; shift; done", "mkdir -p \"$at/ExampleApp.xcodeproj\"", "echo '\(project)' >\"$at/ExampleApp.xcodeproj/project.pbxproj\""]),
+            ("xcodegen", ["at=.", "while [ $# -gt 0 ]; do case \"$1\" in --project) at=\"$2\" ;; esac; shift; done", "mkdir -p \"$at/ExampleApp.xcodeproj\"",
+                          "kit=; [ ! -d ../SharedKit ] || kit='L = { isa = XCLocalSwiftPackageReference; relativePath = \"../SharedKit\"; };'", "echo '\(project)' >\"$at/ExampleApp.xcodeproj/project.pbxproj\""]),
             ("lsregister", ["echo \"lsregister $*\" >>\"$R/calls\"", "[ -z \"${LEAVES:-}\" ] || { sleep 600 & echo $! >>\"$R/pids\"; }"]),
             ("xcodebuild", ["while [ $# -gt 0 ]; do case \"$1\" in -scheme) scheme=\"$2\" ;; -configuration) conf=\"$2\" ;; -derivedDataPath) at=\"$2\" ;; esac; shift; done",
                             "[ -z \"${ARCHS:-}${XCODE_XCCONFIG_FILE:-}${RK_ROOT:-}${RK_ARCHS:-}\" ] || echo \"was given another's settings\" >>\"$R/calls\"",
                             "echo \"begins $scheme\" >>\"$R/calls\"", "mkdir -p \"$at/Logs\"; echo a >\"$at/Logs/a\"; place=\"$at/Build/Products/$conf\"",
                             "if [ \"$scheme\" = ExampleApp ]; then place=\"$place/Example Tool.app/Contents/MacOS\"; mkdir -p \"$place\"; echo '{ CFBundleExecutable = ExampleApp; }' >\"$place/../Info.plist\"; fi",
-                            "mkdir -p \"$place\"; printf '#!/bin/bash\\necho \"$@\"\\n' >\"$place/$scheme\"; chmod +x \"$place/$scheme\"",
+                            "mkdir -p \"$place\"; printf '#!/bin/bash\\necho \"$@\"; [ -z \"$FAILS\" ]\\n' >\"$place/$scheme\"; chmod +x \"$place/$scheme\"",
                             "[ -z \"${SAVES:-}\" ] || env >\"$at/Build/saved\"",
                             "[ -z \"${HOLDS:-}\" ] || { echo $$ >>\"$R/pids\"; while [ ! -e \"$R/go\" ] && [ -d \"$R\" ]; do sleep 0.05; done; }", "echo \"ends $scheme\" >>\"$R/calls\""]),
         ] {
@@ -202,6 +208,69 @@ final class XcodeAppTests: KitTestCase {
     }
     private let smoke = ["build", "--scheme", "Smoke", "--configuration", "Debug", "Smoke"], ofApp = ["build", "--app", "Example Tool", "--scheme", "ExampleApp", "--configuration", "Debug"]
     private let waits = "Waiting for another build into ExampleApp/build in this checkout\n"
+
+    /// A smoke test that builds what it runs, as a gate of the repository's own Makefile: its pass is on record for the very
+    /// tree it was of, whose files it leaves as they were, and no failure is.
+    func testASmokeTestIsAGate() throws {
+        try standIns()
+        // A folder of links, as a gate's record finds the app by the real folder of the kit's scripts.
+        let kit = "\(repo)/vendor/ReleaseKit"
+        unlink("\(kit)/scripts")
+        try FileManager.default.createDirectory(atPath: "\(kit)/scripts", withIntermediateDirectories: false)
+        for name in try FileManager.default.contentsOfDirectory(atPath: "\(Self.root)/scripts").map({ "scripts/\($0)" }) + ["releasekit.mk"] {
+            try FileManager.default.createSymbolicLink(atPath: "\(kit)/\(name)", withDestinationPath: "\(Self.root)/\(name)")
+        }
+        try text("bin/package", "#!/bin/bash", "[ \"$1\" != --toolchain ] || echo 'a stand-in toolchain'")
+        chmod("\(repo)/bin/package", 0o755)
+        try text("Makefile", "include vendor/ReleaseKit/releasekit.mk", "RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)", ".PHONY: app-smoke", "app-smoke:", "\t$(MAKE) -C ExampleApp -f Makefile smoke", "\t@$(RK_GATE_PASSED)")
+        try text("ExampleApp/Makefile", "RK_XCODE_APP = Example Tool", "include ../vendor/ReleaseKit/releasekit-xcode.mk", "smoke:;$(call rk_xcode_build,Smoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/Smoke \"it ran\"")
+        try text(".gitignore", "/vendor", "/ExampleApp/build/", "/ExampleApp/*.xcodeproj/")
+        try text("Shared/Shared.swift", "one")
+        let git = try Repo(repo, home: "\(folder)/home")
+        try git.git("add", "-A")
+        try git.git("commit", "-qm", "an app")
+        func smoke(_ more: [String: String] = [:]) throws -> Int32 { wait(try start(["/usr/bin/make", "-C", repo, "--no-print-directory", "app-smoke"], settings.merging(more) { $1 })) }
+        func isRecorded() throws -> Bool { wait(try start(["\(kit)/scripts/gate-record", "--has", "app-smoke"], in: repo, settings)) == 0 }
+        XCTAssertFalse(try isRecorded())
+        XCTAssertEqual(try smoke(), 0, read("run.err"))
+        XCTAssertTrue(read("run.out").contains("\nit ran\napp-smoke passed on \(try git.git("rev-parse", "--short=12", "HEAD")): recorded"), read("run.out") + read("run.err"))
+        XCTAssertEqual(read("calls"), "begins Smoke\nends Smoke\n")
+        XCTAssertTrue(try isRecorded())
+        // One that fails as it runs takes the pass before it away.
+        XCTAssertNotEqual(try smoke(["FAILS": "1"]), 0)
+        XCTAssertTrue(read("run.out").contains("\nit ran\n") && !(read("run.out") + read("run.err")).contains("recorded"), read("run.out") + read("run.err"))
+        XCTAssertFalse(try isRecorded())
+        XCTAssertEqual(try smoke(), 0, read("run.err"))
+        XCTAssertTrue(try isRecorded())
+        // Nor is it one for a file changed beside the app's folder.
+        try text("Shared/Shared.swift", "two")
+        try git.git("commit", "-qam", "a change beside the app")
+        XCTAssertFalse(try isRecorded())
+    }
+
+    /// The JavaScript of the app, and of a package beside its folder, by what make runs: a mistake in either stops the
+    /// build before Xcode's own begins, and leaves no app.
+    func testAMistakeInTheAppsJavaScript() throws {
+        try standIns()
+        try text("ExampleApp/Makefile", "RK_XCODE_APP = Example Tool", "include ../vendor/ReleaseKit/releasekit-xcode.mk", "RK_XCODE_SCHEME = ExampleApp")
+        let marked = ["// js-validate", "let page = \"\"\"", "const a = 1;", "\"\"\""]
+        try text("ExampleApp/ExampleApp/Page.swift", marked.joined(separator: "\n"))
+        try text("SharedKit/page.js", "const b = 2;")
+        XCTAssertEqual(try makes(), 0, read("run.err"))
+        XCTAssertTrue(read("run.out").contains("js-check: 2 scripts checked\n") && Files.isThere(built), read("run.out"))
+        for (path, lines, says) in [("ExampleApp/ExampleApp/Page.swift", [marked[0], marked[1], "const a = (;", marked[3]], "ExampleApp/Page.swift:3: page: SyntaxError: "), ("SharedKit/page.js", ["const b = 2;", "const c = (;"], "../SharedKit/page.js:2: SyntaxError: ")] {
+            let was = Files.words("\(repo)/\(path)") ?? ""
+            unlink("\(folder)/calls")
+            try write("\(built)/last", "an earlier build's")
+            try text(path, lines.joined(separator: "\n"))
+            XCTAssertNotEqual(try makes(), 0)
+            XCTAssertTrue(read("run.err").contains(says) && (read("run.out") + read("run.err")).contains("js-check: 2 scripts checked, mistakes found: 1\n"), read("run.out") + read("run.err"))
+            XCTAssertFalse(read("calls").contains("begins") || Files.isThere(built), read("calls"))
+            try text(path, was)
+        }
+        XCTAssertEqual(try makes(), 0, read("run.err"))
+        XCTAssertTrue(Files.isThere(built))
+    }
 
     func testOneBuildAtATimeInAFolder() throws {
         try standIns()

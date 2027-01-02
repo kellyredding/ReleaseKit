@@ -254,6 +254,8 @@ final class SmallCheckTests: KitTestCase {
         XCTAssertEqual([told.status == 0 ? "" : "failed", told.err], ["", "taken\nGitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login\n"])
         XCTAssertTrue(read("log").split(separator: "\n").allSatisfy { $0.hasPrefix("gh auth ") }, read("log"))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: real), [], "nothing is written in the real home")
+        XCTAssertEqual(read("system"), "[credential]\n\thelper = example\n")
+        XCTAssertFalse(exists(".gitconfig") || exists(".config"), "nor in the build's own")
         // And no script of the kit's, nor the program, asks gh for a token or to set up git, or reads one.
         for part in ["scripts", "bin", "Sources"] {
             for name in try XCTUnwrap(FileManager.default.enumerator(atPath: "\(Self.root)/\(part)")).compactMap({ $0 as? String }) {

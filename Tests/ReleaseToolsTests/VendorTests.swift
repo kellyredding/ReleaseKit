@@ -153,6 +153,10 @@ final class VendorTests: ToolsTestCase {
             XCTAssertEqual(Files.isProgram("\(copy)/\(file)"), Files.isProgram("\(kit.root)/\(file)"), file)
         }
         XCTAssertTrue(written.allSatisfy(held.contains))
+        // What an app starts or includes from there, by name, whatever the list of paths says.
+        XCTAssertEqual(held.filter { $0.hasPrefix("bin/") || !$0.contains("/") }, ["Package.swift", "SHA256SUMS", "VERSION", "bin/assemble", "bin/check", "bin/clean-env", "bin/full-check", "bin/install-test", "bin/keychain-list-guard",
+                                                                                   "bin/side-by-side", "bin/spec-split", "bin/test-limit", "bin/two-stage", "releasekit-xcode.mk", "releasekit.mk"])
+        XCTAssertEqual(Set(held.filter { $0.hasPrefix("Sources/") || $0.hasPrefix("scripts/") }), Set(try ["Sources", "scripts"].flatMap { top in try Files.tree("\(Self.root)/\(top)").filter { $0.kind == .file }.map { "\(top)/\($0.path)" } }))
         // None of the kit's own tests, its tooling or a rule of its own.
         XCTAssertEqual(held.filter { $0.hasPrefix("test/") }, ["test/forwarder", "test/installer", "test/saved-env"])
         XCTAssertFalse(held.contains { $0.hasPrefix("Tests/") || "/\($0)".contains("/.") })
@@ -432,6 +436,33 @@ final class VendorTests: ToolsTestCase {
         finds(forgotten("v0.1.0"))
         try untag("v0.0.9", "v0.0.10-beta", "v0.1.0", "v0.2.0", "v0.10.0")
         finds()
+    }
+
+    /// An app for Apple silicon alone, which is what one that names no architecture is: on an Intel machine its
+    /// installer stops before it asks for the release, and leaves nothing.
+    func testAnInstallerOnAnIntelMachine() throws {
+        let tools = "\(app)/../tools", home = "\(app)/../install-home", half = text("install.app.sh")
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try write("\(tools)/uname", "#!/bin/bash", "[ \"$*\" = -m ] && echo \"$MACHINE\" || exec /usr/bin/uname \"$@\"")
+        try write("\(tools)/gh", "#!/bin/bash", "echo asked >>\"${0%/*}/asked\"", "exit 1")
+        for name in ["uname", "gh"] { chmod("\(tools)/\(name)", 0o755) }
+        func installs(on machine: String) throws -> (status: Int32, said: String, asked: Bool) {
+            unlink("\(tools)/asked")
+            let ended = try XCTUnwrap(Programs.run("/bin/bash", ["\(app)/install.sh", "--no-register"], environment: ["MACHINE": machine, "HOME": home, "PATH": "\(tools):/usr/bin:/bin", "TMPDIR": try scratch(), "RK_SANDBOX": "1"]))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home), [])
+            return (ended.status, RawText.decode(ended.out + ended.said), Files.isThere("\(tools)/asked"))
+        }
+        XCTAssertFalse(half.contains("RK_ARCHS"))
+        for more in ["", "RK_ARCHS=arm64"] {
+            try write("\(app)/install.app.sh", half + more)
+            XCTAssertEqual(run("assemble"), 0)
+            let refused = try installs(on: "x86_64")
+            XCTAssertTrue(refused == (1, "install.sh: sample-tool releases are built for Apple Silicon (arm64) only.\n", false), "\(refused)")
+            XCTAssertTrue(try installs(on: "arm64").asked)
+        }
+        try write("\(app)/install.app.sh", half + "RK_ARCHS=\"arm64 x86_64\"")
+        XCTAssertEqual(run("assemble"), 0)
+        XCTAssertTrue(try installs(on: "x86_64").asked)
     }
 
     // MARK: - The git hooks

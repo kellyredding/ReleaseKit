@@ -46,9 +46,12 @@ final class ArtifactTests: ToolsTestCase {
     func testWhichFilesAreProgramsAndWhatEachSays() throws {
         let folder = try scratch()
         for (bytes, isOne) in [([0xCF, 0xFA, 0xED, 0xFE], true), ([0xCE, 0xFA, 0xED, 0xFE], true), ([0xFE, 0xED, 0xFA, 0xCF], true), ([0xFE, 0xED, 0xFA, 0xCE], true),
-                               ([0xCA, 0xFE, 0xBA, 0xBE], true), ([0xCA, 0xFE, 0xBA, 0xBF], true), ([0xCF, 0xFA, 0xED], false), ([0, 0xFA, 0xED, 0xFE], false), (Bytes("#!/b".utf8), false), ([], false)] as [(Bytes, Bool)] {
-            XCTAssertEqual(try MachO.isOne(try write("\(folder)/file", bytes: bytes)), isOne, "\(bytes)")
+                               ([0xCA, 0xFE, 0xBA, 0xBE], true), ([0xCA, 0xFE, 0xBA, 0xBF], true), ([0xCF, 0xFA, 0xED], false), ([0, 0xFA, 0xED, 0xFE], false), (Bytes("#!/b".utf8), false), ([], false),
+                               // A universal header is always the one way round, and a line of shell is no program.
+                               ([0xBE, 0xBA, 0xFE, 0xCA], false), ([0xBF, 0xBA, 0xFE, 0xCA], false), (Bytes("echo".utf8), false), ([0, 0xCF, 0xFA, 0xED, 0xFE], false)] as [(Bytes, Bool)] {
+            XCTAssertEqual(try MachO.isOne(try write("\(folder)/a file", bytes: bytes + (bytes.count < 4 ? [] : [0, 0, 0, 2]))), isOne, "\(bytes)")
         }
+        XCTAssertTrue(try MachO.isOne("/usr/bin/true"))
         try FileManager.default.createSymbolicLink(atPath: "\(folder)/link", withDestinationPath: try write("\(folder)/program", bytes: MadeProgram.slice()))
         XCTAssertFalse(try MachO.isOne("\(folder)/link"))
         XCTAssertThrowsError(try MachO.isOne("\(folder)/nothing"))

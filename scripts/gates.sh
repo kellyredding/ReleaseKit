@@ -108,13 +108,14 @@ rk_gate_toolchain() {
 # while one that fails having emptied the file ran it, and it couldn't answer. 1
 # when it can't ask.
 rk_gate_why() {
-  local rkg_file rkg_why="" rkg_change="" rkg_failed=false
+  local rkg_file rkg_why="" rkg_change="" rkg_failed=false rkg_opened=""
   local rkg_unrun="make ran nothing when asked how it would run them"
   rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-why.XXXXXX")" && [[ -n "$rkg_file" ]] || return 1
   printf '%s\n' "$rkg_unrun" "Unset MAKEFLAGS" >"$rkg_file"
   RK_GATE_WHY="$rkg_file" make --no-print-directory -s releasekit-gate-why </dev/null >/dev/null 2>&1 || rkg_failed=true
-  { IFS= read -r rkg_why || true; IFS= read -r rkg_change || true; } <"$rkg_file"
+  { rkg_opened=1; IFS= read -r rkg_why || true; IFS= read -r rkg_change || true; } <"$rkg_file" || true
   rm -f "${rkg_file:?}"
+  [[ -n "$rkg_opened" ]] || return 1
   case "$rkg_failed $rkg_why" in
     "true $rkg_unrun") rkg_why="" ;;
     "true ") rkg_why="make couldn't say how it would run them" rkg_change="Run make releasekit-gate-why to see why" ;;
@@ -146,8 +147,8 @@ rk_gate_trusted() {
   local rkg_target="$1" rkg_head="$2" rkg_kit="$3" rkg_toolchain="$4" rkg_since="${5:-0}"
   local rkg_store rkg_dir rkg_file
   rk_gate_trusted_commit=""
-  # No toolchain is one that couldn't be read, never the one a record holds.
-  rk_gate_is_head "$rkg_head" && [[ -n "$rkg_toolchain" ]] || return 1
+  # No kit or toolchain is one that couldn't be read, never the one a record holds.
+  rk_gate_is_head "$rkg_head" && [[ -n "$rkg_kit" && -n "$rkg_toolchain" ]] || return 1
   rkg_store="$(rk_gate_store)"
   rkg_dir="$rkg_store/trees/${rkg_head#* }"
   for rkg_file in "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; do
@@ -228,7 +229,8 @@ rkg_holds() {
 # "commit", as a full check's of each of rk_gate_held, or with none there as the
 # gate's alone, by rename, in folders made this user's alone; folders of trees,
 # or of commits from before, untouched for 30 days go. 1, saying why on
-# stderr, when the store isn't this user's alone or can't be written.
+# stderr, when the store isn't this user's alone or can't be written, or KIT or
+# TOOLCHAIN is empty, as one is that couldn't be read.
 rk_gate_held=""
 rk_gate_write() {
   local rkg_gate="$1" rkg_head="$2" rkg_by="$3" rkg_kit="$4" rkg_toolchain="$5" rkg_store rkg_dir rkg_tmp rkg_word
@@ -237,6 +239,8 @@ rk_gate_write() {
   shift 5
   rk_gate_is_head "$rkg_head" && [[ "$rkg_by" == tree || "$rkg_by" == commit ]] \
     || { echo "rk_gate_write takes a clean HEAD and tree or commit, not '$rkg_head' '$rkg_by'" >&2; return 1; }
+  [[ -n "$rkg_kit" && -n "$rkg_toolchain" ]] \
+    || { echo "the kit's version or this machine's toolchain couldn't be read" >&2; return 1; }
   rkg_store="$(rk_gate_store)"
   rkg_dir="$rkg_store/trees/${rkg_head#* }"
   mkdir -p "${rkg_store%/*/*}" 2>/dev/null || true

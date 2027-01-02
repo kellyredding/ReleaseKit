@@ -28,6 +28,8 @@ cat >>"$rkt_tmp/answers.given" <<'EOF'
 bash() { case "$*" in *"check-disclosure.sh --release"* | *"vendor-check.sh disclosure "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
 git() { case "$1" in fetch) ;; *) rkt_ask 0 git "$@" ;; esac; }
 env() { case "$*" in *"make --no-print-directory -n install-test") ;; *) rkt_ask 0 env "$@" ;; esac; }
+# With RKT_LOST_WHY, no file for make to say in, and no word of that.
+mktemp() { case "${RKT_LOST_WHY:-}$*" in 1*/releasekit-gate-why.*) ;; *) rkt_ask 0 mktemp "$@" ;; esac; }
 EOF
 
 echo "release-core: a gate the environment or make's options would narrow"
@@ -64,6 +66,12 @@ rkt_check "the gate's record is there" test -f "$record"
 narrowed "a variable the gates read, every gate recorded" "$set_in" RKT_NARROW=one
 narrowed "make told to ignore failing commands, every gate recorded" "$ignoring" MAKEFLAGS=i
 narrowed "make told not to run its commands, every gate recorded" "$not_running" MAKEFLAGS=q
+
+anew
+refuses "what make says of the gates lost" 1 \
+  "bin/release: make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged." \
+  "${signing[@]}" RKT_LOST_WHY=1 bin/release --dry-run
+rkt_check "...refused before any check ran or anything was packaged" before_any_check
 
 # --- With gates to run ---------------------------------------------------------
 

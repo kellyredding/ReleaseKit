@@ -5,7 +5,8 @@
 # a link, so no new file is started, and no more of the app than they ask for. The
 # sample app, vendored and packaged for real, is the package and release specs'.
 #
-# Its bin/package says a toolchain, or nothing and 1 with RKT_NO_TOOLCHAIN set.
+# Its bin/package says a toolchain, or nothing: with 1, RKT_NO_TOOLCHAIN set, or as if
+# all were well, RKT_SILENT_TOOLCHAIN set.
 # Packaging, as bin/install-test asks it, it says which of RKT_ASKED a record
 # spares there, and writes an archive of nothing, which its installer test passes.
 # Told to leave its own checks for later, it names RKT_LATER's.
@@ -23,7 +24,7 @@ rkt_gate_app() {
   printf '%s\n' v0.0.0 0123456789012345678901234567890123456789 >"$rkt_kit/VERSION"
   : >"$rkt_at/install.sh"
   printf '%s\n' '#!/bin/dash' \
-    'if [ "$1" = --toolchain ]; then [ -z "$RKT_NO_TOOLCHAIN" ] || exit 1; echo "a stand-in toolchain"; exit; fi' \
+    'if [ "$1" = --toolchain ]; then [ -z "$RKT_NO_TOOLCHAIN" ] || exit 1; [ -z "$RKT_SILENT_TOOLCHAIN" ] || exit 0; echo "a stand-in toolchain"; exit; fi' \
     'for gate in $RKT_ASKED; do' \
     '  if "${0%/*}/../vendor/ReleaseKit/scripts/gate-record" --has "$gate"; then echo "spared: $gate"; else echo "run: $gate"; fi' \
     'done' \

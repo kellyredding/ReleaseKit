@@ -485,6 +485,8 @@ if ! $rkp_dirty; then
   rk_gate_is_head "$rkp_head" || rkp_head=""
   rkp_kit="$(rk_gate_kit "$rkp_dir")"
   rkp_toolchain="$(rk_gate_toolchain)"
+  [[ -n "$rkp_toolchain" ]] \
+    || rk_say "This machine's toolchain couldn't be read, so no check's record is trusted, and none is written"
 fi
 if (( ${#rkp_gates[@]} > 0 )) && [[ -n "$rkp_head" ]]; then
   for rkp_word in "${rkp_gates[@]}"; do

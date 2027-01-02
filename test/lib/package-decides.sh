@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2016,SC2034,SC2154 # the package script's own lines; rkt_tmp is the spec's, the rest are its to read and set
+# shellcheck disable=SC2059,SC2016,SC2034,SC2154 # the package script's own lines; rkt_tmp is the spec's, the rest are its to read and set
 # What bin/package decides before it builds anything, for the specs about that
 # alone: package-core.sh read by a fork of the spec's shell (decide), git, gh and
 # make answering as the case gives, and stopped where it would start the gates,
@@ -35,10 +35,11 @@ printf '%s\n' ". '$rkt_root/test/sample-app/bin/lib/app.sh'" 'RK_MIN_MACOS=14' \
 
 # The checkout's commit and its tree's id, and "yes" when it has changes; what
 # make says to releasekit-gate-why, a line each for why and what to change, ""
-# for nothing; and what to run where the build would start, "" for nothing.
+# for nothing; what to run where the build would start, "" for nothing; and the answer
+# that never comes, its shell ending before it prints: why, toolchain or "".
 given_commit=1111111111111111111111111111111111111111 given_tree=2222222222222222222222222222222222222222
-given_dirty="" given_why="" given_then=""
-export given_commit given_tree given_dirty given_why given_then rkt_tmp
+given_dirty="" given_why="" given_then="" given_lost=""
+export given_commit given_tree given_dirty given_why given_then given_lost rkt_tmp
 
 # What bin/package calls, on top of in-shell.sh's tools.
 # shellcheck disable=SC2329 # package-core.sh calls them
@@ -94,11 +95,12 @@ decided_tools() {
   command() { if [ "$*" = "-v make" ]; then type -P make; else builtin command "$@"; fi; }
   mktemp() {
     case "$*" in
-      */releasekit-gate-why.*) echo "$rkt_tmp/why" ;;
+      */releasekit-gate-why.*) [ "$given_lost" = why ] || echo "$rkt_tmp/why" ;;
       */sample-tool-package.*) echo "$rkt_tmp/log" ;;
       *) command mktemp "$@" ;;
     esac
   }
+  if [ "$given_lost" = toolchain ]; then printf() { case "$1" in "macos "*) exit 0 ;; *) builtin printf "$@" ;; esac; }; fi
   # Where the gates, the jobs and the build would start.
   mkdir() {
     [ "$*" = "-p $rkt_tmp/log/jobs" ] || { command mkdir "$@"; return; }

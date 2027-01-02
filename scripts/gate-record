@@ -281,7 +281,7 @@ if [[ "${rkgr_end#* }" != "${rkgr_start#* }" ]]; then
   echo "$rkgr_gate passed, but the tree changed while it ran, so it wasn't recorded for the tree it started on (commit ${rkgr_start:0:12})" >&2
   exit "$rkgr_missed"
 fi
-if ! rkgr_toolchain="$("$rkgr_root/bin/package" --toolchain 2>/dev/null)"; then
+if ! rkgr_toolchain="$("$rkgr_root/bin/package" --toolchain 2>/dev/null)" || [[ -z "$rkgr_toolchain" ]]; then
   echo "$rkgr_gate passed, but bin/package couldn't say this machine's toolchain, so it wasn't recorded" >&2
   exit "$rkgr_missed"
 fi

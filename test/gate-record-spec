@@ -422,6 +422,8 @@ why_says "$variable"$'\nUnset MAKEFLAGS' TOOLS=one ""
 why_says $'RKT_LISTED is set in the environment\nUnset RKT_LISTED' "" RKT_LISTED
 why_says $'RKT_DEFAULTED and RKT_LISTED are set in the environment\nUnset RKT_DEFAULTED and RKT_LISTED' "" "RKT_DEFAULTED RKT_LISTED"
 
+writes() { rk_gate_write "$1" "$head_commit $head_tree" tree "$kit" "$toolchain" "${@:2}"; }
+
 echo "gate-record and gates.sh: an answer that is lost"
 
 # A $(…) with no pipe to be had gives nothing and a status of 0: here, one whose shell
@@ -453,6 +455,35 @@ changes_lost() (
 )
 rkt_check "whether the tree has changes: never read as clean" test "$(changes_lost)" = -
 rm -f "${app:?}/untracked"
+# What a core asks of make (rk_gate_why): no reason is an answer, which has to come.
+# shellcheck disable=SC2329 # rk_gate_why calls it
+why_lost() (
+  case "$1" in
+    file) mktemp() { return 1; } ;;
+    "file's name") mktemp() { :; } ;;
+    "file's words") make() { chmod 000 "$RK_GATE_WHY"; } ;;
+  esac
+  rk_gate_why 2>/dev/null && echo "nothing wrong"
+)
+for lost_what in file "file's name" "file's words"; do
+  rkt_check "why a core's gate wouldn't run, the $lost_what lost: 1, never nothing wrong" test "$(why_lost "$lost_what"; echo "$?")" = 1
+done
+# An empty toolchain, or kit, is neither recorded nor held to a record.
+rm -rf "${store:?}"
+for lost_what in toolchain kit; do
+  rkt_check "no $lost_what: nothing written, saying why" \
+    eval 'said="$(if [ "$lost_what" = kit ]; then kit=""; else toolchain=""; fi; writes gate 2>&1)"; \
+      test "$said" = "the kit'"'"'s version or this machine'"'"'s toolchain couldn'"'"'t be read" && test ! -e "$record"'
+done
+writes gate
+for lost_what in toolchain kit; do
+  # The record says none of that one alone: its last line is the toolchain.
+  if [ "$lost_what" = kit ]; then sed -i '' 's/^kit .*/kit /' "$record"; else sed -i '' '$s/.*//' "$record"; fi
+  chmod 600 "$record"
+  rkt_check "...nor is a record with no $lost_what taken for this machine's" \
+    eval '! (if [ "$lost_what" = kit ]; then kit=""; else toolchain=""; fi; rk_gate_trusted gate "$head_commit $head_tree" "$kit" "$toolchain" 0)'
+  writes gate
+done
 
 echo "gate-record: the store"
 
@@ -467,11 +498,13 @@ rm -f "${trees:?}/$head_tree"
 rkt_run_held "$app" env RKT_NO_TOOLCHAIN=1 make gate
 rkt_check "bin/package can't say the toolchain: passes, records nothing, says so" \
   eval 'test "$rkt_status" = 0 && test ! -e "$record" && rkt_says "bin/package couldn'"'"'t say this machine'"'"'s toolchain, so it wasn'"'"'t recorded"'
+rkt_run_held "$app" env RKT_SILENT_TOOLCHAIN=1 make gate
+rkt_check "bin/package saying none, and that it went well: the same" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$record" && rkt_says "bin/package couldn'"'"'t say this machine'"'"'s toolchain, so it wasn'"'"'t recorded"'
 # A commit's folder, as a kit before tree records wrote, untouched for 30 days, and
 # the folder of trees too, whose time a record in a tree's folder already there
 # leaves as it was; then a tree's folder untouched as long, which as it goes gives
 # the folder of trees a new time, so not both at once.
-writes() { rk_gate_write "$1" "$head_commit $head_tree" tree "$kit" "$toolchain" "${@:2}"; }
 writes gate syntax
 mkdir "$store/$other"
 touch -t 202001010000 "$store/$other" "$trees"

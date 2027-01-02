@@ -62,6 +62,17 @@ decide "${gating[@]}"
 rkt_check "...with one gate recorded and one to run: refused" eval 'refused 1 && rkt_says "Unset RKT_NARROW, then package again."'
 given_why=""
 
+# An answer that never came is none of "nothing is wrong" and "as the record says".
+given_lost=why
+decide "${gating[@]}"
+rkt_check "what make says of the gates lost: refused before the build, never taken for nothing" \
+  eval 'refused 1 && rkt_says "bin/package: make couldn'"'"'t be asked whether the checks would run as their Makefile says; nothing was packaged or signed."'
+given_lost=toolchain
+decide "${gating[@]}"
+rkt_check "this machine's toolchain lost: no record trusted, and it says so" \
+  eval 'trusts_nothing && rkt_says "==> This machine'"'"'s toolchain couldn'"'"'t be read, so no check'"'"'s record is trusted, and none is written"'
+given_lost=""
+
 given_commit=3333333333333333333333333333333333333333
 decide "${gating[@]}"
 rkt_check "the commit amended, the same tree: the record trusted, naming the commit it passed on" trusts_it

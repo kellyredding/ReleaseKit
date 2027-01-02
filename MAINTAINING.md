@@ -1266,6 +1266,12 @@ says how in its README commit.
   shares its snapshot keeps `rkt_snapshot`. A spec that commits to its snapshot before
   vendoring from it commits at a fixed time, as `test/lib/vendor-setup.sh` does, or its
   sample app is made again every run.
+- A real build a spec would make the same way every run is kept in that cache too
+  (`test/lib/kept-build.sh`), with what it was seen to do, under a name made of all
+  that goes into it: the sources, the spec, the compilers, the SDK, macOS and the
+  settings that choose among them. Only a run whose every check passed keeps one,
+  and one that fails on a kept build drops it. A spec that keeps one shows that a
+  changed source and a changed setting each name another build.
 - `vendor-update-spec` builds `releasekit-update` with the real swift, cold, once
   for each architecture, every run: a change to any file here would build it cold
   anyway, so nothing is kept between runs. A call of `swift build` starts some

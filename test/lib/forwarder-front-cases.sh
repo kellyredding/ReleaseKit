@@ -48,7 +48,7 @@ tool() {
   rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp/tmp" \
     ${envs[@]+"${envs[@]}"} "$home/.local/bin/example-tool" "$@"
 }
-printed() { test "$rkt_status/$(cat "$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+printed() { test "$rkt_status/$(<"$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 
 # Every case, over front_app's program, which it leaves removed.
 front_cases() {
@@ -64,7 +64,7 @@ front_cases() {
   rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin HELPER_LOG="$rkt_tmp/helper.log" EXAMPLE_TOOL_SAYS="before the update" \
     /usr/bin/perl -e 'pipe(my $read, my $write); close $read; open(STDOUT, ">&", $write); exec @ARGV' "$home/.local/bin/example-tool" update
   rkt_check "update, nothing left to read its stdout: what it printed is lost, and the update runs" \
-    eval 'test "$rkt_status" = 141 && test "$(cat "$rkt_tmp/helper.log")" = "ran "'
+    eval 'test "$rkt_status" = 141 && test "$(<"$rkt_tmp/helper.log")" = "ran "'
 
   tool EXAMPLE_TOOL_SAYS=$'before the doctor\n' doctor
   rkt_check "doctor: what it printed before, then ReleaseKit's checks, then its own, a warning failing nothing" \

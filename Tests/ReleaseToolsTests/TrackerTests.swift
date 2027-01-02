@@ -486,7 +486,18 @@ final class TrackerTests: ToolsTestCase {
         aRun()
         machine.table = false
         XCTAssertTrue(keep(limit: 5) { self.machine.time += max($0, 0.1); return (nil, false) })
-        XCTAssertEqual(machine.time, 6, accuracy: 0.5)
+        XCTAssertEqual(machine.time, 5, accuracy: 0.5)
+    }
+
+    func testACommandThatEndedJustBeforeItsLimitIsWaitedForToBeSaidSo() {
+        aRun()
+        machine.processes[n(20)] = nil
+        var calls = 0
+        XCTAssertFalse(keep(limit: 1) { _ in
+            calls += 1
+            self.machine.time += 0.6
+            return (calls > 3 ? .ended : nil, false)
+        })
     }
 
     func testARunThatEndedInALookThatRanPastItsLimitIsNotOverIt() {

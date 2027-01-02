@@ -17,6 +17,17 @@ extension Command {
             }
         },
         Command(name: "test-limit-guard") { arguments, _ in Limit.watch(arguments) },
+        Command(name: "two-stage") { arguments, world in
+            Descriptors.standard()
+            switch TwoStage.read(arguments) {
+            case .failure(let refusal):
+                put(refusal.words + "\n", to: 2)
+                return 2
+            case .success(let asked):
+                return TwoStage(asked: asked, world: world).run()
+            }
+        },
+        Command(name: "two-stage-jobs") { arguments, world in TwoStage(asked: .init(), world: world).jobs(arguments) },
         Command(name: "side-by-side") { arguments, world in
             Descriptors.standard()
             return RunnerCommands.sideBySide(arguments, world)

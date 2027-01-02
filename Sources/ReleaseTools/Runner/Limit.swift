@@ -175,9 +175,19 @@ struct Limit {
             if let limit {
                 let left = began + Double(limit) - system.clock()
                 if left <= 0 {
-                    // A slow look can hide that the command ended in time: a second more settles it.
+                    // A slow look can hide that the command ended in time: what has been said by now is heard,
+                    // and for a command that has ended, its word is waited for.
+                    said = heard(0)
+                    var ended = false
+                    if let run = closer.who.run {
+                        switch system.one(run) {
+                        case .there(let process): ended = process.ended
+                        case .gone: ended = true
+                        case .unknown: break
+                        }
+                    }
                     let until = system.clock() + 1
-                    while said.how == nil, system.clock() < until { said = heard(until - system.clock()) }
+                    while ended, said.how == nil, system.clock() < until { said = heard(until - system.clock()) }
                     if said.how == nil { over() }
                     return
                 }

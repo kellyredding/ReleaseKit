@@ -262,9 +262,8 @@ final class KindsTests: ToolsTestCase {
 
     /// Over the very files an app vendors, with nothing said to be fine but what every machine has.
     func testAllAnAppVendorsPassesEveryKind() throws {
-        let listed = try XCTUnwrap(Programs.run("/bin/bash", ["\(Self.root)/scripts/vendor-check.sh", "paths"]))
         var paths: [String] = []
-        for path in RawText.decode(listed.out).split(separator: "\n").map({ "\(Self.root)/\($0)" }) {
+        for path in VendoredPaths.all.map({ "\(Self.root)/\($0)" }) {
             let inside = try? FileManager.default.subpathsOfDirectory(atPath: path)
             paths += inside.map { $0.map { "\(path)/\($0)" } } ?? [path]
         }

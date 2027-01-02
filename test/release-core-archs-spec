@@ -15,8 +15,24 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/kept-build.sh
+. "$here/lib/kept-build.sh"
 
 echo "release-core: RK_ARCHS"
+
+# The builds for Intel and the thin one, which bin/package takes
+# (lib/prebuilt-setup.sh), kept between runs. The universal one is compiled for
+# real each run.
+named() {
+  rkt_kept_name release-archs "the SDK's clang" "$app" src bin/lib/app.sh install.app.sh \
+    -- test/release-core-archs-spec test/lib/prebuilt-setup.sh
+}
+built=true
+if named && rkt_cache_take "$rkt_kept" "$RKT_PREBUILT"; then
+  built=false
+  echo "  (the Intel and thin builds kept from a run with these very inputs)"
+fi
+was="$rkt_kept"
 
 # --- The architectures in the description --------------------------------------
 
@@ -41,7 +57,7 @@ cp "$rkt_tmp/conf-was" "$app/releasekit.conf"
 rkt_run "$app" "${signing[@]}" RKT_ARCHS="arm64 x86_64" bin/release --dry-run
 rkt_check "fetch=gh, RK_ARCHS: needs gh, then the architectures" \
   rkt_says 'Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.'
-dry_run RKT_REAL_BUILD=1 RKT_ARCHS="x86_64"
+dry_run RKT_ARCHS="x86_64"
 rkt_check "RK_ARCHS=x86_64: Intel alone" rkt_says "sample-tool. Intel, macOS 14 or later."
 refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes arm64 and x86_64, not ppc" \
   "${signing[@]}" RKT_ARCHS="arm64 ppc" bin/release --dry-run
@@ -52,7 +68,7 @@ rm -rf "${app:?}/dist"
 : >"$RKT_HOOKS"
 refuses "RK_ARCHS, both, packaging a thin build" 1 \
   "bin/package: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)" \
-  "${signing[@]}" RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --dry-run
+  "${signing[@]}" RKT_ARCHS="arm64 x86_64" RKT_THIN=1 bin/release --dry-run
 rkt_check "RK_ARCHS, both, packaging a thin build: refused before signing" \
   eval 'test "$(rkt_calls op)" = 0 && ! grep -q "^key source" "$RKT_HOOKS"'
 dry_run RKT_THIN=1
@@ -62,4 +78,17 @@ refuses "RK_ARCHS, both, verifying a reused thin archive" 1 \
   "${signing[@]}" RKT_ARCHS="arm64 x86_64" bin/release --dry-run
 rkt_check "RK_ARCHS, both, verifying a reused thin archive: the archive was reused" rkt_says "Reusing the archive"
 
+# --- The builds kept between runs ----------------------------------------------
+
+# Whether what is there now is another build than the one named WAS, one no run
+# has kept. Usage: built_again WAS
+built_again() { named && [ "$rkt_kept" != "$1" ] && [ ! -e "$rkt_cache/$rkt_kept.tar" ]; }
+cp "$app/src/sample-tool.c" "$rkt_tmp/source-was"
+echo "// changed" >>"$app/src/sample-tool.c"
+rkt_check "a changed source builds again" built_again "$was"
+mv "$rkt_tmp/source-was" "$app/src/sample-tool.c"
+MACOSX_DEPLOYMENT_TARGET=13.0 rkt_check "a changed setting builds again" built_again "$was"
+rkt_kept="$was"
+
+rkt_kept_done "$built" "$RKT_PREBUILT"
 rkt_done release-core-archs-spec

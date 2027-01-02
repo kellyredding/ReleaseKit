@@ -8,7 +8,9 @@
 # codesign are fakes, PATH holds nothing else but the system's, and HOME is a
 # sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-records-fresh-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -30,21 +32,31 @@ reached_signing() {
   test "$rkt_status" = 4 && rkt_says "bin/package: signing failed" && grep -q "^key source" "$RKT_HOOKS"
 }
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
-record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
+# Asked in the words the release asks it, from the app's folder as cd names it, so
+# its kept answer is the release's own.
+record="$records/trees/$(cd "$app" && git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}')/check+full"
 
 # An archive checked for this commit is there, and isn't reused.
 rkt_archive_back
 : >"$RKT_HOOKS"
-began="$(date +%s)"
+began="${EPOCHSECONDS:-$(date +%s)}"
 rkt_run "$app" "${unsigned[@]}" bin/release --fresh --dry-run
 rkt_check "--fresh: every gate runs, the record aside, and the archive is made again" \
   eval 'reached_signing && rkt_says "anything is signed: --fresh trusts no record from before, for make check" \
     && rkt_says "==> Running every other check side by side: make spec-check" && rkt_says "==> Packaging sample-tool"'
-since="$(sed -n 's/^full check of .*, since //p' "$RKT_HOOKS")"
+since=""
+while IFS= read -r line; do
+  [[ "$line" != "full check of "*", since "* ]] || since+="${since:+$'\n'}${line##*, since }"
+done <"$RKT_HOOKS"
 rkt_check "--fresh: the full check told to trust no record from before the release began" test "$since" -ge "$began"
 rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
-sed -i '' 's/^passed .*/passed 1/' "$record"
-chmod 600 "$record"
+# Written over where it is, so it keeps the mode a record is trusted by.
+said=""
+while IFS= read -r line; do
+  [[ "$line" != "passed "* ]] || line="passed 1"
+  said+="$line"$'\n'
+done <"$record"
+printf '%s' "$said" >"$record"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${unsigned[@]}" RKT_RELEASE_GATES=spec-check bin/release --fresh --dry-run
 rkt_check "--fresh, a record from long before: written anew, whichever gates the release names, and only then trusted by the package step" \

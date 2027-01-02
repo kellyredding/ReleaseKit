@@ -647,6 +647,7 @@ the_rest() {
   the_files_of() { rkd_mode="$1"; odd fixtures/; "${@:2}"; }
   awk_ends() { awk() { case "$*" in *"/paths "*) return 2 ;; esac; command awk "$@"; }; }
   covered_gone() { awk() { case "$*" in *asked*) rm -f "${rkd_work:?}"/covered.* ;; esac; command awk "$@"; }; }
+  found_gone() { eval "real_$(declare -f rkd_report)"; rkd_report() { rm -f "${rkd_work:?}/found"; real_rkd_report; }; }
   at_a_start=('/fixtures/' '^/fixtures/' 'none/|/fixtures/' '(none/|/fixtures/)' '(?i)/fixtures/' '(a|b)/|/fixtures/')
   unread=('fixtures(' $'fixtures\\' '*.kt' 'fixtures/a\n' $'fixtures/\nlib/' 'a{,2}' '[é]/')
   # Says each pattern that is none, in place of ending at the first.
@@ -669,6 +670,7 @@ the_rest() {
     again paths-0 the_files_of --file rg_ends 0 '*/paths'
     again names the_files_of "" awk_ends
     again gone the_files_of --file covered_gone
+    again lost eval 'only_emails; found_gone'
     again pattern odd "" 'a('
     again files odd 'fixtures('
     i=0
@@ -703,7 +705,7 @@ the_rest() {
   mkdir -p "$lone/fixtures" "$lone/docs/fixtures" "$lone/zebrafish"
   if [ -n "$all" ]; then
     script="$lone/tries"
-    script_at "$script" "$listing" "$(declare -f again only_emails odd rg_ends a_list no_list named_list the_files_of awk_ends covered_gone say_each try_each)" \
+    script_at "$script" "$listing" "$(declare -f again only_emails odd rg_ends a_list no_list named_list the_files_of awk_ends covered_gone found_gone say_each try_each)" \
       "at_a_start=($(printf '%q ' "${at_a_start[@]}")) unread=($(printf '%q ' "${unread[@]}"))" \
       'rk_disclosure_kinds() { try_each; }'
     printf '%s\n' "$mail" 'example@example.com' 'a zebrafish' >"$lone/mail"
@@ -724,6 +726,7 @@ the_rest() {
     rkt_check "...with exit 0, in any other mode" refused paths-0 'the search for "the files of odd"'
     rkt_check "...and an awk that does" refused names "the files' names couldn't be read"
     rkt_check "...and what they matched, gone" refused gone "what was found couldn't be placed"
+    rkt_check "...and a list of finds that isn't there, never taken for one with none" refused lost "what was found couldn't be placed"
     rkt_check "a kind that is no pattern, by its name" refused pattern 'the pattern for "odd" isn'"'"'t one rg can search for'
     rkt_check "...or its files' is none" refused files '"odd"'"'"'s pattern for files isn'"'"'t one rg can search for'
     for i in "${!at_a_start[@]}"; do

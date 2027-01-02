@@ -968,6 +968,9 @@ rkd_find() {
 # The finds, kind by kind, each place once. A name that is a find, of any kind,
 # is shown as its number everywhere.
 rkd_report() {
+  # No finds, nothing to say but the mark: a search that couldn't be made has
+  # refused by now. A list of finds that isn't there is still awk's to refuse.
+  [ ! -f "$rkd_work/found" ] || [ -s "$rkd_work/found" ] || { printf '%s\n' "$rkd_end"; return 0; }
   awk -F'\037' -v out="$rkd_work" -v lines="$rkd_lines" -v lookup="$rkd_lookup" -v ref_lookup="$rkd_ref_lookup" -v edited="$rkd_edited" -v end="$rkd_end" '
     # Whether covered.N holds a name, from any folder in it. A file of either
     # kind cut short is no answer.

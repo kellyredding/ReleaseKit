@@ -8,9 +8,8 @@
 #
 # One check is 10 to 30 programs, so one holds many cases, each a line or a file of
 # its own, and what no case names fails it. Its small tools are functions
-# (lib/in-shell.sh), but in the first. All of it is under macOS's /bin/bash, in two
-# jobs side by side: what is found in a repository, and the rest (RKT_HALF=rest).
-# Under the bash running it, one check of each kind, for what could differ there.
+# (lib/in-shell.sh), but in the first. All of it is under the bash running it, in
+# two jobs side by side: what is found in a repository, and the rest (RKT_HALF=rest).
 set -euo pipefail
 # Every bash started from here would run the file this names first.
 unset BASH_ENV
@@ -21,11 +20,13 @@ trap 'chmod -R u+rwX "${rkt_tmp:?}"; command rm -rf "${rkt_tmp:?}"; rkt_exit_gua
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
-rkt_halves disclosure-spec rest
-rkt_half_setup
-shell="${rkt_shells[0]}"
-all=1
-[ "$shell" = /bin/bash ] || all=""
+if [ -z "${RKT_HALF:-}" ]; then
+  status=0
+  rkt_jobs disclosure-spec "rest|RKT_HALF=rest|$rkt_root/test/disclosure-spec" \
+    "repository|RKT_HALF=repository|$rkt_root/test/disclosure-spec" || status=$?
+  exit "$status"
+fi
+shell="$BASH"
 # shellcheck source=SCRIPTDIR/lib/disclosure-setup.sh
 . "$here/lib/disclosure-setup.sh"
 
@@ -219,9 +220,9 @@ found_by_hand() {
 }
 # What a tree, a commit, a landing, a push and a whole history hold.
 in_a_repository() {
-  [ -z "$all" ] || found_by_hand
+  found_by_hand
   usual_list
-  [ -z "$all" ] || rkt_check "nothing in the script itself stands before an @, or reads as a .local name or a home folder, where an older check of an app's would find one" \
+  rkt_check "nothing in the script itself stands before an @, or reads as a .local name or a home folder, where an older check of an app's would find one" \
     eval '! grep -qE "[A-Za-z0-9._%+-]@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|[A-Za-z0-9-]+\\.local([^A-Za-z0-9_]|\$)|/(Users|home)/[A-Za-z0-9._-]+" "$rkt_root/scripts/disclosure-core.sh"'
 
   echo "disclosure: a kind for some files"
@@ -293,32 +294,30 @@ in_a_repository() {
     rkt_check "a line that starts with #" hits "$(listed 3)|${1:-}the message:30"
   }
 
-  if [ -n "$all" ]; then
-    # Taken into the commit before, so git amends it: an index of git's own.
-    put a zebrafish; put b fine; put c zebrafish; put 'b b' fine; put zebrafish-2 fine; put $'two\n'"$q" fine; put 0-loose fine
-    echo zebrafish >"$rkt_tmp/outside"
-    ln -s ../outside "$app/link"
-    git -C "$app" add a b c 'b b' zebrafish-2 link $'two\n'"$q"
-    put a fine; put b zebrafish; rm -f "${app:?}/c"
-    commits hooks --amend --no-edit
-    by_name "$app"
-    rkt_check "a word staged into an amend, then edited out: refused" hits "$(listed 3)|a:1"
-    rkt_check "a word staged, then deleted: refused" hits "$(listed 3)|c:1"
-    rkt_check "a staged name that is a find: given by its number" hits "$(listed 3)|<zebrafish-2>: its name"
-    rkt_check "an address in a name with a line break: found, the file given by number" hits "network address|<\"two\\n$q\">: its name"
-    rkt_check "a word on disk that isn't staged, and a staged link's file: not read" eval 'no_more && rkt_says "looked at 7 files, as staged"'
-    with='git() { case "$*" in *--patch*) command git "$@" | while IFS= read -r line; do [ "$line" = "diff --git b b b b" ] || printf "%s\n" "$line"; done ;; *) command git "$@" ;; esac; }' \
-      look --staged
-    rkt_check "fewer files read than git lists: refused" refuses "git lists 7 files and 6 were read"
-    git -C "$app" reset -q --hard
-    put b fine
-    git -C "$app" add b
-    put b zebrafish
-    commits hooks -m "a plain one"
-    rkt_check "a word on disk that isn't staged: committed without it" eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files, as staged"'
-    rkt_check "...by 14 programs at most" at_most 14
-    rkt_check "...and its message by 13" at_most 13 2
-  fi
+  # Taken into the commit before, so git amends it: an index of git's own.
+  put a zebrafish; put b fine; put c zebrafish; put 'b b' fine; put zebrafish-2 fine; put $'two\n'"$q" fine; put 0-loose fine
+  echo zebrafish >"$rkt_tmp/outside"
+  ln -s ../outside "$app/link"
+  git -C "$app" add a b c 'b b' zebrafish-2 link $'two\n'"$q"
+  put a fine; put b zebrafish; rm -f "${app:?}/c"
+  commits hooks --amend --no-edit
+  by_name "$app"
+  rkt_check "a word staged into an amend, then edited out: refused" hits "$(listed 3)|a:1"
+  rkt_check "a word staged, then deleted: refused" hits "$(listed 3)|c:1"
+  rkt_check "a staged name that is a find: given by its number" hits "$(listed 3)|<zebrafish-2>: its name"
+  rkt_check "an address in a name with a line break: found, the file given by number" hits "network address|<\"two\\n$q\">: its name"
+  rkt_check "a word on disk that isn't staged, and a staged link's file: not read" eval 'no_more && rkt_says "looked at 7 files, as staged"'
+  with='git() { case "$*" in *--patch*) command git "$@" | while IFS= read -r line; do [ "$line" = "diff --git b b b b" ] || printf "%s\n" "$line"; done ;; *) command git "$@" ;; esac; }' \
+    look --staged
+  rkt_check "fewer files read than git lists: refused" refuses "git lists 7 files and 6 were read"
+  git -C "$app" reset -q --hard
+  put b fine
+  git -C "$app" add b
+  put b zebrafish
+  commits hooks -m "a plain one"
+  rkt_check "a word on disk that isn't staged: committed without it" eval 'test "$rkt_status" = 0 && rkt_says "looked at 1 files, as staged"'
+  rkt_check "...by 14 programs at most" at_most 14
+  rkt_check "...and its message by 13" at_most 13 2
   commits hooks --allow-empty -m "$message"
   rkt_check "nothing staged: on to the message" rkt_says "looked at 0 files, as staged"
   in_message
@@ -341,16 +340,14 @@ in_a_repository() {
     hits "$(listed 3)|<zebrafish>:1" "$(listed 3)|<zebrafish-new>: its name"
   rkt_check "...and not what is staged or changed beside them" no_more
 
-  if [ -n "$all" ]; then
-    repo_at "$rkt_tmp/new" "$listing" "$two_kinds"
-    put a fine; put zebrafish-3 fine
-    git -C "$app" add -A
-    put a zebrafish
-    commits hooks -am "one"
-    by_name "$app"
-    rkt_check "a repository's first commit, by git commit -a: what it takes is what is read" \
-      finds "$(listed 3)|a:1" "$(listed 3)|<zebrafish-3>: its name"
-  fi
+  repo_at "$rkt_tmp/new" "$listing" "$two_kinds"
+  put a fine; put zebrafish-3 fine
+  git -C "$app" add -A
+  put a zebrafish
+  commits hooks -am "one"
+  by_name "$app"
+  rkt_check "a repository's first commit, by git commit -a: what it takes is what is read" \
+    finds "$(listed 3)|a:1" "$(listed 3)|<zebrafish-3>: its name"
 
   app="$rkt_tmp/commits"
   git -C "$app" rm -q zebrafish
@@ -360,14 +357,12 @@ in_a_repository() {
   on "the message"
   rkt_check "...and git's comment of a file with such a name taken out, saying how to have none" \
     eval '[[ "$lines" =~ ^\ 3\ [0-9]+\ $ ]] && no_more && rkt_says "git commit -m has none"'
-  if [ -n "$all" ]; then
-    GIT_EDITOR="$rkt_tmp/editor" commits message-hook --no-verify
-    rkt_check "...which git does keep" eval '[[ "$(git -C "$app" log -1 --format=%B)" == *"a zebrafish"* ]]'
-    git -C "$app" rm -q long
-    echo "fix: a" >"$rkt_tmp/typed"
-    GIT_EDITOR="$rkt_tmp/editor" commits message-hook -v
-    rkt_check "git commit -v, taking 20000 listed words out: committed" eval 'test "$rkt_status" = 0 && rkt_says "looked at the commit'"'"'s message"'
-  fi
+  GIT_EDITOR="$rkt_tmp/editor" commits message-hook --no-verify
+  rkt_check "...which git does keep" eval '[[ "$(git -C "$app" log -1 --format=%B)" == *"a zebrafish"* ]]'
+  git -C "$app" rm -q long
+  echo "fix: a" >"$rkt_tmp/typed"
+  GIT_EDITOR="$rkt_tmp/editor" commits message-hook -v
+  rkt_check "git commit -v, taking 20000 listed words out: committed" eval 'test "$rkt_status" = 0 && rkt_says "looked at the commit'"'"'s message"'
 
   echo "disclosure: what git keeps under a cut line, and what it passes over"
 
@@ -383,12 +378,10 @@ in_a_repository() {
   rkt_check "...and a diff that isn't next" hits "$(listed 3)|the message:8" "$(listed 3)|the message:10"
   rkt_check "a cut line with another mark than git's: read on" hits "$(listed 3)|the message:13"
   rkt_check "commit -v's diff, under a cut line typed before git's: not read" no_more
-  if [ -n "$all" ]; then
-    typed "$(marked ';')" "# $cut" "${diff[@]}" "; $cut" '; a' "${diff[@]}"
-    rkt_check "with another mark set, that one is git's and # isn't" finds "$(listed 3)|the message:4"
-    typed "$(marked auto)" "# $cut" "${diff[@]}"
-    rkt_check "...and with \"auto\", which only git can tell: read on" finds "$(listed 3)|the message:4"
-  fi
+  typed "$(marked ';')" "# $cut" "${diff[@]}" "; $cut" '; a' "${diff[@]}"
+  rkt_check "with another mark set, that one is git's and # isn't" finds "$(listed 3)|the message:4"
+  typed "$(marked auto)" "# $cut" "${diff[@]}"
+  rkt_check "...and with \"auto\", which only git can tell: read on" finds "$(listed 3)|the message:4"
 
   echo "disclosure: each commit of a landing, a push, and a whole history"
 
@@ -465,38 +458,33 @@ in_a_repository() {
   mkdir "$app/.git/refs/replace"
   echo "${shas[14]}" >"$app/.git/refs/replace/${shas[15]}"
   echo "${shas[17]} ${shas[15]}" >"$app/.git/info/grafts"
-  revisions=(main ^start)
+  revisions=(main ^start merged)
   echo "${shas[1]}" >"$app/.git/refs/heads/start"
-  [ -z "$all" ] || revisions+=(merged)
   look --commits "${revisions[@]}"
   in_history
-  if [ -n "$all" ]; then
-    rkt_check "a merge: what it adds itself" hits "$(listed 3)|${ids[4]} merged:1"
-    rkt_check "...and its own binary, by its bytes or by .gitattributes: read whole, by its lines" \
-      hits "$(listed 3)|${ids[4]} x.lock:2" "$(listed 3)|${ids[4]} bytes:1" "$(listed 3)|${ids[4]} link.lock:1"
-    rkt_check "...saying how much it looked at, a file that became a link one file" rkt_says "looked at 16 commits, 16 messages, 28 changed files"
-  fi
+  rkt_check "a merge: what it adds itself" hits "$(listed 3)|${ids[4]} merged:1"
+  rkt_check "...and its own binary, by its bytes or by .gitattributes: read whole, by its lines" \
+    hits "$(listed 3)|${ids[4]} x.lock:2" "$(listed 3)|${ids[4]} bytes:1" "$(listed 3)|${ids[4]} link.lock:1"
+  rkt_check "...saying how much it looked at, a file that became a link one file" rkt_says "looked at 16 commits, 16 messages, 28 changed files"
   rkt_check "...nothing else: a commit replaced by git replace, or left out by a graft, counted, and none before the range" no_more
   rm -rf "${app:?}/.git/refs/replace" "${app:?}/.git/info/grafts"
 
-  if [ -n "$all" ]; then
-    with='PATH="$rkt_tmp/broken:$PATH"; git() { "$real_git" "$@"; }; real_git='"$(type -P git)" look --commits "${shas[4]}^!"
-    rkt_check "a merge's binary git can't give the whole of: refused" refuses "couldn't be read"
-    look --commits "HEAD..HEAD"
-    rkt_check "no commit at all: refused, not clean" refuses "git lists no commits"
-    # Where RK_NO_PRIVATE_LIST counts, it is refused with the list there.
-    with="export RK_NO_PRIVATE_LIST=1" look --commits "main..nowhere"
-    rkt_check "a revision git doesn't know: refused, RK_NO_PRIVATE_LIST counting for nothing there" refuses "couldn't be read"
-    with='git() { local one; case "$*" in *--patch*) IFS= read -r one; command git "$@" <<<"$one" ;; *) command git "$@" ;; esac; }' \
-      look --commits "plain~2..plain"
-    rkt_check "fewer commits read than git counts: refused" refuses "git lists 2 commits and 1 were read"
-    with='git() { case "$*" in *--patch*) command git "$@" | while IFS= read -r line; do printf "%s\n" "${line/%message/none}"; done ;; *) command git "$@" ;; esac; }' \
-      look --commits "plain~2..plain"
-    rkt_check "...or fewer messages" refuses "git lists 2 messages and 0 were read"
-    look --commits plain~10..plain
-    rkt_check "ten commits with nothing to find: clean" eval 'clean && rkt_says "looked at 10 commits, 10 messages, 10 changed files"'
-    rkt_check "...by 28 programs at most" at_most 28
-  fi
+  with='PATH="$rkt_tmp/broken:$PATH"; git() { "$real_git" "$@"; }; real_git='"$(type -P git)" look --commits "${shas[4]}^!"
+  rkt_check "a merge's binary git can't give the whole of: refused" refuses "couldn't be read"
+  look --commits "HEAD..HEAD"
+  rkt_check "no commit at all: refused, not clean" refuses "git lists no commits"
+  # Where RK_NO_PRIVATE_LIST counts, it is refused with the list there.
+  with="export RK_NO_PRIVATE_LIST=1" look --commits "main..nowhere"
+  rkt_check "a revision git doesn't know: refused, RK_NO_PRIVATE_LIST counting for nothing there" refuses "couldn't be read"
+  with='git() { local one; case "$*" in *--patch*) IFS= read -r one; command git "$@" <<<"$one" ;; *) command git "$@" ;; esac; }' \
+    look --commits "plain~2..plain"
+  rkt_check "fewer commits read than git counts: refused" refuses "git lists 2 commits and 1 were read"
+  with='git() { case "$*" in *--patch*) command git "$@" | while IFS= read -r line; do printf "%s\n" "${line/%message/none}"; done ;; *) command git "$@" ;; esac; }' \
+    look --commits "plain~2..plain"
+  rkt_check "...or fewer messages" refuses "git lists 2 messages and 0 were read"
+  look --commits plain~10..plain
+  rkt_check "ten commits with nothing to find: clean" eval 'clean && rkt_says "looked at 10 commits, 10 messages, 10 changed files"'
+  rkt_check "...by 28 programs at most" at_most 28
 
   printf '[remote "origin"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n' "$rkt_tmp/origin.git" >>"$app/.git/config"
   echo "${shas[17]}" >"$app/.git/refs/heads/zebrafish"
@@ -519,15 +507,13 @@ in_a_repository() {
   # Usage: told REMOTE LINE: the check as git's pre-push starts it, told of one ref.
   told() { echo "$2" >"$rkt_tmp/refs"; with='exec <"$rkt_tmp/refs"; export RK_NO_PRIVATE_LIST='"${waive:-}" look --push "$1"; }
   zeros=0000000000000000000000000000000000000000
-  if [ -n "$all" ]; then
-    pushes main:refs/heads/fine
-    rkt_check "a branch of commits already there, which aren't read again: pushed" \
-      eval 'test "$rkt_status" = 0 && rkt_says "looked at 0 commits, 0 messages, 0 changed files, 1 branches"'
-    waive=1 told "$rkt_tmp/origin.git" "refs/heads/main ${shas[17]} refs/heads/fine $zeros"
-    rkt_check "a push to an address: refused, saying to push by name, and not the address" \
-      eval 'refuses "push to a remote by its name" && rkt_not_says "$rkt_tmp"'
-    rm -f "${app:?}/.git/refs/remotes/origin/fine"
-  fi
+  pushes main:refs/heads/fine
+  rkt_check "a branch of commits already there, which aren't read again: pushed" \
+    eval 'test "$rkt_status" = 0 && rkt_says "looked at 0 commits, 0 messages, 0 changed files, 1 branches"'
+  waive=1 told "$rkt_tmp/origin.git" "refs/heads/main ${shas[17]} refs/heads/fine $zeros"
+  rkt_check "a push to an address: refused, saying to push by name, and not the address" \
+    eval 'refuses "push to a remote by its name" && rkt_not_says "$rkt_tmp"'
+  rm -f "${app:?}/.git/refs/remotes/origin/fine"
   told origin "(delete) $zeros refs/heads/fine ${shas[17]}"
   rkt_check "a deletion: pushed" eval 'test "$rkt_status" = 0 && rkt_says "nothing but deletions"'
 
@@ -545,70 +531,68 @@ the_rest() {
   echo "disclosure: refused, never clean"
 
   repo_at "$rkt_tmp/refused" "$listing" "$two_kinds"
-  if [ -n "$all" ]; then
-    path=/usr/bin:/bin with='unset -f rg' look
-    rkt_check "no rg" refuses "ripgrep (rg) isn't installed"
-    for mode in "" --staged "--message $script"; do
-      # shellcheck disable=SC2086 # a mode and its argument
-      with="export RK_NO_PRIVATE_LIST=1" look $mode
-      rkt_check "RK_NO_PRIVATE_LIST where every list is${mode:+, ${mode%% *}}: counts there, and is refused" refuses "every list is here: unset it"
-    done
+  path=/usr/bin:/bin with='unset -f rg' look
+  rkt_check "no rg" refuses "ripgrep (rg) isn't installed"
+  for mode in "" --staged "--message $script"; do
+    # shellcheck disable=SC2086 # a mode and its argument
+    with="export RK_NO_PRIVATE_LIST=1" look $mode
+    rkt_check "RK_NO_PRIVATE_LIST where every list is${mode:+, ${mode%% *}}: counts there, and is refused" refuses "every list is here: unset it"
+  done
+  look
+  rkt_check "a repository with no files" refuses "git lists no files"
+  (umask 777; : >"$app/a")
+  look
+  rkt_check "a file that can't be read" refuses "a file here couldn't be read"
+  rm -f "${app:?}/a"
+  put zebrafish/new 'zebrafish'
+  chmod 000 "$app/zebrafish"
+  look
+  rkt_check "a folder of new files that can't be opened: refused, not named" \
+    eval 'refuses "a folder here, or a file in one, couldn'"'"'t be read" && rkt_not_says zebrafish'
+  chmod 755 "$app/zebrafish"
+  git -C "$app" add zebrafish
+  put zebrafish/new 'a zebrafish'
+  for mode in 000 444; do
+    chmod "$mode" "$app/zebrafish"
     look
-    rkt_check "a repository with no files" refuses "git lists no files"
-    (umask 777; : >"$app/a")
-    look
-    rkt_check "a file that can't be read" refuses "a file here couldn't be read"
-    rm -f "${app:?}/a"
-    put zebrafish/new 'zebrafish'
-    chmod 000 "$app/zebrafish"
-    look
-    rkt_check "a folder of new files that can't be opened: refused, not named" \
+    rkt_check "...and one of mode $mode, with a file changed since: the same" \
       eval 'refuses "a folder here, or a file in one, couldn'"'"'t be read" && rkt_not_says zebrafish'
-    chmod 755 "$app/zebrafish"
-    git -C "$app" add zebrafish
-    put zebrafish/new 'a zebrafish'
-    for mode in 000 444; do
-      chmod "$mode" "$app/zebrafish"
-      look
-      rkt_check "...and one of mode $mode, with a file changed since: the same" \
-        eval 'refuses "a folder here, or a file in one, couldn'"'"'t be read" && rkt_not_says zebrafish'
-    done
-    chmod 755 "$app/zebrafish"
-    git -C "$app" commit -qm "in"
-    with="export GIT_DIR=$rkt_tmp/elsewhere/.git" look
-    rkt_check "git told to work on another" refuses "git is working on another repository"
-    echo 'not an index' >"$app/.git/index"
-    with="export RK_NO_PRIVATE_LIST=1" look --release
-    rkt_check "a broken git index: refused, RK_NO_PRIVATE_LIST counting for nothing at a release" refuses "couldn't be read"
-    look --staged
-    rkt_check "...and with --staged" refuses "couldn't be read"
-    mkdir -p "$app/.git/refs/remotes/origin"
-    echo zebrafish >"$app/.git/refs/remotes/origin/zebrafish"
-    look --history
-    rkt_check "a history with a branch that is broken, which git passes over: refused, not named" \
-      eval 'refuses "a branch or tag here is broken" && rkt_not_says zebrafish'
-    cp "$app/.git/refs/heads/main" "$app/.git/shallow"
-    with="export RK_NO_PRIVATE_LIST=1" look --history
-    rkt_check "a shallow clone: refused, RK_NO_PRIVATE_LIST counting for nothing there" refuses "this clone is shallow"
-    mkdir -p "$rkt_tmp/no-git/scripts"
-    script="$rkt_tmp/no-git/scripts/check-disclosure.sh"
-    script_at "$script" "$two_kinds"
-    look
-    rkt_check "in no repository" refuses "it isn't in a git repository"
+  done
+  chmod 755 "$app/zebrafish"
+  git -C "$app" commit -qm "in"
+  with="export GIT_DIR=$rkt_tmp/elsewhere/.git" look
+  rkt_check "git told to work on another" refuses "git is working on another repository"
+  echo 'not an index' >"$app/.git/index"
+  with="export RK_NO_PRIVATE_LIST=1" look --release
+  rkt_check "a broken git index: refused, RK_NO_PRIVATE_LIST counting for nothing at a release" refuses "couldn't be read"
+  look --staged
+  rkt_check "...and with --staged" refuses "couldn't be read"
+  mkdir -p "$app/.git/refs/remotes/origin"
+  echo zebrafish >"$app/.git/refs/remotes/origin/zebrafish"
+  look --history
+  rkt_check "a history with a branch that is broken, which git passes over: refused, not named" \
+    eval 'refuses "a branch or tag here is broken" && rkt_not_says zebrafish'
+  cp "$app/.git/refs/heads/main" "$app/.git/shallow"
+  with="export RK_NO_PRIVATE_LIST=1" look --history
+  rkt_check "a shallow clone: refused, RK_NO_PRIVATE_LIST counting for nothing there" refuses "this clone is shallow"
+  mkdir -p "$rkt_tmp/no-git/scripts"
+  script="$rkt_tmp/no-git/scripts/check-disclosure.sh"
+  script_at "$script" "$two_kinds"
+  look
+  rkt_check "in no repository" refuses "it isn't in a git repository"
 
-    # git's harmless warnings, kept as the check keeps them, and ten times the files.
-    repo_at "$rkt_tmp/small" "$two_kinds"
-    printf 'a\r\n' >"$app/a"
-    printf '[core]\n\tautocrlf = input\n' >>"$app/.git/config"
-    for i in 1 2 3 4 5 6 7 8 9 10 11; do put "f$i" fine; done
-    mkdir "$app/inside"
-    echo "gitdir: $rkt_tmp/refused/.git" >"$app/inside/.git"
-    with='git() { local status=0; started git; command git "$@" || status=$?; [ -z "${rkd_said:-}" ] || printf %s "$(<"$rkd_said")" >"$rkt_tmp/warned"; return "$status"; }' look
-    rkt_check "git's harmless warnings, of line endings and of a repository inside" \
-      eval '[[ "$(<"$rkt_tmp/warned")" == *"CRLF will be replaced"*"embedded git repository"* ]]'
-    rkt_check "...stop nothing" clean
-    rkt_check "a small repository: 28 programs at most, and 2 for a kind for some files" at_most 30
-  fi
+  # git's harmless warnings, kept as the check keeps them, and ten times the files.
+  repo_at "$rkt_tmp/small" "$two_kinds"
+  printf 'a\r\n' >"$app/a"
+  printf '[core]\n\tautocrlf = input\n' >>"$app/.git/config"
+  for i in 1 2 3 4 5 6 7 8 9 10 11; do put "f$i" fine; done
+  mkdir "$app/inside"
+  echo "gitdir: $rkt_tmp/refused/.git" >"$app/inside/.git"
+  with='git() { local status=0; started git; command git "$@" || status=$?; [ -z "${rkd_said:-}" ] || printf %s "$(<"$rkd_said")" >"$rkt_tmp/warned"; return "$status"; }' look
+  rkt_check "git's harmless warnings, of line endings and of a repository inside" \
+    eval '[[ "$(<"$rkt_tmp/warned")" == *"CRLF will be replaced"*"embedded git repository"* ]]'
+  rkt_check "...stop nothing" clean
+  rkt_check "a small repository: 28 programs at most, and 2 for a kind for some files" at_most 30
 
   # A half is run by the check, its own shell holding all it has read, so one check
   # tries each of these on the search alone, in a shell apart.
@@ -703,62 +687,60 @@ the_rest() {
 
   lone="$rkt_tmp/lone"
   mkdir -p "$lone/fixtures" "$lone/docs/fixtures" "$lone/zebrafish"
-  if [ -n "$all" ]; then
-    script="$lone/tries"
-    script_at "$script" "$listing" "$(declare -f again only_emails odd rg_ends a_list no_list named_list the_files_of awk_ends covered_gone found_gone say_each try_each)" \
-      "at_a_start=($(printf '%q ' "${at_a_start[@]}")) unread=($(printf '%q ' "${unread[@]}"))" \
-      'rk_disclosure_kinds() { try_each; }'
-    printf '%s\n' "$mail" 'example@example.com' 'a zebrafish' >"$lone/mail"
-    printf '%s\n' 'http://host' >"$lone/fixtures/a"
-    put_list zebrafish 'allowed: a zebrafish'
-    look --file "$lone/mail" "$lone/fixtures/a"
-    rkt_check "(the check those searches are made in, where a list allows all it finds: clean)" clean
-    for ends in 1 0; do
-      rkt_check "an rg that only does: exit $ends" refused "dead-$ends" "nothing is proved clean"
-      rkt_check "...at what a kind allows, with exit $ends" refused "allows-$ends" 'what "email address" allows couldn'"'"'t be told'
-    done
-    rkt_check "an rg that breaks at one search" refused first 'the search for "anything private"'
-    rkt_check "...and at what a list allows" refused longest 'the search for "what the lists allow"'
-    rkt_check "...at one kind's own search" refused kind 'the search for "email address"'
-    rkt_check "...at the search for every listed word at once" refused lists 'the search for "the private lists"'
-    rkt_check "...at one listed word's own search" refused word 'the search for "the private lists"'
-    rkt_check "an rg that breaks at the files' names, with exit 1, by hand" refused paths-1 'the search for "the files of odd"'
-    rkt_check "...with exit 0, in any other mode" refused paths-0 'the search for "the files of odd"'
-    rkt_check "...and an awk that does" refused names "the files' names couldn't be read"
-    rkt_check "...and what they matched, gone" refused gone "what was found couldn't be placed"
-    rkt_check "...and a list of finds that isn't there, never taken for one with none" refused lost "what was found couldn't be placed"
-    rkt_check "a kind that is no pattern, by its name" refused pattern 'the pattern for "odd" isn'"'"'t one rg can search for'
-    rkt_check "...or its files' is none" refused files '"odd"'"'"'s pattern for files isn'"'"'t one rg can search for'
-    for i in "${!at_a_start[@]}"; do
-      rkt_check "a \"/\" at a start, ${at_a_start[i]}: refused, by its kind" refused "start-$((i + 1))" '"odd"'"'"'s pattern for files has a "/" at a start'
-    done
-    for i in "${!unread[@]}"; do
-      rkt_check "one rg can't read, $(printf %q "${unread[i]}"): refused, by its kind" \
-        said_of "$((i + 1))"
-    done
-    rkt_check "an empty list" refused no-words "~/private/bad.txt, has none in it"
-    rkt_check "a list of comments" refused comments "has none in it"
-    rkt_check "a list said to be neither words nor patterns" refused no-form "says neither words nor patterns"
-    rkt_check "...nor in any case or its own" refused no-case "says neither any-case nor exact-case"
-    rkt_check "a bad pattern beside a good one, by its line" refused beside "line 2 of the list of private words, ~/private/bad.txt, isn't a pattern rg can search for"
-    rkt_check "two that are one pattern only together" refused together "line 1 of the list of private words"
-    # rg quotes a pattern it can't read, which here is a private word.
-    rkt_check "the bad line beside a good one: never printed" \
-      eval '[[ "$(<"$rkt_tmp/again.beside")" != *"yak("* ]]'
-    rkt_check "...nor either of the two that are one only together" \
-      eval '[[ "$(<"$rkt_tmp/again.together")" != *"zebra("* && "$(<"$rkt_tmp/again.together")" != *"yak)"* ]]'
-    rkt_check "a list that can't be read" refused unreadable "~/private/bad.txt, can't be read"
-    rkt_check "a broken link where the list is: refused, not taken for no list" refused broken-link "~/private/bad.txt, can't be read"
-    rkt_check "a variable naming no file, whose path isn't said" \
-      eval 'refused named "the list of private words, \$SAMPLE_BAD, can'"'"'t be read" && [[ "$out" != *"$rkt_tmp"* ]]'
-    usual_list
-  fi
+  script="$lone/tries"
+  script_at "$script" "$listing" "$(declare -f again only_emails odd rg_ends a_list no_list named_list the_files_of awk_ends covered_gone found_gone say_each try_each)" \
+    "at_a_start=($(printf '%q ' "${at_a_start[@]}")) unread=($(printf '%q ' "${unread[@]}"))" \
+    'rk_disclosure_kinds() { try_each; }'
+  printf '%s\n' "$mail" 'example@example.com' 'a zebrafish' >"$lone/mail"
+  printf '%s\n' 'http://host' >"$lone/fixtures/a"
+  put_list zebrafish 'allowed: a zebrafish'
+  look --file "$lone/mail" "$lone/fixtures/a"
+  rkt_check "(the check those searches are made in, where a list allows all it finds: clean)" clean
+  for ends in 1 0; do
+    rkt_check "an rg that only does: exit $ends" refused "dead-$ends" "nothing is proved clean"
+    rkt_check "...at what a kind allows, with exit $ends" refused "allows-$ends" 'what "email address" allows couldn'"'"'t be told'
+  done
+  rkt_check "an rg that breaks at one search" refused first 'the search for "anything private"'
+  rkt_check "...and at what a list allows" refused longest 'the search for "what the lists allow"'
+  rkt_check "...at one kind's own search" refused kind 'the search for "email address"'
+  rkt_check "...at the search for every listed word at once" refused lists 'the search for "the private lists"'
+  rkt_check "...at one listed word's own search" refused word 'the search for "the private lists"'
+  rkt_check "an rg that breaks at the files' names, with exit 1, by hand" refused paths-1 'the search for "the files of odd"'
+  rkt_check "...with exit 0, in any other mode" refused paths-0 'the search for "the files of odd"'
+  rkt_check "...and an awk that does" refused names "the files' names couldn't be read"
+  rkt_check "...and what they matched, gone" refused gone "what was found couldn't be placed"
+  rkt_check "...and a list of finds that isn't there, never taken for one with none" refused lost "what was found couldn't be placed"
+  rkt_check "a kind that is no pattern, by its name" refused pattern 'the pattern for "odd" isn'"'"'t one rg can search for'
+  rkt_check "...or its files' is none" refused files '"odd"'"'"'s pattern for files isn'"'"'t one rg can search for'
+  for i in "${!at_a_start[@]}"; do
+    rkt_check "a \"/\" at a start, ${at_a_start[i]}: refused, by its kind" refused "start-$((i + 1))" '"odd"'"'"'s pattern for files has a "/" at a start'
+  done
+  for i in "${!unread[@]}"; do
+    rkt_check "one rg can't read, $(printf %q "${unread[i]}"): refused, by its kind" \
+      said_of "$((i + 1))"
+  done
+  rkt_check "an empty list" refused no-words "~/private/bad.txt, has none in it"
+  rkt_check "a list of comments" refused comments "has none in it"
+  rkt_check "a list said to be neither words nor patterns" refused no-form "says neither words nor patterns"
+  rkt_check "...nor in any case or its own" refused no-case "says neither any-case nor exact-case"
+  rkt_check "a bad pattern beside a good one, by its line" refused beside "line 2 of the list of private words, ~/private/bad.txt, isn't a pattern rg can search for"
+  rkt_check "two that are one pattern only together" refused together "line 1 of the list of private words"
+  # rg quotes a pattern it can't read, which here is a private word.
+  rkt_check "the bad line beside a good one: never printed" \
+    eval '[[ "$(<"$rkt_tmp/again.beside")" != *"yak("* ]]'
+  rkt_check "...nor either of the two that are one only together" \
+    eval '[[ "$(<"$rkt_tmp/again.together")" != *"zebra("* && "$(<"$rkt_tmp/again.together")" != *"yak)"* ]]'
+  rkt_check "a list that can't be read" refused unreadable "~/private/bad.txt, can't be read"
+  rkt_check "a broken link where the list is: refused, not taken for no list" refused broken-link "~/private/bad.txt, can't be read"
+  rkt_check "a variable naming no file, whose path isn't said" \
+    eval 'refused named "the list of private words, \$SAMPLE_BAD, can'"'"'t be read" && [[ "$out" != *"$rkt_tmp"* ]]'
+  usual_list
 
   script="$lone/partway"
   script_at "$script" 'rk_disclosure_kinds() { echo "$never_set"; }'
   echo fine >"$lone/blank"
   look --file "$lone/blank"
-  rkt_check "a half that fails partway, on every bash" refuses "it ended partway"
+  rkt_check "a half that fails partway" refuses "it ended partway"
   script="$lone/script"
   script_at "$script" "$listing" "$lone_kinds" 'rk_disclosure_advice() { echo "what the repository does"; }'
   with='rg() { return 0; }' look --file "$lone/blank"
@@ -862,37 +844,35 @@ EOF
   look --file "$lone/blank"
   rkt_check "no list: refused, and RK_NO_PRIVATE_LIST not offered with --file, where it counts for nothing" \
     eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
-  if [ -n "$all" ]; then
-    # The find is a comment that ends the message, under a cut line with no diff.
-    printf '%s\n' 'fix: a' "# $cut" "# $mail" >"$lone/mail"
-    with="export GIT_EDITOR=vi" look --message "$lone/mail"
-    rkt_check "no list and a find, in what git keeps under a cut line: the find's status, and the list said to be missing" \
-      eval 'finds "email address|the message:3" && rkt_says "Its words were not looked for." && rkt_says "what the repository does"'
-    rkt_check "...and RK_NO_PRIVATE_LIST offered where it counts" rkt_says "RK_NO_PRIVATE_LIST=1"
-    with="export RK_NO_PRIVATE_LIST=1" look --message "$lone/blank"
-    rkt_check "RK_NO_PRIVATE_LIST with no list: clean, saying the words weren't looked for" eval 'clean && rkt_says "listed word: NOT LOOKED FOR"'
-    with="export RK_NO_PRIVATE_LIST=1" look --release "$lone/blank"
-    rkt_check "...counting for nothing with --release and a file, which doesn't offer it" \
+  # The find is a comment that ends the message, under a cut line with no diff.
+  printf '%s\n' 'fix: a' "# $cut" "# $mail" >"$lone/mail"
+  with="export GIT_EDITOR=vi" look --message "$lone/mail"
+  rkt_check "no list and a find, in what git keeps under a cut line: the find's status, and the list said to be missing" \
+    eval 'finds "email address|the message:3" && rkt_says "Its words were not looked for." && rkt_says "what the repository does"'
+  rkt_check "...and RK_NO_PRIVATE_LIST offered where it counts" rkt_says "RK_NO_PRIVATE_LIST=1"
+  with="export RK_NO_PRIVATE_LIST=1" look --message "$lone/blank"
+  rkt_check "RK_NO_PRIVATE_LIST with no list: clean, saying the words weren't looked for" eval 'clean && rkt_says "listed word: NOT LOOKED FOR"'
+  with="export RK_NO_PRIVATE_LIST=1" look --release "$lone/blank"
+  rkt_check "...counting for nothing with --release and a file, which doesn't offer it" \
+    eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
+  repo_at "$rkt_tmp/listless" "$listing" "$two_kinds"
+  put a fine
+  git -C "$app" add a
+  git -C "$app" commit -qm "in"
+  mkdir -p "$app/.git/refs/remotes/origin"
+  cp "$app/.git/refs/heads/main" "$app/.git/refs/remotes/origin/main"
+  look --staged
+  rkt_check "...and with --staged: refused, and offered" \
+    eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_says "RK_NO_PRIVATE_LIST=1"'
+  git -C "$app" remote add origin nowhere
+  for args in "--commits HEAD" --history --release "--push origin"; do
+    # Told of no ref, a push ends as a deletion's before it says a list is missing.
+    # shellcheck disable=SC2086 # a mode and its argument
+    with="export RK_NO_PRIVATE_LIST=1; exec <<<'. HEAD refs/heads/main .'" look $args
+    rkt_check "...and with ${args%% *}: refused, whatever it says, and not offered" \
       eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
-    repo_at "$rkt_tmp/listless" "$listing" "$two_kinds"
-    put a fine
-    git -C "$app" add a
-    git -C "$app" commit -qm "in"
-    mkdir -p "$app/.git/refs/remotes/origin"
-    cp "$app/.git/refs/heads/main" "$app/.git/refs/remotes/origin/main"
-    look --staged
-    rkt_check "...and with --staged: refused, and offered" \
-      eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_says "RK_NO_PRIVATE_LIST=1"'
-    git -C "$app" remote add origin nowhere
-    for args in "--commits HEAD" --history --release "--push origin"; do
-      # Told of no ref, a push ends as a deletion's before it says a list is missing.
-      # shellcheck disable=SC2086 # a mode and its argument
-      with="export RK_NO_PRIVATE_LIST=1; exec <<<'. HEAD refs/heads/main .'" look $args
-      rkt_check "...and with ${args%% *}: refused, whatever it says, and not offered" \
-        eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
-    done
-    script="$lone/script"
-  fi
+  done
+  script="$lone/script"
   mv "$list.away" "$list"
 
   echo "disclosure: a lone copy, with --file"
@@ -914,8 +894,8 @@ EOF
   echo zebrafish >"$lone/500"
   echo zebrafish >"$lone/502"
   many+=("$lone/500" "$lone/blank" "$lone/502")
-  [ -z "$all" ] || look --file "${many[@]:0:500}"
-  [ -z "$all" ] || rkt_check "exactly as many files as one cat is given: read" eval 'hits "$(listed 3)|$lone/500:1" && rkt_says "looked at 500 files"'
+  look --file "${many[@]:0:500}"
+  rkt_check "exactly as many files as one cat is given: read" eval 'hits "$(listed 3)|$lone/500:1" && rkt_says "looked at 500 files"'
   look --file "${many[@]}"
   # A path it was given is the caller's own, and the word in this one is no leak.
   everything="${everything//$lone\/zebrafish\/x/}"
@@ -931,54 +911,52 @@ EOF
   rkt_check "more files at once than one cat is given, the last of each read" \
     eval 'hits "$(listed 3)|$lone/500:1" "$(listed 3)|$lone/502:1" && rkt_says "looked at 502 files"'
   rkt_check "...and nothing else" no_more
-  if [ -n "$all" ]; then
-    with='SAMPLE_WORDS="$rkt_tmp/another"' look --file "${few[@]}"
-    rkt_check "nothing to find: clean, exit 0, by 14 programs at most for eleven files" eval 'clean && at_most 14'
-    rkt_check "...by a list a variable names: said by the variable, never its path" eval 'rkt_says "on \$SAMPLE_WORDS" && rkt_not_says "$rkt_tmp"'
-    with='SAMPLE_WORDS="$rkt_tmp/another"' look --release no-end
-    rkt_check "--release with a file: that file's text, by the app's own list, whatever the variable names" finds "$(listed 3)|no-end:2"
-    with='cat() { shift 2; command cat "$@"; }' look --file no-end "$lone/blank"
-    rkt_check "fewer files read than were given: refused" refuses "2 files were given and 1 were read"
-    with="$(declare -f covered_gone); covered_gone" look --file "$lone/docs/fixtures/a"
-    rkt_check "a report that can't be made, in a check like any other: refused" refuses "what was found couldn't be placed"
-    with="export RK_NO_PRIVATE_LIST=1" look --file "$lone/blank" "$lone/nothing"
-    rkt_check "a file that isn't there: exit 2, by its number, RK_NO_PRIVATE_LIST counting for nothing" refuses "file 2 of those given can't be read"
-    mkdir -p "$rkt_tmp/elsewhere/.git/look"
-    script_at "$rkt_tmp/elsewhere/.git/look/script" "$two_kinds"
-    script="$rkt_tmp/elsewhere/.git/look/script" look
-    rkt_check "a copy in a .git, asked for a repository, which it is in no place to know: refused, never another's or clean" \
-      refuses "it isn't in a folder at the top of its repository"
-    for args in "--file" "--nope" "--message" "--staged x"; do
-      # shellcheck disable=SC2086 # words, split on purpose
-      look $args
-      rkt_check "usage, exit 2: $args" refuses "usage: check-disclosure.sh"
-    done
+  with='SAMPLE_WORDS="$rkt_tmp/another"' look --file "${few[@]}"
+  rkt_check "nothing to find: clean, exit 0, by 14 programs at most for eleven files" eval 'clean && at_most 14'
+  rkt_check "...by a list a variable names: said by the variable, never its path" eval 'rkt_says "on \$SAMPLE_WORDS" && rkt_not_says "$rkt_tmp"'
+  with='SAMPLE_WORDS="$rkt_tmp/another"' look --release no-end
+  rkt_check "--release with a file: that file's text, by the app's own list, whatever the variable names" finds "$(listed 3)|no-end:2"
+  with='cat() { shift 2; command cat "$@"; }' look --file no-end "$lone/blank"
+  rkt_check "fewer files read than were given: refused" refuses "2 files were given and 1 were read"
+  with="$(declare -f covered_gone); covered_gone" look --file "$lone/docs/fixtures/a"
+  rkt_check "a report that can't be made, in a check like any other: refused" refuses "what was found couldn't be placed"
+  with="export RK_NO_PRIVATE_LIST=1" look --file "$lone/blank" "$lone/nothing"
+  rkt_check "a file that isn't there: exit 2, by its number, RK_NO_PRIVATE_LIST counting for nothing" refuses "file 2 of those given can't be read"
+  mkdir -p "$rkt_tmp/elsewhere/.git/look"
+  script_at "$rkt_tmp/elsewhere/.git/look/script" "$two_kinds"
+  script="$rkt_tmp/elsewhere/.git/look/script" look
+  rkt_check "a copy in a .git, asked for a repository, which it is in no place to know: refused, never another's or clean" \
+    refuses "it isn't in a folder at the top of its repository"
+  for args in "--file" "--nope" "--message" "--staged x"; do
+    # shellcheck disable=SC2086 # words, split on purpose
+    look $args
+    rkt_check "usage, exit 2: $args" refuses "usage: check-disclosure.sh"
+  done
 
-    echo "disclosure: long lists, lists of patterns, and of more than one form"
+  echo "disclosure: long lists, lists of patterns, and of more than one form"
 
-    # The two found are beside each other, so finding both costs a search or two more.
-    put_list made-up-{1..48}-word disclosure made-up-{49..99}-word 'allowed: a made-up-49-word' 'allowed: fine'
-    printf '%s\n' 'a made-up-49-word' 'the made-up-49-word' 'check-disclosure-end' >"$lone/words"
-    look --file "$lone/words"
-    rkt_check "100 listed words, one of them allowed where it stands, and a line like a search's own end no excuse for one in it" \
-      finds "$(listed 50)|$lone/words:2" "$(listed 49)|$lone/words:3"
-    rkt_check "...by 36 programs at most" at_most 36
-    script="$lone/patterns"
-    script_at "$script" 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|patterns|any-case" "former name|SAMPLE_FORMER|~/private/former.txt|words|exact-case")' \
-      'rk_disclosure_kinds() { :; }'
-    put_list 'zebra.*sh' 'yak(uk)' '\bgnu\b' 'É.*t' "allowed: The Zebra of fish"
-    printf 'Wombat\n' >"$HOME/private/former.txt"
-    printf '%s\n' 'ZEBRA and fish' 'yak(uk)' 'yakuk' 'agnus' 'a gnu' 'été' 'wombat' 'Wombat' 'The Zebra of fish' 'The Zebra of fish, zebra fish' 'the zebra of fish' >"$lone/a"
-    look --file "$lone/a"
-    rkt_check "each line as a pattern and as written, a second list by its own case, and only the very words allowed" \
-      finds "$(listed 1)|$lone/a:"{1,10,11} "$(listed 2)|$lone/a:"{2,3} "$(listed 3)|$lone/a:5" "$(listed 4)|$lone/a:6" "former name (line 1 of the list)|$lone/a:8"
-    rm -f "${HOME:?}/private/former.txt"
-    echo 'ZEBRA and fish' >"$lone/a"
-    with="export RK_NO_PRIVATE_LIST=1" look --message "$lone/a"
-    rkt_check "one list here and one not: the one here is still looked for" \
-      eval 'rkt_says "former name: NOT LOOKED FOR" && finds "$(listed 1)|the message:1"'
-    usual_list
-  fi
+  # The two found are beside each other, so finding both costs a search or two more.
+  put_list made-up-{1..48}-word disclosure made-up-{49..99}-word 'allowed: a made-up-49-word' 'allowed: fine'
+  printf '%s\n' 'a made-up-49-word' 'the made-up-49-word' 'check-disclosure-end' >"$lone/words"
+  look --file "$lone/words"
+  rkt_check "100 listed words, one of them allowed where it stands, and a line like a search's own end no excuse for one in it" \
+    finds "$(listed 50)|$lone/words:2" "$(listed 49)|$lone/words:3"
+  rkt_check "...by 36 programs at most" at_most 36
+  script="$lone/patterns"
+  script_at "$script" 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|patterns|any-case" "former name|SAMPLE_FORMER|~/private/former.txt|words|exact-case")' \
+    'rk_disclosure_kinds() { :; }'
+  put_list 'zebra.*sh' 'yak(uk)' '\bgnu\b' 'É.*t' "allowed: The Zebra of fish"
+  printf 'Wombat\n' >"$HOME/private/former.txt"
+  printf '%s\n' 'ZEBRA and fish' 'yak(uk)' 'yakuk' 'agnus' 'a gnu' 'été' 'wombat' 'Wombat' 'The Zebra of fish' 'The Zebra of fish, zebra fish' 'the zebra of fish' >"$lone/a"
+  look --file "$lone/a"
+  rkt_check "each line as a pattern and as written, a second list by its own case, and only the very words allowed" \
+    finds "$(listed 1)|$lone/a:"{1,10,11} "$(listed 2)|$lone/a:"{2,3} "$(listed 3)|$lone/a:5" "$(listed 4)|$lone/a:6" "former name (line 1 of the list)|$lone/a:8"
+  rm -f "${HOME:?}/private/former.txt"
+  echo 'ZEBRA and fish' >"$lone/a"
+  with="export RK_NO_PRIVATE_LIST=1" look --message "$lone/a"
+  rkt_check "one list here and one not: the one here is still looked for" \
+    eval 'rkt_says "former name: NOT LOOKED FOR" && finds "$(listed 1)|the message:1"'
+  usual_list
 
   echo "disclosure: a release's archive"
 
@@ -1009,73 +987,71 @@ EOF
   # A list the variable names is not for a release's.
   theirs='SAMPLE_WORDS="$rkt_tmp/another"'
 
-  if [ -n "$all" ]; then
-    fill "http://$q/" "$mail" "/Users/example/x"
-    pack
-    with="$theirs" look --archive "$archive"
-    rkt_check "a clean one, an address's shape and what the app allows of homes in its program: clean, saying what was read" \
-      eval 'clean && rkt_says "looked at the archive'"'"'s 5 entries, 2 files, and what it records of them"'
-    mv "$list" "$list.away"
-    with="export RK_NO_PRIVATE_LIST=1" look --archive "$archive"
-    mv "$list.away" "$list"
-    rkt_check "no list on the machine: refused, whatever RK_NO_PRIVATE_LIST says, and not offered it" \
-      eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
+  fill "http://$q/" "$mail" "/Users/example/x"
+  pack
+  with="$theirs" look --archive "$archive"
+  rkt_check "a clean one, an address's shape and what the app allows of homes in its program: clean, saying what was read" \
+    eval 'clean && rkt_says "looked at the archive'"'"'s 5 entries, 2 files, and what it records of them"'
+  mv "$list" "$list.away"
+  with="export RK_NO_PRIVATE_LIST=1" look --archive "$archive"
+  mv "$list.away" "$list"
+  rkt_check "no list on the machine: refused, whatever RK_NO_PRIVATE_LIST says, and not offered it" \
+    eval 'refuses "there'"'"'s no list of private words at ~/private/words.txt" && rkt_not_says RK_NO_PRIVATE_LIST'
 
-    # A line of 5000 bytes is read in pieces of 313, so one of these ends at each
-    # letter of the words: one that is UTF-16, and two parted by a NUL. Then the zeros.
-    fill 'a zebrafish' "http://$q/" "$mail" "/Users/example/x" "/Users/""$me/kit"
-    # And each bad archive, which needs no package: what is left of a good one.
-    /usr/bin/perl -MIO::Compress::Gzip=gzip -MIO::Uncompress::Gunzip=gunzip -e 'my ($tool, $good, $out) = @ARGV;
-      open my $to, ">>", $tool or die;
-      for my $i (1 .. 20) { for my $word (join("\0", split //, "zebrafish"), "fennec\0gmbh") {
-        my $line = "\0" x (295 + $i) . $word; print $to $line, "\0" x (5000 - length $line), "\n" } }
-      print $to "\0" x 300000, "zebrafish\n"; close $to or die;
-      gunzip $good => \my $tar or die;
-      my %bad = ("cut-1100" => substr($tar, 0, 1100), "cut-1536" => substr($tar, 0, 1536), more => $tar . "zebrafish\n", none => "\0" x 1024);
-      gzip \$bad{$_} => "$out/$_.tar.gz" or die for keys %bad;
-      open my $in, "<:raw", $good or die; read $in, my $part, 200;
-      open my $cut, ">:raw", "$out/cut.tar.gz" or die; print $cut $part; close $cut or die' "$pkg/bin/tool" "$archive" "$rkt_tmp"
-    mv "$pkg/VERSION" "$pkg/zebrafish-1"
-    ln -s ../zebrafish/x "$pkg/to"
-    ln -s fennec-gmbh "$pkg/two"
-    mkdir -p "$pkg/$long"
-    echo fine >"$pkg/$long/$long-zebrafish"
-    echo fine >"$pkg/noted"
-    xattr -w com.example.note zebrafish "$pkg/noted"
-    pack --xattrs
-    # MEASURED as rkd_read has it: gsub takes time by the square of what it is handed.
-    with="$theirs"'
-      unset -f tr
-      awk() {
-        local args=() arg call="gsub(/\\001/, instead, line)"
-        for arg in "$@"; do
-          case "$arg" in *"$call"*) arg="${arg%%"$call"*}noted(line) + $call${arg#*"$call"} function noted(text) { print length(text) >>\"$rkt_tmp/noted\"; return 0 }" ;; esac
-          args+=("$arg")
-        done
-        command awk "${args[@]}"
-      }' look --archive "$archive"
-    rkt_check "the command for a file's number, as it is for an archive" rkt_says "  COPYFILE_DISABLE=1 tar -tzf ARCHIVE | sed -n Np"
-    by_name "$rkt_tmp" "$archive"
-    rkt_check "a listed word in a program, by the app's own list, whatever the variable names" hits "$(listed 3)|sample/bin/tool:2"
-    rkt_check "a home folder in a program" hits "home folder|sample/bin/tool:6"
-    rkt_check "...a word wherever in a long line of zeros it stands, UTF-16 or parted by a zero" \
-      hits "$(listed 3)|sample/bin/tool:"{7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45} \
-      "$(listed 4)|sample/bin/tool:"{8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46}
-    most=0
-    while read -r length; do [ "$length" -le "$most" ] || most="$length"; done <"$rkt_tmp/noted"
-    rkt_check "...and after a long run of them, read a little at a time, never as one line" \
-      eval 'hits "$(listed 3)|sample/bin/tool:47" && test "$most" -gt 0 && test "$most" -le 4096'
-    rkt_check "...in a file's name: given by its number" hits "$(listed 3)|<sample/zebrafish-1>: its name"
-    rkt_check "...in a link's target" hits "$(listed 3)|what is recorded of the entries:$(number_of sample/to)"
-    rkt_check "...one of two words, with a dash between them there" hits "$(listed 4)|what is recorded of the entries:$(number_of sample/two)"
-    rkt_check "...at the end of a path too long for a file's own record" hits "$(listed 3)|<sample/$long/$long-zebrafish>: its name"
-    rkt_check "...and in a file's attribute, and the name of such a record" \
-      hits "$(listed 3)|what is recorded of the entries:$(number_of sample/noted)" "$(listed 3)|what is recorded of the entries:$(number_of sample/zebrafish-1)"
-    records="${found#*"$extra|"}"
-    records="${records%%$'\n'*}"
-    rkt_check "...which is an extra record" hits "$extra|$records"
-    rkt_check "...and nothing else" no_more
-  fi
+  # A line of 5000 bytes is read in pieces of 313, so one of these ends at each
+  # letter of the words: one that is UTF-16, and two parted by a NUL. Then the zeros.
+  fill 'a zebrafish' "http://$q/" "$mail" "/Users/example/x" "/Users/""$me/kit"
+  # And each bad archive, which needs no package: what is left of a good one.
+  /usr/bin/perl -MIO::Compress::Gzip=gzip -MIO::Uncompress::Gunzip=gunzip -e 'my ($tool, $good, $out) = @ARGV;
+    open my $to, ">>", $tool or die;
+    for my $i (1 .. 20) { for my $word (join("\0", split //, "zebrafish"), "fennec\0gmbh") {
+      my $line = "\0" x (295 + $i) . $word; print $to $line, "\0" x (5000 - length $line), "\n" } }
+    print $to "\0" x 300000, "zebrafish\n"; close $to or die;
+    gunzip $good => \my $tar or die;
+    my %bad = ("cut-1100" => substr($tar, 0, 1100), "cut-1536" => substr($tar, 0, 1536), more => $tar . "zebrafish\n", none => "\0" x 1024);
+    gzip \$bad{$_} => "$out/$_.tar.gz" or die for keys %bad;
+    open my $in, "<:raw", $good or die; read $in, my $part, 200;
+    open my $cut, ">:raw", "$out/cut.tar.gz" or die; print $cut $part; close $cut or die' "$pkg/bin/tool" "$archive" "$rkt_tmp"
+  mv "$pkg/VERSION" "$pkg/zebrafish-1"
+  ln -s ../zebrafish/x "$pkg/to"
+  ln -s fennec-gmbh "$pkg/two"
+  mkdir -p "$pkg/$long"
+  echo fine >"$pkg/$long/$long-zebrafish"
+  echo fine >"$pkg/noted"
+  xattr -w com.example.note zebrafish "$pkg/noted"
+  pack --xattrs
+  # MEASURED as rkd_read has it: gsub takes time by the square of what it is handed.
+  with="$theirs"'
+    unset -f tr
+    awk() {
+      local args=() arg call="gsub(/\\001/, instead, line)"
+      for arg in "$@"; do
+        case "$arg" in *"$call"*) arg="${arg%%"$call"*}noted(line) + $call${arg#*"$call"} function noted(text) { print length(text) >>\"$rkt_tmp/noted\"; return 0 }" ;; esac
+        args+=("$arg")
+      done
+      command awk "${args[@]}"
+    }' look --archive "$archive"
+  rkt_check "the command for a file's number, as it is for an archive" rkt_says "  COPYFILE_DISABLE=1 tar -tzf ARCHIVE | sed -n Np"
+  by_name "$rkt_tmp" "$archive"
+  rkt_check "a listed word in a program, by the app's own list, whatever the variable names" hits "$(listed 3)|sample/bin/tool:2"
+  rkt_check "a home folder in a program" hits "home folder|sample/bin/tool:6"
+  rkt_check "...a word wherever in a long line of zeros it stands, UTF-16 or parted by a zero" \
+    hits "$(listed 3)|sample/bin/tool:"{7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45} \
+    "$(listed 4)|sample/bin/tool:"{8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46}
+  most=0
+  while read -r length; do [ "$length" -le "$most" ] || most="$length"; done <"$rkt_tmp/noted"
+  rkt_check "...and after a long run of them, read a little at a time, never as one line" \
+    eval 'hits "$(listed 3)|sample/bin/tool:47" && test "$most" -gt 0 && test "$most" -le 4096'
+  rkt_check "...in a file's name: given by its number" hits "$(listed 3)|<sample/zebrafish-1>: its name"
+  rkt_check "...in a link's target" hits "$(listed 3)|what is recorded of the entries:$(number_of sample/to)"
+  rkt_check "...one of two words, with a dash between them there" hits "$(listed 4)|what is recorded of the entries:$(number_of sample/two)"
+  rkt_check "...at the end of a path too long for a file's own record" hits "$(listed 3)|<sample/$long/$long-zebrafish>: its name"
+  rkt_check "...and in a file's attribute, and the name of such a record" \
+    hits "$(listed 3)|what is recorded of the entries:$(number_of sample/noted)" "$(listed 3)|what is recorded of the entries:$(number_of sample/zebrafish-1)"
+  records="${found#*"$extra|"}"
+  records="${records%%$'\n'*}"
+  rkt_check "...which is an extra record" hits "$extra|$records"
+  rkt_check "...and nothing else" no_more
 
   # Each of these another owner's alone, one too long for a file's own record; then a
   # ._ file, and a path that needs an extra record, which is no find.
@@ -1106,26 +1082,24 @@ EOF
   look --archive "$archive"
   rkt_check "an app with no half: each placeholder passes, any other name is refused, and no list is asked for" \
     finds "home folder|sample/bin/tool:"{9,10}
-  if [ -n "$all" ]; then
-    script="$lone/own-homes"
-    script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_kind "my homes" "" "/U[s]ers/[a-z]+"; }' \
-      'rk_disclosure_advice() { echo "what the repository does"; }'
-    look --archive "$archive"
-    rkt_check "an app with a home rule of its own, which allows none: the same, and not its advice" \
-      eval 'finds "home folder|sample/bin/tool:"{9,10} && rkt_not_says "what the repository does"'
-    for bad in "cut short|cut" "...one whose tar is, partway through a file, packed whole|cut-1100" "...and between two|cut-1536" \
-      "...and one with more after its end|more" "...and one of nothing|none"; do
-      look --archive "$rkt_tmp/${bad##*|}.tar.gz"
-      rkt_check "an archive ${bad%%|*}: refused" refuses "the archive given couldn't be read"
-    done
-    with="export RK_NO_PRIVATE_LIST=1" look --archive "$rkt_tmp/nothing"
-    rkt_check "...and one that isn't there, RK_NO_PRIVATE_LIST counting for nothing" refuses "the archive given can't be read"
-  fi
+  script="$lone/own-homes"
+  script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_kind "my homes" "" "/U[s]ers/[a-z]+"; }' \
+    'rk_disclosure_advice() { echo "what the repository does"; }'
+  look --archive "$archive"
+  rkt_check "an app with a home rule of its own, which allows none: the same, and not its advice" \
+    eval 'finds "home folder|sample/bin/tool:"{9,10} && rkt_not_says "what the repository does"'
+  for bad in "cut short|cut" "...one whose tar is, partway through a file, packed whole|cut-1100" "...and between two|cut-1536" \
+    "...and one with more after its end|more" "...and one of nothing|none"; do
+    look --archive "$rkt_tmp/${bad##*|}.tar.gz"
+    rkt_check "an archive ${bad%%|*}: refused" refuses "the archive given couldn't be read"
+  done
+  with="export RK_NO_PRIVATE_LIST=1" look --archive "$rkt_tmp/nothing"
+  rkt_check "...and one that isn't there, RK_NO_PRIVATE_LIST counting for nothing" refuses "the archive given can't be read"
 }
 
 usual_list
-[ "${RKT_HALF:-}" = rest ] || in_a_repository
-[ "${RKT_HALF:-}" = system ] || the_rest
+[ "$RKT_HALF" = rest ] || in_a_repository
+[ "$RKT_HALF" = repository ] || the_rest
 
 for i in "${!words[@]}"; do
   shopt -s nocasematch

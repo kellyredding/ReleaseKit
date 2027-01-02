@@ -498,7 +498,8 @@ else
       } | tee -i "${rkr_logs:?}/said" >&3 || true
       trap - INT
       eval "$rkr_app_trap"
-      ! $rkr_interrupted || kill -s INT "$$"
+      # A trap of the app's own may not exit.
+      ! $rkr_interrupted || { kill -s INT "$$"; exit 130; }
       [[ ! -f "$rkr_logs/status" ]] || IFS= read -r rkr_checked <"$rkr_logs/status" || true
       if [[ "$rkr_checked" != passed ]]; then
         echo "bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:" >&2

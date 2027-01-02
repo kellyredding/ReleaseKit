@@ -3,7 +3,8 @@
 # release-core.sh through the sample app, covers a full check that ended badly though every
 # gate it holds passed, and was recorded: one the keychain guard failed, which belongs to
 # no gate. It stops the release, and the same release again asks for another. Then one that
-# Ctrl-C stops, whose last words are still heard, by either bash. One whose install test
+# Ctrl-C stops, whose last words are still heard, in an app whose own trap doesn't exit, by
+# either bash. One whose install test
 # failed is release-core-full-check-real-spec's, and that bin/full-check and make keep the
 # run's own record so, full-check-spec's. Set up as release-core-full-check-spec is.
 set -euo pipefail
@@ -43,6 +44,8 @@ rkt_check "...and ends well: recorded as a whole, and the release goes on" eval 
 
 echo "release-core: Ctrl-C during the full check"
 
+# The app has a trap of its own, which says so and doesn't exit.
+printf '%s\n' "trap 'echo \"the app would go on\"' INT" >>"$rkt_tmp/answers.given"
 # A release by BASH, its programs answered as rkt_run's are, in a process group of its own
 # as a terminal's is, and Ctrl-C to all of it once its full check waits for one.
 # Usage: interrupted BASH
@@ -68,6 +71,8 @@ for by in "${bashes[@]}"; do
   # shellcheck disable=SC2154 # BASH_VERSION's first number, as that bash says it
   rkt_check "bash $("$by" -c 'echo "${BASH_VERSION%%.*}"'): what stopped, and where its logs are, said as it stops, and the release ends by it" \
     eval 'test "$rkt_status" = 130 && rkt_says "Interrupted: stopped server-run. Logs: /a/folder"'
+  rkt_check "...once the app's own trap has run, which doesn't exit: by the interrupt, never as a check that failed" \
+    eval 'rkt_says "the app would go on" && rkt_not_says "$ended"'
   rkt_check "...and nothing packaged or signed, no key asked for" nothing_signed
 done
 

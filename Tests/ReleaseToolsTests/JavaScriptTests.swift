@@ -34,7 +34,8 @@ final class JavaScriptTests: KitTestCase {
                        ["a b.swift:5: bad: SyntaxError: Unexpected token ';'\n    const b = (;"])
         passes(2, bad("const a = 1;") + bad("throw new Error('never run');"))
         fails(3, "bad: SyntaxError: ", bad("return 1;"), ending: asPage)
-        for topped in [["import x from 'x';"], ["export const a = 1;"], ["await f();"], ["const a = await f();"], ["if (x) {", "  await f();", "}"], ["if (x) { return; }"]] {
+        fails(3, "bad: SyntaxError: ", bad("return 1;", "const b = (;"), ending: asPage)
+        for topped in [["import x from 'x';"], ["export const a = 1;"], ["await f();"], ["const a = await f();"], ["if (x) {", "  await f();", "}"], ["for (const a of b) {", "  await a;", "}"], ["if (x) { return; }"]] {
             XCTAssertTrue(read([mark, "let bad = \(quotes)"] + topped + [quotes]).mistakes.first?.hasSuffix(asPage) == true, "\(topped)")
         }
         fails(4, "bad: SyntaxError: ", bad("function f() {", "  const a = (;", "  return a;", "}"))
@@ -83,15 +84,21 @@ final class JavaScriptTests: KitTestCase {
         for lines in [["let x = 1", mark, "let y = 2"], [mark, "let y = \"one line\"", "let z = \(quotes)", "const a = 1;", quotes].map { $0 }] {
             XCTAssertEqual(read(lines).mistakes, ["\(lines.firstIndex(of: mark)! + 1): \(noString)"])
         }
+        // A second declaration is another's string, however it declares.
+        for next in ["let html = \(quotes)", "var html = \(quotes)", "static func html() -> String { \(quotes)"] {
+            fails(2, noString, ["enum Page {", mark, "let focus = \"el.focus(;\"", next, "<p>", quotes, "}"])
+        }
+        passes(1, ["let focus = \"el.focus();\"", mark, "let html = \(quotes)", "go();", quotes])
         fails(2, noString, ["", mark, mark, "let a = \(quotes)", "const a = 1;", quotes])
         fails(1, noString, [mark, "", "", "", "let a = \(quotes)", "const a = 1;", quotes])
         passes(1, [mark, "func f() { g(\(quotes)", "const a = 1;", "\(quotes)) }"])
     }
 
     func testAMarkThatIsntRead() {
-        for wrong in ["// JS-validate", "//js-validate", "// js-validate: the page", "// jsvalidate", "// js_validate", "// validate-js", "/* js-validate */", "* js validate", "/// js-validate"] { fails(2, notRead, ["", wrong, "let a = 1"]) }
+        for wrong in ["// JS-validate", "//js-validate", "// js-validate: the page", "// jsvalidate", "// js_validate", "// js validate", "// validate-js", "// validate_js", "// Validate JS", "// validatejs", "/* js-validate */", "* js validate", "/// js-validate"] { fails(2, notRead, ["", wrong, "let a = 1"]) }
         fails(1, notRead, ["let a = \(quotes) \(mark)", "x", quotes])
-        passes(0, ["// A string marked `js-validate` is parsed.", "let jsValidate = 1", "// unjs-validated"])
+        fails(1, notRead, ["let a = 1 \(mark)"])
+        passes(0, ["// A string marked `js-validate` is parsed.", "let jsValidate = 1", "// unjs-validated", "func jsValidate() { page.jsValidate() }", "let n = 1 * jsValidate"])
         fails(2, "bad is a #\"\"\" string, which isn't read: write it as a plain \"\"\" one", [mark, "let bad = #\(quotes)", "const a = (;", "\(quotes)#"])
         fails(3, "bad never ends", ["", mark, "let bad = \(quotes)", "const a = 1;"])
     }
@@ -100,7 +107,7 @@ final class JavaScriptTests: KitTestCase {
         let marked = bad("const a = 1;")
         for script in ["const b = 1;", "go()", "x = 2"] { XCTAssertEqual(read(marked + ["let b = \(quotes)", script, quotes]).mistakes, ["5: \(noMark)"]) }
         passes(2, marked + bad("const b = 1;"))
-        passes(1, marked + ["let a = \(quotes)", "Only words; and (more) = of them", quotes, "let b = \(quotes)", "\\(made)", quotes])
+        passes(1, marked + ["let a = \(quotes)", "Only words; and (more) = of them", quotes, "let b = \(quotes)", "\\(made)", quotes, "// let old = \(quotes)", "let c = 1"])
         passes(0, ["let b = \(quotes)", "const b = 1;", quotes])
         XCTAssertEqual(read(marked + ["let b = \(quotes)", "words", "\(quotes) + \(quotes)", "const b = 1;", quotes]).mistakes, ["7: \(noMark)"])
         passes(1, marked + ["let b = #\(quotes)", "\(quotes)", "const b = 1;", "\(quotes)#"])
@@ -126,17 +133,21 @@ final class JavaScriptTests: KitTestCase {
         XCTAssertEqual(all.err.components(separatedBy: "\n").filter { !$0.hasPrefix("    ") && !$0.isEmpty }.map { $0.components(separatedBy: ": ")[0] },
                        ["Resources/module.js:1", "Resources/page.js:2", "Sources/Café page.js:1", "Sources/build/bad.swift:3"])
         XCTAssertTrue(all.err.contains("Resources/module.js:1: SyntaxError: ") && all.err.contains(asPage), all.err)
-        let listed = check("--list", "app")
-        XCTAssertTrue(listed.status == 1 && listed.out.hasPrefix("Resources/module.js:1: the whole file\n") && listed.out.contains("Sources/a.swift:2: bad\n") && !listed.out.contains("js-check"), listed.out)
+        // --list names each and parses none, so no mistake in one is its concern.
+        XCTAssertEqual(check("--list", "app"), Outcome(status: 0, out: "Resources/module.js:1: the whole file\nResources/page.js:1: the whole file\nSources/Café page.js:1: the whole file\nSources/a.swift:2: bad\nSources/build/bad.swift:2: bad\n"))
+        // A string left unmarked is still a mistake, said apart from the list.
+        try write("\(folder)/one/a.swift", bad("const a = (;").joined(separator: "\n"), "let b = \(quotes)", "x = 1", quotes)
+        XCTAssertEqual(check("--list", "one"), Outcome(status: 1, out: "a.swift:2: bad\n", err: "a.swift:5: \(noMark)\n"))
     }
 
     func testWhereItLooks() throws {
         for (name, text) in [("app/a.js", "1;"), ("beside/Sources/x.js", "(;"), ("beside/one.js", "1;")] { try write("\(folder)/\(name)", text) }
         symlink("../beside", "\(folder)/app/linked")
         symlink("/nowhere", "\(folder)/app/gone.js")
+        symlink("../beside/Sources/x.js", "\(folder)/app/file.js")
         let found = check("app", "../beside", "linked/../beside/one.js", "a.js")
-        XCTAssertTrue(found.status == 1 && found.err.contains("linked/Sources/x.js:1: ") && found.err.contains("../beside/Sources/x.js:1: "), found.err)
-        XCTAssertEqual(check("app", "../beside/one.js").out, "js-check: 4 scripts checked, mistakes found: 1\n")
+        XCTAssertTrue(found.status == 1 && found.err.contains("file.js:1: ") && found.err.contains("linked/Sources/x.js:1: ") && found.err.contains("../beside/Sources/x.js:1: "), found.err)
+        XCTAssertEqual(check("app", "../beside/one.js").out, "js-check: 5 scripts checked, mistakes found: 2\n")
         try write("\(folder)/other/latin.js", bytes: [0x2F, 0x2F, 0xE9])
         XCTAssertEqual(check("other"), Outcome(status: 1, out: "js-check: 0 scripts checked, mistakes found: 1\n", err: "latin.js:1: can't be read as UTF-8 text\n"))
         let cannot = "js-check: not every file in \(folder)/app could be listed, so no script was checked. The app's scripts aren't what's wrong.\n"

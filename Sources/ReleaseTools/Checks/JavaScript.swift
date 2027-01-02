@@ -215,13 +215,13 @@ enum JavaScriptCheck {
         }
     }
 
-    /// One file's: each script as --list names it, and each mistake.
-    static func read(_ file: String, _ source: String, _ parser: Parser) -> (scripts: [String], mistakes: [String]) {
+    /// One file's: each script as --list names it, and each mistake. Not PARSING, a script is only named.
+    static func read(_ file: String, _ source: String, _ parser: Parser, parsing: Bool = true) -> (scripts: [String], mistakes: [String]) {
         let source = source.replacingOccurrences(of: "\r\n", with: "\n"), lines = source.components(separatedBy: "\n")
         var scripts: [String] = [], mistakes: [String] = []
         func look(_ text: String, _ line: Int, _ name: String?, _ from: [Int]?, cut: Bool) {
             scripts.append("\(file):\(line): \(name ?? "the whole file")")
-            guard let bad = parser.wrong(text) else { return }
+            guard parsing, let bad = parser.wrong(text) else { return }
             let at = from.map { $0[min(bad.line, $0.count) - 1] } ?? bad.line
             let why = (parser.isTopped(text) ? " (read as a page's script, not a module or a function's body)" : "") + (cut ? " (a /* ) */ comment inside a \\(…) isn't read)" : "")
             mistakes.append("\(file):\(at): \(name.map { "\($0): " } ?? "")\(bad.words)\(why)\n    \(at <= lines.count ? lines[at - 1].trimmingCharacters(in: .whitespacesAndNewlines) : "")")
@@ -285,7 +285,7 @@ enum JavaScriptCheck {
                 mistakes.append("\(file):1: can't be read as UTF-8 text")
                 continue
             }
-            let read = read(file, source, parser)
+            let read = read(file, source, parser, parsing: !list)
             scripts += read.scripts
             mistakes += read.mistakes
         }

@@ -27,7 +27,7 @@ declare -F rk_program >/dev/null || . "$rk_sbs_kit/scripts/program.sh"
 rk_side_by_side() {
   local rk_sbs_options=() rk_sbs_logdir rk_sbs_name rk_sbs_traps rk_sbs_dir rk_sbs_runner
   local rk_sbs_pids=() rk_sbs_interrupted="" rk_sbs_monitor=false rk_sbs_ignored=false rk_sbs_quiet=false
-  local rk_sbs_status=2 rk_sbs_left=" " rk_sbs_word rk_sbs_done=false rk_sbs_i rk_sbs_running
+  local rk_sbs_status=2 rk_sbs_left=" " rk_sbs_word rk_sbs_done=false rk_sbs_i rk_sbs_unwatched=false
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_options=(--stop-on-failure)
     shift
@@ -111,20 +111,31 @@ rk_side_by_side() {
     done <"$rk_sbs_dir/result"
   fi
   if ! $rk_sbs_done; then
+    rk_sbs_unwatched=true
     rk_sbs_status=2
+    # By another watcher first. A job can hold a run of its own, whose jobs are in groups
+    # that only its notes tell of, and a KILL here would end what watches those.
+    rk_sbs_cut
+    rm -f "${rk_sbs_dir:?}/result"
+    echo TERM >"$rk_sbs_dir/stop"
+    "$rk_program_at" side-by-side-watch "$rk_sbs_dir" --grace "${RK_SIDE_BY_SIDE_GRACE-2}" "$rk_sbs_logdir" >/dev/null 2>&1 || true
+    if [ -f "$rk_sbs_dir/result" ]; then
+      while read -r rk_sbs_word rk_sbs_name; do
+        case "$rk_sbs_word" in
+          left) rk_sbs_left+="$rk_sbs_name " ;;
+          end) rk_sbs_done=true ;;
+        esac
+      done <"$rk_sbs_dir/result"
+    fi
+  fi
+  if ! $rk_sbs_done; then
+    rk_sbs_cut
     rk_sbs_raise_kill_limit "${#rk_sbs_pids[@]}"
-    rk_sbs_running=$'\n'"$(jobs -rp)"$'\n'
-    for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
-      rk_sbs_word="${rk_sbs_pids[$rk_sbs_i]}"
-      rk_sbs_number "$rk_sbs_word" || continue
-      # Still listed, so not reaped: the number is the job's. So is its group where its
-      # shell was ended before it could write how it went: what outlived that shell holds
-      # the number, and no process has it.
-      if [[ "$rk_sbs_running" != *$'\n'"$rk_sbs_word"$'\n'* ]]; then
-        if [ -e "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || /bin/ps -p "$rk_sbs_word" >/dev/null 2>&1; then continue; fi
-      fi
-      kill -KILL -- "-$rk_sbs_word" 2>/dev/null || true
-    done
+    while read -r rk_sbs_word rk_sbs_i rk_sbs_name; do
+      [ "$rk_sbs_word" != job ] || kill -KILL -- "-$rk_sbs_i" 2>/dev/null || true
+    done <"$rk_sbs_dir/jobs"
+  fi
+  if [ "$rk_sbs_unwatched" = true ]; then
     echo "side-by-side: what watched the jobs ended before the run did, so every job was stopped" >&2
   fi
   for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
@@ -137,6 +148,26 @@ rk_side_by_side() {
   [ -n "$rk_sbs_interrupted" ] || return "$rk_sbs_status"
   rk_sbs_end_by "$rk_sbs_interrupted"
   return 130
+}
+
+# Writes in the run's jobs file those of its jobs that are still to be stopped, and
+# no other: one listed by bash isn't reaped, so its number is its own. So is its group
+# where its shell was ended before it could write how it went: what outlived that
+# shell holds the number, and no process has it.
+rk_sbs_cut() {
+  local rk_sbs_i rk_sbs_word rk_sbs_running
+  rk_sbs_running=$'\n'"$(jobs -rp)"$'\n'
+  {
+    for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
+      rk_sbs_word="${rk_sbs_pids[$rk_sbs_i]}"
+      rk_sbs_number "$rk_sbs_word" || continue
+      if [[ "$rk_sbs_running" != *$'\n'"$rk_sbs_word"$'\n'* ]]; then
+        if [ -e "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || /bin/ps -p "$rk_sbs_word" >/dev/null 2>&1; then continue; fi
+      fi
+      echo "job $rk_sbs_word ${rk_sbs_names[$rk_sbs_i]}"
+    done
+    echo end
+  } >"$rk_sbs_dir/jobs"
 }
 
 # A bash script that an agent runs may end only 20 groups with its own kill
@@ -211,8 +242,9 @@ rk_sbs_run() {
   case "$rk_sbs_groups" in /*) ;; *) rk_sbs_groups="$PWD/$rk_sbs_groups" ;; esac
   [ -z "${RK_SIDE_BY_SIDE_GROUPS-}" ] || rk_sbs_groups="$RK_SIDE_BY_SIDE_GROUPS"$'\n'"$rk_sbs_groups"
   export RK_SIDE_BY_SIDE_GROUPS="$rk_sbs_groups"
-  # Not begun until it is watched: how one ends is lost on whoever looks later.
-  read -r -n 1 _ <>"$rk_sbs_dir/go" || exit 130
+  # Not begun until it is watched: how one ends is lost on whoever looks later. Nor left
+  # to wait for ever, should the caller be killed before it has said there is this job.
+  until read -r -t 1 -n 1 _ <>"$rk_sbs_dir/go"; do [ -p "$rk_sbs_dir/go" ] || exit 130; done 2>/dev/null
   (
     set -e
     rk_job "$1"

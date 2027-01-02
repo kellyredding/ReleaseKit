@@ -401,6 +401,18 @@ final class SideBySideTests: ToolsTestCase {
         }
     }
 
+    /// No event comes of one that had gone before it was watched.
+    func testACallerThatHadGoneAsItBeganEndsTheRun() throws {
+        guard case .success(let gone) = Spawn.start(["/usr/bin/true"], environment: [:], place: .group) else { return XCTFail() }
+        XCTAssertEqual(Spawn.ended(gone, wait: true), 0)
+        var run = runner()
+        run.caller = gone
+        let result = run.run([job("long", "\(note); sleep 30")])
+        XCTAssertEqual(result.interrupted, SIGHUP)
+        XCTAssertEqual(result.stopped, ["long"])
+        noneAlive()
+    }
+
     func testAnOutputThatClosesEndsTheRun() {
         var run = runner()
         run.say = { _ in false }

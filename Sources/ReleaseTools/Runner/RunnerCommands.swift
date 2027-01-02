@@ -142,7 +142,11 @@ enum RunnerCommands {
         if stopOnFailure { words = words.dropFirst() }
         guard words.count == 3, words.first == "--grace" else { return 2 }
         let grace = SideBySide.grace(words[words.startIndex + 1]), logs = words[words.startIndex + 2]
+        // 1, where it had gone before this began.
         let shell = getppid()
+        func gone() -> Bool { shell <= 1 || getppid() != shell }
+        // No one else takes it away then, and a job whose number was never written down waits while it is there.
+        defer { if gone() { try? FileManager.default.removeItem(atPath: dir) } }
         func asked() -> Int32? {
             guard let name = try? String(contentsOfFile: "\(dir)/stop", encoding: .utf8) else { return nil }
             return ["INT": SIGINT, "TERM": SIGTERM, "HUP": SIGHUP][name.trimmingCharacters(in: .whitespacesAndNewlines)] ?? SIGTERM
@@ -157,17 +161,18 @@ enum RunnerCommands {
                 return (String(said[2]), pid)
             }
             // A shell that has gone forks no more.
-            if lines.last == "end" || getppid() != shell { break }
+            if lines.last == "end" || gone() { break }
             usleep(20_000)
         }
         var run = SideBySide(logs: logs)
         (run.stopOnFailure, run.grace, run.environment, run.folder) = (stopOnFailure, grace.seconds, world.environment, world.folder)
-        run.asked = asked
+        run.asked = { asked() ?? (gone() ? SIGHUP : nil) }
         run.caller = shell
         // Each job waits for a byte of this pipe's before it begins.
         let go = open("\(dir)/go", O_RDWR | O_CLOEXEC)
         defer { if go >= 0 { close(go) } }
-        run.watching = { if go >= 0 { put(String(repeating: "\n", count: jobs.count), to: go) } }
+        // Never once they are to be stopped.
+        run.watching = { if go >= 0, asked() == nil, !gone() { put(String(repeating: "\n", count: jobs.count), to: go) } }
         var result = run.watch(jobs)
         // A stop asked for as the last job ended is still the shell's to hear of.
         if result.interrupted == nil, asked() != nil { result.status = 130 }

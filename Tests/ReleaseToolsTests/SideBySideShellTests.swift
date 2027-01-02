@@ -224,9 +224,54 @@ final class SideBySideShellTests: KitTestCase {
         for name in ["a", "b"] { try job(name, stays) }
         let caller = try drive("rk_side_by_side logs a b")
         waitFor("pids", 4)
+        let watchers = try XCTUnwrap(Processes.table()).filter { $0.parent == caller && $0.name == "releasekit" }
+        XCTAssertEqual(watchers.count, 1)
         kill(caller, SIGKILL)
         XCTAssertEqual(wait(caller), 137)
         noneAlive(4)
+        let until = System.real.clock() + 30
+        func there() -> Bool { if case .there(let now) = System.real.one(watchers[0].pid) { return now.started == watchers[0].started && !now.ended }; return false }
+        while there(), System.real.clock() < until { usleep(10_000) }
+        XCTAssertFalse(there(), "its watcher goes with it")
+        XCTAssertEqual(jobFolders, [], "and takes the run's folder")
+    }
+    private var jobFolders: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasPrefix("releasekit-jobs.") } }
+
+    /// Killed right after a fork, before it has said which process its job is, and before its watcher looks.
+    func testACallerKilledAsItStartsAJobLeavesNoneWaiting() throws {
+        for name in ["a", "b"] { try job(name, "echo ran >>\"$R/ran\"\nsleep 900") }
+        for (count, at) in ["job\\ *\\ a", "job\\ *\\ b", "end"].enumerated() {
+            let killed = "echo() { case \"$*\" in \(at)) builtin echo \"$!\" >>\"$R/pids\"; kill -KILL $$ ;; esac; builtin echo \"$@\"; }"
+            XCTAssertEqual(wait(try drive("\(killed)\nrk_side_by_side logs a b")), 137, at)
+            let until = System.real.clock() + 30
+            while !jobFolders.isEmpty, System.real.clock() < until { usleep(10_000) }
+            XCTAssertEqual(jobFolders, [], at)
+            noneAlive(count + 1)
+            XCTAssertFalse(exists("ran"), at)
+        }
+    }
+
+    /// A TERM right after a fork, its job's number not yet kept.
+    func testAnInterruptJustAfterAForkStopsThatJob() throws {
+        try job("a", "echo ran >\"$R/ran\"\nsleep 900")
+        let late = "set() { builtin set \"$@\"; if [ \"$1\" = +m ] && [ ! -f \"$R/sent\" ] && [ \"$(exec /bin/dash -c 'echo $PPID')\" = $$ ]; then : >\"$R/sent\"; echo \"$!\" >\"$R/pids\"; kill -TERM $$; fi; }"
+        XCTAssertEqual(wait(try drive("\(late)\nrk_side_by_side logs a")), 143, err)
+        XCTAssertTrue(out.contains("Interrupted: stopped a. Logs: logs\n"), out)
+        XCTAssertFalse(exists("ran"))
+        noneAlive(1)
+    }
+
+    /// Each run around a job is told of its group, though the job leaves the folder the logs were named from.
+    func testRunsNestedInRunsTellEachOfTheirGroups() throws {
+        try job("inner", "true")
+        try job("middle", "mkdir \"$R/inner-logs\"\ncd /\nrk_side_by_side \"$R/inner-logs\" inner")
+        try job("outer", "mkdir \"$R/middle-logs\"\nrk_side_by_side middle-logs middle")
+        XCTAssertEqual(try run("logs outer"), 0, err)
+        let outer = read("logs/outer.groups").split(separator: "\n").map { $0.split(separator: " ")[0] }
+        XCTAssertEqual(outer.count, 4, "\(outer)")
+        XCTAssertEqual(outer.suffix(2), ["-\(outer[1].dropFirst())", "-\(outer[0].dropFirst())"], "the middle's, the inner's, then each ended")
+        XCTAssertNotEqual(outer[0], outer[1])
+        XCTAssertEqual(read("middle-logs/middle.groups").split(separator: "\n").map { $0.split(separator: " ")[0] }, [outer[1], outer[2]])
     }
 
     /// A run two runs deep, its job ignoring TERM: the outermost kills what the nested ones noted.
@@ -265,6 +310,7 @@ final class SideBySideShellTests: KitTestCase {
         try write("\(folder)/dies", """
         #!/bin/bash
         [ "$1" != side-by-side-check ] || exit 0
+        [ ! -f "$2/stop" ] || exit 9
         while [ "$(grep -c . "$2/jobs")" -lt 3 ]; do sleep 0.05; done
         exec 8<>"$2/go"; printf '\\n\\n' >&8
         while [ "$(cat "$R/pids" "$R/kept" 2>/dev/null | wc -l)" -lt 2 ] || [ ! -f "$R/logs/done.status" ]; do sleep 0.05; done
@@ -274,12 +320,40 @@ final class SideBySideShellTests: KitTestCase {
         XCTAssertEqual(chmod("\(folder)/dies", 0o755), 0)
         try job("stopped", "echo $BASHPID >>\"$R/pids\"\nexec sleep 900")
         try job("done", "sleep 30 &\necho $! >\"$R/kept\"")
-        XCTAssertEqual(try run("logs stopped done", ["RK_PROGRAM_STORE": try store("\(folder)/dies")]), 0, err)
+        let more = ["RK_PROGRAM_STORE": try store("\(folder)/dies")]
+        func goesOn(_ file: String) {
+            guard let pid = pids(file).first, case .there(let left) = System.real.one(pid), !left.ended else { return XCTFail("the one in \(file) was ended") }
+            Signals.send(SIGKILL, to: left, .real)
+        }
+        XCTAssertEqual(try run("logs stopped done", more), 0, err)
         XCTAssertEqual(result, "status=2 failed= stopped=\n")
         noneAlive(1)
-        let kept = try XCTUnwrap(pids("kept").first)
-        guard case .there(let left) = System.real.one(kept), !left.ended else { return XCTFail("the other's was ended too") }
-        Signals.send(SIGKILL, to: left, .real)
+        goesOn("kept")
+        // A process with the job's number by now can only be a stranger, and so may the group be.
+        for file in ["pids", "kept"] { try FileManager.default.removeItem(atPath: "\(folder)/\(file)") }
+        XCTAssertEqual(try run("logs stopped done", before: "/bin/ps() { return 0; }", more), 0, err)
+        goesOn("pids")
+        goesOn("kept")
+    }
+
+    /// A KILL of a job that holds a run of its own would end what watches that run's jobs, so another watcher
+    /// stops them all, by the notes of them.
+    func testAWatcherThatDiesLeavesNoJobOfARunNestedInOneOfItsOwn() throws {
+        try write("\(folder)/dies", """
+        #!/bin/bash
+        if [ "$1" != side-by-side-watch ] || [ -f "$2/stop" ] || ! mkdir "$R/first" 2>/dev/null; then exec '\(Self.built)' "$@"; fi
+        while [ "$(grep -c . "$2/jobs")" -lt 2 ]; do sleep 0.05; done
+        exec 8<>"$2/go"; echo >&8
+        while [ "$(cat "$R/pids" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.05; done
+        exit 9
+        """)
+        XCTAssertEqual(chmod("\(folder)/dies", 0o755), 0)
+        try job("deep", "trap '' TERM\n\(stays)")
+        try job("nest", "mkdir \"$R/inner-logs\"\nrk_side_by_side \"$R/inner-logs\" deep")
+        XCTAssertEqual(try run("logs nest", ["RK_PROGRAM_STORE": try store("\(folder)/dies"), "RK_SIDE_BY_SIDE_GRACE": "1"]), 0, err)
+        XCTAssertEqual(result, "status=2 failed= stopped=\n")
+        XCTAssertTrue(err.contains("side-by-side: what watched the jobs ended before the run did, so every job was stopped\n"), err)
+        noneAlive(2)
     }
 
     func testTheShellsKillLimitGrowsByTheJobsItStarted() throws {

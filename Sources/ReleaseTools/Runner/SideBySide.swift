@@ -45,8 +45,9 @@ struct SideBySide {
     var watching: () -> Void = {}
     var signals = [SIGINT, SIGTERM, SIGHUP, SIGPIPE]
     var output: Int32? = 1
-    /// The process whose end ends the run; nil for none.
+    /// The process that started this one, whose end ends the run; nil for none.
     var caller: pid_t? = getppid()
+    var parent: () -> pid_t = getppid
 
     private static let groups = "RK_SIDE_BY_SIDE_GROUPS"
 
@@ -212,7 +213,8 @@ struct SideBySide {
             if interrupted == nil {
                 if let signal = seen.signals.first ?? run.asked() { interrupted = signal }
                 else if seen.closedOutput { interrupted = SIGPIPE }
-                else if let caller = run.caller, caller > 1, seen.ended.keys.contains(caller) { interrupted = SIGHUP }
+                // Asked as well, since no event comes for one that had gone before it was watched.
+                else if let caller = run.caller, caller > 1, seen.ended.keys.contains(caller) || run.parent() != caller { interrupted = SIGHUP }
             }
             for (pid, status) in seen.ended {
                 for member in members where member.pid == pid && member.job == nil && member.status == nil { member.status = status }

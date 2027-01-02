@@ -8,7 +8,9 @@
 # op, security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-build-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -36,11 +38,12 @@ refuses "a check writing into the tree" 1 "the checks modified the working tree"
   "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
 rm -f "${app:?}/untracked-by-a-check"
 # package-tree-spec holds the package to the whole of it.
+source_as_committed="$(<"$app/src/sample-tool.c")"
 refuses "a file edited while the package is built" 1 "the checkout changed while it was being built, so what was built isn't commit" \
   "${signing[@]}" RKT_RELEASE_GATES=check RKT_BUILD_EDITS=1 bin/release --dry-run
 rkt_check "a file edited while the package is built: named, no archive or stamp left" \
   eval 'grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && test ! -e "$app/dist/$RKT_ASSET" && test ! -e "$app/dist/.checked-commit"'
-rkt_git -C "$app" checkout -q -- src/sample-tool.c
+printf '%s\n' "$source_as_committed" >"$app/src/sample-tool.c"
 
 # --- An installed approval source, loaded in the core's own order -------------
 

@@ -309,6 +309,9 @@ if [ "${1:-}" = --jobs ]; then
   shift 3
   rk2_with=("${@:1:$rk2_count}")
   shift "$rk2_count"
+  # MEASURED (Swift 6.4.4): without it `swift test` writes nothing to a file until it
+  # ends, so a stop can't name the test that was running.
+  export NSUnbufferedIO="${NSUnbufferedIO-YES}"
   set +e
   rk_side_by_side "$rk2_logs" "$@"
   rk2_status=$?

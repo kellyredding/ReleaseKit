@@ -26,7 +26,7 @@ refused() { test "$rkt_status" = 2 && rkt_says "clean-env: $1"; }
 echo "clean-env: what it keeps"
 
 listed=(HOME=/h USER=u LOGNAME=l SHELL=/s PATH=/usr/bin:/bin TMPDIR=/t LANG=a LC_ALL=C LC_CTYPE=C DEVELOPER_DIR=/d TOOLCHAINS=t
-  SDKROOT=/k MACOSX_DEPLOYMENT_TARGET=15.0 GH_CONFIG_DIR=/g XDG_CONFIG_HOME=/x GIT_TERMINAL_PROMPT=0 RK_SANDBOX=1 CLAUDECODE=1)
+  SDKROOT=/k MACOSX_DEPLOYMENT_TARGET=15.0 GH_CONFIG_DIR=/g XDG_CONFIG_HOME=/x GIT_TERMINAL_PROMPT=0 RK_SANDBOX=1 CLAUDECODE=1 NSUnbufferedIO=YES)
 given "${listed[@]}" MADE_UP_TOKEN=hush CLAUDE_CODE_MESSAGING_TOKEN=hush a.b=hush ENV=/e ZDOTDIR=/z GH_TOKEN=hush HTTPS_PROXY=hush 'BASH_FUNC_exec%%=() { :; }' \
   -- /usr/bin/env
 rkt_check "the short list, each as given, and nothing else" \

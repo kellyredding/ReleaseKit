@@ -21,6 +21,8 @@
 set -euo pipefail
 # A file it names could put the real programs ahead of the stand-ins.
 unset BASH_ENV
+# The runner of a whole check sets it for this spec too.
+unset NSUnbufferedIO
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-two-stage-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -281,8 +283,10 @@ start --builds "" --tests "testing parallel" --counted "testing parallel"
 # another then writes that it ended well where the runner keeps each job's status; one
 # is skipped.
 new_case told
-job_does made 'printf "%s\n" more unit >>"$RK_MORE_TESTS"; echo "${RK_MORE_TESTS##*/}" >"$RKT_CASE/more"'
-job_does unit 'echo "${RK_MORE_TESTS-unset}" >>"$RKT_CASE/more"; note passed 1 one'
+job_does made 'printf "%s\n" more unit >>"$RK_MORE_TESTS"; echo "${RK_MORE_TESTS##*/}" >"$RKT_CASE/more"
+echo "${NSUnbufferedIO-unset}" >"$RKT_CASE/unbuffered"'
+job_does unit 'echo "${RK_MORE_TESTS-unset}" >>"$RKT_CASE/more"; note passed 1 one
+echo "${NSUnbufferedIO-unset}" >>"$RKT_CASE/unbuffered"'
 start --builds made --tests unit --passed "told who"
 new_case told-some
 job_does bad 'exit 3'
@@ -318,7 +322,8 @@ twice &
 set +m
 
 new_case lowered
-start --limit 120 --builds "" --tests unit
+job_does unit 'echo "$NSUnbufferedIO" >"$RKT_CASE/unbuffered"'
+NSUnbufferedIO=NO start --limit 120 --builds "" --tests unit
 
 new_case stopped
 : >"$RKT_CASE/polled"
@@ -536,6 +541,11 @@ ids_and_env() {
 }
 rkt_check "each job has its run's id, builds and tests alike, and the next run another" ids_and_env ids
 rkt_check "BASH_ENV: as it was for the builds, cleared for the tests" ids_and_env env
+of told
+rkt_check "NSUnbufferedIO: unset for a build, YES for a test" holds unbuffered "unset YES"
+of lowered
+rkt_check "...and a value it was given holds" holds unbuffered NO
+of again
 rkt_check "an earlier run's result files never count" \
   eval 'test "$rkt_status" = 0 && grep -q "one of an earlier run" "$RKT_CASE/first-out" && rkt_not_says "earlier run" && rkt_says "1 tests"'
 

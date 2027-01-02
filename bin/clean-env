@@ -33,9 +33,10 @@ rkc_all_git=false
 # without them quietly makes something else, RK_SANDBOX because without it a
 # `swift test` that installs could reach this account's own home, and
 # CLAUDECODE because without it the guards would take an agent for a person.
+# NSUnbufferedIO is two-stage's, for its tests.
 for rkc_word in HOME USER LOGNAME SHELL PATH TMPDIR LANG LC_ALL LC_CTYPE \
     DEVELOPER_DIR TOOLCHAINS SDKROOT MACOSX_DEPLOYMENT_TARGET \
-    GH_CONFIG_DIR XDG_CONFIG_HOME GIT_TERMINAL_PROMPT RK_SANDBOX CLAUDECODE \
+    GH_CONFIG_DIR XDG_CONFIG_HOME GIT_TERMINAL_PROMPT RK_SANDBOX CLAUDECODE NSUnbufferedIO \
     ${RK_CLEAN_KEEP:-}; do
   # Never shown: a word that isn't a name may be NAME=VALUE.
   [[ "$rkc_word" =~ $rkc_name ]] || rkc_refuse "RK_CLEAN_KEEP takes variables' names, spaces between them, and holds a word that isn't one"

@@ -2838,6 +2838,7 @@ It keeps, each as given:
 - `CLAUDECODE`, which Claude Code sets in every shell it runs, so what a build
   starts is still known as an agent's, and refused a live install or a release
   no person approved;
+- `NSUnbufferedIO`, which `bin/two-stage` sets for its tests alone;
 - each variable `RK_CLEAN_KEEP` names.
 
 Anything else that steers a build is left out too: `XCODE_XCCONFIG_FILE`,
@@ -3288,6 +3289,10 @@ full check: PASSED
 - **`BASH_ENV` is cleared for the tests,** never for the builds: the file it
   names loads in every bash script a test starts, and can put real programs
   ahead of the test's stand-ins.
+- **`NSUnbufferedIO=YES` is set for the tests,** never for the builds, and
+  `bin/clean-env` keeps it: without it `swift test` holds back all it prints to a
+  file until it ends, and a run stopped at the limit can't name the test that was
+  running. An app writes nothing for it, and a value of its own holds.
 - **It exits 0 only for the two passes,** 1 for a failure or a stop, its logs
   kept, and 2 when it can't run. An interrupt ends it by that signal, with no
   last line.

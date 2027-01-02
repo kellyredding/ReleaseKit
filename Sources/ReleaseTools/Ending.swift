@@ -113,6 +113,12 @@ final class Ending: @unchecked Sendable {
         while let next = lock.withLock({ cleanups.popLast() }) { next.run() }
     }
 
+    /// The same as the signal itself, for one that is known of sooner; the signal, when it comes, adds nothing.
+    func heard(_ number: Int32) {
+        guard !isCleaning, lock.withLock({ heeded.contains(number) }) else { return }
+        queue.sync { interrupt(number) }
+    }
+
     private func interrupt(_ number: Int32) {
         let (first, running) = lock.withLock { () -> (Bool, Set<pid_t>) in
             guard signalled == nil else { return (false, []) }

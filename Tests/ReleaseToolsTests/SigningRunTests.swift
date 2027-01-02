@@ -204,6 +204,13 @@ final class SigningRunTests: KitTestCase {
             XCTAssertFalse(read("heard").contains("went on"))
             nothingLeft()
         }
+        // Here the shell alone has it, and sends the program none: its answer is enough.
+        let pid = try begins("kill() { :; }\n\(script)", ["HOLDS": "report"])
+        waitFor("reached")
+        kill(pid, SIGINT)
+        try write("\(folder)/go", "")
+        XCTAssertEqual(wait(pid), 130, said)
+        nothingLeft()
     }
 
     /// Two at once, each taking away only its own.

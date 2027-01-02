@@ -187,7 +187,8 @@ rkah_ended() {
 }
 
 # The program may not have had the signal, so it is sent it, and hears of it once.
-# A hook that was running ends here, and no second signal cuts the clean-up short.
+# A hook that was running ends here, its answer naming the signal, which may reach the
+# program after it, and no second signal cuts the clean-up short.
 # shellcheck disable=SC2329 # run by the traps
 rkah_interrupted() {
   [ -z "$rkah_signal" ] || return 0
@@ -200,7 +201,7 @@ rkah_interrupted() {
   trap '' INT TERM HUP
   rkah_hook="" rkah_over=1
   set +e
-  rkah_reply ended 130
+  rkah_reply ended 130 "$1"
   rkah_serve
 }
 

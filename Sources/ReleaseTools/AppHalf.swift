@@ -167,7 +167,7 @@ final class AppHalf: @unchecked Sendable {
     /// The hook's own status. One that ended its shell, by an exit or a failure there, is never 0.
     func run(_ hook: String, _ arguments: [String] = [], _ place: Place, input: Stream = .own, output: Stream = .own, errors: Stream = .own) throws -> Int32 {
         let said = try ask(["run", place.rawValue, input.word, output.word, errors.word, "", hook] + arguments)
-        guard said.count == 2, ["returned", "ended"].contains(said[0]), let status = Int32(said[1]) else { throw Gone() }
+        guard [2, 3].contains(said.count), ["returned", "ended"].contains(said[0]), let status = Int32(said[1]) else { throw Gone() }
         ended = ended || said[0] == "ended"
         return said[0] == "ended" && status == 0 ? 1 : status
     }
@@ -190,7 +190,7 @@ final class AppHalf: @unchecked Sendable {
 
     /// Has the shell end with STATUS, or by SIGNAL. Nothing is asked of it after.
     func end(_ status: Int32, signal: Int32? = nil) {
-        let name = signal.map { [SIGINT: "INT", SIGTERM: "TERM", SIGHUP: "HUP"][$0] ?? "TERM" } ?? ""
+        let name = signal.map { Self.signals[$0] ?? "TERM" } ?? ""
         try? lock.withLock { try tell(["end", "\(signal.map { 128 + $0 } ?? status)", name]) }
     }
 
@@ -201,10 +201,13 @@ final class AppHalf: @unchecked Sendable {
             try tell(words)
             return try hear()
         }
+        // A signal the shell had may not have reached this program yet.
+        if answer.count == 3, answer[0] == "ended", let signal = Self.signals.first(where: { $0.value == answer[2] }) { Ending.shared.heard(signal.key) }
         // A signal has ended what was asked, and only the clean-up goes on.
         Ending.shared.park()
         return answer
     }
+    private static let signals = [SIGINT: "INT", SIGTERM: "TERM", SIGHUP: "HUP"]
 
     private func tell(_ words: [String]) throws {
         // Empty words first, which a signal to the shell may cost it (rkah_take).

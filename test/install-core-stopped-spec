@@ -7,7 +7,8 @@
 # steps of the first. RKT_EVERY_STEP=1 stops at every command there instead.
 # Every installer runs under /bin/bash and the bash running this, its tools as
 # functions (lib/in-shell.sh), each in a fork of the half that is that bash
-# (lib/in-fork.sh), since this spec alone is hundreds of installs. The setup is
+# (lib/in-fork.sh), since this spec alone is hundreds of installs, but for one a
+# TERM ends, whose exit trap a fork wouldn't run. The setup is
 # lib/install-core-setup.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -140,13 +141,20 @@ EOF
 cat "$signed" "$rkt_tmp/heard.sh" >>"$rkt_tmp/halfway.sh"
 cat "$rkt_tmp/heard.sh" >>"$stops"
 
-# Runs an installer in $h under $shell, its tools and STAND-INS as functions.
+# Runs an installer in $h under $shell, its tools and STAND-INS as functions, by
+# $runs_by: a fork, or a bash started anew.
 # Usage: here_runs STAND-INS INSTALL-SH [ARG]...
+runs_by=rkt_in_shell
 here_runs() {
   local stand_ins="$1"
   shift
-  rkt_in_shell "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" "$@" --no-register
+  "$runs_by" "$shell" "$h" "/usr/bin:/bin:/usr/sbin:/sbin" "$stand_ins" "$@" --no-register
 }
+# The stops for a bash started anew, which names itself.
+{
+  echo 'rkt_self=$$'
+  cat "$stops"
+} >"$rkt_tmp/stops-anew.sh"
 # The other of two installs: forked before the one it runs beside, so it has
 # neither that one's lock nor its errexit, it waits for the step, or for none.
 # Usage: waits_beside whole|halfway
@@ -206,11 +214,21 @@ stopped() {
     n=$((n + 1))
     afresh "$n"
     echo "$signal" >"$run/stopped"
-    here_runs "$stops" "$@"
+    if [ "$signal" = TERM ]; then
+      runs_by=rkt_in_new_shell
+      here_runs "$rkt_tmp/stops-anew.sh" "$@"
+      runs_by=rkt_in_shell
+    else
+      here_runs "$stops" "$@"
+    fi
     if [ "$rkt_status" = 0 ]; then break; fi
     if [ "$n" = 60 ]; then wrong="it never installs"; break; fi
     why=""
     case "$signal/$rkt_status" in KILL/137 | TERM/143) ;; *) why="it ended with $rkt_status, not by the $signal" ;; esac
+    # Before its record, a TERM runs the installer's cleanup, which says so.
+    if [ "$signal" = TERM ] && ! recorded "$new" && ! rkt_says "Working files kept for inspection" 2>/dev/null; then
+      why="$why its cleanup never ran;"
+    fi
     why="$why$(left_wrong "$new" bbb aaa)"
     behind=bbb
     if recorded "$new" && [ "$new" != eee ]; then behind="$new"; fi

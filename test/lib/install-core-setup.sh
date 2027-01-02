@@ -327,8 +327,17 @@ holding() {
 # of starts. For a spec that sources that and calls rkt_half_shell, so its shell
 # is the bash a case names. The installer's lock is answered without its perl
 # too, but while $rkt_tmp/two is there: another install may hold it then.
+# rkt_in_new_shell stays a bash started anew, for a case that signals the
+# installer: MEASURED (/bin/bash 3.2), a fork of a shell with an EXIT trap never
+# runs its own when a TERM ends it.
 # Usage: install_core_forks, after install_core_keeps_setup
 install_core_forks() {
+  local rkt_def
+  rkt_def="$(declare -f rkt_in_shell_exec)"
+  eval "rkt_in_new_shell_exec ${rkt_def#rkt_in_shell_exec }"
+  rkt_def="$(declare -f rkt_in_shell)"
+  rkt_def="rkt_in_new_shell ${rkt_def#rkt_in_shell }"
+  eval "${rkt_def//rkt_in_shell_exec/rkt_in_new_shell_exec}"
   rkt_fork_dir="" rkt_fork_own="$(cd -P "$rkt_tmp" && pwd -P)"
   mkfifo "$rkt_tmp/pid"
   exec 14<>"$rkt_tmp/pid"

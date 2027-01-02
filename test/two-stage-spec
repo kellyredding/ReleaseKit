@@ -279,6 +279,23 @@ job_does testing 'printf "%s\n" "	 Executed 0 tests, with 0 failures (0 unexpect
 job_does parallel 'echo "waiting until that process has finished execution...[1/1] Testing ExampleTests.SumTests/testAdds"'
 start --builds "" --tests "testing parallel" --counted "testing parallel"
 
+# What Gradle 9.7.1 printed of the tests of a module with none, of those and another
+# module's one test, and of the build of a module with no test.
+new_case gradle
+job_does gradle-empty 'printf "%s\n" "> Task :app:compileJava UP-TO-DATE" "> Task :app:processResources NO-SOURCE" \
+  "> Task :app:classes UP-TO-DATE" "> Task :app:compileTestJava NO-SOURCE" "> Task :app:processTestResources NO-SOURCE" \
+  "> Task :app:testClasses UP-TO-DATE" "> Task :app:testDebugUnitTest NO-SOURCE" "" "BUILD SUCCESSFUL in 14s"'
+job_does gradle-some 'printf "%s\n" "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :lib:sub:compileTestJava UP-TO-DATE" \
+  "> Task :lib:sub:testClasses UP-TO-DATE" "> Task :lib:sub:test" "" "BUILD SUCCESSFUL in 23s"'
+job_does gradle-build 'printf "%s\n" "> Task :app:compileJava" "> Task :app:processResources NO-SOURCE" \
+  "> Task :app:classes" "> Task :lib:compileJava NO-SOURCE" "> Task :app:compileTestJava NO-SOURCE" \
+  "> Task :app:processTestResources NO-SOURCE" "" "BUILD SUCCESSFUL in 6s"'
+start --builds "" --tests "gradle-empty gradle-some gradle-build" --passed "told who"
+# A job named in --counted that hands over nothing but a test task's bare line.
+new_case gradle-counted
+job_does gradle-bare 'printf "%s\n" "> Task :app:testDebugUnitTest" "" "BUILD SUCCESSFUL in 23s"'
+start --builds "" --tests gradle-bare --counted gradle-bare
+
 # A build names two more tests, one of them named already. Of the tests, one fails, and
 # another then writes that it ended well where the runner keeps each job's status; one
 # is skipped.
@@ -481,6 +498,14 @@ rkt_check "a Swift test run that ran none fails with no --counted, saying so; a 
 of ran-others
 rkt_check "...one of Swift Testing's tests, or of --parallel's, passes, with --counted too" \
   eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" && rkt_says ", 2 tests"'
+of gradle
+rkt_check "a Gradle test job whose test task had no source fails with no --counted, saying so" \
+  eval 'test "$rkt_status" = 1 && failed_are "gradle-empty, no test ran" && rkt_says "full check: FAILED"'
+rkt_check "...an empty module beside one that ran passes" grep -q " gradle-some " "$RKT_CASE/told"
+rkt_check "...and so does a build whose NO-SOURCE lines are of no test task" grep -q " gradle-build " "$RKT_CASE/told"
+of gradle-counted
+rkt_check "...and a bare line shows --counted no test, which needs the result files" \
+  eval 'test "$rkt_status" = 1 && failed_are gradle-bare && rkt_says "two-stage: gradle-bare must show a test that passed: no line \"gradle-bare: N passed, M failed\" and no result file"'
 
 echo "two-stage: the tests a build adds, and what --passed is told"
 
@@ -861,6 +886,78 @@ rkt_check "...so an empty Crystal run after one bin/spec-split split passes, by 
 T|5.000|split" split && reads "T|1.000|spec/a_spec.cr:3 adds
 C|1|events" events'
 
+# Gradle 9.7.1's task lines, from a made-up project with its java plugin alone and test
+# tasks given the names an app's build has. Unseen: compileTestKotlin's line,
+# mergeDebugResources', and the bare line of a test that only gathers others.
+# Usage: printed NAME LINE...: job NAME ended well after 4 s, its log those lines.
+printed() {
+  local name="$1"
+  shift
+  printf '%s\n' "$@" >"$logs/$name.log"
+  echo "0 4" >"$logs/$name.status"
+}
+gradle_none() {
+  local task n=0
+  for task in :test :app:test :app:testDebugUnitTest :app:connectedDebugAndroidTest :lib:none:testDebugUnitTest; do
+    n=$((n + 1))
+    printed "gradle-none-$n" "> Task $task NO-SOURCE"
+    reads "C|0|gradle-none-$n
+F|gradle-none-$n|no test ran" "gradle-none-$n" || return 1
+  done
+}
+rkt_check "Gradle's test task with no source, of any module: no test, and failed" gradle_none
+gradle_some() {
+  local task n=0
+  for task in :test :lib:sub:test :lib:sub:testDebugUnitTest :lib:sub:connectedDebugAndroidTest; do
+    n=$((n + 1))
+    printed "gradle-some-$n" "> Task :app:testDebugUnitTest NO-SOURCE" "> Task $task"
+    reads "T|4.000|gradle-some-$n" "gradle-some-$n" || return 1
+  done
+}
+rkt_check "...one of any module that ran, nothing after its name, cancels that, and counts no test" gradle_some
+printed gradle-plain "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :app:test" "> Task :lib:sub:test"
+rkt_check "...as does a plain test in a module with no variant, beside one that has one" \
+  reads "T|4.000|gradle-plain" gradle-plain
+printed gradle-gathered "> Task :app:connectedDebugAndroidTest NO-SOURCE" "> Task :app:connectedAndroidTest"
+rkt_check "...connectedAndroidTest only gathers others, so it cancels nothing" reads "C|0|gradle-gathered
+F|gradle-gathered|no test ran" gradle-gathered
+printed gradle-module "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :app:test"
+rkt_check "...nor does test in a module that has printed a test…UnitTest line" reads "C|0|gradle-module
+F|gradle-module|no test ran" gradle-module
+printed gradle-left "> Task :app:testDebugUnitTest"
+mkdir "$logs/gradle-left.junit"
+rkt_check "...and a bare line is no answer for a JUnit folder made and left empty" reads "C|0|gradle-left
+F|gradle-left|no test ran" gradle-left
+# The third: a gathering test after a variant that was cached.
+printed gradle-beside "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :lib:sub:test UP-TO-DATE"
+printed gradle-cache "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :lib:sub:test FROM-CACHE"
+printed gradle-after "> Task :lib:testDebugUnitTest UP-TO-DATE" "> Task :lib:test" "> Task :app:testDebugUnitTest NO-SOURCE"
+gradle_beside() {
+  local name
+  for name in gradle-beside gradle-cache gradle-after; do
+    reads "C|0|$name
+F|$name|no test ran" "$name" || return 1
+  done
+}
+rkt_check "...an empty module beside cached tests, no results handed over, fails: a check runs its tests" gradle_beside
+printed gradle-others "> Task :app:testDebugUnitTest NO-SOURCE" "> Task :app:compileJava" "> Task :app:classes" \
+  "> Task :lib:sub:compileTestJava" "> Task :lib:sub:testClasses"
+rkt_check "...another task that ran is no test run" reads "C|0|gradle-others
+F|gradle-others|no test ran" gradle-others
+printed gradle-sources "> Task :compileJava NO-SOURCE" "> Task :app:processResources NO-SOURCE" \
+  "> Task :app:compileTestJava NO-SOURCE" "> Task :app:compileTestKotlin NO-SOURCE" \
+  "> Task :lib:sub:processTestResources NO-SOURCE" "> Task :app:mergeDebugResources NO-SOURCE"
+rkt_check "...no other task's NO-SOURCE counts for anything" reads "T|4.000|gradle-sources" gradle-sources
+printed gradle-kept "> Task :lib:sub:test UP-TO-DATE"
+printed gradle-cached "> Task :lib:sub:test FROM-CACHE"
+rkt_check "...nor does a test task that is UP-TO-DATE or FROM-CACHE" \
+  eval 'reads "T|4.000|gradle-kept" gradle-kept && reads "T|4.000|gradle-cached" gradle-cached'
+printed gradle-xml "> Task :app:testDebugUnitTest NO-SOURCE"
+mkdir "$logs/gradle-xml.junit"
+echo '<testsuite><testcase name="adds" classname="SumTest" time="1"/></testsuite>' >"$logs/gradle-xml.junit/TEST-SumTest.xml"
+rkt_check "...and JUnit results that hold a test pass beside one with no source" reads "T|1.000|SumTest.adds
+C|1|gradle-xml" gradle-xml
+
 # Twelve tests, out of order, and two still running.
 for n in 3 12 1 7 5 9 2 11 4 10 6 8; do printf 'T\t%s.04\tt%s\n' "$n" "$n"; done >"$rkt_tmp/results"
 printf 'R\t2.5\tshort\nF\tt3\nC\t12\tunit\nR\t9.0\tlong\nS\tlater\n' >>"$rkt_tmp/results"
@@ -890,6 +987,16 @@ rkt_check "README.md: the limit, what is refused and what must show up" says_in 
   "an earlier run's never count" \
   'RK_CHECK_RUN' \
   '`BASH_ENV` is cleared for the tests'
+rkt_check "README.md: what Gradle's test tasks say, and what still hides an empty run" says_in README.md \
+  'Gradle'"'"'s `> Task :app:testDebugUnitTest NO-SOURCE`' \
+  '`test`, `test…UnitTest` and `connected…AndroidTest`' \
+  'only cancels that' \
+  'A task that only gathers others cancels nothing' \
+  '`UP-TO-DATE` or `FROM-CACHE` says neither' \
+  'has to make its tests run' \
+  '`--quiet` prints no task lines' \
+  'goes in `--counted`'
+rkt_check "...and no longer that Gradle's can't be told" eval '! grep -qF "as Gradle does where a task has no tests" "$rkt_root/README.md"'
 rkt_check "...and no second clock" eval '! grep -qE -- "--screen|limit off|screen running time" "$rkt_root/README.md"'
 rkt_check "MAINTAINING.md: the one printer of the lines" says_in MAINTAINING.md \
   '`bin/two-stage` is the one printer of the `full check:` lines'

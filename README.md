@@ -3270,12 +3270,24 @@ full check: PASSED
   format is at the top of the script.
 - **A test run that ran no test fails,** with nothing to name: `full check: failed
   test unit-run, no test ran`. Its own lines say so, XCTest's `Executed 0 tests`,
-  `swift test`'s `No matching test cases were run` or Crystal's `0 examples`, or
-  its JUnit XML with no test in it, or the file or folder above, made and left
-  empty. One run that ran some is enough for a job of several. A lint or a script
-  is no test run, and stays one test. A job that hands over nothing and prints none
-  of these, as Gradle does where a task has no tests, can't be told from one: name
-  it in `--counted`, or have it make the folder before it copies.
+  `swift test`'s `No matching test cases were run`, Crystal's `0 examples` or
+  Gradle's `> Task :app:testDebugUnitTest NO-SOURCE`, or its JUnit XML with no
+  test in it, or the file or folder above, made and left empty. One run that ran
+  some is enough for a job of several. A lint or a script is no test run, and
+  stays one test. A job that hands over nothing and prints none of these can't be
+  told from one: name it in `--counted`, or have it make the folder before it
+  copies.
+- **Gradle's test tasks are read from its task lines,** as Gradle 9.7.1 prints
+  them: `test`, `test…UnitTest` and `connected…AndroidTest`, of any module, and
+  no other task. One that ends `NO-SOURCE` ran none. One with nothing after its
+  name only cancels that, so an app with one empty module passes: it is no test
+  shown, to `--counted` or for a folder made and left empty.
+  A task that only gathers others cancels nothing: `connectedAndroidTest`, and
+  `test` in a module that has printed a `test…UnitTest` line. A test task
+  `UP-TO-DATE` or `FROM-CACHE` says neither, so beside an empty module a job
+  that hands over no results fails: a full check has to make its tests run.
+- **Gradle's `--quiet` prints no task lines,** so an empty run under it still
+  passes: such a job still goes in `--counted`.
 - **Swift Testing's tests are read from its lines too,** as Swift 6.4.4 words them: each
   named by its function or the name it was given, with no suite, since the lines
   name none, and timed; a skipped or cancelled one fails the run, and a known issue

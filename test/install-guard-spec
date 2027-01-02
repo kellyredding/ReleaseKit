@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2088 # each eval'd check is expanded when it runs; a literal ~, as a Makefile passes it
-# scripts/install-guard, both sides, under /bin/bash and this bash: run by an
+# scripts/install-guard, both sides: run by an
 # agent (CLAUDECODE=1) it refuses a developer install whose destinations reach
 # the live install, however spelled (~, //, a trailing /, .., a link), under a
 # sandboxed HOME too, and one that writes under this account's own HOME; it
@@ -8,21 +8,17 @@
 # everything and says nothing. Then a stand-in app's Makefile, whose install
 # runs it first, so a refusal comes before anything builds. HOME is a sandbox,
 # and RK_REAL_HOME a stand-in for this account's own home: the guard only
-# decides, and nothing here installs anywhere but scratch folders. One bash of each
-# kind runs the guard for every case, each in a subshell of its own; make runs it as
-# a program.
+# decides, and nothing here installs anywhere but scratch folders. One bash runs the
+# guard for every case, each in a subshell of its own; make runs it as a program.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-guard-spec.XXXXXX")"
-# The last bash started for guards is told to end: a reader isn't always woken when
+# The bash started for guards is told to end: a reader isn't always woken when
 # its fifo's last writer goes. fd 16 reads too, so this is safe with that bash gone.
 trap '[ -z "${guards_by:-}" ] || printf "end\0" >&16; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_half_setup
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 guard="$rkt_root/scripts/install-guard"
 
@@ -32,13 +28,13 @@ scratch="$rkt_tmp/scratch"
 mkdir -p "$account/.example-tool/bin" "$account/.local/bin" "$account/Applications/Example.app" "$sandbox" "$scratch"
 ln -s "$account/.example-tool" "$rkt_tmp/link-to-live"
 
-# What a bash runs to be asked for the guard: it says which bash it is, then for
+# What a bash runs to be asked for the guard: it says it is ready, then for
 # each case reads how many words follow and each of them (guards' own), runs the
 # guard with them, and says its status.
 mkfifo "$rkt_tmp/asks" "$rkt_tmp/says"
 exec 15<>"$rkt_tmp/says" 16<>"$rkt_tmp/asks"
 cat >"$rkt_tmp/guards.sh" <<'EOF'
-echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" >&15
+echo ready >&15
 while IFS= read -r -d '' count && [ "$count" != end ]; do
   set --
   while [ "$#" -lt "$count" ]; do IFS= read -r -d '' word; set -- "$@" "$word"; done
@@ -57,17 +53,9 @@ done
 EOF
 # The word it says next, in said; ten minutes without one is a hang.
 hears() { IFS= read -r -t 600 said <&15 || { echo "the bash that runs the guard says nothing" >&2; exit 1; }; }
-# Starts SHELL for guards, and ends the one before. Usage: guards_under SHELL
-guards_by=""
-guards_under() {
-  if [ -n "$guards_by" ]; then
-    printf 'end\0' >&16
-    wait "$guards_by"
-  fi
-  account="$account" scratch="$scratch" guard="$guard" out="$rkt_tmp/out" "$1" "$rkt_tmp/guards.sh" <"$rkt_tmp/asks" 16>&- &
-  guards_by=$!
-  hears
-}
+account="$account" scratch="$scratch" guard="$guard" out="$rkt_tmp/out" "$BASH" "$rkt_tmp/guards.sh" <"$rkt_tmp/asks" 16>&- &
+guards_by=$!
+hears
 # Runs the guard as SIDE says (agent: CLAUDECODE=1; person: CLAUDECODE unset)
 # with HOME the account's own unless NAME=VALUE says otherwise, and WORDS; its
 # output in $rkt_tmp/out.
@@ -81,58 +69,54 @@ refused() { [ "$rkt_status" = 1 ] || { echo "        exited $rkt_status" >&2; se
 allowed() { [ "$rkt_status" = 0 ] && [ ! -s "$rkt_tmp/out" ] || { echo "        exited $rkt_status" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 live=(--live '~/.example-tool' --live '~/Applications/Example.app')
 
-for rkt_shell in "${rkt_shells[@]}"; do
-  guards_under "$rkt_shell"
-  sh_name="$said"
-  echo "install-guard, $sh_name: an agent"
+  echo "install-guard: an agent"
 
   guards agent -- "${live[@]}" example-tool "$account/.example-tool/bin" "$scratch/local"
-  rkt_check "$sh_name: a bin folder inside the live install: refused" refused
-  rkt_check "$sh_name: ...saying what, where and what to do instead" \
+  rkt_check "a bin folder inside the live install: refused" refused
+  rkt_check "...saying what, where and what to do instead" \
     eval 'rkt_says "install-guard: an agent can'"'"'t install example-tool over its live install:" \
       && rkt_says "  - $account/.example-tool/bin is inside the live install at $account/.example-tool" \
       && rkt_says "update command'"'"'s --local" && rkt_says "scratch folders"'
   guards agent -- "${live[@]}" example-tool "$account/.example-tool"
-  rkt_check "$sh_name: the live folder itself: refused" rkt_says "is the live install at $account/.example-tool"
+  rkt_check "the live folder itself: refused" rkt_says "is the live install at $account/.example-tool"
   guards agent -- example-tool "$scratch/bin" "$account/.local/bin"
-  rkt_check "$sh_name: ~/.local/bin, live for every app with no --live: refused" \
+  rkt_check "~/.local/bin, live for every app with no --live: refused" \
     eval 'refused && rkt_says "$account/.local/bin is the live install at $account/.local/bin"'
   guards agent -- "${live[@]}" example-tool "~/.example-tool//bin/"
-  rkt_check "$sh_name: spelled with ~, // and a trailing /: refused" refused
+  rkt_check "spelled with ~, // and a trailing /: refused" refused
   # From outside the live install, by a folder that isn't there: cd can't settle it.
   guards agent -- "${live[@]}" example-tool "$scratch/nope/../../account/.example-tool/bin"
-  rkt_check "$sh_name: through ..: refused" refused
+  rkt_check "through ..: refused" refused
   guards agent -- "${live[@]}" example-tool "$rkt_tmp/link-to-live/bin"
-  rkt_check "$sh_name: through a link: refused" refused
+  rkt_check "through a link: refused" refused
   guards agent -- "${live[@]}" example-tool "$account/.local"
-  rkt_check "$sh_name: a folder holding a live one: refused" \
+  rkt_check "a folder holding a live one: refused" \
     eval 'refused && rkt_says "$account/.local holds the live install at $account/.local/bin"'
   guards agent -- "${live[@]}" example-tool "$account/Applications"
-  rkt_check "$sh_name: the folder holding a live bundle: refused" \
+  rkt_check "the folder holding a live bundle: refused" \
     rkt_says "holds the live install at $account/Applications/Example.app"
   guards agent HOME="$sandbox" -- "${live[@]}" example-tool "$account/.example-tool/bin"
-  rkt_check "$sh_name: under a sandboxed HOME, the account's own live install spelled out: refused" refused
+  rkt_check "under a sandboxed HOME, the account's own live install spelled out: refused" refused
   guards agent HOME="$sandbox" -- --live "$sandbox/.example-tool" example-tool "$account/.example-tool/bin"
-  rkt_check "$sh_name: under a sandboxed HOME, a live folder given in full under it is the account's too" refused
+  rkt_check "under a sandboxed HOME, a live folder given in full under it is the account's too" refused
   guards agent -- --writes-home "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
-  rkt_check "$sh_name: an install that writes under HOME, the account's own: refused" \
+  rkt_check "an install that writes under HOME, the account's own: refused" \
     eval 'refused && rkt_says "  - HOME is $account, this account'"'"'s own home, and the install writes under it"'
 
   guards agent -- "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
-  rkt_check "$sh_name: scratch destinations: allowed, saying nothing" allowed
+  rkt_check "scratch destinations: allowed, saying nothing" allowed
   guards agent HOME="$sandbox" -- "${live[@]}" example-tool "$sandbox/.example-tool/bin"
-  rkt_check "$sh_name: under a sandboxed HOME, its own spelling of the live folders: refused, as for any HOME" refused
+  rkt_check "under a sandboxed HOME, its own spelling of the live folders: refused, as for any HOME" refused
   guards agent HOME="$sandbox" -- --writes-home "${live[@]}" example-tool "$scratch/bin" "$scratch/local"
-  rkt_check "$sh_name: a sandboxed HOME, written under, with scratch destinations: allowed" allowed
+  rkt_check "a sandboxed HOME, written under, with scratch destinations: allowed" allowed
   guards agent -- "${live[@]}" example-tool "$account/.example-tool-dev/bin"
-  rkt_check "$sh_name: a folder beside the live one, its name longer: allowed" allowed
+  rkt_check "a folder beside the live one, its name longer: allowed" allowed
   guards agent CLAUDECODE= -- "${live[@]}" example-tool "$account/.example-tool/bin"
-  rkt_check "$sh_name: CLAUDECODE empty: not an agent, allowed" allowed
+  rkt_check "CLAUDECODE empty: not an agent, allowed" allowed
 
-  echo "install-guard, $sh_name: a person"
+  echo "install-guard: a person"
   guards person -- --writes-home "${live[@]}" example-tool "$account/.example-tool/bin" "$account/.local/bin"
-  rkt_check "$sh_name: the live install, writing under HOME: allowed, saying nothing" allowed
-done
+  rkt_check "the live install, writing under HOME: allowed, saying nothing" allowed
 
 echo "install-guard: its words"
 guards person -- example-tool

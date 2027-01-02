@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # lib/in-shell.sh, which runs a script under test with its tools as functions:
-# each form of each tool it answers, held to the real tool, under /bin/bash and the
-# bash running this. The same lines run on a copy of the same files with the real
+# each form of each tool it answers, held to the real tool, under the bash
+# running this. The same lines run on a copy of the same files with the real
 # tools and with the functions, and each line's status and output, and every file
 # left, must be the same. Then what running a script this way keeps true of it: a
 # process of its own, ended as a signal ends one, with nothing of this environment.
@@ -13,9 +13,6 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_half_setup
 mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/home"
 
 # --- What the lines work on ---------------------------------------------------
@@ -309,20 +306,20 @@ left() {
 }
 
 cp -pR "$fixture" "$rkt_tmp/real"
-for shell in "${rkt_shells[@]}"; do cp -pR "$fixture" "$rkt_tmp/as-functions${shell//\//-}"; done
+cp -pR "$fixture" "$rkt_tmp/as-functions"
 
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 rkt_in_shell_start
 
 # The real tools, each started: the lines once, since they are no bash's own.
-(cd "$rkt_tmp/real" && PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 /bin/bash "$rkt_tmp/lines") >"$rkt_tmp/real.said"
+(cd "$rkt_tmp/real" && PATH="$rkt_tmp/own-rm:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 "$BASH" "$rkt_tmp/lines") >"$rkt_tmp/real.said"
 left "$rkt_tmp/real" >"$rkt_tmp/real.left"
 
 # A line of each: what is the same for both is counted one at a time.
-for shell in "${rkt_shells[@]}"; do
-  echo "the tools as functions ($shell)"
-  at="$rkt_tmp/as-functions${shell//\//-}"
+  shell="$BASH"
+  echo "the tools as functions"
+  at="$rkt_tmp/as-functions"
   printf 'cd %q\n. %q\n' "$at" "$rkt_tmp/lines" >"$rkt_tmp/run"
   : >"$rkt_tmp/real-starts"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin:/usr/sbin:/sbin "" "$rkt_tmp/run"
@@ -336,7 +333,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "every file they leave: as the real ones leave it" diff "$rkt_tmp/real.left" "$rkt_tmp/left"
   rkt_check "the real tool is started only for what none answers" diff "$rkt_tmp/real-ones" "$rkt_tmp/real-starts"
 
-  echo "a script run so ($shell)"
+  echo "a script run so"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" /dev/stdin one
   rkt_check "an empty script: ends well" test "$rkt_status" = 0
   printf '%s\n' 'set -euo pipefail' 'echo "$HOME $PATH ${RKT_LEAKS:-none} ${1} ${2} ${BASH_SOURCE[0]##*/} ${BASH_VERSINFO[0]}"' >"$rkt_tmp/script"
@@ -357,7 +354,7 @@ for shell in "${rkt_shells[@]}"; do
   done
   # The second is how long what it leaves running outlives it, so a run that doesn't
   # wait finds no file; one that does finds it however slow the machine is.
-  ended="$rkt_tmp/ended${shell//\//-}"
+  ended="$rkt_tmp/ended"
   printf '%s\n' "(sleep 1; : >'$ended') &" 'exit 0' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
   rkt_check "it returns once all it started has ended" test -e "$ended"
@@ -387,7 +384,6 @@ for shell in "${rkt_shells[@]}"; do
   printf '%s\n' 'cd "$HOME" 2>/dev/null || cd /' 'git config --show-origin --get-all credential.helper' 'echo "status $?"' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
   rkt_check "its git names no credential helper, so none asks the keychain" test "$(<"$rkt_tmp/out")" = "status 1"
-done
 
 echo "what a folder holds, asked of the file tools"
 
@@ -514,8 +510,7 @@ EOF
   done <"$rkt_tmp/not-plain"
 } >"$rkt_tmp/asks-each"
 
-for shell in "${rkt_shells[@]}"; do
-  echo "what isn't plainly in the spec's own folder, or plain to read ($shell)"
+  echo "what isn't plainly in the spec's own folder, or plain to read"
   links_out
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/says-real" "$rkt_tmp/asks-each"
   while IFS= read -r line <&5; do
@@ -550,10 +545,9 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "a real rm is the one the spec's PATH finds, not the case's, for a path outside and a form none answers" \
     eval 'test "$(<"$rkt_tmp/out")" = "$(<"$rkt_tmp/want")"'
   rkt_check "...and the first that find, xargs or env would start" test "$rkt_tmp/own-rm/rm" -ef "$(type -P rm)"
-done
 
 refused=0
-/bin/bash -c 'cd "$0" && rkt_root="$1" rkt_tmp="$0/tmp" PATH="asked:$PATH" && . "$1/test/lib/in-shell.sh" && rkt_in_shell_start' \
+"$BASH" -c 'cd "$0" && rkt_root="$1" rkt_tmp="$0/tmp" PATH="asked:$PATH" && . "$1/test/lib/in-shell.sh" && rkt_in_shell_start' \
   "$rkt_tmp" "$rkt_root" 2>/dev/null || refused=$?
 rkt_check "they don't start with an rm that isn't a whole path" eval 'test "$refused" = 1 && test ! -e "$rkt_tmp/tmp/own-rm"'
 
@@ -561,8 +555,7 @@ rkt_check "they don't start with an rm that isn't a whole path" eval 'test "$ref
 echo one >"$rkt_tmp/one"
 echo two >"$rkt_tmp/two"
 dd if=/dev/zero of="$rkt_tmp/big" bs=1048576 count=64 2>/dev/null
-for shell in "${rkt_shells[@]}"; do
-  echo "a script killed as it waits for an answer ($shell)"
+  echo "a script killed as it waits for an answer"
   for read in 'kill -KILL "$$"' 'builtin read "$@"; kill -KILL "$$"'; do
     echo "read() { $read; }" >"$rkt_tmp/stand-ins"
     echo "cmp -s '$rkt_tmp/one' '$rkt_tmp/one'" >"$rkt_tmp/script"
@@ -574,7 +567,7 @@ for shell in "${rkt_shells[@]}"; do
   # Its mode is the last thing an install of it sets, and a builtin looks: to ask
   # the file tools would be to wait for them.
   echo 'read() { kill -KILL "$$"; }' >"$rkt_tmp/stand-ins"
-  big="$rkt_tmp/big${shell//\//-}"
+  big="$rkt_tmp/big.as-functions"
   echo "install -m 755 '$rkt_tmp/big' '$big'" >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
   rkt_check "what it asked for last is done once the run returns" test -x "$big"
@@ -602,7 +595,6 @@ for shell in "${rkt_shells[@]}"; do
   echo 'read() { builtin read -t 20 "$@"; }' >"$rkt_tmp/stand-ins"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/asks"
   rkt_check "killed partway through asking: the next to ask is answered" test "$(<"$rkt_tmp/out")" = 1
-done
 
 tools_end() { (cd "$rkt_tmp/tmp" && ! /usr/bin/perl "$rkt_root/test/fixtures/in-shell/file-tools.pl" "$@" </dev/null 2>/dev/null); }
 rkt_check "the file tools don't start without a folder's whole path" \

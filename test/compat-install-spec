@@ -188,7 +188,9 @@ installs --from "$rkt_tmp/dist/$RKT_ASSET" >"$rkt_tmp/installs-unpinned.out" || 
 same installer-refuses-unpinned "$rkt_tmp/installs-unpinned.out"
 
 printf '%s' "$RKT_CERT" >"$rkt_tmp/pinned.der"
-rkt_in_shell /bin/bash "$HOME" "$PATH" "" "$app/vendor/ReleaseKit/test/installer" \
+# It reads the app's settings through ReleaseKit's program, in an environment with nothing of this one's.
+printf 'export RK_SANDBOX=1 RK_PROGRAM_STORE=%q\n' "$RK_PROGRAM_STORE" >"$rkt_tmp/programs.sh"
+rkt_in_shell /bin/bash "$HOME" "$PATH" "$rkt_tmp/programs.sh" "$app/vendor/ReleaseKit/test/installer" \
   --install-sh "$app/install.sh" --archive "$rkt_tmp/dist/$RKT_ASSET" \
   --pass --no-register --env "BASH_ENV=$rkt_tmp/installer-tools.sh" \
   --expect .sample-tool/bin/sample-tool --expect .sample-tool/notes/sample-notes.txt \

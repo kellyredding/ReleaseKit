@@ -14,5 +14,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=SCRIPTDIR/../scripts/program.sh
 . scripts/program.sh
+# The program of these sources, which change all day here, is built in this folder
+# and not among the account's, before the run's clock starts.
+export RK_SANDBOX=1 RK_PROGRAM_STORE="${RK_PROGRAM_STORE:-$PWD/.build/programs}"
 rk_program "" "$PWD" || exit 2
 exec "$rk_program_at" kit-check "$PWD" "$@"

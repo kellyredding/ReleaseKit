@@ -379,6 +379,9 @@ find() {
   esac
 }
 EOF
+# Started with nothing of this environment, it reads the app's settings through
+# ReleaseKit's program, which is then the run's all the same.
+printf 'export RK_SANDBOX=1 RK_PROGRAM_STORE=%q\n' "$RK_PROGRAM_STORE" >>"$scratch/installer-tools.sh"
 
 # Usage: st_run INSTALL-SH ARCHIVE [OPTION]...: test/installer on it, every run
 # of the installer sandboxed, what it says in $scratch/out; sets st_status.

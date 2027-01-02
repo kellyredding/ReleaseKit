@@ -439,8 +439,11 @@ final class ScriptsTests: XCTestCase {
           files=()
           while IFS= read -r file; do files+=("$file"); done <"$log.list"
           shellcheck -x "${files[@]}" ;;
-        # No test but a check of this tree itself: its list is the account's, whose home no job has.
-        bin/check-disclosure) RELEASEKIT_PRIVATE_LIST="${RELEASEKIT_PRIVATE_LIST:-$5}" "$2" ;;
+        # No test but a check of this tree itself: its list is the account's, whose home no job has,
+        # and it sources no helpers.sh, which names the rest their store of programs.
+        bin/check-disclosure)
+          RK_SANDBOX=1 RK_PROGRAM_STORE="${RKT_PROGRAM_STORE:-$PWD/.build/programs}" \
+            RELEASEKIT_PRIVATE_LIST="${RELEASEKIT_PRIVATE_LIST:-$5}" "$2" ;;
         *) "$2" ;;
         esac >"$log.log" 2>&1 </dev/null
         status=$?
@@ -461,7 +464,7 @@ final class ScriptsTests: XCTestCase {
             path.insert(git, at: path.firstIndex(of: "/usr/bin") ?? path.endIndex)
             environment["PATH"] = path.joined(separator: ":")
         }
-        if scripts.contains(where: { $0.hasPrefix("test/") }) {
+        if !scripts.isEmpty {
             environment.merge(sharedByEverySpec(in: folder)) { _, made in made }
         }
         print("ScriptsTests: \(jobs.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
@@ -497,16 +500,21 @@ final class ScriptsTests: XCTestCase {
     /// What every spec would otherwise make again: the stand-in tools once, in
     /// a folder of the run's (removed with it) that each spec's rkt_fakes
     /// hard-links from, the snapshot key, worked out by the specs' own
-    /// function, and the store of sample builds the specs clone. Left out,
-    /// each spec makes its own.
+    /// function, the store of sample builds the specs clone, and a store of
+    /// ReleaseKit's own program, the one this very build made, under the name
+    /// its sources come to: no script of the run builds it again, in the tests'
+    /// time. Left out, each spec makes its own, the program in .build (helpers.sh).
     static func sharedByEverySpec(in folder: URL) -> [String: String] {
         var shared: [String: String] = [:]
         let fakes = folder.appendingPathComponent("shared-fakes").path
-        // None needs another's answer, so the three are asked side by side.
+        let programs = folder.appendingPathComponent("programs").path
+        let built = Bundle(for: ScriptsTests.self).bundleURL.deletingLastPathComponent().appendingPathComponent("releasekit").path
+        // None needs another's answer, so the four are asked side by side.
         let asks: [() -> String?] = [
             { bash(#". test/lib/helpers.sh && rkt_write_fakes "$1""#, fakes) },
             { bash(#". test/lib/helpers.sh && rkt_snapshot_key && printf %s "$RKT_SNAPSHOT_KEY""#) },
             { bash(#". test/lib/prebuilt-setup.sh && printf %s "$RKT_SDK_ID""#) },
+            { bash(#"set -e; . scripts/program.sh; key="$(rk_program_key "$PWD")"; [ -x "$2" ]; mkdir -p -m 700 "$1/$key"; ln -s "$2" "$1/$key/releasekit""#, programs, built) },
         ]
         var answers = [String?](repeating: nil, count: asks.count)
         let lock = NSLock()
@@ -528,6 +536,7 @@ final class ScriptsTests: XCTestCase {
             shared["RKT_PREBUILT_SHARED"] = prebuilt
         }
         if let id = answers[2], !id.isEmpty { shared["RKT_SDK_ID"] = id }
+        if answers[3] != nil { shared["RKT_PROGRAM_STORE"] = programs }
         return shared
     }
 
@@ -619,7 +628,18 @@ final class ScriptsPoolTests: BesideThePoolTestCase {
     func testTheSetUpHandsEachSpecWhatItWouldMakeItself() {
         let shared = ScriptsTests.sharedByEverySpec(in: folder)
         XCTAssertEqual(shared.keys.sorted(),
-                       ["RKT_PREBUILT_SHARED", "RKT_SDK_ID", "RKT_SHARED_FAKES", "RKT_SNAPSHOT_KEY"])
+                       ["RKT_PREBUILT_SHARED", "RKT_PROGRAM_STORE", "RKT_SDK_ID", "RKT_SHARED_FAKES", "RKT_SNAPSHOT_KEY"])
+        // The program a script finds there is this build's, with nothing built.
+        let found = Process(), said = Pipe()
+        found.executableURL = URL(fileURLWithPath: "/bin/bash")
+        found.arguments = ["-c", #". test/lib/helpers.sh && . scripts/program.sh && rk_program "" "$PWD" && printf %s "$rk_program_at" && "$rk_program_at" vendor-check paths"#]
+        found.currentDirectoryURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        found.environment = ProcessInfo.processInfo.environment.merging(shared) { $1 }
+        (found.standardOutput, found.standardError) = (said, said)
+        XCTAssertNoThrow(try found.run())
+        let words = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        found.waitUntilExit()
+        XCTAssertTrue(words.hasPrefix(shared["RKT_PROGRAM_STORE"] ?? "-") && words.contains("/releasekitscripts\n"), words)
         XCTAssertNotNil(shared["RKT_SNAPSHOT_KEY"]?.range(of: "^[0-9a-f]{24}$", options: .regularExpression))
         for tool in ["gh", "op", "security", "codesign"] {
             let stand = "\(shared["RKT_SHARED_FAKES"] ?? "")/\(tool)"

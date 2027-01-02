@@ -48,6 +48,10 @@ rkt_clear_settings() {
   export RK_GUARD_SECURITY="$RKT_GUARD/keychain-list"
 }
 rkt_clear_settings
+# Where every script a spec starts finds ReleaseKit's program, and builds one: the
+# run's own store, which holds the build's (ScriptsTests), or, for a spec run by
+# itself, one in .build. Never the account's, which is its own work's.
+export RK_SANDBOX=1 RK_PROGRAM_STORE="${RKT_PROGRAM_STORE:-$rkt_root/.build/programs}"
 
 rkt_passed=0
 rkt_failed=0

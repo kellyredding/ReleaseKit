@@ -193,8 +193,15 @@ cases would fail every time.
   `ForwarderTests`, in a bundle of its own, runs after. Each batch of
   `shellcheck`'s scripts is a job whenever `testShellcheckPassesEveryScript`,
   which reads what they found, is asked for; asked for without the pool, it runs
-  `shellcheck` itself. What every spec shares is made before the pool, its three
+  `shellcheck` itself. What every spec shares is made before the pool, its four
   parts side by side.
+- **ReleaseKit's own program,** which most scripts start, is the one the tests' build
+  made, in a store of the run's own under the name its sources come to
+  (`RKT_PROGRAM_STORE`, and `KitTestCase.store`), so no test waits while another
+  builds it. A spec run by itself, and `bin/kit-check`, build theirs in
+  `.build/programs`. The account's own store is for real work alone: a test reaches it
+  only by starting a script without `RK_SANDBOX=1` or `RK_PROGRAM_STORE`, as
+  `env -i` does. `RunTests` alone has the real swift build it, in a folder of its own.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift`: every job that took 25 s
   or more in a whole run, the longest first, the rest after them by name, so a
@@ -228,8 +235,9 @@ cases would fail every time.
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
   variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
   but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`, and sets
-  `RK_GUARD_SECURITY` to the sandbox's stand-in: the cores
-  read each as an app's setting, and a profile or a gate may export one, such
+  `RK_GUARD_SECURITY` to the sandbox's stand-in and `RK_PROGRAM_STORE` to the run's
+  store of programs: the cores read each as an app's setting, and a profile or a gate
+  may export one, such
   as `RK_KEY_SOURCE_PATH`, which would load an installed key source into a
   case's signing. A case sets what it needs itself. The two that point at
   another app's installed files, `RK_KEY_SOURCE_PATH` and

@@ -29,6 +29,11 @@ class KitTestCase: ToolsTestCase {
         try manager.createSymbolicLink(atPath: "\(store)/\(key)/releasekit", withDestinationPath: program)
         try write("\(store)/at\(root)/key", key)
         unlink("\(store)/at\(root)/Package.swift")
+        // A case's kit may hold no more than the scripts it starts.
+        if !manager.fileExists(atPath: "\(root)/Package.swift") {
+            try write("\(root)/Package.swift", "")
+            utimes("\(root)/Package.swift", [timeval(tv_sec: 1, tv_usec: 0), timeval(tv_sec: 1, tv_usec: 0)])
+        }
         XCTAssertEqual(link("\(root)/Package.swift", "\(store)/at\(root)/Package.swift"), 0, "the kit's Package.swift couldn't be linked to")
         return store
     }

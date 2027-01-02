@@ -59,7 +59,7 @@ final class RunTests: ToolsTestCase {
             try write("\(repo.root)/vendor/ReleaseKit/VERSION", "v0.0.0")
             try write("\(repo.root)/vendor/ReleaseKit/SHA256SUMS", bytes: [])
             try write("\(repo.root)/.gitignore", "/vendor/")
-            for mode in ["hooks", "assemble"] { XCTAssertEqual(try run([Self.bash, "\(made.kit)/scripts/vendor-check.sh", mode, repo.root]).status, 0) }
+            for mode in ["hooks", "assemble"] { XCTAssertEqual(try run([Self.bash, "\(made.kit)/scripts/vendor-check.sh", mode, repo.root], ["RK_SANDBOX": "1", "RK_PROGRAM_STORE": made.store]).status, 0) }
             try repo.git("config", "core.hooksPath", ".githooks")
             try repo.git("switch", "-q", "-c", "development")
         }

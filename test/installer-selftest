@@ -207,8 +207,46 @@ st_real_path() {
   st_folder="$(cd "${st_at%/*}" && pwd -P)" || return
   printf '%s\n' "$st_folder/${st_at##*/}"
 }
+# What /usr/bin/codesign says of PATH: the real one's answer the first time the
+# whole question is asked of these bytes, a file's or all a folder holds, and
+# given again after, naming PATH. Answers are kept in st_answers.
+# Usage: st_codesign ARG... PATH
+st_codesign() {
+  local st_path="${!#}" st_bytes st_asked="" st_word st_prefix="" st_key st_said st_was st_status=0
+  [ -e "$st_path" ] || { /usr/bin/codesign "$@"; return; }
+  if [ -d "$st_path" ]; then
+    st_bytes="$(rkt_tool listed '%N %HT %Lp %Y %sum' "$st_path")" || return
+  else
+    st_bytes="$(rkt_tool shasum -a 256 "$st_path")" || return
+    st_bytes="${st_bytes%% *}"
+  fi
+  # Where a certificate would be written is no part of the question.
+  for st_word in "${@:1:$#-1}"; do
+    case "$st_word" in --extract-certificates=*) st_prefix="${st_word#*=}" st_word="--extract-certificates=" ;; esac
+    st_asked="$st_asked$st_word"$'\n'
+  done
+  printf '%s\n' "$st_asked$st_bytes" >"${st_answers:?}/asked"
+  st_key="$(rkt_tool shasum -a 256 "$st_answers/asked")" || return
+  st_key="$st_answers/${st_key%% *}"
+  if [ -e "$st_key.status" ]; then
+    st_said="$(<"$st_key.said")" st_was="$(<"$st_key.path")" st_status="$(<"$st_key.status")"
+    st_said="${st_said//"$st_was"/$st_path}"
+  else
+    st_said="$(/usr/bin/codesign "$@" 2>&1)" || st_status=$?
+    # One that wrote a certificate out is asked each time.
+    if [ -z "$st_prefix" ] || [ ! -e "${st_prefix}0" ]; then
+      printf '%s' "$st_said" >"$st_key.said"
+      printf '%s' "$st_path" >"$st_key.path"
+      echo "$st_status" >"$st_key.status"
+    fi
+  fi
+  [ -z "$st_said" ] || printf '%s\n' "$st_said" >&2
+  return "$st_status"
+}
+mkdir "$scratch/answers"
 {
-  declare -f st_mv st_links st_inode st_empty st_sort st_random st_real_path
+  declare -f st_mv st_links st_inode st_empty st_sort st_random st_real_path st_codesign
+  printf 'st_answers=%q\n' "$scratch/answers"
   echo 'mv() { st_mv "$@"; }'
   # In-shell's find for any other.
   # shellcheck disable=SC2016 # expanded by the shell that loads it
@@ -221,8 +259,9 @@ st_real_path() {
 # test/installer's fakes, first on its PATH, are read in a shell of the caller's
 # own rather than started, so what they answer and log is theirs. codesign is the
 # other install specs' stand-in, every signature ad hoc as the sample's are; with
-# st_signs=real it is its fake, which asks the real one. Each run of the installer
-# notes the bash it is under in $scratch/bashes.
+# st_signs=real it is its fake, which asks the real one, each thing once
+# (st_codesign). Each run of the installer notes the bash it is under in
+# $scratch/bashes.
 {
   printf '%s\n' 'unset BASH_ENV' "$rkt_in_shell_given" \
     "$(printf 'rkt_in_shell_lib=%q st_stand_ins=%q st_bashes=%q' "$here/lib/in-shell.sh" "$here/fixtures/in-shell/install-tools.sh" "$scratch/bashes")"
@@ -243,7 +282,13 @@ security() { st_fake security "$@"; }
 ins_fakes="${PATH%%:*}"
 . "$st_stand_ins"
 . "${BASH_SOURCE[0]%/*}/stand-ins.sh"
-[ "${st_signs:-}" != real ] || codesign() { st_fake codesign "$@"; }
+[ "${st_signs:-}" != real ] || codesign() {
+  local st_text st_from='exec /usr/bin/codesign "$@"' st_to='{ st_codesign "$@"; exit; }'
+  st_text="$(<"${PATH%%:*}/codesign")"
+  st_text="${st_text//"$st_from"/$st_to}"
+  st_text="${st_text//\/usr\/bin\/codesign/st_codesign}"
+  (set +eu +o pipefail; eval "$st_text")
+}
 # No copy of a stand-in runs, so no process is one.
 ps() { :; }
 awk() { while read -r _; do :; done; }
@@ -639,6 +684,32 @@ st_misjudges() {
 # --- Retired files, and a pin ----------------------------------------------------
 
 part_retire() {
+# The pinned installer's runs below ask codesign the same things of the same
+# bytes, so each answer is the real one's once (st_codesign). It is given again
+# only for those bytes and that question: a changed file or another question is
+# the real one's to answer, and an answer given again is what the real one says
+# of what is asked about now.
+echo "installer-selftest: a codesign answer is given again only for the same bytes and question"
+local st_answers="$scratch/answers-of-two" st_kept st_said
+mkdir "$st_answers"
+# Usage: st_asked_the_real_one TIMES WHAT
+st_asked_the_real_one() {
+  st_kept=("$st_answers"/*.status)
+  [ "${#st_kept[@]}" = "$1" ] || st_fail "after $2, codesign was asked ${#st_kept[@]} times, not $1"
+}
+echo "not signed" >"$scratch/unsigned"
+cp "$scratch/unsigned" "$scratch/unsigned-too"
+st_codesign --verify "$scratch/unsigned" 2>/dev/null || true
+st_said="$(st_codesign --verify "$scratch/unsigned-too" 2>&1 || echo "status $?")"
+st_asked_the_real_one 1 "the same bytes and question again"
+[ "$st_said" = "$(/usr/bin/codesign --verify "$scratch/unsigned-too" 2>&1 || echo "status $?")" ] \
+  || st_fail "an answer given again is not what codesign says: $st_said"
+echo "changed" >"$scratch/unsigned"
+st_codesign --verify "$scratch/unsigned" 2>/dev/null || true
+st_asked_the_real_one 2 "a changed file"
+st_codesign --verify --strict "$scratch/unsigned" 2>/dev/null || true
+st_asked_the_real_one 3 "another question"
+
 echo "installer-selftest: the sample app retiring a file an older release installed, by --retired"
 # Usage: st_retiring NAME TEST: NAME.sh, its hook before the record removing
 # lib/old-helper.sh when TEST holds, as an app retires a file.

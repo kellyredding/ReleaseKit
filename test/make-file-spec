@@ -8,49 +8,56 @@
 # each way it could find none; how make stops at an app's own target of one of
 # their names; and the variables no app names that keep a gate unrecorded.
 # Make runs where what it reads, exports or hands on is the case. What a script
-# does once make has started it is asked of the script.
+# does once make has started it is asked of the script. Starting a program takes
+# a spec far longer than anything else it does, so one setup serves every part.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
-rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-
-# Its parts side by side (rkt_parts), each this spec again with an app and a
-# HOME of its own.
-if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/make-file-spec" given hooks names wiring lint variables
-  rkt_done make-file-spec
-  exit
-fi
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-make-file-spec.XXXXXX")"
+trap 'rkt_end_left; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
 
 rkt_sandbox_home
 unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH BASH_ENV
 
-# The tools the targets run that macOS lacks, and a gh that is signed in unless
-# RKT_SIGNED_OUT is set, when it says so in gh's own words.
+# git and make from the developer folder, which xcode-select's link names: in
+# /usr/bin each is a program that only starts the real one, and in a new HOME
+# starts xcodebuild besides. One case, from a folder below, still goes through
+# /usr/bin/make.
+developer="${DEVELOPER_DIR:-/var/db/xcode_select_link}"
+[[ -x "$developer/usr/bin/git" && -x "$developer/usr/bin/gnumake" ]] || developer="$(xcode-select -p)"
+make_bin="$developer/usr/bin/gnumake"
+
+# The parts run in two chains side by side (below), each with an app of its own in
+# a scratch folder of its own, a or b.
 tools="$rkt_tmp/tools"
-mkdir -p "$tools" "$rkt_tmp/real home"
-for tool in jq shellcheck; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
-rkt_git_link "$tools"
+app="$rkt_tmp/a/app"
+lint="$rkt_tmp/b/app"
+mkdir -p "$tools" "$rkt_tmp/a/real home" "$app/vendor/ReleaseKit" "$app/Example App" \
+  "$lint/vendor" "$lint/bin" "$lint/.githooks" "$lint/clients/vendor/kit" "$lint/a folder"
+# The tools the targets run that macOS lacks, git, and the bash running this spec,
+# for the kit's scripts, which ask env for theirs.
+ln -s "$(command -v jq)" "$(command -v shellcheck)" "$developer/usr/bin/git" "$BASH" "$tools/"
+# A gh that is signed in unless RKT_SIGNED_OUT is set, when it says so in gh's own
+# words.
 printf '%s\n' '#!/bin/dash' \
   '[ -z "$RKT_SIGNED_OUT" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; }' \
   '[ "$1 $2" = "auth status" ]' >"$tools/gh"
 chmod +x "$tools/gh"
 system=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH="$tools:$system"
-# make itself, asked for once: MEASURED (Xcode 27.3), /usr/bin/make and what
-# `xcrun -f make` names are each a program that only starts gnumake. One case,
-# from a folder below, still goes through /usr/bin/make.
-make_bin="$(xcrun -f gnumake)"
 
-app="$rkt_tmp/app"
-mkdir -p "$app/vendor/ReleaseKit" "$app/Example App"
 cp -R "$rkt_root/scripts" "$rkt_root/bin" "$rkt_root/releasekit.mk" "$app/vendor/ReleaseKit/"
+ln -s "$app/vendor/ReleaseKit/scripts" "$rkt_tmp/b/scripts"
+cp -R "$app/vendor/ReleaseKit" "$lint/vendor/"
 rkt_git -C "$app" init -q
 # Nothing of this account's or the machine's git settings reaches a case.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+rkt_git -C "$lint" init -q
+git_local="$(git rev-parse --local-env-vars)"
 
 # The app's Makefile, LINES with the include at its top, its middle or its end.
 # The middle is right after the first line. Usage: makefile PLACE LINE...
@@ -166,7 +173,6 @@ part_hooks() {
 echo "make hooks"
 start_read
 
-git_local="$(git rev-parse --local-env-vars)"
 # What make hooks runs, forked (above): the script in the app at DIR, there. make
 # hooks, below, runs it whole, with every real tool.
 # Usage: hooks_on DIR [NAME=VALUE]...
@@ -318,6 +324,8 @@ rkt_check "make of another target: stops too" eval 'failed && rkt_says "at Makef
 
 part_wiring() {
 echo "make wiring-check"
+# In the lint part's app, once that part is done with it.
+app="$lint"
 
 # The app's scripts, which follow RKT_ knobs: RKT_OWN (key or approval: a source
 # of the app's own, whatever a profile names) and RKT_DEAF (a profile's sources
@@ -424,11 +432,6 @@ part_lint() {
 echo "make scripts-lint"
 
 # An app of scripts alone, each of a kind, with a fault planted in one at a time.
-lint="$rkt_tmp/lint/app"
-mkdir -p "$lint/vendor" "$lint/bin" "$lint/.githooks" "$lint/clients/vendor/kit" "$lint/a folder"
-ln -s "$app/vendor/ReleaseKit/scripts" "$rkt_tmp/lint/scripts"
-cp -R "$app/vendor/ReleaseKit" "$lint/vendor/"
-rkt_git -C "$lint" init -q
 printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' >"$lint/Makefile"
 good='echo "$1"' fault='echo $1'
 start_read "$lint"
@@ -437,7 +440,6 @@ lint_file() { local file="$lint/$1"; shift; printf '%s\n' "$@" >"$file"; }
 # What make scripts-lint runs, run by itself where make would add nothing of its
 # own, on the files as they are now. Usage: lints [NAME=VALUE]...
 lints() { rkt_git -C "$lint" add -A; lint_runs "$@"; }
-git_local="$(git rev-parse --local-env-vars)"
 forked_cores="$(sysctl -n hw.ncpu)"
 lint_runs() { forked "$lint" "$lint/vendor/ReleaseKit/scripts/scripts-lint" "$@"; }
 made() { rkt_git -C "$lint" add -A; rkt_run "$lint" "$make_bin" -j4 scripts-lint; }
@@ -512,7 +514,7 @@ lints
 rkt_check "one at fault among many: fails" eval 'failed && rkt_says "In ./bin/new line 2:"'
 # No case below is about how many there are, and each would lint them all again.
 rm -f "${lint:?}"/bin/many-*
-printf 'disable=SC2086\n' >"$rkt_tmp/lint/.shellcheckrc"
+printf 'disable=SC2086\n' >"$rkt_tmp/.shellcheckrc"
 lints SHELLCHECK_OPTS="-e SC2086"
 rkt_check "...whatever the person's own shellcheck settings leave out" eval 'failed && rkt_says "In ./bin/new line 2:"'
 chmod 000 "$lint/bin/new"
@@ -639,5 +641,48 @@ makes CRYSTAL_OPTS=--no-codegen -s releasekit-gate-why
 rkt_check "...and a release or a package refuses to run, saying what to change" eval 'ended 0 && rkt_says "Unset CRYSTAL_OPTS"'
 }
 
-"part_$RKT_PART"
+# The parts of a chain share its app and scratch folder, one after another, each
+# a subshell, so nothing one exports reaches the next. One that ends before it has
+# left its counts is a failure. Usage: chain FOLDER PART...
+# shellcheck disable=SC2030 # a part's counts are its subshell's, left in a file
+chain() {
+  local logs="$rkt_tmp" part
+  rkt_tmp="$rkt_tmp/$1"
+  shift
+  for part; do
+    set +e
+    (set -e; rkt_passed=0 rkt_failed=0; "part_$part"; echo "$rkt_passed $rkt_failed" >"$logs/$part.counts") >"$logs/$part.log" 2>&1
+    set -e
+  done
+}
+
+# RKT_PART runs one part alone, in its chain's folder.
+parts=(given hooks names wiring lint variables) first="given hooks names variables" second="lint wiring"
+if [ -n "${RKT_PART:-}" ]; then
+  parts=("$RKT_PART")
+  case "$RKT_PART" in lint | wiring) first="" second="$RKT_PART" ;; *) first="$RKT_PART" second="" ;; esac
+fi
+# Each chain a fork in a process group of its own, which the EXIT trap ends: side
+# by side with no program started for it.
+for one in "a $first" "b $second"; do
+  set -m
+  # shellcheck disable=SC2086 # a word each
+  { set +m; chain $one; } </dev/null &
+  set +m
+  [ "${RKT_PART_JOBS:-2}" != 1 ] || wait
+done
+wait
+# shellcheck disable=SC2031 # this shell's counts, added to from each part's file
+for part in "${parts[@]}"; do
+  said=""
+  [ ! -f "$rkt_tmp/$part.log" ] || IFS= read -r -d '' said <"$rkt_tmp/$part.log" || true
+  printf '%s' "$said"
+  if [ -s "$rkt_tmp/$part.counts" ]; then
+    read -r passed failed <"$rkt_tmp/$part.counts"
+    rkt_passed=$((rkt_passed + passed)) rkt_failed=$((rkt_failed + failed))
+  else
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  the part $part ended before its checks did, its log above" >&2
+  fi
+done
 rkt_done make-file-spec

@@ -341,8 +341,16 @@ An app moving from 0.11 changes what this touches:
   first, to have a failure before anyone is asked to approve, and a test of its own
   that runs `bin/release` in a scratch copy has a full check's records there, the run's
   own too, or a stand-in `vendor/ReleaseKit/bin/full-check`.
+- **What was signed is held to the pin again** ("Signing"), each signature's own
+  certificate, and a package whose pin changes as it builds isn't signed. An app's test
+  that signs with a stand-in `codesign` has it write the pinned certificate to `cert0`
+  for `codesign -d --extract-certificates=cert PATH`. The functions of
+  `signing-env.sh` and `sign.sh` that this page doesn't name are gone.
 
 What it adds, each additive:
+
+- **`jq` and a tool's random password are needed no more** to make an identity or a
+  release key for another platform, nor to build with a `--throwaway` one.
 
 - **The check for code Swift miscompiles** ("Code Swift miscompiles"): the
   vendored copy brings the two lint rules, their tests and the two canaries,
@@ -3791,7 +3799,9 @@ the certificate's, with neither `op` nor the two variables, for a line that
 enrols the identity elsewhere (`--pin "sha1:$(bin/signing-identity pin)"`).
 
 Signing fetches the identity into a throwaway keychain, checks it is the
-pinned one, signs, and deletes the keychain. The login keychain is never used.
+pinned one, signs, checks that each signature is by that very certificate, and
+deletes the keychain. The login keychain is never used. A package works its pin out
+before it builds, and isn't signed if the app pins another by then.
 While it signs, the throwaway keychain is on the user keychain search list:
 every `security` call goes through the one `security` found on `PATH` when the
 signing starts, and when it ends, Ctrl-C included, the throwaway keychain is
@@ -3808,8 +3818,8 @@ back without them, or left as it is, with one line saying so.
 No password is an argument of a program signing runs, since every program on
 the machine can read another's arguments in the process list: `security` reads
 the identity's password and the throwaway keychain's on its standard input
-(`security -i`), and `bin/signing-identity create` gives `openssl` and `op` the
-new one the same way. One such line holds 4,094 bytes and no line break, so a
+(`security -i`), and `bin/signing-identity create` gives `op` the
+new one the same way, and `openssl` by a pipe. One such line holds 4,094 bytes and no line break, so a
 password with a line break, or longer than about 3,500 characters, refuses the
 signing before a keychain is made: "Nothing was signed: 1Password's password
 holds a line break or is too long, so macOS's security command can't be given
@@ -4041,7 +4051,7 @@ RK_KEYSTORE_DNAME="CN=Example Tool"
    didn't open it" or "the release key isn't the pinned one".
 
 `--throwaway` skips 3, 5, 6 and 8: it makes a key for the run with `keytool`
-(`CN=throwaway`, two days, its password from `openssl rand`), never reads
+(`CN=throwaway`, two days, its password made at random), never reads
 1Password or a key source, and deletes the key with the folder. What it
 builds is signed by a certificate nothing pins, so `rk_keystore_build`, which
 sees `RK_KEYSTORE_THROWAWAY=true`, writes it where nothing installs it as the
@@ -4050,18 +4060,18 @@ release, or the app's install step checks the pin.
 **`keystore-new.sh`** makes the key straight into 1Password, for the app's
 key script, run by the app's maintainer from a terminal. With the item's
 variable unset it makes the item in the account's built-in vault, titled
-`RK_KEYSTORE_TITLE`; set, it makes that item. It needs `keytool`, `jq`,
-`openssl` and `op`, waits for 1Password's approval (`rk_wait_for_op`),
+`RK_KEYSTORE_TITLE`; set, it makes that item. It needs `keytool` and
+`op`, waits for 1Password's approval (`rk_wait_for_op`),
 refuses an item already there ("A new key couldn't update an app the old one
 signed"), makes a 4096-bit RSA key for `RK_KEYSTORE_DNAME`, creates a
 Password item from 1Password's template (its password the keystore's, given
-to `jq` through its environment, `RK_KEYSTORE_NOTE` its note and
+to `op` on its input, `RK_KEYSTORE_NOTE` its note and
 `RK_KEYSTORE_TAGS` its tags) with the keystore attached, reads both back and
 refuses a key that doesn't match, then prints the next steps and the
 certificate's SHA-256, with colons and as `RK_KEYSTORE_CERT_SHA256` pins it.
 
-`scripts/keystore.sh` holds what both share, for a script of the app's own
-too: `rk_keystore_check_settings WHO [build|throwaway|make]`,
+`scripts/keystore.sh` holds what a script of the app's own may ask, once it has
+sourced `signing-env.sh`: `rk_keystore_check_settings WHO [build|throwaway|make]`,
 `rk_keystore_fingerprint FILE PASSWORD` (keytool's form) and
 `rk_keystore_sha256 FILE PASSWORD` (the pin's), the password reaching
 `keytool` through its environment.
@@ -4868,8 +4878,7 @@ are the installer's as well as the scripts': `RK_TOOL`, `RK_DISPLAY_NAME`,
 `RK_REPO`, `RK_ASSET`, `RK_IDENTITY`, `RK_MIN_MACOS`, `RK_ARCHS`,
 `RK_BINARIES`, `RK_HELPERS`, `RK_PRIVACY_GRANTS` and `RK_LAUNCH_SERVICES`. The
 app sets each once, in `install.app.sh`, and every core that names the app
-reads all eleven from it first, in one shell, before anything else
-(`rk_settings_shared_app`, in `scripts/settings.sh`): `bin/package`, `bin/release`, `bin/signing-identity`,
+reads all eleven from it first, in one shell, before anything else: `bin/package`, `bin/release`, `bin/signing-identity`,
 `device-push.sh` and `signing-env.sh`, so `sign.sh`, `keystore-core.sh`,
 `keystore-new.sh` and a script of the app's own that signs as well. Each
 finds the app's `install.app.sh` itself: under `RK_ROOT` when it is set (an
@@ -6311,9 +6320,8 @@ registrations, and never touches a privacy grant.
 tests held to 300 s (`MAINTAINING.md`, "Running the checks"). That is the specs,
 the optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
-`test/` (every one that signs does so in a sandboxed `HOME`, and fails if this
-machine's keychain search list changed; one signs and verifies the sample
-app's bundle with a throwaway identity made for the run; another holds an app on the
+`test/` (every one that could reach a keychain runs in a sandboxed `HOME`, and fails if
+this machine's keychain search list changed; some hold an app on the
 last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,

@@ -618,7 +618,7 @@ rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$
 # which the case makes; after ten minutes without one, its spec gone, it fails,
 # as codesign does below. It takes one command as its
 # arguments or, given -i, one a line on its standard input, read as the real
-# one reads them (test/sign-safety-spec holds the two to each other). It logs
+# one reads them. It logs
 # each command, however it came, in logs/security, and the arguments it was
 # started with, all the process list shows of it, in logs/security-args.
 # codesign, given RKT_CODESIGN_GATE, a fifo the case makes,

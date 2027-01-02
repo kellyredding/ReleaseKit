@@ -31,7 +31,8 @@
 # check 3, what a release run puts back, which every app's install test prints;
 # the manifest's launch_services, which every assembled installer's app has;
 # the release description's "Later updates", which every app that ships
-# releasekit-update says; the full check a release runs, and both helps' words on it,
+# releasekit-update says; the certificate of each signature just made, which every
+# signing reads back; the full check a release runs, and both helps' words on it,
 # where it ran its gates by themselves; and the two each of a release's check of its files, its
 # archive, its tag's message and its description for private details, which every
 # app's release runs, and needs the app's half of: the sample's is the one file

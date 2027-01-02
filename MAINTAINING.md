@@ -201,10 +201,10 @@ cases would fail every time.
   printed (the longest first), and replace `slowOrder` with them. Nothing is
   kept between runs, so the order is the same on every machine.
 
-- **One spec alone:** `bash test/sign-key-spec`, or through the gate with
-  `bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
+- **One spec alone:** `bash test/ended-spec`, or through the gate with
+  `bin/clean-env RKT_ONLY_SPEC=ended-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
-  side, comma-separated (`RKT_ONLY_SPEC=sign-key-spec,lock-spec`).
+  side, comma-separated (`RKT_ONLY_SPEC=ended-spec,clean-env-spec`).
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
   variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
   but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`: the cores
@@ -237,17 +237,17 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the signing spec is three files, the compat spec two, the forwarder
+- **A spec in parts:** the compat spec is two files, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it) and the
   install-core spec nine,
-  `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
+  `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec` and
   `test/install-core-{closing,paths,harness,helper,reads,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
   a scratch folder and a sandboxed `HOME` of its own (a compat part a sample
   app too), and shares its setup through
-  `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
+  `test/lib/compat-setup.sh`,
   `test/lib/forwarder-setup.sh`, `test/lib/vendor-setup.sh` or
   `test/lib/install-core-setup.sh`; a case goes in
   the part whose subject it is, with nothing of an earlier case's left for it
@@ -299,16 +299,24 @@ cases would fail every time.
   one whole release of a real app in bash, with git, make, tar and codesign real and
   its origin on this disk: a case goes there only for what the shell, one of those
   programs or a terminal shows.
-- **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
+- **A script run in a fork of the spec:** `test/lib/in-fork.sh` sources the installer in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at
   most one program. It never runs this machine's own `op` or `security`, by name
   whatever PATH holds or by its usual full path, and its `codesign` only ad hoc:
   one it would have run is refused, and fails the spec unless the case is a
   `rkt_fork_refusing`. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
-  key is needed, to the real ones. A signal to a process group, and what a bash hands
-  on in its environment, need a bash started anew, so those cases keep one, held
-  to the same refusals by `test/lib/own-process.sh`.
+  key is needed, to the real ones.
+- **Signing's tests** never reach a real key. What it decides, and each tool that fails, is
+  a row in `SigningTests`, `SigningSettingsTests` and `KeyMakingTests`, over a made-up
+  shell, search list, op, security, codesign and keytool (`MadeSigning`).
+  `KeyAskingTests` runs what stays bash, each case in a fork of one bash, and
+  `SigningRunTests` the scripts and the real program, for what a shell or a signal has a
+  part in. A case that leaves a stand-in out, op above all, is run with only the
+  system's own folders on `PATH`, or the machine's is found in its place. The real
+  `security` is given a throwaway keychain under a home of its own, and no list. So no
+  test shows a real codesign signing by a keychain on the search list: a change to that
+  is tried with a throwaway identity by hand.
 - **The runner's and the limit's tests** are in `Tests/ReleaseToolsTests`, each over
   one of two things: a made-up system (`Machine`), whose processes are numbers macOS
   never hands out and whose signals are only written down, for whatever may never be
@@ -356,14 +364,14 @@ Releases are tags only; there are no GitHub releases.
    would pass every check. Tag that commit with a lightweight tag `vX.Y.Z`, push
    the tag, and confirm with `git ls-remote --tags origin vX.Y.Z`.
 
-The four `test/compat-*-spec` files (`signing`, `key-source`,
-`release` and `install`), and `PackageTests` for a package's help and manifest, hold an app on the last minor's names, choices and
+The two `test/compat-*-spec` files (`release` and `install`), `PackageTests` for a
+package's help and manifest, and `PackageRunTests` for what signing says, hold an app on the last minor's names, choices and
 hooks to that minor's output, byte for byte, each golden compared by one of
 them: its fixtures, `test/fixtures/compat`, were written by the specs run
 against that tag's scripts. A change that sets nothing new must leave them as
 they are, but for a line meant for every app, added to its fixture by hand and
 named in `test/lib/compat-setup.sh`'s header. To move them to a new minor, run
-each of the five from a clone at its tag with `RKT_WRITE_GOLDEN=DIR` and copy
+that tag's own `test/compat-*-spec` files from a clone of it with `RKT_WRITE_GOLDEN=DIR` and copy
 `DIR` in, in a commit of its own.
 
 A minor release brings new surface or behaviour an app notices: a new hook, a
@@ -404,7 +412,7 @@ says how in its README commit.
   `rk_fetch_failed`, since the kit gives no app's advice, leaving the list
   of such hooks empty, and 0.10.0 took away `rk_op_hook`, which ran it.
   The list is `scripts/key-source-api.sh`, vendored so a key source's own
-  check can read it, and `test/key-source-spec` fails when a listed name is
+  check can read it, and `KeyAskingTests` fails when a listed name is
   gone or the README's section lists other names.
 - An installed approval source is held the same way, in both directions:
   what it may call, what `bin/release` asks of its `rk_app_option`,
@@ -449,7 +457,7 @@ says how in its README commit.
   being taken as one lone file. `test/ended-spec` holds every other script an
   app takes to this, and counts them.
 - A list a check or a signing acts on is taken whole, with its status, into a
-  variable of its own line, and split by `rk_list_whole`, never read from
+  variable of its own line, held to its last line and then split, never read from
   `< <(…)`, whose status is lost, nor from a `<<<`: MEASURED (`/bin/bash` 3.2),
   a here-string with no file to open for it says so and skips its loop, and
   `set -e` goes on.
@@ -458,8 +466,9 @@ says how in its README commit.
   nothing outside itself but `date`, `sleep`, `mktemp`, `tail` and `rm`; sets
   no shell option and no trap; and prints only to stderr. An app's script
   sources it, and its `FETCH` runs in the wait's own shell, where a plain
-  local would hide the script's variable of that name. `test/op-ask-spec`
-  holds each rule.
+  local would hide the script's variable of that name. `KeyAskingTests` holds each
+  rule. It is the one wait there is, and stays bash, as a `FETCH` and a key source are
+  functions of the app's shell: the program asks for it there, and has none of its own.
 - One answer whose being empty would let something be signed, shipped or removed
   is asked for by `rk_ask` (`settings.sh`), which fails where nothing came back: a
   `$( )` bash has no pipe to open for is empty with status 0 (MEASURED, bash 3.2
@@ -520,22 +529,26 @@ says how in its README commit.
   print it under `bash -x`; `rk_signing_obtain` and `rk_signing_at_machine`
   leave it off in their caller, which then holds the password.
 - A key source's status is never remapped on its way out of `sign.sh`,
-  `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare
-  inside `rk_sign`'s subshell, so its status ends the signing as it is.
+  `bin/package` or `bin/release`: `rk_signing_obtain` calls the hook bare, in the
+  shell itself (`SigningKey.obtain`), so its status ends the signing as it is.
 - No password is an argument of a program the kit runs: the process list
-  shows arguments to every program on the machine. `keytool` and `jq` read
-  one from their environment, `openssl` and `op` from their standard input,
-  and `security`, which offers nothing else, a whole command there
-  (`rks_security_stdin`). MEASURED (macOS 26.6), `security -i`: it exits with
+  shows arguments to every program on the machine. `keytool` reads
+  one from its environment, `op` from its standard input, `openssl` from a pipe of its
+  own, since a new identity's key has its input, and is in no file but the one stored;
+  and `security`, which offers nothing else, a whole command on its input
+  (`SecurityTool.whisper`). From the app's shell it comes by the pipe that shell answers
+  on. MEASURED (macOS 26.6), `security -i`: it exits with
   its last line's status, the same as by argument, but 0 after an empty line,
   so each run is given one line; it adds "COMMAND: returned N" to a failure,
   which is left out; it takes a word in `"…"` with only `\` and `"` to escape;
   and it reads 4,095 bytes at once, the line break among them, taking the rest
   for another command, which it prints as unknown or runs, a command's name
   being free to be cut short, and at one length reports 0 for a failure. So
-  `rks_quote` refuses a line break or a longer line before `security` starts.
-  `test/sign-safety-spec` holds the stand-in `security` to the real one's
-  reading, with unknown names alone, and `test/bundle-spec` signs with it.
+  `SecurityTool.line` refuses a line break or a longer line before `security` starts.
+- A certificate is held to the pin three times: a package works its pin out before it
+  builds, and refuses to sign by any other then; the identity that came is looked for by
+  it; and each signature made is read back. An `install.app.sh` that can't be read to its
+  end is refused where it may name the certificate, never taken for one that names none.
 - Every temporary file or folder is made under `TMPDIR` by name,
   `mktemp -d "${TMPDIR:-/tmp}/NAME.XXXXXX"`: macOS's `mktemp -d` alone ignores
   `TMPDIR`, and a sandboxed run's files would land outside the sandbox. The
@@ -1144,8 +1157,9 @@ says how in its README commit.
 - A package's jobs are its app's shell's (`AppJobs`), since `rk_build` is a function
   only that shell has, and a gate or a job is to see what the app's script exported. The
   program watches them, and one that is stopped ends only once every job has.
-- A package asks for its signing in `PackageSigning` alone, which asks the `rkp_sign_`
-  functions of `package-core.sh`: signing itself is shell still.
+- A package asks for its signing in `PackageSigning` alone, and `scripts/sign.sh` for an
+  app's own script: both are `Signing`, which asks the app's shell for the key and for
+  nothing else.
 - `rk_after_build` runs once every job has
   passed, never as a job of the run waiting on another's status: the build
   and `releasekit-update` stay side by side, never one behind the other, and
@@ -1258,18 +1272,12 @@ says how in its README commit.
   refuse, and checks every path before it writes the list back: it adds and removes only its own
   keychain, on the list as it is at that moment, never a copy read earlier, so
   signings side by side keep each other's; it never sets an empty list or a
-  keychain that doesn't exist; and it ignores Ctrl-C through its cleanup
-  until the keychain is deleted, then sends the key source's report last, with
-  Ctrl-C back: MEASURED (bash 5.3), a second SIGINT ends an EXIT trap a first
-  began, so a Ctrl-C during a report sent before the restore left the unlocked
-  keychain on disk and on the list. Bash 3.2 ignores that second SIGINT, so
-  the spec runs under both. The cleanup also runs with `set +e` and SIGPIPE
-  ignored, and writes its lines from a subshell (`rks_tell`): a failing
-  command ends an EXIT trap under `set -e` on both bashes, and MEASURED (bash
-  3.2 and 5.3), a write that failed in the cleanup's own shell left bytes that
-  a later subshell flushed, and SIGPIPE ended that subshell, the report among
-  them.
-- Every spec that runs `sign.sh` sets `HOME` to a sandbox before it signs
+  keychain that doesn't exist; and no signal cuts its clean-up short
+  until the keychain is deleted (`Ending.complete`), then it sends the key source's
+  report last, with Ctrl-C back (`rkse_report`), so nothing a report does keeps the
+  unlocked keychain on disk or on the list. SIGPIPE is ignored from before the key
+  comes, or a line to a terminal that is gone would end the program before its clean-up.
+- Every spec that could reach `security` sets `HOME` to a sandbox first
   (`rkt_sandbox_home`), and fails if this machine's keychain search list
   changed: `rkt_done` checks at the end, and `rkt_exit_guard`, last in every
   spec's EXIT trap, checks again however the spec ends, a spec that dies early
@@ -1279,8 +1287,7 @@ says how in its README commit.
   (MEASURED, macOS 26.6: `security list-keychains -d user` lists nothing under
   an empty sandboxed `HOME`, and the sandbox's own login keychain once one is
   there), so even a real `security` reached by mistake changes only the
-  sandbox's. The specs that use a real identity make it for the run, and a
-  login keychain for the sandbox.
+  sandbox's.
 - A long spec runs its parts side by side through `rkt_parts`
   (`test/lib/helpers.sh`): the spec again for each part, `RKT_PART` naming
   it, through `xargs -P`, never a bare `&`, under which a non-interactive

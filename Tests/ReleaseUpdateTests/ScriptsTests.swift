@@ -10,9 +10,9 @@ import XCTest
 /// them shellcheck's batches and the bundle's other XCTest classes, as
 /// many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
-/// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
-/// alone, and `RKT_ONLY_SPEC=sign-key-spec,lock-spec` those two side by side
-/// (`bin/clean-env RKT_ONLY_SPEC=sign-key-spec swift test --filter
+/// test/ runs without a line here. `RKT_ONLY_SPEC=ended-spec` runs that one
+/// alone, and `RKT_ONLY_SPEC=ended-spec,clean-env-spec` those two side by side
+/// (`bin/clean-env RKT_ONLY_SPEC=ended-spec swift test --filter
 /// ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`).
 final class ScriptsTests: XCTestCase {
 
@@ -334,23 +334,23 @@ final class ScriptsTests: XCTestCase {
     private static let slowOrder = [
         "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
         "test/saved-env-spec", "test/installer-selftest",
-        "test/compat-release-spec", "test/bundle-spec",
+        "test/compat-release-spec",
         "test/forwarder-crystal-spec",
-        "test/make-file-spec", "test/keystore-spec",
+        "test/make-file-spec",
         "test/install-core-stopped-spec",
         "test/install-core-repair-spec",
-        "test/compat-install-spec", "test/sign-settings-spec",
-        "test/in-shell-spec", "test/sign-keychain-spec",
+        "test/compat-install-spec",
+        "test/in-shell-spec",
         "test/forwarder-fails-spec",
         "test/install-core-keeps-spec",
         "test/install-core-harness-spec",
         "test/install-core-paths-spec", "test/install-core-record-spec",
         "test/update-forward-spec", "test/install-core-reads-spec",
-        "test/forwarder-compiled-spec", "test/install-core-closing-spec", "test/key-source-spec",
+        "test/forwarder-compiled-spec", "test/install-core-closing-spec",
         "test/forwarder-bash-spec", "test/in-fork-spec",
-        "test/check-tooling-spec", "test/sign-safety-spec", "test/spec-environment-spec",
+        "test/check-tooling-spec", "test/spec-environment-spec",
         "test/doctor-json-spec",
-        "test/sign-key-spec", "test/clean-env-spec",
+        "test/clean-env-spec",
     ]
 
     /// The longest first.

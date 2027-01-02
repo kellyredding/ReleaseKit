@@ -640,12 +640,12 @@ rkt_check "the kit's form, --own-checks, no helper: the doctor's line, then its 
   test "$status/$unpid" = "1/$want
 own checks given 1 release <unset>"
 
-echo "update-forward.sh and artifacts.sh: a program's first four bytes"
+echo "update-forward.sh: a program's first four bytes"
 
 # An executable file of each first four bytes, in the file's order, then
 # nothing that matters: rk_update_forward_runnable takes each Mach-O magic
-# number (<mach-o/loader.h>, <mach-o/fat.h>) and #!, and artifacts.sh's
-# rk_is_macho the same Mach-O six; both refuse the rest. A universal header is
+# number (<mach-o/loader.h>, <mach-o/fat.h>) and #!, and refuses the rest, as
+# packaging takes the same Mach-O six (ArtifactTests). A universal header is
 # always big-endian on disk, so its byte-swapped forms are no program.
 magic_dir="$rkt_tmp/magic"
 mkdir -p "$magic_dir"
@@ -680,27 +680,16 @@ asked() {
 says_of() { [[ $'\n'"$1"$'\n' == *$'\n'"${2%:*}=${2##*:}"$'\n'* ]]; }
 both_say() { says_of "$1" "$3" && says_of "$2" "$3"; }
 cp /usr/bin/true "$magic_dir/true"
-first_says="$(asked "$latest" artifacts.sh rk_is_macho "${taken_magic[@]##*:}" "${refused_magic[@]##*:}" script true)" || true
-is_macho() { says_of "$first_says" "${1##*/}:0"; }
-for taken in "${taken_magic[@]}"; do
-  rkt_check "${taken%:*} (${taken##*:}): a program, to the forwarder and to packaging alike" \
-    eval 'runnable "$magic_dir/${taken##*:}" && is_macho "$magic_dir/${taken##*:}"'
-done
-rkt_check "a script with #!: a program to the forwarder, no Mach-O to packaging" \
-  eval 'runnable "$magic_dir/script" && ! is_macho "$magic_dir/script"'
 for refused in "${refused_magic[@]}"; do
-  rkt_check "${refused%:*} (${refused##*:}): no program, to the forwarder or to packaging" \
-    eval '! runnable "$magic_dir/${refused##*:}" && ! is_macho "$magic_dir/${refused##*:}"'
+  rkt_check "${refused%:*} (${refused##*:}): no program" eval '! runnable "$magic_dir/${refused##*:}"'
 done
-rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program to both" \
-  eval 'runnable "$magic_dir/true" && is_macho "$magic_dir/true"'
-rkt_check "...and to the forwarder in a program with options of its own, IFS read-only" \
+rkt_check "a real system program (/usr/bin/true, $(od -An -N4 -tx1 /usr/bin/true | tr -d ' \n')): a program" runnable "$magic_dir/true"
+rkt_check "...and in a program with options of its own, IFS read-only" \
   /bin/bash -c 'set -euo pipefail; eval "$1"; . "$2"; if rk_update_forward_runnable "$3"; then exit 0; fi; exit 1' _ \
   "$own_options; readonly IFS" "$forward" "$magic_dir/true"
-# Both read the bytes in bash, so each file is asked: a NUL first (which bash 5's
-# read would drop), too few bytes or a space in the name change nothing. The
-# forwarder is asked under /bin/bash, and under the latest bash too, as a bash
-# app that sources it runs it; packaging runs under the latest alone.
+# It reads the bytes in bash, so each file is asked: a NUL first (which bash 5's
+# read would drop), too few bytes or a space in the name change nothing. It is asked
+# under /bin/bash, and under the latest bash too, as a bash app that sources it runs it.
 printf '\000\317\372\355\376\000\000\002' >"$magic_dir/nul first"
 : >"$magic_dir/empty"
 printf '\317\372\355' >"$magic_dir/three bytes"
@@ -725,18 +714,11 @@ rkt_check "the folder of a path that starts with a dash, ends in a slash or star
 runnable_files=(cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:0
   "hash-bang then a NUL:0" "hash-bang alone:0" "hash alone:1" "hash-bang on its second line:1"
   "nul first:1" empty:1 "three bytes:1" "a name with spaces:0" unreadable:1)
-macho_files=(cffaedfe:0 cefaedfe:0 feedfacf:0 feedface:0 cafebabe:0 cafebabf:0 script:1
-  "nul first:1" empty:1 "three bytes:1" "a name with spaces:0")
 system_says="$(asked /bin/bash update-forward.sh rk_update_forward_runnable "${runnable_files[@]%:*}")" || true
 latest_says="$(asked "$latest" update-forward.sh rk_update_forward_runnable "${runnable_files[@]%:*}")" || true
 for file in "${runnable_files[@]}"; do
   rkt_check "the forwarder, under /bin/bash and the latest, $([ "${file##*:}" = 0 ] || printf 'no ')program: ${file%:*}" \
     both_say "$system_says" "$latest_says" "$file"
-done
-macho_says="$(asked "$latest" artifacts.sh rk_is_macho "${macho_files[@]%:*}")" || true
-for file in "${macho_files[@]}"; do
-  rkt_check "packaging, $([ "${file##*:}" = 0 ] || printf 'no ')Mach-O: ${file%:*}" \
-    says_of "$macho_says" "$file"
 done
 
 rkt_done update-forward-spec

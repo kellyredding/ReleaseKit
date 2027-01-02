@@ -60,8 +60,9 @@ rk_update_forward_cant_run_line() {
 # big-endian (<mach-o/loader.h>: MH_CIGAM_64, MH_CIGAM, MH_MAGIC_64,
 # MH_MAGIC); a universal file's header is always big-endian on disk, so
 # cafebabe, or cafebabf for 64-bit offsets, and never byte-swapped
-# (<mach-o/fat.h>: FAT_MAGIC, FAT_MAGIC_64). artifacts.sh's rk_is_macho holds
-# the same six, and reads them the same way, in bash (which says why).
+# (<mach-o/fat.h>: FAT_MAGIC, FAT_MAGIC_64). ReleaseKit's own program takes the same
+# six. Read in bash, with no process: in the C locale -n counts bytes, and -d ''
+# stops at a NUL, which bash 5 would otherwise drop, so a short file never matches.
 # In a subshell that says nothing: the caller's own would warn again as its locale
 # is set back, or keep C. Where its IFS is read-only, `IFS= read` would end it under
 # set -e; where its LC_ALL is, read counts letters, not four bytes: hence each `*`.

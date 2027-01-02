@@ -21,10 +21,15 @@ echo "release-core: RK_ARCHS"
 # --- The architectures in the description --------------------------------------
 
 # One universal build serves the description and the slices: the next run
-# replaces its archive, so what reads the slices is read before it.
+# replaces its archive, so what reads the slices is read before it. It is packaged
+# for fetch=curl, then reused for fetch=gh: git is told not to look at
+# releasekit.conf, so the app stays on the commit of that build.
+cp "$app/releasekit.conf" "$rkt_tmp/conf-was"
+echo fetch=curl >>"$app/releasekit.conf"
+rkt_git -C "$app" update-index --assume-unchanged releasekit.conf
 dry_run RKT_REAL_BUILD=1 RKT_ARCHS="arm64 x86_64"
-rkt_check "fetch=gh, RK_ARCHS: needs gh, then the architectures" \
-  rkt_says 'Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.'
+rkt_check "fetch=curl, RK_ARCHS: the architectures and the floor, a line of their own" \
+  grep -qx "Apple Silicon or Intel, macOS 14 or later." "$rkt_tmp/out"
 # Every Mach-O file holds a slice for each architecture RK_ARCHS lists, when
 # the app sets it: the binary, the bundle's executable, helper and library.
 rkt_check "RK_ARCHS, both: a universal build verifies" test "$rkt_status" = 0
@@ -32,6 +37,10 @@ for rkt_file in "sample-tool/bin/sample-tool" "sample-tool/Sample Viewer.app/Con
   rkt_check "RK_ARCHS, both: ${rkt_file##*/} holds both slices" \
     eval "tar -xzOf '$app/dist/sample-tool-darwin-arm64.tar.gz' '$rkt_file' >'$rkt_tmp/slices' && test \"\$(lipo -archs '$rkt_tmp/slices')\" = 'x86_64 arm64'"
 done
+cp "$rkt_tmp/conf-was" "$app/releasekit.conf"
+rkt_run "$app" "${signing[@]}" RKT_ARCHS="arm64 x86_64" bin/release --dry-run
+rkt_check "fetch=gh, RK_ARCHS: needs gh, then the architectures" \
+  rkt_says 'Needs `gh`, signed in with access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.'
 dry_run RKT_REAL_BUILD=1 RKT_ARCHS="x86_64"
 rkt_check "RK_ARCHS=x86_64: Intel alone" rkt_says "sample-tool. Intel, macOS 14 or later."
 refuses "RK_ARCHS naming another architecture" 2 "bin/release: RK_ARCHS takes arm64 and x86_64, not ppc" \

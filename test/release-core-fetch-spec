@@ -41,26 +41,26 @@ refuses "the main binary at a version other than VERSION's" 1 "sample-tool repor
 tool_says "0.0.1"
 refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1', not 'sample-tool 0.0.1'" \
   "${signing[@]}" bin/release --dry-run
-rm -rf "${app:?}/dist"
 
 # --- fetch=curl ----------------------------------------------------------------
 
-# Usage: conf_says LINE: releasekit.conf as it was, plus LINE, committed and pushed.
-conf_as_it_was="$(cat "$app/releasekit.conf")"
-conf_says() {
-  printf '%s\n%s\n' "$conf_as_it_was" "$1" >"$app/releasekit.conf"
-  rkt_landed "releasekit.conf: $1"
-  rm -rf "${app:?}/dist"
-}
-conf_says fetch=curl
-dry_run RKT_ARCHS="arm64 x86_64"
+# The ready app's archive, reused: git is told not to look at releasekit.conf, so
+# the app stays on that archive's commit. release-core-archs-spec packages an app
+# that fetches through curl, and holds its line for both architectures.
+echo fetch=curl >>"$app/releasekit.conf"
+rkt_git -C "$app" update-index --assume-unchanged releasekit.conf
+rkt_archive_back
+rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "fetch=curl: exits 0" test "$rkt_status" = 0
+rkt_check "fetch=curl: the ready archive, reused" rkt_says "Reusing the archive"
 rkt_check "fetch=curl: the description installs through curl, from the default branch" \
   rkt_says "curl -fsSL https://raw.githubusercontent.com/example/sample-tool/HEAD/install.sh | bash"
-description_lacks() { ! sed -n '/^Install or update:/,$p' "$rkt_tmp/out" | grep -qF -- "$1"; }
+description_lacks() {
+  local nl=$'\n' said
+  said="$nl$(<"$rkt_tmp/out")"
+  [[ "${said#*"$nl"Install or update:}" != *"$1"* ]]
+}
 rkt_check "fetch=curl: the description never says gh is needed" description_lacks 'Needs `gh`'
 rkt_check "fetch=curl: nor installs through gh" description_lacks 'gh api'
-rkt_check "fetch=curl, RK_ARCHS: the architectures and the floor, a line of their own" \
-  grep -qx "Apple Silicon or Intel, macOS 14 or later." "$rkt_tmp/out"
 
 rkt_done release-core-fetch-spec

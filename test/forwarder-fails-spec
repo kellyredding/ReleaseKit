@@ -389,6 +389,44 @@ case_5numbers_02_its_group() {
   done
   set +m
 }
+# The helper told to signal the program alone, with a reader that says only that
+# the program is NUMBER, and its kill a function that writes down what it is asked
+# and signals nothing. The TERM's reader has it believe that TERM was passed on, so
+# the INT is the helper's own to send; asked is what it asked. It never runs with a
+# way left to signal past that function. Usage: helper_asks NUMBER
+helper_asks() {
+  local part line code="" top="$rkt_tmp/top"
+  forwarder_part fw_helper
+  while IFS= read -r line; do [[ "$line" =~ ^\ *# ]] || code+="$line"$'\n'; done <<<"$part"
+  [[ "$code" != *builtin* && "$code" != *command* && "$code" != */kill* && "$code" != *perl* ]] \
+    || { echo "the helper may signal past a kill that is a function" >&2; return 1; }
+  mkdir -p "$top/app/bin" "$top/path-bin"
+  : >"$rkt_tmp/asked"
+  echo "$1" >"$top/number"
+  printf '%s\n' '#!/bin/bash' 'read -r number <"${0%/*}/../number"' 'echo "there $number" >"$4"' >"$top/path-bin/stand-in-reader"
+  chmod +x "$top/path-bin/stand-in-reader"
+  echo 0.0.0 >"$top/forwarder.release"
+  echo "$$" >"$top/forwarder.pid"
+  echo 0 >"$top/settle-wait"
+  printf 'ALONE-4\n\n' >"$top/app/bin/behaviour"
+  {
+    echo 'looks=0'
+    printf 'kill() {\n  case "$1" in\n    -0) looks=$((looks + 1)); [ "$looks" != 2 ] || got=true; wait "$2" 2>/dev/null; return 1 ;;\n    -l) echo 15 ;;\n    *) echo "$*" >>%q ;;\n  esac\n}\n' \
+      "$rkt_tmp/asked"
+    printf '%s\n' "$part"
+  } >"$top/app/bin/helper"
+  "$BASH" "$top/app/bin/helper" </dev/null >"$rkt_tmp/out" 2>&1 || true
+  asked="$(<"$rkt_tmp/asked")"
+}
+case_5numbers_03_the_programs() {
+  local asked number
+  helper_asks 4242
+  rkt_check "a signal of the helper's own, its reader saying the program is 4242: to that" test "$asked" = "-s INT 4242"
+  for number in 1 0 01 "" word -1 +5 4294967295 4294967296 4294967297; do
+    helper_asks "$number"
+    rkt_check "...saying it is \"$number\": to none" eval 'test -z "$asked" && grep -q "helper ended" "$rkt_tmp/top/helper.log"'
+  done
+}
 
 fwd_case_child "$@"
 fwd_prepare

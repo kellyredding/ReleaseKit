@@ -442,6 +442,12 @@ settle() {
   [ "$seen" != never ] || echo "the program never settled" >>"$log"
   [ "$seen" != never ]
 }
+# SIGNAL to the program, its number as the reader wrote it: to none unless that is
+# a plain one above 1, as 0 is this helper's whole group. Usage: signal_program SIGNAL
+signal_program() {
+  case "$program" in '' | 0* | 1 | *[!0-9]* | ??????????*) return 0 ;; esac
+  kill -s "$1" "$program"
+}
 # Says whether the program was there at the moment the helper ends, then that
 # it has: what the test reads, so that when it looks makes no difference.
 ends() {
@@ -475,7 +481,7 @@ case "$how" in
         # Set again each time: MEASURED (/bin/bash 3.2), a wait a trap cut short
         # leaves SIGINT to wait's own handler, and the INT trap never runs.
         trap 'got=true; echo "helper got SIGINT" >>"$log"' INT
-        if $got; then kill -s "$sig" "$program"; trapped; else settle alone "$(kill -l "$sig")" || break; fi
+        if $got; then signal_program "$sig"; trapped; else settle alone "$(kill -l "$sig")" || break; fi
       done
     fi
     ends

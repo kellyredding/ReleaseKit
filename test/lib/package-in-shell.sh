@@ -27,9 +27,20 @@ if ! declare -F rkt_in_shell >/dev/null; then
   rkt_in_shell_start
 fi
 mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/stand-in"
-mkfifo "$rkt_tmp/job-asked" "$rkt_tmp/job-said"
 : >"$rkt_tmp/stand-in/sample-tool"
 chmod 755 "$rkt_tmp/stand-in/sample-tool"
+
+# The commit APP's checkout is on, read from its ref, and asked of git only
+# where the ref isn't a file of its own. Usage: rkt_app_head APP
+rkt_app_head() {
+  local rkt_held=""
+  [ ! -f "$1/.git/HEAD" ] || IFS= read -r rkt_held <"$1/.git/HEAD"
+  case "$rkt_held" in
+    "ref: "*) if [ -f "$1/.git/${rkt_held#ref: }" ]; then IFS= read -r rkt_held <"$1/.git/${rkt_held#ref: }"; else rkt_held=""; fi ;;
+  esac
+  [ -n "$rkt_held" ] || rkt_held="$(git -C "$1" rev-parse HEAD)"
+  printf '%s\n' "$rkt_held"
+}
 
 rkt_package_tools="$rkt_tmp/package-tools.sh"
 IFS= read -r -d '' rkt_text <<'EOF' || true
@@ -52,6 +63,8 @@ rkt_tool() {
     *) rkt_shared_tool "$@"; return ;;
   esac
   if [ -z "$rkt_job_tools" ] && [ "$BASH_SUBSHELL" = 2 ]; then
+    # The first helper job of the spec makes their fifos, so a spec that builds no helper starts no mkfifo.
+    [ -p "$rkt_tmp/job-asked" ] || command mkfifo "$rkt_tmp/job-asked" "$rkt_tmp/job-said"
     command /usr/bin/perl "$rkt_file_tools" "$rkt_tmp" <"$rkt_tmp/job-asked" >"$rkt_tmp/job-said" &
     exec 13>"$rkt_tmp/job-asked" 14<"$rkt_tmp/job-said"
     rkt_job_tools=started
@@ -283,7 +296,7 @@ sed() {
 EOF
 {
   printf 'rkt_app=%q rkt_fakebin=%q rkt_commit=%q rkt_file_tools=%q\n' "$(cd "$app" && pwd)" "$fakebin" \
-    "$(git -C "$app" rev-parse HEAD)" "$rkt_root/test/fixtures/in-shell/file-tools.pl"
+    "$(rkt_app_head "$app")" "$rkt_root/test/fixtures/in-shell/file-tools.pl"
   printf '%s' "$rkt_text"
 } >"$rkt_package_tools"
 

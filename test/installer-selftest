@@ -183,9 +183,21 @@ st_inode() {
   st_listed="${st_listed%%$'\n'*}"
   echo "${st_listed#.	}"
 }
+# Whether this is the installer's look at a folder in a binary's place,
+# `find FOLDER -mindepth 1 ! ( ! -type d ( -name A -o -name B ) )`, and the
+# folder holds nothing, so find would print nothing. Of one that holds anything,
+# or that can't be read, the real one says. Usage: st_empty ARG...
+st_empty() {
+  [ "$# ${2:-} ${3:-} ${4:-}" = "16 -mindepth 1 !" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ -x "$1" ] || return 1
+  (shopt -s nullglob dotglob; st_held=("$1"/*); [ "${#st_held[@]}" = 0 ])
+}
 {
-  declare -f st_mv st_links st_inode
+  declare -f st_mv st_links st_inode st_empty
   echo 'mv() { st_mv "$@"; }'
+  # In-shell's find for any other.
+  # shellcheck disable=SC2016 # expanded by the shell that loads it
+  echo 'eval "st_in_shell_$(declare -f find)"'
+  echo 'find() { st_empty "$@" || st_in_shell_find "$@"; }'
 } >"$scratch/stand-ins.sh"
 
 # What the installer under test calls beside its tools, loaded by its own bash
@@ -291,7 +303,7 @@ find() {
         echo "$1/${st_line#*	./}"
         [ "$2 $3" = "-type l" ] || return 0
       done <<<"$st_listed" ;;
-    *) rkt_real find "$@" ;;
+    *) st_empty "$@" || rkt_real find "$@" ;;
   esac
 }
 EOF
@@ -448,11 +460,21 @@ find . -exec stat -f '%N %i %Fm' {} + | LC_ALL=C sort
 find "$1" -type l | LC_ALL=C sort
 find "$1" -name installed-manifest.json -type f -print -quit
 find "$1" -type d -name "A Viewer.app" -prune -print -quit
+for st_folder in "$2/empty" "$2/full" "$2/locked"; do
+  find "$st_folder" -mindepth 1 ! \( ! -type d \( -name a -o -name .a.new \) \) 2>&1 || echo "status $?"
+done
 EOF
-rkt_run "$scratch" /bin/bash "$scratch/same.sh" "$st_same"
+# An empty folder, one that holds a file the installer leaves there and one it
+# doesn't, and one that can't be read.
+mkdir -p "$scratch/held/empty" "$scratch/held/full" "$scratch/held/locked"
+echo a >"$scratch/held/full/a"
+echo b >"$scratch/held/full/other"
+chmod 000 "$scratch/held/locked"
+rkt_run "$scratch" /bin/bash "$scratch/same.sh" "$st_same" "$scratch/held"
 local st_real
 st_real="$rkt_status $(<"$scratch/out")"
-rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same"
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same" "$scratch/held"
+chmod 700 "$scratch/held/locked"
 [ "$rkt_status $(<"$scratch/out")" = "$st_real" ] \
   || { printf '%s\n' "the real tools:" "$st_real" "the stand-ins:" >&2; cat "$scratch/out" >&2; st_fail "a stand-in for find or stat answers otherwise than the real one"; }
 

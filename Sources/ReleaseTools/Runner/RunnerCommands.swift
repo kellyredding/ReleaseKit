@@ -28,6 +28,11 @@ extension Command {
             }
         },
         Command(name: "two-stage-jobs") { arguments, world in TwoStage(asked: .init(), world: world).jobs(arguments) },
+        Command(name: "full-check") { arguments, world in
+            Descriptors.standard()
+            guard let vendored = arguments.first else { return 2 }
+            return FullCheck(vendored: vendored, world: world).run(Array(arguments.dropFirst()))
+        },
         Command(name: "spec-split") { arguments, world in
             Descriptors.standard()
             guard let kit = arguments.first else { return 2 }

@@ -1,242 +1,26 @@
 #!/usr/bin/env bash
 # An app's whole check, or one gate of it, the same in every app (README.md, "Every
-# check at once"): the jobs of each gate, and the install test, through
-# bin/two-stage, which builds first, then tests on a clock, and prints how it
-# ended. bin/vendor copies it into an app, whose Makefile runs it through
-# releasekit.mk, from the app's root, with the lists the app names:
+# check at once"): the jobs of each gate, and the install test, through two-stage,
+# which builds first, then tests on a clock, and prints how it ended. bin/vendor
+# copies it into an app, whose Makefile runs it through releasekit.mk, from the
+# app's root, with the lists the app names (Sources/ReleaseTools/Runner/
+# FullCheck.swift):
 #
 #   vendor/ReleaseKit/bin/full-check --install [--gate GATE --builds "TARGET..."
 #       --tests "TARGET..." --counted "NAME..."]...
 #   vendor/ReleaseKit/bin/full-check --only GATE [--gate ...]...
 #
-# The first runs every gate given, and the install test: its archive made with the builds,
-# then installed with the tests, beside the package's own checks. Where a whole run passed
-# on this clean tree before, it leaves out each gate a full check recorded there. Where
-# none has, it runs them all again, saying so, or an app over its 300 s would pass in two
-# halves, each on a clock of its own. The second runs GATE alone, whatever its record
-# says. A target two gates name runs once.
-#
-# A gate whose every job passed is recorded (gate-record --record). That a whole run ended
-# well is make's to record, on the line after this one's (releasekit.mk), and that record
-# goes as the next run begins. This becomes two-stage, which hands what passed back to it
-# before it says how the run ended:
-#
-#   full-check --record HELD "GATE:TARGET,..."... FILE    two-stage's alone to call,
-#                                                         HELD the gates of a full
-#                                                         check, or "-"
-#   full-check --job TARGET                               one job, for a run with an
-#                                                         install test
-#
-# RK_FULL_CHECK_SINCE, seconds since 1970, has a full check trust no record from before
-# then: bin/release --fresh sets it, and it can only have more run.
+# RK_FULL_CHECK_SINCE, seconds since 1970, has a full check trust no record from
+# before then: bin/release --fresh sets it, and it can only have more run.
 #
 # Exit 0 it passed; 1 it failed, or a gate that passed couldn't be recorded; 2 it
 # couldn't run; an interrupt stops every job and ends it by that signal.
 set -euo pipefail
 
-# The folder as dirname finds it, in bash: "." for a bare name.
 rkfc_vendored="${BASH_SOURCE[0]%/*}"
 [[ "${BASH_SOURCE[0]}" == */* ]] || rkfc_vendored=.
-rkfc_vendored="$(cd "$rkfc_vendored/.." && pwd)"
-# shellcheck source=SCRIPTDIR/../scripts/gates.sh
-. "$rkfc_vendored/scripts/gates.sh"
-
-rkfc_usage() {
-  echo 'usage: full-check --install | --only GATE, then for each gate: --gate GATE --builds "TARGET..." --tests "TARGET..." [--counted "NAME..."]' >&2
-  exit 2
-}
-rkfc_refuse() {
-  echo "full-check: $1" >&2
-  exit 2
-}
-# Usage: rkfc_in WORD LIST: WORD is one of LIST's.
-rkfc_in() { [[ " $2 " == *" $1 "* ]]; }
-
-# --- One job of a run with an install test -----------------------------------------
-
-# Where the run keeps the archive, beside its logs, which the run removes.
-if [[ "${1:-}" == --job ]]; then
-  [[ $# -eq 2 && -n "${RK_TESTS_FILE:-}" ]] || rkfc_usage
-  rkfc_folder="${RK_TESTS_FILE%/*}/install-test"
-  case "$2" in
-    install-test-archive)
-      # Each of the package's own checks still to run joins the tests, but a gate this
-      # run runs whole, and a target it names itself.
-      RK_INSTALL_TEST_GATES_LATER="$rkfc_folder.checks" "$rkfc_vendored/bin/install-test" --archive-only "$rkfc_folder"
-      [[ -f "$rkfc_folder.checks" ]] || { echo "full-check: the package said nothing of its own checks, so they can't be run" >&2; exit 1; }
-      while IFS= read -r rkfc_word; do
-        rkfc_in "$rkfc_word" "${RK_FULL_CHECK_RUNS:-}" || echo "$rkfc_word" >>"$RK_MORE_TESTS"
-      done <"$rkfc_folder.checks" ;;
-    install-test)
-      rkfc_archives=("$rkfc_folder"/*.tar.gz)
-      [[ ${#rkfc_archives[@]} == 1 && -f "${rkfc_archives[0]}" ]] \
-        || { echo "full-check: the build made no archive to install" >&2; exit 1; }
-      unset RK_FULL_CHECK_RUNS
-      RK_INSTALL_TEST_ARCHIVE="${rkfc_archives[0]}" exec make --no-print-directory install-test ;;
-    *)
-      unset RK_FULL_CHECK_RUNS
-      exec make --no-print-directory "$2" ;;
-  esac
-  exit 0
-fi
-
-# --- What passed, from two-stage ---------------------------------------------------
-
-if [[ "${1:-}" == --record ]]; then
-  shift
-  rkfc_gates=()
-  rkfc_held="${1:-}"
-  [[ $# -eq 0 ]] || shift
-  while [[ $# -gt 1 ]]; do rkfc_gates+=("$1"); shift; done
-  # A run's own list alone: by hand there is no such run.
-  [[ -n "${RK_CHECK_RUN:-}" && "${1:-}" == */"$RK_CHECK_RUN"/passed && -f "$1" && ${#rkfc_gates[@]} -gt 0 ]] \
-    || rkfc_refuse "--record is for bin/two-stage to call, as it ends a run"
-  rkfc_passed=" "
-  while IFS= read -r rkfc_word; do rkfc_passed+="$rkfc_word "; done <"$1"
-  rkfc_status=0
-  for rkfc_record in "${rkfc_gates[@]}"; do
-    rkfc_gate="${rkfc_record%%:*}"
-    IFS=, read -r -a rkfc_jobs <<<"${rkfc_record#*:}"
-    rkfc_all=true
-    for rkfc_word in "${rkfc_jobs[@]}"; do rkfc_in "$rkfc_word" "$rkfc_passed" || rkfc_all=false; done
-    $rkfc_all || continue
-    # To a file, since a $(…) with no pipe to be had runs nothing, and says it went well.
-    rkfc_written=true
-    "$rkfc_vendored/scripts/gate-record" --record "$rkfc_held" "$rkfc_gate" "${rkfc_jobs[@]}" >"$1.said" 2>&1 || rkfc_written=false
-    rkfc_said=""
-    while IFS= read -r rkfc_word; do rkfc_said+="${rkfc_said:+ }$rkfc_word"; done <"$1.said"
-    if $rkfc_written; then
-      # Above the run's lines, which are what goes to stdout.
-      [[ -z "$rkfc_said" ]] || echo "$rkfc_said" >&2
-    else
-      rkfc_status=1
-      echo "no record $rkfc_gate, ${rkfc_said#"$rkfc_gate passed, but "}"
-    fi
-  done
-  exit "$rkfc_status"
-fi
-
-# --- A run ---------------------------------------------------------------------------
-
-rkfc_install=false rkfc_only=""
-case "${1:-}" in
-  --install) rkfc_install=true; shift ;;
-  --only) [[ -n "${2:-}" ]] || rkfc_usage; rkfc_only="$2"; shift 2 ;;
-  *) rkfc_usage ;;
-esac
-rkfc_gates=() rkfc_builds=() rkfc_tests=() rkfc_counted=()
-while [[ $# -gt 0 ]]; do
-  [[ $# -ge 2 ]] || rkfc_usage
-  rkfc_i=$((${#rkfc_gates[@]} - 1))
-  if [[ "$1" != --gate && "$rkfc_i" -lt 0 ]]; then rkfc_usage; fi
-  rkfc_words=()
-  IFS=$' \t\n' read -r -d '' -a rkfc_words <<<"$2" || true
-  case "$1" in
-    --gate) rkfc_gates+=("$2") rkfc_builds+=("") rkfc_tests+=("") rkfc_counted+=("") ;;
-    --builds) rkfc_builds[rkfc_i]="${rkfc_words[*]-}" ;;
-    --tests) rkfc_tests[rkfc_i]="${rkfc_words[*]-}" ;;
-    --counted) rkfc_counted[rkfc_i]="${rkfc_words[*]-}" ;;
-    *) rkfc_usage ;;
-  esac
-  for rkfc_word in ${rkfc_words[@]+"${rkfc_words[@]}"}; do
-    rk_gate_name "$rkfc_word" || rkfc_refuse "\"$rkfc_word\" can't name a make target"
-    [[ "$1" == --counted || ( "$rkfc_word" != install-test && "$rkfc_word" != install-test-archive ) ]] \
-      || rkfc_refuse "$rkfc_word is ReleaseKit's, which every full check runs: take it out of ${rkfc_gates[rkfc_i]}'s lists"
-  done
-  shift 2
-done
-
-# What a record must hold to be trusted here, beside being a full check's: this kit, the
-# toolchain the app's bin/package says (nothing is trusted when it can't say it), and
-# the app's commit and tree when its tree is clean.
-rkfc_app="$(cd "$rkfc_vendored/../.." && pwd -P)"
-rkfc_trusts=false rkfc_whole=false rkfc_again=false
-# Refused, never read as 0, which trusts every record: bash takes a word for 0, and a
-# number too long for it for one below.
-rkfc_since="${RK_FULL_CHECK_SINCE-0}"
-[[ "$rkfc_since" =~ ^[0-9]{1,12}$ ]] || rkfc_refuse "RK_FULL_CHECK_SINCE takes whole seconds since 1970, not '$rkfc_since'"
-unset RK_FULL_CHECK_SINCE
-if $rkfc_install; then
-  rkfc_kit="$(rk_gate_kit "$rkfc_vendored/scripts")"
-  if rkfc_toolchain="$("$rkfc_app/bin/package" --toolchain 2>/dev/null)" && [[ -n "$rkfc_toolchain" ]]; then rkfc_trusts=true; fi
-  rkfc_head="$(rk_gate_head "$rkfc_app")"
-  if $rkfc_trusts && rk_gate_trusted full-check "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since"; then rkfc_whole=true; fi
-fi
-
-rkfc_all_builds="" rkfc_all_tests="" rkfc_all_counted="" rkfc_runs="" rkfc_record=() rkfc_left=()
-# Usage: rkfc_join LIST WORDS: LIST and each of WORDS not in it yet, in rkfc_joined.
-rkfc_join() {
-  local rkfc_word
-  rkfc_joined="$1"
-  for rkfc_word in $2; do rkfc_in "$rkfc_word" "$rkfc_joined" || rkfc_joined+="${rkfc_joined:+ }$rkfc_word"; done
-}
-for rkfc_i in ${rkfc_gates[@]+"${!rkfc_gates[@]}"}; do
-  rkfc_gate="${rkfc_gates[rkfc_i]}"
-  if [[ -n "$rkfc_only" && "$rkfc_gate" != "$rkfc_only" ]]; then
-    rkfc_left+=(--not-run "$rkfc_gate|not asked for")
-    continue
-  fi
-  if $rkfc_trusts && rk_gate_trusted "$rkfc_gate" "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since" full; then
-    if $rkfc_whole; then
-      rkfc_left+=(--not-run "$rkfc_gate|passed before on this same code, commit ${rk_gate_trusted_commit:0:12}")
-      continue
-    fi
-    rkfc_again=true
-  fi
-  rkfc_words="${rkfc_builds[rkfc_i]}${rkfc_tests[rkfc_i]:+ ${rkfc_tests[rkfc_i]}}"
-  rkfc_words="${rkfc_words# }"
-  [[ -n "$rkfc_words" ]] || rkfc_refuse "$rkfc_gate names nothing to run"
-  rkfc_runs+="${rkfc_runs:+ }$rkfc_gate"
-  rkfc_record+=("$rkfc_gate:${rkfc_words// /,}")
-  rkfc_join "$rkfc_all_builds" "${rkfc_builds[rkfc_i]}"; rkfc_all_builds="$rkfc_joined"
-  rkfc_join "$rkfc_all_tests" "${rkfc_tests[rkfc_i]}"; rkfc_all_tests="$rkfc_joined"
-  rkfc_join "$rkfc_all_counted" "${rkfc_counted[rkfc_i]}"; rkfc_all_counted="$rkfc_joined"
-done
-[[ -z "$rkfc_only" || -n "$rkfc_runs" ]] || rkfc_refuse "$rkfc_only names nothing to run"
-[[ ${#rkfc_gates[@]} -gt 0 ]] || rkfc_refuse "the app names nothing to run"
-# Only once each has been asked about, and of each that runs. Left there, an earlier
-# pass would clear a release after this run had failed.
-rkfc_begins=()
-read -r -a rkfc_begins <<<"$rkfc_runs"
-! $rkfc_install || rkfc_begins+=(full-check)
-"$rkfc_vendored/scripts/gate-record" --begin "${rkfc_begins[@]}" \
-  || rkfc_refuse "the record of an earlier pass on this tree couldn't be taken away, so nothing was run"
-! $rkfc_again || echo "==> Running every check again: some passed before on this same code, but no whole run has"
-
-# By its path from the app's root: two-stage takes its words apart at a space, and the
-# app's own path may hold one.
-cd "$rkfc_app"
-rkfc_self=vendor/ReleaseKit/bin/full-check
-rkfc_with=()
-if $rkfc_install; then
-  rkfc_with=(--with "$rkfc_self --job")
-  export RK_FULL_CHECK_RUNS="$rkfc_runs $rkfc_all_builds"
-  rkfc_all_builds+="${rkfc_all_builds:+ }install-test-archive"
-  rkfc_all_tests+="${rkfc_all_tests:+ }install-test"
-else
-  rkfc_left+=(--not-run "install-test|not asked for")
-fi
-
-# What make was told reaches no job, as two-stage takes MAKEFLAGS off, but it may
-# have changed the lists this was given (-e, or a variable), so a run told anything
-# that changes a gate is recorded for none. Asked here, while MAKEFLAGS still says.
-rkfc_tell=()
-if [[ ${#rkfc_record[@]} -gt 0 && -n "${MAKELEVEL:-}" ]]; then
-  rkfc_why=""
-  if [[ -n "${MAKEFLAGS:-}" ]]; then
-    rkfc_why="$("$rkfc_vendored/scripts/gate-record" --why && echo "asked")"
-    [[ "$rkfc_why" == *asked ]] || rkfc_why="what make was told couldn't be read"
-    rkfc_why="${rkfc_why%asked}"
-  fi
-  if [[ -n "$rkfc_why" ]]; then
-    echo "==> ${rkfc_why%%$'\n'*}, so nothing that passes will be recorded"
-  else
-    # Every gate the app has lists for is in --install's words, each run here or trusted
-    # from a full check's record.
-    rkfc_held=-
-    ! $rkfc_install || printf -v rkfc_held '%s,' "${rkfc_gates[@]}"
-    rkfc_tell=(--passed "$rkfc_self --record ${rkfc_held%,} ${rkfc_record[*]}")
-  fi
-fi
-exec "$BASH" "$rkfc_vendored/bin/two-stage" ${rkfc_with[@]+"${rkfc_with[@]}"} --counted "$rkfc_all_counted" \
-  ${rkfc_tell[@]+"${rkfc_tell[@]}"} ${rkfc_left[@]+"${rkfc_left[@]}"} --builds "$rkfc_all_builds" --tests "$rkfc_all_tests"
+rkfc_vendored="$(CDPATH='' cd -- "$rkfc_vendored/.." && pwd)"
+# shellcheck source=SCRIPTDIR/../scripts/program.sh
+. "$rkfc_vendored/scripts/program.sh"
+rk_program "" "$rkfc_vendored" || exit 2
+exec "$rk_program_at" full-check "$rkfc_vendored" "$@"

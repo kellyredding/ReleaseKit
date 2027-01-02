@@ -183,7 +183,7 @@ rkt_check "vendors: releasekit-xcode.mk, and the script it runs, which xcode-bui
   test -f "$kit/releasekit-xcode.mk" -a -x "$kit/scripts/xcode-build"
 rkt_check "vendors: bin/install-test and releasekit.mk, which an app runs from there" \
   test -x "$kit/bin/install-test" -a -f "$kit/releasekit.mk"
-rkt_check "vendors: bin/full-check, which full-check-spec runs from there" test -x "$kit/bin/full-check"
+rkt_check "vendors: bin/full-check, which an app runs from there" test -x "$kit/bin/full-check"
 rkt_check "vendors: bin/spec-split, which an app runs from there" test -x "$kit/bin/spec-split"
 rkt_check "vendors: bin/two-stage, which an app runs from there" test -x "$kit/bin/two-stage"
 rkt_check "vendors: bin/test-limit, which an app runs from there" test -x "$kit/bin/test-limit"

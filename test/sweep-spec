@@ -586,7 +586,7 @@ rkt_check "MAINTAINING: an app that names no gate variables still has the sweep'
   eval '[[ "$maintaining" == *"An app that names none is still asked about \`RK_SWEEP_FOLDERS\`"* \
     && "$maintaining" != *"records as 0.7.0 did"* ]]'
 # Those lines as they are, in the sample app: they run, pass and record. The
-# compiler is a stand-in, since canary-spec builds the canaries for real.
+# compiler is a stand-in, since CanaryTests builds the canaries for real.
 taken="$rkt_tmp/taken"
 rkt_clone "$RKT_SWEEP_SHARED/app" "$taken"
 app="$taken"

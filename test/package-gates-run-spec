@@ -5,7 +5,7 @@
 # start (lib/package-decides.sh); then whole packagings of the sample app, signing ad
 # hoc, for what only real gates show: each a make target run beside the build, one
 # failing, a make told to run nothing, and releasekit-sweep and releasekit-canary,
-# whose own failures are sweep-spec's and canary-spec's. Two more, about how the run is
+# whose own failures are sweep-spec's and CanaryTests'. Two more, about how the run is
 # made, have their tools as functions (lib/package-in-shell.sh). What narrows a gate is
 # gate-record-spec's. The whole ones' setup is lib/package-setup.sh: gh, op, security
 # and codesign are fakes (codesign signs ad hoc for real), PATH holds nothing else but

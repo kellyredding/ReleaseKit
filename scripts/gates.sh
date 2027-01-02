@@ -45,16 +45,18 @@ rk_gate_store() { printf '%s\n' "$HOME/Library/Caches/ReleaseKit/gate-records"; 
 # included, whatever the person's git settings show), else "-". Every record is
 # written and trusted for this.
 rk_gate_head() {
-  local rkg_commit rkg_tree rkg_changes
-  rkg_commit="$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || rkg_commit=""
-  rkg_tree="$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" || rkg_tree=""
+  local rkg_head rkg_changes
+  # Both in one asking, a line each. What git can't name it prints as it was given, and
+  # fails: neither is taken for an id.
+  rkg_head="$(git -C "$1" rev-parse 'HEAD^{commit}' 'HEAD^{tree}' 2>/dev/null)" || rkg_head=""
+  rkg_head="${rkg_head/$'\n'/ }"
   # Clean only where git said so to its end: MEASURED (/bin/bash 3.2), a bash with no
   # pipe to open for a $(…) gives nothing and goes on, which would read as no changes.
   rkg_changes="$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo "all said")" || rkg_changes=""
-  if ! rk_gate_is_head "$rkg_commit $rkg_tree" || [[ "$rkg_changes" != "all said" ]]; then
+  if ! rk_gate_is_head "$rkg_head" || [[ "$rkg_changes" != "all said" ]]; then
     echo -
   else
-    echo "$rkg_commit $rkg_tree"
+    echo "$rkg_head"
   fi
 }
 # Usage: rk_gate_is_head WORDS: WORDS are "COMMIT TREE", as rk_gate_head gives them.
@@ -152,13 +154,20 @@ rk_gate_lists() {
 # Usage: rk_gate_name WORD: WORD can name a gate or a target it covers.
 rk_gate_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 
-# Usage: rk_gate_private PATH: PATH is there, no link, this user's, and
-# neither its group nor anyone else may write it.
+# Usage: rk_gate_private PATH...: each PATH is there, no link, this user's, and
+# neither its group nor anyone else may write it. One program for them all.
 rk_gate_private() {
-  local rkg_mode
-  [[ -e "$1" && ! -L "$1" && -O "$1" ]] || return 1
-  rkg_mode="$(stat -f %Lp "$1" 2>/dev/null)" || return 1
-  (( (8#$rkg_mode & 8#022) == 0 ))
+  local rkg_path rkg_modes rkg_mode rkg_left="$#" IFS=$'\n'
+  for rkg_path in "$@"; do
+    [[ -e "$rkg_path" && ! -L "$rkg_path" && -O "$rkg_path" ]] || return 1
+  done
+  rkg_modes="$(stat -f %Lp "$@" 2>/dev/null)" || return 1
+  for rkg_mode in $rkg_modes; do
+    [[ "$rkg_mode" =~ ^[0-7]+$ ]] && (( (8#$rkg_mode & 8#022) == 0 )) || return 1
+    rkg_left=$((rkg_left - 1))
+  done
+  # A mode for each: a bash with no pipe to open for the $(…) has none, and goes on.
+  (( $# > 0 && rkg_left == 0 ))
 }
 
 # Usage: rk_gate_trusted TARGET HEAD KIT TOOLCHAIN [SINCE [full]]
@@ -177,15 +186,17 @@ rk_gate_trusted() {
   rk_gate_is_head "$rkg_head" && [[ -n "$rkg_kit" && -n "$rkg_toolchain" ]] || return 1
   rkg_store="$(rk_gate_store)"
   rkg_dir="$rkg_store/trees/${rkg_head#* }"
-  for rkg_file in "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; do
-    rk_gate_private "$rkg_file" || return 1
-  done
+  rk_gate_private "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir" || return 1
   for rkg_file in "$rkg_dir"/*; do
-    if [[ -f "$rkg_file" ]] && rk_gate_private "$rkg_file" \
-       && rkg_holds "$rkg_file" "$rkg_target" "$rkg_head" "$rkg_kit" "$rkg_toolchain" "$rkg_since" "${6:-}"; then
+    # Whether others may write it last, as that alone starts a program: only the record
+    # this would trust is asked.
+    if [[ -f "$rkg_file" && ! -L "$rkg_file" && -O "$rkg_file" ]] \
+       && rkg_holds "$rkg_file" "$rkg_target" "$rkg_head" "$rkg_kit" "$rkg_toolchain" "$rkg_since" "${6:-}" \
+       && rk_gate_private "$rkg_file"; then
       return 0
     fi
   done
+  rk_gate_trusted_commit=""
   return 1
 }
 
@@ -269,11 +280,16 @@ rk_gate_write() {
     || { echo "the kit's version or this machine's toolchain couldn't be read" >&2; return 1; }
   rkg_store="$(rk_gate_store)"
   rkg_dir="$rkg_store/trees/${rkg_head#* }"
-  mkdir -p "${rkg_store%/*/*}" 2>/dev/null || true
-  for rkg_word in "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; do
-    [[ -d "$rkg_word" ]] || mkdir -m 700 "$rkg_word" 2>/dev/null || true
-    rk_gate_private "$rkg_word" || { echo "$rkg_word isn't this user's alone" >&2; return 1; }
-  done
+  [[ -d "${rkg_store%/*/*}" ]] || mkdir -p "${rkg_store%/*/*}" 2>/dev/null || true
+  # Asked of all four at once, as they mostly are there. Otherwise one by one, as each
+  # is made only in one that is this user's, and the one that isn't is named.
+  if ! rk_gate_private "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; then
+    for rkg_word in "${rkg_store%/*}" "$rkg_store" "${rkg_dir%/*}" "$rkg_dir"; do
+      [[ -d "$rkg_word" ]] || mkdir -m 700 "$rkg_word" 2>/dev/null || true
+      rk_gate_private "$rkg_word" || { echo "$rkg_word isn't this user's alone" >&2; return 1; }
+    done
+  fi
+  # mktemp makes it 600, and making it, as moving it does, gives its folder a new time.
   rkg_tmp="$(mktemp "$rkg_dir/.$rkg_gate.XXXXXX")" || { echo "couldn't write in $rkg_dir" >&2; return 1; }
   if ! {
     printf '%s\n' "ReleaseKit gate record 3" "gate $rkg_gate" "tree ${rkg_head#* }" "commit ${rkg_head%% *}" \
@@ -281,15 +297,13 @@ rk_gate_write() {
     printf 'covers %s\n' "$*"
     printf 'passed %s\n' "$(date +%s)"
     printf 'toolchain\n%s\n' "$rkg_toolchain"
-  } >"$rkg_tmp" || ! chmod 600 "$rkg_tmp" || ! mv -f "$rkg_tmp" "$rkg_dir/$rkg_file"; then
+  } >"$rkg_tmp" || ! mv -f "$rkg_tmp" "$rkg_dir/$rkg_file"; then
     rm -f "${rkg_tmp:?}"
     echo "couldn't write $rkg_dir/$rkg_file" >&2
     return 1
   fi
   [[ "$rkg_file" == "$rkg_gate" || ! -e "$rkg_dir/$rkg_gate" ]] || rm -f "${rkg_dir:?}/${rkg_gate:?}"
-  touch "$rkg_dir"
-  find "${rkg_dir%/*}" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
-  find "$rkg_store" -mindepth 1 -maxdepth 1 -type d ! -name trees -mtime +30 -exec rm -rf {} + 2>/dev/null || true
+  find "${rkg_dir%/*}" "$rkg_store" -mindepth 1 -maxdepth 1 -type d ! -name trees -mtime +30 -exec rm -rf {} + 2>/dev/null || true
 }
 
 # Usage: rk_gate_forget GATE HEAD: takes away the record GATE wrote for itself on HEAD's

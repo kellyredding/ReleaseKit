@@ -177,6 +177,13 @@ rkt_check "written at or after it: yes" trusted gate "" "" "" "${lines[8]#passed
 chmod 664 "$record"
 rkt_check "a record its group may write: no" eval '! trusted gate'
 chmod 600 "$record"
+# One answer for all four, so each is the odd one in turn; the first holds the store.
+for folder in "${store%/*}" "$store" "$trees" "$trees/$head_tree"; do
+  chmod 720 "$folder"
+  rkt_check "a folder its group may write, ${folder#"$HOME/Library/Caches/"}: no" eval '! trusted gate'
+  chmod 700 "$folder"
+done
+rkt_check "...and as they were: yes again" trusted gate
 printf '%s\n' "${as_written/trusted by tree/trusted by anything}" >"$record"
 rkt_check "a record trusted by neither tree nor commit: no" eval '[ "$(<"$record")" != "$as_written" ] && ! trusted gate'
 printf '%s\n' "$as_written" >"$record"
@@ -454,6 +461,11 @@ changes_lost() (
 )
 rkt_check "whether the tree has changes: never read as clean" test "$(changes_lost)" = -
 rm -f "${app:?}/untracked"
+rm -rf "${store:?}"
+writes gate
+rkt_check "who may write the store: a record trusted where that is known" trusted gate
+rkt_check "...never where it is lost, nor one written" \
+  eval '! (lost stat; trusted gate) && ! (lost stat; writes gate 2>/dev/null)'
 # What a core asks of make (rk_gate_why): no reason is an answer, which has to come.
 # shellcheck disable=SC2329 # rk_gate_why calls it
 why_lost() (

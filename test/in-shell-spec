@@ -191,6 +191,7 @@ t "stat %Lp" stat -f %Lp cp/1
 t "stat of a link" stat -f %Lp rmdir/to-folder
 t "stat %m" stat -f %m cp/1
 t "stat nothing" stat -f %m gone
+t "stat %Lp of several, one gone" stat -f %Lp cp/1 gone cp/2 mv
 t "date -r" date -r 1700000000 +%Y%m%d%H%M%S
 t "id -un" id -un
 t "uname -s" uname -s

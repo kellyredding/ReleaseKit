@@ -103,8 +103,7 @@ if [[ -z "$rkit_archive" ]]; then
   if [[ -n "$rkit_real" && "$rkit_tree" =~ ^[0-9a-f]{40}$ ]]; then
     rkit_from="$(HOME="$rkit_real" rk_gate_store)/trees/$rkit_tree"
     rkit_to="$(rk_gate_store)/trees/$rkit_tree"
-    if rk_gate_private "${rkit_from%/*/*/*}" && rk_gate_private "${rkit_from%/*/*}" && rk_gate_private "${rkit_from%/*}" \
-       && rk_gate_private "$rkit_from"; then
+    if rk_gate_private "${rkit_from%/*/*/*}" "${rkit_from%/*/*}" "${rkit_from%/*}" "$rkit_from"; then
       mkdir -p "${rkit_to%/*/*/*/*}"
       for rkit_dir in "${rkit_to%/*/*/*}" "${rkit_to%/*/*}" "${rkit_to%/*}" "$rkit_to"; do mkdir -m 700 "$rkit_dir"; done
       for rkit_record in "$rkit_from"/*; do

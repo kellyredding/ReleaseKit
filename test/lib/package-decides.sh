@@ -45,8 +45,8 @@ export given_commit given_tree given_dirty given_why given_then given_lost rkt_t
 decided_tools() {
   git() {
     case "$*" in
-      "rev-parse HEAD" | *"rev-parse -q --verify HEAD^{commit}") echo "$given_commit" ;;
-      *"rev-parse -q --verify HEAD^{tree}") echo "$given_tree" ;;
+      "rev-parse HEAD") echo "$given_commit" ;;
+      *"rev-parse HEAD^{commit} HEAD^{tree}") printf '%s\n' "$given_commit" "$given_tree" ;;
       "rev-parse --short=12 "*) echo "${3:0:12}" ;;
       *"status --porcelain --untracked-files=normal") [ -z "$given_dirty" ] || echo "?? untracked" ;;
       *) echo "no stand-in answer for: git $*" >&2; return 99 ;;

@@ -79,9 +79,9 @@ done
 
 git() {
   case "$*" in
-    "rev-parse HEAD" | *" rev-parse -q --verify HEAD^{commit}") echo "$rkt_commit" ;;
+    "rev-parse HEAD") echo "$rkt_commit" ;;
     "rev-parse --short=12 $rkt_commit") echo "${rkt_commit:0:12}" ;;
-    *" rev-parse -q --verify HEAD^{tree}") echo "$rkt_commit" ;;
+    *" rev-parse HEAD^{commit} HEAD^{tree}") printf '%s\n' "$rkt_commit" "$rkt_commit" ;;
     *"status --porcelain --untracked-files=normal") [ -z "${RKT_CHANGED:-}" ] || echo "?? untracked" ;;
     *) rkt_real git "$@" ;;
   esac

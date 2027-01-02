@@ -444,10 +444,14 @@ my %tool = (
     return $odd ? undef : $bad;
   },
   stat => sub {
-    return undef unless @_ == 3 && $_[0] eq '-f' && $_[1] =~ /\A%(?:m|Lp)\z/;
-    my @held = lstat $_[2] or return fails("stat: $_[2]: stat: $!");
-    $said = ($_[1] eq '%m' ? $held[9] : sprintf '%o', $held[2] & 0777) . "\n";
-    return 0;
+    my ($option, $format, @paths) = @_;
+    return undef unless @paths && $option eq '-f' && $format =~ /\A%(?:m|Lp)\z/;
+    my $bad = 0;
+    for my $at (@paths) {
+      my @held = lstat $at or do { $bad = fails("stat: $at: stat: $!"); next };
+      $said .= ($format eq '%m' ? $held[9] : sprintf '%o', $held[2] & 0777) . "\n";
+    }
+    return $bad;
   },
   date => sub {
     return undef unless @_ == 3 && $_[0] eq '-r' && $_[1] =~ /\A\d+\z/ && $_[2] =~ /\A\+(.*)/s;

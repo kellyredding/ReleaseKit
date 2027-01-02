@@ -3276,9 +3276,14 @@ full check: PASSED
   is no test run, and stays one test. A job that hands over nothing and prints none
   of these, as Gradle does where a task has no tests, can't be told from one: name
   it in `--counted`, or have it make the folder before it copies.
-- **Swift Testing's tests, and XCTest's under `swift test --parallel`,** aren't read
-  one by one: such a job is one test, named by the job, and passes `--counted` when
-  its output says that some ran. A test of Swift Testing's that is skipped passes.
+- **Swift Testing's tests are read from its lines too,** as Swift 6.4.4 words them: each
+  named by its function or the name it was given, with no suite, since the lines
+  name none, and timed; a skipped or cancelled one fails the run, and a known issue
+  doesn't. Its tests run at once, so the seconds of one still running at the limit
+  can read low. Words it doesn't know, a later Swift's say, count for no test: a job
+  that shows no other is one test if its last line says some ran, and fails if not.
+- **XCTest's tests under `swift test --parallel`** aren't read one by one: the job is
+  one test, and passes `--counted` when its output says that some ran.
 - **Results are read only from a folder made for the run,** so
   an earlier run's never count. A job that copies them out of a tool's own folder
   clears that folder first.

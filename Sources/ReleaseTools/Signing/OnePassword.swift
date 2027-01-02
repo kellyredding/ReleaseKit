@@ -100,6 +100,18 @@ struct KeyMaker {
         if !found { throw Stop(what) }
     }
 
+    /// A folder for a new key, gone however the command ends: a line that can't be written, to a closed terminal say,
+    /// would else end it there and then, with the key left behind.
+    func folder(_ name: String, _ complain: @escaping (String) -> Void) throws -> String {
+        let pipes = signal(SIGPIPE, SIG_IGN), folder: String
+        do { folder = world.path(try Files.scratch(name, world.environment)) } catch { signal(SIGPIPE, pipes); throw error }
+        Ending.shared.add {
+            SigningKey.remove(folder, complain)
+            signal(SIGPIPE, pipes)
+        }
+        return folder
+    }
+
     /// Waits for 1Password to approve this shell, then refuses an item already there: HARM is what a second one
     /// would do.
     func holdNew(_ title: String, account: String, vault: String?, quoted: String, harm: String) throws {

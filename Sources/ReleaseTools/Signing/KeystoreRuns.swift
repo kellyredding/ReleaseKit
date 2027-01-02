@@ -64,9 +64,10 @@ struct KeystoreBuild {
         var passed = false
         let pipes = signal(SIGPIPE, SIG_IGN)
         defer { signal(SIGPIPE, pipes) }
-        let work = try Files.scratch("\(names["RK_TOOL"].isEmpty ? "releasekit" : names["RK_TOOL"])-keystore", maker.world.environment), file = "\(work)/keystore.p12"
+        // Whole, since the build may go to another folder before it reads the key.
+        let work = world.path(try Files.scratch("\(names["RK_TOOL"].isEmpty ? "releasekit" : names["RK_TOOL"])-keystore", maker.world.environment)), file = "\(work)/keystore.p12"
         let cleanUp = Ending.shared.add { [complain, who] in
-            try? Files.remove(work)
+            SigningKey.remove(work, complain)
             // What a build that didn't pass made, or half made.
             if !passed { for path in made.remove() { complain("\(who): \(path) couldn't be removed: don't install it.\n") } }
             key.giveBack()
@@ -148,7 +149,7 @@ struct NewKeystore {
         try maker.needs("op", "needs the 1Password CLI, op")
         try maker.holdNew(title, account: settings.account, vault: settings.item?.vault, quoted: "'\(title)'", harm: "A new key couldn't update an app the old one signed, so nothing changed.")
 
-        let work = try Scratch.folder("\(names["RK_TOOL"].isEmpty ? "releasekit" : names["RK_TOOL"])-new-key", maker.world.environment)
+        let work = try maker.folder("\(names["RK_TOOL"].isEmpty ? "releasekit" : names["RK_TOOL"])-new-key", complain)
         let op = OnePassword(account: settings.account, world: maker.world), file = "\(work)/keystore.p12", password = NewPassword.hex(32)
         guard keytool.make(file, password: password, bits: 4096, days: 36500, subject: settings["RK_KEYSTORE_DNAME"]) else { throw Stop("keytool couldn't make the key") }
         guard let made = keytool.fingerprint(file, password: password) else { throw Stop("keytool listed no SHA-256 fingerprint") }

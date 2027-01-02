@@ -37,7 +37,7 @@ final class SigningRunTests: KitTestCase {
               find-identity) echo "  1) \(pin) \\"Example\\"" ;;
             esac
             """)
-        try made("codesign", "case \"$*\" in *--extract*) printf \"the release's\" >cert0 ;; *) [ -z \"${GONE:-}\" ] || echo /nowhere/gone >>\"$R/list\"; holds codesign; echo signed >>\"$R/signed\" ;; esac")
+        try made("codesign", "case \"$*\" in *--extract*) holds extract; printf \"the release's\" >cert0 ;; *) [ -z \"${GONE:-}\" ] || echo /nowhere/gone >>\"$R/list\"; holds codesign; echo signed >>\"$R/signed\" ;; esac")
         try made("keytool", """
             echo "$*" >>"$R/keytool"; file="" ; while [ $# -gt 0 ]; do case "$1" in -genkeypair) makes=1 ;; -keystore) file="$2" ;; esac; shift; done
             if [ -n "${makes:-}" ]; then echo "$RKKS_STOREPASS" >"$file"; else [ "$(cat "$file")" = "$RKKS_STOREPASS" ] && echo ' SHA256: \(MadeSigning.fingerprint("x"))'; fi
@@ -100,6 +100,22 @@ final class SigningRunTests: KitTestCase {
             XCTAssertTrue(read("run.err").hasSuffix("To build without it: bin/package --local --sign adhoc\n") && !exists("signed") && !exists("heard"), said)
             nothingLeft()
         }
+        // One that gave the key and then reads a name no one set, which ends its shell, by 0 in macOS's own bash.
+        for shell in AppHalfTests.shells {
+            XCTAssertEqual(wait(try begins("\(source)rk_key_source() { echo p12 >\"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD='the password'; : \"$no_one_set\"; }\n\(signs)rk_sign op \"$R/app/sample-tool\"", shell: shell)), 1, said)
+            XCTAssertEqual(read("heard"), "heard sample-tool failed signing sample-tool failed at this machine  \(folder)/login\nwent on\n")
+            XCTAssertFalse(exists("signed"))
+            nothingLeft()
+        }
+        // An installed one, whose command is in ~/.local/bin alone, which is on PATH inside the signing and not after it.
+        let installed = try write("\(folder)/installed.sh", "declare -F rk_op_ask >/dev/null || return 0", "RK_KEY_SOURCE_COMMAND=its-signer RK_KEY_SOURCE_NAME='the signer'", "rk_key_source_possible() { :; }", source, "rk_key_source() { its-signer \"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD='the password'; }")
+        chmod(installed, 0o644)
+        try write("\(folder)/.local/bin/its-signer", "#!/bin/sh\necho p12 >\"$1\"")
+        chmod("\(folder)/.local/bin/its-signer", 0o755)
+        XCTAssertEqual(wait(try begins("\(signs)had=\"$PATH\"; rk_sign op \"$R/app/sample-tool\"; echo \"$?\"; [ \"$PATH\" = \"$had\" ] && echo same", ["RK_KEY_SOURCE_PATH": installed])), 0, said)
+        XCTAssertEqual(said, "0\nsame\n")
+        XCTAssertTrue(read("heard").hasPrefix("heard sample-tool signed "))
+        nothingLeft()
         // One whose report fails partway has still signed.
         XCTAssertEqual(wait(try begins("\(source)rk_key_done() { false; echo 'went on' >>\"$R/heard\"; }\n\(signs)rk_sign op \"$R/app/sample-tool\"")), 0, said)
         XCTAssertFalse(exists("heard"))
@@ -132,6 +148,17 @@ final class SigningRunTests: KitTestCase {
                 XCTAssertEqual(read("run.err"), step == "source" ? "To build without it: bin/package --local --sign adhoc\n" : "")
                 XCTAssertFalse(exists("signed"))
             }
+        }
+        // As what was signed is read back, and with the app's own shell killed, which can't say so or be asked for more.
+        let direct = signs + "rk_app_half sign.sh \"$KIT\" sign \"$KIT/scripts\" op \"$R/app/sample-tool\""
+        for (step, signal) in [("extract", SIGINT), ("extract", SIGTERM), ("codesign", SIGKILL)] {
+            let pid = try begins(direct, ["HOLDS": step])
+            waitFor("reached")
+            kill(signal == SIGKILL ? pid : -pid, signal)
+            if signal == SIGKILL { try write("\(folder)/go", "") }
+            XCTAssertEqual(wait(pid), 128 + signal, said)
+            nothingLeft()
+            XCTAssertEqual(read("heard"), signal == SIGKILL ? "" : failed)
         }
         // 1Password's prompt, still unanswered.
         let pid = try begins(". \"$KIT/scripts/sign.sh\"\nrk_sign op \"$R/app/sample-tool\"", ["HOLDS": "op"])
@@ -212,7 +239,7 @@ final class SigningRunTests: KitTestCase {
             [ -z "${SETS:-}" ] || export RK_KEY_SOURCE_PATH="$OWN"
             status=0; bash "$KIT/scripts/sign.sh" op "$R/app/sample-tool" || status=$?
             [ -z "${CHANGES:-}" ] || echo "$CHANGES" >"$R/machine list"
-            rk_done "$status"
+            rk_done "${ENDS:-$status}"
             """
         XCTAssertEqual(wait(try begins(test, machines)), 1)
         XCTAssertEqual(read("run.out"), "unset /sandbox 1\n")
@@ -226,6 +253,10 @@ final class SigningRunTests: KitTestCase {
             XCTAssertEqual(wait(try begins(test, machines.merging(["SETS": "1", "LIST": line]) { $1 }.merging(more) { $1 })), 1)
             XCTAssertTrue(read("run.err").hasSuffix(changed), said)
         }
+        // The test's own status stands while the list does, and never in place of the guard's.
+        XCTAssertEqual(wait(try begins(test, machines.merging(["SETS": "1", "ENDS": "3"]) { $1 })), 3)
+        XCTAssertFalse(said.contains("FAIL"), said)
+        XCTAssertEqual(wait(try begins(test, machines.merging(["SETS": "1", "ENDS": "3", "CHANGES": "another"]) { $1 })), 1)
     }
 
     // MARK: - The system's own
@@ -261,6 +292,18 @@ final class SigningRunTests: KitTestCase {
         // One made ad hoc has no certificate, so it never passes for the release's.
         let rules = SignatureRules(how: .identity, world: { var world = World.made(["TMPDIR": "\(folder)/tmp"]); world.program = World.starting(["PATH": path]); return world }())
         XCTAssertThrowsError(try rules.certificate(of: tool, label: "it")) { XCTAssertEqual(($0 as? Stop)?.words, "no certificate could be read from it's signature") }
+        // macOS's own has one, the first of those codesign writes, and by a path from where this was started too.
+        var beside = rules.world
+        beside.folder = "/bin"
+        let apples = try rules.certificate(of: "/bin/ls", label: "ls")
+        XCTAssertTrue(SigningSettings.isSHA1(apples))
+        XCTAssertEqual(try SignatureRules(how: .identity, world: beside).certificate(of: "ls", label: "ls"), apples)
+        let shown = RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/codesign", ["-dv", "--verbose=2", "/bin/ls"])).said)
+        let by = try XCTUnwrap(shown.components(separatedBy: "\n").first { $0.hasPrefix("Authority=") }).dropFirst(10)
+        func held(_ sha1: String) throws { try SignatureRules(how: .pinned(name: String(by), sha1: sha1), world: rules.world).check("/bin/ls", bundle: false, identifier: nil, label: "ls") }
+        XCTAssertNoThrow(try held(apples))
+        XCTAssertThrowsError(try held(pin)) { XCTAssertEqual(($0 as? Stop)?.words, "ls is signed by certificate \(apples), not the pinned \(pin)") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: "\(folder)/tmp"), [])
     }
 
     /// The real security, on a keychain of this test's own under a home of its own. It is asked for no search list.
@@ -283,6 +326,12 @@ final class SigningRunTests: KitTestCase {
         let refused = try XCTUnwrap(importing("another"))
         XCTAssertNotEqual(refused.status, 0)
         XCTAssertTrue(RawText.decode(refused.said).hasPrefix("security: SecKeychainItemImport: ") && !RawText.decode(refused.said).contains("returned"), RawText.decode(refused.said))
+        // A file that came damaged, whose right password opens nothing.
+        let whole = try Files.read(file)
+        try write(file, bytes: Bytes(whole.prefix(whole.count / 2)))
+        let damaged = try XCTUnwrap(importing(password))
+        XCTAssertTrue(damaged.status != 0 && !damaged.said.isEmpty && !RawText.decode(damaged.said).contains("returned"), RawText.decode(damaged.said))
+        try write(file, bytes: whole)
         func identities() throws -> Bytes { try XCTUnwrap(security.run(["find-identity", "-p", "codesigning", keychain])).out }
         XCTAssertFalse(SecurityTool.holds(made.sha1, try identities()))
         passes(importing(password), "import")
@@ -336,6 +385,18 @@ final class SigningRunTests: KitTestCase {
         XCTAssertEqual(wait(try begins(builds + " --throwaway", keystore.merging(["GIVES": ""]) { $1 })), 0, said)
         XCTAssertTrue(read("built").hasSuffix("\ntrue\n") && read("keytool").contains("CN=throwaway") && !read("keytool").contains("-list"), read("built"))
         nothingLeft()
+        // Traced by whoever runs it, no key's password is in what it prints, its own nor one made for the run.
+        for (lines, words, more) in [("", "", [:]), (source.replacingOccurrences(of: "echo p12", with: "echo 'the password'"), "", [:]), ("", " --throwaway", ["GIVES": ""])] as [(String, String, [String: String])] {
+            XCTAssertEqual(wait(try begins("\(lines)set -x\n\(builds)\(words)", keystore.merging(more) { $1 })), 0, said)
+            let password = String(read("built").prefix { $0 != "|" })
+            XCTAssertTrue(password.utf8.count > 10 && !said.contains(password), said)
+            XCTAssertEqual(read("run.err").components(separatedBy: "Shell tracing is off from here").count, 2)
+            nothingLeft()
+        }
+        // One that gave the key and then died: never built, never 0, and told once.
+        XCTAssertEqual(wait(try begins("\(source)rk_key_source() { echo 'the password' >\"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD='the password'; : \"$no_one_set\"; }\n\(builds)", keystore)), 1, said)
+        XCTAssertTrue(apk.isEmpty && read("heard") == "heard sample-other failed the build failed  \(folder)/login\nwent on\n", read("heard"))
+        nothingLeft()
         // Stopped as it builds: nothing of it is left to install, nor the key, by a second signal either.
         for signal in [SIGINT, SIGTERM, SIGHUP] {
             try old()
@@ -346,6 +407,47 @@ final class SigningRunTests: KitTestCase {
             XCTAssertEqual(wait(pid), 128 + signal, said)
             XCTAssertTrue(apk.isEmpty && read("heard") == "heard sample-other failed the build failed  \(folder)/login\nwent on\n", read("heard"))
             nothingLeft()
+        }
+    }
+
+    /// A new key is on disk until it is stored. Neither a signal, a second one, nor a terminal that is gone leaves it.
+    func testANewKeyThatIsNeverStored() throws {
+        try write("\(folder)/tools/op", """
+            #!/bin/bash
+            . "$R/holds"
+            case "$1 $2" in
+              "vault list") ;;
+              "item get") echo "[ERROR] \\"$3\\" isn't an item." >&2; exit 1 ;;
+              "item list") echo '[]' ;;
+              "item template") echo '{"fields": [{"id": "password", "purpose": "PASSWORD"}]}' ;;
+              *) ls "$R/tmp"/*-*/*.p12 >>"$R/keys"; holds create; exit 1 ;;
+            esac
+            """)
+        for (script, name, says) in [(". \"$KIT/scripts/signing-identity\" create", "releasekit-identity", "bin/signing-identity: op couldn't create \"Item\".\n"), (". \"$KIT/scripts/keystore-new.sh\"", "sample-tool-new-key", "it: op couldn't create 'Key'\n")] {
+            let more = keystore.merging(["RK_KEYSTORE_DNAME": "CN=x"]) { $1 }
+            func wasThere(_ line: UInt = #line) {
+                XCTAssertTrue(read("keys").hasPrefix("\(folder)/tmp/\(name)."), read("keys"), line: line)
+                unlink("\(folder)/keys")
+            }
+            XCTAssertEqual(wait(try begins(script, more)), 1)
+            XCTAssertEqual(said, says)
+            wasThere()
+            nothingLeft()
+            XCTAssertEqual(wait(try begins("exec 2> >(exec true)\nsleep 0.2\n\(script)", more)), 1, said)
+            wasThere()
+            nothingLeft()
+            for signal in [SIGINT, SIGTERM, SIGHUP] {
+                let pid = try begins(script, more.merging(["HOLDS": "create"]) { $1 })
+                waitFor("reached")
+                kill(-pid, signal)
+                kill(-pid, SIGINT)
+                // By either, as a shell takes two that are waiting by their numbers, and by no fault of its own.
+                let status = wait(pid)
+                XCTAssertTrue([128 + signal, 130].contains(status), "\(status) \(said)")
+                XCTAssertFalse(said.contains("trap"), said)
+                wasThere()
+                nothingLeft()
+            }
         }
     }
 

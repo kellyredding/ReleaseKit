@@ -65,7 +65,7 @@ struct SigningIdentity {
 
     private func create(_ settings: SigningSettings, title: String, account: String, place: [String], variable: String, certificate: String?, named: String, _ maker: KeyMaker) throws {
         let op = OnePassword(account: account, world: maker.world), identity = settings["RK_IDENTITY"], app = Names.app(settings.values)
-        let file = "\(try Scratch.folder("releasekit-identity", maker.world.environment))/signing.p12"
+        let file = "\(try maker.folder("releasekit-identity", complain))/signing.p12"
         let password = NewPassword.hex(24)
         let made = try Self.make(identity, password: password, file: file, maker.world)
 

@@ -838,7 +838,7 @@ says how in its README commit.
 - `KILL` goes to the groups of a run nested in a job too: with the outer run's
   grace up first, the nested runner died before it had stopped its own jobs,
   and they ran on. The nested run says which they are, in a file each run around
-  it keeps for its job (`RK_SIDE_BY_SIDE_GROUPS`), read by one `cat` only once the
+  it keeps for its job (`RK_SIDE_BY_SIDE_GROUPS`), read by one perl only once the
   outer run's own jobs are killed: read before, it missed the jobs of a run that
   one ignoring `TERM` started in between. They are never worked out from `ps`: a
   group under a job may be a process that left the job's on purpose, such as the
@@ -848,6 +848,17 @@ says how in its README commit.
   can't find them. A job's group is noted again as it ends, since its number may
   be another process's by then, and that one line clears it however often it was
   noted as started: a stop just after a fork notes it twice.
+- No stop signals a number that may be another program's: bash frees a job's as it
+  ends, waited for or not. A group that a look finds gone is never signalled again
+  in that run, by a second stop either. A nested run that was killed never notes
+  its jobs' ends, so each start is noted with its time, and the perl that sends the
+  `KILL` first asks macOS when the process of that number started: one that started
+  after the note isn't the job. That the run itself began earlier would prove
+  nothing, since a number used again is used again during the run. A group whose
+  first process has ended has no start to ask for, and gets the `KILL`, as a job's
+  leftovers must: a number used again by a group whose own first process has ended
+  too is the one gap left. A note with no time, `date` having failed, gets none: a
+  leftover costs less than somebody else's work.
 - A nested run's grace is never made shorter to have it done first, which would
   need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU
   burners on 16 cores), the innermost's second took more than 2.4 by the time it

@@ -41,6 +41,11 @@ struct KeychainGuard {
             return Programs.run(path, Array(words.dropFirst()), input: .own, out: .own, said: .own, holding: (3..<256).filter { fcntl($0, F_GETFD) >= 0 })?.status
         }
         guard access(security, X_OK) == 0 else {
+            // A word in the environment for what isn't there would have any check go by unwatched.
+            guard world.setting("RK_GUARD_SECURITY") == nil else {
+                Command.write("keychain-list-guard: RK_GUARD_SECURITY names \(security), which can't be run, so nothing was run\n", to: 2)
+                return 1
+            }
             Command.write("keychain-list-guard: there's no \(security), so the keychain search list isn't watched\n", to: 2)
             return run(words) ?? 127
         }

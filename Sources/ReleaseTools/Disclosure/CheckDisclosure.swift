@@ -105,7 +105,8 @@ struct CheckDisclosure {
             if named == nil {
                 if path.hasPrefix("~") { path = (world.environment["HOME"] ?? "") + path.dropFirst() }
                 var link = stat()
-                if lstat(world.path(path), &link) != 0 {
+                // One in a folder that can't be entered is there, and is refused below as it can't be read.
+                if lstat(world.path(path), &link) != 0, [ENOENT, ENOTDIR].contains(errno) {
                     if waives {
                         waived = true
                         lists.notes += "  \(entry.kind): NOT LOOKED FOR, as RK_NO_PRIVATE_LIST says there's no list here\n"

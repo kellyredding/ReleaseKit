@@ -355,6 +355,13 @@ final class ReadingTests: ToolsTestCase {
         unlink(list)
         symlink("nowhere", list)
         refuses(look("--staged", world: repo.world(["RK_NO_PRIVATE_LIST": "1"])).outcome, "~/words.txt, can't be read")
+        // In a folder that can't be entered, it is there all the same: no word of a machine with none excuses it.
+        try write("\(home)/shut/words.txt", "zebrafish")
+        chmod("\(home)/shut", 0)
+        var shut = app
+        shut.lists = [.init("listed word|SAMPLE_WORDS|~/shut/words.txt|words|any-case")]
+        refuses(look("--staged", world: repo.world(["RK_NO_PRIVATE_LIST": "1"]), half: shut).outcome, "~/shut/words.txt, can't be read")
+        chmod("\(home)/shut", 0o755)
         let named = look("--staged", world: repo.world(["SAMPLE_WORDS": "\(home)/nothing"])).outcome
         refuses(named, "the list of private words, $SAMPLE_WORDS, can't be read")
         XCTAssertFalse(named.err.contains(home))

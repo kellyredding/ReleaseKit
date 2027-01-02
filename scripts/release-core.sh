@@ -131,8 +131,9 @@ Usage: bin/release [--dry-run] [--fresh]
 
 A release right after a dry run of the same commit reuses that run's archive
 instead of rerunning every check and rebuilding; it is verified again first.
-A check whose gate passed on this very commit, recorded by its make target,
-isn't run again.
+Without a full check's record on this same tree, make full-check is run first,
+a dry run too, before anything is signed. Any other check whose gate passed on
+this tree, recorded by its make target, isn't run again.
 
 A failing check stops the release. Fix it and release again: a check is never
 rerun until it passes.
@@ -428,24 +429,102 @@ else
   rk_ask rk_gate_why || rk_die "make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged."
   rkr_gate_why="$rk_answer"
   [[ -z "$rkr_gate_why" ]] || rk_die "the checks wouldn't run as their Makefile says: $rkr_gate_why, then release again."
-  # A gate that passed on this very tree (and commit, for one trusted by
-  # commit), by its record, isn't run again; --fresh trusts none. bin/package
-  # says the toolchain the record must hold.
+  # After --fresh, no record from before this run began is trusted, here or by
+  # bin/package, this script's own child.
+  rkr_since=0
+  ! $rkr_fresh || rkr_since="$rkr_began"
+  rkr_kit="$(rk_gate_kit "$rkr_dir")"
+  # What a record must be for now: read again after anything has run. bin/package
+  # says the toolchain.
+  rkr_look_again() {
+    rkr_toolchain="$("$RK_ROOT/bin/package" --toolchain 2>/dev/null)" || rkr_toolchain=""
+    rkr_gate_head="$(rk_gate_head "$RK_ROOT")"
+  }
+  # Usage: rkr_asks GATE [full]: whether a record for this very tree (and commit, for
+  # one trusted by commit) says GATE passed.
+  rkr_asks() { rk_gate_trusted "$1" "$rkr_gate_head" "$rkr_kit" "$rkr_toolchain" "$rkr_since" "${2:-}"; }
+  # Usage: rkr_join WORD...: the words, comma-separated.
+  rkr_join() { local IFS=,; printf '%s\n' "$*" | sed 's/,/, /g'; }
+  # Every gate a full check holds, into rkr_trusted or, with no full check's record,
+  # rkr_missing.
+  rkr_full_records() {
+    rkr_trusted=() rkr_missing=()
+    for rkr_word in "${rk_gate_listed[@]}"; do
+      if rkr_asks "$rkr_word" full; then rkr_trusted+=("$rk_gate_trusted_commit make $rkr_word"); else rkr_missing+=("make $rkr_word"); fi
+    done
+  }
   rkr_run=()
   rkr_trusted=()
-  rkr_toolchain=""
-  $rkr_fresh || rkr_toolchain="$("$RK_ROOT/bin/package" --toolchain 2>/dev/null)" || rkr_toolchain=""
-  rkr_kit="$(rk_gate_kit "$rkr_dir")"
-  rkr_gate_head="$(rk_gate_head "$RK_ROOT")"
+  rkr_which="every check"
+  rk_gate_lists \
+    || rk_die "make couldn't say which gates a full check holds, so nothing was packaged or signed. make releasekit-gate-lists says why, and is ReleaseKit's (vendor/ReleaseKit/releasekit.mk):"$'\n'"$rk_gate_lists_said"
+  rkr_look_again
+  # Each gate alone has 300 seconds of its own, so only a full check, which holds them
+  # all to one clock, clears a release. Here, before bin/package: nothing has been
+  # signed, nor 1Password asked. Alone, as its tests are timed, and what it builds and
+  # installs is where the package's builds go.
+  if (( ${#rk_gate_listed[@]} > 0 )); then
+    rkr_full_records
+    if (( ${#rkr_missing[@]} > 0 )); then
+      command -v shellcheck >/dev/null \
+        || rk_die "shellcheck is missing, and the app's checks need it. Run: brew install shellcheck"
+      rkr_why="no full check is recorded on this same tree"
+      ! $rkr_fresh || rkr_why="--fresh trusts no record from before"
+      rk_say "Running make full-check, before anything is signed: $rkr_why, for $(rkr_join "${rkr_missing[@]}")"
+      # Its own lines are kept too, and are the last thing said when it doesn't pass.
+      # A status that never came is a failure.
+      rkr_logs="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-release-full-check.XXXXXX")"
+      rkr_checked=""
+      {
+        env -u MAKEFLAGS -u MFLAGS RK_FULL_CHECK_SINCE="$rkr_since" make --no-print-directory full-check </dev/null 2>&1 \
+          && echo passed >"${rkr_logs:?}/status"
+      } | tee "${rkr_logs:?}/said" >&3 || true
+      [[ ! -f "$rkr_logs/status" ]] || IFS= read -r rkr_checked <"$rkr_logs/status" || true
+      if [[ "$rkr_checked" != passed ]]; then
+        echo "bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:" >&2
+        # Every line of its own, and what came after the last: the keychain guard it runs
+        # inside may fail it once it has said PASSED. After a line of its own, make's say only
+        # that it failed.
+        rkr_words="" rkr_after=()
+        while IFS= read -r rkr_line || [[ -n "$rkr_line" ]]; do
+          case "$rkr_line" in
+            "full check: "*) rkr_words+="$rkr_line"$'\n' rkr_after=() ;;
+            "make: "* | "make["*) [[ -n "$rkr_words" ]] || rkr_after+=("$rkr_line") ;;
+            *) rkr_after+=("$rkr_line") ;;
+          esac
+        done <"$rkr_logs/said" || true
+        rm -rf "${rkr_logs:?}"
+        # With no line of its own, the last few of whatever it said.
+        rkr_first=0
+        [[ -n "$rkr_words" ]] || (( ${#rkr_after[@]} < 6 )) || rkr_first=$(( ${#rkr_after[@]} - 5 ))
+        printf '%s' "$rkr_words" >&2
+        (( ${#rkr_after[@]} == 0 )) || printf '%s\n' "${rkr_after[@]:rkr_first}" >&2
+        exit 1
+      fi
+      rm -rf "${rkr_logs:?}"
+      rkr_tree_changes
+      [[ -z "$rk_answer" ]] || rk_die "the full check modified the working tree, or something did while it ran:"$'\n'"$rk_answer"
+      # By its records, not by its status: a pass may be of a part, or of another tree.
+      rkr_look_again
+      rkr_full_records
+      (( ${#rkr_missing[@]} == 0 )) \
+        || rk_die "make full-check passed, but no full check is recorded on this same tree for $(rkr_join "${rkr_missing[@]}"), so nothing was packaged or signed. If the checkout moved to another commit while it ran, release again."
+      # It has just said what it ran, and what it didn't.
+      rkr_trusted=()
+      rkr_which="every other check"
+    fi
+  fi
+  # Any other gate that passed on this tree, by its record, isn't run again.
   for rkr_word in "${rkr_gates[@]}"; do
-    if [[ -n "$rkr_toolchain" ]] && rk_gate_trusted "$rkr_word" "$rkr_gate_head" "$rkr_kit" "$rkr_toolchain"; then
+    case " ${rk_gate_listed[*]-} " in *" $rkr_word "*) continue ;; esac
+    # An app may name the full check itself, which has just been seen to.
+    [[ "$rkr_word" != full-check || ${#rk_gate_listed[@]} == 0 ]] || continue
+    if rkr_asks "$rkr_word"; then
       rkr_trusted+=("$rk_gate_trusted_commit make $rkr_word")
     else
       rkr_run+=("$rkr_word")
     fi
   done
-  # Usage: rkr_join WORD...: the words, comma-separated.
-  rkr_join() { local IFS=,; printf '%s\n' "$*" | sed 's/,/, /g'; }
   if (( ${#rkr_trusted[@]} > 0 )); then
     while IFS= read -r rkr_line; do rk_say "$rkr_line"; done <<<"$(rk_gate_said_trusted "${rkr_trusted[@]}")"
   fi
@@ -458,7 +537,7 @@ else
     esac
     rkr_named=()
     for rkr_word in "${rkr_run[@]}"; do rkr_named+=("make $rkr_word"); done
-    if (( ${#rkr_trusted[@]} == 0 )); then rkr_which="every check"; else rkr_which="every other check"; fi
+    (( ${#rkr_trusted[@]} == 0 )) || rkr_which="every other check"
     rk_say "Running $rkr_which side by side: $(rkr_join "${rkr_named[@]}")"
     # Passing checks can print a great deal to stderr, so each one's output is
     # kept in a log shown only on failure. A failing check is fixed, never
@@ -480,10 +559,7 @@ else
     [[ -z "$rk_answer" ]] || rk_die "the checks modified the working tree:"$'\n'"$rk_answer"
   fi
 
-  # The preflight has run: bin/package, this script's own child, skips it, and
-  # after --fresh trusts no record from before this run began.
-  rkr_since=0
-  ! $rkr_fresh || rkr_since="$rkr_began"
+  # The preflight has run: bin/package, this script's own child, skips it.
   rk_say "Packaging"
   rm -rf "${rkr_dist:?}"
   RK_RELEASE_RUN="$$ $rkr_since" "$RK_ROOT/bin/package" --sign op --out "$rkr_dist"

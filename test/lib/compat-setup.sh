@@ -72,6 +72,9 @@ export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
 # release-core-install-test-spec's subject: skipped here, under the marker
 # rkt_sandbox_home set (MAINTAINING.md).
 export RKT_SKIP_INSTALL_TEST=1
+# The full check its release asks for, a stand-in.
+# shellcheck source=SCRIPTDIR/full-check-setup.sh
+. "$here/lib/full-check-setup.sh"
 
 # Each name, choice and hook 0.3, 0.4 and 0.5 added, set away from its
 # default, with the hooks that reach them, in the app's scripts and its
@@ -80,6 +83,7 @@ export RKT_SKIP_INSTALL_TEST=1
 # installed one is reached only where the app's hooks are unset.
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app" "$(printf 'hardened_runtime=bundles\nlocal_sign=op')"
+rkt_stand_in_full_check "$app"
 mkdir -p "$app/share"
 printf 'Notes sample-tool installs beside its binaries.\n' >"$app/share/sample-notes.txt"
 # shellcheck disable=SC2016 # expanded when the app runs

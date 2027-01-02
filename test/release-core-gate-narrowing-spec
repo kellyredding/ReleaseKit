@@ -36,7 +36,7 @@ echo "release-core: a gate the environment or make's options would narrow"
 
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
 # shellcheck disable=SC2034 # read by the checks' evals
-record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
+record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
 # No check ran, and nothing was packaged. Usage: before_any_check
 before_any_check() {
   test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"
@@ -101,7 +101,7 @@ mv "$rkt_tmp/shellcheck" "$fakebin/shellcheck"
 anew
 rkt_run "$app" "${signing[@]}" RKT_UNNAMED=one RKT_CHECKS=fail-first bin/release --dry-run
 rkt_check "a variable the Makefile doesn't name set, and the one it names unset: the release goes on, every gate run" \
-  eval 'rkt_says "==> Running every check side by side: make check, make spec-check" && grep -qx checks "$RKT_HOOKS" \
+  eval 'rkt_says "==> Running make full-check, before anything is signed" && rkt_says "==> Running every other check side by side: make spec-check" && grep -qx checks "$RKT_HOOKS" \
     && rkt_says "bin/release: a check failed; nothing was packaged." && rkt_not_says "wouldn'"'"'t run as their Makefile says"'
 rkt_check "...and make check recorded" test -f "$record"
 

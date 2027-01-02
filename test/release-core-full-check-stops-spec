@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # the app's lines, and each eval, are as written, its words read there
+# release-core.sh through the sample app, covers what stops a release, and a dry run, at
+# the full check it asks for, before anything is packaged or signed: one that fails, is
+# stopped at its limit or ends with no word of its own, one with no record to show for
+# it, a tree that changed meanwhile, and a make that can't say which gates it holds;
+# and an app with none. Set up as release-core-full-check-spec is.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-full-check-stops-spec.XXXXXX")"
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_ready=1
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/release-full-check.sh
+. "$here/lib/release-full-check.sh"
+
+echo "release-core: what stops a release at its full check"
+
+# --- What stops a release there ---------------------------------------------------
+
+# Nothing was packaged, nor a key or 1Password asked for. Usage: nothing_signed
+nothing_signed() { order "approved full-check " && test ! -e "$app/dist/$RKT_ASSET" && test "$(rkt_calls op)" = 0 && untouched; }
+# Usage: stops NAME HOW TEXT LAST [OPTION]...: the full check ending HOW stops a release
+# run with each OPTION in turn, "" none, in TEXT, LAST its last line.
+stops() {
+  local run
+  local text="$3" last="$4"
+  for run in "${@:5}"; do
+    anew
+    # shellcheck disable=SC2086 # the option, or none
+    releases RKT_FULL_CHECK="$2" bin/release $run
+    rkt_check "$1${run:+, a dry run}: stops there, saying so" eval 'test "$rkt_status" = 1 && rkt_says "$text" && last_line_is "$last"'
+    rkt_check "...nothing packaged or signed, no key asked for" nothing_signed
+  done
+}
+ended="bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:"
+stops "a full check that fails" fails "$ended" "full check: FAILED" --dry-run ""
+rkt_check "...each of its own lines again, after that" \
+  test "$(tail -n 3 "$rkt_tmp/out")" = "$ended"$'\nfull check: failed test lint\nfull check: FAILED'
+stops "one stopped at its limit" stopped "$ended" "full check: STOPPED at the limit" --dry-run
+anew
+releases RKT_FULL_CHECK=dies bin/release --dry-run
+rkt_check "one that ends with no line of its own: the last it did say, make's reason too" \
+  eval 'test "$rkt_status" = 1 && nothing_signed \
+    && test "$(tail -n 4 "$rkt_tmp/out")" = "$ended"$'"'\n'"'"a full check'"'"'s own noise"$'"'\n'"'"it broke"$'"'\n'"'"make: *** [full-check] Error 1"'
+anew
+releases RK_GUARD_SECURITY=/usr/bin/true bin/release --dry-run
+rkt_check "one that passed, in a keychain guard that then failed: stops, and the guard's words come last, never PASSED" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$ended" && nothing_signed \
+    && test "$(tail -n 1 "$rkt_tmp/out")" = "Nothing was changed back: put the list right by hand."'
+none="bin/release: make full-check passed, but no full check is recorded on this same tree for make check, make server-check, so nothing was packaged or signed."
+anew
+releases RKT_FULL_CHECK=unrecorded bin/release --dry-run
+rkt_check "one that passes and records nothing: never taken for a pass" eval 'test "$rkt_status" = 1 && rkt_says "$none" && nothing_signed'
+anew
+releases RKT_FULL_CHECK=edits bin/release --dry-run
+rkt_check "a file changed while it ran: stops, naming it" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/release: the full check modified the working tree, or something did while it ran:" && rkt_says " M src/sample-tool.c" && nothing_signed'
+rkt_git -C "$app" checkout -q -- src
+was="$(git -C "$app" rev-parse HEAD)"
+anew
+releases RKT_FULL_CHECK=moves bin/release --dry-run
+rkt_check "another commit made while it ran: its records are of the tree before, so it stops" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$none" && nothing_signed'
+rkt_git -C "$app" reset -q --hard "$was"
+
+# --- The gates a full check holds, as make says them ------------------------------
+
+two_gates="$(<"$app/Makefile")"
+printf 'RK_TEST_LIMIT = 900\n%s\n' "$two_gates" >"$app/Makefile"
+rkt_committed "a limit of its own"
+anew
+releases bin/release --dry-run
+rkt_check "make can't say which gates a full check holds: stops, in make's words, never taken for none" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/release: make couldn'"'"'t say which gates a full check holds, so nothing was packaged or signed." \
+    && rkt_says "RK_TEST_LIMIT is set" && order "approved "'
+printf '%s\n' "${made/RK_TESTS_check = syntax/}" >"$app/Makefile"
+rkt_committed "no gate with lists"
+anew
+releases RKT_RELEASE_GATES=spec-check bin/release --dry-run
+rkt_check "an app whose gates have no lists: no full check, its gates run as ever" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make spec-check" && order "approved spec-check key "'
+
+rkt_done release-core-full-check-stops-spec

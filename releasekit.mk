@@ -216,6 +216,13 @@ RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 releasekit-gate-why:
 	+@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
+# The gates that have lists, which a full check holds, and then a last line, so that
+# none is told from an answer cut short: bin/release asks (rk_gate_lists, gates.sh),
+# into RK_GATE_LISTS.
+.PHONY: releasekit-gate-lists
+releasekit-gate-lists:
+	+@$(RK_MK_CHECKED)printf '%s\n' "$(strip $(foreach rk_mk_gate,$(RK_MK_GATES),$(if $(call RK_MK_ALL_JOBS,$(rk_mk_gate)),$(rk_mk_gate))))" "that is all" >"$${RK_GATE_LISTS:-/dev/stdout}"
+
 # What each app once wrote for itself, the gates above among it. Each is a :: rule,
 # so make stops at an app's own rule of the same name, wherever the include sits,
 # where of two : rules the later one wins with a warning.

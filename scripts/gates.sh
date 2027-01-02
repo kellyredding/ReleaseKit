@@ -123,6 +123,29 @@ rk_gate_why() {
   [[ -z "$rkg_why" ]] || printf '%s. %s\n' "$rkg_why" "$rkg_change"
 }
 
+# Usage: rk_gate_lists: the gates the app's Makefile gives lists, which a full check
+# holds, into rk_gate_listed; none is an answer too, once make has given it to its end.
+# 1 when make couldn't be asked, what it said in rk_gate_lists_said. Asked with none of
+# the shell's options to make, as make full-check is run after it.
+rk_gate_listed=()
+rk_gate_lists_said=""
+rk_gate_lists() {
+  local rkg_file rkg_words="" rkg_end="" rkg_word rkg_failed=false
+  rk_gate_listed=() rk_gate_lists_said=""
+  rkg_file="$(mktemp "${TMPDIR:-/tmp}/releasekit-gate-lists.XXXXXX")" && [[ -n "$rkg_file" ]] || return 1
+  env -u MAKEFLAGS -u MFLAGS RK_GATE_LISTS="$rkg_file" make --no-print-directory -s releasekit-gate-lists \
+    </dev/null >"$rkg_file.said" 2>&1 || rkg_failed=true
+  { IFS= read -r rkg_words && IFS= read -r rkg_end; } <"$rkg_file" || true
+  # shellcheck disable=SC2034 # read by the caller
+  IFS= read -r -d '' rk_gate_lists_said <"$rkg_file.said" || true
+  rm -f "${rkg_file:?}" "${rkg_file:?}.said"
+  if $rkg_failed || [[ "$rkg_end" != "that is all" ]]; then return 1; fi
+  for rkg_word in $rkg_words; do
+    rk_gate_name "$rkg_word" || return 1
+    rk_gate_listed+=("$rkg_word")
+  done
+}
+
 # Usage: rk_gate_name WORD: WORD can name a gate or a target it covers.
 rk_gate_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
 

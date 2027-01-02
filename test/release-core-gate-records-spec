@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover the gates and
-# a gate's record of them: a release with no record runs every gate, a record
-# for the commit is trusted and its gate not run again. --fresh, which puts the
-# record aside, is release-core-gate-records-fresh-spec's. Its own sample app,
+# a gate's record of them: a release with no record runs every gate, those a
+# full check holds by one (release-core-full-check-spec), and a record for the
+# commit is trusted and its gate not run again. --fresh, which puts the record
+# aside, is release-core-gate-records-fresh-spec's. Its own sample app,
 # origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
@@ -44,10 +45,11 @@ records="$HOME/Library/Caches/ReleaseKit/gate-records"
 rm -rf "${records:?}" "${app:?}/dist"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
-rkt_check "no record: every gate runs, side by side" \
-  eval 'reached_signing && rkt_says "==> Running every check side by side: make check, make spec-check"'
-rkt_check "...make check's last line recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
-rkt_check "...the package step trusted the record make check had just written" \
+rkt_check "no record: every gate runs, the one with lists in a full check" \
+  eval 'reached_signing && rkt_says "anything is signed: no full check is recorded on this same tree, for make check" \
+    && rkt_says "==> Running every other check side by side: make spec-check"'
+rkt_check "...which recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
+rkt_check "...the package step trusted the record it had just written" \
   eval 'rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax"'
 rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
 

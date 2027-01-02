@@ -83,7 +83,7 @@ rkt_committed() {
   rkt_git -C "$app" commit -qm "$1"
   rkt_pushed
 }
-# ...and make check's record written for it, as it is on the commit before: the gates
+# ...and a full check's record of make check written for it, as on the commit before: the gates
 # are release-core-gate-records-spec's subject. Usage: rkt_landed MESSAGE
 rkt_landed() {
   rkt_committed "$1"
@@ -93,7 +93,7 @@ rkt_landed() {
 rkt_vouched() {
   local rkt_tree rkt_swift rkt_line rkt_record="" rkt_trees="$HOME/Library/Caches/ReleaseKit/gate-records/trees"
   rkt_tree="$(cd "$app" && git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}')"
-  [ ! -e "$rkt_trees/$rkt_tree/check" ] || return 0
+  [ ! -e "$rkt_trees/$rkt_tree/check+full" ] || return 0
   rkt_swift="$(cd "$app" && swift --version 2>/dev/null)"
   while IFS= read -r rkt_line; do
     case "$rkt_line" in
@@ -102,11 +102,11 @@ rkt_vouched() {
       "swift "*) rkt_line="swift ${rkt_swift%%$'\n'*}" ;;
     esac
     rkt_record="$rkt_record$rkt_line"$'\n'
-  done <"$rkt_trees/$rkt_ready_tree/check"
+  done <"$rkt_trees/$rkt_ready_tree/check+full"
   mkdir -p "$rkt_trees/$rkt_tree"
   chmod 700 "$rkt_trees/$rkt_tree"
-  printf '%s' "$rkt_record" >"$rkt_trees/$rkt_tree/check"
-  chmod 600 "$rkt_trees/$rkt_tree/check"
+  printf '%s' "$rkt_record" >"$rkt_trees/$rkt_tree/check+full"
+  chmod 600 "$rkt_trees/$rkt_tree/check+full"
 }
 # install.sh and the check for private details, assembled again. Usage: rkt_assemble
 rkt_assemble() { (cd "$app" && rkt_answered_exec vendor/ReleaseKit/scripts/vendor-check.sh assemble "$app") >/dev/null; }

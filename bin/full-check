@@ -24,6 +24,9 @@
 #   full-check --job TARGET                               one job, for a run with an
 #                                                         install test
 #
+# RK_FULL_CHECK_SINCE, seconds since 1970, has a full check trust no record from before
+# then: bin/release --fresh sets it, and it can only have more run.
+#
 # Exit 0 it passed; 1 it failed, or a gate that passed couldn't be recorded; 2 it
 # couldn't run; an interrupt stops every job and ends it by that signal.
 set -euo pipefail
@@ -142,6 +145,11 @@ done
 # the app's commit and tree when its tree is clean.
 rkfc_app="$(cd "$rkfc_vendored/../.." && pwd -P)"
 rkfc_trusts=false
+# Refused, never read as 0, which trusts every record: bash takes a word for 0, and a
+# number too long for it for one below.
+rkfc_since="${RK_FULL_CHECK_SINCE-0}"
+[[ "$rkfc_since" =~ ^[0-9]{1,12}$ ]] || rkfc_refuse "RK_FULL_CHECK_SINCE takes whole seconds since 1970, not '$rkfc_since'"
+unset RK_FULL_CHECK_SINCE
 if $rkfc_install; then
   rkfc_kit="$(rk_gate_kit "$rkfc_vendored/scripts")"
   if rkfc_toolchain="$("$rkfc_app/bin/package" --toolchain 2>/dev/null)" && [[ -n "$rkfc_toolchain" ]]; then rkfc_trusts=true; fi
@@ -161,7 +169,7 @@ for rkfc_i in ${rkfc_gates[@]+"${!rkfc_gates[@]}"}; do
     rkfc_left+=(--not-run "$rkfc_gate|not asked for")
     continue
   fi
-  if $rkfc_trusts && rk_gate_trusted "$rkfc_gate" "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" 0 full; then
+  if $rkfc_trusts && rk_gate_trusted "$rkfc_gate" "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since" full; then
     rkfc_left+=(--not-run "$rkfc_gate|passed before on this same code, commit ${rk_gate_trusted_commit:0:12}")
     continue
   fi

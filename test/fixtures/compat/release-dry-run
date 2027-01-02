@@ -3,9 +3,9 @@ clean
 private details: looked at tag-message
 clean
 ==> Releasing sample-tool 0.0.1
-==> Running every check side by side: make check
-    check passed in N s
-1 job passed side by side in N s
+==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check
+a full check's own noise
+full check: PASSED
 ==> Packaging
 ==> Packaging sample-tool 0.0.1 (COMMIT), signing: op
 ==> Passed before, on this same tree (commit COMMIT), so not run again: make syntax

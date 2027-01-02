@@ -40,6 +40,9 @@ export RKT_HOOKS="$rkt_tmp/hooks.log"
 # test-spec's subject alone: every other part skips it, under the marker
 # rkt_sandbox_home set (MAINTAINING.md).
 export RKT_SKIP_INSTALL_TEST=1
+# The full check a release asks for, a stand-in (release-core-full-check-spec).
+# shellcheck source=SCRIPTDIR/full-check-setup.sh
+. "$here/lib/full-check-setup.sh"
 
 # The sample app, with the hooks every case drives through RKT_APPROVE and
 # RKT_CHECKS, its pin the fake certificate's, and a key source in place of
@@ -126,6 +129,7 @@ printf '%s\n' '' 'RK_GATE_VARIABLES = RKT_NARROW' 'spec-check:' \
   '	@[ "$$RKT_CHECKS" != fail-first ]' \
   '	@echo "spec-check went on" >>"$$RKT_HOOKS"' \
   '	@[ "$$RKT_CHECKS" != write ] || : >untracked-by-a-check' >>"$app/Makefile"
+rkt_stand_in_full_check "$app"
 rkt_git -C "$app" add -A
 rkt_git -C "$app" commit -qm "sample-tool's hooks for the spec"
 rkt_git init -q --bare "$origin"
@@ -134,7 +138,7 @@ rkt_git -C "$app" push -q origin main
 else
   rkt_ready_commit="$(<"$app/.git/refs/heads/main")"
   for rkt_ready_tree in "$HOME"/Library/Caches/ReleaseKit/gate-records/trees/*; do rkt_ready_tree="${rkt_ready_tree##*/}"; done
-  # make check passed on this commit, as its record says, and nothing else is a gate.
+  # A full check passed on this commit, as make check's record says, its one gate.
   export RKT_RELEASE_GATES=check
   rkt_run_as="$(declare -f rkt_run)"
   eval "rkt_really ${rkt_run_as#rkt_run }"

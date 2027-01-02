@@ -1,0 +1,52 @@
+#!/bin/bash
+# The release specs' bin/full-check, in their app's vendored kit beside the real one,
+# which is full-check-real and runs with RKT_REAL_FULL_CHECK set. Started as that is, by
+# a real make through the real keychain guard: it writes what it was told to
+# RKT_HOOKS, runs nothing, and records each gate it is given, as a full check does,
+# but one a full check recorded since RK_FULL_CHECK_SINCE. RKT_FULL_CHECK has it end
+# another way:
+#   fails       a test failed
+#   stopped     at its limit
+#   dies        with no line of its own
+#   unrecorded  PASSED IN PART, and no record
+#   edits       a file of the app's changed meanwhile, and no record
+#   moves       its gates recorded, but another commit was made meanwhile
+set -euo pipefail
+case "${RKT_REAL_FULL_CHECK:-}$*" in
+  1* | *--record* | *--job*) exec "${BASH_SOURCE[0]}-real" "$@" ;;
+esac
+rkt_kit="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
+rkt_app="$(cd "$rkt_kit/../.." && pwd)"
+# shellcheck source=SCRIPTDIR/../../scripts/gates.sh
+. "$rkt_kit/scripts/gates.sh"
+rkt_gates=() rkt_covers=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --gate) rkt_gates+=("$2") rkt_covers+=(""); shift ;;
+    --builds | --tests) rkt_covers[${#rkt_gates[@]} - 1]+=" $2"; shift ;;
+    --counted) shift ;;
+  esac
+  shift
+done
+echo "full check of ${rkt_gates[*]}, since ${RK_FULL_CHECK_SINCE-unset}" >>"${RKT_HOOKS:-/dev/null}"
+echo "a full check's own noise"
+case "${RKT_FULL_CHECK:-}" in
+  fails) printf 'full check: %s\n' "failed test lint" FAILED; exit 1 ;;
+  stopped) printf 'full check: %s\n' "running server-run, started 4 s before the limit" "STOPPED at the limit"; exit 1 ;;
+  dies) echo "it broke"; exit 1 ;;
+  unrecorded) echo "full check: PASSED IN PART"; exit 0 ;;
+  edits) echo "/* an edit */" >>"$rkt_app/src/sample-tool.c"; echo "full check: PASSED"; exit 0 ;;
+esac
+rkt_head="$(rk_gate_head "$rkt_app")"
+rkt_toolchain="$("$rkt_app/bin/package" --toolchain)"
+rk_gate_held="${rkt_gates[*]}"
+for rkt_i in "${!rkt_gates[@]}"; do
+  if rk_gate_trusted "${rkt_gates[rkt_i]}" "$rkt_head" "$(rk_gate_kit "$rkt_kit/scripts")" "$rkt_toolchain" "${RK_FULL_CHECK_SINCE:-0}" full; then continue; fi
+  # shellcheck disable=SC2086 # a word each
+  rk_gate_write "${rkt_gates[rkt_i]}" "$rkt_head" tree "$(rk_gate_kit "$rkt_kit/scripts")" "$rkt_toolchain" ${rkt_covers[rkt_i]}
+done
+if [ "${RKT_FULL_CHECK:-}" = moves ]; then
+  echo "/* another commit's */" >>"$rkt_app/src/sample-tool.c"
+  git -C "$rkt_app" -c user.name=Example -c user.email=example@example.com -c core.hooksPath=/dev/null commit -qam "made meanwhile"
+fi
+echo "full check: PASSED"

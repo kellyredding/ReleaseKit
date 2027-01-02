@@ -276,6 +276,11 @@ judged whole
 rkt_check "...then a full check: still trusts both of its own, saying so, and runs the install test" \
   eval 'ended 0 && ending "PASSED IN PART" && says_line "full check: not run check, passed before on this same code, commit $commit" \
     && says_line "full check: not run app-check, passed before on this same code, commit $commit" && ran sweep && grep -q "^installed" "$RKT_RUNS"'
+again whole RK_FULL_CHECK_SINCE="$(($(date +%s) + 3600))" RKT_LATER=sweep make full-check
+wait
+judged whole
+rkt_check "...then one told to trust no record from before a time after theirs: runs both again" \
+  eval 'ended 0 && ending PASSED && ran b1 b2 shared sweep t1 t2'
 
 echo "a record that should have been written"
 
@@ -351,6 +356,8 @@ asks make -n check
 rkt_check "a list for a gate there is none of: refused, naming those there are" \
   refused "RK_TESTS_app_check names no gate, so it would never run. There are check app-check: name another in RK_MORE_GATES."
 lines=('RK_TESTS_chekc = t1')
+asks make -s releasekit-gate-lists
+rkt_check "...to a release that asks for the gates too, never answering without it" eval 'failed && rkt_not_says "that is all"'
 asks make -n full-check
 rkt_check "...as is one misspelt, where there is no other" refused "RK_TESTS_chekc names no gate, so it would never run. There are check app-check: name another in RK_MORE_GATES."
 lines=('RK_TESTS_check = t1')
@@ -362,6 +369,10 @@ lines=('RK_TESTS_check = t1' 'RK_TESTS_server-test = s1')
 asks make -n server-test full-check
 rkt_check "a gate the app names itself: run alone, and by full-check" \
   eval 'ended 0 && rkt_says "bin/full-check --only server-test" && test "$(grep -c -e "--gate server-test --builds" "$rkt_tmp/out")" = 2'
+# What bin/release asks, with a last line, so that none is told from an answer cut short.
+holds() { ended 0 && test "$(<"$rkt_tmp/out")" = "$1"$'\nthat is all'; }
+asks make -s releasekit-gate-lists
+rkt_check "the gates with lists, as a release asks for them: each, and that it is all" holds "check server-test"
 above+=('server-test:;@echo own')
 asks make -n server-test
 rkt_check "...an app's own target of that name: make stops, naming its line" refused "Delete the app's own, at Makefile:2."
@@ -380,6 +391,8 @@ lines=('RK_TESTS_check = t1')
 asks RK_MORE_GATES=server-test make -n check
 rkt_check "...in the shell: refused" refused "RK_MORE_GATES is set outside the Makefile"
 lines=()
+asks make -s releasekit-gate-lists
+rkt_check "an app with no lists, asked for the gates with any: none, and that it is all" holds ""
 for goal in check full-check; do
   asks make -n "$goal"
   rkt_check "an app with no lists, make $goal: refused, saying which lines to add" refused "RK_BUILDS_check = each that compiles, and RK_TESTS_check = each that tests."
@@ -392,6 +405,12 @@ itself --only check --gate check --builds "a/b" --tests t1
 rkt_check "a word that can't name a target: refused, 2" eval 'ended 2 && rkt_says "full-check: \"a/b\" can'"'"'t name a make target"'
 itself --only check --gate check --builds "both" --tests "both"
 rkt_check "a target both a build and a test: refused, 2" eval 'ended 2 && rkt_says "both is named twice"'
+for since in "" now -1 1.5 99999999999999999999; do
+  : >"$RKT_RUNS"
+  rkt_run "$app" /usr/bin/env RK_FULL_CHECK_SINCE="$since" vendor/ReleaseKit/bin/full-check --install --gate check --builds b1 --tests t1
+  rkt_check "RK_FULL_CHECK_SINCE '$since', no whole number of seconds: refused, 2, never read as 0, which trusts every record" \
+    eval 'ended 2 && rkt_says "full-check: RK_FULL_CHECK_SINCE takes whole seconds since 1970, not '"'"'$since'"'"'" && test ! -s "$RKT_RUNS"'
+done
 itself --unit check
 rkt_check "words from before: its usage, 2" eval 'ended 2 && rkt_says "usage: full-check --install | --only GATE"'
 

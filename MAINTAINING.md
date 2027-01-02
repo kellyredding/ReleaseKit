@@ -177,7 +177,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs twenty, the signing spec three, the compat spec five, the forwarder
+  specs twenty-three, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
@@ -1013,7 +1013,10 @@ says how in its README commit.
   job's log, which a job that answers a stop with 0 writes too.
 - A run stopped at its limit records nothing, not even a gate whose every job had
   passed: run twice, each run would vouch for a half, and the whole be over its 300 s.
-  For the same reason `bin/full-check` trusts only a record a full check wrote.
+  For the same reason `bin/full-check` trusts only a record a full check wrote, and
+  `bin/release` clears a release by nothing else. It looks for the records again once
+  the check has run, and never goes by its status: `PASSED IN PART` is 0 too, and the
+  tree may have changed.
 - An answer read through a `$(…)` is never taken for a pass when it is empty: MEASURED
   (`/bin/bash` 3.2), a bash with no pipe to open for one gives nothing and goes on. So
   what a job's tests came to always holds a line, what the counted ones showed ends with

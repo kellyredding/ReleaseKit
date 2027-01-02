@@ -325,6 +325,13 @@ An app moving from 0.11 changes what this touches:
   as with a `--filter` that matches none ("Builds, then tests on a clock").
   `make full-check` no longer trusts a gate run by itself
   ("A gate's record").
+- **A release asks for a full check** ("Releasing"), where it took each gate's own
+  record. With none on this same tree, `bin/release` runs `make full-check` itself
+  before anything is signed, a dry run too, so it can take as long as that does. An
+  app changes nothing in `bin/release`. Its release steps run `make full-check`
+  first, to have a failure before anyone is asked to approve, and a test of its own
+  that runs `bin/release` in a scratch copy has a full check's record there, or a
+  stand-in `vendor/ReleaseKit/bin/full-check`.
 
 What it adds, each additive:
 
@@ -2938,11 +2945,25 @@ tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
 exist, `gh` is signed in, the app has a check for private details and its files
 pass it ("Private details"), the tag is free, this machine can build it
 (`bin/package --preflight`, the one preflight of the release) and the
-signing settings are set. Then it runs every gate no gate's record says
-passed on this very tree ("A gate's record"), side by side, each `make
---no-print-directory TARGET` with a log of its own shown only when it fails,
-and packages; `--fresh` trusts no record. A gate that writes into the tree
-stops it, naming the files, and one that wouldn't run as its Makefile says
+signing settings are set.
+
+Then it asks for a full check. Every gate that has lists ("Every check at once"),
+whether `RK_RELEASE_GATES` names it or not, needs a record a full check wrote on this
+very tree: one from the gate run by itself won't do, as each alone has 300 seconds of
+its own. With any of them missing it says which, and why, and runs `make full-check`
+once, alone, in a dry run as in a release, before it packages or signs anything or
+asks 1Password. That leaves out a gate a full check has passed already. If it fails,
+or is stopped at its limit, the release ends there, the check's own `full check:`
+lines the last thing said. If it passes, the records are looked for again, and the
+release goes on only with each of them there: a file or a commit changed meanwhile
+leaves none for this tree.
+
+Any other gate of `RK_RELEASE_GATES`, one no lists are for, runs unless a record of
+its own says it passed on this very tree ("A gate's record"), side by side, each
+`make --no-print-directory TARGET` with a log of its own shown only when it fails.
+Then it packages. `--fresh` trusts no record from before it began: it runs the full
+check whatever is recorded, telling it so with `RK_FULL_CHECK_SINCE`. A gate that
+writes into the tree stops it, naming the files, and one that wouldn't run as its Makefile says
 (one of `RK_GATE_VARIABLES` set in the environment, a make option in
 `MAKEFLAGS`) is refused before any runs, a trusted record or not. A checkout
 that changes while it is packaged stops it too, naming what changed, before
@@ -2951,11 +2972,24 @@ the repository ("An app built with Xcode").
 
 ```text
 ==> Releasing example-tool 1.2.0
-==> Passed before, on this same tree (commit 0123456789ab), so not run again: make check
+==> Passed before, on this same tree (commit 0123456789ab), so not run again: make check, make app-check
 ==> Running every other check side by side: make server-test
     server-test passed in 21 s
 1 job passed side by side in 21 s
 ==> Packaging
+```
+
+With no full check's record of one of them:
+
+```text
+==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make app-check
+full check: not run check, passed before on this same code, commit 0123456789ab
+full check: failed test app-smoke-run
+full check: FAILED
+bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:
+full check: not run check, passed before on this same code, commit 0123456789ab
+full check: failed test app-smoke-run
+full check: FAILED
 ```
 
 It then verifies the archive: its checksum, that it holds no private detail
@@ -3001,8 +3035,9 @@ it anew. In order, a release:
 1. refuses whatever it can before anything slow, the check of its files and of
    the tag's message for private details, the Makefile's `install-test` target
    and `bin/package --preflight` among it;
-2. runs its gates side by side, those a record doesn't spare, and packages
-   and signs the archive, unless it reuses a dry run's;
+2. unless it reuses a dry run's archive, runs the full check when a record of it is
+   missing, then its other gates side by side, those a record doesn't spare, and only
+   then packages and signs the archive;
 3. checks the archive for private details, verifies it, then runs the app's
    `rk_verify`;
 4. installs the archive in a throwaway home, `make install-test`;
@@ -3428,11 +3463,13 @@ when it was run by itself, `make check` say, or by its own last line.
 
 | | A full check's | The gate's by itself |
 |---|---|---|
-| A release, a package or an install from a checkout | trusts it | trusts it |
+| A package or an install from a checkout | trusts it | trusts it |
 | `make full-check` | trusts it | runs the gate again |
+| A release, for a gate that has lists | trusts it | runs the full check |
+| A release, for any other gate | none is written | trusts it |
 
 A full check is what holds the whole app to its 300 seconds, so it only leaves out what
-another full check ran. A gate run by itself never takes a full check's record away;
+another full check ran, and a release needs one ("Releasing"). A gate run by itself never takes a full check's record away;
 a full check's takes the other's place.
 
 - **Written only by a pass.** `RK_GATE_PASSED`, from `releasekit.mk`, runs
@@ -4647,7 +4684,8 @@ reaches ReleaseKit.
 | `RK_PACKAGE_JOBS` | package | no (none) | its builds: a make target for each program and bundle it ships, whose paths `rk_build` prints, and for one only `rk_after_build` runs (a smoke test's, say), in the same words as `RK_PACKAGE_GATES`, none of them one of its gates, each run as `make --no-print-directory TARGET` beside the others, `releasekit-update` and the gates every time: no gate's record spares one, and a failing one stops the package, named with its log, nothing signed ("Packaging"); `make` joins the tools the preflight checks |
 | `RK_INSTALL_TEST` | `rk_build`, `rk_after_build`, package jobs; set by `bin/package` | — | `true` in the run `bin/install-test` starts (`RK_INSTALL_TEST_RUN`, its process id, which no app sets), `false` in every other, whatever the environment held: a step only a real package needs reads it ("Packaging"). No app sets it |
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
-| `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets, side by side before packaging, unless a gate's record says one passed on this very tree; `--fresh` trusts none ("Releasing") |
+| `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets: those that have lists by a full check, unless its record of them is there, and any other side by side before packaging, unless a gate's record says it passed on this very tree; `--fresh` trusts none ("Releasing") |
+| `RK_FULL_CHECK_SINCE` | `bin/full-check`, set by `bin/release --fresh` | — | the time, in whole seconds since 1970, that a full check trusts records from, so it can only have more run; anything else is refused, exit 2. No app sets it |
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
@@ -4871,7 +4909,14 @@ bin/release: not approved, as only yes releases NAME; nothing was tagged or publ
 In an agent's shell (`CLAUDECODE` set, as Claude Code sets it in each shell
 it runs) it is refused without asking, a terminal and a typed `yes`
 notwithstanding, and so it is with no terminal to type at (its input isn't
-one), each exit 1:
+one), each exit 1.
+
+**It comes first, before the full check a release may run** ("Releasing"). An approval
+check only reads words already given, and asks nobody anything. The question above is
+asked there too, so a `yes` typed at it is given before that check has run: run `make
+full-check` first. Nothing is signed until it has passed.
+
+The two refusals:
 
 ```text
 bin/release: a release of NAME goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints.

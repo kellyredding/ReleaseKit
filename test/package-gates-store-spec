@@ -62,6 +62,12 @@ decide "${gating[@]}"
 rkt_check "...with one gate recorded and one to run: refused" eval 'refused 1 && rkt_says "Unset RKT_NARROW, then package again."'
 given_why=""
 
+# The time bin/release --fresh, whose child this is, trusts records from.
+decide "${gating[@]}" RK_RELEASE_RUN="$PPID $(($(date +%s) + 3600))"
+rkt_check "a record from before the time a release gives: never trusted" trusts_nothing
+decide "${gating[@]}" RK_RELEASE_RUN="$PPID 1"
+rkt_check "...and one from after it is" trusts_it
+
 # An answer that never came is none of "nothing is wrong" and "as the record says".
 given_lost=why
 decide "${gating[@]}"

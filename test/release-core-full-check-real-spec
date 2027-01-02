@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # the app's lines, and each eval, are as written, its words read there
+# release-core.sh through the sample app, covers a whole dry run on the real full check,
+# its install test alone stood in for, and the release after it on the same commit,
+# which finds its record and its archive. When a release asks for one is
+# release-core-full-check-spec's, and this is set up as that is.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-full-check-real-spec.XXXXXX")"
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_ready=1
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+rkt_whole=1
+# shellcheck source=SCRIPTDIR/lib/release-full-check.sh
+. "$here/lib/release-full-check.sh"
+
+echo "release-core: a dry run on the real full check, and the release after it"
+
+# Its install test alone is stood in for, which release-core-install-test-spec holds.
+printf '%s\n' '#!/bin/bash' \
+  'if [ "${1:-}" = --archive-only ]; then mkdir -p "$2" && : >"$2/one.tar.gz" && : >"$RK_INSTALL_TEST_GATES_LATER"; fi' >"$app/vendor/ReleaseKit/bin/install-test"
+rkt_committed "an install test that installs nothing"
+anew
+releases RKT_REAL_FULL_CHECK=1 bin/release --dry-run
+rkt_check "the real full check: run by a dry run, its own lines shown, and its records found" \
+  eval 'test "$rkt_status" = 0 && rkt_says "no full check is recorded on this same tree, for make check, make server-check" && rkt_says "full check: PASSED" && rkt_says "Dry run: stopping before the tag"'
+rkt_check "...a record of each gate, as a full check's" \
+  eval 'there="$store/trees/$(git -C "$app" rev-parse "HEAD^{tree}")" && test -f "$there/check+full" && test -f "$there/server-check+full"'
+: >"$RKT_HOOKS"
+releases bin/release
+rkt_check "the release after a dry run, on the same commit: no check again, its archive reused, released" \
+  eval 'test "$rkt_status" = 0 && order "approved " && rkt_says "==> Reusing the archive a dry run checked and built" && rkt_says "==> Released v0.0.1" && gh_created_release'
+
+rkt_done release-core-full-check-real-spec

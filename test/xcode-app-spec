@@ -52,7 +52,21 @@ ends() {
 trap ends EXIT
 
 kit="$rkt_tmp/repo/vendor/ReleaseKit"
-mkdir -p "$kit/test" "$app/ExampleApp" "$rkt_tmp/home"
+mkdir -p "$kit/test" "$app/ExampleApp" "$rkt_tmp/home" "$rkt_tmp/real home"
+# gh is a stand-in, first on PATH, and the real home the kit asks it under is a folder
+# of this spec's own: with a package, xcode-build asks gh whether it is signed in
+# (scripts/git-credentials.sh), which would otherwise reach this account's sign-in.
+export PATH="$here/fixtures/xcode-app:$PATH" RKT_GH_ASKED="$rkt_tmp/gh-asked" RK_REAL_HOME="$rkt_tmp/real home"
+: >"$RKT_GH_ASKED"
+# Usage: asked_gh N: the stand-in was asked N times, each for the sign-in check alone.
+asked_gh() {
+  local line n=0
+  while IFS= read -r line; do
+    [ "$line" = "auth status" ] || { echo "        gh was asked: $line" >&2; return 1; }
+    n=$((n + 1))
+  done <"$RKT_GH_ASKED"
+  [ "$n" = "$1" ] || { echo "        the stand-in gh was asked $n times, not $1" >&2; return 1; }
+}
 cp -R "$rkt_root/scripts" "$rkt_root/bin" "$rkt_root/releasekit-xcode.mk" "$kit/"
 cp "$rkt_root/test/saved-env" "$kit/test/"
 echo 0.1.0 >"$rkt_tmp/repo/VERSION"
@@ -146,6 +160,7 @@ rkt_check "a file edited there, one added, and one in the package: in the next b
 # Xcode fails for a source its project names that isn't there.
 rkt_check "...and one removed there, which the project named: no longer named, or built" \
   eval 'test "$named" -gt 0 && ! grep -q "Gone.swift" "$app/ExampleApp.xcodeproj/project.pbxproj"'
+rkt_check "gh, by the two builds with a package, is the spec's stand-in, asked only whether it is signed in" asked_gh 2
 }
 
 part_smoke() {
@@ -156,6 +171,7 @@ builds smoke
 rkt_check "a tool's scheme, with the sources beside the app's folder: built and run on one line" \
   eval 'test "$rkt_status" = 0 && grep -qx "smoke edited added added" "$rkt_tmp/out"'
 rkt_check "...nothing of it said to be from outside" rkt_not_says "outside this repository"
+rkt_check "gh, by this build with a package, is the spec's stand-in, asked only whether it is signed in" asked_gh 1
 }
 
 from() { rkt_says "xcode-build: this builds from $1, outside this repository$2"; }
@@ -185,6 +201,7 @@ mkdir -p "$built"
 release_build
 rkt_check "a source that is a link out of the repository, in a release: refused, naming it, no app left" \
   eval 'test "$rkt_status" != 0 && from ExampleApp/Linked.swift ", and a release" && test ! -e "$built"'
+rkt_check "gh, by the one release that got as far as a build, is the spec's stand-in, asked only whether it is signed in" asked_gh 1
 }
 
 "part_$RKT_PART"

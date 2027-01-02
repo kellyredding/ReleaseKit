@@ -73,6 +73,7 @@ my @forms = (
   ['sort( -[nruz]+| -t [^ ]| -k[\dbdfnr.,]+| -k [\dbdfnr.,]+)*', filters => 1],
   # The repository's refs, settings and hooks, its objects' names, and the person's settings.
   ["$git rev-parse( --abbrev-ref)? HEAD", reads => \&repository],
+  ["$git rev-parse HEAD\\^\\{commit\\} HEAD\\^\\{tree\\}", reads => \&repository],
   ["$git rev-parse origin/[\\w.-]+", reads => \&repository],
   ["$git rev-parse --short=12 [0-9a-f]{40}", reads => \&repository],
   ["$git rev-parse -q --verify (HEAD|refs/tags/[\\w.-]+)(\\^\\{(commit|tree)\\})?", reads => \&repository],

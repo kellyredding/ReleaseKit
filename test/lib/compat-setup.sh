@@ -2,7 +2,7 @@
 # shellcheck disable=SC2154,SC2034 # here, rkt_tmp and rkt_status are the spec's, the rest are its to read
 # What the compat-*-spec files share: an app on 0.10's names, choices and
 # hooks, its fakes (gh, op, security, codesign, swift, xcodebuild; PATH holds
-# nothing else but the system's and jq), its sandboxed HOME, and same(), which
+# nothing else but the system's), its sandboxed HOME, and same(), which
 # compares what a run showed with its golden. The spec sets rkt_tmp, its EXIT
 # trap and sources helpers.sh before this.
 #
@@ -52,9 +52,6 @@ rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
-# The one real tool beside the system's: approval.sh matches words with jq.
-rkt_jq="$(command -v jq)" || { echo "compat: jq is not installed: brew install jq" >&2; exit 1; }
-ln -s "$rkt_jq" "$fakebin/jq"
 rkt_fake_swift "$fakebin"
 # An xcodebuild that has every component the app's build needs.
 cat >"$fakebin/xcodebuild" <<'EOF'
@@ -67,7 +64,7 @@ export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV GIT_CONFIG_COUNT
 export RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2
 # The release's installer test of its own archive, which 0.8 never ran, is
-# release-core-install-test-spec's subject: skipped here, under the marker
+# ReleaseRunTests' subject: skipped here, under the marker
 # rkt_sandbox_home set (MAINTAINING.md).
 export RKT_SKIP_INSTALL_TEST=1
 

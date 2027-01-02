@@ -21,9 +21,6 @@ final class KitCheckTests: KitTestCase {
             return ""
         }
         for name in ["RKT_QUICK", "RKT_ONLY_SPEC"] { XCTAssertEqual(refused([], [name: "1"]), "kit-check: give \(name) after the script, as bin/kit-check \(name)=...") }
-        for said in [refused(["RKT_ANSWERS_AGAIN=1"]), refused([], ["RKT_ANSWERS_AGAIN": "1"])] {
-            XCTAssertTrue(said.contains("Run, by hand: bin/clean-env RKT_ANSWERS_AGAIN=1"), said)
-        }
         for word in ["nope", "1=2", "--job-x"] { XCTAssertEqual(refused([word]), "usage: kit-check [NAME=VALUE]...") }
     }
 

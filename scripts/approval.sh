@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2031 # rk_program_at is set in the very shell that reads it, by rka_program
 # What an app's rk_approve, or an installed approval source's, calls to hold the
 # words approving a release to naming the app, and what bin/release says of who
 # releases. The hook decides where the words come from; ReleaseKit's own program

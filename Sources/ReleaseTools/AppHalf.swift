@@ -32,6 +32,8 @@ final class AppHalf: @unchecked Sendable {
     private let asks: Int32, told: Int32, shell: pid_t, folder: String
     private let lock = NSRecursiveLock()
     private var held = Bytes(), files = 0
+    /// Whether a hook has ended the shell, by an exit or a failure in it: only a clean-up's run there then.
+    private(set) var ended = false
     private let watch = kqueue()
 
     /// The shell at the other end: what is asked is written to ASKS, and what it says comes by a pipe made
@@ -119,6 +121,7 @@ final class AppHalf: @unchecked Sendable {
     func run(_ hook: String, _ arguments: [String] = [], _ place: Place, input: Stream = .own, output: Stream = .own, errors: Stream = .own) throws -> Int32 {
         let said = try ask(["run", place.rawValue, input.word, output.word, errors.word, "", hook] + arguments)
         guard said.count == 2, ["returned", "ended"].contains(said[0]), let status = Int32(said[1]) else { throw Gone() }
+        ended = ended || said[0] == "ended"
         return said[0] == "ended" && status == 0 ? 1 : status
     }
 

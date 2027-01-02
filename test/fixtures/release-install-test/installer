@@ -1,9 +1,0 @@
-#!/bin/dash
-# test/installer's stand-in, linked over the one vendored in a spec's app
-# (lib/release-install-test-setup.sh), for the cases about how a release runs it.
-case " $* " in
-  *" .sample-tool/bin/nothing-installs-this "*)
-    echo "FAIL  nothing installs .sample-tool/bin/nothing-installs-this"
-    exit 1 ;;
-esac
-echo "ok    the stand-in installer"

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # rkt_tmp is the part's
-# The build each case's rk_build runs, for the package, release-core and compat
+# The build each case's rk_build runs, for the package and compat
 # parts: a clone of the build made for the same setting, in a folder of the
 # spec's own that nothing outlives. The first case to need a setting compiles
 # it, through the app's own rk_build, and keeps a clone. The key is all clang's

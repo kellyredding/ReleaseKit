@@ -294,6 +294,6 @@ is not checked there.
     (`scripts/check-disclosure.app.sh`), or whose `scripts/check-disclosure.sh`
     isn't what the half assembles to, releases nothing, and a dry run refuses in
     the same words.
-    - Not checked by `test/installer`: `test/release-core-refusals-spec` holds
-      `bin/release` to it, and `test/release-core-archive-details-spec` to the
+    - Not checked by `test/installer`: `ReleaseTests` holds
+      `bin/release` to it, and to the
       archive's, the tag's and the description's part.

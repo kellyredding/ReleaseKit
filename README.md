@@ -3026,6 +3026,11 @@ bin/release: the checkout changed while this release was made, so nothing was ta
   Put it back, or commit it, then release again. If nothing else was writing in the checkout, the release was: have git ignore dist/, and whatever the app's own checks and hooks write.
 ```
 
+And only the very archive it checked is published. The release packages in a folder of
+its own, takes the archive's checksum there, and looks at, installs and uploads that one
+alone, `dist/` getting a copy. So whatever is put in `dist/` meanwhile, by a `bin/package`
+there say, is never published.
+
 With a full check that passed on record:
 
 ```text
@@ -3057,8 +3062,7 @@ It then verifies the archive: its checksum, that it holds no private detail
 hardened runtime as `hardened_runtime` says), a bundle's version and every
 piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
 it has one. Then the app's installer is tested on that very archive, signed
-with the real key: `RK_INSTALL_TEST_ARCHIVE=dist/ASSET make
---no-print-directory install-test`, which installs it five ways in a
+with the real key: `make install-test`, `RK_INSTALL_TEST_ARCHIVE` naming it, which installs it five ways in a
 throwaway home and builds nothing ("In every app", "The installer test"),
 its log shown only when it fails, which stops the release, nothing tagged
 or published. A Makefile without the target is refused before anything is
@@ -3086,7 +3090,11 @@ verified archive in `dist/`. A real release of the same commit then reuses
 that archive instead of running the checks and building again (`==> Reusing
 the archive a dry run checked and built for 0123456789ab`), verifying it
 again first, as hard as a new one, and installing it again; `--fresh` builds
-it anew. In order, a release:
+it anew. It reuses that very archive, by its checksum, and no other: after a
+`bin/package` into `dist/`, `--local` or not, it runs the checks and packages
+again. A release that doesn't reuse it takes the dry run's stamp away before it
+does anything else, so a `--fresh` that fails leaves nothing for the next one to
+reuse. In order, a release:
 
 1. refuses whatever it can before anything slow, the check of its files and of
    the tag's message for private details, the Makefile's `install-test` target
@@ -3099,7 +3107,7 @@ it anew. In order, a release:
 4. installs the archive in a throwaway home, `make install-test`;
 5. checks the description for private details and that the checkout is still that
    commit's, every file of it, then writes `dist/.checked-commit`, the stamp a
-   later release's reuse reads;
+   later release's reuse reads: the commit, and the archive's checksum;
 6. stops there for a dry run; otherwise tags, pushes the tag and publishes.
 
 ### Running checks side by side
@@ -4768,7 +4776,7 @@ reaches ReleaseKit.
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets: those that have lists by a full check, unless its record of them is there, and any other side by side before packaging, unless a gate's record says it passed on this very tree; `--fresh` trusts none ("Releasing") |
 | `RK_FULL_CHECK_SINCE` | `bin/full-check`, set by `bin/release --fresh` | — | the time, in whole seconds since 1970, that a full check trusts records from, so it can only have more run; anything else is refused, exit 2. No app sets it |
-| `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), then the commit it checked and was approved for, for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran, and refuses a checkout on any other commit. Any other process's value, a nested run's included, changes nothing. No app sets it |
+| `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), then the commit it checked and was approved for, for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran, and refuses a checkout on any other commit, and leaves it to the release to say where the archive is. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |

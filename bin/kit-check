@@ -8,8 +8,8 @@
 #   bin/kit-check [NAME=VALUE]...
 #
 # A setting goes after the script, as it does after clean-env. RKT_ONLY_SPEC and
-# RKT_QUICK=1 run a part, which ends PASSED IN PART. RKT_ANSWERS_AGAIN is
-# refused. This is the kit's alone: bin/vendor gives an app none of it.
+# RKT_QUICK=1 run a part, which ends PASSED IN PART. This is the kit's alone:
+# bin/vendor gives an app none of it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=SCRIPTDIR/../scripts/program.sh

@@ -8,10 +8,6 @@ enum KitCheck {
 
     /// The run asked for, or why there is none.
     static func plan(_ words: [String], _ environment: [String: String]) -> Swift.Result<TwoStage.Asked, Refusal> {
-        // Asking every kept answer again is run by hand, with no clock, wherever it was set: dropped in
-        // silence, a release would take it for done.
-        let noClock = Refusal("kit-check: RKT_ANSWERS_AGAIN has no place on a clock. Run, by hand: bin/clean-env RKT_ANSWERS_AGAIN=1 RKT_ONLY_SPEC=SPEC,... swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide")
-        if environment["RKT_ANSWERS_AGAIN"]?.isEmpty == false { return .failure(noClock) }
         // One set before the script never reaches swift, so the run would be another than the one asked for.
         for name in ["RKT_ONLY_SPEC", "RKT_QUICK"] where environment[name]?.isEmpty == false {
             return .failure(Refusal("kit-check: give \(name) after the script, as bin/kit-check \(name)=..."))
@@ -20,7 +16,6 @@ enum KitCheck {
         for word in words {
             guard word.range(of: "^[A-Za-z_][A-Za-z0-9_]*=", options: .regularExpression) != nil else { return .failure(Refusal("usage: kit-check [NAME=VALUE]...")) }
             let value = word.drop { $0 != "=" }.dropFirst()
-            if word.hasPrefix("RKT_ANSWERS_AGAIN="), !value.isEmpty { return .failure(noClock) }
             if word.hasPrefix("RKT_ONLY_SPEC="), !value.isEmpty { asked.left.append("the other specs|RKT_ONLY_SPEC names only some") }
             if word == "RKT_QUICK=1" { asked.left.append("unchanged specs|RKT_QUICK leaves out what passed on the same inputs") }
         }

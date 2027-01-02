@@ -1162,6 +1162,9 @@ COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-
 (cd "$rkp_out" && shasum -a 256 "$RK_ASSET" > "$RK_ASSET.sha256")
 
 rkp_packaged=true
-rk_say "Wrote $rkp_out/$RK_ASSET ($(du -h "$rkp_out/$RK_ASSET" | cut -f1 | tr -d ' '))"
-echo "$rkp_out/$RK_ASSET"
+# A release says where it puts it itself: this folder is its own, and gone when it ends.
+if ! $rkp_preflighted; then
+  rk_say "Wrote $rkp_out/$RK_ASSET ($(du -h "$rkp_out/$RK_ASSET" | cut -f1 | tr -d ' '))"
+  echo "$rkp_out/$RK_ASSET"
+fi
 rk_done

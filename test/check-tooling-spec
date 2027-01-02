@@ -12,7 +12,7 @@
 # (lib/in-shell.sh) and a keychain search list in a file. What
 # bin/install-test runs are stand-ins that note what they were given: its real
 # runs, on a real archive, are package-jobs-record-spec's and
-# release-core-install-test-spec's.
+# ReleaseRunTests'.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-check-tooling-spec.XXXXXX")"

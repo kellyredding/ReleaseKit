@@ -236,29 +236,26 @@ cases would fail every time.
   It refuses, failing with one line, when `RK_GATE_*`, `RK_RELEASE_RUN` or
   `RK_INSTALL_TEST[_RUN]` is set, or HEAD is tagged `vX.Y.Z` or is the README
   commit for a version not yet tagged; the `bin/kit-check` before that commit is
-  yours to run plain. Beside `RKT_ANSWERS_AGAIN` (below) it refuses too: it would
-  skip the specs that is for.
+  yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the package specs are twenty files, the release
-  specs twenty-five, the signing spec three, the compat spec five, the forwarder
+- **A spec in parts:** the package specs are twenty files, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
   install-core spec nine,
-  `test/package-*-spec`, `test/release-core-*-spec`,
+  `test/package-*-spec`,
   `test/sign-{key,keychain,settings}-spec`, `test/compat-*-spec`,
   `test/forwarder-{compiled,bash,fails}-spec`,
   `test/vendor-{assembled,update,own}-spec` and
   `test/install-core-{closing,paths,harness,helper,reads,record,repair,keeps,stopped}-spec`, so they run side by side. Each has
-  a scratch folder and a sandboxed `HOME` of its own (a package, release or
+  a scratch folder and a sandboxed `HOME` of its own (a package or
   compat part a sample app too), and shares its setup through
   `test/lib/package-setup.sh` (the gates' parts also
   `test/lib/package-gates-setup.sh`, the jobs' parts
   `test/lib/package-jobs-setup.sh` instead; a package part whose cases aren't
   about gates sets `rkt_default_gates=""` before the setup, so its packagings
   run without the sample's syntax gate, and the gates' parts keep it),
-  `test/lib/release-core-setup.sh`,
   `test/lib/sign-setup.sh`, `test/lib/compat-setup.sh`,
   `test/lib/forwarder-setup.sh`, `test/lib/vendor-setup.sh` or
   `test/lib/install-core-setup.sh`; a case goes in
@@ -312,61 +309,12 @@ cases would fail every time.
 - **A program a spec stopped partway would leave running** is started by
   `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
   all of it: a wait in it may be ten minutes long.
-- **A release run on the answers of the one before:** `test/lib/answers.sh` runs a
-  release or a package in a bash of its own, and gives it what each program it asks
-  (`git`, `codesign`, `make`, `otool`, the check for private details) answered when it
-  was asked the same about the same files, the files it wrote and its log lines with
-  it. A form is answered only when everything it reads is known to be in the answer's
-  key, and every other form starts its program. The forms are one list, at the top of
-  `test/fixtures/in-shell/answers.pl`, each with what it reads, and `test/answers-spec`
-  holds each to the real program, with a row for each thing it reads. A form in that list
-  that reads anything more isn't slower, it is wrong: it is given an old answer, and a
-  run of one spec never says so. So add one only with its rows, and only where it saves
-  many starts. A signing is never answered: it writes into the very thing it reads.
-  A key names two things by what they are and not by which one, or no answer would be
-  given twice: the package that asks (`RK_PACKAGE_RUN`), unless what is run says that
-  name, and an agent's check in front of `rm`, which is one with the system's. An answer
-  that says which package asked is never kept.
-- **A whole run takes only the quick rows of `test/answers-spec`:** comparing every form
-  and row with the real programs takes longer than the check it is in may, so `swift test`
-  runs a few quick rows and one part quick enough for it (only the filters' rows, so far),
-  and says how many rows and which parts it left out. The other parts (the forms, four
-  groups of rows, the asking again, the dry run) run only by hand. All of it is
-  `bin/clean-env bash test/answers-spec`: run that after any change to the spec,
-  `answers.pl` or `test/lib/answers.sh`, before a review of one, and before the kit is
-  tagged or taken into an app. `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test`, which
-  has no clock, runs all of it too, and
-  `bin/clean-env RKT_ANSWERS_PART=scripts bash test/answers-spec` one part.
-- **Each kept answer asked again:** `RKT_ANSWERS_AGAIN=1` has the release specs start
-  the real program behind every answer they are given, and fail on any difference, or on
-  a file it wrote that its form doesn't name, by the program and its words. Nothing else
-  finds a form that reads more than it says. A whole `bin/clean-env swift test` does it
-  for one of the specs that set `rkt_ready=1`, picked by the tree's own name and said as
-  the run starts, so each has its turn as the tree changes: run that after a change to a
-  kept answer, before a tag and before an app takes the kit. Under `bin/kit-check` no
-  spec asks again, and the run says so: one would double its longest job, and the tag
-  step asks them all. A picked spec that fails has to be run by name after its fix (as
-  below), since the changed tree may pick another. Run it for them all
-  after any change to `answers.pl`, `test/lib/answers.sh`, a script a release runs
-  (`scripts/`, `releasekit.mk`) or a case of a spec that sets `rkt_ready=1`, since what a
-  case changes may be what no key holds, and before every tag (below):
-  `bin/clean-env RKT_ANSWERS_AGAIN=1 RKT_ONLY_SPEC=release-core-refusals-spec,… swift
-  test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`, with
-  `compat-release-spec` and each spec that sets `rkt_ready=1`, or the whole
-  `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test`, since the other specs pass over
-  it. Never through `bin/kit-check`, which refuses it: some specs take longer asked
-  again than its clock allows the whole run. All of `test/answers-spec` has to pass
-  first.
-- **The release specs' ready app:** a spec that sets `rkt_ready=1` before
-  `test/lib/release-core-setup.sh` begins with a dry run already made, its archive, its
-  gate's record and its answers, made once for the whole tree
-  (`test/lib/release-ready-make.sh`, which `swift test` starts before the specs) and
-  kept a day. It isn't kept when a file was edited as it was made, or under a name set by
-  hand in `RKT_SNAPSHOT_KEY`, which would go on testing the old tree. Its one gate is `check`, trusted by that record: a case that says no check
-  ran sets `RKT_RELEASE_GATES="check spec-check"`, or it would pass whatever happened.
-  `test/release-core-release-spec` makes a whole release with every program real, every
-  run, and has to stay so, since the rest lean on what real programs said. Only there
-  would a program show that took the script's own input: one that is answered has none.
+- **A release's cases** are `ReleaseTests`' rows, over a made-up app (`MadeRelease`)
+  whose shell, git, gh, make and package answer from what the case sets, so each is a
+  whole run that starts next to nothing. `ReleaseRunTests` makes one whole dry run and
+  one whole release of a real app in bash, with git, make, tar and codesign real and
+  its origin on this disk: a case goes there only for what the shell, one of those
+  programs or a terminal shows.
 - **A signing run in a fork of the spec:** `test/lib/in-fork.sh` sources `sign.sh` in
   a fork made like a new shell, with the stand-in `op`, `security` and `codesign` as
   functions made from the same text as the programs (`rkt_fakes`), so it starts at
@@ -376,7 +324,8 @@ cases would fail every time.
   `rkt_fork_refusing`. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
   key is needed, to the real ones. A signal to a process group, and what a bash hands
   on in its environment, need a bash started anew, so those cases keep one, held
-  to the same refusals by `test/lib/own-process.sh`.- **The spec splitter run so:** `test/lib/spec-split-setup.sh` runs `bin/spec-split` in
+  to the same refusals by `test/lib/own-process.sh`.
+- **The spec splitter run so:** `test/lib/spec-split-setup.sh` runs `bin/spec-split` in
   a fork too, with crystal, make and the spec program as functions, and in a bash of its
   own for a signal, the lock and one process. `test/spec-split-spec` holds that to one
   run with every tool real, word for word. A new half or option of the splitter's is
@@ -410,12 +359,7 @@ cases would fail every time.
 
 Releases are tags only; there are no GitHub releases.
 
-1. `bin/kit-check` passes: the whole check, on its clock. Then, by hand and with
-   no clock, each kept answer of the release specs is asked again (above), and
-   passes: `bin/clean-env RKT_ANSWERS_AGAIN=1
-   RKT_ONLY_SPEC=release-core-refusals-spec,… swift test --filter
-   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`, naming
-   `compat-release-spec` and each spec that sets `rkt_ready=1`.
+1. `bin/kit-check` passes: the whole check, on its clock.
 2. Commit to `main` and push.
 3. Point the README at the new version in a commit of its own,
    `docs(readme): point the installation example at X.Y.Z`: the status line,
@@ -457,7 +401,7 @@ says how in its README commit.
   silently. Every core calls hooks bare, or in a subshell under `set -e` with
   `set +e` around it to read the status. The two exceptions are those whose
   non-zero status is their answer, not a failure: `rk_app_option`, in
-  `release-core.sh`'s `if` ("not mine"), and `rk_key_source_possible`, run by
+  a release's reading of its options ("not mine"), and `rk_key_source_possible`, run by
   `rk_key_source_can_take`, which its callers test in an `if` ("it couldn't";
   below). A bash app's own doctor checks (`rk_doctor_forward_all`) are the
   same: called in a `||`, their status is their answer.
@@ -490,7 +434,7 @@ says how in its README commit.
   `rk_approve` and `rk_approval_help` (their arguments, what their status and
   `RK_OPTION_TAKES` mean, what `RK_RECORD_LINE` becomes), and how it is
   loaded. The list is `scripts/approval-source-api.sh`, and
-  `test/approval-source-spec` fails when a listed name is gone or the README's
+  `ApprovalSourceTests` fails when a listed name is gone or the README's
   section lists other names. `release-core.sh` loads it only once `rk_say`,
   `rk_die`, `rk_usage_die`, `approval.sh` and `RK_DISPLAY_NAME`'s default are
   in place, since the file's guard reads as too old before them, and before
@@ -1394,8 +1338,8 @@ says how in its README commit.
   `test/package-jobs-run-spec` holds each, a job and `rk_build` overlapping as
   the app's build and the helper's do.
 - The preflight runs once a release: `bin/release` runs `bin/package
-  --preflight`, then starts `bin/package` itself with `RK_RELEASE_RUN` naming
-  its own process id, and that run skips the preflight only when the id is its
+  --preflight`, then starts `bin/package` from a `sh` of its own with
+  `RK_RELEASE_RUN` naming that one's process id, and that run skips the preflight only when the id is its
   parent's (`PPID`), then unsets it. A value left in a shell, or inherited by
   a nested `bin/package` (`make install-test` inside a gate), names another
   process and changes nothing.
@@ -1413,25 +1357,30 @@ says how in its README commit.
   words no commit has. The notes are read once, as the release begins. Left open: an edit
   made and undone between two looks is never seen, though one that changed how the code was
   signed fails where the release verifies the archive, if it was undone by then.
+- A release publishes the very archive it made, or its dry run checked, and never looks for
+  it in `dist/` again: git says nothing of that folder, and `bin/package --local`, which may
+  take sources from outside the repository, writes the same commit in its manifest as a
+  release does. So the release packages in a folder of its own, takes the checksum there,
+  holds both files to it again right before gh has them, which reads them for as long as the
+  upload takes, and gives `dist/` copies. A dry run's are copied there first and then held to
+  its mark, which names the commit and that checksum. The mark is taken away, before
+  anything else, by any release that doesn't reuse what it names: one left after a `--fresh`
+  failed would have the next release run no check.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and
-  nothing races the gates. The `test/release-core-install-test*-spec` parts
-  alone hold that step, one of them with the kit's real installer test and the
-  others with a stand-in: every other spec that releases skips it with
-  `RKT_SKIP_INSTALL_TEST=1`, a setting for ReleaseKit's own specs and nothing
-  else, never an app's, which `release-core.sh` honours only under the spec
+  nothing races the gates. `ReleaseRunTests` runs that step once with the kit's real
+  installer test: every other test that releases skips it with
+  `RKT_SKIP_INSTALL_TEST=1`, a setting for ReleaseKit's own tests and nothing
+  else, never an app's, which a release honours only under the test
   harness's marker, `RK_SANDBOX=1` (`rk_sandbox_home` sets it), and ignores
-  otherwise, so a real release always runs the step; a part holds a real
-  release with the setting and without the marker to running it. It is set
-  by `test/lib/release-core-setup.sh` and `test/lib/compat-setup.sh`, and by
-  `test/bundle-spec` in its own environment, so the suite pays for a real
-  install (about 7 s on the sample app) in one part alone. It never goes
-  in the README's settings: no app sets it. Its specs show the fake
-  `codesign`'s ad hoc signatures as the stand-in certificate's with
+  otherwise, so a real release always runs the step; `ReleaseTests` holds one
+  with the setting and without the marker to running it. It never goes
+  in the README's settings: no app sets it. A test shows its made-up
+  `codesign`'s ad hoc signatures as the made-up certificate's with
   `--certificate` and `--authority` in the app's `RK_INSTALL_TEST_ARGS`, as
-  a real release's signatures are the app's own, and resolve their scratch
-  folder (`pwd -P`): the install test's keychain guard reads `HOME`'s list,
+  a real release's signatures are the app's own, and resolves its scratch
+  folder: the install test's keychain guard reads `HOME`'s list,
   which `security` names by the resolved path.
 - A script that changes the keychain search list finds `security` once, as an
   absolute path, and makes every call through it: a call by name can reach

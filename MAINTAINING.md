@@ -982,9 +982,12 @@ says how in its README commit.
   the Makefile.
 - `bin/spec-split` runs Crystal's tools, and only an app that runs it needs
   them: an app with none never does. Of the kit's own specs,
-  `test/forwarder-crystal-spec` alone needs Crystal, and fails without it, since
-  a skip would leave an app's build the first to compile `update-forward.cr`.
-  `test/spec-split-spec`
+  `test/forwarder-crystal-spec` and `test/spec-times-crystal-spec` alone need
+  Crystal, and fail without it, since a skip would leave an app's build the
+  first to compile `update-forward.cr` or `spec-times.cr`. The second leans on
+  parts of Crystal's spec library it doesn't publish (a formatter, and a
+  group's parent and description), so run it on a new Crystal before an app
+  takes one. `test/spec-split-spec`
   drives it with a stand-in `crystal` on `PATH` and a stand-in spec binary
   that takes Crystal's `--dry-run`, `--junit_output` and `--location` and
   writes its report as Crystal does, so a change to what the splitter reads

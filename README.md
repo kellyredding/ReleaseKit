@@ -5084,7 +5084,8 @@ test-serial: dev                 # one process, for a single file or a debugger
 In order:
 
 1. **The builds, side by side:** `crystal build -o DIR/spec-all` over every
-   `spec/**/*_spec.cr`, in order by name, and `make --no-print-directory
+   `spec/**/*_spec.cr`, in order by name, then the kit's
+   `scripts/spec-times.cr`, and `make --no-print-directory
    TARGET` for each `--beside`, through the kit's runner ("Running checks
    side by side"), each with a log of its own in `DIR/spec-split/`, the
    first failure stopping the rest and its log shown. No spec runs until
@@ -5163,6 +5164,15 @@ In order:
    so a checkout's next run deals by it, and a checkout with none deals
    round the processes until it has some.
 
+**What each example took** goes to the file `RK_TESTS_FILE` names, as in a
+`two-stage` job, so its lines name examples by `FILE:LINE` and not the job
+alone. `scripts/spec-times.cr`, built into the spec program, writes a line as
+each example starts and one as it ends, so a run stopped partway also names
+the example each process was on. One that `pending!` ends partway counts as
+passed, since a skipped test fails a full check; a `pending` one with no body
+isn't written. With no `RK_TESTS_FILE` nothing is written, and the specs'
+own children aren't handed it.
+
 It exits 0 when every process passed and every listed example ran once; 1
 when a build or a process failed, or the processes ran other than every
 listed example once, or the dry run failed or listed none, with one process
@@ -5179,7 +5189,8 @@ stopped, removes the run's folder, and ends it by that signal
 
 It needs Crystal only where it runs. The kit's own test of it drives it with
 a stand-in `crystal` and a stand-in spec binary that takes Crystal's
-`--dry-run`, `--junit_output` and `--location`.
+`--dry-run`, `--junit_output` and `--location`; the times are tested with
+Crystal itself (`test/spec-times-crystal-spec`).
 
 ## The installer test
 
@@ -6117,6 +6128,7 @@ read from a private list; without one, `bin/kit-check RK_NO_PRIVATE_LIST=1`).
 It needs `ast-grep`, `crystal`, `ripgrep`, `shellcheck` and `xcodegen`
 (`brew install ast-grep crystal ripgrep shellcheck xcodegen`),
 and fails without any one of them: nothing but `test/forwarder-crystal-spec` compiles
-`scripts/update-forward.cr` before an app's own build does.
+`scripts/update-forward.cr` before an app's own build does, and nothing but
+`test/spec-times-crystal-spec` compiles `scripts/spec-times.cr`.
 
 `MAINTAINING.md` covers changing and releasing ReleaseKit.

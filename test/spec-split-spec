@@ -98,8 +98,8 @@ the_whole() {
   "$@" RKT_BOTH=1 RKT_LEAVES=1 SPEC_SPLIT=0%2 CRYSTAL_OPTS=--no-codegen CC=/usr/bin/false \
     CRYSTAL_CACHE_DIR="$rkt_tmp/own-cache" RKT_CACHE_SEEN="$rkt_tmp/cache-seen" -- --processes 2 --beside dev
   rkt_check "$v: passes" test "$rkt_status" = 0
-  rkt_check "$v: the spec binary of every spec file, in order, built once" \
-    test "$(<"$RKT_CALLS")" = "crystal build -o build/spec-all spec/a_spec.cr spec/b_spec.cr spec/later_spec.cr spec/nested/c_spec.cr"
+  rkt_check "$v: the spec binary of every spec file, in order, then the kit's spec-times.cr, built once" \
+    test "$(<"$RKT_CALLS")" = "crystal build -o build/spec-all spec/a_spec.cr spec/b_spec.cr spec/later_spec.cr spec/nested/c_spec.cr $app/vendor/ReleaseKit/scripts/spec-times.cr"
   rkt_check "$v: ...beside make dev, each waiting on the other's start" \
     eval 'has_line "$RKT_RUNS" "crystal ended" && has_line "$RKT_RUNS" "dev ended" && ! [[ "$(<"$RKT_RUNS")" == *"timed out"* ]]'
   rkt_check "$v: ...saying so" rkt_says "==> Building the specs (4 files) into build/spec-all, beside make dev"
@@ -223,7 +223,7 @@ rkt_check "$v: a --together file's places in one process, timed as their sum, or
 rkt_check "$v: ...a process dealt nothing saying so, and passing" rkt_says "shard 2: 0 examples, 0 failures, "
 rkt_check "$v: ...each place's time still kept" test "$(kept "$tool/out/spec-split/durations.tsv" spec/a_spec.cr:3)" = "0.25 3"
 rkt_check "$v: --build-dir: the spec binary, the logs and the times there" \
-  eval 'test "$(<"$RKT_CALLS")" = "crystal build -o out/spec-all spec/a_spec.cr spec/b_spec.cr spec/nested/c_spec.cr" \
+  eval 'test "$(<"$RKT_CALLS")" = "crystal build -o out/spec-all spec/a_spec.cr spec/b_spec.cr spec/nested/c_spec.cr $app/vendor/ReleaseKit/scripts/spec-times.cr" \
     && test -s "$tool/out/spec-all" -a -f "$tool/out/spec-split/shard1.log" -a -s "$tool/out/spec-split/durations.tsv"'
 
 }

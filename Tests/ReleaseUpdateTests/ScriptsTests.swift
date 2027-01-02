@@ -340,7 +340,7 @@ final class ScriptsTests: XCTestCase {
         "test/package-artifacts-system-spec", "test/device-push-spec", "test/package-artifacts-bundle-spec",
         "test/release-core-release-spec", "test/make-file-spec", "test/xcode-app-spec", "test/check-tooling-spec", "test/package-jobs-record-spec",
         "test/install-core-closing-spec", "test/package-fields-spec", "test/package-helper-after-spec",
-        "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
+        "test/vendor-assembled-spec", "test/forwarder-swift-spec", "test/forwarder-crystal-spec", "test/spec-times-crystal-spec", "test/saved-env-spec", "test/package-hooks-spec",
         "test/side-by-side-spec", "test/package-gates-records-spec", "test/package-jobs-build-check-spec",
         "test/wiring-check-spec",
         "test/answers-spec", "test/release-core-refusals-spec", "test/release-core-refusals-looks-spec",

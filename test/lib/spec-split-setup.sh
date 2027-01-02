@@ -276,7 +276,7 @@ rkt_split_start() {
   mkdir -p "$app/vendor/ReleaseKit/bin" "$app/vendor/ReleaseKit/scripts" "$tool/spec/nested" "$tool/build" \
     "$app/empty/spec" "$app/nospecs/spec" "$app/nospecfolder" "$rkt_tmp/noted"
   local rkt_f
-  for rkt_f in bin/spec-split bin/clean-env scripts/side-by-side.sh scripts/lock.sh scripts/ended.sh; do
+  for rkt_f in bin/spec-split bin/clean-env scripts/side-by-side.sh scripts/lock.sh scripts/ended.sh scripts/spec-times.cr; do
     cp "$rkt_root/$rkt_f" "$app/vendor/ReleaseKit/$rkt_f"
   done
   printf '%s\n' 'describe "a" do' '  it "one"' '  it "two"' '  it "looped" # times=3' 'end' >"$tool/spec/a_spec.cr"

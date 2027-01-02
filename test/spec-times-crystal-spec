@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each eval'd check is expanded when it runs
+# scripts/spec-times.cr, which bin/spec-split compiles into a Crystal app's spec
+# program, on a made-up program built with Crystal: bin/two-stage's lines name
+# each example by file and line, for a run that finishes and for one stopped
+# partway; the file holds a line as each example starts and ends, none for a dry
+# run or a pending one with no body; nothing a spec starts is handed the file;
+# and with no RK_TESTS_FILE nothing is written.
+# Without Crystal it fails: the stand-in spec program compiles nothing.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+if ! command -v crystal >/dev/null 2>&1; then
+  echo "spec-times-crystal-spec: crystal is missing, so nothing checked scripts/spec-times.cr. Run: brew install crystal" >&2
+  exit 1
+fi
+# In /tmp and short, as a process's TMPDIR under it has to leave a socket's path room.
+rkt_tmp="$(mktemp -d /tmp/rk.XXXXXX)"
+rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+unset SPEC_SPLIT MAKELEVEL MAKEFLAGS MFLAGS
+
+echo "spec-times.cr: an app's examples, named by two-stage"
+
+rkt_run "$rkt_root" env PATH=/usr/bin:/bin "$here/spec-times-crystal-spec"
+rkt_check "with no crystal on PATH this spec fails, saying so" \
+  eval 'test "$rkt_status" = 1 && rkt_says "crystal is missing, so nothing checked scripts/spec-times.cr. Run: brew install crystal"'
+rkt_run "$rkt_root" crystal tool format --check scripts/spec-times.cr
+rkt_check "scripts/spec-times.cr is written as crystal tool format writes it" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+
+app="$rkt_tmp/app"
+mkdir -p "$app/spec"
+printf '%s\n' \
+  'require "spec"' \
+  '' \
+  'describe "an example" do' \
+  '  it "passes" do' \
+  '  end' \
+  '  describe "inner" do' \
+  '    it "has a\ttab" do' \
+  '    end' \
+  '  end' \
+  '  pending "has no body"' \
+  '  it "is put off partway" do' \
+  '    pending!' \
+  '  end' \
+  '  it "leaves its child no tests file" do' \
+  '    Process.run("/bin/sh", ["-c", "echo ${RK_TESTS_FILE-unset} >\"$SEEN\""])' \
+  '  end' \
+  'end' >"$app/spec/a_spec.cr"
+# Told to, its last example stops the whole run, as a limit would, and never ends.
+printf '%s\n' \
+  'require "spec"' \
+  '' \
+  'describe "a stop" do' \
+  '  it "ends before it" do' \
+  '  end' \
+  '' \
+  '  it "fails when told to" do' \
+  '    1.should eq(2) if ENV["STOP_PID"]?' \
+  '  end' \
+  '' \
+  '  it "hangs when told to" do' \
+  '    if pid = ENV["STOP_PID"]?' \
+  '      Process.signal(Signal::TERM, pid.to_i)' \
+  '      sleep 600.seconds' \
+  '    end' \
+  '  end' \
+  'end' >"$app/spec/stop_spec.cr"
+# One build for every run below, which compiling makes the slow part: under one
+# name for the check, whatever two-stage calls its own.
+printf '%s\n' 'specs-run:' \
+  $'\t@RK_CHECK_RUN=made "$(KIT)/bin/spec-split" --processes 2 --tmpdir "$(ROOT)" --together spec/stop_spec.cr --run-only' \
+  >"$app/Makefile"
+export CRYSTAL_CACHE_DIR="$rkt_tmp/crystal-cache" KIT="$rkt_root" ROOT="$rkt_tmp" SEEN="$rkt_tmp/seen" TMPDIR="$rkt_tmp"
+rkt_run "$app" env RK_CHECK_RUN=made "$BASH" "$rkt_root/bin/spec-split" --build-only
+rkt_check "a program with a spec file of each kind builds with it" \
+  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+# Every check after it needs the program, so would only bury the compiler's words.
+[ "$rkt_status" = 0 ] || rkt_done spec-times-crystal-spec || exit 1
+
+two_stage=("$BASH" "$rkt_root/bin/two-stage" --builds "" --tests specs-run)
+rkt_run "$app" "${two_stage[@]}"
+rkt_check "a run that finishes passes, its pending examples no skip" \
+  eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...each example that ran counted, and named by file and line with all it is called" \
+  eval 'rkt_says "full check: all tests added up " && rkt_says " s, 7 tests" \
+    && rkt_says " s, spec/a_spec.cr:4 an example passes" && rkt_says " s, spec/a_spec.cr:7 an example inner has a tab" \
+    && rkt_says " s, spec/stop_spec.cr:11 a stop hangs when told to" && rkt_not_says "has no body"'
+rkt_check "...and what a spec starts isn't handed the file" eval 'test "$(<"$SEEN")" = unset'
+
+# exec keeps the process, so the spec's signal reaches two-stage itself. The
+# redirection hides only bash's own line that the signal ended it.
+{ rkt_run "$app" /bin/sh -c 'export STOP_PID=$$; exec "$@"' sh "${two_stage[@]}"; } 2>/dev/null
+rkt_check "a run stopped partway ends by the signal" eval 'test "$rkt_status" = 143 || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_check "...naming the example that finished, the one that failed and the one still running, each by file and line" \
+  eval 'rkt_says " s, spec/stop_spec.cr:4 a stop ends before it" \
+    && rkt_says "full check: failed test spec/stop_spec.cr:7 a stop fails when told to" \
+    && rkt_says "full check: still running " && rkt_says " s, spec/stop_spec.cr:11 a stop hangs when told to" \
+    && ! grep -qE "still running [0-9.]+ s, specs-run$" "$rkt_tmp/out"'
+
+echo "spec-times.cr: by hand"
+
+by_hand=(env RK_CHECK_RUN=made "$BASH" "$rkt_root/bin/spec-split" --processes 1 --tmpdir "$rkt_tmp" --run-only)
+rkt_run "$app" "${by_hand[@]}"
+rkt_check "with no RK_TESTS_FILE: every example run, and no file of theirs written" \
+  eval 'test "$rkt_status" = 0 && rkt_says "8 examples, 0 failures, 0 errors, 2 pending" \
+    && test -z "$(find "$rkt_tmp" -name "*.tests" -not -path "*/releasekit-two-stage.*")" || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_run "$app" env RK_TESTS_FILE="$rkt_tmp/hand.tests" "${by_hand[@]}"
+# Each line's event and name, and that a start's seconds are since 1970 and an end's its own.
+# shellcheck disable=SC2034 # read by the check's eval
+events="$(awk -F'\t' '{ print $1 "|" $3; if (($1 == "started") != ($2 > 1000000000)) print "seconds: " $0 }' "$rkt_tmp/hand.tests")" || events="no file"
+expected=""
+for one in "a_spec.cr:4 an example passes" "a_spec.cr:7 an example inner has a tab" "a_spec.cr:11 an example is put off partway" \
+  "a_spec.cr:14 an example leaves its child no tests file" "stop_spec.cr:4 a stop ends before it" \
+  "stop_spec.cr:7 a stop fails when told to" "stop_spec.cr:11 a stop hangs when told to"; do
+  expected+="started|spec/$one"$'\n'"passed|spec/$one"$'\n'
+done
+rkt_check "with it, in one process: a line as each example starts and ends, and none for the dry run or a pending one with no body" \
+  eval 'test "$events" = "${expected%?}" || { printf "%s\n" "$events" >&2; false; }'
+
+rkt_done spec-times-crystal-spec

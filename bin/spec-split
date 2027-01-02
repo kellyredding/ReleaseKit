@@ -11,10 +11,11 @@
 # and a spec takes up to 64 of them under it. It fails the run unless every
 # listed example ran exactly once. An example's time is the lower median of
 # its last 5 clean runs, kept in the app's build folder: only a run whose
-# every process passed and ran every listed example once keeps its times. One
-# process is a plain run of the spec binary, once a dry run has listed an
-# example. bin/vendor copies it into an app, whose Makefile runs it from the
-# folder that holds spec/:
+# every process passed and ran every listed example once keeps its times. Where
+# RK_TESTS_FILE names a file, as in bin/two-stage's jobs, each example's start
+# and end are written there. One process is a plain run of the spec binary, once
+# a dry run has listed an example. bin/vendor copies it into an app, whose
+# Makefile runs it from the folder that holds spec/:
 #
 #   vendor/ReleaseKit/bin/spec-split [--processes N] [--beside TARGET]...
 #       [--together FILE]... [--build-dir DIR] [--tmpdir DIR]
@@ -206,10 +207,12 @@ rksp_quietly() {
 # --no-codegen in CRYSTAL_OPTS, say, it passes and writes nothing, here and in
 # the app's own build. PWD too, since it names each spec by the folder PWD
 # gives, as --location then looks for it: without, a run through a link finds none.
+# The kit's spec-times.cr goes last: first, its require of "spec" would have what
+# the app's files do at exit run before the specs rather than after.
 rk_job() {
   if [ "$1" = spec-binary ]; then
     "$rksp_kit/bin/clean-env" PWD="$PWD" ${CRYSTAL_CACHE_DIR:+CRYSTAL_CACHE_DIR="$CRYSTAL_CACHE_DIR"} \
-      crystal build -o "$rksp_binary" "${rksp_files[@]}"
+      crystal build -o "$rksp_binary" "${rksp_files[@]}" "$rksp_kit/scripts/spec-times.cr"
     [ -s "$rksp_binary" ] || { echo "crystal passed but wrote no spec program"; return 1; }
   else
     env -u CRYSTAL_OPTS make --no-print-directory "$1" 8>&-

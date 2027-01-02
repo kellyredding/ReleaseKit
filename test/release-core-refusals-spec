@@ -173,6 +173,15 @@ refuses "main ahead of origin/main" 1 "main is not origin/main" env "$(tip_env N
 tip_never_said NOT_PUSHED "main is not origin/main"
 rkt_git -C "$app" reset -q --hard origin/main
 
+# A commit made at the origin itself, which only a fetch tells this checkout of. With no
+# signing settings, a release that got past would end before any key is looked for.
+rkt_was="$(git -C "$origin" rev-parse refs/heads/main)"
+rkt_git -C "$origin" update-ref refs/heads/main \
+  "$(rkt_git -C "$origin" commit-tree -p refs/heads/main -m "from elsewhere" 'refs/heads/main^{tree}')"
+refuses "origin ahead of this checkout" 1 "main is not origin/main" bin/release --dry-run
+rkt_git -C "$origin" update-ref refs/heads/main "$rkt_was"
+rkt_as_ready
+
 rm -f "${app:?}/release-notes/v0.0.1.md"
 rkt_committed "no notes"
 refuses "missing release notes" 1 "release-notes/v0.0.1.md is missing" env "$(tip_env NO_NOTES)" bin/release --dry-run

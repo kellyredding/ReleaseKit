@@ -634,13 +634,24 @@ rkt_link_fakes() {
   for tool in gh op security codesign; do
     [ -x "$RKT_SHARED_FAKES/$tool" ] || return 1
   done
+  rkt_unlink_fakes "$dir"
   for tool in gh op security codesign; do
-    rm -f "${dir:?}/${tool:?}"
     ln "$RKT_SHARED_FAKES/$tool" "$dir/$tool" 2>/dev/null || {
-      rm -f "${dir:?}/gh" "${dir:?}/op" "${dir:?}/security" "${dir:?}/codesign"
+      rkt_unlink_fakes "$dir"
       return 1
     }
   done
+}
+
+# The stand-ins in DIR, a link to nothing among them, gone by one rm, and by none
+# when there are none: in an agent's shell each rm starts four programs.
+# Usage: rkt_unlink_fakes DIR
+rkt_unlink_fakes() {
+  local tool rkt_there=()
+  for tool in gh op security codesign; do
+    if [ -e "$1/$tool" ] || [ -L "$1/$tool" ]; then rkt_there+=("${1:?}/$tool"); fi
+  done
+  [ "${#rkt_there[@]}" = 0 ] || rm -f "${rkt_there[@]}"
 }
 
 # Whether ARGS, codesign's, name no identity but ad hoc's, -, however the option

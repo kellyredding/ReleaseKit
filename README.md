@@ -239,6 +239,12 @@ An app moving from 0.11 changes what this touches:
   release, an install and a device push stop and say so, or build again. An app
   changes nothing, unless a test's stand-in `git` fails at `git status` or its
   stand-in `gh` answers `release view` with nothing.
+- **A release holds to what git has and to the last full check** ("Releasing"). It
+  refuses a file git was told to overlook, and notes that aren't committed, before
+  anything slow, and reuses no dry run's archive
+  once a full check has failed on that tree since. An `rk_approve` that turns
+  `set -e` off refuses by what it returns, as any other does, and an approval source
+  that exits as it is read ends the release, a dry run too. An app changes nothing.
 - **A bundle whose code can't all be listed is refused** ("Signing"), by the
   signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
   what it had found, and so is a program `otool` can't read. An app changes
@@ -2989,8 +2995,10 @@ assembled installer's `install.app.sh`, where it is set once) and, optionally,
 `RK_VERSION_CHECK` (a file whose version must match `VERSION`),
 `RK_RELEASE_GATES` (every check the release runs, make targets) and sources
 `release-core.sh` the same way. It refuses, before anything slow, unless the
-tree is clean on `main` and pushed, the notes in `release-notes/vX.Y.Z.md`
-exist, `gh` is signed in, the app has a check for private details and its files
+tree is clean on `main` and pushed, git was told to overlook no file there
+(`--assume-unchanged`, `--skip-worktree` or a sparse checkout, where its status
+says nothing of an edit), the notes in `release-notes/vX.Y.Z.md`
+are committed, `gh` is signed in, the app has a check for private details and its files
 pass it ("Private details"), the tag is free, this machine can build it
 (`bin/package --preflight`, the one preflight of the release) and the
 signing settings are set.
@@ -3100,7 +3108,9 @@ the archive a dry run checked and built for 0123456789ab`), verifying it
 again first, as hard as a new one, and installing it again; `--fresh` builds
 it anew. It reuses that very archive, by its checksum, and no other: after a
 `bin/package` into `dist/`, `--local` or not, it runs the checks and packages
-again. A release that doesn't reuse it takes the dry run's stamp away before it
+again. Nor does it reuse it once the full check's record is gone, as one that failed
+on this same tree since takes it away: it says so, and runs the full check again. A
+release that doesn't reuse it takes the dry run's stamp away before it
 does anything else, so a `--fresh` that fails leaves nothing for the next one to
 reuse. In order, a release:
 

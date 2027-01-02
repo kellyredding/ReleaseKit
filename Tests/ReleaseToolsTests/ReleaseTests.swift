@@ -216,6 +216,49 @@ final class ReleaseTests: ToolsTestCase {
         XCTAssertTrue(app.holds("dist/.checked-commit"))
     }
 
+    func testACheckThatFailedAfterTheDryRun() throws {
+        let gone = "==> Not reusing the archive a dry run built: no full check that passed is on record for this same tree any more\n"
+        let whole = ["full-check": false, "check": true]
+        // Each gate's own record stays where a run failed elsewhere, and clears nothing.
+        for records in [["check": true], ["check": false], [:]] {
+            app = try MadeRelease(try scratch())
+            app.listed = ["check"]
+            try app.checkedArchive()
+            app.records = records
+            app.make["full-check"] = { 2 }
+            XCTAssertEqual(try app.run(), 1, app.said)
+            XCTAssertTrue(app.said.contains(gone) && app.said.contains("the full check didn't pass, so nothing was packaged or signed") && app.untouched, app.said)
+            XCTAssertFalse(app.holds("dist/.checked-commit"))
+        }
+        // Once it passes, the archive is made anew; and one still on record has the dry run's reused.
+        try app.checkedArchive()
+        app.make["full-check"] = { [unowned self] in app.records = whole; return 0 }
+        try released()
+        XCTAssertTrue(app.did("bin/package --sign op") && app.did("git push"))
+        app = try MadeRelease(try scratch())
+        app.listed = ["check"]
+        app.records = whole
+        try app.checkedArchive()
+        try released()
+        XCTAssertTrue(app.said.contains("Reusing the archive") && !app.said.contains(gone) && !app.did("make full-check"))
+    }
+
+    func testOneStoppedAsItPublishes() throws {
+        try app.checkedArchive()
+        // As a Ctrl-C has it, all there is to clean up is done while gh runs.
+        app.before = [("gh release create", { _ = Ending.shared.settle() })]
+        _ = try app.run()
+        let left = "bin/release: v0.0.1 isn't finished: its tag may be pushed, and its GitHub release missing or a draft. Release again, which finishes it.\n"
+        XCTAssertTrue(app.said.contains("==> Publishing the GitHub release\n\(left)"), app.said)
+        // Not where it hasn't begun to, nor once it is done.
+        for words in [["--dry-run"], []] {
+            app = try MadeRelease(try scratch())
+            XCTAssertEqual(try run(app, words), 0, app.said)
+            _ = Ending.shared.settle()
+            XCTAssertFalse(app.said.contains("isn't finished"), app.said)
+        }
+    }
+
     // MARK: - The settings and the options
 
     func testTheSettings() throws {
@@ -344,6 +387,12 @@ final class ReleaseTests: ToolsTestCase {
                 if let text { try app.put("release-notes/v0.0.1.md", text) }
             }
         }
+        // Notes git ignores are no change to it, and a file it was told to overlook is none either.
+        try stops("bin/release: release-notes/v0.0.1.md isn't committed, and git ignores it. Commit it, and release once it is on main.\n") { $0.files = ["H VERSION"] }
+        for (files, named) in [(["S src/a.c"], "src/a.c"), (["h src/a.c", "h src/b c", "H d", "S e", "s f", "h g"], "src/a.c, src/b c, e and 2 more")] {
+            try stops("bin/release: git was told to overlook changes in \(named), so nothing would say what was changed there, and nothing was tagged or published. Undo it, then release again:\n    git update-index --no-assume-unchanged FILE,") { $0.files += files }
+        }
+        for lost in [true, false] { try stops("bin/release: git couldn't list the files of this commit, so nothing was tagged or published.\n") { if lost { $0.missing = ["git ls-files"] } else { $0.files = [] } } }
         try stops("bin/release: gh is not signed in. Run: gh auth login\n") { $0.signedIn = false }
         try stops("bin/release: v0.0.1 already exists at \(Made.other.prefix(12)), not this commit (\(Made.head.prefix(12))). Bump VERSION first.\n") { $0.tags["here"] = Made.other }
         try stops("bin/release: could not look up the v0.0.1 release: gh said nothing\n") { $0.release = (0, "") }

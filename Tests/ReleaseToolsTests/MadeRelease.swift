@@ -21,6 +21,8 @@ final class MadeRelease: AppShell {
 
     // What git, gh, make and the kit's records answer.
     var branch = "main", commit = head, origin = head, changes = "", tags: [String: String] = [:], message = "", pushed: Int32 = 0
+    /// As git lists them, each with what it was told of it.
+    var files = ["H VERSION", "H release-notes/v0.0.1.md", "H src/a.c"]
     var signedIn = true, release: Said = (1, "release not found"), missing: Set<String> = [], narrowed = "", listed: [String] = []
     /// The gates recorded, each with whether a full check wrote it.
     var records: [String: Bool] = ["check": false], make: [String: () -> Int32] = [:], makeSays = ""
@@ -152,6 +154,7 @@ final class MadeRelease: AppShell {
         switch words.joined(separator: " ") {
         case "rev-parse --abbrev-ref HEAD": return (0, "\(branch)\n")
         case "status --porcelain --untracked-files=normal": return (missing.contains("git status") ? 1 : 0, changes)
+        case "ls-files -v -- :/": return (missing.contains("git ls-files") ? 128 : 0, files.map { $0 + "\n" }.joined())
         case "rev-parse HEAD": return (0, missing.contains("git rev-parse") ? "" : "\(commit)\n")
         case "rev-parse origin/main": return (0, missing.contains("git rev-parse") ? "" : "\(origin)\n")
         case "rev-parse -q --verify refs/tags/v0.0.1^{commit}": return tags["here"].map { (0, "\($0)\n") } ?? (1, "")

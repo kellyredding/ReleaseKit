@@ -271,6 +271,7 @@ final class Release {
         guard let branch = try git("rev-parse", "--abbrev-ref", "HEAD") else { throw Stop("git couldn't say which branch this is, so \(Self.nothingDone).") }
         guard branch == main else { throw Stop("releases are made from \(main) (currently on \(branch)). Merge into \(main), then release from it.") }
         guard try treeChanges().isEmpty else { throw Stop("the working tree has changes. Commit them, then release again.") }
+        let committed = try committedFiles()
         guard try start(["git", "fetch", "-q", "origin", main, "--tags"]) == 0 else { throw Stop("git couldn't fetch from origin, so \(Self.nothingDone).") }
         // Two answers lost are as alike as two that agree.
         guard let head = try git("rev-parse", "HEAD"), !head.isEmpty, try git("rev-parse", "origin/\(main)") == head else {
@@ -281,6 +282,8 @@ final class Release {
         guard access("\(root)/\(file)", F_OK) == 0, (try? Files.read("\(root)/\(file)"))?.isEmpty != true else {
             throw Stop("\(file) is missing. Write the notes with the version bump, and release once they are on \(main).")
         }
+        // A file git ignores is no change, and no one has seen it.
+        guard committed.contains(file) else { throw Stop("\(file) isn't committed, and git ignores it. Commit it, and release once it is on \(main).") }
         // What is published, read while the tree is the commit's, and never again.
         guard let held = try? Files.read("\(root)/\(file)") else { throw Stop("\(file) couldn't be read, so \(Self.nothingDone).") }
         notes = RawText.decode(held)
@@ -295,6 +298,17 @@ final class Release {
             throw Stop("git couldn't say whether the working tree has changes, so \(Self.nothingDone).")
         }
         return said
+    }
+
+    /// The files git has for the commit, by their paths from here. One it was told to overlook is refused: its
+    /// status never says that one was changed, and a build would take it for the commit's.
+    private func committedFiles() throws -> Set<String> {
+        guard let said = try git("ls-files", "-v", "--", ":/"), !said.isEmpty else { throw Stop("git couldn't list the files of this commit, so \(Self.nothingDone).") }
+        let files = said.components(separatedBy: "\n"), overlooked = files.filter { !$0.hasPrefix("H ") }.map { String($0.dropFirst(2)) }
+        guard overlooked.isEmpty else {
+            throw Stop("git was told to overlook changes in \(overlooked.prefix(3).joined(separator: ", "))\(overlooked.count > 3 ? " and \(overlooked.count - 3) more" : ""), so nothing would say what was changed there, and \(Self.nothingDone). Undo it, then release again:\n    git update-index --no-assume-unchanged FILE, or --no-skip-worktree FILE, or git sparse-checkout disable")
+        }
+        return Set(files.map { String($0.dropFirst(2)) })
     }
 
     /// The check for private details, run here by the kit whatever a gate's record says: one that passed with no
@@ -421,7 +435,7 @@ final class Release {
             try? copyBoth(asset, from: dist, to: folder)
             if let sum = try? Checksum.sha256(file: "\(folder)/\(asset)") {
                 let archive = Archive(folder: folder, asset: asset, sum: sum)
-                if RawText.decode(marked) == ReleaseWords.mark(commit: commit, sum: sum), archive.isWhole {
+                if RawText.decode(marked) == ReleaseWords.mark(commit: commit, sum: sum), archive.isWhole, try stillPasses() {
                     step("Reusing the archive a dry run checked and built for \(commit.prefix(12)) (--fresh to redo)")
                     return archive
                 }
@@ -430,6 +444,14 @@ final class Release {
         }
         try unmark()
         return nil
+    }
+    /// Whether the full check is still on record as it was for the dry run. One that has failed on this same tree
+    /// since takes its record away, and the archive is no better than the check it was made after.
+    private func stillPasses() throws -> Bool {
+        let listed = try checks.listed()
+        guard !listed.isEmpty, try !byFullCheck(listed, checks.records()).missing.isEmpty else { return true }
+        step("Not reusing the archive a dry run built: no full check that passed is on record for this same tree any more")
+        return false
     }
     /// The bytes themselves, whatever a name there leads to.
     private func copyBoth(_ asset: String, from: String, to: String) throws {
@@ -648,6 +670,11 @@ final class Release {
     // MARK: - Tagging and publishing it
 
     private func publish(_ archive: Archive, _ notes: String, _ earlier: Earlier) throws {
+        // A Ctrl-C leaves no one else to say it.
+        let stopped = Ending.shared.add { [complain, tag] in
+            complain("bin/release: \(tag) isn't finished: its tag may be pushed, and its GitHub release missing or a draft. Release again, which finishes it.\n")
+        }
+        defer { Ending.shared.drop(stopped, run: false) }
         if !earlier.tagged {
             step("Tagging \(tag)")
             guard try start(["git", "tag", "-a", tag, "-F", earlier.message, commit]) == 0 else { throw Stop("git couldn't make the tag, so nothing was pushed or published.") }

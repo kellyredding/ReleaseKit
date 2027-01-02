@@ -1250,7 +1250,9 @@ says how in its README commit.
   upload takes, and gives `dist/` copies. A dry run's are copied there first and then held to
   its mark, which names the commit and that checksum. The mark is taken away, before
   anything else, by any release that doesn't reuse what it names: one left after a `--fresh`
-  failed would have the next release run no check.
+  failed would have the next release run no check. So would one whose full check has failed
+  since, run by hand: the mark holds only while that check's records do. A gate with no lists
+  may leave no record at all, so one that failed since isn't known of.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and

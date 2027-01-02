@@ -240,6 +240,11 @@ final class ReleaseRunTests: KitTestCase {
             XCTAssertTrue(said.contains(words), said, line: line)
         }
         try stops("bin/release: the checks wouldn't run as their Makefile says: NARROW is set in the environment. Unset NARROW, then release again.\n", ["NARROW": "1"])
+        for (told, undo) in [("--assume-unchanged", "--no-assume-unchanged"), ("--skip-worktree", "--no-skip-worktree")] {
+            try git("update-index", told, "VERSION")
+            try stops("bin/release: git was told to overlook changes in VERSION, so nothing would say what was changed there,")
+            try git("update-index", undo, "VERSION")
+        }
         try stops("SAMPLE_ACCOUNT is not set", status: 2, ["SAMPLE_ACCOUNT": ""])
         try stops("bin/release: a check failed; nothing was packaged. Fix it, then release again.\n", ["GATE_FAILS": "1"])
         XCTAssertTrue(said.contains("its own noise") && said.contains("spec-check FAILED"), said)

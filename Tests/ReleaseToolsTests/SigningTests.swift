@@ -1,0 +1,271 @@
+import XCTest
+@testable import ReleaseTools
+
+/// What signing decides, and a whole signing over made-up tools: where each password goes, which identity is
+/// taken, and what is left behind by every way out.
+final class SigningTests: ToolsTestCase {
+    private var made: MadeSigning!, tool = ""
+
+    override func setUpWithError() throws {
+        made = try MadeSigning(try scratch())
+        tool = try made.write("\(made.folder)/app/sample-tool", "a program")
+    }
+    override func tearDown() {
+        _ = Ending.shared.settle()
+        super.tearDown()
+    }
+
+    /// The signing ended by STATUS and left nothing: no keychain, no folder, the list as it was, and no password
+    /// anywhere it might be seen.
+    private func ends(_ status: Int32, _ says: String, signs: Bool = false, line: UInt = #line) throws {
+        let list = made.list
+        XCTAssertEqual(try made.sign([tool]), status, made.said, line: line)
+        XCTAssertEqual(made.said, says, line: line)
+        XCTAssertEqual(made.signed.map(\.path), signs ? [tool] : [], line: line)
+        XCTAssertEqual(made.list, list, line: line)
+        clean(line: line)
+    }
+    private func clean(line: UInt = #line) {
+        XCTAssertEqual(made.left, [], line: line)
+        XCTAssertEqual(made.values["TMPDIR"], "\(made.folder)/tmp", line: line)
+        for secret in [made.password, "another password"] {
+            XCTAssertFalse(made.given.contains { $0.contains(secret) }, "a program was given the password", line: line)
+            XCTAssertFalse((made.said + made.printed).contains(secret), made.said, line: line)
+        }
+        XCTAssertTrue(made.values["RK_KEY_PASSWORD"] == nil && made.values["rkse_password"] == nil, line: line)
+    }
+
+    // MARK: - The whole of it
+
+    func testASigning() throws {
+        try ends(0, "", signs: true)
+        XCTAssertEqual(made.did, ["list-keychains", "rkse_obtain", "create-keychain", "set-keychain-settings", "unlock-keychain", "import", "set-key-partition-list", "find-identity",
+                                  "list-keychains", "set-list", "codesign", "extract", "list-keychains", "set-list", "delete-keychain"])
+        let words = made.signed[0].words, keychain = words[3]
+        XCTAssertEqual(words, ["codesign", "--force", "--keychain", keychain, "--identifier", "com.example.sample-tool.sample-tool", "--sign", MadeSigning.pin, "--timestamp=none", tool])
+        XCTAssertTrue(keychain.hasPrefix("\(made.folder)/tmp/releasekit-sign.") && keychain.hasSuffix("/release-signing.keychain-db"))
+        // The shell is asked for the key with all an approver sees, its TMPDIR the signing's own folder meanwhile.
+        var asked: [String] = [], folder = ""
+        made.hooks["rkse_obtain"] = { [unowned made] words in (asked, folder) = (words, made!.values["TMPDIR"]!); return try made!.gives(words, "local") }
+        made.values.merge(["RK_DISPLAY_NAME": "Sample Tool", "RK_SIGNING_WHAT": "sample-tool 1.2.3 (abc)", "RK_SIGNING_NAME": "a-name"]) { $1 }
+        try ends(0, "", signs: true)
+        XCTAssertEqual(asked, ["a-name", "Sample Tool", "sample-tool 1.2.3 (abc)", "\(folder)/signing.p12", "example.1password.com", "op://Vault/Item", "signing/p12"])
+        XCTAssertTrue(folder.hasPrefix("\(made.folder)/tmp/releasekit-sign."))
+        // One that was unset is unset again.
+        made.values["TMPDIR"] = nil
+        XCTAssertEqual(try made.sign([tool]), 0)
+        XCTAssertNil(made.values["TMPDIR"])
+    }
+
+    func testAdHocAsksForNothing() throws {
+        made.values = made.values.filter { ["RK_BINARY_ID_PREFIX", "PATH", "TMPDIR", "HOME"].contains($0.key) }
+        XCTAssertEqual(try made.sign([tool], "adhoc"), 0)
+        XCTAssertEqual(made.did, ["codesign"])
+        XCTAssertEqual(made.signed[0].words, ["codesign", "--force", "--identifier", "com.example.sample-tool.sample-tool", "--sign", "-", "--timestamp=none", tool])
+        made.fails["codesign"] = .some(Answer(status: 3, said: Bytes("x: replacing existing signature\nx: main executable failed\n".utf8)))
+        XCTAssertEqual(try made.sign([tool], "adhoc"), 3)
+        XCTAssertEqual(made.printed, "x: main executable failed\n")
+        for (answer, says) in [(Answer(status: 3), "sign.sh: codesign failed, so sample-tool wasn't signed\n"), (nil, "sign.sh: codesign couldn't be started, so sample-tool wasn't signed\n")] as [(Answer?, String)] {
+            made.fails["codesign"] = .some(answer)
+            XCTAssertNotEqual(try made.sign([tool], "adhoc"), 0)
+            XCTAssertEqual(made.said, says)
+        }
+    }
+
+    func testAKeySource() throws {
+        made.hasKeySource()
+        try ends(0, "", signs: true)
+        // Told once, last of all, with its keychain gone and its own TMPDIR back.
+        XCTAssertEqual(Array(made.did.suffix(2)), ["delete-keychain", "rkse_report sample-tool signed"])
+        made.hooks["rkse_report"] = { [unowned made] _ in XCTAssertTrue(made!.left.isEmpty && made!.values["TMPDIR"] == "\(made!.folder)/tmp"); return 5 }
+        try ends(0, "", signs: true)
+        // A local key is no one's to report, whatever the caller's shell said before.
+        made.values["RK_KEY_VIA"] = "remote"
+        made.hooks["rkse_obtain"] = { [unowned made] in try made!.gives($0, "local") }
+        try ends(0, "", signs: true)
+        XCTAssertFalse(made.did.contains { $0.hasPrefix("rkse_report") })
+
+        // Its refusal is its own, with its status, and one that failed having answered hears that it failed.
+        let without = "To build without it: bin/package --local --sign adhoc\n"
+        made.hooks["rkse_obtain"] = { _ in 3 }
+        try ends(3, without)
+        XCTAssertEqual(made.did, ["list-keychains", "rkse_obtain", "list-keychains", "delete-keychain"])
+        made.hooks["rkse_obtain"] = { [unowned made] _ in made!.values["RK_KEY_VIA"] = "remote"; return 1 }
+        try ends(1, without)
+        XCTAssertEqual(made.did.last, "rkse_report sample-tool failed signing sample-tool failed at this machine")
+    }
+
+    // MARK: - What is refused
+
+    func testAnotherIdentityIsNeverTaken() throws {
+        made.identity = MadeSigning.other
+        try ends(1, "Nothing was signed: 1Password's identity isn't the pinned \(MadeSigning.pin) (RK_RELEASE_SHA1 in the app's settings).\n")
+        made.hasKeySource()
+        made.values["RK_KEY_SOURCE_NAME"] = "the stand-in signer"
+        try ends(1, "Nothing was signed: The stand-in signer's identity isn't the pinned \(MadeSigning.pin) (RK_RELEASE_SHA1 in the app's settings).\n")
+        XCTAssertEqual(made.did.last, "rkse_report sample-tool failed the identity isn't the pinned one")
+        XCTAssertFalse(made.did.contains("set-list"))
+
+        // What was signed is held to it again, and a signature that can't be read is no pass.
+        made.identity = MadeSigning.pin
+        for (by, says) in [("another's", "sample-tool is signed by certificate \(MadeSigning.other), not the pinned \(MadeSigning.pin)"), (nil, "no certificate could be read from sample-tool's signature")] as [(String?, String)] {
+            made.signs = { _ in by }
+            try ends(1, "sign.sh: \(says)\n", signs: true)
+            XCTAssertTrue(made.did.last!.hasPrefix("rkse_report sample-tool failed "))
+        }
+        made.signs = { _ in "the release's" }
+        made.fails["codesign"] = .some(Answer())
+        try ends(1, "sign.sh: no certificate could be read from sample-tool's signature\n")
+    }
+
+    func testTheCertificateThatChangesAsItIsBuilt() throws {
+        let certificate = try Self.certificate("one"), pin = Checksum.sha1(certificate), file = "\(made.folder)/app/release.der"
+        try write(file, bytes: certificate)
+        made.values.merge(["RK_CERTIFICATE": "release.der", "RK_RELEASE_SHA1": pin, "RK_ROOT": "\(made.folder)/app"]) { $1 }
+        made.identity = pin
+        made.signs = { _ in nil }
+        XCTAssertEqual(try made.sign([tool], pin: pin), 1)
+        XCTAssertEqual(made.signed.count, 1, made.said)
+        let other = try Self.certificate("other")
+        try write(file, bytes: other)
+        XCTAssertEqual(try made.sign([tool], pin: pin), 1)
+        XCTAssertEqual(made.said, "sign.sh: the app's certificate is \(Checksum.sha1(other)) now, not \(pin), which it was as the build began, so nothing was signed.\n")
+        XCTAssertEqual(made.did, [])
+        made.values["RK_CERTIFICATE"] = nil
+        made.values["RK_RELEASE_SHA1"] = MadeSigning.other
+        XCTAssertEqual(try made.sign([tool], pin: pin), 1)
+        XCTAssertEqual(made.did, [])
+    }
+
+    func testAPasswordThatCantBeTaken() throws {
+        let line = "password holds a line break or is too long, so macOS's security command can't be given it safely.\n"
+        for remote in [false, true] {
+            let whose = remote ? "The key source's" : "1Password's"
+            for password in ["a\nhelp", "\n", String(repeating: "x", count: 4000), String(repeating: "\"", count: 2000)] {
+                if remote { made.hasKeySource(password: password) } else { made.hooks["rkse_obtain"] = { [unowned made] in try made!.gives($0, "local", password: password) } }
+                try ends(1, "Nothing was signed: \(whose) \(line)")
+                XCTAssertFalse(made.did.contains("create-keychain"))
+            }
+            if remote { made.hasKeySource(password: "another password") } else { made.hooks["rkse_obtain"] = { [unowned made] in try made!.gives($0, "local", password: "another password") } }
+            let security = "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)\n"
+            try ends(1, security + (remote ? "Nothing was signed: the password from the key source didn't open its identity file.\n" : ""))
+            if remote { XCTAssertEqual(made.did.last, "rkse_report sample-tool failed the password didn't open the identity") }
+            // None at all, and no file.
+            if remote { made.hasKeySource(password: "") } else { made.hooks["rkse_obtain"] = { [unowned made] in try made!.gives($0, "local", password: "") } }
+            try ends(1, "Nothing was signed: the key source returned no identity file or no password.\n")
+        }
+        made.hooks["rkse_obtain"] = { [unowned made] _ in made!.values.merge(["RK_KEY_VIA": "remote", "RK_KEY_PASSWORD": "x", "RK_KEY_SOURCE_NAME": "the signer"]) { $1 }; return 0 }
+        try ends(1, "Nothing was signed: the signer returned no identity file or no password.\n")
+
+        // Any other reaches it as it is.
+        for password in ["a \"b\" c\\\"d' $HOME #é€\\", "\\", "\"", " ", "\u{1}\t", RawText.decode([0xE9, 0x41])] {
+            made.password = password
+            made.hasKeySource()
+            XCTAssertEqual(try made.sign([tool]), 0, made.said)
+            XCTAssertEqual(made.left, [])
+        }
+    }
+
+    func testTheWordsSecurityIsGiven() {
+        XCTAssertEqual(SecurityTool.line(["a b", "c\"d", "e\\f"]).map { RawText.decode($0) }, #""a b" "c\"d" "e\\f" "#)
+        XCTAssertNotNil(SecurityTool.line([String(repeating: "x", count: 4091)]))
+        for words in [[String(repeating: "x", count: 4092)], ["a\nb"], ["a\0b"]] { XCTAssertNil(SecurityTool.line(words)) }
+        XCTAssertEqual(SecurityTool.withoutReturned(Bytes("security: why\nimport: returned -1\nimport: returned 51\n".utf8), "import"), Bytes("security: why\n".utf8))
+        XCTAssertEqual(SecurityTool.withoutReturned(Bytes("other: returned 1\nimport: returned nothing\n".utf8), "import"), Bytes("other: returned 1\nimport: returned nothing\n".utf8))
+        let pin = MadeSigning.pin
+        for (said, holds) in [("  1) \(pin) \"A\"", true), ("  2) \(pin.lowercased()) \"A\"\n", true), ("", false), ("  1) \(MadeSigning.other) \"\(pin)\"", false), ("\(pin)", false), ("x) \(pin)", false), (") \(pin)", false)] {
+            XCTAssertEqual(SecurityTool.holds(pin, Bytes(said.utf8)), holds, said)
+        }
+        XCTAssertFalse(SecurityTool.holds("", Bytes("  1)  \"A\"".utf8)))
+        let password = NewPassword.hex(24)
+        XCTAssertTrue(password.utf8.count == 48 && password != NewPassword.hex(24))
+    }
+
+    /// Each tool that fails, can't be started or says nothing, at each step.
+    func testAToolThatFails() throws {
+        let nothing = "Nothing was signed: macOS's security command ", why = Answer(status: 51, said: Bytes("security: why\n".utf8))
+        for remote in [false, true] {
+            if remote { made.hasKeySource() }
+            func refused(_ name: String, _ answer: Answer?, _ status: Int32?, _ says: String, signed: Bool = false, line: UInt = #line) throws {
+                made.fails = [name: answer]
+                let ended = try made.sign([tool])
+                if let status { XCTAssertEqual(ended, status, name, line: line) } else { XCTAssertNotEqual(ended, 0, name, line: line) }
+                XCTAssertTrue(made.said.hasPrefix(says), "\(name): \(made.said)", line: line)
+                XCTAssertEqual(made.signed.isEmpty, !signed, name, line: line)
+                XCTAssertEqual(made.list, [made.login], name, line: line)
+                clean(line: line)
+                if remote, made.did.contains("rkse_obtain") { XCTAssertTrue(made.did.last!.hasPrefix("rkse_report sample-tool failed "), name, line: line) }
+                XCTAssertEqual(made.did.filter { $0.hasPrefix("rkse_report") }.count, remote && made.did.contains("rkse_obtain") ? 1 : 0, line: line)
+            }
+            for name in ["create-keychain", "set-keychain-settings", "unlock-keychain", "set-key-partition-list", "find-identity", "set-list"] {
+                try refused(name, why, 51, "security: why\n")
+                try refused(name, Answer(status: 51), 1, "\(nothing)failed, saying nothing.\n")
+                try refused(name, nil, 1, "\(nothing)couldn't be started.\n")
+            }
+            try refused("import", nil, 1, "\(nothing)couldn't be started.\n")
+            try refused("import", why, 1, remote ? "security: why\nNothing was signed: the password from the key source didn't open its identity file.\n" : "security: why\n")
+            for name in ["create-keychain", "import", "find-identity"] { try refused(name, Answer(), nil, "") }
+            try refused("set-list", Answer(), 1, "")
+            try refused("codesign", Answer(status: 4), 4, "sign.sh: codesign failed, so sample-tool wasn't signed\n")
+            try refused("codesign", nil, 1, "sign.sh: codesign couldn't be started, so sample-tool wasn't signed\n")
+            for answer in [Answer(status: 1), Answer(), nil] { try refused("extract", answer, 1, "sign.sh: no certificate could be read from sample-tool's signature\n", signed: true) }
+            // Before the key is asked for.
+            for answer in [Answer(status: 1), nil] { try refused("list-keychains", answer, 1, "Nothing was signed: the keychain search list couldn't be read") }
+            XCTAssertFalse(made.did.contains("rkse_obtain"))
+        }
+        made.fails = [:]
+        unlink("\(made.folder)/tools/security")
+        try ends(1, "Nothing was signed: there's no security command on PATH.\n")
+        // A folder of that name is no command.
+        try FileManager.default.createDirectory(atPath: "\(made.folder)/tools/security", withIntermediateDirectories: true)
+        try ends(1, "Nothing was signed: there's no security command on PATH.\n")
+        XCTAssertEqual(made.did, [])
+    }
+
+    // MARK: - The search list
+
+    func testASearchListThatNamesNothing() throws {
+        let says = "Nothing was signed: the keychain search list names no keychain that exists, so it was left as it is.\n"
+        for list in [[], ["/nowhere/a.keychain-db"]] {
+            made.list = list
+            try ends(1, says)
+            XCTAssertEqual(made.did, ["list-keychains", "list-keychains", "delete-keychain"])
+        }
+        // Once the key is here: nothing signed, and the key source told.
+        made.list = [Self.root]
+        made.hasKeySource()
+        made.before["find-identity"] = { [unowned made] in made!.list = [] }
+        XCTAssertEqual(try made.sign([tool]), 1)
+        XCTAssertTrue(made.said == says && made.list == [] && made.signed.isEmpty && made.did.last == "rkse_report sample-tool failed the keychain search list names no keychain that exists", made.said)
+        clean()
+    }
+
+    func testTheListIsPutBackAsItIsThen() throws {
+        let other = try made.write("\(made.folder)/account/other.keychain-db", ""), gone = "/nowhere/gone.keychain-db", also = "/nowhere/also.keychain-db"
+        let login = made.login
+        /// A signing while which the others on the list become MEANWHILE.
+        func signs(_ meanwhile: [String], _ after: [String]?, says: String, line: UInt = #line) throws {
+            made.list = [login]
+            made.before["codesign"] = { [unowned made] in made!.list = meanwhile + [made!.list.last!] }
+            XCTAssertEqual(try made.sign([tool]), 0, made.said, line: line)
+            after.map { XCTAssertEqual(made.list, $0, line: line) }
+            XCTAssertEqual(made.said, says, line: line)
+        }
+        // Another signing's, added meanwhile, stays; one that is gone isn't set again.
+        try signs([other, login], [other, login], says: "")
+        try signs([login, gone], [login], says: "The keychain search list was put back without \(gone), which doesn't exist.\n")
+        try signs([gone, other, also], [other], says: "The keychain search list was put back without \(gone), \(also), which don't exist.\n")
+        try signs([gone], nil, says: "The keychain search list wasn't put back: no keychain on it but the signing's own exists.\n")
+        XCTAssertEqual(made.did.filter { $0 == "set-list" }.count, 1)
+
+        let own = ["/tmp/a", "/private/tmp/a"]
+        func restore(_ list: [String], _ there: String...) -> SecurityTool.Restore { SecurityTool.restore(list, without: own, exists: there.contains) }
+        XCTAssertEqual(restore([], "/b"), .nothing)
+        XCTAssertEqual(restore(["/b"], "/b"), .nothing)
+        XCTAssertEqual(restore(["/b", "/private/tmp/a"], "/b"), .set(["/b"], gone: []))
+        XCTAssertEqual(restore(["/tmp/a", "/b", "/c"], "/c"), .set(["/c"], gone: ["/b"]))
+        XCTAssertEqual(restore(["/tmp/a"]), .left)
+        XCTAssertEqual(restore(["/b", "/tmp/a"]), .left)
+        XCTAssertEqual(SecurityTool.paths(Bytes("    \"/a b/c\"\n\n\t\"/d\"\n/e\n".utf8)), ["/a b/c", "/d", "/e"])
+    }
+}

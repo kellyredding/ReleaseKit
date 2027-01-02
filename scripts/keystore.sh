@@ -1,11 +1,11 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
 # A release key for a build for another platform, a PKCS12 keystore kept in
-# 1Password beside its password, as the app's signing identity is. What
-# keystore-core.sh and keystore-new.sh share, and what an app's own script may
-# use (its device script's check of an installed package, say). Sourced after
-# signing-env.sh, whose account it reads. The app sets, where all three see
-# them (its shared signing settings):
+# 1Password beside its password, as the app's signing identity is: what an app's
+# own script may ask of one (its device script's check of an installed package,
+# say). Sourced after signing-env.sh; ReleaseKit's own program answers
+# (Sources/ReleaseTools/Signing). The app sets, where keystore-core.sh and
+# keystore-new.sh see them too (its shared signing settings):
 #
 #   RK_KEYSTORE_ITEM_VAR      the name of the variable holding the key's item,
 #                             op://VAULT/ITEM, in RK_SIGNING_OP_ACCOUNT_VAR's
@@ -38,75 +38,21 @@ rk_keystore_keytool() { printf '%s' "${JAVA_HOME:+$JAVA_HOME/bin/}keytool"; }
 # set, RK_ITEM_VAULT and RK_ITEM_TITLE hold its vault and title.
 # Usage: rk_keystore_check_settings WHO [build|throwaway|make]
 rk_keystore_check_settings() {
-  local who="$1" for="${2:-build}" ok=1 name
-  # Usage: rkks_need NAME PATTERN WHAT
-  rkks_need() {
-    if [[ -z "${!1:-}" ]]; then
-      echo "$who: the app sets no $1" >&2
-      ok=0
-    elif [[ ! "${!1}" =~ $2 ]]; then
-      echo "$who: $1 must be $3" >&2
-      ok=0
-    fi
-  }
-  rkks_need RK_KEYSTORE_ALIAS '^[A-Za-z0-9_.-]+$' "a keystore alias: letters, digits, '_', '.' or '-'"
-  if [[ "$for" != make ]]; then
-    for name in RK_KEYSTORE_FILE_VAR RK_KEYSTORE_PASSWORD_VAR; do
-      rkks_need "$name" '^[A-Za-z_][A-Za-z0-9_]*$' "the name of a variable"
-      if [[ "${!name:-}" == OP_* ]]; then
-        echo "$who: $name must not name an OP_ variable: the build is given none" >&2
-        ok=0
-      fi
-    done
-  fi
-  if [[ "$for" == build ]]; then
-    rkks_need RK_KEYSTORE_SIGNING_NAME '.' "the signing's name"
-    rkks_need RK_KEYSTORE_LABEL '.' "what is signed"
-    if [[ -z "${RK_KEYSTORE_CERT_SHA256:-}" ]]; then
-      echo "$who: no release key is pinned: RK_KEYSTORE_CERT_SHA256 is empty." >&2
-      echo "  Pin the SHA-256 printed when the key was made, lower case without colons, in a commit." >&2
-      ok=0
-    elif [[ ! "$RK_KEYSTORE_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-      echo "$who: RK_KEYSTORE_CERT_SHA256 is not a SHA-256 in lower case without colons." >&2
-      ok=0
-    fi
-  fi
-  if [[ "$for" != throwaway ]]; then
-    rk_require_signing_account "$who" || ok=0
-    if [[ -z "${RK_KEYSTORE_ITEM_VAR:-}" ]]; then
-      echo "$who: the app sets no RK_KEYSTORE_ITEM_VAR" >&2
-      ok=0
-    elif [[ "$for" == make && -z "${!RK_KEYSTORE_ITEM_VAR:-}" ]]; then
-      # shellcheck disable=SC2034 # read by keystore-new.sh
-      RK_ITEM_VAULT="" RK_ITEM_TITLE=""
-      rkks_need RK_KEYSTORE_TITLE '.' "the new item's title"
-    else
-      rk_split_item "$who" "$RK_KEYSTORE_ITEM_VAR" "the script that makes the key" || ok=0
-    fi
-  fi
-  [[ "$for" != make ]] || rkks_need RK_KEYSTORE_DNAME '^CN=' "the new key's subject, CN=…"
-  unset -f rkks_need
-  (( ok )) || exit 2
+  rkse_ask "${2:-build}" "$1" RK_KEYSTORE_ALIAS RK_KEYSTORE_FILE_VAR RK_KEYSTORE_PASSWORD_VAR RK_KEYSTORE_SIGNING_NAME \
+    RK_KEYSTORE_LABEL RK_KEYSTORE_CERT_SHA256 RK_KEYSTORE_ITEM_VAR RK_KEYSTORE_TITLE RK_KEYSTORE_DNAME RK_KEYSTORE_NOTE \
+    RK_KEYSTORE_TAGS RK_SIGNING_OP_ACCOUNT_VAR || exit 2
 }
 
 # The certificate SHA-256 of the key at FILE, as keytool shows it: upper case,
 # colons between bytes; nothing, and 1, when PASSWORD doesn't open it. The
-# password reaches keytool through its environment, never its arguments.
-# Usage: rk_keystore_fingerprint FILE PASSWORD
-rk_keystore_fingerprint() {
-  local listing
-  listing="$(RKKS_STOREPASS="$2" "$(rk_keystore_keytool)" -list -v -keystore "$1" -storetype PKCS12 \
-    -alias "$RK_KEYSTORE_ALIAS" -storepass:env RKKS_STOREPASS 2>/dev/null)" || return 1
-  listing="$(sed -n 's/^[[:space:]]*SHA256: \([0-9A-F:]*\)[[:space:]]*$/\1/p' <<<"$listing")"
-  listing="${listing%%$'\n'*}"
-  [[ -n "$listing" ]] || return 1
-  printf '%s\n' "$listing"
-}
+# password is in the environment of the two programs that need it, never an
+# argument. Usage: rk_keystore_fingerprint FILE PASSWORD
+rk_keystore_fingerprint() { RKKS_STOREPASS="$2" rk_program_ask keystore-fingerprint "$RK_KEYSTORE_ALIAS" "$1" || return 1; }
 
 # The same, lower case without colons, as RK_KEYSTORE_CERT_SHA256 pins it.
 # Usage: rk_keystore_sha256 FILE PASSWORD
 rk_keystore_sha256() {
   local found
-  found="$(rk_keystore_fingerprint "$1" "$2")" || return 1
+  found="$(rk_keystore_fingerprint "$1" "$2")" && [[ -n "$found" ]] || return 1
   printf '%s\n' "$found" | tr -d ':' | tr '[:upper:]' '[:lower:]'
 }

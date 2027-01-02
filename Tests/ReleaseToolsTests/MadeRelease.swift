@@ -35,12 +35,12 @@ final class MadeRelease: AppShell {
         (root, home, trees) = ("\(folder)/app", "\(folder)/home", "\(folder)/trees")
         environment = ["HOME": home, "TMPDIR": "\(folder)/tmp", "RK_SANDBOX": "1", "RKT_SKIP_INSTALL_TEST": "1"]
         values = ["RK_TOOL": "sample-tool", "RK_REPO": "example/sample-tool", "RK_ASSET": Self.asset, "RK_IDENTITY": "Example Signing", "RK_BINARY_ID_PREFIX": "com.example.sample-tool",
-                  "RK_MIN_MACOS": "14", "RK_RELEASE_GATES": "check", "RK_RELEASE_SHA1": Self.pin, "RK_PIN_WHERE": "RK_RELEASE_SHA1 in bin/lib/app.sh"]
+                  "RK_MIN_MACOS": "14", "RK_RELEASE_GATES": "check", "RK_RELEASE_SHA1": Self.pin, "RK_PIN_WHERE": "RK_RELEASE_SHA1 in bin/lib/app.sh",
+                  "RK_SIGNING_OP_ACCOUNT_VAR": "SAMPLE_ACCOUNT", "RK_SIGNING_OP_ITEM_VAR": "SAMPLE_ITEM", "SAMPLE_ACCOUNT": "example.1password.com", "SAMPLE_ITEM": "op://Vault/Item"]
         for path in [home, trees, "\(folder)/tmp"] { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
         for (path, text) in ["VERSION": "0.0.1\n", "release-notes/v0.0.1.md": "- The first release.\n", "releasekit.conf": "installer=own\n", "scripts/check-disclosure.app.sh": "a half",
                              "scripts/check-disclosure.sh": "a whole", "vendor/ReleaseKit/bin/assemble": "a program"] { try put(path, text) }
         chmod("\(root)/vendor/ReleaseKit/bin/assemble", 0o755)
-        hooks["rkr_signing_ready"] = { _ in (0, "") }
         hooks["rk_approve"] = { _ in (0, "") }
     }
     func put(_ path: String, _ text: String) throws {
@@ -88,6 +88,7 @@ final class MadeRelease: AppShell {
 
     func values(_ names: [String]) throws -> [String: String] { values.filter { names.contains($0.key) } }
     func set(_ name: String, _ value: String, exported: Bool) throws { values[name] = value }
+    func unset(_ name: String) throws { values[name] = nil }
     func defines(_ hook: String) throws -> Bool { hooks[hook] != nil }
     /// A hook that ends its shell with this status, as an exit in it does.
     func ends(_ status: Int32, _ said: String = "") -> Said { ended = true; return (status == 0 ? 1 : status, said) }

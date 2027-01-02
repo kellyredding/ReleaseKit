@@ -1,11 +1,10 @@
 # shellcheck shell=bash
-# shellcheck disable=SC2154 # the app's settings, set before this is sourced
 # Makes the release key keystore-core.sh signs with, straight into 1Password:
 # a Password item holding the keystore's password, with the PKCS12 keystore
-# attached. The password never reaches a command line or the disk outside the
-# run's own folder. It reads the item back and holds it to the key it made,
-# then prints the certificate's SHA-256, which is public, for the app to pin.
-# Sourced last by the app's script for it:
+# attached. ReleaseKit's own program does it (Sources/ReleaseTools/Signing): the
+# password never reaches a command line or the disk. It reads the item back and
+# holds it to the key it made, then prints the certificate's SHA-256, which is
+# public, for the app to pin. Sourced last by the app's script for it:
 #
 #   . "$root/vendor/ReleaseKit/scripts/keystore-new.sh"
 #
@@ -17,108 +16,9 @@
 # already there is never replaced: a new key couldn't update what the old one
 # signed.
 
-set -euo pipefail
-
 rkkn_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# First, the names install.app.sh shares (RK_TOOL among them, which names the
-# run's folder), read as every core reads them, with or without RK_ROOT
-# (rk_settings_shared_app).
-# shellcheck source=SCRIPTDIR/signing-env.sh
-. "$rkkn_dir/signing-env.sh"
-# shellcheck source=SCRIPTDIR/keystore.sh
-. "$rkkn_dir/keystore.sh"
-# shellcheck source=SCRIPTDIR/ended.sh
-. "$rkkn_dir/ended.sh"
-
-rkkn_who="${0##*/}"
-[[ $# -eq 0 ]] || { echo "$rkkn_who: takes no arguments" >&2; exit 2; }
-rk_keystore_check_settings "$rkkn_who" make
-# By its name, as signing-identity has it: op given no account looks in another.
-rkkn_account="${!RK_SIGNING_OP_ACCOUNT_VAR}"
-rkkn_title="${RK_ITEM_TITLE:-$RK_KEYSTORE_TITLE}"
-rkkn_vault=()
-[[ -z "${RK_ITEM_VAULT:-}" ]] || rkkn_vault=(--vault "$RK_ITEM_VAULT")
-rkkn_keytool="$(rk_keystore_keytool)"
-
-command -v "$rkkn_keytool" >/dev/null || { echo "$rkkn_who: needs keytool, which comes with a JDK" >&2; exit 1; }
-command -v jq >/dev/null || { echo "$rkkn_who: needs jq: brew install jq" >&2; exit 1; }
-command -v openssl >/dev/null || { echo "$rkkn_who: needs openssl" >&2; exit 1; }
-command -v op >/dev/null || { echo "$rkkn_who: needs the 1Password CLI, op" >&2; exit 1; }
-rk_wait_for_op "$rkkn_who" || exit 1
-rkkn_taken=0
-rk_item_taken "$rkkn_who" "$rkkn_title" --account "$rkkn_account" ${rkkn_vault[@]+"${rkkn_vault[@]}"} || rkkn_taken=$?
-case "$rkkn_taken" in
-  0) echo "$rkkn_who: '$rkkn_title' already exists$rk_item_place. A new key couldn't update an app the old one signed, so nothing changed." >&2; exit 1 ;;
-  1) ;;
-  *) exit 1 ;;
-esac
-
-# The run's own folder alone, whatever the environment named so, and no second
-# Ctrl-C leaves the new key on disk.
-rkkn_work=""
-# shellcheck disable=SC2329 # run as it ends
-rkkn_clean() {
-  trap '' INT TERM HUP PIPE
-  [[ -z "$rkkn_work" ]] || rm -rf "${rkkn_work:?}"
-}
-rk_on_exit rkkn_clean
-rkkn_work="$(mktemp -d "${TMPDIR:-/tmp}/${RK_TOOL:-releasekit}-new-key.XXXXXX")"
-rkkn_keystore="$rkkn_work/keystore.p12"
-# Usage: rkkn_die MESSAGE
-rkkn_die() { echo "$rkkn_who: $*" >&2; exit 1; }
-
-rk_no_trace
-rkkn_password="$(openssl rand -hex 32)"
-RKKS_STOREPASS="$rkkn_password" "$rkkn_keytool" -genkeypair -keystore "$rkkn_keystore" -storetype PKCS12 \
-  -alias "$RK_KEYSTORE_ALIAS" -keyalg RSA -keysize 4096 -validity 36500 -dname "$RK_KEYSTORE_DNAME" \
-  -storepass:env RKKS_STOREPASS -keypass:env RKKS_STOREPASS >/dev/null 2>&1 \
-  || rkkn_die "keytool couldn't make the key"
-rkkn_made="$(rk_keystore_fingerprint "$rkkn_keystore" "$rkkn_password")" || rkkn_die "keytool listed no SHA-256 fingerprint"
-
-# The item, from 1Password's Password template: the password reaches jq through
-# its environment, never its arguments.
-rkkn_template="$(op item template get Password --account "$rkkn_account")" || rkkn_die "op couldn't get the Password template"
-rkkn_secret_id="$(jq -r '[.fields[]? | select(.purpose == "PASSWORD")][0].id // empty' <<<"$rkkn_template")"
-[[ -n "$rkkn_secret_id" ]] || rkkn_die "1Password's Password template has no password field"
-# shellcheck disable=SC2086 # RK_KEYSTORE_TAGS is a list of words
-rkkn_tags_json="$(printf '%s\n' ${RK_KEYSTORE_TAGS:-} | jq -R . | jq -s 'map(select(length > 0))')"
-rkkn_item="$(RKKN_PASSWORD="$rkkn_password" jq --arg title "$rkkn_title" --arg note "${RK_KEYSTORE_NOTE:-}" \
-  --argjson tags "$rkkn_tags_json" '
-    .title = $title
-    | .tags = $tags
-    | .fields = [.fields[]? | if .purpose == "PASSWORD" then .value = env.RKKN_PASSWORD
-                              elif .purpose == "NOTES" and $note != "" then .value = $note
-                              else . end]' <<<"$rkkn_template")" \
-  || rkkn_die "jq couldn't fill in the Password template"
-
-rkkn_created="$(printf '%s' "$rkkn_item" | op item create --account "$rkkn_account" ${rkkn_vault[@]+"${rkkn_vault[@]}"} \
-  --format json - "keystore[file]=$rkkn_keystore")" || rkkn_die "op couldn't create '$rkkn_title'"
-rkkn_item=""
-rkkn_id="$(jq -r '.id' <<<"$rkkn_created")"
-rkkn_vault_id="$(jq -r '.vault.id' <<<"$rkkn_created")"
-rkkn_vault_name="$(jq -r '.vault.name' <<<"$rkkn_created")"
-rkkn_base="op://$rkkn_vault_id/$rkkn_id"
-
-rkkn_files="$(op item get "$rkkn_id" --account "$rkkn_account" --format json | jq -r '[.files[]?.name] | length, .[]')" \
-  || rkkn_die "op couldn't read '$rkkn_title' back"
-[[ "${rkkn_files%%$'\n'*}" == 1 ]] \
-  || rkkn_die "'$rkkn_title' has ${rkkn_files%%$'\n'*} attachments instead of one keystore; delete it and run this again"
-rkkn_file_name="${rkkn_files#*$'\n'}"
-
-op read --account "$rkkn_account" --force --out-file "$rkkn_work/read-back.p12" "$rkkn_base/$rkkn_file_name" >/dev/null \
-  || rkkn_die "op couldn't read the keystore back from $rkkn_base"
-rkkn_back_password="$(op read --account "$rkkn_account" --no-newline "$rkkn_base/$rkkn_secret_id")" \
-  || rkkn_die "op couldn't read the password back from $rkkn_base"
-rkkn_back="$(rk_keystore_fingerprint "$rkkn_work/read-back.p12" "$rkkn_back_password")" || rkkn_back=""
-[[ "$rkkn_back" == "$rkkn_made" ]] \
-  || rkkn_die "the key read back from $rkkn_base does not match; delete '$rkkn_title' and run this again"
-
-echo "saved '$rkkn_title' in $rkkn_vault_name and read it back: it matches."
-echo "Next:"
-echo "  1. In your shell profile: export $RK_KEYSTORE_ITEM_VAR='op://$rkkn_vault_name/$rkkn_title'"
-echo "  2. In the app's signing settings, in a commit: RK_KEYSTORE_CERT_SHA256 set to the line below."
-echo "SHA-256 certificate fingerprint:"
-echo "$rkkn_made"
-echo "lower case, no colons:"
-printf '%s\n' "$rkkn_made" | tr -d ':' | tr '[:upper:]' '[:lower:]'
-rk_done
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rkkn_dir/program.sh"
+# shellcheck source=SCRIPTDIR/app-half.sh
+. "$rkkn_dir/app-half.sh"
+rk_app_half "${0##*/}" "${rkkn_dir%/scripts}" keystore-new "${0##*/}" "$rkkn_dir" "$@"

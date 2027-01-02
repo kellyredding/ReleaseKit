@@ -13,6 +13,7 @@ final class Ending: @unchecked Sendable {
     private var cleanups: [(id: Int, run: () -> Void)] = []
     private var count = 0
     private var children: Set<pid_t> = []
+    private var finish: (Int32) -> Void = { _ in }
     private var heeded: [Int32] = [], sources: [DispatchSourceSignal] = []
     private let queue = DispatchQueue(label: "releasekit.ending")
     private static let onQueue = DispatchSpecificKey<Bool>()
@@ -26,6 +27,7 @@ final class Ending: @unchecked Sendable {
     /// FINISH ends the program by the signal, once all is cleaned up. STARTED BY BASH's `<( )`, this has
     /// SIGINT ignored though no one asked for it; any other signal that is ignored stays so.
     func heed(startedInBackground: Bool, finish: @escaping (Int32) -> Void) {
+        self.finish = finish
         queue.setSpecific(key: Self.onQueue, value: true)
         if startedInBackground { signal(SIGQUIT, SIG_DFL) }
         for number in [SIGINT, SIGTERM, SIGHUP] {
@@ -33,7 +35,7 @@ final class Ending: @unchecked Sendable {
             if unsafeBitCast(before, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self), !(startedInBackground && number == SIGINT) { continue }
             heeded.append(number)
             let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
-            source.setEventHandler { [self] in interrupt(number, finish) }
+            source.setEventHandler { [self] in interrupt(number) }
             source.resume()
             sources.append(source)
         }
@@ -51,6 +53,26 @@ final class Ending: @unchecked Sendable {
             return cleanups.remove(at: at).run
         }
         if run { found?() }
+    }
+
+    /// Runs one to its end with the command going on after it, which no signal cuts short: one that comes
+    /// meanwhile ends the command, as it would have, once this is done.
+    func complete(_ id: Int) {
+        park()
+        let found = lock.withLock { () -> (() -> Void)? in
+            guard state == .working, let at = cleanups.firstIndex(where: { $0.id == id }) else { return nil }
+            state = .cleaning
+            return cleanups.remove(at: at).run
+        }
+        park()
+        guard let found else { return }
+        found()
+        let came = lock.withLock { () -> Int32? in
+            state = signalled == nil ? .working : .interrupted
+            return signalled
+        }
+        if let came { queue.async { [self] in interrupted(came, []) } }
+        park()
     }
 
     /// The clean-up of a command that has come to its end: the signal that came meanwhile, if any.
@@ -80,7 +102,7 @@ final class Ending: @unchecked Sendable {
         while let next = lock.withLock({ cleanups.popLast() }) { next.run() }
     }
 
-    private func interrupt(_ number: Int32, _ finish: (Int32) -> Void) {
+    private func interrupt(_ number: Int32) {
         let (first, running) = lock.withLock { () -> (Bool, Set<pid_t>) in
             guard signalled == nil else { return (false, []) }
             signalled = number
@@ -88,7 +110,9 @@ final class Ending: @unchecked Sendable {
             state = .interrupted
             return (true, children)
         }
-        guard first else { return }
+        if first { interrupted(number, running) }
+    }
+    private func interrupted(_ number: Int32, _ running: Set<pid_t>) {
         told.forEach { $0(number) }
         // A Ctrl-C has reached them all already, and a second one would cut short how they stop.
         if number == SIGINT { wait(for: running, 1) }

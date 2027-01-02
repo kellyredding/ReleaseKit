@@ -1,8 +1,10 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # the app's settings, set before this is sourced
-# Where an app's release identity lives in 1Password, the pin every signing
-# checks against, and the key source hook. Sourced by sign.sh,
-# package-core.sh, release-core.sh and signing-identity, after the app has set:
+# How a release key is asked for in an app's own shell: through its key source,
+# which is bash, or from 1Password at this machine. ReleaseKit's own program asks
+# for signing's so (Sources/ReleaseTools/Signing), and a script of the app's own
+# that signs something else sources this (README.md, "A signing key for a script of
+# the app's own"). What decides is the program's. The app sets:
 #
 #   RK_SIGNING_OP_ACCOUNT_VAR  the name of the variable holding the 1Password
 #                              account (op --account): its sign-in address or
@@ -47,7 +49,7 @@
 #       ReleaseKit gives no code a meaning of its own. A hook that would rather
 #       fall back to 1Password than refuse runs rk_signing_at_machine itself
 #       and answers local. It is called bare, so set -e holds inside it. WHAT
-#       says what is being signed, for whoever approves it. Within sign.sh,
+#       says what is being signed, for whoever approves it. Within a signing,
 #       TMPDIR is then the signing's own folder, removed when it ends.
 #   rk_key_done SIGNING signed|failed [MESSAGE]
 #       Called once, after a remote key, with how the signing ended, last of
@@ -57,33 +59,6 @@
 
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/settings.sh"
-# The names an assembled installer's install.app.sh shares (RK_TOOL and
-# RK_IDENTITY among them), read there as every core reads them, so sign.sh and
-# an app's own signing script get them too; a core that read them first isn't
-# read again. The app's root is rk_settings_app_root's: RK_ROOT when set, else
-# the app this copy is vendored into, so a script of the app's own that sets
-# no RK_ROOT gets them wherever it runs from, and so do keystore-core.sh and
-# keystore-new.sh, which source this first. From ReleaseKit's own checkout,
-# which is no app's, it reads nothing without RK_ROOT: the caller's settings
-# stand as they are.
-rk_settings_shared_app "bin/${0##*/}" || exit 2
-RK_SIGNING_NAME="${RK_SIGNING_NAME:-${RK_TOOL:-}}"
-# The pinned certificate is set once, in an assembled installer's
-# install.app.sh, whose SHA-1 bin/assemble writes into install.sh: read from
-# there when the app's own settings pin nothing by SHA-1, and refused there
-# set to another file than the app's. It is the install.app.sh of the app
-# rk_settings_app_root finds, as for the shared names above, so a script of
-# the app's own that sets no RK_ROOT gets the pin too, wherever it runs from;
-# rk_require_pin finds the file under the same root.
-if [[ -z "${RK_RELEASE_SHA1:-}" ]]; then
-  rk_settings_from_installer "bin/${0##*/}" "$(rk_settings_app_root)" RK_CERTIFICATE || exit 2
-fi
-if [[ -z "${RK_PIN_WHERE:-}" && -n "${RK_CERTIFICATE:-}" ]]; then
-  RK_PIN_WHERE="the certificate $RK_CERTIFICATE"
-elif [[ -z "${RK_PIN_WHERE:-}" ]]; then
-  RK_PIN_WHERE="RK_RELEASE_SHA1 in the app's settings"
-fi
-
 # The 1Password wait itself (rk_op_ask and its helpers), which reads only its
 # own RK_OP_ names: each caller below maps the app's settings onto them in
 # locals, an unset RK_SIGNING_WAIT as the default itself. Not a bare local:
@@ -93,6 +68,45 @@ fi
 # An installed key source (rk_key_source_load), after the wait it builds on.
 # shellcheck source=SCRIPTDIR/key-source-load.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/key-source-load.sh"
+
+# --- What the program decides -------------------------------------------------
+
+# Hands the program each NAME's value, and that of the variable it names where it is
+# a *_VAR, on its input, as any program here can read an argument, and sets each name
+# it answers; its status, having said why, when it refuses. Usage: rkse_ask WHAT WHO NAME...
+rkse_ask() {
+  local rkse_what="$1" rkse_who="$2" rkse_name rkse_word rkse_i rkse_given=() rkse_told=()
+  shift 2
+  for rkse_name in "$@"; do
+    [[ -n "${!rkse_name+set}" ]] || continue
+    rkse_given+=("$rkse_name" "${!rkse_name}")
+    [[ "$rkse_name" == *_VAR && "${!rkse_name}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    rkse_word="${!rkse_name}"
+    rkse_given+=("$rkse_word" "${!rkse_word-}")
+  done
+  while IFS= read -r -d '' rkse_word; do rkse_told+=("$rkse_word"); done \
+    < <(printf '%s\0' ${rkse_given[@]+"${rkse_given[@]}"} end \
+      | { rk_program_ask signing-ask "$rkse_what" "$rkse_who" "$(rk_settings_app_root)" && printf 'end\0' || printf '%s\0' "$?"; })
+  (( ${#rkse_told[@]} > 0 )) || return 2
+  rkse_word="${rkse_told[${#rkse_told[@]}-1]}"
+  [[ "$rkse_word" == end ]] || return "$rkse_word"
+  for ((rkse_i = 0; rkse_i < ${#rkse_told[@]} - 1; rkse_i += 2)); do printf -v "${rkse_told[rkse_i]}" '%s' "${rkse_told[rkse_i+1]}"; done
+}
+rkse_names=(RK_TOOL RK_DISPLAY_NAME RK_REPO RK_ASSET RK_IDENTITY RK_MIN_MACOS RK_ARCHS RK_BINARIES RK_HELPERS RK_PRIVACY_GRANTS
+  RK_LAUNCH_SERVICES RK_SIGNING_OP_ACCOUNT_VAR RK_SIGNING_OP_ITEM_VAR RK_RELEASE_SHA1 RK_CERTIFICATE RK_PIN_WHERE RK_SIGNING_NAME
+  rk_settings_shared_root)
+
+# The pin, in RK_RELEASE_SHA1, and where the identity is; each exits 2, naming what
+# is missing, never with a value. Usage: rk_require_pin WHO; rk_require_signing_env WHO
+rk_require_pin() { rkse_ask pin "$1" "${rkse_names[@]}" || exit $?; }
+rk_require_signing_env() { rkse_ask place "$1" "${rkse_names[@]}" || exit $?; }
+
+# The names install.app.sh shares and the certificate it pins, from the app these
+# scripts are vendored into or RK_ROOT's, for a script that sources this: the program
+# has settled them already where it asked for this file itself.
+[[ -n "${rkse_settled:-}" ]] || rkse_ask settings "bin/${0##*/}" "${rkse_names[@]}" || exit $?
+
+# --- Asking for the key -------------------------------------------------------
 
 # Turns shell tracing (set -x) off for good in the shell that calls it, saying
 # so when it was on, before that shell first holds a password: a trace prints
@@ -124,6 +138,9 @@ rk_signing_account() {
   [[ -n "${RK_SIGNING_OP_ACCOUNT_VAR:-}" ]] || return 0
   printf '%s' "${!RK_SIGNING_OP_ACCOUNT_VAR:-}"
 }
+# Returns 1 naming the account variable when it is unset or empty, never
+# echoing its value. Usage: rk_require_signing_account WHO
+rk_require_signing_account() { rkse_ask account "$1" RK_SIGNING_OP_ACCOUNT_VAR || return 1; }
 
 # Waits until op reaches the account through the 1Password app, whose approval
 # prompt the first call raises. Not `op whoami`: it reports "not signed in"
@@ -173,59 +190,6 @@ rk_wait_for_op() {
   return 1
 }
 
-# Whether 1Password already has an item titled TITLE, asked with OP's own options,
-# --account and --vault, before something new is made under that name: 0 when it has
-# one, 1 when it has none, and 2, saying so as WHO, when it can't tell. op exits 1
-# whatever went wrong, and 1Password documents none of its words, so no one answer
-# proves there is none: op item get must say "isn't an item", and op item list, which
-# is documented to return every item the account can read, must succeed and name no
-# such title, in any case of its letters. OBSERVED (a report of op 2.31.1's): op item
-# get says so of an item that is there, too new for it to find by name. Both are asked
-# for the Archive's too, which 1Password leaves out unless told: what is there signed
-# something. Then rk_item_place says so, for the caller's line, and is empty otherwise.
-# Usage: rk_item_taken WHO TITLE OPTION...
-rk_item_taken() {
-  local who="$1" title="$2" said why listed=2 status=0
-  rk_item_place=""
-  shift 2
-  said="$(op item get "$title" "$@" --include-archive 2>&1 >/dev/null)" || status=$?
-  if (( status != 0 )); then
-    said="${said##*$'\n'}"
-    why="op said: ${said:-nothing}"
-    if [[ "$said" == *"isn't an item"* ]]; then
-      listed=0
-      rk_item_listed "$title" "$@" --include-archive || listed=$?
-      why="$rk_item_why"
-    fi
-    if (( listed == 1 )); then return 1; fi
-    if (( listed != 0 )); then
-      echo "$who: 1Password couldn't say whether \"$title\" exists already, so nothing was made: $why" >&2
-      return 2
-    fi
-  fi
-  listed=0
-  if rk_item_listed "$title" "$@" --include-archive; then rk_item_listed "$title" "$@" || listed=$?; fi
-  # shellcheck disable=SC2034 # read by the scripts that make an item
-  (( listed != 1 )) || rk_item_place=", in 1Password's Archive, where it can be restored"
-}
-# Whether op item list, asked with OP's options, names an item titled TITLE: 0, or 1,
-# or 2 when it can't tell, leaving why in rk_item_why. Usage: rk_item_listed TITLE OPTION...
-rk_item_listed() {
-  local title="$1" found
-  shift
-  rk_item_why="op couldn't list the items there"
-  rk_ask op item list "$@" --format json 2>/dev/null || return 2
-  rk_item_why="op's list of the items there couldn't be read"
-  found="$(jq -r -s --arg title "$title" 'if all(.[]; type == "array")
-      then any(.[][]; (.title // "" | ascii_downcase) == ($title | ascii_downcase))
-      else error("no list") end' <<<"$rk_answer" 2>/dev/null)" || return 2
-  case "$found" in
-    true) return 0 ;;
-    false) return 1 ;;
-  esac
-  return 2
-}
-
 # Gets the identity into FILE through the key source hook, the app's own or
 # the installed key source's (loaded here when nothing loaded it before), or
 # 1Password at this machine without one. Sets RK_KEY_VIA (local or remote)
@@ -237,7 +201,7 @@ rk_item_listed() {
 # Usage: rk_signing_obtain SIGNING LABEL WHAT FETCH FILE
 rk_signing_obtain() {
   local rkso_status
-  # shellcheck disable=SC2034 # read by sign.sh
+  # shellcheck disable=SC2034 # read by its caller
   RK_KEY_VIA="" RK_KEY_PASSWORD=""
   rk_key_source_load || true
   rk_no_trace
@@ -272,96 +236,25 @@ rk_signing_done() {
   return 0
 }
 
-# Returns 1 naming the account variable when it is unset or empty, never
-# echoing its value. Usage: rk_require_signing_account <the caller's name>
-rk_require_signing_account() {
-  local who="$1"
-  if [[ -z "${RK_SIGNING_OP_ACCOUNT_VAR:-}" ]]; then
-    echo "$who: the app sets no RK_SIGNING_OP_ACCOUNT_VAR" >&2
-    return 1
-  fi
-  [[ -n "$(rk_signing_account)" ]] && return 0
-  echo "$who: $RK_SIGNING_OP_ACCOUNT_VAR is not set. Set it in your shell profile to the 1Password account that holds the signing keys, its sign-in address or account ID:" >&2
-  echo "  export $RK_SIGNING_OP_ACCOUNT_VAR='<account>.1password.com'" >&2
-  return 1
-}
+# --- What the program asks for ------------------------------------------------
 
-# Splits an op://VAULT/ITEM reference into RK_ITEM_VAULT and RK_ITEM_TITLE, or
-# names the variable and returns 1. MAKER says what makes the item, for the
-# line when it is unset (default: bin/signing-identity create, which makes
-# the release identity's).
-# Usage: rk_split_item <who> <variable name> [MAKER]
-rk_split_item() {
-  local who="$1" name="$2" value="${!2:-}" maker="${3:-bin/signing-identity create}"
-  if [[ -z "$value" ]]; then
-    echo "$who: $name is not set. Set it in your shell profile to the 1Password item ($maker prints it):" >&2
-    echo "  export $name='op://<vault>/<item>'" >&2
-    return 1
-  fi
-  if [[ "$value" =~ ^op://([^/]*[^/[:space:]][^/]*)/([^/]*[^/[:space:]][^/]*)$ ]]; then
-    RK_ITEM_VAULT="${BASH_REMATCH[1]}"
-    RK_ITEM_TITLE="${BASH_REMATCH[2]}"
-    return 0
-  fi
-  echo "$who: $name must be a 1Password item, op://VAULT/ITEM, with no field:" >&2
-  echo "  export $name='op://<vault>/<item>'" >&2
-  return 1
+# The key into FILE, from the item's FIELD in 1Password where that is where it comes
+# from, its password in RK_KEY_PASSWORD or rkse_password.
+# Usage: rkse_obtain SIGNING LABEL WHAT FILE ACCOUNT ITEM FIELD
+rkse_obtain() {
+  rkse_file="$4" rkse_account="$5" rkse_item="$6" rkse_field="$7" rkse_password=""
+  rk_signing_obtain "$1" "$2" "$3" rkse_fetch "$4"
 }
-
-# The signing identity. Exits 2 naming each variable that is unset, empty or
-# malformed; otherwise sets RK_SIGNING_VAULT and RK_SIGNING_TITLE.
-# Usage: rk_require_signing_env <the caller's name, for its messages>
-rk_require_signing_env() {
-  local who="$1" ok=1
-  rk_require_signing_account "$who" || ok=0
-  if [[ -z "${RK_SIGNING_OP_ITEM_VAR:-}" ]]; then
-    echo "$who: the app sets no RK_SIGNING_OP_ITEM_VAR" >&2
-    ok=0
-  elif rk_split_item "$who" "$RK_SIGNING_OP_ITEM_VAR"; then
-    # shellcheck disable=SC2034 # read by the app's scripts
-    RK_SIGNING_VAULT="$RK_ITEM_VAULT"
-    # shellcheck disable=SC2034 # read by the app's scripts
-    RK_SIGNING_TITLE="$RK_ITEM_TITLE"
-  else
-    ok=0
-  fi
-  (( ok )) || exit 2
+# Each ends `|| return`, as it runs inside an if.
+# shellcheck disable=SC2329 # run by rk_signing_obtain
+rkse_fetch() {
+  op read --account "$rkse_account" --out-file "$rkse_file" --force "$rkse_item/$rkse_field" >/dev/null || return
+  # shellcheck disable=SC2034 # the program's
+  rkse_password="$(op read --account "$rkse_account" --no-newline "$rkse_item/password")" || return
 }
-
-# Exits 2 unless RK_RELEASE_SHA1 holds a SHA-1, saying how to set it. With
-# RK_CERTIFICATE, a DER file under the app's root (rk_settings_app_path:
-# RK_ROOT, else the app this copy is vendored into, never the working
-# directory but in ReleaseKit's own checkout), it sets RK_RELEASE_SHA1 to its
-# SHA-1, and refuses an RK_RELEASE_SHA1 the app set beside it.
-# Usage: rk_require_pin <the caller's name, for its messages>
-rk_require_pin() {
-  local who="$1" certificate sha1 status=0
-  if [[ -n "${RK_CERTIFICATE:-}" ]]; then
-    certificate="$(rk_settings_app_path "$RK_CERTIFICATE")"
-    if [[ ! -f "$certificate" ]]; then
-      echo "$who: no signing identity is pinned: the certificate $RK_CERTIFICATE isn't there." >&2
-    elif sha1="$(rk_certificate_sha1 "$certificate")" || status=$?; [[ "$status" == 0 && -z "$sha1" || "$status" == 2 ]]; then
-      # The certificate is there and good: a new identity is no answer to this.
-      echo "$who: the SHA-1 of the certificate $RK_CERTIFICATE couldn't be worked out, so nothing was signed or checked against it. Run this again." >&2
-      exit 2
-    elif (( status != 0 )); then
-      echo "$who: the certificate $RK_CERTIFICATE isn't a DER certificate." >&2
-    elif [[ -n "${RK_RELEASE_SHA1:-}" && "$RK_RELEASE_SHA1" != "${rks_derived_pin:-}" ]]; then
-      echo "$who: the app sets both RK_CERTIFICATE ($RK_CERTIFICATE) and RK_RELEASE_SHA1 ($RK_RELEASE_SHA1): keep RK_CERTIFICATE alone, whose SHA-1 is the pin." >&2
-      exit 2
-    else
-      RK_RELEASE_SHA1="$sha1" rks_derived_pin="$sha1"
-      return 0
-    fi
-    echo "  Run bin/signing-identity create the first time, which writes it, or extract it from anything a release signed (README.md, \"Adopting ReleaseKit\", step 10); commit it." >&2
-    exit 2
-  fi
-  [[ "${RK_RELEASE_SHA1:-}" =~ ^[0-9A-F]{40}$ ]] && return 0
-  if [[ -z "${RK_RELEASE_SHA1:-}" ]]; then
-    echo "$who: no signing identity is pinned: $RK_PIN_WHERE is empty." >&2
-  else
-    echo "$who: $RK_PIN_WHERE is not a SHA-1 in upper case without colons." >&2
-  fi
-  echo "  Run bin/signing-identity show (create, the first time), then pin what it prints, in a commit." >&2
-  exit 2
+# Once the key is gone, with Ctrl-C back, so that a report that hangs can be stopped.
+# Usage: rkse_report SIGNING signed|failed [MESSAGE]
+rkse_report() {
+  trap - INT TERM HUP
+  rk_signing_done "$@"
 }

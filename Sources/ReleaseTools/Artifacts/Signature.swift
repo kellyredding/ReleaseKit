@@ -79,7 +79,8 @@ struct SignatureRules {
         return rest[rest.index(after: rest.startIndex)..<end].split(separator: ",").map(String.init)
     }
 
-    private func certificate(of path: String, label: String) throws -> String {
+    /// The SHA-1 of the certificate the signature at PATH is by.
+    func certificate(of path: String, label: String) throws -> String {
         var template = Array("\(world.setting("TMPDIR") ?? "/tmp")/releasekit-certs.XXXXXX".utf8CString)
         guard let made = mkdtemp(&template) else { throw Stop("no folder could be made under TMPDIR") }
         let folder = String(cString: made)

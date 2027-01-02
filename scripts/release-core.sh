@@ -108,14 +108,5 @@ rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/release: %s\n' "$*" >&2; exit 1; }
 rk_usage_die() { echo "bin/release: $*" >&2; exit 2; }
 
-# What signing needs and the pin it is held to, its values left in this shell.
-# shellcheck disable=SC2329 # the program asks for it by name
-rkr_signing_ready() {
-  # shellcheck source=SCRIPTDIR/signing-env.sh
-  . "$rkr_dir/signing-env.sh"
-  rk_require_signing_env bin/release
-  rk_require_pin bin/release
-}
-
 set -euo pipefail
 rk_app_half bin/release "${rkr_dir%/*}" release "${rkr_dir%/*}" "$RK_ROOT" "$@"

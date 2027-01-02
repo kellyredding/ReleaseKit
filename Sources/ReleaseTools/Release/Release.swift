@@ -5,6 +5,7 @@ import Foundation
 protocol AppShell: AnyObject {
     func values(_ names: [String]) throws -> [String: String]
     func set(_ name: String, _ value: String, exported: Bool) throws
+    func unset(_ name: String) throws
     func defines(_ hook: String) throws -> Bool
     func run(_ hook: String, _ arguments: [String], _ place: AppHalf.Place, input: AppHalf.Stream, output: AppHalf.Stream, errors: AppHalf.Stream) throws -> Int32
     /// Whether a hook has ended that shell, by an exit or a failure in it.
@@ -172,7 +173,7 @@ final class Release {
     private func read() throws {
         try readAgain()
         for (name, value) in try usage({ try InstallerHalf.taken(root, here: settings, who: "bin/release", home: world.environment["HOME"]) }) { try set(name, value) }
-        // So signing-env.sh, asked later, doesn't read that file again.
+        // So nothing asked later reads that file for them again.
         try shell.set("rk_settings_shared_root", root, exported: false)
         for name in ["RK_TOOL", "RK_REPO", "RK_ASSET", "RK_IDENTITY", "RK_BINARY_ID_PREFIX", "RK_MIN_MACOS"] where setting(name).isEmpty {
             throw Stop("the app sets no \(name)", status: 2)
@@ -391,9 +392,11 @@ final class Release {
     /// The one place a release asks signing: whether its settings are all there, and its pin, left in
     /// RK_RELEASE_SHA1 with where the app keeps it in RK_PIN_WHERE. bin/package does the signing itself.
     private func readySigning() throws {
-        let status = try shell.run("rkr_signing_ready", [], .shell, input: .own, output: .own, errors: .own)
-        guard status == 0, !shell.ended else { throw Self.ended(status == 0 ? 1 : status) }
+        let signing = try SigningSettings.read(shell, root: root, who: "bin/release", home: world.environment["HOME"])
+        _ = try signing.place(shell, who: "bin/release")
+        let pin = try signing.pin(folder: root)
         try readAgain()
+        try set("RK_RELEASE_SHA1", pin)
     }
 
     // MARK: - The archive, and the mark that one was checked

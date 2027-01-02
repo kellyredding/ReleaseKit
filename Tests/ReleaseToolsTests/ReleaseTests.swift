@@ -71,7 +71,7 @@ final class ReleaseTests: ToolsTestCase {
         // The approval first, the looks for private details before anything slow, and the archive's before it is unpacked.
         func at(_ words: String) -> Int { app.asked.firstIndex { $0.hasPrefix(words) } ?? -1 }
         let order = ["rk_approve", "git rev-parse --abbrev-ref", "git fetch", "gh auth", "bash /kit/scripts/vendor-check.sh disclosure", "bash scripts/check-disclosure.sh --release", "bash scripts/check-disclosure.sh --release tag-message",
-                     "gh release view", "bin/package --preflight", "rkr_signing_ready", "records", "bin/package --sign op", "bash scripts/check-disclosure.sh --archive", "tar", "rk_verify", "rk_description_preamble",
+                     "gh release view", "bin/package --preflight", "records", "bin/package --sign op", "bash scripts/check-disclosure.sh --archive", "tar", "rk_verify", "rk_description_preamble",
                      "bash scripts/check-disclosure.sh --release release-description"].map(at)
         XCTAssertTrue(order == order.sorted() && !order.contains(-1), "\(app.asked)")
         XCTAssertTrue(app.did("bin/package --sign op --out") && app.asked.contains { $0.hasSuffix(" run 0 \(Made.head)") })
@@ -344,8 +344,10 @@ final class ReleaseTests: ToolsTestCase {
         try stops("bin/release: the 1Password CLI (op) is not installed.\n") { $0.missing = ["op"] }
         try stops("bin/release: 'make' is not installed.\n") { $0.missing = ["make"] }
         try stops("bin/release: the Makefile has no install-test target, which every release runs on its signed archive before the tag.") { $0.missing = ["install-test"] }
-        // What signing says of its settings is its own, and its status too.
-        try stops("SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set\n", status: 2) { app in app.hooks["rkr_signing_ready"] = { [unowned app] _ in app.ends(2, "bin/release: SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set\n") } }
+        // What signing needs, with its own status: where the identity is, and the pin.
+        try stops("bin/release: SAMPLE_ACCOUNT is not set. Set it in your shell profile", status: 2) { $0.values["SAMPLE_ACCOUNT"] = nil }
+        try stops("bin/release: SAMPLE_ITEM must be a 1Password item, op://VAULT/ITEM, with no field:\n", status: 2) { $0.values["SAMPLE_ITEM"] = "Item" }
+        try stops("bin/release: no signing identity is pinned: RK_RELEASE_SHA1 in bin/lib/app.sh is empty.\n", status: 2) { $0.values["RK_RELEASE_SHA1"] = "" }
         XCTAssertFalse(app.did("records") || app.did("bin/package --sign"))
     }
 

@@ -31,7 +31,7 @@ public struct Command {
             return GitHook(settings: settings, world: world, say: { write($0 + "\n", to: 2) }, hand: { write($0, to: 1) })
                 .run(Array(arguments.dropFirst()))
         },
-    ] + runners + checks + packaging + releasing
+    ] + runners + checks + packaging + releasing + signing
 
     /// The program itself. Usage: the words it was started with, its own name first
     public static func main(_ words: [String]) -> Int32 {

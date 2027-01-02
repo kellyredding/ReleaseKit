@@ -454,7 +454,7 @@ final class PackageRunTests: KitTestCase {
         for (tool, lines) in [
             ("op", ["echo \"${OP_SAYS:-[ERROR] not yet}\" >&2", "[ -n \"${OP_GIVES:-}\" ] || exit 1", "while [ $# -gt 0 ]; do [ \"$1\" != --out-file ] || { echo p12 >\"$2\"; exit; }; shift; done", "echo password"]),
             ("security", ["case \"$1\" in -i) read -r line; echo \"${line%% *}\" >>\"$R/security\" ;; list-keychains) [ $# -gt 3 ] || echo \"    \\\"$R/case\\\"\" ;;", "find-identity) echo \"  1) ${FOUND:-\(pin)} \\\"Sample Signing\\\"\" ;; esac"]),
-            ("codesign", ["words=()", "while [ $# -gt 0 ]; do case \"$1\" in --keychain) shift ;; --sign) words+=(--sign -); shift ;; *) words+=(\"$1\") ;; esac; shift; done",
+            ("codesign", ["[ -n \"${SIGNED_BY:-}\" ] || SIGNED_BY=\"sample-tool's stand-in certificate\"", "case \"$*\" in *--extract-certificates=cert*) printf %s \"$SIGNED_BY\" >cert0; exit ;; esac", "words=()", "while [ $# -gt 0 ]; do case \"$1\" in --keychain) shift ;; --sign) words+=(--sign -); shift ;; *) words+=(\"$1\") ;; esac; shift; done",
                           "/usr/bin/codesign \"${words[@]}\" || exit", "case \"${words[0]}\" in -dv) echo 'Authority=Sample Signing' >&2 ;; esac"]),
         ] {
             try write("\(folder)/tools/\(tool)", (["#!/bin/bash"] + lines).joined(separator: "\n"))
@@ -493,6 +493,14 @@ final class PackageRunTests: KitTestCase {
         try says("package-installed-key-source", "", "--local --sign op", installed)
         XCTAssertEqual(read("security"), "\"create-keychain\"\n\"unlock-keychain\"\n\"import\"\n\"set-key-partition-list\"\n")
         XCTAssertTrue(try manifest().contains("\n  \"signing\": \"op\",\n  \"certificate_sha1\": \"\(pin)\",\n"))
+        // A signature by another certificate never ships, and one the app pins anew as it is built is never signed with.
+        for (lines, more, says) in [("", ["SIGNED_BY": "another"], "sign.sh: sample-tool is signed by certificate \(Checksum.sha1(Bytes("another".utf8))), not the pinned \(pin)\n"),
+                                    ("RK_RELEASE_SHA1= RK_CERTIFICATE=release.der\nduring() { cp \"$R/other.der\" \"$RK_ROOT/release.der\"; }\n", [:], "nothing was signed.\n")] {
+            try write("\(app.root)/release.der", bytes: try Self.certificate("one"))
+            try write("\(folder)/other.der", bytes: try Self.certificate("other"))
+            let refused = try packages(half + lines, ["--local", "--sign", "op"], release.merging(installed) { $1 }.merging(more) { $1 })
+            XCTAssertTrue(refused.status != 0 && refused.err.contains(says) && refused.err.hasSuffix("bin/package: signing failed\n") && !exists("dist/sample-tool.tar.gz"), refused.all)
+        }
         try installs("")
         try says("package-installed-key-source-old", "", "--local --sign op", installed.merging(["OP_GIVES": "1", "OP_SAYS": " "]) { $1 })
         unlink("\(folder)/tools/op")

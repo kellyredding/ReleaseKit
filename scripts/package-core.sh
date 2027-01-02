@@ -185,7 +185,6 @@ rk_gate_check() {
 
 # --- What the program asks for ------------------------------------------------
 
-rkp_has() { command -v "$1" >/dev/null; }
 rkp_preflight() { cd "$1"; rk_preflight; }
 # What rk_build prints goes to FILE. Usage: rkp_build FILE
 rkp_build() { rk_build >"$1"; }
@@ -194,25 +193,6 @@ rkp_after_build() {
   export RK_UPDATE_BUILT="$1"
   shift
   rk_after_build "$@"
-}
-
-# Signing, which is shell still, each asked by PackageSigning alone. The names
-# signing-env.sh reads are the app's, and what it loads stays in this shell, a
-# key source's hooks among it.
-# shellcheck source=SCRIPTDIR/signing-env.sh
-rkp_sign_env() { . "$rkp_dir/signing-env.sh"; }
-# An installed key source, loaded; whether there is one is no failure.
-rkp_sign_load() { rk_key_source_load || true; }
-# Whether a key source could take this signing now.
-rkp_sign_can_take() { rk_key_source_can_take "$RK_SIGNING_NAME"; }
-# Each exits 2, saying what is missing.
-rkp_sign_settings() { rk_require_signing_env bin/package; }
-rkp_sign_pin() { rk_require_pin bin/package; }
-# Usage: rkp_sign op|adhoc ARTIFACT...
-rkp_sign() {
-  # shellcheck source=SCRIPTDIR/sign.sh
-  . "$rkp_dir/sign.sh"
-  rk_sign "$@"
 }
 
 rk_app_half bin/package "${rkp_dir%/scripts}" package "${rkp_dir%/scripts}" "$RK_ROOT" "$PPID" "$@"

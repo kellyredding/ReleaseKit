@@ -101,7 +101,7 @@ final class Package {
         if !words.local, !began.isClean { throw Stop("the working tree has changes. Commit them, or use --local.") }
         let gates = try gates(began, later: gatesLater)
 
-        let signing = PackageSigning(half: half)
+        let signing = PackageSigning(half: half, scripts: "\(kit)/scripts", root: root, world: world)
         let sign = try signing.settle(words: words, localSign: choices[.local_sign], pinned: installerPins())
         guard let version = (try? Files.read("\(root)/VERSION")).map({ RawText.decode($0).filter { !$0.isWhitespace } }),
               let commit = world.git(root, [:]).lines(["rev-parse", "--short=12", began.commit])?.first, !commit.isEmpty else { throw Stop("the app's VERSION or its commit couldn't be read") }
@@ -122,7 +122,7 @@ final class Package {
         let from = "\(commit)\(dirty ? ", uncommitted changes" : "")"
 
         Self.say("Signing \(settings.progressLabel) (\(sign.mode))")
-        try signing.sign(staged.artifacts, mode: sign.mode, what: "\(settings.name) \(version) (\(from))")
+        try signing.sign(staged.artifacts, sign, what: "\(settings.name) \(version) (\(from))")
         let manifest = try manifest(staged, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign, fields: fields)
         try writeArchive(staged, manifest, version: version)
         Self.packaged = true

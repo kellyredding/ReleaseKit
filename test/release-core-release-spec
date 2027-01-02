@@ -9,7 +9,9 @@
 # nothing else but the system's and Xcode's own, and HOME is a sandbox, so no
 # case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "${0%/*}" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-release-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh

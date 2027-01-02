@@ -6,21 +6,18 @@
 # from the script as it is, and asked with no program to be found, so an answer
 # is bash's own; then what bash leaves to sed: text that isn't plain, and a file
 # that can't be read, which is never taken for one with nothing in it. Each in a
-# fork of the half that is its bash, /bin/bash or the one running this.
+# fork of this shell, /bin/bash.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
+# Under /bin/bash, forks and all: it runs an app's installer where Homebrew isn't yet.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-reads-spec.XXXXXX")"
 trap 'chmod -R u+rwx "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves install-core-reads-spec
-rkt_half_setup
 
 # Each function as install-core.sh has it, to its } in the first column.
 core="$(<"$rkt_root/scripts/install-core.sh")" close=$'\n}\n'
@@ -59,9 +56,8 @@ reads() {
 }
 
 export LC_ALL=en_US.UTF-8
-for shell in "${rkt_shells[@]}"; do
-  rkt_check "...in a fork of that bash" test "$BASH" -ef "$shell"
-  echo "install-core.sh, a manifest's fields, in bash alone ($shell)"
+  rkt_check "...in a fork of that bash" test "$BASH" -ef /bin/bash
+  echo "install-core.sh, a manifest's fields, in bash alone"
   finds=/nowhere
   reads "as bin/package writes it" 1.2.3 '  "version": "1.2.3",'
   reads "with no quotes, a number or a word" true '  "version": true,'
@@ -87,14 +83,14 @@ for shell in "${rkt_shells[@]}"; do
   asked 'rki_manifest_field version "$1"' "$m"
   rkt_check "a long one: left to sed, which isn't to be found here" eval '[[ "$said" == *sed* && "$ended" != 0 ]]'
 
-  echo "install-core.sh, the bundles a manifest lists, in bash alone ($shell)"
+  echo "install-core.sh, the bundles a manifest lists, in bash alone"
   printf '{\n  "bundles": [\n    %s,\n    %s,\n    %s\n  ]\n}\n' '{"name": "A.app", "version": "1"}' '{"name": "B C.app"}' '{"name": "D.app' >"$m"
   says "each, in order, one with a space, and none from a line cut short" $'A.app\nB C.app' 'rki_manifest_bundles "$1"' "$m"
   printf '{\n  "version": "1"\n}\n' >"$m"
   says "none listed" "" 'rki_manifest_bundles "$1"' "$m"
 
   # Where plutil takes it: what the doctor judges is install-core-record-spec's.
-  echo "install-core.sh, whether a record is one, in bash alone ($shell)"
+  echo "install-core.sh, whether a record is one, in bash alone"
   # Usage: judged WHAT 0|1 LINE: one with LINE in it is a record, or isn't
   judged() {
     printf '{\n  "version": "1.2.3",\n%s\n}\n' "$3" >"$m"
@@ -108,7 +104,7 @@ for shell in "${rkt_shells[@]}"; do
   judged "a word left by taking another out of it" 1 '  "a": nfalseull'
   judged "a word split by a string, which is out first" 0 '  "a": tr"b"ue'
 
-  echo "install-core.sh, who signed a program, in bash alone ($shell)"
+  echo "install-core.sh, who signed a program, in bash alone"
   # Usage: signed WHAT ANSWER SHOWN: what codesign shows
   signed() { says "$1" "$2" 'shown="$1"; codesign() { printf "%s\n" "$shown" >&2; }; rki_signer_of a-program' "$3"; }
   signed "the first of its authorities" "Example Signing" $'Executable=/x\nAuthority=Example Signing\nAuthority=Example Root\nTeamIdentifier=not set'
@@ -119,12 +115,12 @@ for shell in "${rkt_shells[@]}"; do
   asked 'codesign() { echo "Authority=Example Signing"; return 3; }; rki_signer_of a-program'
   rkt_check "a codesign that fails: fails as it did, naming no one" test "$said/$ended" = /3
 
-  echo "install-core.sh, the folder a path is in, in bash alone ($shell)"
+  echo "install-core.sh, the folder a path is in, in bash alone"
   for pair in "/a/b|/a" "/a/b/|/a" "/a//b//|/a" "/a|/" "/|/" "//a|/" "a|." "a/|." "a/b|a" "/a b/*|/a b" "/a/b/..|/a/b"; do
     says "${pair%|*}: ${pair#*|}, as dirname says" "${pair#*|}" 'rki_above "$1"; echo "$rki_up"' "${pair%|*}"
   done
 
-  echo "install-core.sh, whether anything is at a path, in bash alone ($shell)"
+  echo "install-core.sh, whether anything is at a path, in bash alone"
   at="$rkt_tmp/at"
   mkdir -p "$at/folder" "$at/locked"
   : >"$at/file"
@@ -138,7 +134,7 @@ for shell in "${rkt_shells[@]}"; do
   done
   chmod 755 "$at/locked"
 
-  echo "install-core.sh, what bash leaves to sed ($shell)"
+  echo "install-core.sh, what bash leaves to sed"
   finds=/usr/bin:/bin
   reads "a letter that isn't ASCII" café $'  "version": "caf\303\251",'
   reads "a tab" $'a\tb' $'  "version": "a\tb",'
@@ -166,6 +162,5 @@ for shell in "${rkt_shells[@]}"; do
   says "the same file, read: nothing, and well" "" 'rki_manifest_field signing "$1"' "$m"
   asked 'ulimit -n 3; rki_manifest_field signing "$1"' "$m"
   rkt_check "no file left to open: fails" test "$ended" != 0
-done
 
 rkt_done install-core-reads-spec

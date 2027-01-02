@@ -5,9 +5,9 @@
 # Which installs keep one, push one out or leave both; going back, forward and
 # back again; an install that fails; packages kept by hand; an installer that
 # keeps nothing in between; another install running; no room; and the names an
-# app can't list. Every installer runs under /bin/bash and the bash running this,
-# its tools as functions (lib/in-shell.sh), in a fork of the half that is that
-# bash (lib/in-fork.sh), but for the one piped in, which every real tool serves.
+# app can't list. Every installer runs under /bin/bash with its tools as functions
+# (lib/in-shell.sh), in a fork of this shell (lib/in-fork.sh), but for the one
+# piped in, which every real tool serves.
 # An install stopped partway, or beside another at each step, is
 # install-core-stopped-spec's. The setup is lib/install-core-setup.sh.
 set -euo pipefail
@@ -15,16 +15,13 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
+# Under /bin/bash, forks and all: it runs an app's installer where Homebrew isn't yet.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-keeps-spec.XXXXXX")"
 # `command`, since the function ends this shell when the file tools have ended.
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves install-core-keeps-spec
-rkt_half_setup
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 rkt_in_shell_start
@@ -91,7 +88,7 @@ heard() {
 
 # Usage: fresh NAME [HOME]: a HOME of its own, nothing installed, or as HOME is.
 fresh() {
-  h="$rkt_tmp/home-$label-$1"
+  h="$rkt_tmp/home-$1"
   if [ $# = 1 ]; then mkdir -p "$h"; else cp -R "$2" "$h"; fi
   # shellcheck disable=SC2034 # read by packages
   kept="$h/.example-tool/packages"
@@ -159,11 +156,10 @@ another_runs() {
 ran_out() { wait "$another"; rm -f "${rkt_tmp:?}/two"; }
 let_go() { echo end >&16; heard gone; ran_out; }
 
-for shell in "${rkt_shells[@]}"; do
-  label="${shell//\//-}"
+  shell=/bin/bash
   # Homes the cases begin from: aaa installed, and bbb over it.
-  one="$rkt_tmp/one-$label" two="$rkt_tmp/two-$label"
-  echo "install-core.sh, the packages it keeps ($shell)"
+  one="$rkt_tmp/one-home" two="$rkt_tmp/two-home"
+  echo "install-core.sh, the packages it keeps"
 
   fresh first
   takes aaa
@@ -192,7 +188,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "one commit with changes, packaged twice: two builds, and the line says there are changes" \
     eval 'offers "$(way_back previous "ddd, uncommitted changes")" && holding "installed=ddd-2 previous=ddd-1" ddd-2'
 
-  echo "install-core.sh, going back ($shell)"
+  echo "install-core.sh, going back"
 
   fresh back "$two"
   watching='rk_before_record() { rkt_tool listed "%N %i %Fm %z %Lp" "$RK_ROOT_DIR/packages/previous" >"$HOME/seen"; }'
@@ -225,7 +221,7 @@ for shell in "${rkt_shells[@]}"; do
   pasted "$(way_back previous aaa)"
   rkt_check "...and the older one's own, kept beside it, takes it" eval 'offers "$(way_back previous ggg)" && holding "installed=aaa previous=ggg" aaa'
 
-  echo "install-core.sh, packages signed ad hoc, and releases ($shell)"
+  echo "install-core.sh, packages signed ad hoc, and releases"
 
   fresh adhoc
   takes eee
@@ -258,7 +254,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "a release of the very commit installed: the older one stays the way back" \
     eval 'offers "$(way_back previous aaa)" && holding "installed=bbb previous=aaa" bbb-again'
 
-  echo "install-core.sh, an install that fails ($shell)"
+  echo "install-core.sh, an install that fails"
 
   fresh fails
   : >"$h/fail"
@@ -287,7 +283,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "a record that can't be written: the package not installed isn't left there" \
     eval 'test "$rkt_status" != 0 && test "$(last_line)" = "$(way_back installed bbb)" && test "$(packages)" = installed=bbb'
 
-  echo "install-core.sh, a package that can't be kept ($shell)"
+  echo "install-core.sh, a package that can't be kept"
 
   fresh full-disk "$two"
   stand_ins="$full_disk"
@@ -317,7 +313,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "something else where the folder goes: left as it is, and said" \
     eval 'test "$rkt_status" = 0 && rkt_says "$couldnt" && rkt_not_says "To go back" && test "$(<"$kept")" = "a file of theirs"'
 
-  echo "install-core.sh, an installer that keeps nothing in between ($shell)"
+  echo "install-core.sh, an installer that keeps nothing in between"
 
   fresh older "$two"
   older_takes ccc
@@ -337,7 +333,7 @@ for shell in "${rkt_shells[@]}"; do
   runs "$kept/previous/install.sh" --from "$kept/previous/$asset" --no-register
   rkt_check "...and once it goes through, the one it wasn't replacing is gone" eval 'offers_none && holding "installed=aaa" aaa'
 
-  echo "install-core.sh, while another install runs ($shell)"
+  echo "install-core.sh, while another install runs"
 
   fresh another "$two"
   another_runs
@@ -386,7 +382,7 @@ for shell in "${rkt_shells[@]}"; do
   echo end >&16
   heard gone
 
-  echo "install-core.sh, packages kept by hand ($shell)"
+  echo "install-core.sh, packages kept by hand"
 
   fresh by-hand "$one"
   rm -rf "${kept:?}"
@@ -491,7 +487,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "a link in installed/'s place, to the very package installed: moved aside, never offered as the installer's own" \
     eval 'offers_none && holding "by-hand-1=aaa installed=bbb" bbb'
 
-  echo "install-core.sh, where it is kept ($shell)"
+  echo "install-core.sh, where it is kept"
 
   spaced='RK_ROOT_DIR="$HOME/Example Tool"'
   build hhh signed "$spaced"
@@ -538,6 +534,5 @@ for shell in "${rkt_shells[@]}"; do
       eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" \
         && rkt_says "(bin/ itself, a binary'"'"'s or helper'"'"'s, packages/, the record or an installed path), not $bad"'
   done
-done
 
 rkt_done install-core-keeps-spec

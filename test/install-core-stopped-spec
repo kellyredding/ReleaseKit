@@ -5,25 +5,21 @@
 # install finishes what was left, one build behind the other, and offers the
 # right one. Then two installs at once, the second run whole at each of those
 # steps of the first. RKT_EVERY_STEP=1 stops at every command there instead.
-# Every installer runs under /bin/bash and the bash running this, its tools as
-# functions (lib/in-shell.sh), each in a fork of the half that is that bash
-# (lib/in-fork.sh), since this spec alone is hundreds of installs, but for one a
-# TERM ends, whose exit trap a fork wouldn't run. The setup is
-# lib/install-core-setup.sh.
+# Every installer runs under /bin/bash with its tools as functions
+# (lib/in-shell.sh), each in a fork of this shell (lib/in-fork.sh), since this
+# spec alone is hundreds of installs, but for one a TERM ends, whose exit trap a
+# fork wouldn't run. The setup is lib/install-core-setup.sh.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
+# Under /bin/bash, forks and all: it runs an app's installer where Homebrew isn't yet.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-stopped-spec.XXXXXX")"
 # `command`, since the function ends this shell when the file tools have ended.
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves install-core-stopped-spec
-rkt_half_setup
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 rkt_in_shell_start
@@ -306,15 +302,15 @@ overlapped() {
   echo "        another install at each of $steps steps"
 }
 
-for shell in "${rkt_shells[@]}"; do
-  echo "install-core.sh, stopped while it keeps a package ($shell)"
+  shell=/bin/bash
+  echo "install-core.sh, stopped while it keeps a package"
   rkt_check "...each installer a fork of that bash" test "$BASH" -ef "$shell"
-  template="$rkt_tmp/template-${shell//\//-}"
+  template="$rkt_tmp/template"
   h="$template/home"
   mkdir -p "$h"
   takes aaa
   takes bbb
-  run="$rkt_tmp/run-${shell//\//-}"
+  run="$rkt_tmp/run"
   h="$run/home"
   kept="$h/.example-tool/packages"
   stopped KILL ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
@@ -363,6 +359,5 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "...one begun within the other and ended after it" held
   overlapped halfway "$kept/previous/install.sh" --from "$kept/previous/$asset"
   rkt_check "...within one going back" held
-done
 
 rkt_done install-core-stopped-spec

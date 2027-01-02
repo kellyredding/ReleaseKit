@@ -267,6 +267,12 @@ final class ReleaseRunTests: KitTestCase {
         XCTAssertEqual(try release("--fresh", word[0], word[1], word[2], more: ["GATE_FAILS": "1"]), 1)
         XCTAssertTrue(said.contains("spec-check FAILED"), said)
         try stops("==> Running every check side by side: make spec-check\n", status: 4, ["KEY_STATUS": "4"])
+        // What make says of the gates lost on the way, which is never taken for nothing to say.
+        try write("\(folder)/tools/make", "#!/bin/bash", "[ \"${!#}\" != releasekit-gate-why ] || { rm -f \"${RK_GATE_WHY:?}\"; exit 0; }", "exec \(try XCTUnwrap(Programs.find("make", path: Repo.path))) \"$@\"")
+        chmod("\(folder)/tools/make", 0o755)
+        try stops("bin/release: make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged.\n")
+        XCTAssertFalse(said.contains("==> Running"), said)
+        unlink("\(folder)/tools/make")
         // make can't say which gates a full check holds; and one that fails, its own lines the last.
         try stops("bin/release: make couldn't say which gates a full check holds, so nothing was packaged or signed.", ["RK_TEST_LIMIT": "900"])
         try stops("anything is signed: no full check is recorded on this same tree, for make check. This takes minutes.\nfull check: one\nfull check: FAILED\n", ["LISTS": "1"])

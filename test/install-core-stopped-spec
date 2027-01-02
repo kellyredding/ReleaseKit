@@ -317,6 +317,24 @@ overlapped() {
   rkt_check "a third build, killed at every step: both kept ones whole, and the next install finishes" held
   stopped TERM ccc "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
   rkt_check "...ended by a TERM at every step" held
+  # One that comes while the record is moved into place is heeded right after, between two
+  # steps, and the package is the record's by then.
+  {
+    cat "$signed"
+    declare -f rkt_kill
+    # shellcheck disable=SC2016 # expanded by the installer's bash
+    echo 'mv() { rkt_does mv "$@"; case "${!#}" in */installed-manifest.json) rkt_kill TERM "$$" ;; esac; }'
+  } >"$rkt_tmp/recorded-anew.sh"
+  afresh 0
+  runs_by=rkt_in_new_shell
+  here_runs "$rkt_tmp/recorded-anew.sh" "$builds/ccc/install.sh" --from "$builds/ccc/$asset"
+  runs_by=rkt_in_shell
+  # shellcheck disable=SC2034 # read in the eval'd check
+  left="$rkt_status $(recorded ccc && echo recorded) $(packages)"
+  takes ddd
+  # shellcheck disable=SC2016 # expanded by rkt_check's eval
+  rkt_check "...and by one as its record is written: its package stays, and is the way back from the next" \
+    eval 'test "$left" = "143 recorded installed=bbb previous=aaa .next=ccc" && rkt_says "$(way_back previous ccc)" && holding "installed=ddd previous=ccc" ddd'
   stopped KILL aaa "$kept/previous/install.sh" --from "$kept/previous/$asset"
   rkt_check "going back, killed at every step" held
   stopped KILL bbb-again "$builds/bbb-again/install.sh" --from "$builds/bbb-again/$asset"

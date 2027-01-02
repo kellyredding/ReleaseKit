@@ -20,10 +20,28 @@ echo "release-core: the main binary's version, and fetch"
 
 # --- The main binary's version -------------------------------------------------
 
+# The ready app's archive, reused, its main binary a script that answers TEXT:
+# bin/package asks it for no version, so nothing need compile one that does. The
+# look in it for private details, which other specs hold, answers at once.
+cat >>"$rkt_tmp/answers.given" <<'EOF'
+bash() { case "$*" in *"check-disclosure.sh --archive "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
+EOF
+# Usage: tool_says TEXT
+tool_says() {
+  rm -rf "${rkt_tmp:?}/says"
+  mkdir -p "$rkt_tmp/says"
+  rkt_archive_back
+  tar -xzf "$app/dist/$RKT_ASSET" -C "$rkt_tmp/says"
+  printf '#!/bin/dash\necho "%s"\n' "$1" >"$rkt_tmp/says/sample-tool/bin/sample-tool"
+  repack "$rkt_tmp/says"
+}
+tool_says "sample-tool 9.9.9"
 refuses "the main binary at a version other than VERSION's" 1 "sample-tool reports 'sample-tool 9.9.9', not 'sample-tool 0.0.1'" \
-  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 9.9.9" bin/release --dry-run
+  "${signing[@]}" bin/release --dry-run
+tool_says "0.0.1"
 refuses "the main binary printing a bare version" 1 "sample-tool reports '0.0.1', not 'sample-tool 0.0.1'" \
-  "${signing[@]}" RKT_TOOL_SAYS="0.0.1" bin/release --dry-run
+  "${signing[@]}" bin/release --dry-run
+rm -rf "${app:?}/dist"
 
 # --- fetch=curl ----------------------------------------------------------------
 

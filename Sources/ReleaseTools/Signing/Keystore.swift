@@ -103,8 +103,12 @@ struct Keytool {
 struct KeystoreArtifacts {
     let paths: [String], root: String
 
-    /// Each of NAMED, whole, under ROOT, the app's folder.
-    init(_ named: [String], root: String) {
+    /// Each of NAMED, whole, under ROOT, the app's folder, whose own steps back (a script's folder and "..") are taken
+    /// first, as `cd` takes them: only one in what the app names is a way out of it.
+    init(_ named: [String], root given: String) {
+        var steps: [Substring] = []
+        for step in given.split(separator: "/") where step != "." { if step == ".." { _ = steps.popLast() } else { steps.append(step) } }
+        let root = "/\(steps.joined(separator: "/"))"
         self.root = root
         paths = named.map { path in
             var whole = path.hasPrefix("/") ? path : "\(root)/\(path)"

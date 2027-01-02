@@ -61,8 +61,10 @@ enum Programs {
         for end in holding { posix_spawn_file_actions_addinherit_np(&actions, end) }
         if let folder, posix_spawn_file_actions_addchdir_np(&actions, folder) != 0 { return nil }
 
-        var words: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map { strdup($0) } + [nil]
-        var settings: [UnsafeMutablePointer<CChar>?] = environment.map { $0.map { strdup("\($0.key)=\($0.value)") } + [nil] } ?? []
+        // Its own bytes, for a path or a password that is no UTF-8 (RawText).
+        func held(_ word: String) -> UnsafeMutablePointer<CChar>? { strdup(RawText.encode(word).map { CChar(bitPattern: $0) } + [0]) }
+        var words: [UnsafeMutablePointer<CChar>?] = ([path] + arguments).map(held) + [nil]
+        var settings: [UnsafeMutablePointer<CChar>?] = environment.map { $0.map { held("\($0.key)=\($0.value)") } + [nil] } ?? []
         defer { (words + settings).forEach { free($0) } }
         let started = Ending.shared.child { heeded in
             // Nothing else this holds open is the program's, nor is a signal this one heeds ignored there.

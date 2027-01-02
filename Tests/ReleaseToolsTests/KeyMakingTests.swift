@@ -47,7 +47,8 @@ final class KeyMakingTests: ToolsTestCase {
                 created = input.flatMap { OnePassword.json($0) as? [String: Any] }
                 attached = words.last.flatMap { try? Files.read($0.components(separatedBy: "[file]=").last!) }
                 if shown.isEmpty { shown = words.first { $0.hasPrefix("sha1[text]=") }.map { String($0.dropFirst(11)) } ?? "" }
-                return said(#"{"id": "item1", "vault": {"id": "Example","name": "Vault"}}"#)
+                // The password is in its answer, as it is in op's own.
+                return said(#"{"id": "item1", "vault": {"id": "Example","name": "Vault"}, "fields": [{"value": "\#(password)"}]}"#)
             case "read password": return said(password)
             case "read keystore.p12":
                 try? Data((attached ?? []) + (spoils ? Bytes("else".utf8) : [])).write(to: URL(fileURLWithPath: words[words.firstIndex(of: "--out-file")! + 1]))
@@ -271,6 +272,9 @@ final class KeyMakingTests: ToolsTestCase {
             vault.listed = Answer(out: Bytes(listed.utf8))
             XCTAssertEqual(try keystore(), 0, made.said)
         }
+        // And with none of what only a build needs.
+        for name in ["RK_KEYSTORE_FILE_VAR", "RK_KEYSTORE_PASSWORD_VAR", "RK_KEYSTORE_SIGNING_NAME", "RK_KEYSTORE_LABEL", "RK_KEYSTORE_CERT_SHA256"] { made.values[name] = nil }
+        XCTAssertEqual(try keystore(), 0, made.said)
         // Each step's own failure, and a key that isn't the one that was made.
         vault.fails = ["item template"]
         try refused("op couldn't get the Password template\n")
@@ -309,18 +313,18 @@ final class KeyMakingTests: ToolsTestCase {
     private var artifacts = ["out/app.apk"]
     /// What the build saw, and a run of it over an old build.
     private var built: [String] = []
-    private func builds(_ words: String..., over old: Bool = true, build: @escaping () throws -> Int32) throws -> Int32 {
+    private func builds(_ words: String..., over old: Bool = true, root: String? = nil, scripts: String? = nil, build: @escaping () throws -> Int32) throws -> Int32 {
         made.reset()
         built = []
         if old { try made.write(apk, "old") }
         made.hooks["rk_keystore_build"] = { _ in 99 }
         made.hooks["rkks_build"] = { [unowned self] words in
             built = words
-            XCTAssertTrue(made.values["TMPDIR"] == "\(made.folder)/tmp" && Files.isFile(words[1]) && !exists(apk))
+            XCTAssertTrue(["tmp", "\(made.folder)/tmp"].contains(made.values["TMPDIR"]) && words[1].hasPrefix("\(made.folder)/tmp/") && Files.isFile(words[1]) && !exists(apk), words[1])
             return try build()
         }
-        made.values["RK_ROOT"] = "\(made.folder)/app"
-        return try KeystoreBuild(who: "build", shell: made, scripts: "\(made.folder)/scripts", folder: made.folder, world: made.world, complain: made.complain, artifacts: { [artifacts] in artifacts }).run(words)
+        made.values["RK_ROOT"] = root ?? "\(made.folder)/app"
+        return try KeystoreBuild(who: "build", shell: made, scripts: scripts ?? "\(made.folder)/scripts", folder: made.folder, world: made.world, complain: made.complain, artifacts: { [artifacts] in artifacts }).run(words)
     }
     private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
     private func passes() throws -> Int32 { try made.write(apk, "new"); return 0 }
@@ -451,6 +455,63 @@ final class KeyMakingTests: ToolsTestCase {
         XCTAssertEqual(try builds { [self] in _ = try passes(); chmod("\(app)/out", 0o555); return 6 }, 6)
         XCTAssertEqual(made.said, "build: \(apk) couldn't be removed: don't install it.\n")
         chmod("\(app)/out", 0o755)
+    }
+
+    /// Whose files a build may take away, and by whose names it goes.
+    func testTheAppABuildIsOf() throws {
+        let app = "\(made.folder)/app", other = "\(made.folder)/other"
+        gives("local")
+        // A root with steps back in it, as a script finds it from its own folder, is the same one.
+        try FileManager.default.createDirectory(atPath: "\(app)/bin", withIntermediateDirectories: true)
+        for root in ["\(app)/bin/..", "\(app)/./bin/../", "\(app)//"] { XCTAssertEqual(try builds(root: root, build: passes), 0, "\(root): \(made.said)") }
+        XCTAssertEqual(try builds(root: "\(app)/bin/..", build: { 3 }), 3)
+        XCTAssertFalse(exists(apk))
+
+        // The build is given the key by a whole path, whatever TMPDIR is, as it may go to another folder first.
+        let here = FileManager.default.currentDirectoryPath
+        XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(made.folder))
+        defer { FileManager.default.changeCurrentDirectoryPath(here) }
+        made.values["TMPDIR"] = "tmp"
+        XCTAssertEqual(try builds(build: passes), 0, made.said)
+        made.values["TMPDIR"] = "\(made.folder)/tmp"
+
+        // The key's folder is the app's by its name, install.app.sh's where its script sets none.
+        let scripts = "\(app)/vendor/ReleaseKit/scripts"
+        func folder() -> String { ((built[1] as NSString).deletingLastPathComponent as NSString).lastPathComponent }
+        XCTAssertEqual(try builds(build: passes), 0)
+        XCTAssertTrue(folder().hasPrefix("sample-tool-keystore."), folder())
+        try made.write("\(app)/install.app.sh", "RK_TOOL=its-app RK_DISPLAY_NAME='Its App'\n")
+        made.values["rk_settings_shared_root"] = nil
+        XCTAssertEqual(try builds(scripts: scripts, build: passes), 2)
+        XCTAssertTrue(made.said.hasPrefix("build: RK_TOOL is 'sample-tool' in the app's settings but 'its-app' in install.app.sh") && !exists(apk) && built.isEmpty, made.said)
+        made.values.merge(["RK_TOOL": "", "RK_DISPLAY_NAME": "", "rk_settings_shared_root": ""]) { $1 }
+        XCTAssertEqual(try builds(root: "", scripts: scripts, build: passes), 0, made.said)
+        XCTAssertTrue(folder().hasPrefix("its-app-keystore.") && made.values["RK_DISPLAY_NAME"] == "Its App", folder())
+        unlink("\(app)/install.app.sh")
+        made.values.merge(["RK_TOOL": "", "rk_settings_shared_root": ""]) { $1 }
+        XCTAssertEqual(try builds(build: passes), 0, made.said)
+        XCTAssertTrue(folder().hasPrefix("releasekit-keystore."), folder())
+
+        // Two apps of one repository, whose copy of ReleaseKit is the same: neither's build is taken away for the other's.
+        let linked = "\(made.folder)/two", theirs = try made.write("\(other)/out/app.apk", "theirs"), own = try made.write("\(linked)/out/app.apk", "its own")
+        try FileManager.default.createDirectory(atPath: "\(linked)/vendor", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: "\(linked)/vendor/ReleaseKit", withDestinationPath: "\(made.folder)/shared")
+        XCTAssertEqual(try builds(root: other, scripts: "\(linked)/vendor/ReleaseKit/scripts", build: passes), 2)
+        XCTAssertEqual(made.said, "build: RK_ROOT is \(other), but this is the ReleaseKit of the app in \(linked), so nothing was signed: unset RK_ROOT.\n")
+        XCTAssertTrue(exists(theirs) && exists(own) && built.isEmpty)
+        made.values.merge(["RK_ROOT": other, "RK_TOOL": "sample-tool"]) { $1 }
+        made.reset()
+        XCTAssertEqual(try SigningIdentity(shell: made, scripts: "\(linked)/vendor/ReleaseKit/scripts", root: other, world: made.world, say: made.say, complain: made.complain).run(["pin"]), 2)
+        XCTAssertTrue(made.said.hasPrefix("bin/signing-identity: RK_ROOT is \(other), but this is") && made.printed.isEmpty, made.said)
+        made.reset()
+        XCTAssertEqual(try SigningIdentity(shell: made, scripts: "\(linked)/vendor/ReleaseKit/scripts", root: linked, world: made.world, say: made.say, complain: made.complain).run(["pin"]), 0, made.said)
+    }
+
+    /// A key source's password may be any bytes, and keytool takes it by its environment as it is.
+    func testAPasswordIsItsOwnBytes() throws {
+        let odd = Bytes([0x61, 0xE9, 0xFF, 0x20]), word = RawText.decode(odd)
+        let answer = try XCTUnwrap(Programs.run("/bin/sh", ["-c", "printf '%s|%s' \"$1\" \"$P\"", "_", word], environment: ["P": word]))
+        XCTAssertEqual(answer.out, odd + [0x7C] + odd)
     }
 
     func testWhatKeytoolSays() {

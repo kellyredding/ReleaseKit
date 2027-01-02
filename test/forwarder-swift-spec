@@ -53,6 +53,9 @@ build="$made_in/build"
 # The two programs, and what their builds were seen to do.
 made="$made_in/made"
 program="$made/example-tool"
+# Where the vendored forwarder test keeps the reader and stand-ins it builds, for
+# a run of this kit's (RK_SANDBOX): one folder with the forwarder-* specs'.
+tools="${TMPDIR:-/tmp}/releasekit-forwarder.$UID"
 # Sets rkt_kept to the name of the two builds of what is there now, with the
 # compiler $swift_said names.
 named() {
@@ -106,7 +109,7 @@ rkt_check "...and no lock file for it" test ! -e "$made/first-lock"
 }
 
 part_forwarder() {
-rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
+rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 RKT_FORWARDER_TOOLS="$tools" vendor/ReleaseKit/test/forwarder \
   --app "Example Tool" --doctor "$program"
 rkt_check "it passes the vendored forwarder test, every check but 9, the step after an update that the library has none of" \
   eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9 \
@@ -118,6 +121,8 @@ part_rest() {
 echo "ReleaseForward: what both fronts do"
 
 front_app "$program"
+# For the vendored test's two runs among them: the program's own get none of it.
+export RKT_FORWARDER_TOOLS="$tools"
 front_cases
 
 # Last, and in the folder the first build left, so what both need is built once:

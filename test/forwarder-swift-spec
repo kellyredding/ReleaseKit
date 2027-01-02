@@ -15,21 +15,33 @@
 # which starts a dozen programs more than this xargs does.
 set -euo pipefail
 here="$(cd "${0%/*}" && pwd)"
-# The vendoring is a fork's (lib/vendor-in-fork.sh), which /bin/bash alone can make.
-[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
-if [ -n "${1:-}" ]; then
-  # In the spec's own folder, which removes it.
-  rkt_tmp="$RKT_SWIFT_TMP/parts/$1"
-  trap rkt_exit_guard EXIT
-else
-  rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
-  rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
-  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-fi
+case "${1:-}" in
+  "")
+    rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
+    rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+    trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT ;;
+  # In the spec's own folder, which removes it. No trap: /bin/bash ends 0, not 1,
+  # a script with one that dies on an unset variable, and its status is all there is.
+  vendor) rkt_tmp="$RKT_SWIFT_TMP" ;;
+  *)
+    rkt_tmp="$RKT_SWIFT_TMP/parts/$1"
+    trap rkt_exit_guard EXIT ;;
+esac
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
 . "$here/lib/vendor-setup.sh"
+# The vendoring is a fork's (lib/vendor-in-fork.sh), which starts next to no
+# program and which /bin/bash alone can make: that much is run by it.
+if [ "${1:-}" = vendor ]; then
+  # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
+  . "$here/lib/vendor-in-fork.sh"
+  rkt_vendor_start
+  rkt_fresh_app "$rkt_tmp/app"
+  rkt_vendor "$rkt_tmp/app" v0.0.0
+  [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
+  exit "$rkt_status"
+fi
 # shellcheck source=SCRIPTDIR/lib/forwarder-front-cases.sh
 . "$here/lib/forwarder-front-cases.sh"
 # shellcheck source=SCRIPTDIR/lib/kept-build.sh
@@ -53,16 +65,7 @@ named() {
 first_build() {
 echo "ReleaseForward: an app built with it, from vendor/ReleaseKit"
 
-# In a shell of its own, which takes the file tools' functions with it.
-(
-  # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
-  . "$here/lib/vendor-in-fork.sh"
-  rkt_vendor_start
-  rkt_fresh_app "$app"
-  rkt_vendor "$app" v0.0.0
-  [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
-  exit "$rkt_status"
-)
+RKT_SWIFT_TMP="$rkt_tmp" RKT_SNAPSHOT_SHARED="$snapshot" /bin/bash "$here/forwarder-swift-spec" vendor
 mkdir -p "$app/tool/Sources/example-tool" "$rkt_tmp/parts/forwarder/tmp" "$rkt_tmp/parts/rest"
 cp "$here/fixtures/forwarder/forward.swift" "$app/tool/Sources/example-tool/main.swift"
 cat >"$app/tool/Package.swift" <<'EOF'

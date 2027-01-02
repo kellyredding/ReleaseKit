@@ -305,11 +305,11 @@ final class XcodeBuild {
         }
     }
 
-    /// The app at PATH out of Launch Services. It is handed no lock, which a process it left running would
-    /// hold over this very build.
+    /// The app at PATH out of Launch Services. It is handed no lock, nor anything of this build's to write to,
+    /// which a process it left running would hold over this very build.
     private func forget(_ path: String) {
         let tool = find("lsregister") ?? "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-        _ = world.start([tool, "-u", "\(here)/\(path)"])
+        _ = world.start([tool, "-u", "\(here)/\(path)"], out: .nowhere, errors: .nowhere)
     }
 
     /// A link at any folder a build writes in, or removes from, would lead it to another checkout's files, or

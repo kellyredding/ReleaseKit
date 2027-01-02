@@ -13,8 +13,10 @@ struct Answer {
 enum Programs {
     enum Input { case nothing, bytes(Bytes), own }
     enum Output {
-        /// Into the answer.
+        /// Into the answer, which is whole only once no one holds it open: not for one that may leave something
+        /// running.
         case back
+        case nowhere
         /// This program's own, the terminal say.
         case own
         case to(Int32)
@@ -65,6 +67,7 @@ enum Programs {
         for (end, number, pipe) in [(output, Int32(1), ends[out + 1]), (errors, 2, ends[said + 1])] {
             switch end {
             case .back: posix_spawn_file_actions_adddup2(&actions, pipe, number)
+            case .nowhere: posix_spawn_file_actions_addopen(&actions, number, "/dev/null", O_WRONLY, 0)
             case .own: posix_spawn_file_actions_addinherit_np(&actions, number)
             case .to(let other): posix_spawn_file_actions_adddup2(&actions, other, number)
             case .output: posix_spawn_file_actions_adddup2(&actions, 1, number)
@@ -130,6 +133,7 @@ enum Programs {
 
     /// Where PATH has NAME.
     static func find(_ name: String, path: String) -> String? {
-        path.split(separator: ":").map { "\($0)/\(name)" }.first { access($0, X_OK) == 0 }
+        // A folder may be entered, which X_OK says too.
+        path.split(separator: ":").map { "\($0)/\(name)" }.first(where: Files.isProgram)
     }
 }

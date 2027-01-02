@@ -181,11 +181,13 @@ final class XcodeAppTests: KitTestCase {
         let project = "{ objects = { P = { isa = PBXProject; mainGroup = M; }; M = { isa = PBXGroup; children = (); }; }; rootObject = P; }"
         for (tool, lines) in [
             ("xcodegen", ["at=.", "while [ $# -gt 0 ]; do case \"$1\" in --project) at=\"$2\" ;; esac; shift; done", "mkdir -p \"$at/ExampleApp.xcodeproj\"", "echo '\(project)' >\"$at/ExampleApp.xcodeproj/project.pbxproj\""]),
-            ("lsregister", ["echo \"lsregister $*\" >>\"$R/calls\""]),
+            ("lsregister", ["echo \"lsregister $*\" >>\"$R/calls\"", "[ -z \"${LEAVES:-}\" ] || { sleep 600 & echo $! >>\"$R/pids\"; }"]),
             ("xcodebuild", ["while [ $# -gt 0 ]; do case \"$1\" in -scheme) scheme=\"$2\" ;; -configuration) conf=\"$2\" ;; -derivedDataPath) at=\"$2\" ;; esac; shift; done",
+                            "[ -z \"${ARCHS:-}${XCODE_XCCONFIG_FILE:-}${RK_ROOT:-}${RK_ARCHS:-}\" ] || echo \"was given another's settings\" >>\"$R/calls\"",
                             "echo \"begins $scheme\" >>\"$R/calls\"", "mkdir -p \"$at/Logs\"; echo a >\"$at/Logs/a\"; place=\"$at/Build/Products/$conf\"",
                             "if [ \"$scheme\" = ExampleApp ]; then place=\"$place/Example Tool.app/Contents/MacOS\"; mkdir -p \"$place\"; echo '{ CFBundleExecutable = ExampleApp; }' >\"$place/../Info.plist\"; fi",
                             "mkdir -p \"$place\"; printf '#!/bin/bash\\necho \"$@\"\\n' >\"$place/$scheme\"; chmod +x \"$place/$scheme\"",
+                            "[ -z \"${SAVES:-}\" ] || env >\"$at/Build/saved\"",
                             "[ -z \"${HOLDS:-}\" ] || { echo $$ >>\"$R/pids\"; while [ ! -e \"$R/go\" ] && [ -d \"$R\" ]; do sleep 0.05; done; }", "echo \"ends $scheme\" >>\"$R/calls\""]),
         ] {
             try write("\(folder)/tools/\(tool)", (["#!/bin/bash"] + lines).joined(separator: "\n"))
@@ -195,7 +197,7 @@ final class XcodeAppTests: KitTestCase {
         settings["RK_CLEAN_KEEP"] = "R HOLDS"
     }
     private func builds(_ words: [String], name: String = "run", _ more: [String: String] = [:]) throws -> pid_t {
-        let script = "cd \"$1\" && shift && exec ../vendor/ReleaseKit/scripts/xcode-build \"$@\""
+        let script = "[ -z \"${TERMINAL:-}\" ] || exec 3>\"$R/terminal\"; cd \"$1\" && shift && exec ../vendor/ReleaseKit/scripts/xcode-build \"$@\""
         return try start(["/bin/bash", "-c", script, "_", app] + words, name: name, settings.merging(more) { $1 })
     }
     private let smoke = ["build", "--scheme", "Smoke", "--configuration", "Debug", "Smoke"], ofApp = ["build", "--app", "Example Tool", "--scheme", "ExampleApp", "--configuration", "Debug"]
@@ -203,13 +205,15 @@ final class XcodeAppTests: KitTestCase {
 
     func testOneBuildAtATimeInAFolder() throws {
         try standIns()
-        let first = try builds(ofApp, name: "first", ["HOLDS": "1"])
+        // Settings of a shell's that would change what is built reach no xcodebuild.
+        let first = try builds(ofApp, name: "first", ["HOLDS": "1", "ARCHS": "x86_64", "XCODE_XCCONFIG_FILE": "/nowhere", "RK_ROOT": "/nowhere", "RK_ARCHS": "ppc"])
         waitFor("pids")
         // One into a folder of its own goes by it, and one into the same waits, saying so, and touches nothing.
         XCTAssertEqual(wait(try builds(["build", "--scheme", "Smoke", "--configuration", "Release", "--folder", "beside", "Smoke"])), 0, read("run.err"))
-        let second = try builds(smoke + ["--run", "build/Build/Products/Debug/Smoke", "it ran"], name: "second")
+        let second = try builds(smoke + ["--run", "build/Build/Products/Debug/Smoke", "it ran"], name: "second", ["RK_PACKAGE_RUN": "one", "TERMINAL": "1"])
         waitFor("second.err")
         XCTAssertEqual(read("second.err"), waits)
+        XCTAssertEqual(read("terminal"), waits, "a package's log isn't shown, so its terminal is told too")
         XCTAssertEqual(read("calls"), "lsregister -u \(built)\nbegins ExampleApp\nbegins Smoke\nends Smoke\n")
         try write("\(folder)/go", "")
         XCTAssertEqual([wait(first), wait(second)], [0, 0], read("first.err") + read("second.err"))
@@ -221,9 +225,10 @@ final class XcodeAppTests: KitTestCase {
         unlink("\(folder)/pids")
         let held = try builds(["run", "--run", "bash", "-c", "echo $$ >>\"$R/pids\"; while [ ! -e \"$R/go\" ] && [ -d \"$R\" ]; do sleep 0.05; done; sleep 600 & echo $! >>\"$R/pids\"; exit 7"], name: "first")
         waitFor("pids")
-        let after = try builds(smoke, name: "second")
+        let after = try builds(smoke, name: "second", ["TERMINAL": "1"])
         waitFor("second.err")
         XCTAssertEqual(read("second.err"), waits)
+        XCTAssertEqual(read("terminal"), "", "a 3 that is no package's is a file of its own")
         XCTAssertTrue(Files.isThere("\(app)/build/Build/Products/Debug/Smoke"))
         try write("\(folder)/go", "")
         XCTAssertEqual([wait(held), wait(after)], [7, 0], read("second.err"))
@@ -232,6 +237,35 @@ final class XcodeAppTests: KitTestCase {
         let nested = try builds(smoke + ["--run", "../vendor/ReleaseKit/scripts/xcode-build"] + smoke)
         XCTAssertEqual(wait(nested), 1)
         XCTAssertEqual(read("run.err"), "couldn't lock build/.releasekit.lock for a build into ExampleApp/build: one that started it holds that until it ends (process \(nested)), so this would wait for ever\n")
+
+        // One whose project another build is writing looks at nothing until that is done.
+        unlink("\(folder)/calls")
+        let project = open("\(app)/build/.releasekit/project.lock", O_RDWR | O_CLOEXEC)
+        XCTAssertEqual(ftruncate(project, 0), 0)
+        XCTAssertEqual(flock(project, LOCK_EX), 0)
+        let writing = try builds(smoke)
+        waitFor("run.err")
+        XCTAssertEqual(read("run.err"), "Waiting for another build's project in this checkout\n")
+        XCTAssertFalse(exists("calls"))
+        close(project)
+        XCTAssertEqual(wait(writing), 0, read("run.err"))
+        XCTAssertEqual(read("calls"), "begins Smoke\nends Smoke\n")
+    }
+
+    /// Launch Services' own tool may leave a process running, which would hold what it was given open.
+    func testWhatLaunchServicesToolLeavesRunning() throws {
+        try standIns()
+        for _ in 1...2 { XCTAssertEqual(wait(try builds(ofApp, ["LEAVES": "1"])), 0, read("run.err")) }
+        XCTAssertGreaterThan(pids().filter { kill($0, 0) == 0 }.count, 1)
+    }
+
+    /// One that saves the environment it is given, should bin/clean-env be told to let a secret through.
+    func testABuildThatSavesASecret() throws {
+        try standIns()
+        XCTAssertEqual(wait(try builds(ofApp, ["SAVES": "1", "RK_CLEAN_KEEP": "R SAVES RELEASEKIT_PLANTED_VALUE"])), 1)
+        XCTAssertTrue(read("run.err").contains("holds the environment it was built in: build/Build/saved") || read("run.out").contains("saved-env: holds the environment it was built in: build/Build/saved"), read("run.out") + read("run.err"))
+        XCTAssertFalse((read("run.out") + read("run.err")).contains("planted-"))
+        XCTAssertFalse(Files.isThere(built))
     }
 
     func testABuildThatIsStopped() throws {

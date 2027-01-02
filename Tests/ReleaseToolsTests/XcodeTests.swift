@@ -270,6 +270,10 @@ final class XcodeTests: ToolsTestCase {
         XCTAssertEqual(RawText.decode(try Files.read(shown)), said)
         // A project with packages is lent gh's sign-in, and what it runs isn't.
         XCTAssertTrue(xcodebuild?.hasSuffix(" lent") == true && xcode.calls.contains("js-check . ../Kit"), "\(xcode.calls)")
+        // One named by its whole path is read too.
+        try write("\(app)/project.yml", "name: ExampleApp", "packages:", "  Kit:", "    path: \(repo)/Kit")
+        XCTAssertEqual(try builds(ofApp + ["Debug"]), 0, said)
+        XCTAssertTrue(xcode.calls.contains("js-check . \(repo)/Kit"), "\(xcode.calls)")
         try asBuilt()
         try resolves()
         func refused(_ path: String) -> String { "xcode-build: this builds from \(path), outside this repository, and a release, or a build signed ahead for one, takes nothing from there: no commit says what was in it." }

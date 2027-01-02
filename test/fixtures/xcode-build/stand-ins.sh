@@ -99,7 +99,8 @@ xcodebuild() (
     trap '' PIPE
     : >"$RKT_HELD"
     # In a program, not in this shell: the signal cases send it INT, TERM and HUP as it
-    # waits, and bash 5.3.9 is suspected of never ending a timed read a signal arrives in.
+    # waits, and bash 5.3.9 spins for good where a trap that starts during a timed read
+    # is still at work when the read's time is up, at the shell's next $( ).
     command /usr/bin/perl -e 'alarm 3600; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]' \
       "$RKT_RELEASE" "$RKT_CALLS" || true
   fi

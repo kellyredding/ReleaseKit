@@ -113,7 +113,7 @@ final class SettingsTests: ToolsTestCase {
         set -euo pipefail
         . "\(Self.root)/scripts/settings.sh"
         rk_program() { rk_program_at="\(Bundle(for: SettingsTests.self).bundleURL.deletingLastPathComponent().path)/releasekit"; }
-        printf '%s|' "$(rk_setting fetch "$1")" "$(rk_setting installer "$1")" "$(rk_archs_named x)"
+        printf '%s|' "$(rk_setting fetch "$1")" "$(rk_setting installer "$1")"
         rk_settings_check x "$1"
         rk_settings_shared x "$1"; printf '%s|' "$RK_TOOL"
         rk_install_app_pins x "$1"; printf '%s|%s|' "$rk_pin_sha1" "$rk_pin_certificate"
@@ -125,7 +125,7 @@ final class SettingsTests: ToolsTestCase {
             try write("\(root)/releasekit.conf", "fetch=curl")
             try write("\(root)/install.app.sh", "RK_TOOL='an app'", "RK_RELEASE_SHA1=ABC")
             let answer = try XCTUnwrap(Programs.run(bash, ["-c", script, "_", root], environment: ["PATH": "/usr/bin:/bin"]))
-            XCTAssertEqual(RawText.decode(answer.out), "curl|assembled|Apple Silicon|an app|ABC||2|2|2", bash + RawText.decode(answer.said))
+            XCTAssertEqual(RawText.decode(answer.out), "curl|assembled|an app|ABC||2|2|2", bash + RawText.decode(answer.said))
             for words in ["not a setting: fetch=no", "RK_TOOL is 'other'", "install.app.sh isn't there"] { XCTAssertTrue(RawText.decode(answer.said).contains("x: ") && RawText.decode(answer.said).contains(words), words) }
         }
     }

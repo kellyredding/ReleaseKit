@@ -1401,7 +1401,7 @@ says how in its README commit.
   `-resolvePackageDependencies`, `-list`, `-showdestinations` and `swift build
   --show-bin-path` save none. A form that reads a project is added to those
   only once measured so; the others it exempts (`-version`, `-license`) open
-  none. `test/build-lines-spec` has a case for each rule, and holds this
+  none. `BuildLinesTests` has a case for each rule, and holds this
   repository to it.
 - What a run makes to be installed is removed before anything in it can refuse,
   and again unless it finishes: `bin/package`'s archive and its checksum, but

@@ -95,7 +95,6 @@ enum SettingsCommand {
             case ("choice", 3):
                 guard let key = Choices.Key(rawValue: words[1]) else { return say([""]) }
                 return say([try Choices(at: words[2])[key]])
-            case ("archs", 3): return say([try Names.archs(words[2])])
             case ("certificate", 2):
                 guard Choices.isFile(words[1]) else { return 1 }
                 guard let bytes = try? Files.read(words[1]) else { return 2 }

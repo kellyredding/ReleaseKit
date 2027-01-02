@@ -20,6 +20,7 @@ extension Command {
         Command(name: "scripts-lint") { arguments, world in say(ScriptsLint(app: app(arguments), world: world).run()) },
         Command(name: "install-guard") { arguments, world in say(InstallGuard.run(arguments, world)) },
         Command(name: "git-credentials") { arguments, world in say(GitCredentials.run(arguments, world)) },
+        Command(name: "build-lines") { arguments, world in say(BuildLines.run(arguments, world)) },
         Command(name: "js-check") { arguments, world in say(JavaScriptCheck.run(arguments, world)) },
         Command(name: "sweep") { arguments, world in
             Ending.shared.command {

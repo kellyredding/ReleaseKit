@@ -35,17 +35,6 @@ rk_settings_ask() {
   [[ "$rkst_last" == end ]] || return "$rkst_last"
 }
 
-# The git hooks an app's .githooks/ holds (git_hooks=kit), on one line.
-rk_git_hooks() { echo "pre-commit commit-msg pre-merge-commit pre-push"; }
-
-# Each setting's name, one a line.
-rk_settings_known() { printf '%s\n' installer wrapped hardened_runtime fetch local_sign git_hooks main_commits; }
-
-# The architectures RK_ARCHS lists (default arm64) as people know them, joined
-# with "or"; 2, saying so, for a word that isn't arm64 or x86_64.
-# Usage: rk_archs_named WHO
-rk_archs_named() { rk_settings_ask archs "$1" "${RK_ARCHS:-arm64}" || return 2; printf '%s' "${rk_told[0]}"; }
-
 # The SHA-1 of the DER certificate FILE, upper case without colons. Returns 1,
 # printing nothing, when FILE isn't one, and 2 when its SHA-1 can't be had.
 # Usage: rk_certificate_sha1 FILE

@@ -339,7 +339,7 @@ final class ScriptsTests: XCTestCase {
         "test/make-file-spec", "test/keystore-spec",
         "test/install-core-stopped-spec",
         "test/install-core-repair-spec",
-        "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec",
+        "test/compat-install-spec", "test/sign-settings-spec",
         "test/in-shell-spec", "test/sign-keychain-spec",
         "test/forwarder-fails-spec",
         "test/install-core-keeps-spec",

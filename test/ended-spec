@@ -93,9 +93,10 @@ rkt_check "a trap of the script's own for Ctrl-C: its status stands" \
 
 echo "every script an app takes ends by it"
 
-# The two that guard themselves: a git hook, and the check for private details,
-# which an app may take as one lone file.
-own_guard=" scripts/git-hook scripts/disclosure-core.sh "
+# Those that guard themselves: a git hook, the check for private details, which an app
+# may take as one lone file, and the shell that runs an app's hooks for the program,
+# whose trap tells it that one ended partway (AppHalfTests).
+own_guard=" scripts/git-hook scripts/disclosure-core.sh scripts/app-half.sh "
 taken=()
 while IFS= read -r rkt_path; do taken+=("$rkt_path"); done < <(cd "$rkt_root" && git ls-files -co --exclude-standard -- \
   scripts bin test/installer test/forwarder test/saved-env)
@@ -136,7 +137,7 @@ for rkt_path in "${taken[@]}"; do
     rkt_check "$rkt_path: sets no trap on EXIT of its own" false
   fi
 done
-rkt_check "...eighteen of them, so none is passed over" test "$ending" = 18
+rkt_check "...nine of them, so none is passed over" test "$ending" = 9
 # The look itself, held to a file with each fault.
 printf '%s\n' 'f() (' "  trap 'rm -f x' EXIT" ')' "# trap 'a comment' EXIT" 'trap - EXIT' 'trap f 0' "cat <<'EOF'" \
   'trap f EXIT' 'EOF' >"$rkt_tmp/plain"

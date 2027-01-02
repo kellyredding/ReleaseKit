@@ -51,6 +51,8 @@ system=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH="$tools:$system"
 
 cp -R "$rkt_root/scripts" "$rkt_root/bin" "$rkt_root/releasekit.mk" "$app/vendor/ReleaseKit/"
+# The program's sources, so its scripts find the one this kit has built.
+ln -s "$rkt_root/Package.swift" "$rkt_root/Sources" "$app/vendor/ReleaseKit/"
 ln -s "$app/vendor/ReleaseKit/scripts" "$rkt_tmp/b/scripts"
 cp -R "$app/vendor/ReleaseKit" "$lint/vendor/"
 rkt_git -C "$app" init -q

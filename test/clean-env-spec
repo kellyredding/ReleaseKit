@@ -3,7 +3,7 @@
 # bin/clean-env: what it keeps and what it leaves out, on made-up variables;
 # BASH_ENV's file, never loaded; RK_CLEAN_KEEP, NAME=VALUE words and git's
 # settings given as variables; the status and the process its command's own.
-# test/saved-env-spec holds it to real builds, and test/build-lines-spec every
+# test/saved-env-spec holds it to real builds, and BuildLinesTests every
 # build line of this repository to it.
 # bin/clean-env runs under /bin/bash, which is what its first line starts it with.
 set -euo pipefail

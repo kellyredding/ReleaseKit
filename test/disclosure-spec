@@ -852,6 +852,9 @@ EOF
   with='awk() { case "$*" in *by_number*) : >"$rkd_work/places" ;; esac; command awk "$@"; }' look --file "$lone/fixtures/hosted"
   rkt_check "...nor where they hold none, with something found" refuses "what was found couldn't be placed"
   script="$lone/script"
+  with='awk() { command awk "$@" || return; case "$*" in *"-v terms="*) chmod 000 "$rkd_work/terms.0" ;; esac; }' look --file "$lone/blank"
+  rkt_check "patterns that can't be read to be tried: refused, never left untried" refuses "the patterns couldn't be set out"
+  script="$lone/script"
 
   echo "disclosure: no list on the machine"
 

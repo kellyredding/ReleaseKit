@@ -462,7 +462,7 @@ rkd_lines_in() {
 rkd_history() {
   local commits tags
   : >"$rkd_work/tags"
-  touch "$rkd_work/refs"
+  : >>"$rkd_work/refs"
   { rkd_commit_parts "$@" && rkd_ref_parts; } | rkd_read \
     || rkd_refuse "a commit, a branch or a tag couldn't be read"
   rkd_counted
@@ -758,8 +758,14 @@ rkd_list() {
 # the other way round, so they are tried backwards. Which it is that's wrong is
 # looked for only once one is.
 rkd_check_patterns() {
-  local i number term
-  awk '{ line[NR] = $0 } END { for (i = NR; i; i--) print line[i] }' "$@" >"$rkd_work/backwards"
+  local i number term file line lines=() unset_out="the patterns couldn't be set out, so nothing is proved clean"
+  # MEASURED (/bin/bash 3.2): a loop whose redirection fails is skipped, and set -e carries on.
+  for file in "$@"; do
+    while IFS= read -r line || [ -n "$line" ]; do lines+=("$line"); done <"$file" || rkd_refuse "$unset_out"
+  done
+  for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+    printf '%s\n' "${lines[i]}" || rkd_refuse "$unset_out"
+  done >"$rkd_work/backwards" || rkd_refuse "$unset_out"
   printf '%s\n' "$rkd_end" >"$rkd_work/end"
   ! rkd_rg --quiet --file "$rkd_work/backwards" --regexp "^$rkd_end" -- "$rkd_work/end" || return 0
   rkd_rg --quiet --regexp "^$rkd_end" -- "$rkd_work/end" || rkd_refuse "rg can't search here, so nothing is proved clean"
@@ -879,7 +885,7 @@ rkd_few() {
   rkd_fine=""
   [ -s "$rkd_work/allowed" ] || return 0
   # rg takes the first of two that start together, which has to be the longer.
-  awk '
+  [ -s "$rkd_work/longest" ] || awk '
     { text[NR] = $0; if (length($0) > most) most = length($0) }
     END { for (n = most; n; n--) for (i = 1; i <= NR; i++) if (length(text[i]) == n) print text[i] }' \
     "$rkd_work/allowed" >"$rkd_work/longest" || rkd_refuse "what the lists allow couldn't be read"

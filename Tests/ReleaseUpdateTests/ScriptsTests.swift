@@ -347,6 +347,7 @@ final class ScriptsTests: XCTestCase {
         "test/release-core-refusals-build-spec", "test/release-core-archive-details-spec",
         "test/release-core-archive-details-list-spec",
         "test/release-core-archive-names-spec", "test/release-core-archive-reuse-spec", "test/release-core-gate-records-spec",
+        "test/release-core-gate-records-fresh-spec",
         "test/release-core-archs-spec", "test/release-core-fetch-spec", "test/release-core-archive-verify-spec",
         "test/release-core-install-test-spec", "test/release-core-install-test-fresh-spec",
         "test/release-core-install-test-reuse-spec",

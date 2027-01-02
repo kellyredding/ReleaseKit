@@ -2,11 +2,11 @@
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover the gates and
 # a gate's record of them: a release with no record runs every gate, a record
-# for the commit is trusted and its gate not run again, --fresh puts the record
-# aside. Its own sample app, origin and scratch folder; the setup is
-# lib/release-core-setup.sh. gh, op, security and codesign are fakes, PATH holds
-# nothing else but the system's, and HOME is a sandbox, so no case can reach
-# GitHub, 1Password or a keychain.
+# for the commit is trusted and its gate not run again. --fresh, which puts the
+# record aside, is release-core-gate-records-fresh-spec's. Its own sample app,
+# origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
+# security and codesign are fakes, PATH holds nothing else but the system's, and
+# HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-records-spec.XXXXXX")"
@@ -32,40 +32,37 @@ refuses "no RK_RELEASE_GATES" 2 "bin/release: the app sets no RK_RELEASE_GATES, 
   "${signing[@]}" RKT_RELEASE_GATES="" bin/release --dry-run
 refuses "a gate that can't be a make target" 2 "bin/release: RK_RELEASE_GATES takes make targets, not 'a/b'" \
   "${signing[@]}" RKT_RELEASE_GATES="check a/b" bin/release --dry-run
+# What these cases look at is said before anything is signed, so their releases
+# end there, on the key source's 4, once every check has passed.
+unsigned=("${signing[@]}" RKT_KEY_STATUS=4)
+# The run got as far as the spec's own key source, and ended there.
+# Usage: reached_signing
+reached_signing() {
+  test "$rkt_status" = 4 && rkt_says "bin/package: signing failed" && grep -q "^key source" "$RKT_HOOKS"
+}
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
 rm -rf "${records:?}" "${app:?}/dist"
 : >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
 rkt_check "no record: every gate runs, side by side" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check"'
+  eval 'reached_signing && rkt_says "==> Running every check side by side: make check, make spec-check"'
 rkt_check "...make check's last line recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
 rkt_check "...the package step trusted the record make check had just written" \
   eval 'rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax"'
 rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
+
 rm -rf "${app:?}/dist"
 : >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" bin/release --dry-run
+rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
 rkt_check "a record for the commit: that gate isn't run again" \
-  eval 'test "$rkt_status" = 0 \
+  eval 'reached_signing \
     && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make check"'
 rkt_check "...the other still runs" rkt_says "==> Running every other check side by side: make spec-check"
 rkt_check "...and so does the package step's, trusted" rkt_says "so not run again: make syntax"
-rm -rf "${app:?}/dist"
-rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
+: >"$RKT_HOOKS"
+rkt_run "$app" "${unsigned[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
 rkt_check "every gate recorded: no check runs at all" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "Running every" && rkt_says "so not run again: make check"'
-# That run's archive is still there, checked for this commit, and isn't reused.
-rkt_run "$app" "${signing[@]}" bin/release --fresh --dry-run
-rkt_check "--fresh: every gate runs, the record aside, and the archive is made again" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Running every check side by side: make check, make spec-check" && rkt_says "==> Packaging sample-tool"'
-rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
-record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check"
-cp "$record" "$rkt_tmp/record"
-sed -i '' 's/^passed .*/passed 1/' "$record"
-chmod 600 "$record"
-rm -rf "${app:?}/dist"
-rkt_run "$app" "${signing[@]}" RKT_RELEASE_GATES=spec-check bin/release --fresh --dry-run
-rkt_check "--fresh, a record from before the run alone: the package step runs its gate" \
-  eval 'test "$rkt_status" = 0 && rkt_not_says "so not run again: make syntax" && rkt_says "    syntax passed in"'
+  eval 'reached_signing && rkt_not_says "Running every" && rkt_says "so not run again: make check"'
+rkt_check "...nor the package step's, trusted" rkt_says "so not run again: make syntax"
 
 rkt_done release-core-gate-records-spec

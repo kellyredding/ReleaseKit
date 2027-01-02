@@ -102,7 +102,10 @@ export RKT_JOB="$rkt_tmp/job" RK_GUARD_SECURITY="$rkt_tmp/security" \
 # The app every run has a copy of: two gates, which share a job, and a check its package
 # runs, which records itself.
 lists=('RK_BUILDS_check = b1' 'RK_TESTS_check = t1 shared' 'RK_BUILDS_app-check = b2' 'RK_TESTS_app-check = shared t2')
-jobs=('.PHONY: b1 b2 t1 t2 shared sweep' 'b1 b2 t1 t2 shared:;@"$(RKT_JOB)" $@' 'sweep:' '	@"$(RKT_JOB)" $@' '	@$(RK_GATE_PASSED)')
+# With make's own shell named for them, and nothing in a line for a shell to do, make
+# starts a job itself, with no shell in between.
+jobs=('.PHONY: b1 b2 t1 t2 shared sweep' 'b1 b2 t1 t2 shared sweep: SHELL := /bin/sh'
+  "b1 b2 t1 t2 shared:;@'\$(RKT_JOB)' \$@" 'sweep:' "	@'\$(RKT_JOB)' \$@" '	@$(RK_GATE_PASSED)')
 rkt_gate_app "$rkt_tmp/app" "${lists[@]}" "${jobs[@]}"
 ln -sf "$rkt_tmp/installer" "$rkt_tmp/app/vendor/ReleaseKit/test/installer"
 rkt_git -C "$rkt_tmp/app" commit -qam "an installer test that says what it is given"

@@ -99,6 +99,17 @@ rkt_split_tools() {
   local rkt_t
   # A folder reached through a link is none the file tools will change a file in.
   for rkt_t in mv rm mkdir rmdir; do eval "$rkt_t() (cd -P . && rkt_tool $rkt_t \"\$@\")"; done
+  # RKT_CUT_SHORT: the splitter, in a bash of its own, KILLed partway through removing
+  # a run's folder, its owner file gone first wherever one removal holds it.
+  [ -z "${RKT_CUT_SHORT:-}" ] || rm() {
+    local rkt_a
+    for rkt_a in "$@"; do
+      case "$rkt_a" in */rks.*) ;; *) continue ;; esac
+      if [ -f "$rkt_a/owner" ]; then (rkt_tool rm -f "$rkt_a/owner"); else (cd -P . && rkt_tool rm -rf "$rkt_a"); fi
+      kill -KILL "$$"
+    done
+    (cd -P . && rkt_tool rm "$@")
+  }
   # The same name each time there is none by it, so a path is the same question to awk.
   mktemp() {
     local rkt_n=1000
@@ -106,10 +117,11 @@ rkt_split_tools() {
     while [ -e "${2%XXXX}$rkt_n" ]; do rkt_n=$((rkt_n + 1)); done
     mkdir "${2%XXXX}$rkt_n" && printf '%s\n' "${2%XXXX}$rkt_n"
   }
-  # Only how often the runner looks at its jobs, all of them forks here.
+  # Only how often the runner looks at its jobs, all of them forks here. It makes a
+  # stop's grace no time at all, so RKT_REAL_SLEEP keeps the real one.
   sleep() {
     local rkt_n
-    [ "$*" = 0.2 ] || { rkt_real sleep "$@"; return; }
+    [ "$*" = 0.2 ] && [ -z "${RKT_REAL_SLEEP:-}" ] || { rkt_real sleep "$@"; return; }
     for ((rkt_n = 0; rkt_n < 3000; rkt_n++)); do :; done
   }
   sysctl() { if [ "$*" = "-n hw.ncpu" ]; then echo 3; else rkt_real sysctl "$@"; fi; }
@@ -392,8 +404,18 @@ split_held() {
   split_afresh "$tool"
   rkt_split_script "$rkt_tmp/own.sh" "$@"
   echo "$rkt_last_line" >>"$rkt_tmp/own.sh"
+  local rkt_script="$rkt_tmp/own.sh"
+  if [ -n "${rkt_as_job:-}" ]; then
+    rkt_script="$rkt_tmp/job.sh"
+    mkdir -p "$rkt_tmp/outer"
+    {
+      printf '. %q\n' "$rkt_root/scripts/side-by-side.sh"
+      printf 'rk_job() { "$BASH" %q; }\nRK_SIDE_BY_SIDE_GRACE=5\n' "$rkt_tmp/own.sh"
+      printf 'rk_side_by_side %q split\n' "$rkt_tmp/outer"
+    } >"$rkt_script"
+  fi
   set -m
-  (cd "$tool" && exec -c "$BASH" "$rkt_tmp/own.sh") >"$rkt_tmp/out" 2>&1 </dev/null 17>"$rkt_tmp/ends" &
+  (cd "$tool" && exec -c "$BASH" "$rkt_script") >"$rkt_tmp/out" 2>&1 </dev/null 17>"$rkt_tmp/ends" &
   held_pid=$!
   set +m
   exec 5<"$rkt_tmp/ends"
@@ -406,6 +428,13 @@ split_held() {
       break
     fi
   done
+}
+# As split_held, the splitter a job of another runner, as a check's two-stage has it,
+# that runner giving a job 5 s after its TERM: held_pid is that runner's, and the
+# job's output is in $rkt_tmp/outer/split.log. Usage: split_job HOLDS [VAR=VALUE]... -- WORD...
+split_job() {
+  local rkt_as_job=1
+  split_held "$@"
 }
 # Sends it SIGNAL, or with "" nothing, and waits for it; sets rkt_status, and let_go to
 # the stand-ins that held on until they were let go, now: none that a signal stopped.

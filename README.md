@@ -5187,6 +5187,12 @@ dry run and every process, each in a process group of its own, says what it
 stopped, removes the run's folder, and ends it by that signal
 (130 for Ctrl-C, 143 for TERM, 129 for HUP).
 
+As another runner's job, `two-stage`'s say, its processes get no grace when it
+is stopped: that runner KILLs it a grace after its TERM, which a process slow
+to end would use up, leaving the folder behind. A folder a KILL left all the
+same, the next run in the same build folder removes: only the one the last run
+noted in `DIR/spec-split/run-folder`, and only while it holds that run's token.
+
 It needs Crystal only where it runs. The kit's own test of it drives it with
 a stand-in `crystal` and a stand-in spec binary that takes Crystal's
 `--dry-run`, `--junit_output` and `--location`; the times are tested with

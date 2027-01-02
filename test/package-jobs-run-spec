@@ -6,9 +6,10 @@
 # the build, what one built run by rk_after_build, which waits for a slow
 # package gate, a failing one stopping the package before anything is signed,
 # and an app whose whole build is package jobs. The setup of those is
-# lib/package-jobs-setup.sh: gh, op, security and codesign are fakes (codesign
-# signs ad hoc for real), PATH holds nothing else but the system's, and HOME is
-# a sandbox.
+# lib/package-jobs-setup.sh, their tools functions (lib/package-in-shell.sh) but
+# for make and, where the whole build writes into the checkout, git's word on
+# it. What real tools make of a build is package-artifacts-system-spec's and
+# package-artifacts-bundle-spec's. HOME is a sandbox.
 set -euo pipefail
 unset BASH_ENV
 [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
@@ -46,6 +47,8 @@ export HOME="$machine_home"
 unset RK_REAL_HOME
 # shellcheck source=SCRIPTDIR/lib/package-jobs-setup.sh
 . "$here/lib/package-jobs-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
+. "$here/lib/package-in-shell.sh"
 
 echo "package-core: a package job beside the build, and rk_after_build after a slow gate"
 
@@ -53,16 +56,9 @@ echo "package-core: a package job beside the build, and rk_after_build after a s
 # this spec says go. The spec does that only once the build and the job have
 # both ended, the gate has started, and rk_after_build has not run, so nothing
 # here depends on how long anything takes. A package that ends first says so.
+say_ended() { echo ended >&12; }
 package_afresh
-set -m
-(cd "$app" && {
-  status=0
-  env RKT_PACKAGE_GATES=slow-gate RKT_MEETS=1 RKT_TELLS=1 bin/package --local --sign adhoc --out "$out" || status=$?
-  echo ended >&12
-  exit "$status"
-}) </dev/null >"$rkt_tmp/out" 2>&1 &
-rkt_held_run=$!
-set +m
+rkt_package_start say_ended RKT_PACKAGE_GATES=slow-gate RKT_MEETS=1 RKT_TELLS=1
 heard=""
 for _ in 1 2 3; do
   read -r -t 600 word <&12 || break
@@ -71,9 +67,7 @@ for _ in 1 2 3; do
 done
 early="$(hook_line "after build")"
 echo go >&13
-rkt_status=0
-wait "$rkt_held_run" || rkt_status=$?
-rkt_held_run=""
+rkt_package_wait
 rkt_check "a job: packages, named before it runs, beside the gate and the build" \
   eval 'test "$rkt_status" = 0 && rkt_says "==> Checking beside the build: make slow-gate" && rkt_says "==> Building: make smoke-build" && test -f "$out/$RKT_ASSET"'
 rkt_check "...a job of the one run with them" eval 'out_line "    smoke-build passed in [0-9]* s" && out_line "3 jobs passed side by side in [0-9]* s"'
@@ -102,26 +96,26 @@ echo "package-core: an app whose whole build is package jobs"
 # As an app has it: a gate and a smoke test's build beside its two builds, and
 # the smoke run in the step after them.
 whole=(RKT_WHOLE=1 RKT_PACKAGE_GATES=syntax RKT_PACKAGE_JOBS="build-tool build-viewer smoke-build")
-# Whether the archive holds what the two builds made, and nothing changed.
+# Whether the archive holds what the two builds made, and nothing changed. Its
+# tar is a stand-in, which leaves what would be in it in unpacked.
 whole_archive() {
-  tar -xzf "$out/$RKT_ASSET" -C "$rkt_tmp/$1" && test -f "$rkt_tmp/$1/sample-tool/bin/sample-tool" \
-    && test -f "$rkt_tmp/$1/sample-tool/Sample Viewer.app/Contents/Helpers/sample-helper" \
-    && [[ "$(<"$rkt_tmp/$1/sample-tool/manifest.json")" == *'"dirty": false,'* ]]
+  local held="$rkt_tmp/unpacked/sample-tool"
+  test -f "$out/$RKT_ASSET" && test -f "$held/bin/sample-tool" \
+    && test -f "$held/Sample Viewer.app/Contents/Helpers/sample-helper" \
+    && [[ "$(<"$held/manifest.json")" == *'"dirty": false,'* ]]
 }
-mkdir -p "$rkt_tmp/listed" "$rkt_tmp/nested"
 package "${whole[@]}"
 rkt_check "rk_build only printing their paths: packages what they made" \
-  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer, make smoke-build" && whole_archive listed'
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Building: make build-tool, make build-viewer, make smoke-build" && whole_archive'
 rkt_check "...each a job of the one run, with rk_build's and the gate" \
   eval 'out_line "    build-tool passed in [0-9]* s" && out_line "    build-viewer passed in [0-9]* s" && out_line "    syntax passed in [0-9]* s" && out_line "5 jobs passed side by side in [0-9]* s"'
 rkt_check "...and the smoke test run in the step after them" \
   eval 'test -n "$(hook_line "smoke ran")" && test "$(hook_line "after build")" -lt "$(hook_line "smoke ran")"'
 # Over what that package built: its build/ stays, as it does from one of an app's
 # packages to the next.
-: >"$RKT_HOOKS"
-: >"$rkt_tmp/logs/codesign"
-rm -rf "${out:?}" "${RKT_SMOKE_DIR:?}"
-rkt_run_held "$app" env "${whole[@]}" RKT_HOLD=1 RKT_VIEWER_FAILS=1 bin/package --local --sign adhoc --out "$out"
+rm -rf "${RKT_SMOKE_DIR:?}"
+rkt_package_start : "${whole[@]}" RKT_HOLD=1 RKT_VIEWER_FAILS=1
+rkt_package_wait
 # The output's last line, and how many of its lines are like PATTERN.
 last_line() { local line last=""; while IFS= read -r line; do last="$line"; done <"$rkt_tmp/out"; echo "$last"; }
 # shellcheck disable=SC2053 # a pattern
@@ -143,6 +137,6 @@ rkt_check "rk_build naming a path no job made: refused once the jobs have ended,
     && rkt_says "bin/package: the app'"'"'s build named build/sample-tool, which is no built binary or .app bundle."'
 package RKT_WHOLE=nested RKT_PACKAGE_GATES="" RKT_PACKAGE_JOBS=""
 rkt_check "an app that runs its builds through a runner of its own inside rk_build: packages as before" \
-  eval 'test "$rkt_status" = 0 && whole_archive nested && out_line "2 jobs passed side by side in [0-9]* s" && out_line "1 job passed side by side in [0-9]* s"'
+  eval 'test "$rkt_status" = 0 && whole_archive && out_line "2 jobs passed side by side in [0-9]* s" && out_line "1 job passed side by side in [0-9]* s"'
 
 rkt_done package-jobs-run-spec

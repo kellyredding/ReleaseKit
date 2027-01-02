@@ -176,6 +176,38 @@ final class LimitTests: KitTestCase {
         XCTAssertNotNil(lines[0][2].range(of: "^[0-9]{2}:[0-9]{2}$", options: .regularExpression))
     }
 
+    func testAHUPStopsTheRunAndEndsByIt() throws {
+        try limit("echo $$ >>\"$R/pids/script\"\nr deaf deaf &\nwait", bystanders: false)
+        ready(["script": 1, "deaf": 2])
+        kill(limited, SIGHUP)
+        XCTAssertEqual(wait(limited), 129, err)
+        none("script", "deaf")
+        XCTAssertTrue(noFolder)
+    }
+
+    /// The command is never started without what keeps its limit.
+    func testWhereItCantBeWatchedTheCommandNeverRuns() {
+        for program in ["/no/such/program", "/usr/bin/false"] {
+            var limit = Limit(limit: 5, command: ["/usr/bin/touch", "\(folder)/ran"])
+            (limit.program, limit.signals) = (program, [])
+            limit.environment = ["TMPDIR": "\(folder)/tmp", "PATH": "/usr/bin:/bin"]
+            XCTAssertEqual(limit.run().status, 2, program)
+            XCTAssertFalse(exists("ran"), program)
+            XCTAssertTrue(noFolder)
+        }
+        signal(SIGPIPE, SIG_DFL)
+    }
+
+    func testNothingInTheCallersEnvironmentSwitchesTheLimitOff() throws {
+        // No perl in the command, which the caller's settings for perl would stop.
+        try write("\(folder)/body", "trap '' TERM\nsleep 900 &\necho $! >>\"$R/pids/over\"\nwait")
+        let words = [Self.bash, "\(Self.root)/bin/test-limit", "--limit", "1", "--", Self.bash, "\(folder)/body"]
+        let caller = try start(words, ["RKT_CASE": folder, "TMPDIR": "\(folder)/tmp", "PERL5OPT": "-Mrk::nothing", "PERL_UNICODE": "SAD",
+                                       "RKL_WITHIN": "/no/such/folder", "SECONDS": "-500", "RK_TEST_LIMIT": "900", "RK_SIDE_BY_SIDE_GRACE": "900"])
+        XCTAssertEqual(wait(caller), 124, err)
+        none("over")
+    }
+
     func testOverItsLimitExits124AndLeavesNone() throws {
         try limit("r deaf over &\nwait", ["--limit", "1", "--running", "\(folder)/running"])
         XCTAssertEqual(wait(limited), 124)

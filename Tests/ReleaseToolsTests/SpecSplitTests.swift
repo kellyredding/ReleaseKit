@@ -446,7 +446,7 @@ final class SpecSplitTests: KitTestCase {
         try half("one", "--run-only", status: 2)
         XCTAssertTrue(said.contains(notBuilt), said)
         try half("three", "--build-only", status: 0)
-        try half("three", "--run-only", more: ["PATH": Repo.path], status: 0)
+        try half("three", "--run-only", more: ["PATH": "/usr/bin:/bin"], status: 0)
         XCTAssertTrue(said.contains("8 examples in 2 processes, "), "--run-only needs no crystal: \(said)")
         try half("one", "--build-only", "--run-only", status: 2)
         XCTAssertTrue(said.contains("usage: spec-split "), said)
@@ -471,7 +471,7 @@ final class SpecSplitTests: KitTestCase {
         try refused(["--processes", "2", "--tmpdir", "\(folder)/nowhere"], "spec-split: the folder for each process's TMPDIR, \(folder)/nowhere, isn't there")
         try refused(["--processes", "2", "--tmpdir", "\(folder)/a-folder-whose-path-alone-takes-a-process-TMPDIR-past-the-cap-on-a-socket-path"],
                     "and a Unix socket's path is capped at 103, which leaves less than the 64 a spec is given for the folder and socket it makes there; give a shorter --tmpdir, such as /tmp")
-        try refused(["--processes", "2"], "spec-split: crystal isn't on PATH, so the specs can't be built", ["PATH": Repo.path])
+        try refused(["--processes", "2"], "spec-split: crystal isn't on PATH, so the specs can't be built", ["PATH": "/usr/bin:/bin"])
         try refused([], "spec-split: there's no spec folder in \(app)/nospecfolder: run it from the folder that holds spec/", at: "\(app)/nospecfolder")
         try refused([], "spec-split: spec/ in \(app)/nospecs holds no *_spec.cr file", at: "\(app)/nospecs")
     }

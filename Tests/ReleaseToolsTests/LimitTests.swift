@@ -102,8 +102,10 @@ final class LimitTests: KitTestCase {
         until("its parent gone", { exists("orphaned") })
         let mark = try XCTUnwrap(Processes.file(open("\(folder)/tmp/\(try FileManager.default.contentsOfDirectory(atPath: "\(folder)/tmp")[0])/mark", O_RDONLY | O_CLOEXEC)))
         // The shapes are as their names say.
-        XCTAssertTrue(noted("plain").allSatisfy { Processes.holds($0, 200, mark) })
-        XCTAssertFalse(noted("closes-files", "starter-gone").contains { Processes.holds($0, 200, mark) })
+        // Under a run of its own, as the kit's check has these, the mark takes the next number.
+        func holds(_ pid: pid_t) -> Bool { (200..<210).contains { Processes.holds(pid, $0, mark) } }
+        XCTAssertTrue(noted("plain").allSatisfy(holds))
+        XCTAssertFalse(noted("closes-files", "starter-gone").contains(where: holds))
         kill(limited, SIGTERM)
         XCTAssertEqual(wait(limited), 143)
         for name in shapes.keys { none(name) }

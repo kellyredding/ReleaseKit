@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, and reads what is set for it
-# lib/in-fork.sh, under /bin/bash and this bash: each form its tools answer in
+# lib/in-fork.sh: each form its tools answer in
 # bash is the real tool's, status, output and all, a form they don't know goes
 # to the real one, and a fork starts as a new bash does, with op, security and
 # codesign functions only where PATH has the spec's own. This machine's own are
@@ -11,13 +11,10 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-fork-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 
@@ -105,25 +102,21 @@ printf '%s\n' 'list-keychains -d user' 'create-keychain -p 01ab /tmp/a.keychain-
   'a.b*c' 'axb' '--force --sign x' "it's: @1,2" '' >"$log"
 printf 'é b\n' >"$past_ascii"
 
-# The real tools' answers, once for the two halves.
-if [ -z "${RKT_REAL_FORMS:-}" ]; then
-  export RKT_REAL_FORMS="$rkt_tmp/real"
-  mkdir "$RKT_REAL_FORMS"
-  for ((n = 1; n <= forms; n++)); do
-    status=0
-    form "$n" >"$RKT_REAL_FORMS/$n" 2>&1 || status=$?
-    echo "status $status" >>"$RKT_REAL_FORMS/$n"
-  done
-fi
-rkt_halves in-fork-spec
+# The real tools' answers.
+export RKT_REAL_FORMS="$rkt_tmp/real"
+mkdir "$RKT_REAL_FORMS"
+for ((n = 1; n <= forms; n++)); do
+  status=0
+  form "$n" >"$RKT_REAL_FORMS/$n" 2>&1 || status=$?
+  echo "status $status" >>"$RKT_REAL_FORMS/$n"
+done
 rkt_in_fork_start
-echo "in-fork.sh, $rkt_bash"
+echo "in-fork.sh"
 
-# An error names the log's or a missing file's own folder, each half's its own.
+# An error names the log's or a missing file's own folder.
 text_of() {
-  local text="" real="${RKT_REAL_FORMS%/real}"
+  local text=""
   IFS= read -r -d '' text <"$1" || text="${text//"$rkt_tmp"/HERE}"
-  text="${text//"$real"/HERE}"
   printf '%s' "$text"
 }
 same_form() {

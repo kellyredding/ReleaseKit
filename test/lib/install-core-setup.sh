@@ -324,9 +324,9 @@ holding() {
 
 # rkt_in_shell and rkt_in_shell_exec with no bash started: the script in a fork of
 # this shell made like a new one (in-fork.sh), since an install apiece is hundreds
-# of starts. For a spec that sources that and calls rkt_half_shell, so its shell
-# is the bash a case names. The installer's lock is answered without its perl
-# too, but while $rkt_tmp/two is there: another install may hold it then.
+# of starts. For a spec that sources that, so its shell is the bash a case names.
+# The installer's lock is answered without its perl too, but while $rkt_tmp/two
+# is there: another install may hold it then.
 # rkt_in_new_shell stays a bash started anew, for a case that signals the
 # installer: MEASURED (/bin/bash 3.2), a fork of a shell with an EXIT trap never
 # runs its own when a TERM ends it.

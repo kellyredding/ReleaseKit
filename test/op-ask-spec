@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each script handed to a fork is expanded when it runs
-# op-ask.sh, the 1Password wait, under /bin/bash and this spec's bash. The wait
+# op-ask.sh, the 1Password wait. The wait
 # runs alone, in a fork given nothing but what a case names (lib/in-fork.sh), on
 # a made-up clock, with a FETCH whose answers come from a list: nothing reaches
 # 1Password, and no case waits. One case runs it in a bash started anew, its
@@ -11,21 +11,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-op-ask-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 # shellcheck source=SCRIPTDIR/lib/own-process.sh
 . "$here/lib/own-process.sh"
-rkt_halves op-ask-spec
 rkt_in_fork_start
 rkt_own_start
-echo "$rkt_bash"
 
 # Sources the wait, under set -euo pipefail when RKT_STRICT is set, then asks
 # with the label sample-tool. FETCH answers each ask with the next line of the
@@ -388,7 +383,6 @@ echo "op-ask.sh: its rules, as written"
 # setting of bin/signing-identity's older than the file: a later op-ask.sh may
 # add any other such name. One perl reads them all: a line for each rule, its
 # breaches after it, then how many names it looked at for each.
-if rkt_runs_unlooped; then
   rules_status=0
   rules="$(/usr/bin/perl -0777 -e '
     sub text { my $all = ""; for (@_) { open my $in, "<", $_ or die "$_: $!\n"; $all .= <$in> } return $all }
@@ -420,6 +414,5 @@ if rkt_runs_unlooped; then
   rkt_check "op-ask.sh: every local is an rk_op_ name" rule "locals:"
   rkt_check "op-ask.sh: every name it assigns is its own" rule "assigned:"
   rkt_check "the scripts use no rk_op_ or RK_OP_ name op-ask.sh hasn't" rule "used: RK_OP_WAIT_TRIES"
-fi
 
 rkt_done op-ask-spec

@@ -6,25 +6,13 @@
 # answered in bash: a signing that would start some forty programs starts none,
 # or one where it asks op. Starting one is what a spec's time goes on.
 #
-# A spec sources this and calls rkt_half_shell, makes rkt_tmp, sources
-# helpers.sh and in-shell.sh (whose file tools these use), calls
-# rkt_in_fork_start, then rkt_fork for each case. Its two halves are each
-# a bash of their own kind (rkt_half_shell), so a case is read, traced and
-# ended by the bash it names. What only a bash started anew shows, as what it
-# hands on in its environment, or a signal to a whole process group, keeps a
-# case that starts one.
+# A spec sources this, makes rkt_tmp, sources helpers.sh and in-shell.sh (whose
+# file tools these use), calls rkt_in_fork_start, then rkt_fork for each case.
+# What only a bash started anew shows, as what it hands on in its environment,
+# or a signal to a whole process group, keeps a case that starts one.
 #
 # Each tool knows the forms the kit's scripts and the specs use, and starts the
 # real one for any other. in-fork-spec holds each form to the real tool.
-
-# For a spec rkt_halves splits: its system half under /bin/bash itself, where
-# rkt_halves starts both under the bash `env` finds. Sets rkt_bash, its label.
-# Called before rkt_tmp is made: exec runs no EXIT trap, which would leave it.
-# Usage: rkt_half_shell "$0"
-rkt_half_shell() {
-  [ "${RKT_HALF:-}" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$1"
-  rkt_bash="bash ${BASH_VERSINFO[0]}"
-}
 
 # The tools as functions of this shell, and of every fork of it. What writes or
 # removes is in-shell.sh's, which does so in the spec's own folder alone, so

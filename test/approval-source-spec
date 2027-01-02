@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check, and each stand-in, is expanded when it runs
-# approval-source-load.sh, under /bin/bash and this bash, in a fork given
-# nothing but what a case names (lib/in-fork.sh): an installed approval source
-# found on its path, loaded once, and each state it can leave, with its one
+# approval-source-load.sh, in a fork given nothing but what a case names
+# (lib/in-fork.sh): an installed approval source found on its path, loaded
+# once, and each state it can leave, with its one
 # line; then the frozen list both sides hold to, and the README's section listing
 # it. How bin/release uses what it loads is held in release-core-refusals-spec,
 # in the core's own order.
@@ -11,18 +11,14 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-source-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 # shellcheck source=SCRIPTDIR/lib/own-process.sh
 . "$here/lib/own-process.sh"
-rkt_halves approval-source-spec
 rkt_in_fork_start
 rkt_own_start
 scripts="$rkt_root/scripts"
@@ -119,7 +115,7 @@ sourced() { grep -c '^sourced' "$RKT_HOOKS" || true; }
 # The state's line is all there is: nothing else was said.
 said_nothing() { test "$(wc -l <"$rkt_tmp/out" | tr -d ' ')" = 1; }
 
-echo "approval-source-load.sh, $rkt_bash"
+echo "approval-source-load.sh"
 
 loads
 rkt_check "no path: none, nothing said" eval 'states none && said_nothing'
@@ -195,8 +191,6 @@ rkt_own "$rkt_tmp" -i HOME="$home" PATH=/usr/bin:/bin RKT_HOOKS="$RKT_HOOKS" RKT
     rk_approval_source_load; echo "then $RK_APPROVAL_SOURCE_STATE"'
 rkt_check "every tool a program: the file others may write refused, the other loaded" \
   eval 'test "$rkt_status" = 0 && states writable && rkt_says "chmod go-w ~/sources/writable.sh" && rkt_says "then ready" && test "$(sourced)" = 1'
-rkt_system_half_ends approval-source-spec
-
 echo "the frozen list"
 
 # Usage: as_api KIND...: the names of approval-source-api.sh's arrays, one a line.

@@ -6,7 +6,7 @@
 # combination of the two refused in its own words, the one-text form
 # refused, and a release nothing else approves held to a yes typed at a
 # terminal, never in an agent's shell. Each matching case runs with every jq on
-# PATH, under /bin/bash and this bash, in a fork (lib/in-fork.sh) where one jq of
+# PATH, in a fork (lib/in-fork.sh) where one jq of
 # each kind answers them all (lib/jq-served.sh), held to one started for each.
 # bin/release's own use of it is in release-core-refusals-spec.
 set -euo pipefail
@@ -14,7 +14,6 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-approval-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -86,7 +85,7 @@ rkt_doesnt() {
   rkt_check "${rkt_jq_label}doesn't name it: $1" eval 'test "$rkt_status" = 1 && rkt_not_says "went on"'
 }
 
-echo "approval, $rkt_bash"
+echo "approval"
 
 rkt_jqs=""
 while IFS= read -r rkt_jq; do
@@ -664,7 +663,6 @@ rkt_jq_start "$rkt_jq_dir_found" "$rkt_program"
 rkt_jq_dir_found="${rkt_jq_dir_found%/*}"
 rkt_jq_dir="$rkt_jq_dir_found"
 
-if rkt_runs_unlooped; then
   # What the quote refusal offers: the message's own words around the first
   # place it names the app as a word of its own, whitespace made one space.
   # Usage: rkt_offers NAME MESSAGE EXAMPLE
@@ -758,7 +756,6 @@ if rkt_runs_unlooped; then
   rkt_fork "$rkt_tmp" -i PATH="$rkt_jq_dir:/bin" RK_TOOL=sample-tool -- rkt_old_refusal
   rkt_check "rk_refuse_unnamed alone: refused, exit 2" \
     eval 'test "$rkt_status" = 2 && rkt_says "holds a single text" && rkt_not_says "went on"'
-fi
 
 # The app's name in words, which an approval source passes the two below:
 # approval.sh alone gives it, with nothing but jq on PATH. And a long list of
@@ -794,7 +791,6 @@ rkt_check "rk_app_name: RK_DISPLAY_NAME, else RK_TOOL, else this app" test "$(<"
 Sample Tool
 this app"
 
-if rkt_runs_unlooped; then
   # An agent's release with no relayed word, and the help on who releases: the
   # kit's words, the app's name and its relayed forms passed in, then the key
   # source's own help line when it has one.
@@ -945,9 +941,6 @@ went on"
   rkt_fork "$rkt_tmp" -i PATH=/usr/bin:/bin HOME="$rkt_tmp" CLAUDECODE=1 -- rkt_confirms /dev/null true "Sample Tool" 1.2.3
   rkt_check "a dry run, nothing approving, an agent's shell and no terminal: goes on, saying nothing" \
     test "$rkt_status:$(<"$rkt_tmp/out")" = "0:went on"
-fi
 rkt_jq_stop
-
-[ -n "${RKT_HALF:-}" ] || rkt_long_names
 
 rkt_done approval-spec

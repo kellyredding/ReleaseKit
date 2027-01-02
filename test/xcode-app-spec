@@ -43,7 +43,9 @@ block() {
     $0 == kind { on = 1; next } /^```/ { if (on) seen = 1; on = 0 } on' "$rkt_root/README.md"
 }
 { block make; echo 'RK_XCODE_SCHEME = ExampleApp'; } >"$app/Makefile"
-block yaml >"$app/project.yml"
+# Signed ad hoc whatever Xcode would choose: MEASURED (Xcode 27.3), its macOS SDK's own
+# default is "Apple Development", a real certificate.
+{ printf '%s\n' 'settings:' '  base:' '    CODE_SIGN_IDENTITY: "-"'; block yaml; } >"$app/project.yml"
 echo '@main struct Example { static func main() { print("first") } }' >"$app/ExampleApp/Example.swift"
 
 # Usage: builds [TARGET]: make in the app, its log shown when it fails.

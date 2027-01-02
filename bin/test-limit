@@ -67,11 +67,11 @@ rkl_holders() { /usr/sbin/lsof -nP -w -a -d "$rkl_fd" -F p -- "$rkl_dir/mark" 2>
 rkl_session='sub session { my $sid = syscall(310, $_[0] + 0); $sid > 0 ? $sid : 0 }'
 
 # One look: $rkl_dir/found has a line for each process that is COMMAND's and
-# not ended, "PID PARENT GROUP", $rkl_dir/unsure "PID NAME" for each it can't
-# tell, and $rkl_dir/seen what the next look starts from. Sets rkl_state to gone
-# when this script is, to alone when what started it is, else to here. Returns 1
-# when the system gave no table, or a part of one, or the run has no number: what
-# the last look kept then stays as it is.
+# not ended, "PID PARENT GROUP", $rkl_dir/names its "PID NAME", $rkl_dir/unsure
+# "PID NAME" for each it can't tell, and $rkl_dir/seen what the next look starts
+# from. Sets rkl_state to gone when this script is, to alone when what started it
+# is, else to here. Returns 1 when the system gave no table, or a part of one, or
+# the run has no number: what the last look kept then stays as it is.
 # Usage: rkl_look [HOLD-FILE]
 rkl_look() {
   local rkl_told
@@ -167,11 +167,14 @@ rkl_look() {
     open my $seen, ">", "$dir/seen.new" or exit 1;
     open my $found, ">", "$dir/found.new" or exit 1;
     open my $unsure, ">", "$dir/unsure.new" or exit 1;
+    open my $names, ">", "$dir/names.new" or exit 1;
     my %used;
     for my $pid (grep { $ours{$_} } @order) {
       $used{$session{$pid}} = 1;
       print $seen "seen $pid $start{$pid}\n";
-      print $found "$pid $parent{$pid} $group{$pid}\n" if $state{$pid} !~ /^Z/;
+      next if $state{$pid} =~ /^Z/;
+      print $found "$pid $parent{$pid} $group{$pid}\n";
+      print $names "$pid $name{$pid}\n";
     }
     print $seen "led $_\n" for keys %shared;
     print $seen "since $since\n" if defined $since;
@@ -206,7 +209,7 @@ rkl_look() {
       print $seen "above $pid $above{$pid}\n";
       $alone = 1 if ($start{$pid} // "") ne $above{$pid};
     }
-    close $seen && close $found && close $unsure && rename("$dir/unsure.new", "$dir/unsure") && rename("$dir/seen.new", "$dir/seen") && rename("$dir/found.new", "$dir/found") or exit 1;
+    close $seen && close $found && close $unsure && close $names && rename("$dir/names.new", "$dir/names") && rename("$dir/unsure.new", "$dir/unsure") && rename("$dir/seen.new", "$dir/seen") && rename("$dir/found.new", "$dir/found") or exit 1;
     print $self != $runner && $parent{$self} != $runner ? "gone" : $alone ? "alone" : "here";
   ' "$rkl_dir" "$rkl_run" "$rkl_runner" "$rkl_self" "$rkl_origin" ${1+"$1"} <"$rkl_dir/table")" || return 1
   rkl_state="$rkl_told"
@@ -301,10 +304,13 @@ rkl_list() {
 }
 # Usage: rkl_names FILE: the same in a line, "make check (pid 12), sleep (pid 13)".
 rkl_names() { rkl_list "$1" | /usr/bin/awk -F'\t' '{ printf "%s%s (pid %s)", (NR > 1 ? ", " : ""), $4, $1 }'; }
-# The same for FILE's lines of "PID" or "PID NAME", which have no command line.
-# Usage: rkl_briefly FILE
+# The same for FILE's lines of "PID" or "PID NAME", which have no command line;
+# one without a name takes the one NAMES, a look's, has for it.
+# Usage: rkl_briefly FILE [NAMES]
 rkl_briefly() {
-  /usr/bin/awk '{ pid = $1; sub(/^[^ ]+ ?/, ""); printf "%s%s(pid %s)", (NR > 1 ? ", " : ""), ($0 == "" ? "" : $0 " "), pid }' "$1"
+  /usr/bin/awk -v names="${2:-}" '
+    BEGIN { while (names != "" && (getline line <names) > 0) { pid = line; sub(/ .*/, "", pid); sub(/^[^ ]+ ?/, "", line); name[pid] = line } }
+    { pid = $1; sub(/^[^ ]+ ?/, ""); if ($0 == "") $0 = name[pid]; printf "%s%s(pid %s)", (NR > 1 ? ", " : ""), ($0 == "" ? "" : $0 " "), pid }' "$1"
 }
 
 # Whether NUMBER can be a process of one's own: a plain whole number above 1 of nine
@@ -433,7 +439,7 @@ rkl_close() {
   fi
   [ ! -s "$rkl_dir/end" ] || rkl_say "couldn't end: $(rkl_names "$rkl_dir/end")"
   if [ -s "$rkl_dir/unread" ]; then
-    rkl_say "left running, as the system didn't say whether other work may share it: $(rkl_briefly "$rkl_dir/unread")"
+    rkl_say "left running, as the system didn't say whether other work may share it: $(rkl_briefly "$rkl_dir/unread" "$rkl_dir/names")"
     rkl_ok=false
   fi
   if [ -s "$rkl_dir/unsure" ]; then

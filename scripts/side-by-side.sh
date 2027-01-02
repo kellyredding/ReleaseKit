@@ -26,7 +26,7 @@ rk_side_by_side() {
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
   local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=() rk_sbs_watch=""
-  local rk_sbs_gone=() rk_sbs_since=0 rk_sbs_epoch="" rk_sbs_forked=() rk_sbs_before=""
+  local rk_sbs_gone=() rk_sbs_since=0 rk_sbs_epoch="" rk_sbs_forked=() rk_sbs_before="" rk_sbs_sent=()
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -380,7 +380,7 @@ rk_sbs_number() { case "$1" in '' | *[!0-9]* | 0* | 1 | ??????????*) return 1 ;;
 # Whether a process has the number PID. Usage: rk_sbs_there PID
 rk_sbs_there() { rk_sbs_number "$1" && kill -0 "$1" 2>/dev/null; }
 
-# The one way a stop signals a group, for perl: SIGNAL to GROUP, a number as above, unless
+# How a stop signals a group, for perl: SIGNAL to GROUP, a number as above, unless
 # the process with that number started after the second AT, or AT isn't known. It asks the
 # system when (336 is proc_info) in the same breath, as a number is free once its process
 # has ended, and another program's soon after. A group whose own first process has gone is
@@ -435,6 +435,10 @@ rk_sbs_kill_nested() {
 # second stop either: bash frees a job's number as it ends, waited for or not.
 rk_sbs_stop() {
   local rk_sbs_alive rk_sbs_polls=0 rk_sbs_until rk_sbs_i IFS=$' \t\n'
+  # A bash script that an agent runs may end no more than 20 groups without this, and a
+  # stop ends each job's: 40 leaves room over the 22 jobs the biggest check has today.
+  # shellcheck disable=SC2034 # read by what guards kill, not here
+  kill_limit=40
   # Which jobs had written their status before any was told to stop: noted by
   # the first stop alone, should an interrupt begin another.
   if ! $rk_sbs_told; then
@@ -469,21 +473,51 @@ rk_sbs_stop() {
 # Usage: rk_sbs_signal SIGNAL: SIGNAL to the group of each job still running, but
 # one already found gone. One program for them all, and none while no job is stopped:
 # the second each was forked in is this shell's own SECONDS, told as how long ago.
+# Should it fail, the shell's own kill does what it safely can.
 rk_sbs_signal() {
-  local rk_sbs_at rk_sbs_to=()
+  local rk_sbs_at rk_sbs_to=() rk_sbs_of=()
   for rk_sbs_at in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
     if [ -z "${rk_sbs_gone[$rk_sbs_at]-}" ] && [ -n "${rk_sbs_forked[$rk_sbs_at]-}" ] \
       && rk_sbs_number "${rk_sbs_pids[$rk_sbs_at]}"; then
       rk_sbs_to+=("${rk_sbs_pids[$rk_sbs_at]}" "$((SECONDS - ${rk_sbs_forked[$rk_sbs_at]}))")
+      rk_sbs_of+=("$rk_sbs_at")
     fi
   done
   [ "${#rk_sbs_to[@]}" -gt 0 ] || return 0
   # shellcheck disable=SC2016 # perl's own
-  /usr/bin/perl -e "$rk_sbs_perl"'
+  if /usr/bin/perl -e "$rk_sbs_perl"'
     my ($signal, $now) = (shift, time);
     while (my ($group, $ago) = splice @ARGV, 0, 2) { signal_group($signal, $group, $now - $ago) }' \
-    "$1" "${rk_sbs_to[@]}" \
-    || echo "side-by-side: couldn't ask the system about the jobs, so $1 was sent to none of them" >&2
+    "$1" "${rk_sbs_to[@]}"; then
+    for rk_sbs_at in "${rk_sbs_of[@]}"; do rk_sbs_sent[rk_sbs_at]=1; done
+  else
+    rk_sbs_signal_listed "$1" "${rk_sbs_of[@]}"
+  fi
+}
+
+# Usage: rk_sbs_signal_listed SIGNAL INDEX...: for when the perl fails: the
+# shell's own kill, to the group of each job at INDEX that jobs -rp still lists.
+# Bash hasn't reaped those, so their numbers are no one else's. A job never sent
+# a signal had ended by itself: its own status counts, and it isn't said to be
+# stopped.
+rk_sbs_signal_listed() {
+  local rk_sbs_signal="$1" rk_sbs_at rk_sbs_listed rk_sbs_to=()
+  shift
+  rk_sbs_listed=$'\n'"$(jobs -rp)"$'\n'
+  for rk_sbs_at; do
+    if [[ "$rk_sbs_listed" == *$'\n'"${rk_sbs_pids[$rk_sbs_at]}"$'\n'* ]] \
+      && kill -"$rk_sbs_signal" -- "-${rk_sbs_pids[$rk_sbs_at]}" 2>/dev/null; then
+      rk_sbs_sent[rk_sbs_at]=1
+      rk_sbs_to+=("${rk_sbs_names[$rk_sbs_at]}")
+    elif [ -z "${rk_sbs_sent[$rk_sbs_at]-}" ]; then
+      rk_sbs_ran[rk_sbs_at]=1
+    fi
+  done
+  if [ "${#rk_sbs_to[@]}" -gt 0 ]; then
+    echo "side-by-side: couldn't ask the system about the jobs, so the shell sent $rk_sbs_signal to those still running: $(rk_sbs_join "${rk_sbs_to[@]}")" >&2
+  else
+    echo "side-by-side: couldn't ask the system about the jobs, so $rk_sbs_signal was sent to none of them" >&2
+  fi
 }
 
 # Usage: rk_sbs_interrupt SIGNAL. Stops every job, no second signal cutting

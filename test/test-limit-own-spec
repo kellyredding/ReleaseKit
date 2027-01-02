@@ -366,6 +366,8 @@ $daemon_rows
 7000053 7000020 7000020 $(at 33)"
 stays="$orphan_rows
 7000053 1 7000020 $(at 33)"
+# The daemon's name is its own, with a space in it.
+rows="${rows/08:00:30 2027 x/08:00:30 2027 Gradle Daemon}" stays="${stays/08:00:30 2027 x/08:00:30 2027 Gradle Daemon}"
 stops stop-unread stop rows
 # The run's child, whose command line the system no longer gives once it is held.
 once=1 stays="7000021 1 7000020 $(at 21)"
@@ -506,7 +508,7 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "$v, a stop, daemons with no command line, one in the run's group: no signal is for them, or for that group" \
     eval 'only_its_own stop-unread && says "stop-unread TERM 7000020 7000021" && says "stop-unread KILL $run" && [[ "$said" != *"stop-unread TERM group"* ]]'
   rkt_check "$v, ...and the stop is no clean one, and names them" \
-    eval 'says "stop-unread-status=1" && says "stop-unread-says=test-limit: left running, as the system didn'\''t say whether other work may share it: (pid 7000050), (pid 7000051), (pid 7000052), (pid 7000053)"'
+    eval 'says "stop-unread-status=1" && says "stop-unread-says=test-limit: left running, as the system didn'\''t say whether other work may share it: Gradle Daemon (pid 7000050), x (pid 7000051), x (pid 7000052), x (pid 7000053)"'
   rkt_check "$v, a stop, one's command line no longer told once it is held still: it goes on, and is never killed" \
     eval 'says "stop-held CONT 7000021" && says "stop-held KILL 7000020 7000022" && says "stop-held-status=1"'
   rkt_check "$v, a stop where no lookup ever answered: signals nothing, and says it couldn't ask" \

@@ -873,26 +873,30 @@ says how in its README commit.
   be another process's by then, and that one line clears it however often it was
   noted as started: a stop just after a fork notes it twice.
 - No stop signals a number that may be another program's: bash frees a job's as it
-  ends, waited for or not. So every signal to a group is one perl's
+  ends, waited for or not. So a signal to a group is one perl's
   (`rk_sbs_perl`), which first asks macOS, in the same step, when the process of
   that number started: one that started after the job was forked, or after a nested
   run's note, isn't the job. A stop starts one perl for the `TERM` and one for the
-  `KILL`, if any is left for it, however many jobs there are, and a job that is never
-  stopped costs none: the second it was forked in is the shell's own `SECONDS`, which
-  the perl counts back from its own clock. The shell's `kill` is used for signal 0 and for
-  its own shell alone. Nothing but a plain whole number above 1, of nine digits at
-  most, gets any signal (`rk_sbs_number`, and `rkl_number` in `bin/test-limit`): `kill`
-  takes 0 for the caller's own group, and the group 1, `01` too, for every process there
-  is, and a number too large for 32 bits, 4294967297 say, can be cut down to either. A group that a look finds gone is never signalled again
-  in that run, by a second stop either. A nested run that was killed never notes
-  its jobs' ends, so each start is noted with its time. That the run itself began
-  earlier would prove nothing, since a number used again is used again during the run. A group whose
-  first process has ended has no start to ask for, and gets the `KILL`, as a job's
-  leftovers must: a number used again by a group whose own first process has ended
-  too is the one gap left. Only "no such process" says it has ended. macOS refuses
-  to answer for one that runs as root, a set-user-ID program such as `top`, and a
-  group it refuses to answer for is left. A note with no time, `date` having failed, gets none: a
-  leftover costs less than somebody else's work.
+  `KILL`, if any is left for it, however many jobs there are, and one more for a nested
+  run's groups, where one left notes. A job that is never stopped costs none: the second
+  it was forked in is the shell's own `SECONDS`, which the perl counts back from its own
+  clock. The shell's `kill` is used for signal 0, for its own shell, and where that perl
+  fails: then only for the group of a job `jobs -rp` still lists, which bash hasn't
+  reaped, so its number is no one else's. A job whose shell has ended gets nothing
+  more that way, though a program of its own that ignored `TERM` may run on.
+  Nothing but a plain whole number above 1, of nine digits at most, gets any signal
+  (`rk_sbs_number`, and `rkl_number` in `bin/test-limit`): `kill` takes 0 for the
+  caller's own group, and the group 1, `01` too, for every process there is, and a number
+  too large for 32 bits, 4294967297 say, can be cut down to either. A group that a look
+  finds gone is never signalled again in that run, by a second stop either. A nested run
+  that was killed never notes its jobs' ends, so each start is noted with its time. That
+  the run itself began earlier would prove nothing, since a number used again is used
+  again during the run. A group whose first process has ended has no start to ask for,
+  and gets the `KILL`, as a job's leftovers must: a number used again by a group whose
+  own first process has ended too is the one gap left. Only "no such process" says it has
+  ended. macOS refuses to answer for one that runs as root, a set-user-ID program such as
+  `top`, and a group it refuses to answer for is left. A note with no time, `date` having
+  failed, gets none: a leftover costs less than somebody else's work.
 - An interrupt that comes before the first fork finds the finished probe's number in
   `$!`, so a stop adds the last fork's only once `$!` has changed. Should its caller go
   on, the fork that follows runs no job: the child looks for the interrupt itself, as
@@ -1136,7 +1140,8 @@ says how in its README commit.
   younger than the run. Keeping a session whose first process has gone only for one in it
   that was seen before, or holds the mark, would close it, but MEASURED, a command that ended
   at once and left a helper with every file closed then left it running each time, 10 runs in
-  10, where none is left now. Nothing tells that helper from the stranger's process.
+  10, where none is left now. Nothing a look has tells that helper from the stranger's
+  process.
 - Nor does `bin/test-limit` end one whose command line `ps` didn't give, or what that one
   started: it may be a daemon to spare. It asks again at each look, then leaves it, says
   so, and the stop is no clean one. One it had held still goes on.

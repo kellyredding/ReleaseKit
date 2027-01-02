@@ -15,8 +15,12 @@ final class MadeRelease: AppShell {
     private(set) var ended = false
     /// Each program and hook it was asked for, and all that was said.
     private(set) var asked: [String] = [], said = ""
+    /// The same programs in the very words they were started with, each one's env in front.
+    private(set) var started: [String] = []
 
     static let asset = "sample-tool-darwin-arm64.tar.gz", head = String(repeating: "a1", count: 20), other = String(repeating: "b2", count: 20), passed = String(repeating: "c3", count: 20)
+    /// What an app once had a refusal end with, which none says now.
+    static let tip = "The app's own tip."
     static let certificate = Bytes("a certificate".utf8), pin = Checksum.sha1(certificate)
 
     // What git, gh, make and the kit's records answer.
@@ -39,6 +43,7 @@ final class MadeRelease: AppShell {
         values = ["RK_TOOL": "sample-tool", "RK_REPO": "example/sample-tool", "RK_ASSET": Self.asset, "RK_IDENTITY": "Example Signing", "RK_BINARY_ID_PREFIX": "com.example.sample-tool",
                   "RK_MIN_MACOS": "14", "RK_RELEASE_GATES": "check", "RK_RELEASE_SHA1": Self.pin, "RK_PIN_WHERE": "RK_RELEASE_SHA1 in bin/lib/app.sh",
                   "RK_SIGNING_OP_ACCOUNT_VAR": "SAMPLE_ACCOUNT", "RK_SIGNING_OP_ITEM_VAR": "SAMPLE_ITEM", "SAMPLE_ACCOUNT": "example.1password.com", "SAMPLE_ITEM": "op://Vault/Item"]
+        for name in ["NOT_APPROVED", "NOT_ON_MAIN", "DIRTY_TREE", "NOT_PUSHED", "NO_NOTES", "GH_SIGNED_OUT", "TAG_EXISTS", "MISSING_TOOL", "CHECK_FAILED", "SIGNING_FAILED"] { values["RK_TIP_\(name)"] = Self.tip }
         for path in [home, trees, "\(folder)/tmp"] { try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
         for (path, text) in ["VERSION": "0.0.1\n", "release-notes/v0.0.1.md": "- The first release.\n", "releasekit.conf": "installer=own\n", "scripts/check-disclosure.app.sh": "a half",
                              "scripts/check-disclosure.sh": "a whole", "vendor/ReleaseKit/bin/assemble": "a program"] { try put(path, text) }
@@ -57,7 +62,7 @@ final class MadeRelease: AppShell {
     /// Runs bin/release WORDS, and gives how it ended.
     @discardableResult
     func run(_ words: String...) throws -> Int32 {
-        (asked, said, ended) = ([], "", false)
+        (asked, started, said, ended) = ([], [], "", false)
         // Each run is a shell of its own, and what it set goes with it.
         let given = values
         defer { values = given }
@@ -106,6 +111,7 @@ final class MadeRelease: AppShell {
     }
 
     private func start(_ given: [String]) throws -> Said {
+        started.append(given.joined(separator: " "))
         var words = given
         // What a sh stands in front of.
         if words[0] == "/bin/sh" {

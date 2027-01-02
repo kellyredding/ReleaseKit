@@ -184,6 +184,15 @@ final class ReleaseRunTests: KitTestCase {
         }
         XCTAssertEqual(hooks, [])
 
+        // A record line with a private detail in it, which the app's real check finds: named by its kind and line alone.
+        for words in [["--dry-run"], []] {
+            let person = "/Users/" + "pat"
+            XCTAssertEqual(words.isEmpty ? try release(more: ["APPROVE": "RK_RECORD_LINE=\"Kept in \(person).\""]) : try release(words[0], more: ["APPROVE": "RK_RECORD_LINE=\"Kept in \(person).\""]), 1, said)
+            XCTAssertTrue(said.contains("  home folder\n    tag-message:3\n") && said.contains("bin/release: the check of the tag's message for private details didn't pass, so nothing was tagged or published."), said)
+            XCTAssertFalse(said.contains("/pat") || said.contains("==> Releasing"), said)
+        }
+        try write("\(folder)/logs/hooks", bytes: [])
+
         // The approval source's own option, its refusals, and one that couldn't be loaded.
         XCTAssertEqual(try release("--word"), 2)
         XCTAssertEqual(said, "bin/release: --word needs the word\n")

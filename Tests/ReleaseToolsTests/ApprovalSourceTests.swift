@@ -95,6 +95,44 @@ final class ApprovalSourceTests: KitTestCase {
         }
     }
 
+    /// What scripts/approval.sh's own functions hand on, as a hook calls them: the app's names and the other apps',
+    /// the key source's line, and a person's terminal or an agent's shell. What is answered is ApprovalTests'.
+    func testWhatTheHooksCall() throws {
+        try write("\(folder)/key-source.sh", "rk_key_source() { :; }; rk_key_done() { :; }; rk_key_source_possible() { :; }", "rk_key_source_help() { echo 'Signing asks the stand-in vault.'; echo 'never shown'; ${FAILS:-true}; }")
+        chmod("\(folder)/key-source.sh", 0o644)
+        func says(_ call: String, _ settings: [String: String] = [:]) throws -> (status: Int32, said: String) {
+            let script = "set -euo pipefail; . \"$KIT/scripts/approval.sh\"; \(call); echo 'went on'"
+            let run = try XCTUnwrap(Programs.run(try XCTUnwrap(Programs.find("bash", path: Repo.path)), ["-c", script], environment: try environment(["RK_TOOL": "ab"].merging(settings) { $1 }), in: folder))
+            return (run.status, RawText.decode(run.out + run.said))
+        }
+        let other = ["RK_APPROVAL_OTHER_APPS": "ab-cd"], named = ["RK_APPROVAL_NAMES": "Q+, Sample Viewer", "RK_DISPLAY_NAME": "Example"]
+        for (words, settings, holds) in [
+            ("release ab", [:], "went on\n"), ("release ab cd", [:], "went on\n"), ("release ab cd", other, "the approving message names ab-cd, another app, not ab"),
+            ("release q plus", named, "went on\n"), ("release Example", named, "doesn't name Q+ as a word"), ("release Example", ["RK_DISPLAY_NAME": "Example"], "went on\n"),
+        ] as [(String, [String: String], String)] {
+            let (status, said) = try says("rk_refuse_unless_named '\(words)' '\(words)'", settings)
+            XCTAssertTrue(said.contains(holds) && status == (holds == "went on\n" ? 0 : 1), "\(words) \(settings) \(said)")
+        }
+        XCTAssertTrue(try says("rk_refuse_unless_named 'release ab' 'release it' 'message m-0001'").said.hasPrefix("bin/release: the quoted words don't name ab as a word of its own, though message m-0001 does"))
+
+        // No yes is taken from an agent's shell, nor where no terminal is; a dry run asks for none.
+        let agent = ["CLAUDECODE": "1"], source = ["RK_KEY_SOURCE_PATH": "\(folder)/key-source.sh"]
+        XCTAssertTrue(try says("rk_confirm_at_terminal false 'An App' 1.2.3", agent) == (1, Approval.confirmed(dryRun: false, app: "An App", version: "1.2.3", agent: true, ask: nil).err))
+        XCTAssertTrue(try says("rk_confirm_at_terminal false 'An App' 1.2.3 <<<yes") == (1, Approval.confirmed(dryRun: false, app: "An App", version: "1.2.3", agent: false, ask: nil).err))
+        XCTAssertTrue(try says("rk_confirm_at_terminal true 'An App' 1.2.3", agent) == (0, "went on\n"))
+
+        // The key source's own line, its first alone, after the kit's; none where it has none, or fails.
+        let refusal = Approval.unrelayed(dryRun: false, app: "An App", forms: "--word W", agent: true, keySource: "").err, help = Approval.help(app: "An App", forms: "--word W", keySource: "")
+        let line = "\nSigning asks the stand-in vault.\n"
+        for (settings, after) in [(source, line), ([:], ""), (["RK_KEY_SOURCE_PATH": "\(folder)/nothing.sh"], ""), (source.merging(["FAILS": "false"]) { $1 }, "")] as [([String: String], String)] {
+            XCTAssertTrue(try says("rk_refuse_unrelayed false 'An App' '--word W'", settings.merging(agent) { $1 }) == (1, refusal + after.dropFirst()), "\(settings)")
+            XCTAssertTrue(try says("rk_relay_help 'An App' '--word W'", settings) == (0, help + after + "went on\n"), "\(settings)")
+        }
+        let own = "rk_key_source() { :; }; rk_key_source_help() { echo 'The app signs.'; }; "
+        XCTAssertTrue(try says(own + "rk_relay_help 'An App' '--word W'") == (0, help + "\nThe app signs.\nwent on\n"))
+        for (dryRun, settings) in [("true", agent), ("false", [:])] { XCTAssertTrue(try says("rk_refuse_unrelayed \(dryRun) 'An App' '--word W'", settings) == (0, "went on\n")) }
+    }
+
     /// The list an approval source's own check reads, held to what there is and to the README.
     func testTheListBothSidesHoldTo() throws {
         func text(_ path: String) throws -> String { RawText.decode(try Files.read("\(Self.root)/\(path)")) }

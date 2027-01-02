@@ -17,6 +17,7 @@ final class ReleaseTests: ToolsTestCase {
         XCTAssertEqual(try self.run(app, run), status, app.said, line: line)
         XCTAssertTrue(app.said.contains(words), app.said, line: line)
         XCTAssertTrue(app.untouched, "\(app.asked)", line: line)
+        XCTAssertFalse(app.said.contains(Made.tip), app.said, line: line)
         self.app = app
     }
     private func run(_ app: Made, _ words: [String]) throws -> Int32 {
@@ -503,6 +504,9 @@ final class ReleaseTests: ToolsTestCase {
         // --fresh runs it all the same, and says so.
         try released("--dry-run", "--fresh")
         XCTAssertTrue(app.said.contains("before anything is signed: --fresh trusts no record from before, for make check, make server-check."))
+        // Nor does the full check then, which is told since when, and none of a shell's options to make.
+        let full = try XCTUnwrap(app.started.first { $0.hasSuffix(" full-check") }), since = try XCTUnwrap(full.components(separatedBy: "RK_FULL_CHECK_SINCE=").last?.prefix { $0 != " " })
+        XCTAssertTrue(full.contains(" env -u MAKEFLAGS -u MFLAGS RK_FULL_CHECK_SINCE=") && Int(since) ?? 0 >= Int(Date().timeIntervalSince1970) - 60, full)
 
         // Each gate's record, without the whole run's or by the gate alone, clears nothing.
         for (records, missing) in [(["check": true, "server-check": true], "check, make server-check"), (["full-check": false, "check": true, "server-check": false], "server-check")] {
@@ -525,6 +529,12 @@ final class ReleaseTests: ToolsTestCase {
         XCTAssertFalse(app.did("bin/package --sign") || app.did("make spec-check"))
         try stops("bin/release: the full check modified the working tree, or something did while it ran:\n M src/a.c\n") { app in lists(app); app.make["full-check"] = { [unowned app] in app.changes = " M src/a.c\n"; return 0 } }
         try stops("bin/release: make full-check passed, but no full check is recorded on this same tree for make check, make server-check, so nothing was packaged or signed. If the checkout moved to another commit while it ran, release again.\n") { lists($0) }
+        // One that ends well on another commit, with all of that one's records.
+        try stops("the checkout is on commit \(Made.other.prefix(12)) now, not \(Made.head.prefix(12)),", []) { app in
+            lists(app)
+            app.make["full-check"] = { [unowned app] in (app.records, app.commit) = (whole, Made.other); return 0 }
+        }
+        XCTAssertFalse(app.did("bin/package --sign"))
         try stops("shellcheck is missing") { lists($0); $0.missing = ["shellcheck"] }
         XCTAssertFalse(app.did("make full-check"))
     }
@@ -657,6 +667,19 @@ final class ReleaseTests: ToolsTestCase {
         }
     }
 
+    func testAnArchiveForBothArchitectures() throws {
+        app.values["RK_ARCHS"] = "arm64 x86_64"
+        app.build = { tree in
+            let program = "\(tree)/bin/sample-tool", viewer = Artifact("\(tree)/Sample Viewer.app"), sums = (try Checksum.sha256(file: program), try viewer.checksum())
+            for path in [program, "\(viewer.path)/Contents/MacOS/Sample Viewer"] { try Data(MadeProgram.universal([MadeProgram.slice("x86_64"), MadeProgram.slice()])).write(to: URL(fileURLWithPath: path)) }
+            try Made.edit(tree, sums.0, try Checksum.sha256(file: program))
+            try Made.edit(tree, sums.1, try viewer.checksum())
+            try Made.edit(tree, "\"archs\": \"arm64\"", "\"archs\": \"arm64 x86_64\"")
+        }
+        try released("--dry-run")
+        XCTAssertTrue(app.said.contains("archive verified") && app.said.contains("access to example/sample-tool. Apple Silicon or Intel, macOS 14 or later.\n"), app.said)
+    }
+
     func testItsOwnLookAndItsDescription() throws {
         try stops("==> Running the app's own verification\nthe viewer says 0.0.0\nbin/release: the app's own checks of the archive stopped the release; nothing was tagged or published.\n") { $0.hooks["rk_verify"] = { _ in (3, "the viewer says 0.0.0\n") } }
         XCTAssertFalse(app.holds("dist/.checked-commit"))
@@ -672,6 +695,11 @@ final class ReleaseTests: ToolsTestCase {
         app.drop("dist")
         try released("--dry-run")
         XCTAssertTrue(app.said.contains("of it.\n\nIts own words.\n\nLater updates: "))
+        // An app with no look of its own has none spoken of, and one that still says how to update says it twice.
+        XCTAssertFalse(app.said.contains("Running the app's own verification"))
+        app.hooks["rk_description_preamble"] = { _ in (0, "Later updates: `sample-tool --update`.\n") }
+        try released("--dry-run")
+        XCTAssertTrue(app.said.contains("of it.\n\nLater updates: `sample-tool --update`.\n\nLater updates: `sample-tool --update`.\n\n## What's new\n"))
         let both = ReleaseWords.Description(repository: "a/b", noun: "It", archs: "Apple Silicon or Intel", minMacOS: "14", usesCurl: true, notes: "x\n").text
         XCTAssertTrue(both.contains("\nApple Silicon or Intel, macOS 14 or later.\n") && !both.contains("gh") && both.hasSuffix("of it.\n\n## What's new\n\nx\n"))
     }
@@ -701,6 +729,11 @@ final class ReleaseTests: ToolsTestCase {
         // The skip counts only under the tests' own marker, and a reused archive is installed again.
         try released()
         XCTAssertTrue(app.said.contains("Reusing the archive") && app.said.contains("install-test passed in"))
+        // The very one it publishes, by a make no option of a shell's can have run nothing, or pass what failed.
+        let tested = try XCTUnwrap(app.started.first { $0.hasSuffix(" install-test") && !$0.contains(" -n ") })
+        let sent = try XCTUnwrap(app.asked.first { $0.hasPrefix("gh release create") }).components(separatedBy: " ").first { $0.hasSuffix(".tar.gz") }
+        XCTAssertEqual(tested, "env -u MAKEFLAGS -u MFLAGS RK_INSTALL_TEST_ARCHIVE=\(try XCTUnwrap(sent)) make --no-print-directory install-test")
+        XCTAssertTrue(app.started.contains("env -u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test"))
         try stops("bin/release: the app's installer test failed on the signed archive; nothing was tagged or published. Fix it, then release again.\n", []) {
             $0.environment["RK_SANDBOX"] = nil
             $0.make["install-test"] = { 2 }

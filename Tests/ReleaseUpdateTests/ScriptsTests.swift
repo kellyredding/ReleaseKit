@@ -368,12 +368,20 @@ final class ScriptsTests: XCTestCase {
     /// The release spec a whole run has ask each answer it is given of the real
     /// program too (`RKT_ANSWERS_AGAIN`): one of them by the tree's own name, so a
     /// wrong answer doesn't wait for the next tag, each spec has its turn as the
-    /// tree changes, and the same tree asks the same one again. Nil when all do.
+    /// tree changes, and the same tree asks the same one again. Nil when all do,
+    /// and on bin/kit-check's clock (`onTheClock`), where one spec asking would
+    /// double the longest job and the tag step asks them all.
     private static func askedAgain(of jobs: [String], tree: String?) -> String? {
-        guard ProcessInfo.processInfo.environment["RKT_ANSWERS_AGAIN"]?.isEmpty != false else { return nil }
+        guard ProcessInfo.processInfo.environment["RKT_ANSWERS_AGAIN"]?.isEmpty != false, !onTheClock else { return nil }
         let given = jobs.filter { $0 != "test/answers-spec" && beginsReady($0) }.sorted()
         guard !given.isEmpty else { return nil }
         return given[Int((tree.flatMap { UInt64($0.prefix(12), radix: 16) } ?? 0) % UInt64(given.count))]
+    }
+
+    /// Whether bin/two-stage runs this, under bin/kit-check: it names its file
+    /// of what each test took (`RK_TESTS_FILE`).
+    private static var onTheClock: Bool {
+        ProcessInfo.processInfo.environment["RK_TESTS_FILE"]?.isEmpty == false
     }
 
     /// The longest first. `again`, asked what the others are only given, starts
@@ -469,7 +477,11 @@ final class ScriptsTests: XCTestCase {
             }
         }
         let again = whole ? askedAgain(of: scripts, tree: environment["RKT_SNAPSHOT_KEY"]) : nil
-        if let again { print("ScriptsTests: \(again) asks the real program for each kept answer too (RKT_ANSWERS_AGAIN)") }
+        if let again {
+            print("ScriptsTests: \(again) asks the real program for each kept answer too (RKT_ANSWERS_AGAIN)")
+        } else if whole, Self.onTheClock {
+            print("ScriptsTests: no spec asks the real programs again under bin/kit-check; the tag step (MAINTAINING.md) asks them all")
+        }
         print("ScriptsTests: \(scripts.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
         _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}", again ?? ""],
                       input: readyApp(for: scripts) + slowestFirst(scripts, again: again), output: FileHandle.nullDevice,

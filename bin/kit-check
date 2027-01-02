@@ -9,7 +9,8 @@
 #
 # A setting goes after the script, as it does after clean-env. RKT_ONLY_SPEC and
 # RKT_QUICK=1 run a part, which ends PASSED IN PART. RKT_ANSWERS_AGAIN is
-# refused: it takes some specs longer than the clock allows. This is the kit's
+# refused: it takes some specs longer than the clock allows, and no spec asks its
+# answers again here at all, the tag step asking them all. This is the kit's
 # alone: bin/vendor gives an app none of it.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

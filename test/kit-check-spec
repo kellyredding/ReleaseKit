@@ -61,7 +61,10 @@ limit=300" \
     && grep -qF "Then, by hand and with" "$rkt_root/MAINTAINING.md" \
     && ! grep -qF "bin/kit-check RKT_ANSWERS_AGAIN" "$rkt_root/MAINTAINING.md" "$rkt_root/README.md" \
     && grep -qF "\`bin/kit-check\` from the repository root runs everything" "$rkt_root/README.md" \
-    && grep -qF "events=\"\${RK_TESTS_FILE-}\"" "$rkt_root/Tests/ReleaseUpdateTests/ScriptsTests.swift"'
+    && grep -qF "events=\"\${RK_TESTS_FILE-}\"" "$rkt_root/Tests/ReleaseUpdateTests/ScriptsTests.swift" \
+    && grep -qF "!= false, !onTheClock else { return nil }" "$rkt_root/Tests/ReleaseUpdateTests/ScriptsTests.swift" \
+    && grep -qF "no spec asks the real programs again under bin/kit-check" "$rkt_root/Tests/ReleaseUpdateTests/ScriptsTests.swift" \
+    && grep -qF "A whole \`bin/clean-env swift test\` does it" "$rkt_root/MAINTAINING.md"'
 
 : >"$rkt_tmp/fail"
 kit_check

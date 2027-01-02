@@ -255,10 +255,13 @@ cases would fail every time.
 - **Each kept answer asked again:** `RKT_ANSWERS_AGAIN=1` has the release specs start
   the real program behind every answer they are given, and fail on any difference, or on
   a file it wrote that its form doesn't name, by the program and its words. Nothing else
-  finds a form that reads more than it says. A whole `bin/kit-check` does it for one of the
-  specs that set `rkt_ready=1`, picked by the tree's own name and said as the run starts,
-  so each has its turn as the tree changes. A picked spec that fails has to be run by name
-  after its fix (as below), since the changed tree may pick another. Run it for them all
+  finds a form that reads more than it says. A whole `bin/clean-env swift test` does it
+  for one of the specs that set `rkt_ready=1`, picked by the tree's own name and said as
+  the run starts, so each has its turn as the tree changes: run that after a change to a
+  kept answer, before a tag and before an app takes the kit. Under `bin/kit-check` no
+  spec asks again, and the run says so: one would double its longest job, and the tag
+  step asks them all. A picked spec that fails has to be run by name after its fix (as
+  below), since the changed tree may pick another. Run it for them all
   after any change to `answers.pl`, `test/lib/answers.sh`, a script a release runs
   (`scripts/`, `releasekit.mk`) or a case of a spec that sets `rkt_ready=1`, since what a
   case changes may be what no key holds, and before every tag (below):

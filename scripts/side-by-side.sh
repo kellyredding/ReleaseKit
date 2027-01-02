@@ -114,9 +114,16 @@ rk_side_by_side() {
     rk_sbs_status=2
     rk_sbs_raise_kill_limit "${#rk_sbs_pids[@]}"
     rk_sbs_running=$'\n'"$(jobs -rp)"$'\n'
-    for rk_sbs_i in ${rk_sbs_pids[@]+"${rk_sbs_pids[@]}"}; do
-      # Still listed, so not reaped: the number is the job's.
-      [[ "$rk_sbs_running" != *$'\n'"$rk_sbs_i"$'\n'* ]] || ! rk_sbs_number "$rk_sbs_i" || kill -KILL -- "-$rk_sbs_i" 2>/dev/null || true
+    for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
+      rk_sbs_word="${rk_sbs_pids[$rk_sbs_i]}"
+      rk_sbs_number "$rk_sbs_word" || continue
+      # Still listed, so not reaped: the number is the job's. So is its group where its
+      # shell was ended before it could write how it went: what outlived that shell holds
+      # the number, and no process has it.
+      if [[ "$rk_sbs_running" != *$'\n'"$rk_sbs_word"$'\n'* ]]; then
+        if [ -e "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || /bin/ps -p "$rk_sbs_word" >/dev/null 2>&1; then continue; fi
+      fi
+      kill -KILL -- "-$rk_sbs_word" 2>/dev/null || true
     done
     echo "side-by-side: what watched the jobs ended before the run did, so every job was stopped" >&2
   fi

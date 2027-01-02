@@ -259,6 +259,29 @@ final class SideBySideShellTests: KitTestCase {
         noneAlive()
     }
 
+    /// The watcher had ended a job's own shell, and gone before the KILL: what outlived that shell is stopped
+    /// too, and what a job that had ended by itself left running is not.
+    func testAWatcherThatDiesPartwayThroughAStopLeavesNothingOfThoseItStopped() throws {
+        try write("\(folder)/dies", """
+        #!/bin/bash
+        [ "$1" != side-by-side-check ] || exit 0
+        while [ "$(grep -c . "$2/jobs")" -lt 3 ]; do sleep 0.05; done
+        exec 8<>"$2/go"; printf '\\n\\n' >&8
+        while [ "$(cat "$R/pids" "$R/kept" 2>/dev/null | wc -l)" -lt 2 ] || [ ! -f "$R/logs/done.status" ]; do sleep 0.05; done
+        while read -r _ pid name; do [ "$name" != stopped ] || kill -KILL "$pid"; done <"$2/jobs"
+        exit 9
+        """)
+        XCTAssertEqual(chmod("\(folder)/dies", 0o755), 0)
+        try job("stopped", "echo $BASHPID >>\"$R/pids\"\nexec sleep 900")
+        try job("done", "sleep 30 &\necho $! >\"$R/kept\"")
+        XCTAssertEqual(try run("logs stopped done", ["RK_PROGRAM_STORE": try store("\(folder)/dies")]), 0, err)
+        XCTAssertEqual(result, "status=2 failed= stopped=\n")
+        noneAlive(1)
+        let kept = try XCTUnwrap(pids("kept").first)
+        guard case .there(let left) = System.real.one(kept), !left.ended else { return XCTFail("the other's was ended too") }
+        Signals.send(SIGKILL, to: left, .real)
+    }
+
     func testTheShellsKillLimitGrowsByTheJobsItStarted() throws {
         try write("\(folder)/driver", Self.head + """
         unset kill_limit

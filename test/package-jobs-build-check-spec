@@ -7,7 +7,6 @@
 # setup is lib/package-decides.sh.
 set -euo pipefail
 unset BASH_ENV
-[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"

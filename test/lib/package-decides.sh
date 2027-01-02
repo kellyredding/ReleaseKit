@@ -8,8 +8,7 @@
 # for what comes after that; this starts no program.
 #
 # The sample app's settings stand over an app folder holding only what is read by
-# then. The spec sets rkt_tmp and sources helpers.sh and in-shell.sh before this,
-# and runs as /bin/bash, which is the bash bin/package gets on a plain PATH.
+# then. The spec sets rkt_tmp and sources helpers.sh and in-shell.sh before this.
 
 export HOME="$rkt_tmp/home" RK_REAL_HOME="$rkt_tmp/home" RKT_HOOKS="$rkt_tmp/hooks.log" RK_SANDBOX=1
 mkdir -p "$HOME/Library/Caches" "$rkt_tmp/tmp" "$rkt_tmp/told" "$rkt_tmp/decided/vendor/ReleaseKit/scripts"

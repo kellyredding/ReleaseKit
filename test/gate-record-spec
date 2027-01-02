@@ -15,14 +15,12 @@
 #
 # One real make shows each kind of thing make passes on, in a small app
 # (lib/gate-app.sh); every other spelling of it, and every other answer, is asked of
-# the scripts' own functions, in this shell, which is /bin/bash as a plain PATH gives
-# them. What a package does with a record is package-gates-records-spec's and
-# package-gates-store-spec's, and the real bin/install-test over the sample app is
-# package-jobs-record-spec's. HOME is a sandbox, and PATH holds nothing but the
-# system's and a stand-in shellcheck.
+# the scripts' own functions, in this shell. What a package does with a record is
+# package-gates-records-spec's and package-gates-store-spec's, and the real
+# bin/install-test over the sample app is package-jobs-record-spec's. HOME is a
+# sandbox, and PATH holds nothing but the system's and a stand-in shellcheck.
 set -euo pipefail
 unset BASH_ENV
-[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -386,7 +384,7 @@ echo "gate-record: why a core's gate wouldn't run as written (releasekit-gate-wh
 core_says() {
   local cs_text="$1"
   shift
-  rkt_run_held "$app" env "$@" /bin/bash -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why'
+  rkt_run_held "$app" env "$@" "$BASH" -c '. vendor/ReleaseKit/scripts/gates.sh; rk_gate_why'
   rkt_check "rk_gate_why, ${*:-nothing set}: says ${cs_text:-nothing}" \
     eval 'test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$cs_text" || rkt_says "$cs_text, alone"'
 }
@@ -399,7 +397,7 @@ core_says "$not_running. Unset MAKEFLAGS" MAKEFLAGS=q
 core_says "make ran nothing when asked how it would run them. Unset MAKEFLAGS" MAKEFLAGS=v
 mkdir "$rkt_tmp/bare"
 printf 'check:;@:\n' >"$rkt_tmp/bare/Makefile"
-rkt_run_held "$rkt_tmp/bare" /bin/bash -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_why' _ "$app"
+rkt_run_held "$rkt_tmp/bare" "$BASH" -c '. "$1/vendor/ReleaseKit/scripts/gates.sh"; rk_gate_why' _ "$app"
 rkt_check "rk_gate_why, a Makefile without releasekit-gate-why: nothing" eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
 ln -sfn /usr/bin/false "$app/$script"
 core_says "make couldn't say how it would run them. Run make releasekit-gate-why to see why"

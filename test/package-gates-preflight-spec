@@ -7,7 +7,6 @@
 # The setup is lib/package-decides.sh, and nothing is built or signed.
 set -euo pipefail
 unset BASH_ENV
-[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -25,9 +24,9 @@ echo "package-core: the preflight, once a release"
 started() {
   : >"$RKT_HOOKS"
   RK_ROOT="$app" BASH_ENV="$rkt_tmp/decided-tools" given_dirty=yes \
-    rkt_run_held "$app" /bin/bash -c "$1" _ "$rkt_tmp/package" "${@:2}"
+    rkt_run_held "$app" "$BASH" -c "$1" _ "$rkt_tmp/package" "${@:2}"
 }
-as_child='RK_RELEASE_RUN="$$ 0 $given_commit" /bin/bash "$@"; exit $?'
+as_child='RK_RELEASE_RUN="$$ 0 $given_commit" "$BASH" "$@"; exit $?'
 started "$as_child" --local --sign adhoc
 rkt_check "run by the bin/release that names itself: packages, the preflight skipped" eval 'would_build && test "$(hooked preflight)" = 0'
 other=3333333333333333333333333333333333333333
@@ -36,7 +35,7 @@ for named in "$other" ""; do
   rkt_check "...which says it checked ${named:-no commit}, the checkout on another: refused, naming both" \
     eval 'refused 1 && rkt_says "bin/package: the checkout is on commit ${given_commit:0:12} now, not ${named:0:12}, the one this release checked and was approved for, so nothing was packaged or signed."'
 done
-started 'RK_RELEASE_RUN="$$ 0 $given_commit" /bin/bash -c '"'"'/bin/bash "$@"; exit $?'"'"' _ "$@"; exit $?' --local --sign adhoc
+started 'RK_RELEASE_RUN="$$ 0 $given_commit" "$BASH" -c '"'"'"$BASH" "$@"; exit $?'"'"' _ "$@"; exit $?' --local --sign adhoc
 rkt_check "a nested run, the release's grandchild: the preflight runs" eval 'would_build && test "$(hooked preflight)" = 1'
 decide RK_RELEASE_RUN="1 0"
 rkt_check "naming another process: the preflight runs" eval 'would_build && test "$(hooked preflight)" = 1'

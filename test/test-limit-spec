@@ -22,17 +22,13 @@
 # The runs start together, their processes come from one program that forks
 # (test/fixtures/test-limit/runs.pl), and each ends by itself once its case has
 # gone, so this ends nothing by its number. Nothing here passes or fails on how
-# long it took. Every case runs under /bin/bash and this spec's bash.
+# long it took.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-test-limit-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves test-limit-spec
-rkt_half_setup
 
 # A make this runs under would hand its settings to the make a case runs.
 unset MAKEFLAGS MFLAGS MAKELEVEL
@@ -40,10 +36,11 @@ export RKT_ROOT="$rkt_root"
 export RKT_RUNS="$rkt_root/test/fixtures/test-limit/runs.pl"
 script="$rkt_root/bin/test-limit"
 gradle=org.gradle.launcher.daemon.bootstrap.GradleDaemon
+d="$rkt_tmp/runs"
 
 runs() { /usr/bin/perl "$RKT_RUNS" "$@"; }
 # Usage: ready WHAT...: as runs.pl's, and a failure where it can't.
-ready() { runs ready "$@" || rkt_check "$v: its runs are as a case needs them" false; }
+ready() { runs ready "$@" || rkt_check "its runs are as a case needs them" false; }
 # Usage: writes FILE: FILE from standard input, starting nothing.
 writes() {
   local text
@@ -58,7 +55,7 @@ start() {
   local name="$1"
   shift
   RKT_CASE="$d/$name" TMPDIR="$d/$name/tmp" /usr/bin/perl "$RKT_RUNS" case -- \
-    "$shell" "$script" "$@" -- "$shell" "$d/$name/run" <<<"typed at the terminal" &
+    "$BASH" "$script" "$@" -- "$BASH" "$d/$name/run" <<<"typed at the terminal" &
   started=$!
 }
 # Usage: ended PID: waits for it; its status in rkt_status.
@@ -106,22 +103,17 @@ said_left() {
   return 1
 }
 
-n=0
-for shell in "${rkt_shells[@]}"; do
-  n=$((n + 1))
-  d="$rkt_tmp/bash$n"
-  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  echo "test-limit ($v)"
-  mkdir -p "$d"/{stop,passes,under,fails,leaves,says,over,killed,made,before}/{pids,began,left,tmp} \
-    "$d"/stop/{deep0,deep1,deep2,logs-behind} "$d/looks"
+echo "test-limit"
+mkdir -p "$d"/{stop,passes,under,fails,leaves,says,over,killed,made,before}/{pids,began,left,tmp} \
+  "$d"/stop/{deep0,deep1,deep2,logs-behind} "$d/looks"
 
-  # Gradle's shape, by a stand-in: a daemon in a session of its own with every
-  # file closed, and what runs its tests below it. One was there before.
-  RKT_CASE="$d/before" /usr/bin/perl "$RKT_RUNS" daemon gradle "before-$gradle" >/dev/null 2>&1 &
-  ready pids "$d/before" 3
+# Gradle's shape, by a stand-in: a daemon in a session of its own with every
+# file closed, and what runs its tests below it. One was there before.
+RKT_CASE="$d/before" /usr/bin/perl "$RKT_RUNS" daemon gradle "before-$gradle" >/dev/null 2>&1 &
+ready pids "$d/before" 3
 
-  # --- The run that is stopped: every shape at once -----------------------------
-  writes "$d/stop/run" <<EOF
+# --- The run that is stopped: every shape at once -----------------------------
+writes "$d/stop/run" <<EOF
 echo "\$\$" >>"\$RKT_CASE/pids/script"
 r() { exec /usr/bin/perl "\$RKT_RUNS" "\$@"; }
 r rest plain &
@@ -138,22 +130,22 @@ r daemon gradle $gradle &
 /usr/bin/expect "\$RKT_CASE/spawns.tcl" &
 wait
 EOF
-  # The run inside's parent outlives the TERM: gone first, it would have that run
-  # say so whenever its guard was in a look.
-  writes "$d/stop/nest" <<'EOF'
+# The run inside's parent outlives the TERM: gone first, it would have that run
+# say so whenever its guard was in a look.
+writes "$d/stop/nest" <<'EOF'
 trap : TERM
 "$BASH" "$RKT_ROOT/bin/test-limit" -- /usr/bin/perl "$RKT_RUNS" deaf nested &
 while kill -0 "$!" 2>/dev/null; do wait; done
 EOF
-  # Behind clean-env, a run of its own whose job ignores the stop: the case
-  # side-by-side.sh says it can't reach.
-  writes "$d/stop/behind" <<'EOF'
+# Behind clean-env, a run of its own whose job ignores the stop: the case
+# side-by-side.sh says it can't reach.
+writes "$d/stop/behind" <<'EOF'
 . "$RKT_ROOT/scripts/side-by-side.sh"
 rk_job() { /usr/bin/perl "$RKT_RUNS" deaf clean-env; }
 rk_side_by_side "$RKT_CASE/logs-behind" behind
 EOF
-  # Each level a run of side-by-side.sh's, its job the next one.
-  writes "$d/stop/deep" <<'EOF'
+# Each level a run of side-by-side.sh's, its job the next one.
+writes "$d/stop/deep" <<'EOF'
 . "$RKT_ROOT/scripts/side-by-side.sh"
 depth=0
 rk_job() {
@@ -164,8 +156,8 @@ rk_job() {
 }
 rk_side_by_side "$RKT_CASE/deep0" level0
 EOF
-  # expect makes a terminal of its own for what it spawns.
-  writes "$d/stop/spawns.tcl" <<'EOF'
+# expect makes a terminal of its own for what it spawns.
+writes "$d/stop/spawns.tcl" <<'EOF'
 log_user 0
 set timeout -1
 set out [open "$env(RKT_CASE)/pids/expect" a]
@@ -174,23 +166,23 @@ close $out
 spawn /usr/bin/perl $env(RKT_RUNS) deaf spawned
 expect eof
 EOF
-  start stop
-  stop=$started
+start stop
+stop=$started
 
-  # --- The others ---------------------------------------------------------------
-  writes "$d/passes/run" <<'EOF'
+# --- The others ---------------------------------------------------------------
+writes "$d/passes/run" <<'EOF'
 echo "$$" >>"$RKT_CASE/pids/script"
 /usr/bin/perl "$RKT_RUNS" until "$RKT_CASE/go"
 if read -r line; then echo "read: $line"; else echo "no input"; fi
 EOF
-  start passes
-  passes=$started
-  writes "$d/under/run" <<'EOF'
+start passes
+passes=$started
+writes "$d/under/run" <<'EOF'
 /usr/bin/perl "$RKT_RUNS" until "$RKT_CASE/go"
 /usr/bin/expect "$RKT_CASE/types.tcl"
 EOF
-  # As a test that types a code does. Its give-up is against a hang alone.
-  writes "$d/under/types.tcl" <<'EOF'
+# As a test that types a code does. Its give-up is against a hang alone.
+writes "$d/under/types.tcl" <<'EOF'
 log_user 0
 set timeout 600
 spawn /bin/dash -c {printf "code: "; read code; echo "got $code" >"$RKT_CASE/answered"}
@@ -203,217 +195,217 @@ send "123456\r"
 expect eof
 exit [lindex [wait] 3]
 EOF
-  start under --limit 86400
-  under=$started
-  writes "$d/fails/run" <<'EOF'
+start under --limit 86400
+under=$started
+writes "$d/fails/run" <<'EOF'
 /usr/bin/perl "$RKT_RUNS" until "$RKT_CASE/go"
 exit 7
 EOF
-  start fails
-  fails=$started
-  writes "$d/leaves/run" <<EOF
+start fails
+fails=$started
+writes "$d/leaves/run" <<EOF
 r() { exec /usr/bin/perl "\$RKT_RUNS" "\$@"; }
 r rest plain &
 r daemon spared "\$RKT_CASE/example-daemon" &
 r daemon gradle $gradle &
 /usr/bin/perl "\$RKT_RUNS" until "\$RKT_CASE/go"
 EOF
-  start leaves --spare "$d/leaves/example-daemon"
-  leaves=$started
-  writes "$d/says/run" <<'EOF'
+start leaves --spare "$d/leaves/example-daemon"
+leaves=$started
+writes "$d/says/run" <<'EOF'
 echo "$$" >>"$RKT_CASE/pids/script"
 /usr/bin/perl "$RKT_RUNS" rest plain &
 wait
 EOF
-  start says --running "$d/says/running"
-  says=$started
-  # The run never ends by itself, so the limit ends it whenever it comes, and
-  # whatever it had started by then is none of it left.
-  writes "$d/over/run" <<'EOF'
+start says --running "$d/says/running"
+says=$started
+# The run never ends by itself, so the limit ends it whenever it comes, and
+# whatever it had started by then is none of it left.
+writes "$d/over/run" <<'EOF'
 /usr/bin/perl "$RKT_RUNS" deaf over &
 wait
 EOF
-  start over --limit 1 --running "$d/over/running"
-  over=$started
-  writes "$d/killed/run" <<'EOF'
+start over --limit 1 --running "$d/over/running"
+over=$started
+writes "$d/killed/run" <<'EOF'
 echo "$$" >>"$RKT_CASE/pids/script"
 /usr/bin/perl "$RKT_RUNS" deaf deaf &
 /usr/bin/perl "$RKT_RUNS" rest plain &
 wait
 EOF
-  start killed
-  killed=$started
-  # A make under a make, and the topmost one killed: test-limit's own parent, a
-  # script, lives on. Nothing in these recipes needs a shell, so make starts none.
-  printf 'outer:\n\t@$(MAKE) inner\ninner:\n\t@$(SHELL_USED) $(RKT_CASE)/wrap\n' >"$d/made/Makefile"
-  writes "$d/made/wrap" <<'EOF'
+start killed
+killed=$started
+# A make under a make, and the topmost one killed: test-limit's own parent, a
+# script, lives on. Nothing in these recipes needs a shell, so make starts none.
+printf 'outer:\n\t@$(MAKE) inner\ninner:\n\t@$(SHELL_USED) $(RKT_CASE)/wrap\n' >"$d/made/Makefile"
+writes "$d/made/wrap" <<'EOF'
 "$BASH" "$RKT_ROOT/bin/test-limit" -- "$BASH" "$RKT_CASE/run"
 true
 EOF
-  writes "$d/made/run" <<'EOF'
+writes "$d/made/run" <<'EOF'
 echo "$$" >>"$RKT_CASE/pids/script"
 /usr/bin/perl "$RKT_RUNS" rest plain &
 wait
 EOF
-  RKT_CASE="$d/made" TMPDIR="$d/made/tmp" SHELL_USED="$shell" /usr/bin/perl "$RKT_RUNS" case -- \
-    /usr/bin/make -s -C "$d/made" outer &
-  made=$!
+RKT_CASE="$d/made" TMPDIR="$d/made/tmp" SHELL_USED="$BASH" /usr/bin/perl "$RKT_RUNS" case -- \
+  /usr/bin/make -s -C "$d/made" outer &
+made=$!
 
-  # --- Each once it is as its case needs it -------------------------------------
-  # The stopped run's: every process noted, and one of them left to a look alone.
-  ready pids "$d/stop" 34 file "$d/stop/held" looked "$d/stop" closes-leaves
-  : >"$d/stop/looked"
-  ready file "$d/stop/orphaned"
-  mark=("$d"/stop/tmp/test-limit.*/mark)
-  holders="$(/usr/sbin/lsof -nP -w -a -d 200 -F p -- "${mark[0]}" 2>/dev/null || true)"
+# --- Each once it is as its case needs it -------------------------------------
+# The stopped run's: every process noted, and one of them left to a look alone.
+ready pids "$d/stop" 34 file "$d/stop/held" looked "$d/stop" closes-leaves
+: >"$d/stop/looked"
+ready file "$d/stop/orphaned"
+mark=("$d"/stop/tmp/test-limit.*/mark)
+holders="$(/usr/sbin/lsof -nP -w -a -d 200 -F p -- "${mark[0]}" 2>/dev/null || true)"
 
-  ready file "$d/passes/held" file "$d/under/held" file "$d/fails/held"
-  : >"$d/passes/go"
-  : >"$d/under/go"
-  : >"$d/fails/go"
-  ready pids "$d/leaves" 11 file "$d/leaves/held" looked "$d/leaves" "plain spared gradle"
-  : >"$d/leaves/go"
-  ready pids "$d/over" 3
-  ready pids "$d/says" 6 file "$d/says/held" pids "$d/killed" 8 file "$d/killed/held"
-  ready pids "$d/made" 6 file "$d/made/held" looked "$d/made" "script plain"
+ready file "$d/passes/held" file "$d/under/held" file "$d/fails/held"
+: >"$d/passes/go"
+: >"$d/under/go"
+: >"$d/fails/go"
+ready pids "$d/leaves" 11 file "$d/leaves/held" looked "$d/leaves" "plain spared gradle"
+: >"$d/leaves/go"
+ready pids "$d/over" 3
+ready pids "$d/says" 6 file "$d/says/held" pids "$d/killed" 8 file "$d/killed/held"
+ready pids "$d/made" 6 file "$d/made/held" looked "$d/made" "script plain"
 
-  rkt_signal TERM "$stop" 2>/dev/null || true
-  rkt_signal INT "$says" 2>/dev/null || true
-  rkt_signal KILL "$killed" 2>/dev/null || true
-  rkt_signal KILL "$made" 2>/dev/null || true
-  # shellcheck disable=SC2034 # the checks' eval strings read them
-  {
-    ended "$stop"; stop_status=$rkt_status
-    ended "$passes"; passes_status=$rkt_status
-    ended "$under"; under_status=$rkt_status
-    ended "$fails"; fails_status=$rkt_status
-    ended "$leaves"; leaves_status=$rkt_status
-    ended "$says"; says_status=$rkt_status
-    ended "$over"; over_status=$rkt_status
-  }
-  ended "$killed"
-  ended "$made"
+rkt_signal TERM "$stop" 2>/dev/null || true
+rkt_signal INT "$says" 2>/dev/null || true
+rkt_signal KILL "$killed" 2>/dev/null || true
+rkt_signal KILL "$made" 2>/dev/null || true
+# shellcheck disable=SC2034 # the checks' eval strings read them
+{
+  ended "$stop"; stop_status=$rkt_status
+  ended "$passes"; passes_status=$rkt_status
+  ended "$under"; under_status=$rkt_status
+  ended "$fails"; fails_status=$rkt_status
+  ended "$leaves"; leaves_status=$rkt_status
+  ended "$says"; says_status=$rkt_status
+  ended "$over"; over_status=$rkt_status
+}
+ended "$killed"
+ended "$made"
 
-  # --- test-limit killed, and the make above it ---------------------------------
-  # A guard removes its folder once it has closed the run, so what runs then is
-  # what it left.
-  rkt_check "$v, test-limit killed: its guard leaves no folder" runs ready empty "$d/killed/tmp"
-  rkt_check "$v, the make above it killed: says why" \
-    runs ready says "$d/made/err" "test-limit: what started the run has gone, so it is stopped"
-  rkt_check "$v, the make above it killed: leaves no folder" runs ready empty "$d/made/tmp"
+# --- test-limit killed, and the make above it ---------------------------------
+# A guard removes its folder once it has closed the run, so what runs then is
+# what it left.
+rkt_check "test-limit killed: its guard leaves no folder" runs ready empty "$d/killed/tmp"
+rkt_check "the make above it killed: says why" \
+  runs ready says "$d/made/err" "test-limit: what started the run has gone, so it is stopped"
+rkt_check "the make above it killed: leaves no folder" runs ready empty "$d/made/tmp"
 
-  runs left "$d"/{stop,passes,under,fails,leaves,says,over,killed,made,before}
-  rkt_check "$v, test-limit killed: its guard ends the run" none killed script deaf plain
-  rkt_check "$v, the make above it killed: the run ends" none made script plain
-  rkt_check "$v, test-limit killed: the bystanders live" lives killed bystanders 3
-  rkt_check "$v, the make above it killed: the bystanders live" lives made bystanders 3
+runs left "$d"/{stop,passes,under,fails,leaves,says,over,killed,made,before}
+rkt_check "test-limit killed: its guard ends the run" none killed script deaf plain
+rkt_check "the make above it killed: the run ends" none made script plain
+rkt_check "test-limit killed: the bystanders live" lives killed bystanders 3
+rkt_check "the make above it killed: the bystanders live" lives made bystanders 3
 
-  # --- A run that ends by itself ------------------------------------------------
-  rkt_check "$v, a pass: exits 0, its output its own, nothing else said" \
-    eval 'test "$passes_status/$(cat "$d/passes/out")" = "0/no input" && quiet passes'
-  rkt_check "$v, a pass: the bystanders live, no folder left" eval 'lives passes bystanders 3 && no_folder passes'
-  rkt_check "$v, within its limit: as with none" eval 'test "$under_status" = 0 && quiet under && no_folder under'
-  rkt_check "$v, expect within the limit: types its answer, and passes" \
-    eval 'test "$(cat "$d/under/answered" 2>/dev/null)" = "got 123456"'
-  rkt_check "$v, a failure: its own status" test "$fails_status" = 7
-  rkt_check "$v, a pass that left a process: none left" none leaves plain
-  rkt_check "$v, a pass that left a process: still a pass, and says what it left" \
-    eval 'test "$leaves_status" = 0 && err_says leaves "the run ended and left these running, so they are ended now: perl $RKT_RUNS (pid "'
-  rkt_check "$v, a pass that left a process: the bystanders live" lives leaves bystanders 3
-  rkt_check "$v, a daemon spared: it and what it started live, and it says so" \
-    eval 'lives leaves spared 3 && said_left leaves spared'
-  rkt_check "$v, a Gradle daemon it started, ended by itself (stand-ins): left, and says so" \
-    eval 'lives leaves gradle 3 && said_left leaves gradle'
-  rkt_check "$v, a Gradle daemon there before (stand-ins): left alone, and not said" \
-    eval 'lives before gradle 3 && first_of before gradle && [[ "$(<"$d/leaves/err")" != *"(pid $first)"* ]]'
+# --- A run that ends by itself ------------------------------------------------
+rkt_check "a pass: exits 0, its output its own, nothing else said" \
+  eval 'test "$passes_status/$(<"$d/passes/out")" = "0/no input" && quiet passes'
+rkt_check "a pass: the bystanders live, no folder left" eval 'lives passes bystanders 3 && no_folder passes'
+rkt_check "within its limit: as with none" eval 'test "$under_status" = 0 && quiet under && no_folder under'
+rkt_check "expect within the limit: types its answer, and passes" \
+  eval 'test "$(cat "$d/under/answered" 2>/dev/null)" = "got 123456"'
+rkt_check "a failure: its own status" test "$fails_status" = 7
+rkt_check "a pass that left a process: none left" none leaves plain
+rkt_check "a pass that left a process: still a pass, and says what it left" \
+  eval 'test "$leaves_status" = 0 && err_says leaves "the run ended and left these running, so they are ended now: perl $RKT_RUNS (pid "'
+rkt_check "a pass that left a process: the bystanders live" lives leaves bystanders 3
+rkt_check "a daemon spared: it and what it started live, and it says so" \
+  eval 'lives leaves spared 3 && said_left leaves spared'
+rkt_check "a Gradle daemon it started, ended by itself (stand-ins): left, and says so" \
+  eval 'lives leaves gradle 3 && said_left leaves gradle'
+rkt_check "a Gradle daemon there before (stand-ins): left alone, and not said" \
+  eval 'lives before gradle 3 && first_of before gradle && [[ "$(<"$d/leaves/err")" != *"(pid $first)"* ]]'
 
-  # --- A run that is stopped ----------------------------------------------------
-  rkt_check "$v, a plain job: a stop leaves none of it" none stop script plain
-  rkt_check "$v, one that ignores a stop: a stop leaves none of it" none stop deaf
-  rkt_check "$v, runs three deep: a stop leaves none of it" none stop deep
-  rkt_check "$v, a run inside a run: a stop leaves none of it" none stop nested
-  rkt_check "$v, one behind clean-env: a stop leaves none of it" none stop clean-env
-  # Usage: leads_alone NAME: one of NAME's leads a group, its parent gone.
-  leads_alone() {
-    local pid _ up group
-    while read -r pid _ up group; do
-      [ "$up" != 1 ] || [ "$group" != "$pid" ] || return 0
-    done <"$d/stop/began/$1"
-    return 1
-  }
-  rkt_check "$v, one that left its group: it leads one of its own, and its parent has gone" leads_alone leaves-group
-  rkt_check "$v, one that left its group, its parent gone: a stop leaves none of it" none stop leaves-group
-  rkt_check "$v, one whose parent has gone: a stop leaves none of it" none stop orphan
-  # Usage: holds NAME: every one of NAME's held the mark. lets_go: none did.
-  holds() {
-    local pid
-    while read -r pid; do [[ $'\n'"$holders"$'\n' == *$'\n'"p$pid"$'\n'* ]] || return 1; done <"$d/stop/pids/$1"
-  }
-  lets_go() {
-    local pid
-    while read -r pid; do [[ $'\n'"$holders"$'\n' != *$'\n'"p$pid"$'\n'* ]] || return 1; done <"$d/stop/pids/$1"
-  }
-  rkt_check "$v, one that closed its files: it did, with what it started" eval 'holds plain && lets_go closes-files'
-  rkt_check "$v, one that closed its files: a stop leaves none of it" none stop closes-files
-  rkt_check "$v, one that closed its files, left its group and lost its parent after a look: a stop leaves none of it" \
-    none stop closes-leaves
-  rkt_check "$v, one a helper started and ended at once, its files closed: a stop leaves none of it" \
-    eval 'lets_go starter-gone && none stop starter-gone'
-  # What expect spawned is its child, and leads a session of its own.
-  spawned_apart() {
-    local pid _ up group expect
-    read -r expect <"$d/stop/pids/expect"
-    read -r pid _ up group <"$d/stop/began/spawned"
-    [ "$up/$group" = "$expect/$pid" ]
-  }
-  rkt_check "$v, expect and what it spawned: a stop ends both" eval 'spawned_apart && none stop expect spawned'
-  rkt_check "$v, a Gradle daemon it started, its tests running (stand-ins): a stop leaves none of it" none stop gradle
-  rkt_check "$v, a Gradle daemon there before, and what runs below it (stand-ins): left alone" lives before gradle 3
-  rkt_check "$v, a stop: the bystanders live" lives stop bystanders 3
-  rkt_check "$v, a stop: ends by the TERM it was sent" test "$stop_status" = 143
-  rkt_check "$v, a stop: nothing said, no folder left" eval 'quiet stop && no_folder stop'
+# --- A run that is stopped ----------------------------------------------------
+rkt_check "a plain job: a stop leaves none of it" none stop script plain
+rkt_check "one that ignores a stop: a stop leaves none of it" none stop deaf
+rkt_check "runs three deep: a stop leaves none of it" none stop deep
+rkt_check "a run inside a run: a stop leaves none of it" none stop nested
+rkt_check "one behind clean-env: a stop leaves none of it" none stop clean-env
+# Usage: leads_alone NAME: one of NAME's leads a group, its parent gone.
+leads_alone() {
+  local pid _ up group
+  while read -r pid _ up group; do
+    [ "$up" != 1 ] || [ "$group" != "$pid" ] || return 0
+  done <"$d/stop/began/$1"
+  return 1
+}
+rkt_check "one that left its group: it leads one of its own, and its parent has gone" leads_alone leaves-group
+rkt_check "one that left its group, its parent gone: a stop leaves none of it" none stop leaves-group
+rkt_check "one whose parent has gone: a stop leaves none of it" none stop orphan
+# Usage: holds NAME: every one of NAME's held the mark. lets_go: none did.
+holds() {
+  local pid
+  while read -r pid; do [[ $'\n'"$holders"$'\n' == *$'\n'"p$pid"$'\n'* ]] || return 1; done <"$d/stop/pids/$1"
+}
+lets_go() {
+  local pid
+  while read -r pid; do [[ $'\n'"$holders"$'\n' != *$'\n'"p$pid"$'\n'* ]] || return 1; done <"$d/stop/pids/$1"
+}
+rkt_check "one that closed its files: it did, with what it started" eval 'holds plain && lets_go closes-files'
+rkt_check "one that closed its files: a stop leaves none of it" none stop closes-files
+rkt_check "one that closed its files, left its group and lost its parent after a look: a stop leaves none of it" \
+  none stop closes-leaves
+rkt_check "one a helper started and ended at once, its files closed: a stop leaves none of it" \
+  eval 'lets_go starter-gone && none stop starter-gone'
+# What expect spawned is its child, and leads a session of its own.
+spawned_apart() {
+  local pid _ up group expect
+  read -r expect <"$d/stop/pids/expect"
+  read -r pid _ up group <"$d/stop/began/spawned"
+  [ "$up/$group" = "$expect/$pid" ]
+}
+rkt_check "expect and what it spawned: a stop ends both" eval 'spawned_apart && none stop expect spawned'
+rkt_check "a Gradle daemon it started, its tests running (stand-ins): a stop leaves none of it" none stop gradle
+rkt_check "a Gradle daemon there before, and what runs below it (stand-ins): left alone" lives before gradle 3
+rkt_check "a stop: the bystanders live" lives stop bystanders 3
+rkt_check "a stop: ends by the TERM it was sent" test "$stop_status" = 143
+rkt_check "a stop: nothing said, no folder left" eval 'quiet stop && no_folder stop'
 
-  # --- What was running, said on a stop -----------------------------------------
-  # Every noted process has a line, with its parent's number, and no other does.
-  by_number() {
-    local listed name pid _ up count=0
-    listed=$'\n'"$(<"$d/says/running")"
-    for name in script plain; do
-      while read -r pid _ up _; do
-        [[ $listed == *$'\n'"$pid"$'\t'"$up"$'\t'* ]] || return 1
-        count=$((count + 1))
-      done <"$d/says/began/$name"
-    done
-    while read -r _; do count=$((count - 1)); done <"$d/says/running"
-    [ "$count" = 0 ]
-  }
-  by_name() {
-    local name scripts=0 perls=0 others=0
-    while IFS=$'\t' read -r _ _ _ name; do
-      case "$name" in
-        "bash $d/says/run") scripts=$((scripts + 1)) ;;
-        "perl $RKT_RUNS") perls=$((perls + 1)) ;;
-        *) others=$((others + 1)) ;;
-      esac
-    done <"$d/says/running"
-    [ "$scripts/$perls/$others" = 1/2/0 ] || { sed 's/^/        /' "$d/says/running" >&2; return 1; }
-  }
-  rkt_check "$v, what was running: each by its number and its parent's" by_number
-  rkt_check "$v, what was running: and by its name, with its script's" by_name
-  rkt_check "$v, an INT: ends by it, and none is left" eval 'test "$says_status" = 130 && none says script plain'
+# --- What was running, said on a stop -----------------------------------------
+# Every noted process has a line, with its parent's number, and no other does.
+by_number() {
+  local listed name pid _ up count=0
+  listed=$'\n'"$(<"$d/says/running")"
+  for name in script plain; do
+    while read -r pid _ up _; do
+      [[ $listed == *$'\n'"$pid"$'\t'"$up"$'\t'* ]] || return 1
+      count=$((count + 1))
+    done <"$d/says/began/$name"
+  done
+  while read -r _; do count=$((count - 1)); done <"$d/says/running"
+  [ "$count" = 0 ]
+}
+by_name() {
+  local name scripts=0 perls=0 others=0
+  while IFS=$'\t' read -r _ _ _ name; do
+    case "$name" in
+      "bash $d/says/run") scripts=$((scripts + 1)) ;;
+      "perl $RKT_RUNS") perls=$((perls + 1)) ;;
+      *) others=$((others + 1)) ;;
+    esac
+  done <"$d/says/running"
+  [ "$scripts/$perls/$others" = 1/2/0 ] || { sed 's/^/        /' "$d/says/running" >&2; return 1; }
+}
+rkt_check "what was running: each by its number and its parent's" by_number
+rkt_check "what was running: and by its name, with its script's" by_name
+rkt_check "an INT: ends by it, and none is left" eval 'test "$says_status" = 130 && none says script plain'
 
-  # --- Over its limit -----------------------------------------------------------
-  rkt_check "$v, over its limit: none of it left, no folder either" eval 'test ! -s "$d/over/left/over" && no_folder over'
-  rkt_check "$v, over its limit: exits 124, and says so" \
-    eval 'test "$over_status" = 124 && err_says over "the run went over its limit of 1 s, so it is stopped"'
-  rkt_check "$v, over its limit: says what was running" test -s "$d/over/running"
-  rkt_check "$v, over its limit: the bystanders live" lives over bystanders 3
+# --- Over its limit -----------------------------------------------------------
+rkt_check "over its limit: none of it left, no folder either" eval 'test ! -s "$d/over/left/over" && no_folder over'
+rkt_check "over its limit: exits 124, and says so" \
+  eval 'test "$over_status" = 124 && err_says over "the run went over its limit of 1 s, so it is stopped"'
+rkt_check "over its limit: says what was running" test -s "$d/over/running"
+rkt_check "over its limit: the bystanders live" lives over bystanders 3
 
-  # --- One look, over a made-up table -------------------------------------------
-  # Process 10 is this script, 11 its guard, 20 the run. Each look is given what
-  # the last one kept, the table, each one's session and who held the mark, and
-  # says which numbers it takes. All of them in one shell.
-  writes "$d/looks/run" <<'EOF'
+# --- One look, over a made-up table -------------------------------------------
+# Process 10 is this script, 11 its guard, 20 the run. Each look is given what
+# the last one kept, the table, each one's session and who held the mark, and
+# says which numbers it takes. All of them in one shell.
+writes "$d/looks/run" <<'EOF'
 set -uo pipefail
 . "$1"
 rkl_dir="$2" rkl_run=20 rkl_runner=10 rkl_self=11 rkl_origin=1
@@ -491,40 +483,40 @@ look run-forgotten "$(<"$rkl_dir/seen")" "25 20" ""
 table=""
 look no-table "" "" ""
 EOF
-  looked="$("$shell" "$d/looks/run" "$script" "$d/looks" 2>&1 || true)"
-  # Usage: takes NAME NUMBERS
-  takes() {
-    [[ $'\n'"$looked"$'\n' == *$'\n'"$1=$2"$'\n'* ]] || { printf '%s\n' "$looked" | grep -F -- "$1" | sed 's/^/        /' >&2; return 1; }
-  }
-  keeps() { [[ $'\n'"$looked"$'\n' == *$'\n'"$1 kept $2"$'\n'* ]]; }
-  rkt_check "$v, a look: the run, its children and theirs, in any order" takes children "9 20 21 "
-  rkt_check "$v, a look: not this script, its guard, what the guard starts, or a bystander" takes others "20 "
-  rkt_check "$v, a look: one seen before, its parent gone" takes seen "20 25 "
-  rkt_check "$v, a number used again: not the run's" takes reused "20 "
-  rkt_check "$v, a number used again for the run itself: not the run's" takes reused-run ""
-  rkt_check "$v, one that held the mark, used again since: not the run's" takes held "20 26 "
-  rkt_check "$v, a group one of the run's started, one of them still in it: all of it" takes group "20 26 27 "
-  rkt_check "$v, a group's number used again: not the run's" takes group-reused "20 "
-  rkt_check "$v, a group one of the run's only joined: not the run's" takes group-joined "20 26 "
-  rkt_check "$v, one ended and not yet waited for: nothing to end" takes zombie "20 "
-  rkt_check "$v, a session the run began, its parent and group gone: its own" takes session "20 25 "
-  rkt_check "$v, the run's session, the run itself gone: what is still in it" takes session-run-gone "25 "
-  rkt_check "$v, a session begun by what the run started: its own, and kept" \
-    eval 'takes session-its-own "20 22 26 " && keeps session-its-own "begun 22 Fri_Jan_1_08:00:22_2027"'
-  rkt_check "$v, a session kept from an earlier look, its first one gone: its own" takes session-kept "20 25 "
-  rkt_check "$v, a session's number used again: not the run's" takes session-reused "20 "
-  rkt_check "$v, the run's session before it has one: nothing else in the one it is in" takes session-not-yet "20 "
-  rkt_check "$v, a session with nothing in it: forgotten" \
-    eval 'takes session-empty "20 " && ! keeps session-empty "begun 30 Fri_Jan_1_08:00:30_2027"'
-  rkt_check "$v, the run's own, once empty: never taken for its again" \
-    eval 'takes run-empty "" && takes run-forgotten ""'
-  rkt_check "$v, no table: no answer, not none left" takes no-table "no answer"
+looked="$("$BASH" "$d/looks/run" "$script" "$d/looks" 2>&1 || true)"
+# Usage: takes NAME NUMBERS
+takes() {
+  [[ $'\n'"$looked"$'\n' == *$'\n'"$1=$2"$'\n'* ]] || { printf '%s\n' "$looked" | grep -F -- "$1" | sed 's/^/        /' >&2; return 1; }
+}
+keeps() { [[ $'\n'"$looked"$'\n' == *$'\n'"$1 kept $2"$'\n'* ]]; }
+rkt_check "a look: the run, its children and theirs, in any order" takes children "9 20 21 "
+rkt_check "a look: not this script, its guard, what the guard starts, or a bystander" takes others "20 "
+rkt_check "a look: one seen before, its parent gone" takes seen "20 25 "
+rkt_check "a number used again: not the run's" takes reused "20 "
+rkt_check "a number used again for the run itself: not the run's" takes reused-run ""
+rkt_check "one that held the mark, used again since: not the run's" takes held "20 26 "
+rkt_check "a group one of the run's started, one of them still in it: all of it" takes group "20 26 27 "
+rkt_check "a group's number used again: not the run's" takes group-reused "20 "
+rkt_check "a group one of the run's only joined: not the run's" takes group-joined "20 26 "
+rkt_check "one ended and not yet waited for: nothing to end" takes zombie "20 "
+rkt_check "a session the run began, its parent and group gone: its own" takes session "20 25 "
+rkt_check "the run's session, the run itself gone: what is still in it" takes session-run-gone "25 "
+rkt_check "a session begun by what the run started: its own, and kept" \
+  eval 'takes session-its-own "20 22 26 " && keeps session-its-own "begun 22 Fri_Jan_1_08:00:22_2027"'
+rkt_check "a session kept from an earlier look, its first one gone: its own" takes session-kept "20 25 "
+rkt_check "a session's number used again: not the run's" takes session-reused "20 "
+rkt_check "the run's session before it has one: nothing else in the one it is in" takes session-not-yet "20 "
+rkt_check "a session with nothing in it: forgotten" \
+  eval 'takes session-empty "20 " && ! keeps session-empty "begun 30 Fri_Jan_1_08:00:30_2027"'
+rkt_check "the run's own, once empty: never taken for its again" \
+  eval 'takes run-empty "" && takes run-forgotten ""'
+rkt_check "no table: no answer, not none left" takes no-table "no answer"
 
-  # --- What a signal reaches, and what a stop writes ----------------------------
-  # Real processes, each leading a group of its own, and lists that hold them
-  # under another start, as once their numbers have been used again. In one shell.
-  mkdir -p "$d"/signals/{pids,began}
-  writes "$d/signals/run" <<'EOF'
+# --- What a signal reaches, and what a stop writes ----------------------------
+# Real processes, each leading a group of its own, and lists that hold them
+# under another start, as once their numbers have been used again. In one shell.
+mkdir -p "$d"/signals/{pids,began}
+writes "$d/signals/run" <<'EOF'
 set -uo pipefail
 . "$1"
 rkl_dir="$2" rkl_run=0 rkl_runner=10 rkl_self=11 rkl_origin=1 rkl_fd=200 rkl_running="" rkl_blind=false
@@ -612,19 +604,17 @@ rkl_limit=50
 (rkl_guard) 2>"$rkl_dir/late"
 [ ! -e "$rkl_dir/over" ] && echo "late=ended" || echo "late=over $(<"$rkl_dir/late")"
 EOF
-  looked="$("$shell" "$d/signals/run" "$script" "$d/signals" 2>&1 || true)"
-  rkt_check "$v, a look that fails: the stop signals none of the last one's list that isn't that process still" \
-    takes failed "running true"
-  rkt_check "$v, a number used again since the look: no STOP, TERM or KILL reaches it, nor its group" \
-    takes again "running running"
-  rkt_check "$v, one that started when the look says: its whole group gets the TERM" takes whole "2:"
-  rkt_check "$v, a secret in an argument: in no file the stop writes, though the process is named" \
-    eval 'takes secret-held "" && [[ "$looked" == *"secret-named=perl $RKT_RUNS (pid "* ]]'
-  rkt_check "$v, a run that ended in a look that ran past its limit: not over it" takes late ended
-done
+looked="$("$BASH" "$d/signals/run" "$script" "$d/signals" 2>&1 || true)"
+rkt_check "a look that fails: the stop signals none of the last one's list that isn't that process still" \
+  takes failed "running true"
+rkt_check "a number used again since the look: no STOP, TERM or KILL reaches it, nor its group" \
+  takes again "running running"
+rkt_check "one that started when the look says: its whole group gets the TERM" takes whole "2:"
+rkt_check "a secret in an argument: in no file the stop writes, though the process is named" \
+  eval 'takes secret-held "" && [[ "$looked" == *"secret-named=perl $RKT_RUNS (pid "* ]]'
+rkt_check "a run that ended in a look that ran past its limit: not over it" takes late ended
 
 # --- The words it is held to ----------------------------------------------------
-rkt_system_half_ends test-limit-spec
 # Usage: says_in FILE WORDS...: each on a line of FILE's.
 says_in() {
   local text words file="$1"

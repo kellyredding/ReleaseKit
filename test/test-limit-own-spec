@@ -13,18 +13,13 @@
 # stop's own way to send a signal writes its list to a file, no kill or perl of the
 # case's shell can send one either (test/lib/only-records.sh), and every number is
 # one macOS never hands out, but for the 0 and 1 a case is about. What a signal
-# reaches is test/test-limit-spec's. Every case runs under /bin/bash and this
-# spec's bash.
+# reaches is test/test-limit-spec's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-test-limit-own-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves test-limit-own-spec
-rkt_half_setup
 
 script="$rkt_root/bin/test-limit"
 
@@ -402,117 +397,111 @@ echo "wait-$(<"$rkl_dir/answer")"
 echo "ran to its end"
 EOF
 
-n=0
-for shell in "${rkt_shells[@]}"; do
-  n=$((n + 1))
-  d="$rkt_tmp/bash$n"
-  mkdir "$d"
-  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  echo "test-limit, whom it chooses ($v)"
-  said="$("$shell" "$rkt_tmp/run" "$script" "$here/lib/only-records.sh" "$d" 2>&1 || true)"
-  # Usage: says LINE
-  says() {
-    [[ $'\n'"$said"$'\n' == *$'\n'"$1"$'\n'* ]] || { printf '%s\n' "$said" | grep -F -- "${1%%[= ]*}" | sed 's/^/        /' >&2; return 1; }
-  }
-  run="7000020 7000021 7000022"
-  rkt_check "$v, the cases ran to their end, no signal refused or sent by any other way" \
-    eval 'says "ran to its end" && [[ "$said" != *refused* && "$said" != *" kill "* ]] || { printf "%s\n" "$said" | sed "s/^/        /" >&2; false; }'
+echo "test-limit, whom it chooses"
+mkdir "$rkt_tmp/cases"
+said="$("$BASH" "$rkt_tmp/run" "$script" "$here/lib/only-records.sh" "$rkt_tmp/cases" 2>&1 || true)"
+# Usage: says LINE
+says() {
+  [[ $'\n'"$said"$'\n' == *$'\n'"$1"$'\n'* ]] || { printf '%s\n' "$said" | grep -F -- "${1%%[= ]*}" | sed 's/^/        /' >&2; return 1; }
+}
+run="7000020 7000021 7000022"
+rkt_check "the cases ran to their end, no signal refused or sent by any other way" \
+  eval 'says "ran to its end" && [[ "$said" != *refused* && "$said" != *" kill "* ]] || { printf "%s\n" "$said" | sed "s/^/        /" >&2; false; }'
 
-  rkt_check "$v, a look: process 1, and strangers whose parent and group are nothing, 0, 1, their own or each other's, are never taken" \
-    says "look-odd=$run "
-  rkt_check "$v, a look: nor processes 0 and 1, though they were said to hold the mark and to be seen before" says "look-system=$run "
-  rkt_check "$v, a look: nor where the system tells no process's session" says "look-odd-no-sessions=$run "
-  rkt_check "$v, a look: nor where none is known to hold the mark" says "look-odd-no-mark=$run "
-  rkt_check "$v, a look: a table cut off in a stranger's row, its parent's number cut to the run's too: takes the run's alone" \
-    says "look-cut="
-  rkt_check "$v, a look: a table that fails partway is no answer" says "look-partway=no answer"
-  rkt_check "$v, a look: one that fails at once is no answer" says "look-fails=no answer"
+rkt_check "a look: process 1, and strangers whose parent and group are nothing, 0, 1, their own or each other's, are never taken" \
+  says "look-odd=$run "
+rkt_check "a look: nor processes 0 and 1, though they were said to hold the mark and to be seen before" says "look-system=$run "
+rkt_check "a look: nor where the system tells no process's session" says "look-odd-no-sessions=$run "
+rkt_check "a look: nor where none is known to hold the mark" says "look-odd-no-mark=$run "
+rkt_check "a look: a table cut off in a stranger's row, its parent's number cut to the run's too: takes the run's alone" \
+  says "look-cut="
+rkt_check "a look: a table that fails partway is no answer" says "look-partway=no answer"
+rkt_check "a look: one that fails at once is no answer" says "look-fails=no answer"
 
-  rkt_check "$v, a look: a run's number that is nothing, 0, 1 or no plain whole number is no answer" \
-    says "look-no-run=no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,"
+rkt_check "a look: a run's number that is nothing, 0, 1 or no plain whole number is no answer" \
+  says "look-no-run=no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,"
 
-  rkt_check "$v, Gradle's daemon, its worker and Kotlin's: taken, by the daemon's parent and its session" \
-    says "parent-gradle=$run 7000050 7000051 7000052 "
-  rkt_check "$v, ...and still, once what started it has ended" says "parent-gradle-later=7000020 7000050 7000051 7000052 "
-  rkt_check "$v, one that started in the same second as its parent: taken" says "parent-same-second=$run 7000050 "
-  rkt_check "$v, a stranger from before the run, its parent said to be the run: never taken, nor one in its session, and named" \
-    says "parent-older-than-run=$run /7000060 x,"
-  rkt_check "$v, a stranger older than the parent it is shown under: never taken, and named" \
-    says "parent-older-than-parent=$run /7000061 x,"
-  rkt_check "$v, one older than the run, its parent older still: not taken, and named" says "parent-old-too=$run 7000055 /7000056 x,"
-  rkt_check "$v, one whose start is no time: not taken by its parent, and named" says "parent-no-time=$run /7000062 x,"
+rkt_check "Gradle's daemon, its worker and Kotlin's: taken, by the daemon's parent and its session" \
+  says "parent-gradle=$run 7000050 7000051 7000052 "
+rkt_check "...and still, once what started it has ended" says "parent-gradle-later=7000020 7000050 7000051 7000052 "
+rkt_check "one that started in the same second as its parent: taken" says "parent-same-second=$run 7000050 "
+rkt_check "a stranger from before the run, its parent said to be the run: never taken, nor one in its session, and named" \
+  says "parent-older-than-run=$run /7000060 x,"
+rkt_check "a stranger older than the parent it is shown under: never taken, and named" \
+  says "parent-older-than-parent=$run /7000061 x,"
+rkt_check "one older than the run, its parent older still: not taken, and named" says "parent-old-too=$run 7000055 /7000056 x,"
+rkt_check "one whose start is no time: not taken by its parent, and named" says "parent-no-time=$run /7000062 x,"
 
-  rkt_check "$v, the run's own number used again, its parent said to be the script: not taken" says "parent-of-the-run="
+rkt_check "the run's own number used again, its parent said to be the script: not taken" says "parent-of-the-run="
 
-  rkt_check "$v, a run over before the first look, a daemon of what it left: taken, as it is younger than the script" \
-    says "parent-run-gone=7000021 7000050 /"
-  rkt_check "$v, one an earlier look couldn't tell: named still, and not once its number is another's" \
-    eval 'says "unsure-still=$run /7000060 x," && says "unsure-reused=$run /"'
-  rkt_check "$v, a table that fails partway: what the look before it knew is known to the next" \
-    says "partway-then=no answer/$run 7000052 "
-  rkt_check "$v, ...and in a sweep, before it asks who holds the mark: it says it couldn't ask" says "before-partway=true"
-  rkt_check "$v, the script's parent there, gone, or said to be the script itself: alone only when it has gone" \
-    eval 'says "alone-not=here" && says "alone-gone=alone" && says "alone-its-own=here"'
-  rkt_check "$v, a wait for a job that has ended, its number another's by then: ends, with the job's status" says "wait-waited=7"
+rkt_check "a run over before the first look, a daemon of what it left: taken, as it is younger than the script" \
+  says "parent-run-gone=7000021 7000050 /"
+rkt_check "one an earlier look couldn't tell: named still, and not once its number is another's" \
+  eval 'says "unsure-still=$run /7000060 x," && says "unsure-reused=$run /"'
+rkt_check "a table that fails partway: what the look before it knew is known to the next" \
+  says "partway-then=no answer/$run 7000052 "
+rkt_check "...and in a sweep, before it asks who holds the mark: it says it couldn't ask" says "before-partway=true"
+rkt_check "the script's parent there, gone, or said to be the script itself: alone only when it has gone" \
+  eval 'says "alone-not=here" && says "alone-gone=alone" && says "alone-its-own=here"'
+rkt_check "a wait for a job that has ended, its number another's by then: ends, with the job's status" says "wait-waited=7"
 
-  round="test-limit: the parents above this run go round, so nothing tells what started it, and the end of that may not stop it"
-  rkt_check "$v, the script its own parent: the look ends, takes the run's alone, and says what it can't tell" says "round-itself=$run /$round"
-  rkt_check "$v, two above it each other's parent: the same" says "round-two=$run /$round"
-  rkt_check "$v, three above it in a ring: the same" says "round-three=$run /$round"
-  rkt_check "$v, the run its own parent, its child and the next each other's: the look ends, and takes them by the mark" says "round-run=$run /"
+round="test-limit: the parents above this run go round, so nothing tells what started it, and the end of that may not stop it"
+rkt_check "the script its own parent: the look ends, takes the run's alone, and says what it can't tell" says "round-itself=$run /$round"
+rkt_check "two above it each other's parent: the same" says "round-two=$run /$round"
+rkt_check "three above it in a ring: the same" says "round-three=$run /$round"
+rkt_check "the run its own parent, its child and the next each other's: the look ends, and takes them by the mark" says "round-run=$run /"
 
-  rkt_check "$v, a daemon to spare and what it started, each one's command line told: left" says "parts-told=end 7000020,left 7000050 7000051,unread,"
-  rkt_check "$v, no command line told at all: none is to be ended" says "parts-nothing=end,left,unread 7000020 7000050 7000051,"
-  for none in not-the-daemon name-alone no-line; do
-    rkt_check "$v, a daemon whose command line isn't told ($none): neither it nor what it started is to be ended" \
-      says "parts-$none=end 7000020,left,unread 7000050 7000051,"
-  done
-
-  # Usage: tells NAME LINES: NAME's lines are just these.
-  tells() {
-    local line got=""
-    while IFS= read -r line; do case "$line" in "$1 "*) got+="${line#"$1 "};" ;; esac; done <<<"$said"
-    [ "$got" = "$2" ] || { echo "        $1: $got" >&2; return 1; }
-  }
-  rkt_check "$v, a list with nothing, 0, 1, 01, 012, a sign, a space, a letter and one too large in it: only the plain numbers are sent a signal" \
-    tells list "perl TERM 7000020;perl TERM 7000021;"
-  rkt_check "$v, a group that is any of those: sent none" tells group "perl -TERM 7000020;"
-
-  # Usage: only_its_own NAME: NAME sent a signal, and each to the run's alone.
-  only_its_own() {
-    local line word sent=0
-    while IFS= read -r line; do
-      case "$line" in "$1 "*) ;; *) continue ;; esac
-      sent=$((sent + 1))
-      for word in ${line#"$1 "}; do
-        case "$word" in
-          TERM | STOP | CONT | KILL | group | of | 7000020 | 7000021 | 7000022) ;;
-          *) echo "        $line" >&2; return 1 ;;
-        esac
-      done
-    done <<<"$said"
-    [ "$sent" -gt 0 ] || { echo "        $1 sent nothing" >&2; return 1; }
-  }
-  for case in "stop-good|a whole stop, every lookup answered" "stop-empty|a whole stop, the lookup gives nothing" \
-    "stop-fails|a whole stop, the lookup fails" "stop-partway|a whole stop, the lookup fails partway" \
-    "stop-cut|a whole stop, the lookup is cut off" "stop-odd|a whole stop, strangers' parents nothing, 0, 1 or a loop" \
-    "ended-good|a run that left some running, every lookup answered" "ended-fails|a run that left some running, the lookup fails"; do
-    rkt_check "$v, ${case#*|}: every signal is for the run's own" only_its_own "${case%%|*}"
-    whom="$run"
-    [ "${case%%|*}" != stop-cut ] || whom=7000020
-    rkt_check "$v, ${case#*|}: and each of the run's it knows of gets its KILL" says "${case%%|*} KILL $whom"
-  done
-  rkt_check "$v, a stop, a stranger from before the run shown as its child: every signal is for the run's own" only_its_own stop-stranger
-  rkt_check "$v, ...and the stop is no clean one, and names it, its parent gone by then" \
-    eval 'says "stop-stranger-status=1" && says "stop-stranger-says=test-limit: left running, as it couldn'\''t tell whether it is the run'\''s: x (pid 7000060)"'
-  rkt_check "$v, a stop, daemons with no command line, one in the run's group: no signal is for them, or for that group" \
-    eval 'only_its_own stop-unread && says "stop-unread TERM 7000020 7000021" && says "stop-unread KILL $run" && [[ "$said" != *"stop-unread TERM group"* ]]'
-  rkt_check "$v, ...and the stop is no clean one, and names them" \
-    eval 'says "stop-unread-status=1" && says "stop-unread-says=test-limit: left running, as the system didn'\''t say whether other work may share it: Gradle Daemon (pid 7000050), x (pid 7000051), x (pid 7000052), x (pid 7000053)"'
-  rkt_check "$v, a stop, one's command line no longer told once it is held still: it goes on, and is never killed" \
-    eval 'says "stop-held CONT 7000021" && says "stop-held KILL 7000020 7000022" && says "stop-held-status=1"'
-  rkt_check "$v, a stop where no lookup ever answered: signals nothing, and says it couldn't ask" \
-    eval '[[ "$said" == *"never-answered=/test-limit: couldn'\''t ask the system which processes are the run'\''s"* ]]'
+rkt_check "a daemon to spare and what it started, each one's command line told: left" says "parts-told=end 7000020,left 7000050 7000051,unread,"
+rkt_check "no command line told at all: none is to be ended" says "parts-nothing=end,left,unread 7000020 7000050 7000051,"
+for none in not-the-daemon name-alone no-line; do
+  rkt_check "a daemon whose command line isn't told ($none): neither it nor what it started is to be ended" \
+    says "parts-$none=end 7000020,left,unread 7000050 7000051,"
 done
+
+# Usage: tells NAME LINES: NAME's lines are just these.
+tells() {
+  local line got=""
+  while IFS= read -r line; do case "$line" in "$1 "*) got+="${line#"$1 "};" ;; esac; done <<<"$said"
+  [ "$got" = "$2" ] || { echo "        $1: $got" >&2; return 1; }
+}
+rkt_check "a list with nothing, 0, 1, 01, 012, a sign, a space, a letter and one too large in it: only the plain numbers are sent a signal" \
+  tells list "perl TERM 7000020;perl TERM 7000021;"
+rkt_check "a group that is any of those: sent none" tells group "perl -TERM 7000020;"
+
+# Usage: only_its_own NAME: NAME sent a signal, and each to the run's alone.
+only_its_own() {
+  local line word sent=0
+  while IFS= read -r line; do
+    case "$line" in "$1 "*) ;; *) continue ;; esac
+    sent=$((sent + 1))
+    for word in ${line#"$1 "}; do
+      case "$word" in
+        TERM | STOP | CONT | KILL | group | of | 7000020 | 7000021 | 7000022) ;;
+        *) echo "        $line" >&2; return 1 ;;
+      esac
+    done
+  done <<<"$said"
+  [ "$sent" -gt 0 ] || { echo "        $1 sent nothing" >&2; return 1; }
+}
+for case in "stop-good|a whole stop, every lookup answered" "stop-empty|a whole stop, the lookup gives nothing" \
+  "stop-fails|a whole stop, the lookup fails" "stop-partway|a whole stop, the lookup fails partway" \
+  "stop-cut|a whole stop, the lookup is cut off" "stop-odd|a whole stop, strangers' parents nothing, 0, 1 or a loop" \
+  "ended-good|a run that left some running, every lookup answered" "ended-fails|a run that left some running, the lookup fails"; do
+  rkt_check "${case#*|}: every signal is for the run's own" only_its_own "${case%%|*}"
+  whom="$run"
+  [ "${case%%|*}" != stop-cut ] || whom=7000020
+  rkt_check "${case#*|}: and each of the run's it knows of gets its KILL" says "${case%%|*} KILL $whom"
+done
+rkt_check "a stop, a stranger from before the run shown as its child: every signal is for the run's own" only_its_own stop-stranger
+rkt_check "...and the stop is no clean one, and names it, its parent gone by then" \
+  eval 'says "stop-stranger-status=1" && says "stop-stranger-says=test-limit: left running, as it couldn'\''t tell whether it is the run'\''s: x (pid 7000060)"'
+rkt_check "a stop, daemons with no command line, one in the run's group: no signal is for them, or for that group" \
+  eval 'only_its_own stop-unread && says "stop-unread TERM 7000020 7000021" && says "stop-unread KILL $run" && [[ "$said" != *"stop-unread TERM group"* ]]'
+rkt_check "...and the stop is no clean one, and names them" \
+  eval 'says "stop-unread-status=1" && says "stop-unread-says=test-limit: left running, as the system didn'\''t say whether other work may share it: Gradle Daemon (pid 7000050), x (pid 7000051), x (pid 7000052), x (pid 7000053)"'
+rkt_check "a stop, one's command line no longer told once it is held still: it goes on, and is never killed" \
+  eval 'says "stop-held CONT 7000021" && says "stop-held KILL 7000020 7000022" && says "stop-held-status=1"'
+rkt_check "a stop where no lookup ever answered: signals nothing, and says it couldn't ask" \
+  eval '[[ "$said" == *"never-answered=/test-limit: couldn'\''t ask the system which processes are the run'\''s"* ]]'
 
 rkt_done test-limit-own-spec

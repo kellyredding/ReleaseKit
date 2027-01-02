@@ -15,7 +15,7 @@ final class PackageTests: ToolsTestCase {
     // MARK: - Its words, and who started it
 
     func testItsWords() throws {
-        XCTAssertEqual(try PackageWords(["--local", "--sign", "adhoc", "--out", "a b"]), { var words = try! PackageWords([]); (words.local, words.sign, words.out) = (true, "adhoc", "a b"); return words }())
+        XCTAssertEqual(try PackageWords(["--local", "--sign", "adhoc", "--out", "a b"]), { var words = try! PackageWords([]); (words.isLocal, words.sign, words.out) = (true, "adhoc", "a b"); return words }())
         XCTAssertTrue(try PackageWords(["--preflight"]).preflight)
         XCTAssertEqual(try PackageWords(["--xcode-components"]).question, .xcodeComponents)
         for words in [["--toolchain", "--xcode-components"], ["--xcode-components", "--toolchain"]] { XCTAssertEqual(try PackageWords(words).question, .toolchain) }

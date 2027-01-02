@@ -60,7 +60,7 @@ final class Package {
         guard faults.isEmpty else { throw Stop("", status: 2) }
         words = try PackageWords(given)
         out = words.out.map { world.path($0) } ?? "\(root)/dist"
-        caller = PackageCaller(releaseRun: values["RK_RELEASE_RUN"], installTestRun: values["RK_INSTALL_TEST_RUN"], parent: parent, local: words.local)
+        caller = PackageCaller(releaseRun: values["RK_RELEASE_RUN"], installTestRun: values["RK_INSTALL_TEST_RUN"], parent: parent, local: words.isLocal)
         self.world = world
         switch words.question {
         case .help: Command.write(PackageWords.usage(name: settings.name, asset: settings.asset, localSign: choices[.local_sign]), to: 1)
@@ -98,7 +98,7 @@ final class Package {
         if let release = caller.release, began.commit != release.commit {
             throw Stop("the checkout is on commit \(began.commit.prefix(12)) now, not \(release.commit.prefix(12)), the one this release checked and was approved for, so nothing was packaged or signed. Release again with nothing else moving it.")
         }
-        if !words.local, !began.isClean { throw Stop("the working tree has changes. Commit them, or use --local.") }
+        if !words.isLocal, !began.isClean { throw Stop("the working tree has changes. Commit them, or use --local.") }
         let gates = try gates(began, later: gatesLater)
 
         let signing = PackageSigning(half: half, scripts: "\(kit)/scripts", root: root, world: world)
@@ -154,7 +154,7 @@ final class Package {
         try export("RK_PACKAGE_RUN", runID)
         // Only a package from a checkout may take a source or a package from outside the repository, which no
         // commit holds: one without --local is a release's, or signed ahead for one.
-        try export("RK_PACKAGE_OUTSIDE", words.local ? "allowed" : "refused")
+        try export("RK_PACKAGE_OUTSIDE", words.isLocal ? "allowed" : "refused")
         let later = values["RK_INSTALL_TEST_GATES_LATER"].flatMap { $0.isEmpty ? nil : $0 }
         if let later {
             // Heeded for that run alone, as any other package would ship with its gates unrun.
@@ -180,7 +180,7 @@ final class Package {
         let machine = withUnsafeBytes(of: &about.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let macOS = world.said(["sw_vers", "-productVersion"]) ?? ""
         try Self.holdMachine(machine, macOS: macOS, settings)
-        for command in settings.commands(local: words.local, kitTools: Toolchain.kits) where Programs.find(command, path: world.environment["PATH"] ?? "") == nil {
+        for command in settings.commands(local: words.isLocal, kitTools: Toolchain.kits) where Programs.find(command, path: world.environment["PATH"] ?? "") == nil {
             throw Stop(PackageSettings.missing(command))
         }
         // Asked every time, never trusting a stamp, though a pass is stamped for the build targets that run
@@ -449,7 +449,7 @@ final class Package {
         let now = try Checkout.read(world.git(root, [:]), or: "git couldn't read the checkout again after the build; nothing was packaged or signed.")
         let changes = now.changes(since: began)
         guard !changes.isEmpty else { return false }
-        if !words.local || signing == "op" {
+        if !words.isLocal || signing == "op" {
             throw Stop("the checkout changed while it was being built, so what was built isn't commit \(commit); nothing was packaged or signed. Since it began:\n\(changes)\n  Package again with nothing else writing in the checkout. If nothing else was, the app's own build or checks did: have git ignore a new file they write, and commit a tracked one as they write it.")
         }
         Self.say("The checkout changed while it was being built, so this is marked as \(commit) with uncommitted changes. Since it began:\n\(changes)")

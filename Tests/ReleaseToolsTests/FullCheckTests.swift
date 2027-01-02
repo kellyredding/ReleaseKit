@@ -315,6 +315,16 @@ final class FullCheckTests: KitTestCase {
         XCTAssertEqual(recorded, [])
         XCTAssertEqual(left.count, 1)
         line(left[0])
+
+        // One that passed, then another stopped partway, its gates left out: the run's own record goes.
+        XCTAssertEqual(try make("full-check"), 0, said)
+        XCTAssertEqual(recorded, ["app-check+full", "check+full", "full-check"])
+        try FileManager.default.removeItem(atPath: "\(folder)/held")
+        let again = try starts(["make", "full-check"], ["LATER": "sweep", "HOLDS": "sweep"])
+        waitFor("held")
+        kill(-again, SIGINT)
+        XCTAssertNotEqual(wait(again), 0)
+        XCTAssertEqual(recorded, ["app-check+full", "check+full"])
     }
 
     func testARecordThatCantBeWrittenFailsTheRunAndOneToldSomethingElseRecordsNothing() throws {

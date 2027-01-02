@@ -22,14 +22,14 @@ struct PackageSigning {
         func read() throws -> SigningSettings { try SigningSettings.read(half, root: root, who: "bin/package", home: world.environment["HOME"]) }
         // Without op, local_sign=auto still signs through a key source that could take this signing now: one only
         // loaded may still need op, and auto never fails for it.
-        if words.sign == nil, words.local, localSign != "op", try !hasOp() {
+        if words.sign == nil, words.isLocal, localSign != "op", try !hasOp() {
             let name = try read()["RK_SIGNING_NAME"]
             try SigningKey.load(half, scripts: scripts)
             if try half.run("rk_key_source_can_take", [name], .answer) != 0 { mode = "adhoc" }
         }
         let without = "bin/package --local --sign adhoc\(pinned ? " (a pinned install.sh refuses it; make install-test passes it)" : "")"
         guard mode == "op" else {
-            guard words.local else { throw Stop("a release must be signed with the release identity (--sign op).") }
+            guard words.isLocal else { throw Stop("a release must be signed with the release identity (--sign op).") }
             return Settled(mode: mode)
         }
         // An installed key source is loaded now, so a line about it comes before the build, and the refusal below
@@ -38,7 +38,7 @@ struct PackageSigning {
         try SigningKey.load(half, scripts: scripts)
         _ = try half.run("rk_key_source_load", [], .answer)
         if half.ended { throw Stop("the key source ended partway; nothing was packaged or signed.") }
-        if words.local, localSign == "op", try !hasOp(), try !half.defines("rk_key_source") {
+        if words.isLocal, localSign == "op", try !hasOp(), try !half.defines("rk_key_source") {
             throw Stop("local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed.\nTo build without it: \(without)")
         }
         // Each names what it lacks, so both are asked.
@@ -50,7 +50,7 @@ struct PackageSigning {
             }
         }
         guard !lacks, let pin else {
-            if words.local { Package.complain("To build without them: \(without)") }
+            if words.isLocal { Package.complain("To build without them: \(without)") }
             throw Stop("", status: 2)
         }
         // For the app's own hooks.

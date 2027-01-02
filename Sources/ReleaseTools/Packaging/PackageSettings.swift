@@ -5,7 +5,9 @@ struct PackageWords: Equatable {
     enum Question: Equatable { case help, toolchain, xcodeComponents }
     /// Something it only answers, in place of packaging.
     var question: Question?
-    var local = false, preflight = false
+    /// Not "local" alone: after a dot, that reads as a machine's name to an app's check for private details,
+    /// and an app vendors this file.
+    var isLocal = false, preflight = false
     /// op or adhoc, or nil for what the app's settings choose.
     var sign: String?
     var out: String?
@@ -19,7 +21,7 @@ struct PackageWords: Equatable {
         }
         while at < words.count {
             switch words[at] {
-            case "--local": local = true
+            case "--local": isLocal = true
             case "--preflight": preflight = true
             case "--toolchain": question = .toolchain
             case "--xcode-components": question = question == .toolchain ? question : .xcodeComponents

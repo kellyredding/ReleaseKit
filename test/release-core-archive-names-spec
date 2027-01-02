@@ -58,7 +58,15 @@ printf '%s\n' \
   'if [ -n "${RKT_PACKAGE_UPDATE:-}" ] && [ "${0##*/}" = package ]; then RK_UPDATE_COMMAND="$RKT_PACKAGE_UPDATE"; fi' \
   '[ -z "${RKT_OWN_LINE:-}" ] || rk_description_preamble() { echo "Later updates: \`sample-tool update\`."; }' \
   >>"$app/bin/lib/app.sh"
-rkt_landed "sample-tool ships releasekit-update"
+# No commit: git is told not to look at what was changed, so what the ready app
+# signed stays as it was. Its records name the swift the stand-in now hides, and
+# rkt_vouched writes none for a tree that has them, so they are set aside first.
+rkt_git -C "$app" update-index --assume-unchanged install.app.sh install.sh bin/lib/app.sh
+rkt_records="$HOME/Library/Caches/ReleaseKit/gate-records/trees"
+mv "$rkt_records/$rkt_ready_tree" "$rkt_records/as-ready"
+rkt_ready_tree=as-ready rkt_vouched
+rkt_check "releasekit-update shipped with no commit: the app is still on the ready archive's" \
+  test "$(<"$app/.git/refs/heads/main")" = "$rkt_ready_commit"
 # Usage: described LINE...: the description holds just these paragraphs, a
 # line each, between the install steps and the notes.
 described() {

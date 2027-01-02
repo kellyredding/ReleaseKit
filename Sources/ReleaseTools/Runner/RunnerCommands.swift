@@ -28,6 +28,10 @@ extension Command {
             }
         },
         Command(name: "two-stage-jobs") { arguments, world in TwoStage(asked: .init(), world: world).jobs(arguments) },
+        Command(name: "kit-check") { arguments, world in
+            Descriptors.standard()
+            return KitCheck.command(arguments, world)
+        },
         Command(name: "canary") { arguments, world in
             Descriptors.standard()
             guard arguments.count == 1 else {

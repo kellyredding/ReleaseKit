@@ -79,7 +79,7 @@ my @forms = (
   ["$git tag -l", reads => \&repository],
   # ...its index and every file there too.
   ["$git status --porcelain( --untracked-files=normal)?", reads => \&checkout],
-  # ...and its origin. One that brings anything changes the refs it read, so it isn't kept.
+  # ...and its origin, answered only where it has nothing to bring (with_origin).
   ['git fetch -q origin [\w.-]+ --tags', reads => \&with_origin, writes => sub { "$_[0]{from}/.git/FETCH_HEAD" }, starts => 1],
   # The Makefile, if it is a plain one, and the kit's own files, if they are this tree's.
   ['make --no-print-directory -n install-test', reads => \&makefile, starts => 1],
@@ -361,7 +361,24 @@ sub with_origin {
   my ($asked) = @_;
   my ($url, $more) = (slurp("$asked->{from}/.git/config") // real()) =~ /^\s*url = (.*)$/mg;
   real() if defined $more || !defined $url || $url !~ m{\A/};
-  return join "\0", repository($asked), repository_at($asked, $url);
+  my $read = join "\0", repository($asked), repository_at($asked, $url);
+  # Bringing a commit or a tag, it writes objects, refs and logs too, which nothing here
+  # names: the real one's.
+  my ($here, $there, $branch) = (refs_of("$asked->{from}/.git"), refs_of($url), $asked->{words}[3]);
+  real() if ($here->{"refs/remotes/origin/$branch"} // '') ne ($there->{"refs/heads/$branch"} // 'none')
+    || grep { m{\Arefs/tags/} && ($here->{$_} // '') ne $there->{$_} } keys %$there;
+  return $read;
+}
+# What each ref of the repository whose git folder is GIT names, loose or packed.
+sub refs_of {
+  my ($git) = @_;
+  my %refs = reverse((slurp("$git/packed-refs") // '') =~ /^([0-9a-f]{40,}) (refs\/\S+)$/mg);
+  my @left = ('refs');
+  while (defined(my $name = shift @left)) {
+    if (-d "$git/$name") { push @left, map { "$name/$_" } entries("$git/$name") }
+    else { ($refs{$name}) = (slurp("$git/$name") // real()) =~ /\A(\S*)/ }
+  }
+  return \%refs;
 }
 # What is in dist/ is nothing to git only where the app says so and git holds none of it,
 # and where it is a folder: `/dist/` passes over no file or link of that name.

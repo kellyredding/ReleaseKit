@@ -958,6 +958,23 @@ rkt_check "...and so does one that asked nothing again" eval '! judged kept-firs
 echo 'grep -c two t/words' >"$top/worked-out"
 side worked-out again "" "$top/worked-out"
 rkt_check "...or nothing that was kept, only what is worked out here" eval '! judged worked-out'
+# A fetch that brings writes what no form names, so it is the real one's; with nothing
+# left to bring, the third, it is answered.
+cat >"$top/brings" <<'EOF'
+g() { git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=Example -c user.email=example@example.com "$@"; }
+g clone -q "$PWD/../origin.git" "$TMPDIR/clone"
+g -C "$TMPDIR/clone" commit -q --allow-empty -m "from another"
+g -C "$TMPDIR/clone" push -q origin HEAD:main
+git fetch -q origin main --tags
+g -C "$PWD/../origin.git" tag v0.0.1 main
+git fetch -q origin main --tags
+git fetch -q origin main --tags
+EOF
+side brings again "" "$top/brings"
+rkt_check "a fetch that brings a commit, then a tag: asked again, nothing it wrote is held against the form" \
+  diff /dev/null "$top/brings.wrong"
+rkt_check "...as each was the real one's, and the fetch with nothing to bring was answered" \
+  eval 'test "$(grep -c "^real git fetch" "$top/brings.started") $(grep -c "^run git fetch" "$top/brings.started")" = "2 1"'
 fi # takes again
 
 # --- The looks and the fetch a spec has answered -----------------------------------------

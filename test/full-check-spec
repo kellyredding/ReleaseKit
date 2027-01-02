@@ -403,7 +403,7 @@ again() {
 }
 again "two at once" RKT_LIMIT=none RKT_INSTALL=none make full-check
 again failing RKT_LIMIT=none RKT_INSTALL=none make full-check
-again limit RKT_LIMIT=soon RKT_HOLDS=t1 make full-check
+again limit RKT_LIMIT=soon RKT_INSTALL=none RKT_HOLDS=t1 make full-check
 again whole RKT_LIMIT=none make check
 wait
 judged "two at once"

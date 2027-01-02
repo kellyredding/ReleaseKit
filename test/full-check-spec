@@ -79,12 +79,16 @@ stand_in "$rkt_tmp/security" <<'EOF'
 [ "$*" = "list-keychains -d user" ] || exit 1
 while IFS= read -r kc; do printf '    "%s"\n' "$kc"; done <"$RKT_LIST"
 EOF
-# test-limit stopped at its limit once a job is held, as the real one stops: the file
-# first, then TERM to the run's group.
-stand_in "$rkt_tmp/limit" <<'EOF'
+# The app's test-limit: the kit's own, but for RKT_LIMIT. "none" runs the command with no
+# runner round it, for a run no check of which looks at what one does or leaves. "soon"
+# stops at its limit once a job is held, as the real one stops: the file first, then TERM
+# to the run's group.
+stand_in "$rkt_tmp/test-limit" <<'EOF'
 #!/bin/bash
+[ -n "$RKT_LIMIT" ] || exec "$BASH" "$RKT_KIT/bin/test-limit" "$@"
 while [ "$1" != -- ]; do [ "$1" != --running ] || running="$2"; shift; done
 shift
+[ "$RKT_LIMIT" != none ] || exec "$@"
 set -m
 "$@" &
 pid=$!
@@ -95,9 +99,19 @@ kill -TERM -- "-$pid"
 wait "$pid"
 exit 124
 EOF
-chmod +x "$rkt_tmp"/{job,installer,security,limit}
-export RKT_JOB="$rkt_tmp/job" RK_GUARD_SECURITY="$rkt_tmp/security" \
-  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_BREAKS="" RKT_LATER="" RKT_COUNTED=""
+# The app's install test: the kit's own, read into this shell so that $0 stays the app's,
+# which is how it finds the app. With RKT_INSTALL=none, for a run no check of which looks
+# at what it does or leaves, it makes an archive of nothing and hands it to the installer.
+stand_in "$rkt_tmp/install-test" <<'EOF'
+#!/bin/bash
+if [ "$RKT_INSTALL" != none ]; then . "$RKT_KIT/bin/install-test"; exit; fi
+if [ "$1" = --archive-only ]; then : >"$RK_INSTALL_TEST_GATES_LATER"; mkdir "$2" && : >"$2/example.tar.gz"; exit; fi
+exec "${0%/*}/../test/installer" --archive "$RK_INSTALL_TEST_ARCHIVE"
+EOF
+chmod +x "$rkt_tmp"/{job,installer,security,test-limit,install-test}
+export RKT_JOB="$rkt_tmp/job" RK_GUARD_SECURITY="$rkt_tmp/security" RKT_KIT="$rkt_root" \
+  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_BREAKS="" RKT_LATER="" RKT_COUNTED="" \
+  RKT_LIMIT="" RKT_INSTALL=""
 
 # The app the runs are of: two gates, which share a job, a check its package runs, which
 # records itself, and in RKT_COUNTED the programs whose tests check must show.
@@ -108,7 +122,8 @@ jobs=('.PHONY: b1 b2 t1 t2 shared sweep' 'b1 b2 t1 t2 shared sweep: SHELL := /bi
   "b1 b2 t1 t2 shared:;@'\$(RKT_JOB)' \$@" 'sweep:' "	@'\$(RKT_JOB)' \$@" '	@$(RK_GATE_PASSED)')
 rkt_gate_app "$rkt_tmp/app" "${lists[@]}" "${jobs[@]}" 'RK_COUNTED_check = $(RKT_COUNTED)'
 ln -sf "$rkt_tmp/installer" "$rkt_tmp/app/vendor/ReleaseKit/test/installer"
-rkt_git -C "$rkt_tmp/app" commit -qam "an installer test that says what it is given"
+ln -sf "$rkt_tmp/test-limit" "$rkt_tmp/install-test" "$rkt_tmp/app/vendor/ReleaseKit/bin/"
+rkt_git -C "$rkt_tmp/app" commit -qam "an installer test that says what it is given, and stand-ins"
 
 # --- Runs, side by side ------------------------------------------------------------
 
@@ -130,7 +145,6 @@ mkfifo "${fifos[@]}"
 # one with a space in its path. A case that changes it has its own.
 cp -R "$rkt_tmp/app" "$rkt_tmp/shared app"
 cp -R "$rkt_tmp/app" "$rkt_tmp/cases/changed/app"
-cp -R "$rkt_tmp/app" "$rkt_tmp/cases/limit/app"
 # Usage: new_case NAME
 new_case() {
   in_case "$1"
@@ -141,7 +155,7 @@ new_case() {
 in_case() {
   at="$rkt_tmp/cases/$1" app="$rkt_tmp/app"
   case "$1" in
-    changed | limit) app="$at/app" ;;
+    changed) app="$at/app" ;;
     *" "*) app="$rkt_tmp/shared app" ;;
   esac
   export HOME="$at/home" TMPDIR="$at/tmp" RKT_RUNS="$at/runs" RKT_LIST="$at/list"
@@ -286,29 +300,27 @@ begins RKT_FAILS=t1 make full-check
 new_case build
 begins RKT_FAILS=b1 make full-check
 new_case later
-begins RKT_LATER=sweep RKT_FAILS=sweep make full-check
+begins RKT_LIMIT=none RKT_LATER=sweep RKT_FAILS=sweep make full-check
 new_case install
-begins RKT_SPOILS=1 make full-check
+begins RKT_LIMIT=none RKT_SPOILS=1 make full-check
 new_case "not installed"
-begins RKT_BREAKS=1 make full-check
+begins RKT_LIMIT=none RKT_BREAKS=1 make full-check
 new_case changed
-begins RKT_WRITES=t1 make full-check
+begins RKT_LIMIT=none RKT_INSTALL=none RKT_WRITES=t1 make full-check
 new_case unwritable
 mkdir -p "$store"
 chmod 777 "$store" # open to others: no record can be written there
-begins make full-check
+begins RKT_LIMIT=none RKT_INSTALL=none make full-check
 new_case toolchain
-begins RKT_NO_TOOLCHAIN=1 make check
+begins RKT_LIMIT=none RKT_NO_TOOLCHAIN=1 make check
 new_case told
-begins MAKEFLAGS=e make check
+begins RKT_LIMIT=none MAKEFLAGS=e make check
 new_case variable
-begins SPEC_SPLIT=0%4 make check
+begins RKT_LIMIT=none SPEC_SPLIT=0%4 make check
 new_case counted
-begins RKT_COUNTED=Shown make full-check
+begins RKT_LIMIT=none RKT_INSTALL=none RKT_COUNTED=Shown make full-check
 new_case limit
-ln -sf "$rkt_tmp/limit" "$app/vendor/ReleaseKit/bin/test-limit"
-rkt_git -C "$app" commit -qam "a limit soon reached"
-begins RKT_HOLDS=t1 make full-check
+begins RKT_LIMIT=soon RKT_HOLDS=t1 make full-check
 new_case interrupt
 begins RKT_HOLDS=t1 make full-check
 held=$!
@@ -385,10 +397,10 @@ again() {
   : >"$RKT_RUNS"
   begins "$@"
 }
-again "two at once" make full-check
-again failing make full-check
-again limit RKT_HOLDS=t1 make full-check
-again whole make check
+again "two at once" RKT_LIMIT=none RKT_INSTALL=none make full-check
+again failing RKT_LIMIT=none RKT_INSTALL=none make full-check
+again limit RKT_LIMIT=soon RKT_HOLDS=t1 make full-check
+again whole RKT_LIMIT=none make check
 wait
 judged "two at once"
 rkt_check "make check and make app-check, each by itself, then a full check: trusts neither, and records both as its own" \
@@ -401,8 +413,8 @@ rkt_check "one stopped at the limit, then another: every job again, and nothing 
   eval 'failed && rkt_says "full check: STOPPED at the limit" && ran b1 b2 shared t1 t2 && recorded'
 judged whole
 rkt_check "a full check, then make check: run, and recorded beside the full one" eval 'ended 0 && ran b1 shared t1 && recorded app-check+full check check+full full-check sweep'
-again "two at once" RKT_BREAKS=1 make full-check
-again whole RKT_LATER=sweep make full-check
+again "two at once" RKT_LIMIT=none RKT_INSTALL=none RKT_BREAKS=1 make full-check
+again whole RKT_LIMIT=none RKT_LATER=sweep make full-check
 again failing RKT_HOLDS="the install test" make full-check
 held=$!
 until [[ "$(<"$RKT_RUNS")" == *installed* ]]; do rkt_running "$held" || break; read -r -t 0.1 _ <>"$RKT_NAP" || true; done
@@ -420,7 +432,7 @@ rkt_check "one that passed, then another that fails: the run's own record goes, 
 judged failing
 rkt_check "...or that Ctrl-C stops partway, its gates left out: the same" \
   eval 'failed && test "$(<"$RKT_RUNS")" = "installed example.tar.gz" && rkt_not_says "full check: PASSED" && recorded app-check+full check+full'
-again whole RK_FULL_CHECK_SINCE="$((EPOCHSECONDS + 3600))" RKT_LATER=sweep make full-check
+again whole RKT_LIMIT=none RK_FULL_CHECK_SINCE="$((EPOCHSECONDS + 3600))" RKT_LATER=sweep make full-check
 wait
 judged whole
 rkt_check "...then one told to trust no record from before a time after theirs: runs both again, as if none had passed" \

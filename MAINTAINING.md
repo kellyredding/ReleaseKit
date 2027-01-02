@@ -857,7 +857,9 @@ says how in its README commit.
   nothing, since a number used again is used again during the run. A group whose
   first process has ended has no start to ask for, and gets the `KILL`, as a job's
   leftovers must: a number used again by a group whose own first process has ended
-  too is the one gap left. A note with no time, `date` having failed, gets none: a
+  too is the one gap left. Only "no such process" says it has ended. macOS refuses
+  to answer for one that runs as root, a set-user-ID program such as `top`, and a
+  group it refuses to answer for is left. A note with no time, `date` having failed, gets none: a
   leftover costs less than somebody else's work.
 - A nested run's grace is never made shorter to have it done first, which would
   need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU

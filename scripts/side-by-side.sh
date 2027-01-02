@@ -382,7 +382,9 @@ rk_sbs_kill_nested() {
       for my $group (@groups) {
         defined(my $at = delete $noted{$group}) or next;
         my $told = "\0" x 136;
-        next if syscall(336, 2, $group + 0, 3, 0, $told, 136) == 136 && unpack("Q", substr $told, 120, 8) > $at;
+        $! = 0;
+        # Gone only by ESRCH (3): a process that runs as root, there still, is refused with EPERM.
+        next if syscall(336, 2, $group + 0, 3, 0, $told, 136) == 136 ? unpack("Q", substr $told, 120, 8) > $at : $! != 3;
         # Not told apart: a number taken again by a group whose own first process has ended too.
         kill "-KILL", $group;
       }

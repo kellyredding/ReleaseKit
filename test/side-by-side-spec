@@ -812,9 +812,10 @@ rk_side_by_side middle-logs middle'
   # nested run's fork notes that job's group twice. Ended, it is never sent the KILL,
   # whoever has its number by then, here a process of the spec's own; still there, it
   # is, and so is a group whose first process has gone and left another in it. One not
-  # noted as ended, whose number a process started since has, is left, and so is one
-  # noted with no time. The job writes the notes, as no signal can be timed to land
-  # between a fork and its note, nor a number made to come round.
+  # noted as ended, whose number a process started since has, is left, one that runs
+  # as root too, of which macOS says no more than that it is there (top, set-user-ID),
+  # and so is one noted with no time. The job writes the notes, as no signal can be
+  # timed to land between a fork and its note, nor a number made to come round.
   sbs_case noted-twice
   noted=()
   set -m
@@ -822,6 +823,8 @@ rk_side_by_side middle-logs middle'
     sleep 300 &
     noted+=("$!")
   done
+  /usr/bin/top -l 0 -s 300 -n 1 >/dev/null 2>&1 &
+  noted+=("$!")
   (
     sleep 900 &
     echo "$!" >"$RKT_CASE/member"
@@ -832,15 +835,15 @@ rk_side_by_side middle-logs middle'
   rkt_record "$RKT_CASE/pids" "${noted[@]}" "$(cat "$RKT_CASE/member")"
   now="$(date +%s)"
   printf '%s\n' "+${noted[0]} $now" "+${noted[0]} $now" "+${noted[1]} $now" "+${noted[1]} $now" "-${noted[0]}" \
-    "+${noted[2]} $((now - 1000))" "+${noted[3]}" "+$led $now" >"$RKT_CASE/notes"
+    "+${noted[2]} $((now - 1000))" "+${noted[3]}" "+${noted[4]} $((now - 1000))" "+$led $now" >"$RKT_CASE/notes"
   job nest 'cat "$RKT_CASE/notes" >>"$RK_SIDE_BY_SIDE_GROUPS"
 '"$rkt_records"
-  job bad 'rkt_await "the notes and the job" rkt_has_lines "$RKT_CASE/pids" 7
+  job bad 'rkt_await "the notes and the job" rkt_has_lines "$RKT_CASE/pids" 8
 false'
   sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
   # This TERM ends each left alone: a KILL before it would show as 137.
   went=()
-  for i in 0 1 2 3; do
+  for i in 0 1 2 3 4; do
     rkt_signal TERM "-${noted[$i]}" 2>/dev/null || true
     went[i]=0
     wait "${noted[$i]}" 2>/dev/null || went[i]=$?
@@ -849,6 +852,7 @@ false'
     eval 'result_is "status=1 failed=bad stopped=nest" && test "${went[0]}" = 143'
   rkt_check "$v, a nested job's group noted twice, still going: killed with the rest" test "${went[1]}" = 137
   rkt_check "$v, a nested job's group not noted as ended, its number another process's since: left alone" test "${went[2]}" = 143
+  rkt_check "$v, ...that process one that runs as root: left alone" test "${went[4]}" = 143
   rkt_check "$v, a nested job's group noted with no time: left alone" test "${went[3]}" = 143
   rkt_check "$v, a nested job's group whose first process has ended: the rest of it killed, and nothing left" \
     eval 'test "$(rkt_await none_alive && echo gone)" = gone'

@@ -4,7 +4,8 @@
 # a stand-in test-limit, in a project with no bin/package and no gates: each
 # ending, in the words every project prints; the builds before any test; a
 # failed test stopping no other; the one limit of 300 s; the programs whose tests
-# must show up; a run's id and BASH_ENV; a stop at the limit, a test-limit
+# must show up; a run's id and BASH_ENV; the tests a build adds; which jobs --passed is
+# told of, and that it isn't told after a stop; a stop at the limit, a test-limit
 # killed and an interrupt, each leaving the lines of what had finished; make as
 # the default runner; the refusals; what is read of a job's tests, from each of
 # the three places; and the words README.md and MAINTAINING.md hold it to. With
@@ -83,7 +84,26 @@ await() {
   echo "timed out waiting for $1"
   exit 9
 }
-export -f date sysctl make job note await
+# What --passed runs: notes what it is given and the jobs it is told of. With the file
+# "untold" it fails, saying that.
+told() {
+  echo "$1 $(tr "\n" " " <"$2")" >>"$RKT_CASE/told"
+  [ ! -f "$RKT_CASE/untold" ] || { cat "$RKT_CASE/untold"; return 1; }
+  echo "told of by $1"
+}
+# awk, whose answer is lost where the case has a file "lost" naming the one asked: that
+# job's tests, or "shown" for whether the counted ones showed.
+# shellcheck disable=SC2329 # the script calls it
+awk() {
+  local lost=""
+  [ ! -f "$RKT_CASE/lost" ] || read -r lost <"$RKT_CASE/lost"
+  case "$lost,$*" in
+    shown,*) [ -z "${RK2_NAMES:-}" ] || return 0 ;;
+    ?*,*" job=$lost "*) return 0 ;;
+  esac
+  command awk "$@"
+}
+export -f date sysctl make job note await told awk
 
 # test-limit's interface, with no clock. A case to be stopped has the file
 # "polled": the limit is reached when the file "stop" is there, and a stop, at
@@ -212,7 +232,7 @@ start --limit 300 --builds "" --tests unit \
 
 new_case build
 job_does cli-dev 'echo 1048 >"$RKT_CASE/clock"; echo 22.4 >"$RKT_CASE/load"; echo "cli-dev broke"; exit 2'
-start --limit 300 --builds "cli-dev b2 b3 b4 b5" --tests unit --counted never
+start --limit 300 --builds "cli-dev b2 b3 b4 b5" --tests unit --counted never --passed "told who"
 
 new_case failed
 job_does unit 'note passed 10 "one that passes"
@@ -240,8 +260,32 @@ echo "and Missing: 1 passed, 0 failed"; echo "Missing: 1 passed, 0 failed, 1 ski
 job_does skips 'note skipped 0 "a test left for later"'
 job_does empty 'mkdir "$RK_JUNIT_DIR"'
 job_does broken 'exit 4'
-start --builds "" --tests "smoke skips empty dead broken" \
-  --counted "Hidden Nothing Missing skips empty dead broken"
+start --builds made --tests "smoke skips empty dead broken" \
+  --counted "Hidden Nothing Missing skips empty dead broken" --passed "told who"
+
+# A build names two more tests, one of them named already. Of the tests, one fails, and
+# another then writes that it ended well where the runner keeps each job's status; one
+# is skipped.
+new_case told
+job_does made 'printf "%s\n" more unit >>"$RK_MORE_TESTS"; echo "${RK_MORE_TESTS##*/}" >"$RKT_CASE/more"'
+job_does unit 'echo "${RK_MORE_TESTS-unset}" >>"$RKT_CASE/more"; note passed 1 one'
+start --builds made --tests unit --passed "told who"
+new_case told-some
+job_does bad 'exit 3'
+job_does liar 'while [[ "$(<"$RKT_CASE/out")" != *"bad FAILED"* ]]; do sleep 0.1; done; echo "0 0" >"$logs/bad.status"'
+job_does skips 'note skipped 0 "left for later"'
+start --builds made --tests "unit bad liar skips" --passed "told who"
+# An answer the script lost, of a job with a failed test its status passes over.
+new_case lost-read
+echo unit >"$RKT_CASE/lost"
+job_does unit 'note failed 1 "one that failed"'
+start --builds made --tests "unit whole" --passed "told who"
+new_case lost-shown
+echo shown >"$RKT_CASE/lost"
+start --builds made --tests unit --counted "Hidden unit" --passed "told who"
+new_case told-fails
+echo "no record check, the tree changed" >"$RKT_CASE/untold"
+start --builds "" --tests unit --passed "told who"
 
 # Two runs in one folder: the first fails, its logs and results kept.
 new_case again
@@ -270,14 +314,20 @@ job_does hang 'await "$logs/quick.status"
 note started 1221.6 "spec/restart_spec.cr:88 restarts twice"
 echo 1434 >"$RKT_CASE/clock"; echo 30.6 >"$RKT_CASE/load"; : >"$RKT_CASE/stop"; exec sleep 300'
 job_does quiet 'exec sleep 300'
-start --limit 300 --builds cli --tests "quick hang quiet" --counted "quiet never"
+start --limit 300 --builds cli --tests "quick hang quiet" --counted "quiet never" --passed "told who"
+
+# The job stopped ends well as it is told to stop.
+new_case stopped-well
+: >"$RKT_CASE/polled"
+job_does hang 'trap "exit 0" TERM; await "$logs/quick.status"; : >"$RKT_CASE/stop"; while :; do sleep 0.1; done'
+start --builds "" --tests "quick hang" --passed "told who"
 
 new_case interrupted
 : >"$RKT_CASE/polled"
 job_does done-one 'note passed 5 "one that finished"'
 job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
 echo 1007 >"$RKT_CASE/clock"; kill -INT "$RKT_RUNNER_PID"; exec sleep 300'
-start --limit 300 --builds "" --tests "done-one cut" --counted never
+start --limit 300 --builds "" --tests "done-one cut" --counted never --passed "told who"
 
 # Under this spec's bash alone from here to the halves' end: nothing below turns
 # on which bash runs it.
@@ -308,7 +358,7 @@ if rkt_runs_unlooped; then
   job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
 while [[ "$(<"$RKT_CASE/out")" != *"done-one passed"* ]]; do sleep 0.1; done
 kill -KILL "$RKT_LIMIT_PID"; await "$RKT_CASE/release"'
-  start --limit 300 --builds "" --tests "done-one cut" --counted never
+  start --limit 300 --builds "" --tests "done-one cut" --counted never --passed "told who"
 
   new_case make
   set -m
@@ -406,6 +456,45 @@ rkt_check "...each said why, and FAILED" eval 'test "$rkt_status" = 1 && rkt_say
   && rkt_says "two-stage: dead must show a test that passed: no line \"dead: N passed, M failed\" and no result file" \
   && rkt_says "two-stage: skips must show a test that passed: no test passed in its result files"'
 
+echo "two-stage: the tests a build adds, and what --passed is told"
+
+# Usage: told_of WORDS: --passed was run once, and told of those jobs; or never.
+told_of() {
+  local said=never
+  [ ! -f "$RKT_CASE/told" ] || said="$(<"$RKT_CASE/told")"
+  [ "$said" = "$1" ] || { echo "        told: $said" >&2; return 1; }
+}
+of told
+rkt_check "a build names more tests: each runs once, with the rest" \
+  eval 'test "$rkt_status" = 0 && rkt_says "==> Testing, side by side: unit more" && rkt_says ", 2 tests"'
+rkt_check "...in a file the builds are given, and no test" holds more "more-tests unset"
+rkt_check "--passed: run as PROGRAM ARG FILE, told of each build and test that passed" told_of "who made unit more "
+rkt_check "...and what it says is one of the run's lines, before the ending" \
+  eval 'rkt_says "full check: told of by who" && test "$(tail -n 1 "$rkt_tmp/out")" = "full check: PASSED"'
+of told-some
+rkt_check "a job failed, whatever the file beside its log says since, and one with a skipped test: not told of" \
+  eval 'test "$rkt_status" = 1 && grep -q "^0 0" "$RKT_CASE"/releasekit-two-stage.*/bad.status && told_of "who made unit liar "'
+of lost-read
+rkt_check "what a job's tests came to is lost: fails, naming the job, which isn't told of" \
+  eval 'test "$rkt_status" = 1 && failed_are "unit" && rkt_says "what unit'"'"'s tests came to couldn'"'"'t be read" \
+    && rkt_says "full check: FAILED" && told_of "who made whole "'
+of lost-shown
+rkt_check "whether the counted ones showed is lost: fails, naming each, and no test job is told of" \
+  eval 'test "$rkt_status" = 1 && failed_are "Hidden unit" && rkt_says "full check: FAILED" && told_of "who made "'
+of told-fails
+rkt_check "--passed fails: so does the run, with what it said among the lines" \
+  eval 'test "$rkt_status" = 1 && rkt_says "full check: no record check, the tree changed" && rkt_says "full check: FAILED" && rkt_not_says "PASSED" && kept'
+of uncounted
+rkt_check "a program that had to show its tests and didn't: told of no test job" told_of "who made "
+of build
+rkt_check "a failed build: never run" told_of never
+of stopped
+rkt_check "stopped at the limit: never run, though one job had passed" told_of never
+of stopped-well
+rkt_check "...nor where the job stopped ended with 0" eval 'test "$rkt_status" = 1 && rkt_says "$stopped_words" && told_of never'
+of interrupted
+rkt_check "interrupted: never run" told_of never
+
 echo "two-stage: one run from another"
 
 of again
@@ -496,7 +585,7 @@ full check: all tests added up 5 s, 1 tests
 full check: slowest test 5.0 s, one that finished
 full check: failed test one cut short
 full check: FAILED"
-  rkt_check "...exits 1" eval 'test "$rkt_status" = 1 && holds calls "limit=300"'
+  rkt_check "...exits 1, --passed never run" eval 'test "$rkt_status" = 1 && holds calls "limit=300" && told_of never'
   # The stand-in, unlike the real one, leaves its jobs running: let them end.
   left=("$RKT_CASE"/releasekit-two-stage.*)
   : >"$RKT_CASE/release"

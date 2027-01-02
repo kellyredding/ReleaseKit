@@ -139,6 +139,16 @@ final class AppHalfTests: ToolsTestCase {
         }
     }
 
+    /// One that has turned `set -e` off ends nothing by failing, and its status is its own all the same.
+    func testAHookThatTurnsErrexitOff() throws {
+        try eachShell("rk_it() { set +e; false; return \"$1\"; }") { script, bash in
+            for status: Int32 in [3, 0, 1] { XCTAssertEqual(try script.half.run("rk_it", ["\(status)"], .shell), status, bash) }
+            XCTAssertFalse(script.half.ended, bash)
+            script.half.end(0)
+            XCTAssertEqual(try script.ended(), Outcome(status: 0), bash)
+        }
+    }
+
     func testAJobRunsBesideTheRest() throws {
         try eachShell("rk_build() { echo began; until [ -e \"$1\" ]; do sleep 0.05; done; echo built; return 6; }\nrk_makes() { : >\"$1\"; }\nrk_waits() { : >\"$1\"; exec sleep 20; }") { script, bash in
             let folder = script.folder

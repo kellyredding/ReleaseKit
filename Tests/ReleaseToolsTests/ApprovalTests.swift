@@ -40,6 +40,9 @@ final class ApprovalTests: ToolsTestCase {
         let plural = app("Sample Tools")
         doesnt(plural, "release Sample Tools' fix", "release SAMPLE TOOLS’ fix", "release Sample Tools's fix", "release sample tools'")
         names(plural, "release Sample Tools.", "release 'Sample Tools' now", "release ‘Sample Tools’ now", "Sample Tools' notes look good, release Sample Tools")
+        // Two marks in a row, as a typing slip leaves them, and letters right after.
+        doesnt(plural, "release Sample Tools''sample")
+        doesnt(sample, "release sample-tool'’s fix", "release sample-tool'’sample")
         // Another of the app's names inside the owner's names it no more.
         doesnt(app("Sample, Sample Viewer"), "release Sample Viewer's fix")
         names(app("Sample, Sample Viewer"), "Sample Viewer's notes look good, release Sample")

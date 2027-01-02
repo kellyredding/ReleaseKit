@@ -124,8 +124,11 @@ rkah_run() {
   # Once the shell is ending, a hook of a clean-up can't end it again.
   [ -z "$rkah_over" ] || [ "$rkah_place" != shell ] || rkah_place=aside
   case "$rkah_place" in
-    # In this shell, and bare: one that fails ends it, through rkah_ended.
-    shell) "${rkah_words[@]}" <&186 >&187 2>&188 ;;
+    # In this shell, and bare: one that fails ends it, through rkah_ended, unless it has
+    # turned set -e off, and then its status says so.
+    shell)
+      "${rkah_words[@]}" <&186 >&187 2>&188
+      rkah_status=$? ;;
     # In this shell, its status an answer and no failure.
     answer) if "${rkah_words[@]}" <&186 >&187 2>&188; then :; else rkah_status=$?; fi ;;
     aside)

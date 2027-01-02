@@ -197,7 +197,9 @@ final class Release {
         }
         archs = try usage { try Names.archs(settings["RK_ARCHS"]) }
         // Its guard wants what release-core.sh defined, and its rk_app_option takes options.
-        _ = try shell.run("rk_approval_source_load", [], .answer, input: .own, output: .own, errors: .own)
+        // What it came to is in its state, but a file that ended the shell as it was read left none that holds.
+        let loaded = try shell.run("rk_approval_source_load", [], .answer, input: .own, output: .own, errors: .own)
+        if shell.ended { throw Stop("the approval source ended bin/release as it was read, so nothing can approve this release; \(Self.nothingDone).", status: loaded) }
         settings["RK_APPROVAL_SOURCE_STATE"] = try shell.values(["RK_APPROVAL_SOURCE_STATE"])["RK_APPROVAL_SOURCE_STATE"]
     }
 

@@ -133,12 +133,14 @@ enum Approval {
         }
     }
 
-    /// The terminal the program is started at, if it is at one: shows a line and reads what is typed.
+    /// The terminal the program is started at, if it is at one: shows a line and reads what is typed, which is
+    /// nothing until Return ends it.
     static var terminal: ((String) -> String)? {
         guard isatty(0) == 1 else { return nil }
         return { prompt in
             _ = RawText.encode(prompt).withUnsafeBytes { write(2, $0.baseAddress!, $0.count) }
-            return readLine() ?? ""
+            let typed = readLine(strippingNewline: false) ?? ""
+            return typed.unicodeScalars.last == "\n" ? typed : ""
         }
     }
 }

@@ -312,6 +312,13 @@ final class ReleaseTests: ToolsTestCase {
             XCTAssertFalse(app.did("git"))
             try stops("gh is not signed in") { alone($0); $0.values["RK_APPROVAL_SOURCE_STATE"] = state }
         }
+        // Nor one that ended the shell as it was read, whatever is typed then.
+        try stops("bin/release: the approval source ended bin/release as it was read, so nothing can approve this release; nothing was tagged or published.\n", status: 3, []) { app in
+            alone(app)
+            app.typed = "yes"
+            app.hooks["rk_approval_source_load"] = { [unowned app] _ in app.ends(3) }
+        }
+        XCTAssertFalse(app.said.contains("Type yes") || app.did("git"))
     }
 
     // MARK: - What refuses it before the checks

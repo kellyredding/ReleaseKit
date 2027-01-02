@@ -146,15 +146,17 @@ struct AppWords {
         // without one where the name ends in s and no single quotation mark opens right before it.
         // Looked for by itself, as another of the names may be part of the owner.
         let owners = Self.places(own, in: text, edge: edge, ends: { span in
-            var after = span.end, marked = -1
+            // Each of several, as in "''": what stands after any of them may be the s.
+            var after = span.end, marked: [Int] = []
             while after < text.count, "\"\u{201D})*`\\]'\u{2019}".unicodeScalars.contains(text[after]) {
-                if text[after] == "'" || text[after] == "\u{2019}" { marked = after + 1 }
                 after += 1
+                if text[after - 1] == "'" || text[after - 1] == "\u{2019}" { marked.append(after) }
             }
-            guard marked >= 0 else { return false }
+            func isS(_ at: Int) -> Bool { at < text.count && Self.same(text[at], "s") }
             func ends(_ at: Int) -> Bool { at >= text.count || !isAlnum(text[at]) }
-            if marked < text.count, Self.same(text[marked], "s"), ends(marked + 1) { return true }
-            guard ends(marked), Self.same(text[span.end - 1], "s") else { return false }
+            guard marked.contains(where: { ends(isS($0) ? $0 + 1 : $0) }) else { return false }
+            if marked.contains(where: isS) { return true }
+            guard isS(span.end - 1) else { return false }
             return span.start == 0 || (text[span.start - 1] != "'" && text[span.start - 1] != "\u{2018}")
         })
         spans = all.filter { span in joined(span) && !owners.contains { $0.holds(span) } }

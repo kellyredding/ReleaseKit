@@ -176,7 +176,7 @@ final class ReleaseRunTests: KitTestCase {
 
     func testTheAppsShellAndItsApproval() throws {
         let last = "bin/release: not approved; nothing was tagged or published.\n"
-        for (approve, status, words) in [("return 3", 3, last), ("exit 0", 1, last), ("false", 1, last), ("rk_die \"the app says no\"", 1, "bin/release: the app says no\n\(last)"),
+        for (approve, status, words) in [("return 3", 3, last), ("exit 0", 1, last), ("false", 1, last), ("set +e; return 1", 1, last),("rk_die \"the app says no\"", 1, "bin/release: the app says no\n\(last)"),
                                          ("rk_refuse_unless_named \"release the other one\" \"release it\"", 1, "so it approves no release of sample-tool: ask again for approval in words that name sample-tool.\n\(last)"),
                                          ("rk_words_name_app \"release sample-tool\" || rk_refuse_unnamed \"it\"", 2, "in place of rk_words_name_app and rk_refuse_unnamed.\n\(last)")] as [(String, Int32, String)] {
             XCTAssertEqual(try release("--dry-run", more: ["APPROVE": approve]), status, said)
@@ -197,6 +197,10 @@ final class ReleaseRunTests: KitTestCase {
             XCTAssertEqual(try release(more: more), 1)
             XCTAssertEqual(said, says + refused)
         }
+        // One that ends the shell it is read into approves no more than one that couldn't be.
+        try write("\(folder)/person/ends.sh", "exit 0")
+        XCTAssertEqual(try release("--dry-run", more: ["SOURCE": "\(folder)/person/ends.sh"]), 1)
+        XCTAssertEqual(said, "bin/release: the approval source ended bin/release as it was read, so nothing can approve this release; nothing was tagged or published.\n")
         chmod("\(folder)/person/.approver/approval-source.sh", 0o664)
         XCTAssertEqual(try release(), 1)
         XCTAssertTrue(said.contains("can be changed by users other than its owner, so it wasn't loaded") && said.hasSuffix(refused), said)
@@ -207,7 +211,8 @@ final class ReleaseRunTests: KitTestCase {
         // With nothing that approves: a yes typed at a terminal, and never without one.
         XCTAssertEqual(try release(more: ["APPROVE": "none"]), 1)
         XCTAssertTrue(said.hasPrefix("bin/release: with no approval source, a release of sample-tool goes on only on a yes typed at a terminal,"), said)
-        for (typed, words) in [("no", "not approved, as only yes releases sample-tool"), ("yes", "gh is not signed in")] {
+        // Ctrl-D twice ends the input with no Return.
+        for (typed, words) in [("no\n", "not approved, as only yes releases sample-tool"), ("yes\u{4}\u{4}", "not approved, as only yes releases sample-tool"), ("yes\n", "gh is not signed in")] {
             var (keys, terminal) = (Int32(-1), Int32(-1))
             XCTAssertEqual(openpty(&keys, &terminal, nil, nil, nil), 0)
             for end in [keys, terminal] { Descriptors.mine(end) }
@@ -216,7 +221,7 @@ final class ReleaseRunTests: KitTestCase {
             tcgetattr(terminal, &mode)
             mode.c_lflag &= ~tcflag_t(ECHO)
             tcsetattr(terminal, TCSANOW, &mode)
-            let line = Bytes("\(typed)\n".utf8)
+            let line = Bytes(typed.utf8)
             XCTAssertEqual(Darwin.write(keys, line, line.count), line.count)
             let out = open("\(folder)/shown", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
             defer { for end in [keys, terminal, out] { close(end) } }

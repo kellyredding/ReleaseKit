@@ -136,10 +136,10 @@ struct VendorCheck {
             faults.append("\(Self.disclosure).sh differs from its assembly of check-disclosure.app.sh and disclosure-core.sh: edit check-disclosure.app.sh, then run vendor/ReleaseKit/bin/assemble")
         }
         faults += hookFaults(tag: name, others: whole)
-        if whole, Files.isFile("\(vendor)/scripts/build-lines") {
-            let lines = world.start(["bash", "\(vendor)/scripts/build-lines", app], errors: .own)
-            faults += lines.map { RawText.decode($0.out).split(separator: "\n").map(String.init) } ?? []
-            switch lines?.status {
+        if whole {
+            let lines = BuildLines.run([app], world)
+            faults += lines.out.split(separator: "\n").map(String.init)
+            switch lines.status {
             case 0, 1: break
             case 3: say("vendor-check: git can't list this app's files, so its build lines weren't looked at")
             default: faults.append("the app's build lines couldn't be read")

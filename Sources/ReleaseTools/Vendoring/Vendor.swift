@@ -83,8 +83,9 @@ struct Vendor {
         try passes(try VendorCheck(app: app, world: world, say: { others.append($0) }, complain: complain).run("hooks"))
         try passes(try check.run("copy"))
         say("bin/vendor: vendored ReleaseKit \(shown == "main" ? "main at \(commit.prefix(12))" : shown) into \(app)/vendor/ReleaseKit (installer=\(choices[.installer]))")
-        if let lines = world.start(["bash", "\(app)/vendor/ReleaseKit/scripts/build-lines", app], errors: .own), lines.status != 0, !lines.out.isEmpty {
-            RawText.decode(lines.out).split(separator: "\n").forEach { complain("bin/vendor: \($0)") }
+        let lines = BuildLines.run([app], world)
+        if lines.status != 0, !lines.out.isEmpty {
+            lines.out.split(separator: "\n").forEach { complain("bin/vendor: \($0)") }
             complain("bin/vendor: vendor/ReleaseKit/bin/check fails until each line above is fixed.")
         }
         others.forEach { complain("bin/vendor: .githooks/\($0) isn't one of ReleaseKit's hooks: vendor/ReleaseKit/bin/check fails until it is gone.") }

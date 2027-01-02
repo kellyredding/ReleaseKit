@@ -51,14 +51,19 @@ final class VendorTests: ToolsTestCase {
         (out, err) = ([], [])
         let kit = from ?? kit!
         do {
-            try Vendor(kit: kit.root, world: kit.world(), say: { self.out.append($0) }, complain: { self.err.append($0) }).run(app: into ?? app, name: name)
+            try Vendor(kit: kit.root, world: world(kit), say: { self.out.append($0) }, complain: { self.err.append($0) }).run(app: into ?? app, name: name)
             return nil
         } catch { return (error as? Stop)?.words ?? "\(error)" }
+    }
+    private func world(_ kit: Repo) -> World {
+        var world = kit.world()
+        world.program = World.starting(kit.environment)
+        return world
     }
     private func run(_ mode: String) -> Int32 {
         (out, err) = ([], [])
         do {
-            return try VendorCheck(app: app, world: kit.world(), say: { self.out.append($0) }, complain: { self.err.append($0) }).run(mode)
+            return try VendorCheck(app: app, world: world(kit),say: { self.out.append($0) }, complain: { self.err.append($0) }).run(mode)
         } catch {
             err.append((error as? Stop)?.words ?? (error as? Refusal).map { "vendor-check: \($0.words)" } ?? "\(error)")
             return (error as? Stop)?.status ?? 1
@@ -416,10 +421,6 @@ final class VendorTests: ToolsTestCase {
         try repo.put("tools/Makefile", "build:", "# RK_NO_CLEAN_ENV: a stand-in", "\tswift build")
         XCTAssertNil(vendor())
         XCTAssertEqual(err, [])
-        // A reader that ends any other way never passes unread.
-        try write("\(copy)/scripts/build-lines", "exit 9")
-        XCTAssertEqual(run("check"), 1)
-        XCTAssertEqual(err.last, "vendor-check: the app's build lines couldn't be read")
     }
 
     func testAnAppThatKeepsItsOwnInstaller() throws {

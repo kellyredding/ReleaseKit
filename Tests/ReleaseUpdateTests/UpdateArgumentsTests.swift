@@ -1,7 +1,7 @@
 import XCTest
 @testable import ReleaseUpdate
 
-final class UpdateArgumentsTests: XCTestCase {
+final class UpdateArgumentsTests: BesideThePoolTestCase {
 
     func testNoWordsInstallTheLatestRelease() throws {
         XCTAssertEqual(try UpdateArguments.parse([]), UpdateOptions())

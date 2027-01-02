@@ -1,7 +1,7 @@
 import XCTest
 @testable import ReleaseUpdate
 
-final class UpdaterTests: XCTestCase {
+final class UpdaterTests: BesideThePoolTestCase {
     private let settings = UpdateSettings(
         command: "example-tool update",
         repository: "example/example-tool",
@@ -13,8 +13,16 @@ final class UpdaterTests: XCTestCase {
                          "repos/example/example-tool/contents/install.sh"]
     private let rawFetch = ["curl", "-fsSL", "--connect-timeout", "15", "https://raw.githubusercontent.com/example/example-tool/HEAD/install.sh"]
     private var scratch: URL!
+    private static var madeRepository: URL?
+
+    override class func tearDown() {
+        if let madeRepository { try? FileManager.default.removeItem(at: madeRepository) }
+        madeRepository = nil
+        super.tearDown()
+    }
 
     override func setUpWithError() throws {
+        try super.setUpWithError()
         let made = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-update-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
@@ -615,13 +623,24 @@ final class UpdaterTests: XCTestCase {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(marker == "install.sh" ? installSh.utf8 : "".utf8).write(to: file)
         }
+        try FileManager.default.copyItem(at: Self.emptyRepository().appendingPathComponent(".git"),
+                                         to: repo.appendingPathComponent(".git"))
+        return repo
+    }
+
+    /// One `git init` for the class; each checkout takes a copy of its `.git`.
+    private static func emptyRepository() throws -> URL {
+        if let madeRepository { return madeRepository }
+        let made = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-update-tests-git-\(UUID().uuidString)")
         let initialised = Process()
         initialised.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        initialised.arguments = ["git", "init", "-q", repo.path]
+        initialised.arguments = ["git", "init", "-q", made.path]
         try initialised.run()
         initialised.waitUntilExit()
         XCTAssertEqual(initialised.terminationStatus, 0)
-        return repo
+        madeRepository = made
+        return made
     }
 
     private func makeTemporary() throws -> URL {

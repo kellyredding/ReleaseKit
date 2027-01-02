@@ -6,7 +6,8 @@ import XCTest
 /// the last minor's settings seeing its output among them), the installer
 /// self-test against both stand-ins, and the boundary.
 ///
-/// Everything runs side by side, one job per script, the slowest first, as
+/// Everything runs side by side, one job per script, the slowest first, beside
+/// them shellcheck's batches and the bundle's other XCTest classes, as
 /// many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=sign-key-spec` runs that one
@@ -16,9 +17,9 @@ import XCTest
 final class ScriptsTests: XCTestCase {
 
     func testShellcheckPassesEveryScript() throws {
-        // Already running when the pool test started it; started here when
-        // this test runs alone.
-        let run = try Self.shellcheck.start().wait()
+        // What the pool's jobs found, when it ran them; run here when this test
+        // runs alone.
+        let run = try Self.shellchecked ?? Self.runShellcheck()
         if run.status == 127 {
             XCTFail("shellcheck is missing. Run: brew install shellcheck")
             return
@@ -27,13 +28,10 @@ final class ScriptsTests: XCTestCase {
     }
 
     func testEveryScriptSpecAndCheckRunsSideBySide() throws {
-        // Shellcheck runs beside the pool, and testShellcheckPassesEveryScript
-        // collects its result.
         if ProcessInfo.processInfo.environment["RKT_QUICK"] == "1", let refusal = QuickCheck.refusal() {
             XCTFail(refusal)
             return
         }
-        Self.shellcheck.start()
         var jobs = try Self.files(in: "test", endingWith: "-spec")
             + ["test/installer-selftest", "bin/check-disclosure"]
         let every = jobs
@@ -54,15 +52,27 @@ final class ScriptsTests: XCTestCase {
             jobs = quick.toRun
             print(quick.line)
         }
-        let results = jobs.isEmpty ? [] : try Self.runEachSideBySide(jobs, whole: quick == nil && jobs == every)
+        // Jobs of the pool too, or each would run in turn with it or take every
+        // core beside it: the other XCTest classes in a run of all tests, and
+        // shellcheck where testShellcheckPassesEveryScript is to collect it.
+        let classes = AskedFor.everything ? Self.otherClasses() : []
+        XCTAssertFalse(AskedFor.everything && classes.isEmpty, "found no other XCTest class to run")
+        let collected = AskedFor.includes("ReleaseUpdateTests.ScriptsTests/testShellcheckPassesEveryScript")
+        let batches = collected ? try Self.shellcheckBatches() : []
+        let results = jobs.isEmpty && classes.isEmpty && batches.isEmpty ? [] : try Self.runEachSideBySide(
+            jobs, classes: classes, shellcheck: batches, whole: quick == nil && jobs == every)
         quick?.record(results.map { ($0.job, $0.status) })
+        let linted = results.filter { $0.job.hasPrefix("shellcheck/") }
+        if !linted.isEmpty {
+            Self.shellchecked = Self.shellcheckRun(of: linted.map { ($0.status, $0.output) }, count: batches.joined().count)
+        }
         for result in results.sorted(by: { $0.seconds > $1.seconds }) {
             print("\(result.status == 0 ? "ok  " : "FAIL") \(String(format: "%4d", result.seconds)) s  \(result.job)")        }
         // A spec that left part of itself out says so, though it passed.
         for line in results.flatMap({ $0.output.split(separator: "\n") }) where line.hasPrefix("answers-spec: left out") {
             print(line)
         }
-        for result in results where result.status != 0 {
+        for result in results where result.status != 0 && !result.job.hasPrefix("shellcheck/") {
             XCTFail("\(result.job) exited \(result.status):\n\(result.output)")
         }
     }
@@ -93,11 +103,6 @@ final class ScriptsTests: XCTestCase {
         let fromTheFirstReady = Self.slowOrder.drop { !Self.beginsReady($0) }
         XCTAssertEqual(fromTheFirstReady.filter { !Self.beginsReady($0) }, [],
                        "listed after a job that begins from the ready app")
-    }
-
-    override class func tearDown() {
-        shellcheck.stop()
-        super.tearDown()
     }
 
     // MARK: - Helpers
@@ -255,64 +260,40 @@ final class ScriptsTests: XCTestCase {
         }
     }
 
-    /// The one `shellcheck -x` pass over every script, started in the
-    /// background by whichever test needs it first.
-    private static let shellcheck = BackgroundShellcheck()
+    /// What the pool's `shellcheck` jobs found, when it ran them.
+    private static var shellchecked: ShellcheckRun?
 
-    private struct ShellcheckRun {
+    struct ShellcheckRun {
         var status: Int32
         var output: String
         var count: Int
     }
 
-    private final class BackgroundShellcheck: @unchecked Sendable {
-        private let lock = NSLock()
-        private let finished = DispatchGroup()
-        private var started = false
-        private var result: Result<ShellcheckRun, Error>?
-        private var pid: pid_t = 0
+    /// The scripts one `shellcheck` is given.
+    private static let shellcheckBatch = 6
 
-        @discardableResult
-        func start() -> BackgroundShellcheck {
-            lock.lock()
-            defer { lock.unlock() }
-            guard !started else { return self }
-            started = true
-            finished.enter()
-            Thread.detachNewThread { [self] in
-                let outcome = Result { try ScriptsTests.runShellcheck(onStart: { self.setPid($0) }) }
-                lock.lock()
-                result = outcome
-                lock.unlock()
-                finished.leave()
-            }
-            return self
-        }
+    private static func runShellcheck() throws -> ShellcheckRun {
+        let scripts = try shellScripts()
+        let run = try runSideBySide(["shellcheck", "-x"], on: scripts, batch: shellcheckBatch)
+        return ShellcheckRun(status: run.status, output: run.output, count: scripts.count)
+    }
 
-        func wait() throws -> ShellcheckRun {
-            finished.wait()
-            lock.lock()
-            defer { lock.unlock() }
-            return try result!.get()
-        }
-
-        /// Ends a pass nobody collected, so none outlives the test class.
-        func stop() {
-            lock.lock()
-            let running = started && result == nil ? pid : 0
-            lock.unlock()
-            if running > 0 { kill(running, SIGTERM) }
-            if started { finished.wait() }
-        }
-
-        private func setPid(_ value: pid_t) {
-            lock.lock()
-            pid = value
-            lock.unlock()
+    static func shellcheckBatches() throws -> [[String]] {
+        let scripts = try shellScripts()
+        return stride(from: 0, to: scripts.count, by: shellcheckBatch).map {
+            Array(scripts[$0..<min($0 + shellcheckBatch, scripts.count)])
         }
     }
 
-    private static func runShellcheck(onStart: @escaping (pid_t) -> Void) throws -> ShellcheckRun {
+    /// The pool's batches as one run: 127, shellcheck missing, before any other
+    /// failure.
+    static func shellcheckRun(of jobs: [(status: Int32, output: String)], count: Int) -> ShellcheckRun {
+        let failed = jobs.filter { $0.status != 0 }
+        let status = failed.contains { $0.status == 127 } ? 127 : failed.first?.status ?? 0
+        return ShellcheckRun(status: status, output: failed.map(\.output).joined(), count: count)
+    }
+
+    static func shellScripts() throws -> [String] {
         // scripts/ holds a data file (.txt), a Crystal one (.cr) and a Perl one beside the scripts: no shell.
         let noShell = { (path: String) in path.hasSuffix(".txt") || path.hasSuffix(".cr") || path == "scripts/xcode-outside" }
         var scripts = try files(in: "scripts").filter { !noShell($0) } + files(in: "bin")
@@ -323,8 +304,20 @@ final class ScriptsTests: XCTestCase {
             "test/sample-app/scripts/check-disclosure.app.sh",
         ]
         scripts += try files(in: ".githooks")
-        let run = try runSideBySide(["shellcheck", "-x"], on: scripts, batch: 6, onStart: onStart)
-        return ShellcheckRun(status: run.status, output: run.output, count: scripts.count)
+        return scripts
+    }
+
+    /// Every other XCTest class of this bundle, by the name `-XCTest` takes.
+    static func otherClasses() -> [String] {
+        var count: UInt32 = 0
+        guard let image = class_getImageName(ScriptsTests.self),
+              let names = objc_copyClassNamesForImage(image, &count) else { return [] }
+        defer { free(names) }
+        return (0..<Int(count))
+            .compactMap { NSClassFromString(String(cString: names[$0])) }
+            .filter { $0 is XCTestCase.Type && $0 != ScriptsTests.self && $0 != BesideThePoolTestCase.self }
+            .map { NSStringFromClass($0) }
+            .sorted()
     }
 
     private static let packageRoot = URL(fileURLWithPath: #filePath)
@@ -441,15 +434,15 @@ final class ScriptsTests: XCTestCase {
     /// Runs `command` over `arguments`, `batch` at a time, side by side, from
     /// the package root: its status (xargs's: 0, 123 when any run failed, 127
     /// when the command isn't found) and everything it said.
-    private static func runSideBySide(_ command: [String], on arguments: [String], batch: Int,
-                                      onStart: ((pid_t) -> Void)? = nil) throws -> (status: Int32, output: String) {
+    private static func runSideBySide(_ command: [String], on arguments: [String],
+                                      batch: Int) throws -> (status: Int32, output: String) {
         let log = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-kit-\(UUID().uuidString).log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: log) }
         let handle = try FileHandle(forWritingTo: log)
         let status = try xargs(["-P", jobCount, "-n", String(batch), "/usr/bin/env"] + command,
-                               input: arguments, output: handle, onStart: onStart)
+                               input: arguments, output: handle)
         try handle.close()
         return (status, (try? String(contentsOf: log, encoding: .utf8)) ?? "")
     }
@@ -459,12 +452,20 @@ final class ScriptsTests: XCTestCase {
     /// and never a bare `&`, which leaves a job ignoring SIGINT, so a spec's
     /// signal cases would fail every time. In a `whole` run, one release spec
     /// asks its answers again. `test/answers-spec` runs only its quick rows here,
-    /// with one quick part, unless every answer is asked again.
-    private static func runEachSideBySide(_ scripts: [String], whole: Bool) throws -> [(job: String, status: Int32, seconds: Int, output: String)] {
+    /// with one quick part, unless every answer is asked again. Beside the
+    /// scripts, each of `classes` is a job `xctest/NAME` and each batch of
+    /// `shellcheck` a job `shellcheck/N`.
+    static func runEachSideBySide(_ scripts: [String], classes: [String] = [], shellcheck batches: [[String]] = [],
+                                  whole: Bool) throws -> [(job: String, status: Int32, seconds: Int, output: String)] {
+        let jobs = scripts + classes.map { "xctest/\($0)" } + batches.indices.map { "shellcheck/\($0 + 1)" }
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-kit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        for (index, batch) in batches.enumerated() {
+            try Data((batch.joined(separator: "\n") + "\n").utf8)
+                .write(to: folder.appendingPathComponent("shellcheck_\(index + 1).list"))
+        }
         let script = #"""
         log="$1/$(printf %s "$2" | tr / _)"
         [ "$2" != "$3" ] || export RKT_ANSWERS_AGAIN=1
@@ -475,7 +476,14 @@ final class ScriptsTests: XCTestCase {
         events="${RK_TESTS_FILE-}"
         unset RK_TESTS_FILE
         [ -z "$events" ] || printf 'started\t%s\t%s\n' "$(date +%s)" "$2" >>"$events"
-        "$2" >"$log.log" 2>&1 </dev/null
+        case "$2" in
+        xctest/*) "$4" -XCTest "${2#xctest/}" "$5" ;;
+        shellcheck/*)
+          files=()
+          while IFS= read -r file; do files+=("$file"); done <"$log.list"
+          shellcheck -x "${files[@]}" ;;
+        *) "$2" ;;
+        esac >"$log.log" 2>&1 </dev/null
         status=$?
         result=passed
         [ "$status" = 0 ] || [ "$2" = test/lib/release-ready-make.sh ] || result=failed
@@ -483,31 +491,8 @@ final class ScriptsTests: XCTestCase {
         echo "$status $SECONDS" >"$log.status"
         """#
         var environment = ["RKT_PART_JOBS": String(partJobs)]
-        // What every spec would otherwise make again: the stand-in tools once, in
-        // a folder of the run's (removed with it) that each spec's rkt_fakes
-        // hard-links from, the snapshot key, worked out by the specs' own
-        // function, and the store of sample builds the specs clone. Left out,
-        // each spec makes its own.
         if scripts.contains(where: { $0.hasPrefix("test/") }) {
-            let fakes = folder.appendingPathComponent("shared-fakes").path
-            if bash(#". test/lib/helpers.sh && rkt_write_fakes "$1""#, fakes) != nil {
-                environment["RKT_SHARED_FAKES"] = fakes
-            }
-            if let key = bash(#". test/lib/helpers.sh && rkt_snapshot_key && printf %s "$RKT_SNAPSHOT_KEY""#), !key.isEmpty {
-                environment["RKT_SNAPSHOT_KEY"] = key
-            }
-            // One store of cloned sample builds for the run, in the same folder
-            // (mode 700), and the SDK and compiler id its keys hold, worked out
-            // once by prebuilt-setup.sh's own function.
-            let prebuilt = folder.appendingPathComponent("shared-prebuilt").path
-            if (try? FileManager.default.createDirectory(
-                atPath: prebuilt, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700])) != nil {
-                environment["RKT_PREBUILT_SHARED"] = prebuilt
-            }
-            if let id = bash(#". test/lib/prebuilt-setup.sh && printf %s "$RKT_SDK_ID""#), !id.isEmpty {
-                environment["RKT_SDK_ID"] = id
-            }
+            environment.merge(sharedByEverySpec(in: folder)) { _, made in made }
         }
         let again = whole ? askedAgain(of: scripts, tree: environment["RKT_SNAPSHOT_KEY"]) : nil
         if let again {
@@ -515,11 +500,13 @@ final class ScriptsTests: XCTestCase {
         } else if whole, Self.onTheClock {
             print("ScriptsTests: no spec asks the real programs again under bin/kit-check; the tag step (MAINTAINING.md) asks them all")
         }
-        print("ScriptsTests: \(scripts.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
-        _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}", again ?? ""],
-                      input: readyApp(for: scripts) + slowestFirst(scripts, again: again), output: FileHandle.nullDevice,
+        print("ScriptsTests: \(jobs.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
+        // The runner that loaded this bundle loads it again for each class.
+        _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}", again ?? "",
+                       CommandLine.arguments[0], Bundle(for: ScriptsTests.self).bundlePath],
+                      input: readyApp(for: scripts) + slowestFirst(jobs, again: again), output: FileHandle.nullDevice,
                       environment: environment)
-        return scripts.map { job in
+        return jobs.map { job in
             let base = folder.appendingPathComponent(job.replacingOccurrences(of: "/", with: "_")).path
             let ended = ((try? String(contentsOfFile: base + ".status", encoding: .utf8)) ?? "")
                 .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
@@ -531,8 +518,52 @@ final class ScriptsTests: XCTestCase {
                output.range(of: "(?m)^\(name): [0-9]+ passed, 0 failed", options: .regularExpression) == nil {
                 return (job, -1, ended[1], output + "\n(it ended 0 without its count of passed and failed)")
             }
+            // MEASURED (Xcode 27.3): asked for a class with no test, xctest ends 0.
+            if ended[0] == 0, job.hasPrefix("xctest/") {
+                let name = NSRegularExpression.escapedPattern(for: String(job.dropFirst("xctest/".count)))
+                if output.range(of: "(?m)^Test Case '-\\[\(name) [^\\]]*\\]' passed", options: .regularExpression) == nil {
+                    return (job, -1, ended[1], output + "\n(the class ran no test)")
+                }
+            }
             return (job, Int32(ended[0]), ended[1], output)
         }
+    }
+
+    /// What every spec would otherwise make again: the stand-in tools once, in
+    /// a folder of the run's (removed with it) that each spec's rkt_fakes
+    /// hard-links from, the snapshot key, worked out by the specs' own
+    /// function, and the store of sample builds the specs clone. Left out,
+    /// each spec makes its own.
+    static func sharedByEverySpec(in folder: URL) -> [String: String] {
+        var shared: [String: String] = [:]
+        let fakes = folder.appendingPathComponent("shared-fakes").path
+        // None needs another's answer, so the three are asked side by side.
+        let asks: [() -> String?] = [
+            { bash(#". test/lib/helpers.sh && rkt_write_fakes "$1""#, fakes) },
+            { bash(#". test/lib/helpers.sh && rkt_snapshot_key && printf %s "$RKT_SNAPSHOT_KEY""#) },
+            { bash(#". test/lib/prebuilt-setup.sh && printf %s "$RKT_SDK_ID""#) },
+        ]
+        var answers = [String?](repeating: nil, count: asks.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: asks.count) { index in
+            let answer = asks[index]()
+            lock.lock()
+            answers[index] = answer
+            lock.unlock()
+        }
+        if answers[0] != nil { shared["RKT_SHARED_FAKES"] = fakes }
+        if let key = answers[1], !key.isEmpty { shared["RKT_SNAPSHOT_KEY"] = key }
+        // One store of cloned sample builds for the run, in the same folder
+        // (mode 700), and the SDK and compiler id its keys hold, worked out
+        // once by prebuilt-setup.sh's own function.
+        let prebuilt = folder.appendingPathComponent("shared-prebuilt").path
+        if (try? FileManager.default.createDirectory(
+            atPath: prebuilt, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])) != nil {
+            shared["RKT_PREBUILT_SHARED"] = prebuilt
+        }
+        if let id = answers[2], !id.isEmpty { shared["RKT_SDK_ID"] = id }
+        return shared
     }
 
     /// What bash prints running `script` from the package root with `arguments`
@@ -554,8 +585,7 @@ final class ScriptsTests: XCTestCase {
 
     /// xargs from the package root, one argument a line on its input.
     private static func xargs(_ arguments: [String], input: [String], output: FileHandle,
-                              environment: [String: String] = [:],
-                              onStart: ((pid_t) -> Void)? = nil) throws -> Int32 {
+                              environment: [String: String] = [:]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xargs")
         process.arguments = arguments
@@ -566,10 +596,79 @@ final class ScriptsTests: XCTestCase {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        onStart?(process.processIdentifier)
         pipe.fileHandleForWriting.write(Data((input.joined(separator: "\n") + "\n").utf8))
         try pipe.fileHandleForWriting.close()
         process.waitUntilExit()
         return process.terminationStatus
+    }
+}
+
+/// The pool's own parts that start programs or read the bundle, run beside the
+/// specs like any other class, so they add nothing outside the pool.
+final class ScriptsPoolTests: BesideThePoolTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("release-kit-pool-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    func testEveryClassThePoolRunsIsSkippedBesideIt() {
+        let classes = ScriptsTests.otherClasses()
+        XCTAssertTrue(classes.contains("ReleaseUpdateTests.UpdaterTests"), "\(classes)")
+        XCTAssertEqual(classes.filter { !(NSClassFromString($0) is BesideThePoolTestCase.Type) }, [],
+                       "would run twice: not a BesideThePoolTestCase")
+    }
+
+    func testOnlyARunAskedForEveryTestIsTakenForOne() {
+        let test = "ReleaseUpdateTests.ScriptsTests/testShellcheckPassesEveryScript"
+        XCTAssertTrue(AskedFor.includes(test, in: nil))
+        XCTAssertTrue(AskedFor.includes(test, in: ["ReleaseUpdateTests.ScriptsTests"]))
+        XCTAssertTrue(AskedFor.includes(test, in: ["ReleaseUpdateTests.UpdaterTests", test]))
+        XCTAssertFalse(AskedFor.includes(test, in: ["ReleaseUpdateTests.ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide"]))
+        XCTAssertFalse(AskedFor.everything, "this class is skipped in a run of all tests, so it was named")
+    }
+
+    func testAClassThatRunsNoTestFailsByItsName() throws {
+        let results = try ScriptsTests.runEachSideBySide(
+            [], classes: ["ReleaseUpdateTests.NoSuchTests", "ReleaseUpdateTests.UpdateArgumentsTests"], whole: false)
+        XCTAssertEqual(results.map(\.job),
+                       ["xctest/ReleaseUpdateTests.NoSuchTests", "xctest/ReleaseUpdateTests.UpdateArgumentsTests"])
+        XCTAssertEqual(results.map { $0.status == 0 }, [false, true], results.map(\.output).joined())
+        XCTAssertTrue(results.first?.output.hasSuffix("(the class ran no test)") == true, results.first?.output ?? "")
+    }
+
+    func testTheSetUpHandsEachSpecWhatItWouldMakeItself() {
+        let shared = ScriptsTests.sharedByEverySpec(in: folder)
+        XCTAssertEqual(shared.keys.sorted(),
+                       ["RKT_PREBUILT_SHARED", "RKT_SDK_ID", "RKT_SHARED_FAKES", "RKT_SNAPSHOT_KEY"])
+        XCTAssertNotNil(shared["RKT_SNAPSHOT_KEY"]?.range(of: "^[0-9a-f]{24}$", options: .regularExpression))
+        for tool in ["gh", "op", "security", "codesign"] {
+            let stand = "\(shared["RKT_SHARED_FAKES"] ?? "")/\(tool)"
+            XCTAssertTrue(FileManager.default.fileExists(atPath: stand), "no stand-in \(tool)")
+        }
+    }
+
+    func testTheShellcheckBatchesHoldEveryScriptOnce() throws {
+        let batches = try ScriptsTests.shellcheckBatches()
+        XCTAssertEqual(batches.flatMap { $0 }, try ScriptsTests.shellScripts())
+        XCTAssertEqual(batches.filter { $0.isEmpty || $0.count > 6 }, [])
+    }
+
+    func testABatchShellcheckRefusesComesBackWithItsWords() throws {
+        let bad = folder.appendingPathComponent("unquoted.sh")
+        try Data("#!/bin/bash\necho $1\n".utf8).write(to: bad)
+        let results = try ScriptsTests.runEachSideBySide([], shellcheck: [[bad.path]], whole: false)
+        XCTAssertEqual(results.map(\.job), ["shellcheck/1"])
+        let run = ScriptsTests.shellcheckRun(of: [(0, "")] + results.map { ($0.status, $0.output) }, count: 2)
+        XCTAssertNotEqual(run.status, 0)
+        XCTAssertTrue(run.output.contains("SC2086"), run.output)
+        XCTAssertEqual(ScriptsTests.shellcheckRun(of: [(1, "a"), (127, "b")], count: 2).status, 127)
     }
 }

@@ -1,10 +1,11 @@
 import XCTest
 @testable import ReleaseUpdate
 
-final class UpdateHelperTests: XCTestCase {
+final class UpdateHelperTests: BesideThePoolTestCase {
     private var scratch: URL!
 
     override func setUpWithError() throws {
+        try super.setUpWithError()
         let made = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-update-helper-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)

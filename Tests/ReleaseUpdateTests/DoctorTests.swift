@@ -5,7 +5,7 @@ import XCTest
 /// `releasekit-update --doctor` on an install laid out in a scratch folder,
 /// codesign and lsregister stand-ins answering: nothing of this machine's
 /// own installs, signatures or Launch Services is read.
-final class DoctorTests: XCTestCase {
+final class DoctorTests: BesideThePoolTestCase {
     private var scratch: URL!
     private var bin: URL { scratch.appendingPathComponent("root/bin") }
     private var apps: URL { scratch.appendingPathComponent("Applications") }
@@ -14,6 +14,7 @@ final class DoctorTests: XCTestCase {
     private var pin: String { Insecure.SHA1.hash(data: certificate).map { String(format: "%02X", $0) }.joined() }
 
     override func setUpWithError() throws {
+        try super.setUpWithError()
         let made = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-update-doctor-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)

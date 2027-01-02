@@ -1,7 +1,7 @@
 import XCTest
 @testable import ReleaseUpdate
 
-final class ProcessUpdateRunnerTests: XCTestCase {
+final class ProcessUpdateRunnerTests: BesideThePoolTestCase {
     private let runner = ProcessUpdateRunner()
 
     func testStdinReachesTheChildAndStdoutComesBack() async throws {

@@ -125,6 +125,17 @@ cases would fail every time.
   the machine's load moved a run's time as much as the places did. The run prints
   the pool's size before it starts. Both are read from the environment of `swift
   test`, and `swift test` hands `RKT_PART_JOBS` to every spec it starts.
+- **Beside the specs:** what would otherwise run in turn with the pool, or take
+  every core beside it, is jobs of it too. In a run of every test, each other
+  XCTest class of the bundle is a job, `xctest` loading the built bundle again,
+  and the main run skips it. Such a class is a `BesideThePoolTestCase`, its
+  `setUpWithError` calls `super`'s first, and one with no passing test fails the
+  run by name. Under `--filter` or `--skip`, XCTest runs the classes itself.
+  `ForwarderTests`, in a bundle of its own, runs after. Each batch of
+  `shellcheck`'s scripts is a job whenever `testShellcheckPassesEveryScript`,
+  which reads what they found, is asked for; asked for without the pool, it runs
+  `shellcheck` itself. What every spec shares is made before the pool, its three
+  parts side by side.
 - **Slowest first:** the specs start in the order of `slowOrder` in
   `Tests/ReleaseUpdateTests/ScriptsTests.swift`: every job that took 25 s
   or more in a whole run, the longest first, the rest after them by name, so a
@@ -133,7 +144,7 @@ cases would fail every time.
   part first (`rkt_halves`' slow job). To refresh the list, take the per-job
   lines a whole `bin/clean-env swift test` prints after "ScriptsTests: N jobs"
   (`ok  56 s test/installer-selftest`; `bin/kit-check` names only the slowest),
-  keep the jobs of 25 s or more, in the order
+  keep the `test/` and `bin/` jobs of 25 s or more, in the order
   printed (the longest first), and replace `slowOrder` with them. Nothing is
   kept between runs, so the order is the same on every machine.
 

@@ -5,7 +5,7 @@ import XCTest
 ///
 /// The rules are ast-grep's (Lint/rules, configured by sgconfig.yml), so the
 /// same rules the hosts run guard this package too.
-final class OptimizerShapeSweepTests: XCTestCase {
+final class OptimizerShapeSweepTests: BesideThePoolTestCase {
 
     func testTheRulesPassTheirOwnTests() throws {
         guard let run = try astGrep(["test", "--skip-snapshot-tests"]) else { return }

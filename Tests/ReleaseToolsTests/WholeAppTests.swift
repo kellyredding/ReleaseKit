@@ -52,7 +52,7 @@ final class WholeAppTests: KitTestCase {
         for (script, status, says) in [
             ("cd \"$APP\" && vendor/ReleaseKit/test/saved-env vendor -- vendor/ReleaseKit/bin/clean-env /usr/bin/touch vendor/ReleaseKit/VERSION", 0, "saved-env: none holds the environment it was built in\n"),
             ("\"$APP/vendor/ReleaseKit/bin/keychain-list-guard\" /bin/echo guarded", 0, "guarded\n"), (sourced + "key-source-api.sh; echo \"${RK_KEY_SOURCE_API_CALLS[0]}\"", 0, "rk_op_ask\n"),
-            (sourced + "signing-env.sh; rk_key_source_load; echo \"$RK_KEY_SOURCE_STATE\"", 0, "ready\n"), (sourced + "sandbox-home.sh; rk_sandbox_home \"$HOME/sandbox\"; echo \"${HOME##*/}\"", 0, "sandbox\n"),
+            (sourced + "signing-env.sh; rk_key_source_load; echo \"$RK_KEY_SOURCE_STATE\"", 0, "ready\n"), (sourced + "sandbox-home.sh; rk_sandbox_real_list() { echo a list; }; rk_sandbox_home \"$HOME/sandbox\"; echo \"${HOME##*/}\"", 0, "sandbox\n"),
             (sourced + "keystore-new.sh", 2, ": the app sets no RK_KEYSTORE_ALIAS"), (sourced + "keystore-core.sh --throwaway", 2, ": the app sets no RK_KEYSTORE_ARTIFACTS"),
         ] as [(String, Int32, String)] {
             XCTAssertEqual(try runs(["/bin/bash", "-c", script], root: copy, ["APP": app, "RK_KEY_SOURCE_PATH": "\(folder)/installed/key-source.sh"]), status, said)

@@ -147,9 +147,10 @@ final class PackageTests: ToolsTestCase {
 
     func testACheckoutThatChanged() throws {
         let one = String(repeating: "1", count: 40), two = String(repeating: "2", count: 40)
-        func read(_ commit: String?, _ status: String?) throws -> Checkout {
+        func read(_ commit: String?, _ status: String?, files: String? = "H src/a\n") throws -> Checkout {
             try Checkout.read(Git { words, _ in
                 if words == ["rev-parse", "HEAD"] { return commit.map { Answer(out: Bytes("\($0)\n".utf8)) } ?? Answer(status: 128) }
+                if words == Git.everyFile { return files.map { Answer(out: Bytes($0.utf8)) } ?? Answer(status: 1) }
                 XCTAssertEqual(words, ["status", "--porcelain", "--untracked-files=normal"])
                 return status.map { Answer(out: Bytes($0.utf8)) } ?? Answer(status: 1)
             }, or: "unread")
@@ -160,6 +161,11 @@ final class PackageTests: ToolsTestCase {
         XCTAssertEqual(try read(two, " M src/a\n?? \"a stray file\"\n").changes(since: began), "    now on commit 222222222222\n     M src/a\n    ?? \"a stray file\"")
         XCTAssertEqual(try read(two, "").changes(since: began), "    now on commit 222222222222")
         for (commit, status) in [(nil, ""), (one, nil), ("", "")] as [(String?, String?)] { says(1, "unread") { try read(commit, status) } }
+        says(1, "unread") { try read(one, "", files: nil) }
+        // A file git was told to overlook may be changed, whatever its status says.
+        let overlooked = try read(one, "", files: "H src/a\nh src/b\nS src/c\n")
+        XCTAssertFalse(overlooked.isClean)
+        XCTAssertEqual(overlooked.changes(since: began), "    git was told to overlook src/b\n    git was told to overlook src/c")
     }
 
     // MARK: - ReleaseKit's update helper

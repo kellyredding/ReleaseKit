@@ -105,7 +105,7 @@ final class Package {
         if let release = caller.release, began.commit != release.commit {
             throw Stop("the checkout is on commit \(began.commit.prefix(12)) now, not \(release.commit.prefix(12)), the one this release checked and was approved for, so nothing was packaged or signed. Release again with nothing else moving it.")
         }
-        if !words.isLocal, !began.isClean { throw Stop("the working tree has changes. Commit them, or use --local.") }
+        if !words.isLocal { try began.holdClean() }
         let gates = try gates(began, later: gatesLater)
 
         let signing = PackageSigning(half: half, scripts: "\(kit)/scripts", root: root, world: world)
@@ -551,20 +551,30 @@ final class Package {
 }
 
 /// The commit a checkout is on, and each file git says isn't that commit's, untracked ones too, by name, or a
-/// person's status.showUntrackedFiles=no would hide them.
+/// person's status.showUntrackedFiles=no would hide them. One git was told to overlook may be changed, and no
+/// status says so: a checkout with one is never clean.
 struct Checkout: Equatable {
-    var commit: String, files: [String]
-    var isClean: Bool { files.isEmpty }
+    var commit: String, files: [String], overlooked: [String] = []
+    var isClean: Bool { files.isEmpty && overlooked.isEmpty }
 
     static func read(_ git: Git, or unread: String) throws -> Checkout {
         guard let commit = git.lines(["rev-parse", "HEAD"])?.first, commit.utf8.count >= 40,
-              let files = git.lines(["status", "--porcelain", "--untracked-files=normal"]) else { throw Stop(unread) }
-        return Checkout(commit: commit, files: files)
+              let files = git.lines(["status", "--porcelain", "--untracked-files=normal"]), let all = git.lines(Git.everyFile) else { throw Stop(unread) }
+        return Checkout(commit: commit, files: files, overlooked: Git.overlooked(all))
     }
 
     /// What is no longer as it was in BEFORE, a clean one: a line each, or "".
     func changes(since before: Checkout) -> String {
-        ((commit == before.commit ? [] : ["now on commit \(commit.prefix(12))"]) + files).map { "    \($0)" }.joined(separator: "\n")
+        ((commit == before.commit ? [] : ["now on commit \(commit.prefix(12))"]) + files + overlooked.map { "git was told to overlook \($0)" })
+            .map { "    \($0)" }.joined(separator: "\n")
+    }
+
+    /// Refuses one that isn't its commit's alone, for a package that is to be.
+    func holdClean() throws {
+        guard files.isEmpty else { throw Stop("the working tree has changes. Commit them, or use --local.") }
+        guard overlooked.isEmpty else {
+            throw Stop("git was told to overlook changes in \(overlooked.prefix(3).joined(separator: ", "))\(overlooked.count > 3 ? " and \(overlooked.count - 3) more" : ""), so nothing would say what was changed there, and nothing was packaged or signed. Undo it, then package again, or use --local:\n    git update-index --no-assume-unchanged FILE, or --no-skip-worktree FILE, or git sparse-checkout disable")
+        }
     }
 }
 

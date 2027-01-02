@@ -255,7 +255,7 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(read("asked").split(separator: "\n").count, 2, "an app that needs none never asks")
         unlink("\(folder)/tools/xcodebuild")
         _ = try stops(1, "bin/package: the checks wouldn't run as their Makefile says: ", "", ["--local", "--sign", "adhoc"], ["NARROWED": "1"])
-        _ = try stops(1, ". Unset MAKEFLAGS, then package again.\n", "", ["--local", "--sign", "adhoc"], ["MAKEFLAGS": "n"])
+        _ = try stops(1, "make was told not to run its commands. Unset MAKEFLAGS, then package again.\n", "", ["--local", "--sign", "adhoc"], ["MAKEFLAGS": "n"])
         // What make said of them lost: here its answer's file, taken away.
         try write("\(folder)/tools/make", "#!/bin/bash", "[ -z \"${RK_GATE_WHY:-}\" ] || /bin/unlink \"$RK_GATE_WHY\"")
         chmod("\(folder)/tools/make", 0o755)
@@ -382,6 +382,15 @@ final class PackageRunTests: KitTestCase {
         leavesNothing(try packages(source + "rk_after_build() { : >\"$RK_ROOT/a stray file\"; }", [], release), 1, "\(refused)    ?? \"a stray file\"\n")
         leavesNothing(try packages(source, [], release), 1, "bin/package: the working tree has changes.")
         try app.git("config", "--unset", "status.showUntrackedFiles")
+        try back()
+        // An edit to a file git was told to overlook, which no status shows.
+        try app.git("update-index", "--assume-unchanged", "src/version.h")
+        try app.put("src/version.h", "/* an edit */")
+        XCTAssertEqual(try app.git("status", "--porcelain"), "")
+        leavesNothing(try packages(source, [], release), 1, "bin/package: git was told to overlook changes in src/version.h, so nothing would say what was changed there, and nothing was packaged or signed.")
+        XCTAssertEqual(try packages().status, 0, read("run.err"))
+        try marked(true)
+        try app.git("update-index", "--no-assume-unchanged", "src/version.h")
         try back()
         leavesNothing(try packages(source + edit, ["--local", "--sign", "op"], release), 1, refused)
         // One that began with changes is signed as it is asked to be, since its builder knew.

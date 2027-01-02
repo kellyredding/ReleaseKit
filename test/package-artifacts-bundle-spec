@@ -11,18 +11,21 @@
 # own tools, with gh, op and security alone as fakes (codesign signs ad hoc for
 # real), its app's settings chosen so that the one package shows each thing only a
 # real tool can. Every other case is about what bin/package reads and decides, so
-# its tools are functions of its shell (lib/package-in-shell.sh). What signing makes
-# of each hardened_runtime on a real bundle is sign-settings-spec's. HOME is a
-# sandbox.
+# its tools are functions of a fork of this shell (lib/package-in-shell.sh,
+# lib/in-fork.sh). What signing makes of each hardened_runtime on a real bundle is
+# sign-settings-spec's. HOME is a sandbox.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="${0%/*}"; [[ "$0" == */* ]] || here=.
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-artifacts-bundle-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-rkt_in_shell_start
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_in_fork_start
 # No case here is about a gate: packaged without the sample's syntax gate. The one
 # build that compiles does so for itself (RKT_REAL_BUILD), and keeps nothing by it.
 rkt_default_gates=""
@@ -34,6 +37,7 @@ printf '%s\n' 'eval "rkt_bundle_$(declare -f rk_build)"' \
   'rk_build() { rkt_bundle_rk_build; [ -z "${RKT_BUNDLE:-}" ] || echo "$RKT_BUNDLE"; }' >>"$app/bin/lib/app.sh"
 # shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
 . "$here/lib/package-in-shell.sh"
+rkt_package_forks
 
 echo "package-core: artifacts"
 
@@ -43,7 +47,8 @@ package RKT_REAL_BUILD=1 RKT_ENTITLEMENTS="com.example.sample-tool.viewer=src/vi
 rkt_check "a binary and a bundle, with entitlements for the bundle: packages" \
   eval 'test "$rkt_status" = 0 || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
 rkt_check "the bundle at the archive folder's top" test -x "$viewer/Contents/MacOS/Sample Viewer"
-rkt_check "the bundle verifies, its stamp and its nested code and all" codesign --verify --deep --strict "$viewer"
+# The system's codesign itself: the stand-in would only hand it on.
+rkt_check "the bundle verifies, its stamp and its nested code and all" /usr/bin/codesign --verify --deep --strict "$viewer"
 rkt_check "the bundle signed as its CFBundleIdentifier" test "$(identifier_of "$viewer")" = com.example.sample-tool.viewer
 rkt_check "the bundle's helper signed under the prefix" \
   test "$(identifier_of "$viewer/Contents/Helpers/sample-helper")" = com.example.sample-tool.sample-helper
@@ -52,7 +57,8 @@ rkt_check "the bundle and its library with the hardened runtime, as the sample's
 rkt_check "the binary without it" test "$(flags_of "$pkg/bin/sample-tool")" = adhoc
 rkt_check "the manifest keeps one binary's binary_sha256" \
   manifest_has "  \"binary_sha256\": \"$(shasum -a 256 "$pkg/bin/sample-tool" | cut -d' ' -f1)\","
-viewer_sum="$(bash -c '. "$1/scripts/settings.sh"; . "$1/scripts/artifacts.sh"; rk_tree_sha256 "$2"' _ "$rkt_root" "$viewer")"
+# shellcheck source=SCRIPTDIR/../scripts/settings.sh
+viewer_sum="$(. "$rkt_root/scripts/settings.sh"; . "$rkt_root/scripts/artifacts.sh"; rk_tree_sha256 "$viewer")"
 rkt_check "the manifest records the bundle: name, identifier, version and checksum" \
   manifest_has "    {\"name\": \"Sample Viewer.app\", \"identifier\": \"com.example.sample-tool.viewer\", \"version\": \"0.0.1\", \"sha256\": \"$viewer_sum\"}"
 rkt_check "the manifest is JSON" plutil -convert xml1 -o /dev/null -- "$pkg/manifest.json"
@@ -65,22 +71,23 @@ rkt_check "...and the app's git config is untouched" test -z "$(git -C "$app" co
 
 echo "package-core: a bundle's stamp, and its entitlements"
 
-# Usage: stamp_of BUNDLE: its two versions and its commit.
+# Usage: stamp_of BUNDLE: its two versions and its commit, one PlistBuddy asked
+# all three, which fails when a key isn't there.
 stamp_of() {
-  local key out=""
-  for key in CFBundleShortVersionString CFBundleVersion RKBuildCommit; do
-    out+="$(/usr/libexec/PlistBuddy -c "Print :$key" "$1/Contents/Info.plist" 2>/dev/null || echo "<none>") "
-  done
-  printf '%s' "${out% }"
+  local said
+  said="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" \
+    -c "Print :RKBuildCommit" "$1/Contents/Info.plist" 2>/dev/null)" || said="<none>"
+  printf '%s' "${said//$'\n'/ }"
 }
-commit="$(git -C "$app" rev-parse --short=12 HEAD)"
+commit="$(rkt_app_head "$app")"
+commit="${commit:0:12}"
 rkt_check "a bundle the build left at another version, and with one of the two: stamped with VERSION, twice, and the commit" \
   test "$(stamp_of "$viewer")" = "0.0.1 0.0.1 $commit"
 rkt_check "the stamp is the manifest's commit" manifest_has "  \"commit\": \"$commit\","
 rkt_check "the app's own Info.plist is left as it was" \
   test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist")" = 9.9.9
 cp "$rkt_tmp/Info.plist" "$plist"
-has_jit() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q com.apple.security.cs.allow-jit; }
+has_jit() { [[ "$(/usr/bin/codesign -d --entitlements - --xml "$1" 2>/dev/null)" == *com.apple.security.cs.allow-jit* ]]; }
 lacks_jit() { ! has_jit "$1"; }
 rkt_check "entitlements for the bundle: it carries them" has_jit "$viewer"
 rkt_check "entitlements for the bundle: its helper none" lacks_jit "$viewer/Contents/Helpers/sample-helper"

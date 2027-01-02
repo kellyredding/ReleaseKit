@@ -42,16 +42,20 @@ unset MAKELEVEL MAKEFLAGS MFLAGS CRYSTAL_PATH SHELL
 # it is two programs more, and in a new HOME an xcodebuild besides. Where xcrun found no
 # git, the link leads nowhere, and PATH goes on to /usr/bin's.
 ln -s "${RKT_XCODE_GIT%/*}/gnumake" "$rkt_tmp/tools/make"
+# And the bash running this spec, for the kit's scripts, which ask env for theirs as at
+# an app's machine: from /bin alone it would find them macOS's 3.2.
+ln -s "$BASH" "$rkt_tmp/tools/bash"
 
 # A job: notes its name and the run's id as it starts, and its name as it ends. RKT_FAILS
 # names those that fail, RKT_WRITES one that writes a file git sees, and RKT_HOLDS one
 # that says it is held, once the other gate's tests have ended and the install test has
 # begun, and waits to be stopped.
-# Usage: stand_in FILE <<'EOF', its text, which starts no cat.
+# Usage: stand_in FILE [SHELL] <<'EOF', its text, which starts no cat. SHELL, named in a
+# first line ahead of the text, is for one whose shell is known only as the spec runs.
 stand_in() {
   local text
   IFS= read -r -d '' text || true
-  printf '%s' "$text" >"$1"
+  { [ -z "${2:-}" ] || printf '#!%s\n' "$2"; printf '%s' "$text"; } >"$1"
 }
 # A stand-in, and the spec below, pauses on this fifo, where nothing is ever written: a
 # read that times out, where sleep would be a program each time.
@@ -106,8 +110,8 @@ EOF
 # The app's install test: the kit's own, read into this shell so that $0 stays the app's,
 # which is how it finds the app. With RKT_INSTALL=none, for a run no check of which looks
 # at what it does or leaves, it makes an archive of nothing and hands it to the installer.
-stand_in "$rkt_tmp/install-test" <<'EOF'
-#!/bin/bash
+# Its shell is the bash the kit's own would find, so that one runs under it.
+stand_in "$rkt_tmp/install-test" "$BASH" <<'EOF'
 if [ "$RKT_INSTALL" != none ]; then . "$RKT_KIT/bin/install-test"; exit; fi
 if [ "$1" = --archive-only ]; then : >"$RK_INSTALL_TEST_GATES_LATER"; mkdir "$2" && : >"$2/example.tar.gz"; exit; fi
 exec "${0%/*}/../test/installer" --archive "$RK_INSTALL_TEST_ARCHIVE"

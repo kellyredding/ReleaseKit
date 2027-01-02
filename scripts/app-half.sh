@@ -29,7 +29,7 @@ rk_app_half_joined() {
 }
 
 rkah_begin() {
-  rkah_who="$1" rkah_hook="" rkah_over="" rkah_signal="" rkah_program="" rkah_status=0
+  rkah_who="$1" rkah_hook="" rkah_over="" rkah_signal="" rkah_deaf="" rkah_program="" rkah_status=0
   # The app's own, back in place as this ends.
   rkah_traps="$(trap -p EXIT INT TERM HUP)"
   rkah_exit="$(trap -p EXIT)" rkah_ending=""
@@ -110,6 +110,8 @@ rkah_values() {
 # for the script's own, and ERR "out" for where OUT goes.
 rkah_run() {
   local rkah_place="${rkah_asked[1]}" rkah_file="${rkah_asked[5]}"
+  # What a clean-up starts is deaf to a second signal too.
+  [ -z "$rkah_signal" ] || [ -n "$rkah_deaf" ] || { rkah_deaf=1; trap '' INT TERM HUP; }
   rkah_hook=1
   rkah_words=()
   for ((rkah_i = 6; rkah_i < ${#rkah_asked[@]}; rkah_i++)); do rkah_words+=("${rkah_asked[rkah_i]}"); done
@@ -188,10 +190,14 @@ rkah_ended() {
 # A hook that was running ends here, and no second signal cuts the clean-up short.
 # shellcheck disable=SC2329 # run by the traps
 rkah_interrupted() {
-  trap '' INT TERM HUP
+  [ -z "$rkah_signal" ] || return 0
   rkah_signal="$1"
   [ -z "$rkah_program" ] || kill -s "$1" "$rkah_program" 2>/dev/null || true
+  # MEASURED (bash 3.2 and 5.3): a trap set to '' here, with another signal waiting for its
+  # own, is read as a command once this returns, which ends 3.2 by a fault. rkah_run does it.
   [ -n "$rkah_hook" ] || { rkah_over=1; return 0; }
+  rkah_deaf=1
+  trap '' INT TERM HUP
   rkah_hook="" rkah_over=1
   set +e
   rkah_reply ended 130

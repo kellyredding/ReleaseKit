@@ -74,7 +74,7 @@ final class AppHalfTests: ToolsTestCase {
             XCTAssertEqual(try half.values(["RK_TOOL", "RK_EMPTY", "RK_NOT", "RK_LINES", "RK_BYTES", "RK_WORDS"]),
                            ["RK_TOOL": "example", "RK_EMPTY": "", "RK_LINES": "one\ntwo\n", "RK_BYTES": RawText.decode(Bytes("caf".utf8) + [0xE9, 0x20, 1, 0x7F]), "RK_WORDS": "a  b"], bash)
             XCTAssertEqual(try half.list("RK_LIST"), ["one two", "", "three\nfour"], bash)
-            for (name, holds) in [("RK_NONE", []), ("RK_NOT", []), ("RK_WORDS", ["a", "b"])] { XCTAssertEqual(try half.list(name), holds, "\(bash) \(name)") }
+            for (name, holds) in [("RK_NONE", []), ("RK_NOT", []), ("RK_WORDS", ["a", "b"]), ("RK_LINES", ["one", "two"])] { XCTAssertEqual(try half.list(name), holds, "\(bash) \(name)") }
             XCTAssertNil(try half.value("RK_NOT"))
             try half.set("RK_GIVEN", "a 'b' $c\n")
             try half.set("RK_OUT", "seen", exported: true)

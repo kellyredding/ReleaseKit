@@ -216,8 +216,8 @@ rkt_check "one affected: exit 0, saying which" \
   eval 'test "$rkt_status" = 0 && said "canary: tuple shape: affected: a stand-in says so" && said "canary: var shape: fixed: a stand-in says so"'
 rkt_check "...the affected one on file descriptor 3 too, past a gate's log" \
   test "$(<"$rkt_tmp/three")" = "    canary: tuple shape: affected: a stand-in says so"
-rkt_run "$app" against /bin/bash -c 'exec 3>&-; . "$0"' "$canary"
-rkt_check "under the system's bash 3.2, with no file descriptor 3 open: exit 0, the same answers" \
+rkt_run "$app" against "$BASH" -c 'exec 3>&-; . "$0"' "$canary"
+rkt_check "with no file descriptor 3 open: exit 0, the same answers" \
   eval 'test "$rkt_status" = 0 && said "canary: Swift version 9.9 (stand-in)" && said "canary: tuple shape: affected: a stand-in says so"'
 }
 
@@ -404,18 +404,16 @@ printf '%s\n' 'unset BASH_ENV' \
   cat "$rkt_tmp/noted-kill"
   echo 'wait() { local s=0; builtin wait "$@" || s=$?; [ -e "$RKT_FAKE/sent" ] || { : >"$RKT_FAKE/sent"; builtin kill -TERM "$$"; }; return "$s"; }'
 } >"$rkt_tmp/ended-kill"
-for shell in /bin/bash bash; do
-  stand_ins
-  printf '%s\n' "$hang" >"$fake/version.hang"
-  started running BASH_ENV="$rkt_tmp/noted-kill" "$shell" "$canary"
-  rkt_signal TERM "$running"
-  rkt_check "$shell, stopped as its job runs: that job signalled, by no number" \
-    eval 'ends && test "$(<"$fake/kills")" = "%% 0" && gone 2'
-  stand_ins
-  rkt_run "$app" against BASH_ENV="$rkt_tmp/ended-kill" "$shell" "$canary"
-  rkt_check "$shell, stopped once its job has ended: no signal sent" \
-    eval 'test "$rkt_status" = 143 && test "$(<"$fake/kills")" = "%% 1"'
-done
+stand_ins
+printf '%s\n' "$hang" >"$fake/version.hang"
+started running BASH_ENV="$rkt_tmp/noted-kill" "$BASH" "$canary"
+rkt_signal TERM "$running"
+rkt_check "stopped as its job runs: that job signalled, by no number" \
+  eval 'ends && test "$(<"$fake/kills")" = "%% 0" && gone 2'
+stand_ins
+rkt_run "$app" against BASH_ENV="$rkt_tmp/ended-kill" "$BASH" "$canary"
+rkt_check "stopped once its job has ended: no signal sent" \
+  eval 'test "$rkt_status" = 143 && test "$(<"$fake/kills")" = "%% 1"'
 
 # Stopped as a runner stops a job, or Ctrl-C a terminal: its whole group, make
 # and all, which then signals its recipe a second time.
@@ -472,7 +470,7 @@ running=$!
 set +m
 rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" eval 'ends && nothing_left'
 stand_ins
-rkt_run "$app" against TMPDIR="$rkt_tmp/none-there" /bin/bash "$canary"
+rkt_run "$app" against TMPDIR="$rkt_tmp/none-there" "$BASH" "$canary"
 rkt_check "no temp folder to be had: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "shape: fixed"'
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC1003,SC2034 # each eval'd check is expanded when it runs, and each case's Swift never
-# scripts/js-check, under both bashes, in a made-up app folder: which strings and
+# scripts/js-check, in a made-up app folder: which strings and
 # files it reads, each read as Swift makes it and parsed, never run; the line it
 # names; each mark it refuses, and the string left unmarked; and what it says
 # when it can't run, or finds nothing. It needs macOS alone, no node and no
@@ -12,12 +12,6 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-js-check-spec.XXXXXX")"
 trap 'chmod -R u+rwx "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves js-check-spec
-rkt_half_setup
-sh="${rkt_shells[0]}"
-v="bash $("$sh" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
 
 own_app="$rkt_tmp/the app"
 app="$own_app"
@@ -73,7 +67,7 @@ look() {
   case "$mode" in
     write) ;;
     ask) asked ;;
-    *) rkt_run "$app" "$sh" "$rkt_root/scripts/js-check" "$@" ;;
+    *) rkt_run "$app" "$BASH" "$rkt_root/scripts/js-check" "$@" ;;
   esac
 }
 said() { cat "$rkt_tmp/out" >&2; return 1; }
@@ -82,14 +76,14 @@ passes() { test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$(checked "$1"
 # Usage: fails_at LINE WHAT: of the one Swift file.
 fails_at() { if test "$rkt_status" = 1 && rkt_says "$page:$1: $2"; then return 0; fi; said; }
 
-echo "js-check ($v): a marked script"
+echo "js-check: a marked script"
 
 swift 'enum Page {' '    // js-validate' '    static let bad = """' '    const a = 1;' '    const b = (;' '    """' '}'
 look
-rkt_check "$v: one with an error fails" test "$rkt_status" = 1
-rkt_check "$v: ...naming the file, the line of the error, the string and what is wrong" fails_at 5 "bad: SyntaxError: "
-rkt_check "$v: ...then the line itself" grep -qx '    const b = (;' "$rkt_tmp/out"
-rkt_check "$v: ...and how many it checked" rkt_says "js-check: 1 script checked, mistakes found: 1"
+rkt_check "one with an error fails" test "$rkt_status" = 1
+rkt_check "...naming the file, the line of the error, the string and what is wrong" fails_at 5 "bad: SyntaxError: "
+rkt_check "...then the line itself" grep -qx '    const b = (;' "$rkt_tmp/out"
+rkt_check "...and how many it checked" rkt_says "js-check: 1 script checked, mistakes found: 1"
 
 marked=('// js-validate' 'let a = """' '1;' '"""')
 no_mark="this string is JavaScript with no mark: write // js-validate on the line above it"
@@ -97,17 +91,17 @@ no_mark="this string is JavaScript with no mark: write // js-validate on the lin
 one_file_cases() {
 swift '// js-validate' 'static let one = """' 'const a = 1;' '"""' '    // js-validate' '    return """' '    const b = 2;' '    """'
 look
-rkt_check "$v: two that parse: passes, and says 2" passes 2
+rkt_check "two that parse: passes, and says 2" passes 2
 
 string 'throw new Error("it ran");'
 look
-rkt_check "$v: a script that throws is parsed, never run" passes 1
+rkt_check "a script that throws is parsed, never run" passes 1
 
 string 'return 1;'
 look
-rkt_check "$v: a return outside a function is refused" fails_at 3 "bad: SyntaxError: "
+rkt_check "a return outside a function is refused" fails_at 3 "bad: SyntaxError: "
 
-echo "js-check ($v): what a module or a function's body may hold, at the top"
+echo "js-check: what a module or a function's body may hold, at the top"
 
 as_page="(read as a page's script, not a module or a function's body)"
 # Usage: hinted NAME LINE LINE...: the script fails at LINE of the file, saying why.
@@ -116,7 +110,7 @@ hinted() {
   shift 2
   string "$@"
   look
-  rkt_check "$v: $name: fails, saying what it is read as" eval 'fails_at "$line" "bad: SyntaxError: " && rkt_says "$as_page"'
+  rkt_check "$name: fails, saying what it is read as" eval 'fails_at "$line" "bad: SyntaxError: " && rkt_says "$as_page"'
 }
 hinted "an import" 3 'import { a } from "b";'
 hinted "an export" 3 'export const a = 1;'
@@ -129,238 +123,235 @@ hinted "a return, with another mistake after it" 3 'return 1;' 'const b = (;'
 fresh
 put Resources/page.js 'import a from "b";'
 look
-rkt_check "$v: a .js module: the same" eval 'test "$rkt_status" = 1 && rkt_says "Resources/page.js:1: SyntaxError: " && rkt_says "$as_page"'
+rkt_check "a .js module: the same" eval 'test "$rkt_status" = 1 && rkt_says "Resources/page.js:1: SyntaxError: " && rkt_says "$as_page"'
 
 string 'async function go() {' '    return (;' '}'
 look
-rkt_check "$v: a mistake inside a function isn't blamed on that" eval 'fails_at 4 "bad: SyntaxError: " && rkt_not_says "$as_page"'
+rkt_check "a mistake inside a function isn't blamed on that" eval 'fails_at 4 "bad: SyntaxError: " && rkt_not_says "$as_page"'
 
-echo "js-check ($v): read as Swift makes it"
+echo "js-check: read as Swift makes it"
 
 string 'const r = /\n/g;'
 look
-rkt_check "$v: a \\n that Swift makes a newline, in a regex: refused" fails_at 3 "bad: SyntaxError: Unterminated regular expression literal"
+rkt_check "a \\n that Swift makes a newline, in a regex: refused" fails_at 3 "bad: SyntaxError: Unterminated regular expression literal"
 
 # Each is a mistake in JavaScript when left as Swift writes it.
 quote="\\'"
 string 'const r = /\\n/g, s = \"a\", t = '"${quote}b$quote"';\tconst\tc = \u{31}\u{3B}\r'
 look
-rkt_check "$v: Swift's own escapes: read as what they make" passes 1
+rkt_check "Swift's own escapes: read as what they make" passes 1
 
 # A line after the error, or a count one short would still end on the right one.
 string 'const a = 1;\nconst b = 2;' 'const c = 3;' 'const d = (;' 'const e = 5;'
 look
-rkt_check "$v: an error after a \\n names its line in the Swift file" fails_at 5 "bad: SyntaxError: "
+rkt_check "an error after a \\n names its line in the Swift file" fails_at 5 "bad: SyntaxError: "
 
 string 'const a = \(items' '    .count);' 'const d = (;'
 look
-rkt_check "$v: an error after a \\(…) over two lines names its line" fails_at 5 "bad: SyntaxError: "
+rkt_check "an error after a \\(…) over two lines names its line" fails_at 5 "bad: SyntaxError: "
 
 string 'const a = \(names.joined(separator: ")")), b = "\(x)";'
 look
-rkt_check "$v: a \\(…) is read as 0, a ) in its quotes ending nothing" passes 1
+rkt_check "a \\(…) is read as 0, a ) in its quotes ending nothing" passes 1
 
 string 'const a = \(count;'
 look
-rkt_check "$v: a \\( that never ends fails" fails_at 3 'bad: a \( that never ends'
+rkt_check "a \\( that never ends fails" fails_at 3 'bad: a \( that never ends'
 
 # Quotes in a \(…) in a string in a \(…): read wrong, a ) is lost or gained.
 inner='\(f("\(t ? "1" : ")")")'
 string "g($inner);"
 look
-rkt_check "$v: a \\(…) in a string in a \\(…): the script's own missing ) is found" fails_at 3 "bad: SyntaxError: "
+rkt_check "a \\(…) in a string in a \\(…): the script's own missing ) is found" fails_at 3 "bad: SyntaxError: "
 string "g($inner)));"
 look
-rkt_check "$v: ...and one too many" fails_at 3 "bad: SyntaxError: "
+rkt_check "...and one too many" fails_at 3 "bad: SyntaxError: "
 string "g($inner));"
 look
-rkt_check "$v: ...and one that is right passes" passes 1
+rkt_check "...and one that is right passes" passes 1
 string 'const a = \(f("\(t ? "(" : "")"));'
 look
-rkt_check "$v: ...as does one with a ( in those quotes" passes 1
+rkt_check "...as does one with a ( in those quotes" passes 1
 
 cut='(a /* ) */ comment inside a \(…) isn'"'"'t read)'
 string 'const a = \(b /* ) */);'
 look
-rkt_check "$v: a /* ) */ inside a \\(…) fails, saying it isn't read" eval 'fails_at 3 "bad: SyntaxError: " && rkt_says "$cut"'
+rkt_check "a /* ) */ inside a \\(…) fails, saying it isn't read" eval 'fails_at 3 "bad: SyntaxError: " && rkt_says "$cut"'
 string 'const a = \(b /* why */);'
 look
-rkt_check "$v: ...and one with no ) passes" passes 1
+rkt_check "...and one with no ) passes" passes 1
 string 'const a = (\(b /* why */);'
 look
-rkt_check "$v: ...and isn't blamed for another mistake" eval 'fails_at 3 "bad: SyntaxError: " && rkt_not_says "$cut"'
+rkt_check "...and isn't blamed for another mistake" eval 'fails_at 3 "bad: SyntaxError: " && rkt_not_says "$cut"'
 
 string 'const a = \(b ? """' 'x' '""" : "");'
 look
-rkt_check "$v: a \"\"\" string inside a \\(…) fails, saying it isn't read" \
+rkt_check "a \"\"\" string inside a \\(…) fails, saying it isn't read" \
   fails_at 3 'bad: a \( that never ends: a """ string or a /* ) */ comment inside one isn'"'"'t read'
 
 swift '    // js-validate' '    let joined = """' '    var na\' '    me = 1;' '    """'
 look
-rkt_check "$v: a line ending in \\ joins the next, less the string's indent" passes 1
+rkt_check "a line ending in \\ joins the next, less the string's indent" passes 1
 
 string 'const a = 1; \' 'const b = 2;' 'const d = (;'
 look
-rkt_check "$v: ...and an error after it names its line" fails_at 5 "bad: SyntaxError: "
+rkt_check "...and an error after it names its line" fails_at 5 "bad: SyntaxError: "
 
 string 'const a = "\q";'
 look
-rkt_check "$v: an escape Swift doesn't have fails" fails_at 3 'bad: \q isn'"'"'t an escape Swift knows'
+rkt_check "an escape Swift doesn't have fails" fails_at 3 'bad: \q isn'"'"'t an escape Swift knows'
 
 string 'const a = "\u{110000}";'
 look
-rkt_check "$v: ...as does a character there is none of" fails_at 3 'bad: \u isn'"'"'t an escape Swift knows'
+rkt_check "...as does a character there is none of" fails_at 3 'bad: \u isn'"'"'t an escape Swift knows'
 
 swift '// js-validate' 'let a = """' 'const a = 1;' '""".trimmingCharacters(in: .whitespaces)' 'let b = 2'
 look
-rkt_check "$v: a string ends at the first line that starts with \"\"\"" passes 1
+rkt_check "a string ends at the first line that starts with \"\"\"" passes 1
 
 swift '// js-validate' 'static let long' '    : String' '    = """' 'const a = (;' '"""'
 look
-rkt_check "$v: a declaration of three lines is read, and named" fails_at 5 "long: SyntaxError: "
+rkt_check "a declaration of three lines is read, and named" fails_at 5 "long: SyntaxError: "
 
 swift '// js-validate' '// Built as """' 'let a = """' '1;' '"""'
 look
-rkt_check "$v: a comment ending in \"\"\" between the mark and the string isn't the string" passes 1
+rkt_check "a comment ending in \"\"\" between the mark and the string isn't the string" passes 1
 swift '// js-validate' '// Built as """' 'let a = """' '(;' '"""'
 look
-rkt_check "$v: ...and the string below it is read" fails_at 4 "a: SyntaxError: "
+rkt_check "...and the string below it is read" fails_at 4 "a: SyntaxError: "
 swift '// js-validate' '// let the page say """' 'let a = """' '(;' '"""'
 look
-rkt_check "$v: ...a let in that comment declaring and naming nothing" fails_at 4 "a: SyntaxError: "
+rkt_check "...a let in that comment declaring and naming nothing" fails_at 4 "a: SyntaxError: "
 
 swift $'// js-validate\r' $'let a = """\r' $'var na\\\r' $'me = 1;\r' $'"""\r'
 look
-rkt_check "$v: a file with CRLF line ends: a line ending in \\ joins the next" passes 1
+rkt_check "a file with CRLF line ends: a line ending in \\ joins the next" passes 1
 swift $'// js-validate\r' $'let a = """\r' $'var na\\\r' $'me = 1;\r' $'(;\r' $'"""\r'
 look
-rkt_check "$v: ...and an error after it names its line" fails_at 5 "a: SyntaxError: "
+rkt_check "...and an error after it names its line" fails_at 5 "a: SyntaxError: "
 
 # A string opened on a marked one's closing line is under the same mark.
 for between in '""" : """' '""" + """' '""", """'; do
   swift '// js-validate' 'let a = """' '1;' "$between" 'const b = (;' '"""'
   look
-  rkt_check "$v: a string opened on a marked one's closing line, $between, is read" fails_at 5 "a: SyntaxError: "
+  rkt_check "a string opened on a marked one's closing line, $between, is read" fails_at 5 "a: SyntaxError: "
   swift '// js-validate' 'let a = """' '1;' "$between" 'x = 1' '"""'
   look
-  rkt_check "$v: ...and one that parses passes, with no mark of its own" passes 2
+  rkt_check "...and one that parses passes, with no mark of its own" passes 2
 done
 
 swift '// js-validate' 'let a = """' '1;' '""" + """' '2;' '""" + """' '(;' '"""'
 look
-rkt_check "$v: ...as is one opened where that one closes" fails_at 7 "a: SyntaxError: "
+rkt_check "...as is one opened where that one closes" fails_at 7 "a: SyntaxError: "
 swift '// js-validate' 'let a = """' '1;' '""" + #"""' '(;' '"""#'
 look
-rkt_check "$v: ...a #\"\"\" one there is refused" fails_at 4 'a is a #""" string'
+rkt_check "...a #\"\"\" one there is refused" fails_at 4 'a is a #""" string'
 swift '// js-validate' 'let a = """' '1;' '""" + """' '2;'
 look
-rkt_check "$v: ...and so is one there that never ends" fails_at 4 "a never ends"
+rkt_check "...and so is one there that never ends" fails_at 4 "a never ends"
 
-echo "js-check ($v): a mark with no script, or one it can't read"
+echo "js-check: a mark with no script, or one it can't read"
 
 no_string='// js-validate has no """ string below it'
 swift 'enum Page {' '// js-validate' 'let a = "one line"' '}'
 look
-rkt_check "$v: a mark with no string below it fails" fails_at 2 "$no_string"
+rkt_check "a mark with no string below it fails" fails_at 2 "$no_string"
 
 swift 'enum Page {' '// js-validate' '// js-validate' 'let a = """' '1;' '"""' '}'
 look
-rkt_check "$v: two marks: the first has none" fails_at 2 "$no_string"
+rkt_check "two marks: the first has none" fails_at 2 "$no_string"
 
 swift '// js-validate' 'let a = 1' 'let b = 2' 'let c = 3' 'let d = """' '(;' '"""'
 look
-rkt_check "$v: a string four lines below isn't its" fails_at 1 "$no_string"
+rkt_check "a string four lines below isn't its" fails_at 1 "$no_string"
 
 for next in 'let html = """' 'var html = """' 'static func html() -> String { """'; do
   swift 'enum Page {' '// js-validate' 'let focus = "el.focus(;"' "$next" '<p>' '"""' '}'
   look
-  rkt_check "$v: a mark over a one-line string doesn't take the next declaration's, $next" fails_at 2 "$no_string"
+  rkt_check "a mark over a one-line string doesn't take the next declaration's, $next" fails_at 2 "$no_string"
 done
 swift 'let focus = "el.focus();"' '// js-validate' 'let html = """' 'go();' '"""'
 look
-rkt_check "$v: ...and over the declaration that has the string, passes" passes 1
+rkt_check "...and over the declaration that has the string, passes" passes 1
 swift '// js-validate' 'static func show() -> String {' '    """' '    go();' '    """' '}'
 look
-rkt_check "$v: ...as does a func's own string" passes 1
+rkt_check "...as does a func's own string" passes 1
 
 not_read="a mark that isn't read: write // js-validate alone on the line above the string"
 for mark in '//js-validate' '// JS-Validate: the page' '/* js-validate */' ' * js-validate' '// jsvalidate' \
   '// js validate' '// js_validate' '// validate-js' '// validate_js' '// Validate JS' '// validatejs'; do
   swift 'enum Page {' "$mark" 'let a = """' '1;' '"""' '}'
   look
-  rkt_check "$v: a mark written $mark fails" fails_at 2 "$not_read"
+  rkt_check "a mark written $mark fails" fails_at 2 "$not_read"
 done
 swift 'let a = 1 // js-validate'
 look
-rkt_check "$v: a mark beside code fails" fails_at 1 "$not_read"
+rkt_check "a mark beside code fails" fails_at 1 "$not_read"
 
 swift '/// A new script needs a `// js-validate` line, and `js-validate` is its name.' 'let a = 1' \
   '// Neither `js validate` nor `validate-js` is one.'
 look
-rkt_check "$v: one named in a sentence, in backticks, isn't a mark" passes 0
+rkt_check "one named in a sentence, in backticks, isn't a mark" passes 0
 
 swift 'func jsValidate() { page.jsValidate() }' 'let n = 1 * jsValidate'
 look
-rkt_check "$v: a name like jsValidate in code isn't a mark" passes 0
+rkt_check "a name like jsValidate in code isn't a mark" passes 0
 
 swift '// js-validate' 'let bad = #"""' '(;' '"""#'
 look
-rkt_check "$v: a marked #\"\"\" string fails, saying so" fails_at 2 'bad is a #""" string, which isn'"'"'t read: write it as a plain """ one'
+rkt_check "a marked #\"\"\" string fails, saying so" fails_at 2 'bad is a #""" string, which isn'"'"'t read: write it as a plain """ one'
 
 swift 'enum Page {' '// js-validate' 'let bad = """' 'const a = 1;' '}'
 look
-rkt_check "$v: one that never ends fails, at its first line" fails_at 3 "bad never ends"
+rkt_check "one that never ends fails, at its first line" fails_at 3 "bad never ends"
 
-echo "js-check ($v): a script with no mark, in a file that has one"
+echo "js-check: a script with no mark, in a file that has one"
 
 for script in 'go();' 'x = 1' 'a;'; do
   swift "${marked[@]}" 'let b = """' "$script" '"""'
   look
-  rkt_check "$v: another string that is JavaScript, $script, fails" fails_at 5 "$no_mark"
+  rkt_check "another string that is JavaScript, $script, fails" fails_at 5 "$no_mark"
 done
 
 swift "${marked[@]}" '// js-validate' 'let b = """' 'x = 1' '"""'
 look
-rkt_check "$v: ...and marked, passes" passes 2
+rkt_check "...and marked, passes" passes 2
 
 swift '// js-validate' 'let a = """' '"""' 'let b = """' 'x = 1' '"""'
 look
-rkt_check "$v: one just below a marked string isn't marked by its mark" fails_at 4 "$no_mark"
+rkt_check "one just below a marked string isn't marked by its mark" fails_at 4 "$no_mark"
 
 swift "${marked[@]}" 'let words = """' 'Done' '"""' 'let html = """' '<p style="a: b;">(c)</p>' '"""' \
   'let n = """' '\(count)' '"""' '// let old = """' 'let c = 1'
 look
-rkt_check "$v: words, what doesn't parse, and what Swift puts in alone need no mark" passes 1
+rkt_check "words, what doesn't parse, and what Swift puts in alone need no mark" passes 1
 
 swift 'let b = """' 'go();' '"""'
 look
-rkt_check "$v: a file with no marked script asks for none" passes 0
+rkt_check "a file with no marked script asks for none" passes 0
 
 swift "${marked[@]}" 'let b = """' 'words' '""" + """' 'x = 1' '"""'
 look
-rkt_check "$v: ...and one opened where an unmarked one closes" fails_at 7 "$no_mark"
+rkt_check "...and one opened where an unmarked one closes" fails_at 7 "$no_mark"
 
 swift "${marked[@]}" 'let raw = #"""' '"""' 'let c = """' 'go();' '"""#'
 look
-rkt_check "$v: what a #\"\"\" string holds is its own, \"\"\" and all" passes 1
+rkt_check "what a #\"\"\" string holds is its own, \"\"\" and all" passes 1
 
-echo "js-check ($v): .js files"
+echo "js-check: .js files"
 
 fresh
 put Resources/page.js 'const a = 1;' 'const b = (;'
 look
-rkt_check "$v: one with an error fails, at its line" eval 'test "$rkt_status" = 1 && rkt_says "Resources/page.js:2: SyntaxError: "'
+rkt_check "one with an error fails, at its line" eval 'test "$rkt_status" = 1 && rkt_says "Resources/page.js:2: SyntaxError: "'
 
 fresh
 put Resources/page.js 'const a = 1;'
 put Resources/vendored.min.js '(;'
 look
-rkt_check "$v: one that parses is counted, and a .min.js is passed over" passes 1
+rkt_check "one that parses is counted, and a .min.js is passed over" passes 1
 }
 
-# What differs between these is all in what osascript runs, the same whichever
-# bash started it, so they run once, under the first.
-if [ "${RKT_HALF:-}" != own ]; then
   # Their folders with one start: any past the last stays empty, and so unread.
   mkdir -p "$shared"/c{1..120}/Sources
   (
@@ -368,35 +359,34 @@ if [ "${RKT_HALF:-}" != own ]; then
     rkt_check() { :; }
     one_file_cases
   ) >/dev/null
-  rkt_run "$shared" "$sh" "$rkt_root/scripts/js-check"
+  rkt_run "$shared" "$BASH" "$rkt_root/scripts/js-check"
   shared_status="$rkt_status"
   cp "$rkt_tmp/out" "$rkt_tmp/shared.said"
-  (cd "$shared" && "$sh" "$rkt_root/scripts/js-check" --list >"$rkt_tmp/shared.list" 2>/dev/null) || true
+  (cd "$shared" && "$BASH" "$rkt_root/scripts/js-check" --list >"$rkt_tmp/shared.list" 2>/dev/null) || true
   mode=ask
   one_file_cases
   mode="" app="$own_app"
   listed=0 mistaken=0
   while IFS= read -r line; do listed=$((listed + 1)); done <"$rkt_tmp/shared.list"
   while IFS= read -r line; do case "$line" in c[0-9]*/*:[0-9]*:*) mistaken=$((mistaken + 1)) ;; esac; done <"$rkt_tmp/shared.said"
-  rkt_check "$v: one run over them all: it fails, counting each script --list names and each mistake" \
+  rkt_check "one run over them all: it fails, counting each script --list names and each mistake" \
     eval 'test "$shared_status" = 1 && grep -qxF "$(checked "$listed" "$mistaken")" "$rkt_tmp/shared.said"'
-fi
 
-echo "js-check ($v): what it reads"
+echo "js-check: what it reads"
 
 fresh
 look
-rkt_check "$v: no files: passes, and says 0" passes 0
+rkt_check "no files: passes, and says 0" passes 0
 
 swift 'let a = 1'
 look
-rkt_check "$v: no scripts: passes, and says 0" passes 0
+rkt_check "no scripts: passes, and says 0" passes 0
 
 for folder in build .hidden Example.xcodeproj Sources/.hidden node_modules/left Sources/node_modules; do put "$folder/bad.js" '(;'; done
 put Sources/build/bad.js '(;'
 look
-rkt_check "$v: a folder named build further down is the app's own, and read" eval 'test "$rkt_status" = 1 && rkt_says "Sources/build/bad.js:1: "'
-rkt_check "$v: nothing in its build, a node_modules, a *.xcodeproj or a name starting with a dot" \
+rkt_check "a folder named build further down is the app's own, and read" eval 'test "$rkt_status" = 1 && rkt_says "Sources/build/bad.js:1: "'
+rkt_check "nothing in its build, a node_modules, a *.xcodeproj or a name starting with a dot" \
   rkt_says "js-check: 1 script checked, mistakes found: 1"
 
 # 2000 names of 600 bytes and more: over the 1 MB a command's words may take.
@@ -405,7 +395,7 @@ long="$(printf '%0200d' 0)"
 mkdir -p "$app/Sources/$long/$long/$long"
 for ((i = 0; i < 2000; i++)); do : >"$app/Sources/$long/$long/$long/$i.js"; done
 look
-rkt_check "$v: a list of files too long for a command's words: all read" passes 2000
+rkt_check "a list of files too long for a command's words: all read" passes 2000
 
 fresh
 mkdir -p "$rkt_tmp/shared/folder"
@@ -414,7 +404,7 @@ echo '(;' >"$rkt_tmp/shared/file.js"
 ln -s "$rkt_tmp/shared/folder" "$app/Sources/linked"
 ln -s "$rkt_tmp/shared/file.js" "$app/Sources/file.js"
 look
-rkt_check "$v: a linked folder and a linked file are read" \
+rkt_check "a linked folder and a linked file are read" \
   eval 'test "$rkt_status" = 1 && rkt_says "Sources/linked/in.js:1: " && rkt_says "Sources/file.js:1: "'
 
 fresh
@@ -422,73 +412,73 @@ put Sources/locked/bad.js '(;'
 chmod 000 "$app/Sources/locked"
 look
 chmod 755 "$app/Sources/locked"
-rkt_check "$v: a folder that can't be listed fails, and isn't passed over" \
+rkt_check "a folder that can't be listed fails, and isn't passed over" \
   eval 'test "$rkt_status" = 1 && rkt_says "could be listed, so no script was checked" && rkt_not_says "scripts checked"'
 
 fresh
 printf '\377\376\n' >"$app/$page"
 look
-rkt_check "$v: a file that isn't UTF-8 fails" fails_at 1 "can't be read as UTF-8 text"
+rkt_check "a file that isn't UTF-8 fails" fails_at 1 "can't be read as UTF-8 text"
 
 fresh
 put 'Sources/Café page.js' '(;'
-rkt_run "$app" env -u LANG -u LC_CTYPE LC_ALL=C "$sh" "$rkt_root/scripts/js-check"
-rkt_check "$v: a name beyond ASCII, with no locale: read, and said" eval 'test "$rkt_status" = 1 && rkt_says "Sources/Café page.js:1: "'
+rkt_run "$app" env -u LANG -u LC_CTYPE LC_ALL=C "$BASH" "$rkt_root/scripts/js-check"
+rkt_check "a name beyond ASCII, with no locale: read, and said" eval 'test "$rkt_status" = 1 && rkt_says "Sources/Café page.js:1: "'
 
 string '(;'
 mkdir -p "$rkt_tmp/elsewhere"
-rkt_run "$rkt_tmp/elsewhere" "$sh" "$rkt_root/scripts/js-check" "$app"
-rkt_check "$v: FOLDER is read in place of the one it runs in" fails_at 3 "bad: SyntaxError: "
+rkt_run "$rkt_tmp/elsewhere" "$BASH" "$rkt_root/scripts/js-check" "$app"
+rkt_check "FOLDER is read in place of the one it runs in" fails_at 3 "bad: SyntaxError: "
 
 fresh
 put Inner/bad.js '(;'
 mkdir -p "$rkt_tmp/cdpath/Inner"
-rkt_run "$app" env CDPATH="$rkt_tmp/cdpath" "$sh" "$rkt_root/scripts/js-check" Inner
-rkt_check "$v: with CDPATH exported, FOLDER is still the one named" eval 'test "$rkt_status" = 1 && rkt_says "bad.js:1: "'
+rkt_run "$app" env CDPATH="$rkt_tmp/cdpath" "$BASH" "$rkt_root/scripts/js-check" Inner
+rkt_check "with CDPATH exported, FOLDER is still the one named" eval 'test "$rkt_status" = 1 && rkt_says "bad.js:1: "'
 
-echo "js-check ($v): more folders"
+echo "js-check: more folders"
 
 string '1;'
 put ../beside/Sources/x.js '1;'
 put '../beside one/y.js' '1;'
 look . ../beside '../beside one' ../beside/Sources
-rkt_check "$v: each is read, and a file in two of them counted once" passes 3
+rkt_check "each is read, and a file in two of them counted once" passes 3
 look . ../beside/Sources/x.js
-rkt_check "$v: one may be a file" passes 2
+rkt_check "one may be a file" passes 2
 put ../beside/Sources/x.js '(;'
 look . ../beside
-rkt_check "$v: a mistake in one is named by the path to it" eval 'test "$rkt_status" = 1 && rkt_says "../beside/Sources/x.js:1: "'
+rkt_check "a mistake in one is named by the path to it" eval 'test "$rkt_status" = 1 && rkt_says "../beside/Sources/x.js:1: "'
 for words in ". ../nowhere" ". -delete"; do
   # shellcheck disable=SC2086 # words
   look $words
-  rkt_check "$v: '$words': usage, 2, and no file is touched" \
+  rkt_check "'$words': usage, 2, and no file is touched" \
     eval 'test "$rkt_status" = 2 && rkt_says "usage: js-check [--list] [FOLDER [MORE...]]" && test -f "$app/$page"'
 done
 rm -rf "${rkt_tmp:?}/beside" "${rkt_tmp:?}/beside one"
 
-echo "js-check ($v): --list"
+echo "js-check: --list"
 
 string '(;'
 put Resources/page.js '(;'
 look --list
-rkt_check "$v: FILE:LINE: NAME for each script, parsing none" \
+rkt_check "FILE:LINE: NAME for each script, parsing none" \
   eval 'test "$rkt_status" = 0 && test "$(LC_ALL=C sort "$rkt_tmp/out")" = $'"'"'Resources/page.js:1: the whole file\nSources/Page.swift:2: bad'"'"''
 
 swift "${marked[@]}" 'let b = """' 'x = 1' '"""'
-rkt_run "$app" /bin/dash -c '"$0" "$1" --list 2>"$2"' "$sh" "$rkt_root/scripts/js-check" "$rkt_tmp/err"
-rkt_check "$v: a mistake it finds goes to stderr, the list to stdout, and it fails" \
+rkt_run "$app" /bin/dash -c '"$0" "$1" --list 2>"$2"' "$BASH" "$rkt_root/scripts/js-check" "$rkt_tmp/err"
+rkt_check "a mistake it finds goes to stderr, the list to stdout, and it fails" \
   eval 'test "$rkt_status" = 1 && test "$(<"$rkt_tmp/out")" = "$page:2: a" && grep -qxF "$page:5: $no_mark" "$rkt_tmp/err"'
 
 swift 'let a = 1'
 look --list
-rkt_check "$v: no scripts: prints nothing, and passes" eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
+rkt_check "no scripts: prints nothing, and passes" eval 'test "$rkt_status" = 0 && test ! -s "$rkt_tmp/out"'
 
 for words in "--lists" "Nowhere"; do
   look "$words"
-  rkt_check "$v: '$words': usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: js-check [--list] [FOLDER [MORE...]]"'
+  rkt_check "'$words': usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: js-check [--list] [FOLDER [MORE...]]"'
 done
 
-echo "js-check ($v): when it can't run"
+echo "js-check: when it can't run"
 
 not_app="so no script was checked. The app's scripts aren't what's wrong."
 # A system with no osascript: what else js-check starts, and nothing more.
@@ -498,37 +488,37 @@ printf '%s\n' '#!/bin/dash' 'echo "execution error: a stand-in failure (-2700)" 
 printf '%s\n' '#!/bin/dash' 'exit 0' >"$rkt_tmp/silent/osascript"
 chmod +x "$rkt_tmp/broken/osascript" "$rkt_tmp/silent/osascript"
 string 'const a = 1;'
-rkt_run "$app" env PATH="$rkt_tmp/without" "$sh" "$rkt_root/scripts/js-check"
-rkt_check "$v: no osascript: fails, naming it, and says the app's scripts aren't what's wrong" \
+rkt_run "$app" env PATH="$rkt_tmp/without" "$BASH" "$rkt_root/scripts/js-check"
+rkt_check "no osascript: fails, naming it, and says the app's scripts aren't what's wrong" \
   eval 'test "$rkt_status" = 1 && rkt_says "js-check: osascript, the macOS command that runs this check, is missing, $not_app"'
-rkt_run "$app" env PATH="$rkt_tmp/broken:$PATH" "$sh" "$rkt_root/scripts/js-check"
-rkt_check "$v: one that can't run it: the same, after its own words" \
+rkt_run "$app" env PATH="$rkt_tmp/broken:$PATH" "$BASH" "$rkt_root/scripts/js-check"
+rkt_check "one that can't run it: the same, after its own words" \
   eval 'test "$rkt_status" = 1 && rkt_says "a stand-in failure" && rkt_says "js-check: osascript couldn'"'"'t run it, $not_app"'
-rkt_run "$app" env PATH="$rkt_tmp/silent:$PATH" "$sh" "$rkt_root/scripts/js-check"
-rkt_check "$v: one that ends well having read nothing: no pass" \
+rkt_run "$app" env PATH="$rkt_tmp/silent:$PATH" "$BASH" "$rkt_root/scripts/js-check"
+rkt_check "one that ends well having read nothing: no pass" \
   eval 'test "$rkt_status" = 1 && rkt_says "js-check: osascript couldn'"'"'t run it, $not_app"'
 
-echo "js-check ($v): README.md's own example"
+echo "js-check: README.md's own example"
 
 fresh
 awk '/^### /{ here = ($0 == "### JavaScript in an app") } here && /^```/ { on = $0 == "```swift"; next } here && on' \
   "$rkt_root/README.md" >"$app/$page"
 look
-rkt_check "$v: found and parsed" passes 1
+rkt_check "found and parsed" passes 1
 
-echo "js-check ($v): README.md names what it can't do"
+echo "js-check: README.md names what it can't do"
 
 section="$(awk '/^##/{ here = ($0 == "### JavaScript in an app") } here' "$rkt_root/README.md" | tr -s ' \n' '  ')"
 readme_says() { [[ "$section" == *"$1"* ]] || { echo "        README.md doesn't say: $1" >&2; return 1; }; }
-rkt_check "$v: a script both unmarked and broken passes, a broken #else copy too" \
+rkt_check "a script both unmarked and broken passes, a broken #else copy too" \
   readme_says '**A script with no mark passes if it doesn'"'"'t parse,** since it can'"'"'t be told from HTML: a new one, say, or a broken `#else` copy.'
-rkt_check "$v: the kinds of file it doesn't read" readme_says '`.mjs`, `.cjs`, `.html` and `.JS` files'
-rkt_check "$v: a module or a function's body, await among them" \
+rkt_check "the kinds of file it doesn't read" readme_says '`.mjs`, `.cjs`, `.html` and `.JS` files'
+rkt_check "a module or a function's body, await among them" \
   readme_says '`import`, `export`, and a `return` or `await` outside a function are refused.'
-rkt_check "$v: what it can't read inside a \\(…)" readme_says 'A `"""` string or a `/* ) */` comment inside one isn'"'"'t read, and fails.'
-rkt_check "$v: the marks it doesn't see at all" \
+rkt_check "what it can't read inside a \\(…)" readme_says 'A `"""` string or a `/* ) */` comment inside one isn'"'"'t read, and fails.'
+rkt_check "the marks it doesn't see at all" \
   readme_says 'a misspelt one (`js-valdate`), one in backticks, and one on a line of a `/* */` block with no `*`. Only the count shows it.'
-rkt_check "$v: what is beside the app's folder, and what isn't read there" \
+rkt_check "what is beside the app's folder, and what isn't read there" \
   eval 'readme_says "each source and package the project takes from beside it" && readme_says "a package beside the app'"'"'s folder that only another package takes"'
 
 rkt_done js-check-spec

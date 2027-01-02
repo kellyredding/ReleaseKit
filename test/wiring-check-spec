@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check, and each stand-in, is expanded when it runs
-# scripts/wiring-check, under /bin/bash and this bash, in an environment of
+# scripts/wiring-check, in an environment of
 # nothing else of this spec's, against stand-in apps vendoring this checkout's
 # scripts: one wired right, its key source and approval source in each state an
 # app may expect or meet, its names and the messages held to them, its settings
@@ -12,8 +12,6 @@
 # the app's script, and jq for each text it holds to the app's names.
 set -euo pipefail
 unset BASH_ENV
-# The half under /bin/bash is /bin/bash's from here on, since its cases are forks.
-[ "${RKT_HALF:-}" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 here="$(cd "$(dirname "$0")" && pwd)"
 real_home="$HOME"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-wiring-check-spec.XXXXXX")"
@@ -21,9 +19,6 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-wiring-check-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves wiring-check-spec
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 rkt_in_shell_start
@@ -227,148 +222,131 @@ count() {
 # The run's checks that passed and failed are OK and FAILED. Usage: results OK FAILED
 results() { [ "$(count "ok *") $(count "FAIL *")" = "$1 $2" ] || show; }
 
-# Each state a source may be in, and each way a script is wired wrong, goes
-# through the same lines of wiring-check, so the newer bash's half runs one of
-# each kind, and what the two bashes could take differently: a run with no list
-# of its own, the messages, a script that ends, the sandbox and the refusals.
-every=1
-[ "${RKT_HALF:-}" != own ] || every=""
-sh_name="bash ${BASH_VERSINFO[0]}"
-echo "wiring-check, $sh_name"
+echo "wiring-check"
 
 : >"$RKT_HOOKS"
 wired RK_KEY_SOURCE_PATH="$keys/plain.sh" RK_APPROVAL_SOURCE_PATH="$approvers/ready.sh" -- \
   --key-source ready --approval-source ready --names "Example Tool, example-tool" --other-apps example-tool-pro \
   --approves "release Example Tool 1.2" --refuses "release example-tool-pro"
-rkt_check "$sh_name: wired right: every check ok, exit 0" eval 'status_is 0 && results 11 0'
-rkt_check "$sh_name: wired right: each script sources this copy's core and reads the app's settings" \
+rkt_check "wired right: every check ok, exit 0" eval 'status_is 0 && results 11 0'
+rkt_check "wired right: each script sources this copy's core and reads the app's settings" \
   eval 'rkt_says "ok    bin/package sources this copy'"'"'s package-core.sh" && rkt_says "ok    bin/release sources this copy'"'"'s release-core.sh" && test "$(count "*reads the app'"'"'s settings, releasekit.conf and install.app.sh*")" = 2'
-rkt_check "$sh_name: wired right: each source, the names and both messages" \
+rkt_check "wired right: each source, the names and both messages" \
   eval 'rkt_says "ok    the key source: ready" && rkt_says "ok    the approval source: ready" && rkt_says "ok    the app'"'"'s names: Example Tool, example-tool" && rkt_says "ok    the other apps'"'"' names: example-tool-pro" && rkt_says "ok    approves: \"release Example Tool 1.2\"" && rkt_says "ok    refuses: \"release example-tool-pro\""'
-rkt_check "$sh_name: wired right: the key source sourced, nothing built" \
+rkt_check "wired right: the key source sourced, nothing built" \
   eval 'test "$(count "sourced plain" "$RKT_HOOKS")" = 1 && test "$(count "*rk_build ran*" "$RKT_HOOKS")" = 0'
 
 wired RK_KEY_SOURCE_PATH="$keys/writable.sh" -- --key-source ready
-rkt_check "$sh_name: a key source others may write, ready expected: its FAIL line with the loader's, exit 1" \
+rkt_check "a key source others may write, ready expected: its FAIL line with the loader's, exit 1" \
   eval 'status_is 1 && rkt_says "FAIL  the key source: writable, where the app expects ready: Signing at this machine: the key source at ~/keys/writable.sh can be changed by users other than its owner"'
-rkt_check "$sh_name: ...and only bin/package runs, for the key source alone" results 3 1
-if [ -n "$every" ]; then
+rkt_check "...and only bin/package runs, for the key source alone" results 3 1
 wired RK_KEY_SOURCE_PATH="$keys/writable.sh" -- --key-source writable
-rkt_check "$sh_name: the same file, writable expected: ok" eval 'status_is 0 && rkt_says "ok    the key source: writable"'
+rkt_check "the same file, writable expected: ok" eval 'status_is 0 && rkt_says "ok    the key source: writable"'
 wired RK_KEY_SOURCE_PATH="$keys/full.sh" -- --key-source ready
-rkt_check "$sh_name: a key source whose command is nowhere: no-command, named" \
+rkt_check "a key source whose command is nowhere: no-command, named" \
   eval 'status_is 1 && rkt_says "FAIL  the key source: no-command, where the app expects ready: Signing at this machine: the key source at ~/keys/full.sh needs example-signer"'
 wired -- --key-source none
-rkt_check "$sh_name: no key source path: none, as expected" eval 'status_is 0 && rkt_says "ok    the key source: none"'
+rkt_check "no key source path: none, as expected" eval 'status_is 0 && rkt_says "ok    the key source: none"'
 wired RK_KEY_SOURCE_PATH="$keys/plain.sh" RKT_OWN_KEY_SOURCE=1 -- --key-source own
-rkt_check "$sh_name: the app's own rk_key_source: own, as expected" eval 'status_is 0 && rkt_says "ok    the key source: own"'
+rkt_check "the app's own rk_key_source: own, as expected" eval 'status_is 0 && rkt_says "ok    the key source: own"'
 wired RK_KEY_SOURCE_PATH="$keys/plain.sh" RKT_OWN_KEY_SOURCE=1 -- --key-source ready
-rkt_check "$sh_name: ...ready expected: FAIL" eval 'status_is 1 && rkt_says "FAIL  the key source: own, where the app expects ready"'
-fi
+rkt_check "...ready expected: FAIL" eval 'status_is 1 && rkt_says "FAIL  the key source: own, where the app expects ready"'
 
 wired -- --approval-source ready
-rkt_check "$sh_name: no approval source where bin/release looks: missing, named, exit 1" \
+rkt_check "no approval source where bin/release looks: missing, named, exit 1" \
   eval 'status_is 1 && rkt_says "FAIL  the approval source: missing, where the app expects ready: Approving at this machine: there'"'"'s no approval source at ~/.example-approver/lib/approval-source.sh"'
-rkt_check "$sh_name: ...and only bin/release runs" eval 'results 2 1 && rkt_not_says "bin/package"'
-if [ -n "$every" ]; then
+rkt_check "...and only bin/release runs" eval 'results 2 1 && rkt_not_says "bin/package"'
 wired RK_APPROVAL_SOURCE_PATH="$approvers/writable.sh" -- --approval-source ready
-rkt_check "$sh_name: an approval source others may write: writable, its line" \
+rkt_check "an approval source others may write: writable, its line" \
   eval 'status_is 1 && rkt_says "FAIL  the approval source: writable, where the app expects ready: Approving at this machine: the approval source at ~/approvers/writable.sh can be changed by users other than its owner"'
 wired RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" -- --approval-source ready
-rkt_check "$sh_name: an approval source of another release: old, its line naming the app" \
+rkt_check "an approval source of another release: old, its line naming the app" \
   eval 'status_is 1 && rkt_says "FAIL  the approval source: old, where the app expects ready: Approving at this machine: the approval source at ~/approvers/old.sh is a different version from what Example Tool'"'"'s release takes"'
 wired RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" -- --approval-source old
-rkt_check "$sh_name: ...old expected: ok" eval 'status_is 0 && rkt_says "ok    the approval source: old"'
-fi
+rkt_check "...old expected: ok" eval 'status_is 0 && rkt_says "ok    the approval source: old"'
 
 wired -- --approves "release it now" --refuses "release Example Tool" --refuses "release example-tool-pro" \
   --approves "release example tool"
-rkt_check "$sh_name: a message naming no app, to approve: FAIL with the check's refusal" \
+rkt_check "a message naming no app, to approve: FAIL with the check's refusal" \
   eval 'status_is 1 && rkt_says "FAIL  approves: \"release it now\" is refused: bin/release: the approving message doesn'"'"'t name Example Tool as a word of its own"'
-rkt_check "$sh_name: a message naming the app, to refuse: FAIL, it approves" \
+rkt_check "a message naming the app, to refuse: FAIL, it approves" \
   eval 'rkt_says "FAIL  refuses: \"release Example Tool\" approves a release of Example Tool"'
-rkt_check "$sh_name: another app's name holding the app's: refused, ok" rkt_says 'ok    refuses: "release example-tool-pro"'
-rkt_check "$sh_name: the app's name however spelled: approves, ok" rkt_says 'ok    approves: "release example tool"'
-rkt_check "$sh_name: one line for each message" \
+rkt_check "another app's name holding the app's: refused, ok" rkt_says 'ok    refuses: "release example-tool-pro"'
+rkt_check "the app's name however spelled: approves, ok" rkt_says 'ok    approves: "release example tool"'
+rkt_check "one line for each message" \
   eval 'test "$(count "ok *approves:*") $(count "FAIL *approves:*") $(count "ok *refuses:*") $(count "FAIL *refuses:*")" = "1 1 1 1"'
-if [ -n "$every" ]; then
 wired -- --names "example-tool" --other-apps ""
-rkt_check "$sh_name: names other than the app's: FAIL naming both lists; none expected of other apps: FAIL" \
+rkt_check "names other than the app's: FAIL naming both lists; none expected of other apps: FAIL" \
   eval 'status_is 1 && rkt_says "FAIL  the app'"'"'s names: Example Tool, example-tool, where the app expects example-tool" && rkt_says "FAIL  the other apps'"'"' names: example-tool-pro, where the app expects none"'
 wired RK_APPROVAL_NAMES=" example-tool ,Example Tool,example-tool" -- --names "example-tool, Example Tool"
-rkt_check "$sh_name: RK_APPROVAL_NAMES read as the check reads it, trimmed, each once" \
+rkt_check "RK_APPROVAL_NAMES read as the check reads it, trimmed, each once" \
   eval 'status_is 0 && rkt_says "ok    the app'"'"'s names: example-tool, Example Tool"'
 
 wired -- --root "$rkt_tmp/app-unknown-line" --key-source none --approval-source missing
-rkt_check "$sh_name: a releasekit.conf line no setting takes: each script refuses it, exit 1" \
+rkt_check "a releasekit.conf line no setting takes: each script refuses it, exit 1" \
   eval 'status_is 1 && test "$(count "*refuses the app'"'"'s settings: bin/*: releasekit.conf: not a setting: colour=blue*")" = 2'
 wired RKT_TOOL_HERE=other-tool -- --key-source none
-rkt_check "$sh_name: a shared name set to other words than install.app.sh's: refused, naming both" \
+rkt_check "a shared name set to other words than install.app.sh's: refused, naming both" \
   eval 'status_is 1 && rkt_says "FAIL  bin/package refuses the app'"'"'s settings: bin/package: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'example-tool'"'"' in install.app.sh"'
-fi
 wired RKT_ENDS_FIRST=1 -- --approval-source none
-rkt_check "$sh_name: a script that ends before its core: FAIL, its status and last line" \
+rkt_check "a script that ends before its core: FAIL, its status and last line" \
   eval 'status_is 1 && rkt_says "FAIL  bin/release ended, exit 3, before it sourced ReleaseKit'"'"'s release-core.sh: bin/release: a stand-in that ends first"'
-if [ -n "$every" ]; then
 wired RKT_OTHER_KIT="$other_kit" -- --approval-source missing
-rkt_check "$sh_name: a core sourced from another copy: FAIL naming its folder, the rest still read" \
+rkt_check "a core sourced from another copy: FAIL naming its folder, the rest still read" \
   eval 'status_is 1 && rkt_says "FAIL  bin/release sources the release-core.sh in $other_kit, not this copy'"'"'s" && rkt_says "ok    the approval source: missing"'
 wired -- --package bin/release --key-source none
-rkt_check "$sh_name: a packaging script that sources the release core: FAIL" \
+rkt_check "a packaging script that sources the release core: FAIL" \
   eval 'status_is 1 && rkt_says "FAIL  bin/release sources release-core.sh, not package-core.sh"'
 wired -- --release bin/nothing --approval-source none
-rkt_check "$sh_name: a script that isn't there: FAIL" eval 'status_is 1 && rkt_says "FAIL  bin/nothing isn'"'"'t there"'
-fi
+rkt_check "a script that isn't there: FAIL" eval 'status_is 1 && rkt_says "FAIL  bin/nothing isn'"'"'t there"'
 
-if [ -n "$every" ]; then
 : >"$RKT_HOOKS"
 : >"$rkt_tmp/makes"
 printf 'typed\n' >"$rkt_tmp/typed"
 wired_input="$rkt_tmp/typed"
 wired RKT_GATES=syntax RKT_JOBS=smoke-build -- --key-source none --names "Example Tool, example-tool"
 wired_input=""
-rkt_check "$sh_name: gates and package jobs that are .PHONY targets: ok, one make, which runs none of them and is given no input" \
+rkt_check "gates and package jobs that are .PHONY targets: ok, one make, which runs none of them and is given no input" \
   eval 'status_is 0 && rkt_says "ok    each of bin/package'"'"'s gates and package jobs is a .PHONY target" && test "$(count "*" "$rkt_tmp/makes")" = 1 && test "$(count "*typed*" "$rkt_tmp/makes")" = 0 && test ! -s "$RKT_HOOKS"'
 wired RKT_GATES="syntax absent" RKT_JOBS="smoke-build plain-build listed-only" -- --key-source none --names "Example Tool, example-tool"
-rkt_check "$sh_name: one no target, one not .PHONY, one .PHONY with no rule: each named and no other, exit 1" \
+rkt_check "one no target, one not .PHONY, one .PHONY with no rule: each named and no other, exit 1" \
   eval 'status_is 1 && rkt_says "FAIL  no .PHONY target with a rule in the Makefile, so an earlier build'"'"'s file could ship: absent, plain-build, listed-only" && test "$(count "FAIL *")" = 1 && test ! -s "$RKT_HOOKS"'
 # Make prints the environment too, and macOS's awk, in a UTF-8 locale, quotes the
 # value it stops at.
 wired LC_ALL=en_US.UTF-8 RKT_ODD=$'\xff-made-up-secret' RKT_GATES="syntax absent" -- --key-source none --names "Example Tool, example-tool"
-rkt_check "$sh_name: a value in the environment that is no UTF-8: each held all the same, and none of it said" \
+rkt_check "a value in the environment that is no UTF-8: each held all the same, and none of it said" \
   eval 'status_is 1 && rkt_says "file could ship: absent" && rkt_not_says made-up-secret'
 # shellcheck disable=SC2329 # run in the fork
 awk() { return 2; }
 wired RKT_GATES=syntax -- --key-source none --names "Example Tool, example-tool"
 unset -f awk
-rkt_check "$sh_name: an awk that fails: a FAIL line saying nothing was held, and the other checks still run" \
+rkt_check "an awk that fails: a FAIL line saying nothing was held, and the other checks still run" \
   eval 'status_is 1 && rkt_says "FAIL  what make reads in the Makefile couldn'"'"'t be read" && test "$(count "FAIL *")" = 1 && rkt_says "ok    the key source: none"'
 : >"$rkt_tmp/makes"
 wired RKT_JOBS=absent -- --key-source none
-rkt_check "$sh_name: without the names, as make wiring-check's second run has none: not looked at, no make" \
+rkt_check "without the names, as make wiring-check's second run has none: not looked at, no make" \
   eval 'status_is 0 && rkt_not_says ".PHONY" && test ! -s "$rkt_tmp/makes"'
-fi
 
 wired RKT_CALLS_OP=1 -- --key-source none --approval-source missing
-rkt_check "$sh_name: settings that run op: FAIL for each script, and op never reached" \
+rkt_check "settings that run op: FAIL for each script, and op never reached" \
   eval 'status_is 1 && test "$(count "*ran op while the app'"'"'s settings loaded*")" = 2 && test ! -s "$RKT_OP_CALLS"'
 
 run_home="$real_home"
 wired RKT_SEEN="$rkt_tmp/seen" RK_KEY_SOURCE_PATH="$keys/plain.sh" RK_APPROVAL_SOURCE_PATH="$approvers/old.sh" -- \
   --sandbox --key-source ready --approval-source old
-rkt_check "$sh_name: --sandbox: the app's scripts see a sandboxed HOME under TMPDIR, RK_SANDBOX set" \
+rkt_check "--sandbox: the app's scripts see a sandboxed HOME under TMPDIR, RK_SANDBOX set" \
   eval 'status_is 0 && read -r seen <"$rkt_tmp/seen" && [[ $seen == "home=$rkt_tmp/releasekit-wiring-check."*"/home sandbox=1" ]]'
-rkt_check "$sh_name: --sandbox: the sandbox is gone after" eval 'sandboxes=("$rkt_tmp"/releasekit-wiring-check.*) && test ! -e "${sandboxes[0]}"'
-rkt_check "$sh_name: --sandbox: the caller's key and approval sources still count, as at a release" \
+rkt_check "--sandbox: the sandbox is gone after" eval 'sandboxes=("$rkt_tmp"/releasekit-wiring-check.*) && test ! -e "${sandboxes[0]}"'
+rkt_check "--sandbox: the caller's key and approval sources still count, as at a release" \
   eval 'status_is 0 && rkt_says "ok    the key source: ready" && rkt_says "ok    the approval source: old"'
 run_home="$home"
 
 wired -- --key-source maybe
-rkt_check "$sh_name: a state no loader leaves: exit 2, naming those it takes" \
+rkt_check "a state no loader leaves: exit 2, naming those it takes" \
   eval 'status_is 2 && rkt_says "--key-source takes own, none, missing, writable, old, no-command, ready, not '"'"'maybe'"'"'"'
 wired --
-rkt_check "$sh_name: nothing expected: exit 2" status_is 2
+rkt_check "nothing expected: exit 2" status_is 2
 
-rkt_check "$sh_name: op was never called" test ! -s "$RKT_OP_CALLS"
+rkt_check "op was never called" test ! -s "$RKT_OP_CALLS"
 
 rkt_done wiring-check-spec

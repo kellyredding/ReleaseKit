@@ -14,8 +14,7 @@
 #
 # The runs start together, each with a folder of its own. No case passes or fails
 # on how long anything took: the script's clock and load are stand-ins a case
-# sets, and the stand-in test-limit stops when a case says. The cases bash could
-# change run under /bin/bash and this spec's bash, the rest under this spec's.
+# sets, and the stand-in test-limit stops when a case says.
 # The clock, the load, make and the jobs are this bash's functions, handed on to
 # the script, so that none of them is a program to start.
 set -euo pipefail
@@ -28,11 +27,6 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-two-stage-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves two-stage-spec
-rkt_half_setup
-shell="${rkt_shells[0]}"
 
 kit="$rkt_tmp/kit" bare="$rkt_tmp/bare" project="$rkt_tmp/project"
 mkdir -p "$kit/bin" "$kit/scripts" "$bare/bin" "$bare/scripts" "$project"
@@ -162,7 +156,7 @@ job_does() { printf '%s\n' "$2" >"$RKT_CASE/$1.sh"; }
 # the case's folder.
 two_stage() {
   local status=0
-  (cd "$project" && "$shell" "${run_from:-$kit}/bin/two-stage" --with "${with:-job}" "$@") \
+  (cd "$project" && "$BASH" "${run_from:-$kit}/bin/two-stage" --with "${with:-job}" "$@") \
     >"$RKT_CASE/out" 2>&1 || status=$?
   echo "$status" >"$RKT_CASE/status"
 }
@@ -365,13 +359,10 @@ job_does cut 'await "$logs/done-one.status"; note started 1000 "one cut short"
 echo 1007 >"$RKT_CASE/clock"; rkt_kill INT "$RKT_RUNNER_PID"; exec sleep 300'
 start --limit 300 --builds "" --tests "done-one cut" --counted never --passed "told who"
 
-# Under this spec's bash alone from here to the halves' end: nothing below turns
-# on which bash runs it.
 new_case no-tests && start --builds a
 new_case over-300 && start --limit 301 --builds a --tests b
 new_case twice-named && start --builds a --tests a
 new_case nothing && start --builds "" --tests ""
-if rkt_runs_unlooped; then
   new_case left-out && start --builds "" --tests "" --not-run "unit|passed before on this same code"
   new_case unknown && start --builds a --tests b --jobz 2
   new_case screen && start --builds a --tests b --screen c
@@ -398,15 +389,14 @@ rkt_kill KILL "$RKT_LIMIT_PID"; await "$RKT_CASE/release"'
 
   new_case make
   set -m
-  (cd "$project" && MAKEFLAGS=i exec "$shell" "$kit/bin/two-stage" --builds build --tests "good bad") \
+  (cd "$project" && MAKEFLAGS=i exec "$BASH" "$kit/bin/two-stage" --builds build --tests "good bad") \
     >"$RKT_CASE/out" 2>&1 && echo 0 >"$RKT_CASE/status" || echo "$?" >"$RKT_CASE/status" &
   set +m
-fi
 
 # What the stand-in stands in for, once under the real test-limit: its --limit,
-# --running and 124. In the half with less to do, /bin/bash's.
+# --running and 124.
 real="${RKT_TEST_LIMIT_FILE:-$rkt_root/bin/test-limit}"
-if [ "${RKT_HALF:-}" != own ] && [ -f "$real" ]; then
+if [ -f "$real" ]; then
   mkdir -p "$rkt_tmp/kit-real/bin" "$rkt_tmp/kit-real/scripts"
   cp "$rkt_root/bin/two-stage" "$rkt_tmp/kit-real/bin/"
   cp "$rkt_root/scripts/side-by-side.sh" "$rkt_tmp/kit-real/scripts/"
@@ -421,7 +411,7 @@ wait
 
 # --- Judged ---------------------------------------------------------------------
 
-echo "two-stage: a pass ($("$shell" -c 'echo "bash $BASH_VERSION"'))"
+echo "two-stage: a pass"
 
 of pass
 total=41
@@ -618,7 +608,6 @@ rkt_check "a limit over 300" refused over-300 "--limit is 300 s at most, not 301
 rkt_check "a name given twice" refused twice-named "a is named twice"
 rkt_check "nothing to run at all" refused nothing "nothing to run"
 
-if rkt_runs_unlooped; then
   rkt_check "no builds and no tests, though something is left out" refused left-out "nothing to run"
   rkt_check "an option it doesn't know: its usage" refused unknown "usage: two-stage"
   rkt_check "no second stage: --screen is no option" refused screen "usage: two-stage"
@@ -654,25 +643,20 @@ full check: FAILED"
     eval 'test "$rkt_status" = 1 && rkt_says "full check: failed test bad" && rkt_says "full check: compile time 0 s, 1 builds" \
       && rkt_not_says "failed test good" && rkt_says "full check: FAILED" \
       && grep -qx -- "--no-print-directory good no MAKEFLAGS" "$RKT_CASE/ran"'
-fi
 
-if [ "${RKT_HALF:-}" != own ]; then
-  if [ -f "$real" ]; then
-    echo "two-stage: under the real test-limit"
-    of real-stop
-    rkt_check "real: a stop at the limit" ends_with "full check: compile time 0 s, 0 builds
+if [ -f "$real" ]; then
+  echo "two-stage: under the real test-limit"
+  of real-stop
+  rkt_check "real: a stop at the limit" ends_with "full check: compile time 0 s, 0 builds
 full check: running time 1 s, limit 1 s, load 14 to 14
 full check: all tests added up 0 s, 0 tests
 full check: slowest test none
 full check: still running 1.0 s, hang
 $stopped_words"
-    rkt_check "...exits 1" test "$rkt_status" = 1
-  else
-    echo "two-stage: the case under the real test-limit was not run: no $real"
-  fi
+  rkt_check "...exits 1" test "$rkt_status" = 1
+else
+  echo "two-stage: the case under the real test-limit was not run: no $real"
 fi
-
-rkt_system_half_ends two-stage-spec
 
 echo "two-stage: what is read of a job's tests"
 

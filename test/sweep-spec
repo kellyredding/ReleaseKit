@@ -128,7 +128,7 @@ swift_file() {
 sweep() { rkt_run "$app" swept_with "$@"; }
 swept_with() {
   while [[ "${1:-}" == *=* ]]; do export "${1?}"; shift; done
-  exec "${rkt_shell:-bash}" vendor/ReleaseKit/scripts/sweep "$@"
+  exec "$BASH" vendor/ReleaseKit/scripts/sweep "$@"
 }
 passed() { test "$rkt_status" = 0 && rkt_says "sweep: $1 Swift files hold neither shape Swift miscompiles at -O"; }
 refused() { test "$rkt_status" != 0 && rkt_says "$1" && rkt_not_says "hold neither shape"; }
@@ -151,7 +151,7 @@ rkt_git -C "$rkt_tmp/loose" init -q
 printf 'Skipped.swift\n' >"$rkt_tmp/loose/.git/info/exclude"
 handed=(GIT_DIR="$rkt_tmp/loose/.git" GIT_GLOB_PATHSPECS=1 GIT_LITERAL_PATHSPECS=1 GIT_NOGLOB_PATHSPECS=1 GIT_ICASE_PATHSPECS=1)
 
-echo "sweep: what it passes, in one sweep under the system's bash 3.2"
+echo "sweep: what it passes, in one sweep"
 
 # Six files to read: the app's two, one in Other, a link to that, and the first
 # and the link again by way of a folder that is itself a link.
@@ -164,7 +164,7 @@ swift_file Sources/build/Built.swift "$var_shape"
 repository Sources/build/Nested
 printf 'build/\n' >"$app/Sources/.gitignore"
 swift_file Sources/App/Notes.SWIFT "$var_shape"
-rkt_shell=/bin/bash sweep "${handed[@]}" ./Sources/ Sources/App . "$rkt_tmp/linked"
+sweep "${handed[@]}" ./Sources/ Sources/App . "$rkt_tmp/linked"
 rkt_check "folders that overlap, one of them a link, the whole app, links to a file and to nothing: each file read once" passed 6
 rkt_check "...the vendored canaries among them, left out" test -f "$kit/Lint/Canary/task-var.swift"
 rkt_check "...what git ignores left out, and no file a pathspec setting would add" \
@@ -386,7 +386,7 @@ rkt_check "...and told to stop again while it removes its folder: removed all th
 # Stopped as its folder is made, before the sweep has its name.
 started early bash vendor/ReleaseKit/scripts/sweep Sources
 rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" eval 'ends && nothing_left'
-rkt_shell=/bin/bash sweep TMPDIR="$rkt_tmp/none-there" Sources
+sweep TMPDIR="$rkt_tmp/none-there" Sources
 rkt_check "no temp folder to be had: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "hold neither shape"'
 }
 

@@ -109,7 +109,11 @@ rkl_look() {
 
     # Sessions begun by COMMAND or what it started, by number, with when what
     # began each one did: macOS hands a number out again only once its session
-    # and the process that had it have gone.
+    # and the process that had it have gone. A known limit: one that ends whole between
+    # two looks, its number then begun again by a stranger that ends too, and leaves a
+    # process in it, is not told from one of these, and that process is taken. To ask for
+    # one in it that was seen before, or holds the mark, would leave running what COMMAND
+    # starts just before it ends, when that closes its files.
     $begun{$run} //= $start{$run} // "" if !$over && (!$start{$run} || $parent{$run} == $runner);
     for (keys %begun) { delete $begun{$_} if $start{$_} && $start{$_} ne $begun{$_} }
     $since //= $begun{$run};

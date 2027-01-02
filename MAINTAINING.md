@@ -1118,6 +1118,13 @@ says how in its README commit.
   started during the run, and given a parent of the run's by a wrong table, isn't told
   apart. One that is older, as a daemon is too when the clock was set back during the
   run, or whose start can't be read, is left running and named.
+- A known limit of the choice by session: one of the run's sessions ends whole between two
+  looks, a stranger is given its number and begins one of its own, then ends and leaves a
+  process there. That process is taken for the run's, and its start can't tell, as it is
+  younger than the run. Keeping a session whose first process has gone only for one in it
+  that was seen before, or holds the mark, would close it, but MEASURED, a command that ended
+  at once and left a helper with every file closed then left it running each time, 10 runs in
+  10, where none is left now. Nothing tells that helper from the stranger's process.
 - Nor does `bin/test-limit` end one whose command line `ps` didn't give, or what that one
   started: it may be a daemon to spare. It asks again at each look, then leaves it, says
   so, and the stop is no clean one. One it had held still goes on.

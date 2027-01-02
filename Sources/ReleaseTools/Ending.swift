@@ -159,6 +159,10 @@ final class Ending: @unchecked Sendable {
             while got < 0, errno == EINTR { got = waitpid(child, &status, 0) }
             return got
         }
+        // One that a terminal's Ctrl-C ended has often gone before this program is told of its own.
+        if got == child, lock.withLock({ heeded.contains(status & 0x7F) && state == .working }) {
+            for _ in 0..<25 where lock.withLock({ state == .working }) { usleep(20_000) }
+        }
         park()
         return got == child ? status : nil
     }

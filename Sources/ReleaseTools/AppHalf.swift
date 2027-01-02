@@ -207,7 +207,8 @@ final class AppHalf: @unchecked Sendable {
     }
 
     private func tell(_ words: [String]) throws {
-        var bytes = Bytes("\(words.count)\0".utf8)
+        // Empty words first, which a signal to the shell may cost it (rkah_take).
+        var bytes = Bytes("\0\0\0\(words.count)\0".utf8)
         for word in words {
             let whole = RawText.encode(word)
             // It would be taken for the end of the word.

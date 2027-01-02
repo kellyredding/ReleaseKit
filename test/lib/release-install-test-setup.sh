@@ -11,6 +11,20 @@ unset RKT_SKIP_INSTALL_TEST
 # Each make install-test logs the archive it was handed, its checksum, and
 # whether the stamp and a tag were there yet; RKT_INSTALL_EXTRA adds the
 # installer test's arguments a case gives it.
+#
+# The script that logs it, run by make with no shell in between, which starts
+# shasum and no other program: the tags are counted from git's own files.
+rkt_seen_install_test() {
+  local sum stamp=none tags=0 ref
+  sum="$(shasum -a 256 <"$RK_INSTALL_TEST_ARCHIVE")"
+  [ ! -f dist/.checked-commit ] || stamp="$(<dist/.checked-commit)"
+  for ref in .git/refs/tags/*; do [ ! -e "$ref" ] || tags=$((tags + 1)); done
+  [ ! -f .git/packed-refs ] || while read -r _ ref; do
+    case "$ref" in refs/tags/*) tags=$((tags + 1)) ;; esac
+  done <.git/packed-refs
+  echo "install test of $RK_INSTALL_TEST_ARCHIVE ${sum%% *} stamp:$stamp tags:$tags" >>"$RKT_HOOKS"
+}
+{ declare -f rkt_seen_install_test; echo rkt_seen_install_test; } >"$rkt_tmp/install-test-seen"
 export RKT_STAND_IN_CERT="$rkt_tmp/stand-in.der"
 printf '%s' "$RKT_CERT" >"$RKT_STAND_IN_CERT"
 # The install test alone gets HOME and TMPDIR resolved: its guard reads HOME's
@@ -23,7 +37,7 @@ printf '%s\n' '' \
   'install-test: spec-install-seen' \
   '.PHONY: spec-install-seen' \
   'spec-install-seen:' \
-  '	@echo "install test of $$RK_INSTALL_TEST_ARCHIVE $$(shasum -a 256 <"$$RK_INSTALL_TEST_ARCHIVE" | cut -c1-64) stamp:$$(cat dist/.checked-commit 2>/dev/null || echo none) tags:$$(git tag -l | wc -l | tr -d " ")" >>"$$RKT_HOOKS"' \
+  '	@/bin/bash ../install-test-seen' \
   >>"$app/Makefile"
 printf '%s\n' \
   'eval "rkt_seen_$(declare -f rk_build)"' \
@@ -32,17 +46,15 @@ printf '%s\n' \
 # As the release names it: TMPDIR ends in a slash, and cd leaves one of the two.
 archive="$(cd "$app" && pwd)/dist/$RKT_ASSET"
 
-# git is told not to look at what was changed, the two files above and FILEs, so
-# the app stays on the ready archive's commit and a release reuses it.
-# Usage: unseen_by_git FILE...
-unseen_by_git() { rkt_git -C "$app" update-index --assume-unchanged "$@"; }
-
 # For a part about how the release runs the installer test, not about what that
 # test finds: a stand-in in the vendored one's place, behind the real make and
 # bin/install-test. The release's looks for private details and its fetch are
 # stood in for too, which other specs hold: each new setting of make's would
-# otherwise start every program of theirs again.
+# otherwise start every program of theirs again. So is its question about an
+# install-test target, of the Makefile as it is now: of any other, make is asked
+# (release-core-install-test-reuse-spec, "no install-test target").
 stand_in_installer() {
+  printf 'rkt_seen_makefile=%q\n' "$(<"$app/Makefile")" >>"$rkt_tmp/answers.given"
   rm -f "${app:?}/vendor/ReleaseKit/test/installer"
   # Through a link of the spec's own: one the app commits would name this
   # machine's home.
@@ -54,6 +66,12 @@ stand_in_installer() {
   cat >>"$rkt_tmp/answers.given" <<'EOF'
 bash() { case "$*" in *"check-disclosure.sh --"* | *"vendor-check.sh disclosure "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
 git() { case "$1" in fetch) ;; *) rkt_ask 0 git "$@" ;; esac; }
+env() {
+  case "$*" in
+    "-u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test") [[ "$(<Makefile)" == "$rkt_seen_makefile" ]] || rkt_ask 0 env "$@" ;;
+    *) rkt_ask 0 env "$@" ;;
+  esac
+}
 rkt_t="$(declare -f rkt_ask)"
 eval "rkt_asked_as_is ${rkt_t#rkt_ask }"
 rkt_ask() {
@@ -68,7 +86,14 @@ EOF
 # Usage: hooked PATTERN: how many lines of the hooks' log match PATTERN.
 hooked() { grep -cF -- "$1" "$RKT_HOOKS" || true; }
 # Usage: seen_first FIRST THEN: the hooks' log has a FIRST line before a THEN one.
-seen_first() { awk -v a="$1" -v b="$2" 'index($0, a) == 1 && !x { x = NR } index($0, b) == 1 && x { ok = 1 } END { exit !ok }' "$RKT_HOOKS"; }
+seen_first() {
+  local line first=""
+  while IFS= read -r line; do
+    case "$line" in "$1"*) first=1 ;; esac
+    [ -z "$first" ] || case "$line" in "$2"*) return 0 ;; esac
+  done <"$RKT_HOOKS"
+  return 1
+}
 # Usage: handed: how many install tests were handed the archive as it is now.
 handed() { hooked "install test of $archive $(shasum -a 256 <"$archive" | cut -c1-64) "; }
 # Nothing under the release's TMPDIR of the step's own once it has ended.

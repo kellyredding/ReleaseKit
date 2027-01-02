@@ -11,17 +11,24 @@
 # security and codesign are fakes and HOME is a sandbox, so no case can reach
 # GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-install-test-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 rkt_ready=1
+rkt_answer_looks=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 # shellcheck source=SCRIPTDIR/lib/release-install-test-setup.sh
 . "$here/lib/release-install-test-setup.sh"
-unseen_by_git Makefile bin/lib/app.sh
+# The release's question about an install-test target too, of the Makefile as it is
+# now: release-core-install-test-reuse-spec holds it real ("no install-test target").
+# shellcheck source=SCRIPTDIR/lib/release-stand-ins.sh
+. "$here/lib/release-stand-ins.sh"
+rkt_overlooked Makefile bin/lib/app.sh
 
 echo "release-core: the installer test of the release's own archive"
 

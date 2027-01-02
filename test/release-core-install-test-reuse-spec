@@ -12,7 +12,9 @@
 # and codesign are fakes and HOME is a sandbox, so no case can reach GitHub,
 # 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-install-test-reuse-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -23,7 +25,7 @@ rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-install-test-setup.sh
 . "$here/lib/release-install-test-setup.sh"
 stand_in_installer
-unseen_by_git Makefile bin/lib/app.sh vendor/ReleaseKit/test/installer
+rkt_overlooked Makefile bin/lib/app.sh vendor/ReleaseKit/test/installer
 
 echo "release-core: the installer test of a reused archive"
 
@@ -65,6 +67,8 @@ rkt_check "the specs' skip, under RK_SANDBOX: the reused archive verified, the s
 # the step runs all the same, and its failure stops the release before the
 # stamp, dated long ago here so a write of it would show, and the tag.
 touch -t 200001010000 "$app/dist/.checked-commit"
+# A file made since, which the stamp stays older than unless it is written.
+: >"$rkt_tmp/since-the-stamp-was-dated"
 : >"$RKT_HOOKS"
 refuses "an install that fails" 1 \
   "bin/release: the app's installer test failed on the signed archive; nothing was tagged or published. Fix it, then release again." \
@@ -76,7 +80,8 @@ rkt_check "an install that fails: its log shown, the installer test's FAIL in it
   eval 'rkt_says "--- make install-test failed on the signed archive; its log, $rkt_tmp/tmp/sample-tool-release-install-test." && rkt_says "FAIL  "'
 rkt_check "an install that fails: the line says neither a hook's name nor a status" \
   eval '! grep "^bin/release: " "$rkt_tmp/out" | grep -qE "rk_|exit [0-9]|status"'
-rkt_check "an install that fails: the stamp not written" test "$(stat -f %Sm -t %Y "$app/dist/.checked-commit")" = 2000
+rkt_check "an install that fails: the stamp not written" \
+  eval 'test -f "$app/dist/.checked-commit" && test "$app/dist/.checked-commit" -ot "$rkt_tmp/since-the-stamp-was-dated"'
 rkt_check "an install that fails: no tag when it ran, nor after" \
   eval 'test "$(hooked " tags:0")" = 1 && test -z "$(git -C "$app" tag -l)"'
 

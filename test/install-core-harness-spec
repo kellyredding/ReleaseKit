@@ -211,6 +211,13 @@ pin_installs "$install_sh" "$rkt_tmp/real-codesign.sh"
 rkt_check "...signed otherwise (ad hoc), by the real codesign: refused before anything is installed, naming the recorded pin" \
   eval 'test "$rkt_status" = 1 && test ! -e "$rkt_tmp/home-pin/.example-tool" \
     && rkt_says "bin/example-tool in example-tool-darwin-arm64.tar.gz is signed by a certificate whose SHA-1 is unreadable (signed ad hoc?), not the one its manifest records, $stand_in_pin; nothing was installed"'
+# Usage: work_left FOLDER: the names in it, of the working files the one above left
+work=""
+while IFS= read -r line; do case "$line" in "Working files kept for inspection: "*) work="${line#*: }" ;; esac; done <"$rkt_tmp/out"
+work_left() { (cd "$work/$1" 2>/dev/null && printf '%s|' *); }
+rkt_check "...its certificate checked in a folder of its own" \
+  test "$(work_left .)/$(work_left unpacked)/$(work_left certificates)" \
+    = "certificates|example-tool-darwin-arm64.tar.gz|rki-install.sh|unpacked|/example-tool|/1|"
 other_pin_sh="$rkt_tmp/other-pin.sh"
 assembled "$other_pin_sh" "RK_RELEASE_SHA1=\"$(printf '%040d' 0)\""
 pin_installs "$other_pin_sh" "$rkt_tmp/every-stand-ins.sh"

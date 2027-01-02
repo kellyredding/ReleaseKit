@@ -625,9 +625,11 @@ elif [[ -z "$rki_from" ]]; then
   rk_die "no checksum for $RK_ASSET; nothing was installed"
 fi
 
-tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work" || rk_die "could not unpack $RK_ASSET"
-rki_pkg="$rki_work/$RK_TOOL"
-[[ -f "$rki_pkg/manifest.json" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME"
+# Each certificate is checked in a folder of its own.
+mkdir "$rki_work/unpacked" "$rki_work/certificates" || rk_die "could not unpack $RK_ASSET"
+tar -xzf "$rki_work/$RK_ASSET" -C "$rki_work/unpacked" || rk_die "could not unpack $RK_ASSET"
+rki_pkg="$rki_work/unpacked/$RK_TOOL"
+[[ -f "$rki_pkg/manifest.json" && ! -L "$rki_pkg" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME"
 # Every binary and helper the installer names must be in the archive, a
 # release from before the app shipped a helper included.
 for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do
@@ -691,7 +693,7 @@ if [[ -n "$rki_pin" ]]; then
       [[ "$rki_shown" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] \
         || rk_die "$rki_code in $RK_ASSET is not signed by $RK_IDENTITY; nothing was installed"
     fi
-    mkdir -p "$rki_work/certificates/$rki_n"
+    mkdir "$rki_work/certificates/$rki_n" || rk_die "no certificate could be read from $rki_code in $RK_ASSET; nothing was installed"
     codesign -d --extract-certificates="$rki_work/certificates/$rki_n/cert" "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 || true
     rki_sha1="unreadable (signed ad hoc?)"
     if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then

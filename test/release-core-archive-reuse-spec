@@ -119,4 +119,24 @@ refuses "an archive holding a program install.app.sh doesn't name" 1 \
   "bin/release: the build made bin/sample-extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS" \
   "${changed[@]}" "${copying[@]}" bin/release --dry-run
 
+# --- An archive of an unfinished tree, or of another commit ---------------------
+
+# Usage: not_released NAME SED-EXPRESSION LINE: a release, no dry run, of the dry
+# run's archive with that one change in its manifest.
+not_released() {
+  untampered
+  tampered "$2"
+  : >"$RKT_HOOKS"
+  refuses "$1" 1 "$3" "${changed[@]}" "${copying[@]}" bin/release
+  rkt_check "$1: the whole line" grep -qxF "$3" "$rkt_tmp/out"
+  rkt_check "$1: nothing signed" eval '! grep -q "^key source" "$RKT_HOOKS"'
+  # What a release that went on would leave, so the next case starts without it.
+  untouched || { rm -f "$app/.git/refs/tags/v0.0.1" "$origin/refs/tags/v0.0.1" "$RKT_STATE/released"; : >"$rkt_tmp/logs/gh"; }
+}
+built="$(<"$app/.git/refs/heads/main")"
+not_released "a manifest built from a dirty tree" 's/"dirty": false/"dirty": true/' \
+  "bin/release: the archive was built from a dirty tree"
+not_released "a manifest built from another commit" 's/"commit": "[0-9a-f]\{12\}"/"commit": "0123456789ab"/' \
+  "bin/release: the archive was not built from ${built:0:12}; run with --fresh"
+
 rkt_done release-core-archive-reuse-spec

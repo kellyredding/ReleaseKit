@@ -136,16 +136,16 @@ rkt_run "$app" traced_make first
 rkt_check "macOS's make is 3.81" rkt_says "first ran, make 3.81"
 rkt_check "a recipe that needs a shell: its /bin/sh seen" eval 'ended 0 && rkt_says "+[/bin/sh] echo"'
 ran="$(<"$rkt_tmp/out")"
-# Whether that make traced no shell but its recipe's.
+# Whether that make traced no shell but its recipe's: the lines are counted as
+# they come, since a shell to read the Makefile may say what the recipe says.
 # shellcheck disable=SC2329 # run by rkt_check
 only_the_recipe_traced() {
-  local line
+  local line traced=""
   while IFS= read -r line; do
-    case "$line" in
-      "+[/bin/sh] echo 'first ran, make 3.81'" | "+[/bin/sh] true") ;;
-      *"[/bin/sh]"*) echo "        to read the Makefile for first: $line" >&2; return 1 ;;
-    esac
+    [[ "$line" != *"[/bin/sh]"* ]] || traced+="$line"$'\n'
   done <<<"$ran"
+  [ "$traced" = "+[/bin/sh] echo 'first ran, make 3.81'"$'\n'"+[/bin/sh] true"$'\n' ] \
+    || { echo "        traced as make read the Makefile for first and ran it: $traced" >&2; return 1; }
 }
 # -n for both goals at once: make reads the Makefile once whatever they are. With
 # scripts-lint among them it takes the way of a goal that lints, and the run above

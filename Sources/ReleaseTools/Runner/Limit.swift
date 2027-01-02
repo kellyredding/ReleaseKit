@@ -163,6 +163,34 @@ struct Limit {
 
     // MARK: - The guard
 
+    /// Looks every 2 seconds until the command has ended or is to stop (HEARD waits, and says how it was told
+    /// to close and whether the runner has gone), or it goes over its limit or is left alone. The limit is
+    /// by the clock, whether or not a look has an answer.
+    static func keep(_ closer: Closer, limit: Int?, system: System, heard: (Double) -> (how: Closer.How?, gone: Bool), over: () -> Void) {
+        let began = system.clock()
+        var looked = began
+        var said: (how: Closer.How?, gone: Bool) = (nil, false)
+        while said.how == nil, !said.gone, closer.state == .here {
+            var next = max(looked + 2 - system.clock(), 0)
+            if let limit {
+                let left = began + Double(limit) - system.clock()
+                if left <= 0 {
+                    // A slow look can hide that the command ended in time: a second more settles it.
+                    let until = system.clock() + 1
+                    while said.how == nil, system.clock() < until { said = heard(until - system.clock()) }
+                    if said.how == nil { over() }
+                    return
+                }
+                next = min(next, left)
+            }
+            said = heard(next)
+            if said.how == nil, said.gone || system.clock() - looked >= 2 {
+                looked = system.clock()
+                closer.look()
+            }
+        }
+    }
+
     /// The guard's own run. Words: the run's folder, the limit or "", the --running file or "", the runner's
     /// parent, the mark's descriptor, then each text to spare. It reads the runner at 212 and says it is up
     /// at 211.
@@ -208,34 +236,14 @@ struct Limit {
                 }
             }
         }
-        let began = system.clock()
-        var looked = began
-        while how == nil, !gone, closer.state == .here {
-            var next = max(looked + 2 - system.clock(), 0)
-            if let limit {
-                let left = began + Double(limit) - system.clock()
-                if left <= 0 {
-                    // A second more settles whether the command ended in time.
-                    let until = system.clock() + 1
-                    while how == nil, system.clock() < until {
-                        _ = events.wait(until - system.clock())
-                        hear()
-                    }
-                    if how == nil {
-                        FileManager.default.createFile(atPath: "\(dir)/over", contents: nil)
-                        say("the run went over its limit of \(limit) s, so it is stopped")
-                    }
-                    break
-                }
-                next = min(next, left)
-            }
-            let seen = events.wait(next)
+        keep(closer, limit: limit, system: system) { seconds in
+            let seen = events.wait(seconds)
             hear()
             if seen.ended.keys.contains(runner) { gone = true }
-            if how == nil, system.clock() - looked >= 2 || gone {
-                looked = system.clock()
-                closer.look()
-            }
+            return (how, gone)
+        } over: {
+            FileManager.default.createFile(atPath: "\(dir)/over", contents: nil)
+            say("the run went over its limit of \(limit ?? 0) s, so it is stopped")
         }
         if how == nil, closer.state == .alone { say("what started the run has gone, so it is stopped") }
         let clean = closer.close(how ?? .stop)

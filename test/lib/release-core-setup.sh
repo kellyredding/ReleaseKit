@@ -227,3 +227,6 @@ repack() {
 # A PATH with every fake but op.
 mkdir -p "$rkt_tmp/no-op"
 for tool in gh security codesign shellcheck; do ln -s "$fakebin/$tool" "$rkt_tmp/no-op/$tool"; done
+# git told not to look at FILE..., changed and never committed, so that the app
+# stays on the ready archive's commit. Usage: rkt_overlooked FILE...
+rkt_overlooked() { rkt_git -C "$app" update-index --assume-unchanged "$@"; }

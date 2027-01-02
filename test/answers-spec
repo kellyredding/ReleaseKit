@@ -1126,6 +1126,10 @@ rkt_check "with the looks answered, it ends well, and no look said it looked" \
 # "answered" above was this release, on the same ready app, without the setting.
 rkt_check "...and no look or fetch started, where the same release without it started a look" \
   eval '! grep -E "check-disclosure|vendor-check| fetch " "$top/looks.starts" >&2 && grep check-disclosure "$top/answered.starts" >/dev/null'
+echo "# more" >>"$app/releasekit.conf"
+rkt_check "a changed file of the app that git is told to overlook is no change to git" \
+  eval 'test -n "$(git -C "$app" status --porcelain -- releasekit.conf)" && rkt_overlooked releasekit.conf \
+    && test -z "$(git -C "$app" status --porcelain -- releasekit.conf)" && grep -qx "# more" "$app/releasekit.conf"'
 fi # takes dryrun
 rkt_check "a spec's last look at the keychains, its folder gone, asks nothing of the answers" \
   eval '(grep() { exit 70; }; rkt_exit_guard)'

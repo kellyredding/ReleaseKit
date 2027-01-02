@@ -82,7 +82,7 @@ for shell in "${rkt_shells[@]}"; do
   says "on the very first line" 1.2.3 'rki_manifest_field version "$1"' "$m"
 
   # macOS's bash takes seconds over each look at a long one, and ever longer as it grows.
-  long="$(printf '  "pad": "%0100d",\n' {1..100})"$'\n  "version": "1.2.3",'
+  long="$(printf '  "pad": "%0100d",\n' {1..40})"$'\n  "version": "1.2.3",'
   printf '{\n%s\n  "commit": "0123456789ab"\n}\n' "$long" >"$m"
   asked 'rki_manifest_field version "$1"' "$m"
   rkt_check "a long one: left to sed, which isn't to be found here" eval '[[ "$said" == *sed* && "$ended" != 0 ]]'

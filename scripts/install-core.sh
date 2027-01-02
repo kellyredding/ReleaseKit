@@ -330,7 +330,7 @@ rki_read_json() {
   rki_text=""
   if { IFS= read -r -d '' rki_text <"$1"; } 2>/dev/null; then return 1; fi
   rki_text=$'\n'"$rki_text"
-  [[ ${#rki_text} -le 8192 && "$rki_text" == *$'\n}\n' ]] && rki_plain "$rki_text"
+  [[ ${#rki_text} -le 4096 && "$rki_text" == *$'\n}\n' ]] && rki_plain "$rki_text"
 }
 # The value of FILE's first line that is `  "NAME": VALUE`, its quotes and comma
 # left out; nothing when no line is. Usage: rki_manifest_field NAME FILE
@@ -639,9 +639,14 @@ for rki_a in "$rki_pkg"/*.app; do
 done
 # Each bundle the manifest lists must be in the archive: one without it would
 # install the binaries and leave the app's bundle as it was.
-while IFS= read -r rki_a; do
+# A list that can't be read isn't an empty one, which would let that by.
+rki_listed="$(rki_manifest_bundles "$rki_pkg/manifest.json" && echo .)" && [[ "$rki_listed" == *. ]] \
+  || rk_die "$RK_ASSET's manifest couldn't be read; nothing was installed"
+while [[ "$rki_listed" == *$'\n'* ]]; do
+  rki_a="${rki_listed%%$'\n'*}"
+  rki_listed="${rki_listed#*$'\n'}"
   [[ -d "$rki_pkg/$rki_a" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no $rki_a, which its manifest lists)"
-done < <(rki_manifest_bundles "$rki_pkg/manifest.json")
+done
 
 # What the archive itself says it runs on, where it says: an archive may run on
 # less than this installer's own RK_ARCHS and RK_MIN_MACOS, checked above.

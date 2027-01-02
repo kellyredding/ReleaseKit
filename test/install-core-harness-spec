@@ -21,7 +21,8 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/install-in-shell.sh"
 install_core_full_setup
 older_copies_setup
-stand_in_pin="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+# One whose SHA-1 has each of a to f, which the installer makes capitals.
+stand_in_pin="$(printf 'a stand-in certificate of one' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
 # A manifest's own two fields of who signed it. Usage: says_pinned STAGE
 says_pinned() {
   local text
@@ -53,7 +54,7 @@ mkdir -p "$every"
 case "${ins_tool:-${0##*/}}" in
   codesign)
     for a in "$@"; do
-      case "$a" in --extract-certificates=*) printf 'the stand-in certificate' >"${a#--extract-certificates=}0" ;; esac
+      case "$a" in --extract-certificates=*) printf 'a stand-in certificate of one' >"${a#--extract-certificates=}0" ;; esac
     done
     case " $* " in *" -dv "*) echo "Authority=Example Release Signing" >&2 ;; esac
     exit 0 ;;

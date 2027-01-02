@@ -3,7 +3,7 @@
 # install-core-setup.sh for a spec of many installs: the same names, but each
 # installer runs with its tools as functions (in-shell.sh, and stand-ins in
 # fixtures/in-shell/install-tools.sh), so one starts next to nothing where it
-# started about fifty programs.It sources both, in place of the setup; each
+# started about fifty programs. It sources both, in place of the setup; each
 # installer is still a process of its own, under /bin/bash.
 
 # Without the // that a TMPDIR ending in a / leaves.

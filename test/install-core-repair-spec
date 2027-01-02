@@ -113,6 +113,9 @@ runnable_file() { cp /usr/bin/true "$1"; }
 instead "an empty folder" "$helper" "$else_there" mkdir
 instead "an empty folder" .example-tool/bin/example-tool "$else_there" mkdir
 instead "a folder an older --force moved the new file into" .example-tool/bin/example-tool "$else_there" older_force
+ready_alone() { mkdir "$1" && cp /usr/bin/true "$1/.${1##*/}.new"; }
+instead "a folder holding only the file made ready" .example-tool/bin/example-tool "$else_there" ready_alone
+instead "a folder holding only the file made ready" "$helper" "$else_there" ready_alone
 instead "a link to a folder" "$helper" "$else_there" ln -s "$theirs/folder"
 instead "a link to something that runs" .example-tool/bin/example-other "$else_there" ln -s "$theirs/runs"
 instead "a link to nothing" "$helper" missing ln -s "$theirs/nothing"

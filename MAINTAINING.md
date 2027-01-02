@@ -706,10 +706,11 @@ says how in its README commit.
   that manifest, so nothing else keeps one from repeating at every update.
 - The installer starts a program only for what bash can't do as well, since an
   install on a busy machine is mostly starts. Bash answers for a manifest only
-  when it has all of it and it is plain (`rki_read_json`): `read` ends alike at
-  a file's end and where it can't read on, and bash 3.2, bash 5 and `sed` differ
-  over bytes that aren't ASCII, so the tool still answers for any other, and
-  says what it can't read. Nothing is removed without a look first
+  when it has all of it, it is plain and it is at most 4 KB (`rki_read_json`):
+  `read` ends alike at a file's end and where it can't read on, bash 3.2, bash 5
+  and `sed` differ over bytes that aren't ASCII, and bash 3.2 takes seconds over
+  8 KB (MEASURED), so the tool still answers for any other, and says what it
+  can't read. Nothing is removed without a look first
   (`rki_nothing_at`), which a link to nothing passes as there, and a folder it
   can't look into as not known. `test/install-core-reads-spec` holds both.
 - What the installer checks leaves out whether an installed program's bytes

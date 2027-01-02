@@ -189,6 +189,20 @@ installs "$rkt_tmp/home-no-app" "$install_sh" "$no_app/example-tool-darwin-arm64
 rkt_check "an archive missing a bundle its manifest lists: refused, naming it, nothing installed" \
   eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" \
     && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no Example.app, which its manifest lists)"'
+# The same archive, its manifest holding a letter that leaves it to sed, which fails
+# at the list alone.
+text="$(<"$no_app/stage/example-tool/manifest.json")"
+printf '%s\n' "${text/\"dirty\": false,/\"dirty\": false,
+  \"note\": \"café\",}" >"$no_app/stage/example-tool/manifest.json"
+(cd "$no_app/stage" && COPYFILE_DISABLE=1 tar -czf "$no_app/example-tool-darwin-arm64.tar.gz" example-tool)
+{ cat "$ins_stand_ins"; echo 'sed() { case "$*" in *\{\"name\"*) return 4 ;; esac; rkt_real sed "$@"; }'; } >"$rkt_tmp/no-list.sh"
+was="$ins_stand_ins"
+ins_stand_ins="$rkt_tmp/no-list.sh"
+installs "$rkt_tmp/home-no-app" "$install_sh" "$no_app/example-tool-darwin-arm64.tar.gz"
+ins_stand_ins="$was"
+rkt_check "...its list of bundles can't be read: refused, never taken for none listed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" \
+    && rkt_says "install.sh: example-tool-darwin-arm64.tar.gz'"'"'s manifest couldn'"'"'t be read; nothing was installed"'
 rkt_check "an archive holding the bundle its manifest lists: installs (above, every full install)" \
   test -d "$rkt_tmp/home-full/Applications/Example.app"
 

@@ -13,8 +13,11 @@ while IFS= read -r nested_line; do
     *) printf '%s\n' "$nested_line" ;;
   esac
   if [[ "$nested_line" == *"Waiting for another"* ]]; then
-    kill "$nested_pid"
-    nested=waited
+    # A plain number above 1 alone: 0 is this run's whole group.
+    case "$nested_pid" in
+      '' | 0* | 1 | *[!0-9]* | ??????????*) nested="never said its number" ;;
+      *) kill "$nested_pid"; nested=waited ;;
+    esac
     break
   fi
 done < <(

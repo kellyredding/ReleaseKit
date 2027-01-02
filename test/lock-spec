@@ -155,7 +155,7 @@ typed_number() (
 rkt_check "a number read back, and a plain one: signalled" asked "-TERM 4242" rkt_kill TERM 4242
 rkt_check "...so noted, and as ps shows it: killed" asked "-KILL 4242" noted_number 4242
 rkt_check "...so left by a command at a terminal that is out of time: ended" asked "-TERM 4242" typed_number 4242
-for number in 1 0 01 "" word -1 +5 4294967295; do
+for number in 1 0 01 "" word -1 +5 4294967295 4294967296 4294967297; do
   rkt_check "\"$number\" read back: no signal" asked "" rkt_kill KILL "$number"
   rkt_check "...noted so, and as ps shows it: none" asked "" noted_number "$number"
   rkt_check "...left so by a command at a terminal that is out of time: none" asked "" typed_number "$number"
@@ -193,9 +193,24 @@ started_number() {
   text="$(<"$rkt_tmp/asked")"
   [ "${text// $own/}" = "STOP 4300"$'\n'"KILL 4300" ] || { sed 's/^/        asked: /' "$rkt_tmp/asked" >&2; return 1; }
 }
-for number in 1 0 01 "" word -1 +5 4294967295; do
+for number in 1 0 01 "" word -1 +5 4294967295 4294967296 4294967297; do
   rkt_check "what ends a hung command, ps naming \"$number\" as one it started: that left alone, and the one beside it ended" \
     started_number "$number"
+done
+# The stand-in run inside a run of the splitter, NUMBER what it says its own is as it
+# says it waits; under the kill that only writes down what it is asked, as above.
+# Usage: nested_number NUMBER
+nested_number() (
+  # shellcheck disable=SC2329 # what is sourced calls it
+  kill() { echo "$*" >>"$rkt_tmp/asked"; }
+  printf 'echo "the nested run is %s"\necho "Waiting for another"\n' "$1" >"$rkt_tmp/nest.sh"
+  RKT_BASH=/bin/bash RKT_NEST="$rkt_tmp/nest.sh"
+  # shellcheck source=SCRIPTDIR/fixtures/spec-split/nested
+  . "$here/fixtures/spec-split/nested" >/dev/null
+)
+rkt_check "a run inside a run that says it waits, and its number: ended" asked "4242" nested_number 4242
+for number in 1 0 01 "" word -1 +5 4294967295 4294967296 4294967297; do
+  rkt_check "...saying its number is \"$number\": no signal" asked "" nested_number "$number"
 done
 
 # How long rkt_await waits, by a clock the command moves on STEP seconds at its

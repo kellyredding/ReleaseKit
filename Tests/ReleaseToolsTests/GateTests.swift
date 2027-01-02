@@ -197,13 +197,17 @@ final class GateTests: ToolsTestCase {
         XCTAssertEqual(files, ["other"], "a full check's of it too, and no other gate's")
         // It failed: no later run, in whatever process, has them back.
         store.above = { [42: 0] }
-        XCTAssertNil(store.trusted("gate", now))
+        XCTAssertNil(store.trusted("gate", now, own: true))
         store.above = { [41: time(nil) + 60] }
-        XCTAssertNil(store.trusted("gate", now), "another process of that number, begun since")
-        // It asked of itself, and its record held, so it wasn't run.
+        XCTAssertNil(store.trusted("gate", now, own: true), "another process of that number, begun since")
+        // A part of it that asks of it, or of what it covers, is no answer: it may yet fail.
         store.above = { [41: 0] }
-        XCTAssertNil(store.trusted("gate", GateNow(at: at, kit: "v9 9", toolchain: toolchain)))
-        XCTAssertEqual(store.trusted("gate", now), commit)
+        XCTAssertNil(store.trusted("gate", now))
+        XCTAssertNil(store.trusted("syntax", now, own: true))
+        XCTAssertEqual(files, ["other"])
+        // It asked of itself, and its record held, so it wasn't run.
+        XCTAssertNil(store.trusted("gate", GateNow(at: at, kit: "v9 9", toolchain: toolchain), own: true))
+        XCTAssertEqual(store.trusted("gate", now, own: true), commit)
         XCTAssertEqual(files, ["gate", "gate+full", "other"])
         // It passed by itself: what the full check said still stands beside the new one.
         try store.begin(["gate"], at, process: 41)
@@ -324,7 +328,8 @@ final class GateTests: ToolsTestCase {
         XCTAssertEqual(store.records(at).count, 1)
         XCTAssertEqual(run(["--start", "gate"]).out, at.words + "\n")
         XCTAssertEqual(store.records(at).count, 0)
-        XCTAssertEqual(run(["--has", "gate"]), Outcome(status: 0), "its recipe asks, so it isn't run")
+        XCTAssertEqual(run(["--has", "gate"], ["RK_GATE_FOR": "syntax"]), Outcome(status: 1), "a part of it asks")
+        XCTAssertEqual(run(["--has", "gate"], ["RK_GATE_FOR": "gate"]), Outcome(status: 0), "its recipe asks, so it isn't run")
         XCTAssertEqual(run(["--begin", "gate", "other"]), Outcome(status: 0))
         XCTAssertEqual(store.records(at).count, 0)
         XCTAssertEqual(run(["--record", "-", "gate"]).status, 0)

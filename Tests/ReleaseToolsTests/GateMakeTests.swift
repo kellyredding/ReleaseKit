@@ -74,6 +74,12 @@ final class GateMakeTests: KitTestCase {
     flaky: syntax
     \t@[ -z "$$RKT_FAILS" ]
     \t@$(RK_GATE_PASSED)
+    .PHONY: asking asked
+    asking: asked
+    \t@[ -z "$$RKT_FAILS" ]
+    \t@$(RK_GATE_PASSED) asked
+    asked:
+    \t@$(RK_GATE_HAS) asked || echo "asked ran"
     """
 
     override func setUpWithError() throws {
@@ -121,6 +127,14 @@ final class GateMakeTests: KitTestCase {
         XCTAssertEqual(files, ["gate", "itself"])
         XCTAssertEqual(try make("flaky").status, 0)
         XCTAssertEqual(files, ["flaky", "gate", "itself"])
+        // A part of it that asks of a target it covers, or of it, is no answer for the whole: it may yet fail.
+        XCTAssertEqual(try make("asking").status, 0)
+        XCTAssertTrue(files.contains("asking"))
+        let failed = try make("asking", with: ["RKT_FAILS": "1"])
+        XCTAssertEqual(failed.status, 2)
+        XCTAssertTrue(failed.out.hasPrefix("asked ran\n"), failed.out)
+        XCTAssertEqual(files, ["flaky", "gate", "itself"])
+        XCTAssertEqual(try make("asked"), Outcome(status: 0, out: "asked ran\n"), "nor does a later run have it back")
     }
 
     func testAGateThatDidntPassAsWritten() throws {

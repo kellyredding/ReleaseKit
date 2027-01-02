@@ -143,10 +143,11 @@ struct GateStore {
     }
 
     /// The commit TARGET passed on, by a record that holds for it here and now: one it was written for, or one
-    /// that covers it. With FULL, only one a full check wrote.
-    func trusted(_ target: String, _ now: GateNow, since: Int = 0, full: Bool = false) -> String? {
-        // A check that asks of itself as it begins isn't run where its record holds, so that record stays.
-        keep(now.at) { $1.holds(target, now, since: since, full: full) }
+    /// that covers it. With FULL, only one a full check wrote. OWN, TARGET itself asks, as it begins: where its
+    /// record holds it isn't run, so that record stays. Any other that asks may be a part of what runs, whose
+    /// failure would then leave it there.
+    func trusted(_ target: String, _ now: GateNow, since: Int = 0, full: Bool = false, own: Bool = false) -> String? {
+        if own { keep(now.at) { ($0 == target || $0 == target + GateRecord.full) && $1.holds(target, now, since: since, full: full) } }
         return records(now.at).first { $0.record.holds(target, now, since: since, full: full) }?.record.at.commit
     }
 

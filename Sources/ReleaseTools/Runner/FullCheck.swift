@@ -153,8 +153,8 @@ struct FullCheck {
            let toolchain = RawText.decode(answer.out).trimmingCharacters(in: .newlines).nonEmpty {
             now = GateNow(at: tree, kit: GateNow.kit("\(vendored)/scripts"), toolchain: toolchain)
         }
-        let whole = now.flatMap { store.trusted("full-check", $0, since: since) } != nil
-        var plan = try Self.plan(asked, whole: whole) { gate in now.flatMap { store.trusted(gate, $0, since: since, full: true) } }
+        let whole = now.flatMap { store.trusted("full-check", $0, since: since, own: true) } != nil
+        var plan = try Self.plan(asked, whole: whole) { gate in now.flatMap { store.trusted(gate, $0, since: since, full: true, own: true) } }
         // Only once each has been asked about, and of each that runs. Left there, an earlier pass would clear a
         // release after this run had failed.
         if let tree {

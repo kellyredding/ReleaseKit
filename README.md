@@ -3666,8 +3666,10 @@ begins, so one that fails, or that Ctrl-C stops, leaves none.
   commit, where a kit before 0.10.0 kept its records, which no kit now reads.
 - **Taken away as the gate runs again:** a gate that is run by itself, or by a full
   check, takes its own record for that tree away as it begins, so a pass from before
-  never stays there after a failure. One that isn't run, because its record holds,
-  keeps it, and one that passes keeps what a full check said of it too.
+  never stays there after a failure. One that isn't run, because its own recipe asks
+  `$(RK_GATE_HAS)` of it and its record holds, keeps it, and one that passes keeps
+  what a full check said of it too. Any other target that asks while it runs is told
+  no, as it may be a part of what then fails.
 - **What it holds:** the gate, the tree's id, the full commit it ran on,
   whether it is trusted by tree or by commit, the kit
   (`vendor/ReleaseKit/VERSION`'s tag, or `main`, and commit), the targets it covers, when

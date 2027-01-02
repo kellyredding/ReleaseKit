@@ -84,7 +84,8 @@ struct GateCommand {
 
     private func has(_ target: String) -> Bool {
         guard let tree = clean, let toolchain else { return false }
-        return store.trusted(target, GateNow(at: tree, kit: GateNow.kit(scripts), toolchain: toolchain)) != nil
+        // RK_GATE_HAS says which target's recipe asks.
+        return store.trusted(target, GateNow(at: tree, kit: GateNow.kit(scripts), toolchain: toolchain), own: world.environment["RK_GATE_FOR"] == target) != nil
     }
 
     /// Records GATE, vouching for each it COVERED, when the tree is the clean tree make started on. It ran,

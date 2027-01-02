@@ -93,7 +93,7 @@ final class Package {
         world.folder = root
 
         // A release has held its commit to origin's already.
-        if caller.release == nil, try half.run("rk_checkout_current", ["bin/package", root, "package"], .answer) != 0 { throw Stop("") }
+        if caller.release == nil, !CheckoutCurrent.check(root, for: .package, who: "bin/package", release: values["RK_RELEASE_BRANCH"], world) { throw Stop("") }
         let began = try Checkout.read(world.git(root, [:]), or: "git couldn't say whether the working tree has changes; nothing was packaged or signed.")
         if let release = caller.release, began.commit != release.commit {
             throw Stop("the checkout is on commit \(began.commit.prefix(12)) now, not \(release.commit.prefix(12)), the one this release checked and was approved for, so nothing was packaged or signed. Release again with nothing else moving it.")
@@ -108,7 +108,9 @@ final class Package {
         let builtAt = ISO8601DateFormatter().string(from: Date())
         // Private packages are fetched with gh's sign-in, lent to this build alone; one without it goes on, and
         // bin/release has refused already.
-        guard try half.run("rk_git_credentials_from_gh", ["bin/package"], .answer) == 0 else { throw Stop("") }
+        let signIn = try Self.refusing(1) { try GitCredentials.lend(world) }
+        if let said = signIn.said { Self.complain("bin/package: \(said)") }
+        for (name, value) in signIn.lent { try half.set(name, value, exported: true) }
         Self.say("Packaging \(settings.name) \(version) (\(commit)\(began.isClean ? "" : ", uncommitted changes")), signing: \(sign.mode)")
 
         let built = try build(gates)

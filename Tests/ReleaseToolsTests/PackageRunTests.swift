@@ -531,21 +531,29 @@ final class PackageRunTests: KitTestCase {
     }
 
     /// An app's build and its job, each waiting for the other to begin, pass only side by side. And an old checkout, as
-    /// scripts/checkout-current.sh says of it, is refused before either, and asked about by no release's run or question.
+    /// CheckoutCurrent says of it, is refused before either, and asked about by no release's run or question.
     func testSideBySideAndFromAnOldCheckout() throws {
         let met = try packages("RK_PACKAGE_JOBS=smoke-build; during() { : >\"$R/building\"; until grep -q smoke-build \"$R/hooks\"; do sleep 0.05; done; }", ["--local", "--sign", "adhoc"], ["MEETS": "1"])
         XCTAssertEqual(met.status, 0, met.all)
 
-        let script = "\(app.root)/vendor/ReleaseKit/scripts/checkout-current.sh"
-        unlink(script)
-        try write(script, "rk_checkout_current() { did \"asked $1 $2 $3\"; echo 'bin/package: this is old code' >&2; return 1; }")
+        try app.git("init", "-q", "--bare", "\(folder)/origin")
+        try app.git("remote", "add", "origin", "\(folder)/origin")
+        try app.git("commit", "-q", "--allow-empty", "-m", "newer")
+        try app.git("push", "-q", "origin", "HEAD:main")
+        try app.git("reset", "-q", "--hard", "HEAD~1")
+        // Nothing is asked of a test, so the program, started by one, is told it is none.
+        let program = try write("\(folder)/no-test", "#!/bin/bash", "unset RK_SANDBOX", "exec '\(Self.built)' \"$@\"")
+        chmod(program, 0o755)
+        settings["RK_PROGRAM_STORE"] = try store(program, root: "\(app.root)/vendor/ReleaseKit")
+        let adhoc = ["--local", "--sign", "adhoc"], words = "bin/package: this checkout is 1 commit behind origin's main, so this would build old code; nothing was built."
         let old = try packages()
-        leavesNothing(old, 1, "bin/package: this is old code\n")
-        XCTAssertEqual(old.hooks, ["asked bin/package \(app.root) package"])
-        for words in [["--preflight"], ["--toolchain"], ["--help"], ["--xcode-components"]] { XCTAssertTrue(try packages("", words + ["--out", out]).hooks.isEmpty) }
+        leavesNothing(old, 1, words)
+        XCTAssertTrue(old.hooks.isEmpty)
+        XCTAssertEqual(try packages("RK_RELEASE_BRANCH=releases", adhoc).status, 0, read("run.err"))
+        for question in [["--preflight"], ["--toolchain"], ["--help"], ["--xcode-components"]] { XCTAssertEqual(try packages("", question + ["--out", out]).status, 0) }
         try write("\(folder)/case", source)
         wait(try start(["/bin/bash", "-c", "RK_RELEASE_RUN=\"$$ 0 \(try app.git("rev-parse", "HEAD"))\" '\(app.root)/bin/package' --out '\(out)'; exit"], settings.merging(release) { $1 }))
-        XCTAssertTrue(read("hooks").contains("told ") && !read("hooks").contains("asked"), read("run.err"))
+        XCTAssertTrue(read("hooks").contains("told ") && !read("run.err").contains(words), read("run.err"))
     }
 
     // MARK: - A gate's record

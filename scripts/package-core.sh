@@ -124,7 +124,7 @@
 # with the signing settings signing-env.sh lists. The package gates, the app's
 # builds, rk_build and releasekit-update run side by side, each a job with a log
 # of its own, rk_build's named build, all with gh's GitHub sign-in lent to git
-# (git-credentials.sh); rk_say prints a step's line, rk_run_logged NAME
+# for that build alone; rk_say prints a step's line, rk_run_logged NAME
 # COMMAND... keeps a step's output in a log shown only when it fails,
 # rk_gate_check NAME COMMAND... runs a check inside rk_build that a gate's record
 # of NAME stands in for, and writes one when it passes on a clean commit, and
@@ -144,14 +144,8 @@ RK_ROOT="${RK_ROOT:-$(cd "$rkp_bin/.." && pwd)}"
 . "$rkp_dir/program.sh"
 # shellcheck source=SCRIPTDIR/app-half.sh
 . "$rkp_dir/app-half.sh"
-# shellcheck source=SCRIPTDIR/settings.sh
-. "$rkp_dir/settings.sh"
-# shellcheck source=SCRIPTDIR/git-credentials.sh
-. "$rkp_dir/git-credentials.sh"
 # shellcheck source=SCRIPTDIR/side-by-side.sh
 . "$rkp_dir/side-by-side.sh"
-# shellcheck source=SCRIPTDIR/checkout-current.sh
-. "$rkp_dir/checkout-current.sh"
 
 # --- What the app's hooks may call --------------------------------------------
 

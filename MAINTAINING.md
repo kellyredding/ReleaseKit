@@ -286,11 +286,10 @@ cases would fail every time.
   lines added to the app's half. `WholeAppTests` takes the sample app all the way with
   nothing stood in for but `gh`, and `XcodeAppTests` holds the made-up Xcode to the real
   one: a case about what a real tool does goes there.
-- **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
-  make file, its scripts links to the kit's, nothing vendored or compiled.
-  `FullCheckTests`, over such an app of its own, shows what make refuses and what a
-  full check records, with real makes, as `GateMakeTests` and `GateTests` do for a
-  gate's record.
+- **What make tells a gate:** `FullCheckTests`, over a small app with the shared make
+  file, its scripts links to the kit's, nothing vendored or compiled, shows what make
+  refuses and what a full check records, with real makes, as `GateMakeTests` and
+  `GateTests` do for a gate's record.
 - **A program a spec stopped partway would leave running** is started by
   `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
   all of it: a wait in it may be ten minutes long.

@@ -30,11 +30,6 @@ extension Command {
         },
         Command(name: "wiring-check", run: WiringCheck.command),
         Command(name: "device-push", run: DevicePush.command),
-        // WHO ROOT package|push RELEASE-BRANCH, for the core that is still shell.
-        Command(name: "checkout-current") { arguments, world in
-            guard arguments.count == 4 else { return 2 }
-            return CheckoutCurrent.check(arguments[1], for: arguments[2] == "push" ? .push : .package, who: arguments[0], release: arguments[3], world) ? 0 : 1
-        },
         // One hook of an app's own by itself, and rk_after_it as its clean-up.
         Command(name: "hook") { arguments, world in
             AppHalf.command("hook", world) { half in

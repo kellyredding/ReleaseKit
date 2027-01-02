@@ -3115,7 +3115,10 @@ reuse. In order, a release:
 An app's checks, and the builds a package waits on, can run at once rather
 than one after another. Each job runs in a process group of its own, with its
 output in a log of its own, so no two jobs' output mixes, as it would under
-`make -j`: macOS's `make` 3.81 has no `--output-sync`.
+`make -j`: macOS's `make` 3.81 has no `--output-sync`. The runner, and what
+`bin/test-limit`, `bin/two-stage`, `bin/full-check`, `bin/spec-split` and
+`make releasekit-canary` do, is ReleaseKit's own program, which Swift builds
+once on each machine, the first time it is asked for.
 
 **From a Makefile,** `vendor/ReleaseKit/bin/side-by-side [--stop-on-failure]
 TARGET...` runs `make TARGET` for every target at once, in the folder it is
@@ -3236,7 +3239,7 @@ to delete (`Build/Intermediates.noindex/XCBuildData`), and deletes nothing.
 With every job passing, the last line is
 `4 jobs passed side by side in 38 s`; after a stop it adds
 `; stopped: NAMES` before the logs, and `; left running: NAMES` for any it
-couldn't safely kill, as can happen where `/usr/bin/perl` fails.
+couldn't safely kill, as can happen where macOS won't say whose a number is.
 
 ### A script that cleans up after itself
 
@@ -3425,13 +3428,13 @@ full check: PASSED
   kept, and 2 when it can't run. An interrupt ends it by that signal, with no
   last line.
 
-It needs `bin/test-limit` and `scripts/side-by-side.sh` beside it, and nothing
-to install.
+It needs ReleaseKit's program beside it (`scripts/program.sh`, `Package.swift`
+and `Sources/`), and nothing to install but Swift.
 
 ### Ending a run with all it started
 
 `vendor/ReleaseKit/bin/test-limit` runs a command, for so long at most, and ends
-everything it started. It stands by itself, one file with nothing beside it:
+everything it started:
 
 ```text
 test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]...

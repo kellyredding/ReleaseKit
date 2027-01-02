@@ -303,9 +303,9 @@ cases would fail every time.
   only they show.
 - **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
   make file, its scripts links to the kit's, nothing vendored or compiled.
-  `test/full-check-spec` shows each kind of thing make passes on with one real make
-  there, and asks the scripts' own functions for every other spelling, as `GateMakeTests`
-  and `GateTests` do for a gate's record. So a new option or setting needs a line, not a make.
+  `FullCheckTests`, over such an app of its own, shows what make refuses and what a
+  full check records, with real makes, as `GateMakeTests` and `GateTests` do for a
+  gate's record.
 - **A program a spec stopped partway would leave running** is started by
   `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
   all of it: a wait in it may be ten minutes long.
@@ -325,11 +325,12 @@ cases would fail every time.
   key is needed, to the real ones. A signal to a process group, and what a bash hands
   on in its environment, need a bash started anew, so those cases keep one, held
   to the same refusals by `test/lib/own-process.sh`.
-- **The spec splitter run so:** `test/lib/spec-split-setup.sh` runs `bin/spec-split` in
-  a fork too, with crystal, make and the spec program as functions, and in a bash of its
-  own for a signal, the lock and one process. `test/spec-split-spec` holds that to one
-  run with every tool real, word for word. A new half or option of the splitter's is
-  tried in the fork first (`split`), and in the whole run where a real program decides.
+- **The runner's and the limit's tests** are in `Tests/ReleaseToolsTests`, each over
+  one of two things: a made-up system (`Machine`), whose processes are numbers macOS
+  never hands out and whose signals are only written down, for whatever may never be
+  signalled; or real runs of the program the tests built (`KitTestCase`), which record
+  every process they start. `bin/spec-split`'s run the stand-ins in
+  `test/fixtures/spec-split`.
 - **A vendoring in a fork of the spec:** `test/lib/vendor-in-fork.sh` runs
   `bin/vendor`, and the `bin/check` and `bin/assemble` it writes, the same way, each
   script they start in a fork as new again, so a vendoring starts nothing where it
@@ -787,145 +788,57 @@ says how in its README commit.
   `bin/` file (and anything else added after the first tags) only from a tag
   that has it, since `git archive` refuses a path a tag lacks, and an app may
   vendor a tag older than it.
-- `side-by-side.sh` runs each job's `rk_job` bare in a subshell under `set -e`,
-  like every hook, but its caller can still undo that: called in an `if`, `||`
-  or `&&`, bash ignores `set -e` in all the call runs, a job's subshell and
-  its own `set -e` included. So `rk_side_by_side` probes for it first and
-  refuses. The probe is a background subshell, as a job is: MEASURED
-  (`/bin/bash` 3.2), the ignoring carries into a background subshell but not
-  into a `$(…)`, where the probe would always pass; bash 5.3 carries it into
-  both. Its own locals and helpers' all start with `rk_sbs_`, so `rk_job`
-  sees the caller's variables.
-- Each job is forked with job control on (`set -m`) for that fork alone, which
-  makes it a process group holding everything it starts (MEASURED, `/bin/bash`
-  3.2 and bash 5.3, a background subshell and a sleep it started alike), so a
-  stop's `TERM` and `KILL` to the group reach them all. Left on, all else the
-  runner starts would be a group of its own too. The forked job's shell keeps
-  the flag on (MEASURED, `/bin/bash` 3.2 and bash 5.3), so `rk_sbs_run` turns
-  it off first: otherwise a run nested in the job takes it for the caller's
-  own, leaves job control on, and each command the job runs after it lands in
-  a group of its own that the outer stop never signals.
-  `test/side-by-side-waits-spec` holds a job that runs a nested run, then a long
-  command, to that stop. A job in its own group never hears the terminal's
-  Ctrl-C; the runner's trap stops it. Under heavy load
-  the forked child sometimes can't set its process group and bash says so on
-  stderr, though the job still lands in a group of its own (MEASURED, 3 in
-  2000 forks beside 48 CPU burners): so the fork's stderr is `/dev/null`, the
-  job's own handed back through fd 9, and only while the caller holds no fd 9,
-  whose jobs would otherwise lose it.
-- While two or more jobs run, one perl looks at them, not the runner's shell, which
-  reads its pipe and looks only at a line. A `sleep` for each look was 2 to 3
-  programs a second in every loop that waits, and the shell looking ten times a
-  second instead cost it twice the processor time the sleeps had (MEASURED, 30 s
-  on 8 jobs and on 30). The perl has the jobs' numbers alone, which can be
-  another's as soon as a job ends, so the shell looks once a second all the same,
-  by each job's status file. It ends by itself and is never signalled: its number
-  could be another's too. The shell's `read` has no `-t`: MEASURED (`/bin/bash` 3.2
-  and bash 5.3), its alarm goes off inside a trap that runs during it, so a Ctrl-C's
-  stop was cut short and its jobs ran on; and bash 5.3 collected no finished job
-  during one, so that `kill 0` still found it. A perl that ends gives the end of the
-  file, at once, and sleeps take its place. The runner's trap
-  leaves its pipe open, as it can run during the `read`: MEASURED (`/bin/bash` 3.2,
-  a trap that closed it, then read a file in a loop), bash said on stderr that the
-  descriptor was bad. One gap is left: a perl held still, by a `STOP` to it alone,
-  hides each job's end for as long as it is held. A stop or a time limit still ends
-  the run, though bash 5.3 can then miss a first signal that lands just as the
-  `read` begins, never a second (MEASURED).
-- On an interrupt the runner stops every job with no second signal cutting
-  the stop short, puts the caller's traps back, and then, with no trap of the
-  caller's for that signal, sends it to its own shell, so the caller ends by
-  the signal itself, as it would have without the runner, not by a status. With
-  a trap of the caller's, it runs that trap itself: MEASURED (`/bin/bash`
-  3.2), the signal sent with the caller's trap back never ran that trap.
-  `test/side-by-side-waits-spec` holds each, and checks that no
-  process a job started outlives a run by the pids the jobs record. The stops that
-  take a `KILL` are `test/side-by-side-stops-spec`'s. Those two and
-  `test/side-by-side-spec` look at files by the shell itself and wait by one program
-  each (`test/lib/side-by-side-setup.sh`): with a `grep` and a `sleep` for each look,
-  one spec took longer than the whole check may.
-- The caller's traps the runner puts back are read with `trap -p` alone, then
-  stripped of the runner's own (`rk_sbs_interrupt`): MEASURED (bash 5.3), a
-  subshell's `trap -p` shows its parent's traps until it sets one, so a run
-  nested in a job took the outer run's for its caller's and ran its own
-  interrupt again until the outer stop killed it; and bash 3.2 shows no traps
-  in a pipeline's subshell, so piping `trap -p` itself would lose the
-  caller's. A stop's grace is bounded by `SECONDS` as well as by its count of
-  polls, whichever comes first: a poll on a busy machine takes far longer
-  than its sleep, and the count alone once stretched 10 s past 20, while a
-  stand-in `sleep` that returns at once still ends the wait by the count.
-- A stop's grace is 2 s, short of the 5 a landing tool gives its checks. A stop
-  sends `TERM` to each job's group, then, once those are gone or the grace is up,
-  `KILL` to any still there, and last to the groups of a nested run's jobs. Such
-  a tool kills what is left of the runner's own group, and no job is in it, so a
-  runner killed first leaves running a job right under it that ignores `TERM`.
-  Nothing measured needed a longer grace. MEASURED (macOS 26.6, with 48 CPU
-  burners on 16 cores and without), a group sent `TERM` was gone within 0.4 s for
-  a cold `swift build` and a cold `xcodebuild`, 0.5 for `gradle --no-daemon`, 0.1
-  for `crystal build`; a signing's cleanup took 0.3, and no signing with a real
-  key is a job. How long the whole stop takes depends on how busy the machine is:
-  a runner ended before its `KILL`s can still leave such a job running, and a
-  nested run's, and a longer grace leaves less room.
-- `KILL` goes to the groups of a run nested in a job too: with the outer run's
-  grace up first, the nested runner died before it had stopped its own jobs,
-  and they ran on. The nested run says which they are, in a file each run around
-  it keeps for its job (`RK_SIDE_BY_SIDE_GROUPS`), read by one perl only once the
-  outer run's own jobs are killed: read before, it missed the jobs of a run that
-  one ignoring `TERM` started in between. They are never worked out from `ps`: a
-  group under a job may be a process that left the job's on purpose, such as the
-  one a test tool keeps to put right what a `KILL` of it leaves (MEASURED: read
-  from `ps`, it was killed every time, 12 in 12, and its folder left), and a
-  `TERM` ends the shells that lead from one run to the next, so a second stop
-  can't find them. A job's group is noted again as it ends, since its number may
-  be another process's by then, and that one line clears it however often it was
-  noted as started: a stop just after a fork notes it twice.
-- No stop signals a number that may be another program's: bash frees a job's as it
-  ends, waited for or not. So a signal to a group is one perl's
-  (`rk_sbs_perl`), which first asks macOS, in the same step, when the process of
-  that number started: one that started after the job was forked, or after a nested
-  run's note, isn't the job. A stop starts one perl for the `TERM` and one for the
-  `KILL`, if any is left for it, however many jobs there are, and one more for a nested
-  run's groups, where one left notes. A job that is never stopped costs none: the second
-  it was forked in is the shell's own `SECONDS`, which the perl counts back from its own
-  clock. The shell's `kill` is used for signal 0, for its own shell, and where that perl
-  fails: then for the group of a job `jobs -rp` still lists, which bash hasn't reaped, so
-  its number is no one else's, and for the `KILL` of a group whose job's shell has ended,
-  only where that same stop sent it `TERM`, every look since found it there, no process has
-  its number and it answers `kill -0` still. A number is given out again only once no
-  process and no group has it, so a process with it means the group is a stranger's, and
-  XNU's `forkproc` hands them out in turn, so all of them would have to go by between two
-  looks. A job that holds a nested run, by its `NAME.groups`, gets no such `KILL`, which
-  can end that run before it has sent its own jobs theirs: MEASURED by review, 10 stops
-  in 20 left a nested job running, and none without it. Any other group still there is
-  left running and said to be, never stopped, as when an interrupt starts a second stop:
-  it sends that group no `TERM` of its own. That `kill` counts toward what a guard on an
-  agent's shell lets a script end, 20 groups unless `kill_limit` says more, so a run that
-  comes to use it adds, once, the jobs it started and recorded as it did: nothing looked
-  up at the stop, which, wrong, would raise the guard to fit itself.
-  Nothing but a plain whole number above 1, of nine digits at most, gets any signal
-  (`rk_sbs_number`, and `rkl_number` in `bin/test-limit`): `kill` takes 0 for the
-  caller's own group, and the group 1, `01` too, for every process there is, and a number
-  too large for 32 bits, 4294967297 say, can be cut down to either. A group that a look
-  finds gone is never signalled again in that run, by a second stop either. A nested run
-  that was killed never notes its jobs' ends, so each start is noted with its time. That
-  the run itself began earlier would prove nothing, since a number used again is used
-  again during the run. A group whose first process has ended has no start to ask for,
-  and gets the `KILL`, as a job's leftovers must: a number used again by a group whose
-  own first process has ended too is the one gap left. Only "no such process" says it has
-  ended. macOS refuses to answer for one that runs as root, a set-user-ID program such as
-  `top`, and a group it refuses to answer for is left. A note with no time, `date` having
-  failed, gets none: a leftover costs less than somebody else's work.
-- An interrupt that comes before the first fork finds the finished probe's number in
-  `$!`, so a stop adds the last fork's only once `$!` has changed. Should its caller go
-  on, the fork that follows runs no job: the child looks for the interrupt itself, as
-  one can come between any look of the runner's and the fork.
-- A nested run's grace is never made shorter to have it done first, which would
-  need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU
-  burners on 16 cores), the innermost's second took more than 2.4 by the time it
-  was up, and the run above killed it first, its job left running, in 6 stops of
-  80. By the file, none was in 653. `bin/spec-split` is the exception, giving its
-  dry run and processes none as another runner's job, since it has a folder to
-  remove before that runner's `KILL`; the file still names its jobs, should that
-  `KILL` beat its own.
+- **The runner is `SideBySide`** (`Sources/ReleaseTools/Runner`), and other Swift hands
+  it commands: jobs, how many at once (`atOnce`), whether a first failure stops the
+  rest (`stopOnFailure`) and the grace. Each command is spawned as the first process
+  of a group of its own, and is waited for, so its number is its own until then.
+  `scripts/side-by-side.sh` stays only for an app's hook, whose jobs are functions of
+  its shell's: the shell forks them and the runner watches, stops and reports them.
+- `rk_side_by_side` is called bare: in an `if`, `||` or `&&`, bash ignores `set -e`
+  in all the call runs, a job's subshell and its own `set -e` included, so it probes
+  for that first and refuses. The probe is a background subshell, as a job is:
+  MEASURED (`/bin/bash` 3.2), the ignoring carries into a background subshell but not
+  into a `$(…)`. Each job is forked with job control on for that fork alone, and turns
+  it off again, or a run nested in it would leave it on and each later command of the
+  job would be in a group of its own. A job begins only once it reads a byte of the
+  runner's pipe, which is written when each is watched: how one ends is lost on
+  whoever looks later. The shell signals nothing itself: it asks by a file, and only
+  where the runner has died does it `KILL` the groups of the jobs `jobs -rp` still
+  lists, adding their count to `kill_limit`.
+- The caller's traps it puts back are read with `trap -p` alone, then stripped of its
+  own: MEASURED (bash 5.3), a subshell's `trap -p` shows its parent's traps until it
+  sets one, and bash 3.2 shows none in a pipeline's subshell. With no trap of the
+  caller's for an interrupt's signal the shell sends it to itself; with one it runs
+  that trap, which bash 3.2 never ran for the signal sent with the trap back.
+- A stop's grace is 2 s, short of the 5 a landing tool gives its checks, and is kept
+  by a clock that only goes on. A stop sends `TERM` to each job's group, then, once
+  those are gone or the grace is up, `KILL` to any still there, and last to the groups
+  of a nested run's jobs. Nothing measured needed a longer grace. MEASURED (macOS
+  26.6, with 48 CPU burners on 16 cores and without), a group sent `TERM` was gone
+  within 0.4 s for a cold `swift build` and a cold `xcodebuild`, 0.5 for `gradle
+  --no-daemon`, 0.1 for `crystal build`.
+- `KILL` goes to the groups of a run nested in a job too: with the outer run's grace up
+  first, the nested runner died before it had stopped its own jobs. The nested run says
+  which they are, in a file each run around it keeps for its job
+  (`RK_SIDE_BY_SIDE_GROUPS`), read only once the outer run's own jobs are killed. They
+  are never worked out from the process table: a group under a job may be a process
+  that left the job's on purpose, such as the one a test tool keeps to put right what a
+  `KILL` of it leaves (MEASURED: taken from the table, it was killed every time, 12 in
+  12). A nested run's grace is never made shorter instead: MEASURED, that left its job
+  running in 6 stops of 80, and by the file none in 653. `bin/spec-split` gives its dry
+  run and processes none as another runner's job, since it has a folder to remove
+  before that runner's `KILL`.
+- **Every signal is `Signals`'**, which asks about the number again right before: a
+  process gets one only while it is the one that started when it was seen, a group only
+  while no later process has its number, and never the caller's own group. Only a plain
+  number above 1, of nine digits at most, gets any: `kill` takes 0 for the caller's own
+  group and 1 for every process there is. What the system won't tell of is left running
+  and named. A group whose first process has ended gets the `KILL`, as a job's leftovers
+  must: a number used again by a group whose own first process has ended too is the one
+  gap left. A nested run that was killed never notes its jobs' ends, so each start is
+  noted with its time, and a note with none gets no signal.
+- `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
+  run, and a build saves the environment it is given.
 - `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
   run, and a build saves the environment it is given.
 - A gate's record is written by the gate's own last line and nothing else
@@ -1061,12 +974,12 @@ says how in its README commit.
   `bin/package` for a run inside `rk_after_build`, or `rk_build` in one that
   still builds there, is saved first and put back inside the `build` job and
   after the run. `bin/release` does the same around its gates' run.
-- `bin/full-check` becomes `bin/two-stage` by `exec`, having made no file, so it has
-  nothing to clean up and no signal of the run's to hand on. `two-stage` calls it back
-  (`--passed`, `full-check --record`) before it prints its lines, so that how the run
-  ended stays the last thing said. What passed is the runner's own answer, written by
-  the side that ran the tests once it has one for every job, never the status beside a
-  job's log, which a job that answers a stop with 0 writes too.
+- `bin/full-check` runs two-stage in its own process (`FullCheck`), having made no file.
+  Two-stage calls it back (`--passed`, `full-check --record`) before it prints its
+  lines, so that how the run ended stays the last thing said. What passed is the
+  runner's own answer, written by the side that ran the tests once it has one for every
+  job, never the status beside a job's log, which a job that answers a stop with 0
+  writes too.
 - A run stopped at its limit records nothing, not even a gate whose every job had
   passed: run twice, each run would vouch for a half, and the whole be over its 300 s.
   For the same reason `bin/full-check` trusts only a record a full check wrote, and
@@ -1081,10 +994,8 @@ says how in its README commit.
   gate's. `bin/full-check` takes that record away as it begins, or an older pass would
   clear a release after a failure, and only once it has asked whether it was there, or no
   gate would ever be left out.
-- An answer read through a `$(…)` is never taken for a pass when it is empty: MEASURED
-  (`/bin/bash` 3.2), a bash with no pipe to open for one gives nothing and goes on. So
-  what a job's tests came to always holds a line, what the counted ones showed ends with
-  one, and the two calls that write a record say how they went to a file.
+- What a job's tests came to that can't be read is a failed test, never a pass: a job
+  always comes to a line.
 - The lists are read by the make that runs the gate, so what that make was told may have
   changed them (`-e`, a variable), though no job of the run sees it: `two-stage` takes
   `MAKEFLAGS` off. So `bin/full-check` asks `gate-record --why` while `MAKEFLAGS` still
@@ -1097,7 +1008,7 @@ says how in its README commit.
   first to compile `update-forward.cr` or `spec-times.cr`. The second leans on
   parts of Crystal's spec library it doesn't publish (a formatter, and a
   group's parent and description), so run it on a new Crystal before an app
-  takes one. `test/spec-split-spec`
+  takes one. `SpecSplitTests`
   drives it with a stand-in `crystal` on `PATH` and a stand-in spec binary
   that takes Crystal's `--dry-run`, `--junit_output` and `--location` and
   writes its report as Crystal does, so a change to what the splitter reads
@@ -1105,23 +1016,13 @@ says how in its README commit.
   changes the stand-in in the same commit. It reads each attribute of a
   report's `testcase` on its own, never in an order, and takes a file's
   path as Crystal writes it, from the folder's real path. Its builds, its dry
-  run and its processes run through `rk_side_by_side`, so an interrupt stops
-  every one of them: a dry run in the foreground outlived a TERM or a HUP sent
-  to the splitter alone (MEASURED, `/bin/bash` 3.2 and bash 5.3, with the
-  stand-in and with Crystal). The runner's own lines for the dry run and the
-  processes go to a file rather than the terminal, its report saying each
-  one's, so its trap for INT, TERM and HUP shows the runner's line for an
-  interrupt from there, on stderr. That trap is the splitter's own, which the
-  runner runs once every job has stopped: it removes the run's folder, then
-  sends the signal again with no trap for it. MEASURED (both bashes, both
-  again): without it, the runner sent a TERM or a HUP again with the default
-  back, and the shell ended without its EXIT trap, leaving the folder. As a job
-  of another runner, that one KILLs the splitter its grace after its TERM, so
-  the splitter's own processes get none then (MEASURED: with as long a grace,
-  one that outlived its TERM left the folder every time), and the folder is
-  removed in a process group of its own (MEASURED: behind a guard in front of
-  `rm`, on a busy host, what was left of the grace was too short). A stop's
-  clean-up that takes a program can't count on that grace. A KILL can still beat
+  run and its processes run through the runner, so an interrupt stops every one
+  of them. The runner's own lines for the dry run and the processes go to a
+  file rather than the terminal, its report saying each one's, and the line for
+  an interrupt is shown from there, on stderr. As a job of another runner, that
+  one KILLs the splitter its grace after its TERM, so the splitter's own
+  processes get none then, and the run's folder is removed by a program in a
+  process group of its own. A KILL can still beat
   the removal, so the next run removes the folder the build folder's record
   names, where the folder's owner file holds the record's token and the device
   and inode of the lock file this run holds, read from its descriptor. That
@@ -1140,16 +1041,17 @@ says how in its README commit.
   the kit's caches, and are rewritten by rename, from a clean run alone.
 - `bin/two-stage` is the one printer of the `full check:` lines, which
   projects outside this repository are told to the letter: a change to a
-  word is a change to them all. It needs only `bin/test-limit` and
-  `scripts/side-by-side.sh`, and `test/two-stage-spec` runs it from a folder
-  holding no more. It reads what ran from files, since a stopped run leaves
-  nothing else, and its 300 seconds have no setting: a limit a project could
-  raise would not be one.
+  word is a change to them all. It reads what ran from files, since a stopped
+  run leaves nothing else, and its 300 seconds have no setting: a limit a
+  project could raise would not be one.
 - `bin/test-limit` ends a process only on a proof, asked for again just before
   it is ended, since a wrong kill costs someone else their work and a missed one
-  only a leftover. A new way to find a run's processes is one more such proof,
-  never a name or a command line. Its spec holds a case for each, and cases for
-  numbers that are used again.
+  only a leftover. A new way to find a run's processes is one more such proof
+  (`Tracker`), never a name or a command line. `TrackerTests` holds a case for
+  each, and cases for numbers that are used again, over made-up tables alone.
+  Three processes make a run: the guard starts first, and the command never
+  without one; whichever of the two others ends, the guard or `test-limit`
+  ends the run.
 - A parent is the weakest of those proofs, since a table can name a wrong one, and is
   there for daemons: OBSERVED, Gradle's closes every file and begins a session of its
   own, which its workers and Kotlin's daemon are in, so nothing else tells whose they
@@ -1166,32 +1068,25 @@ says how in its README commit.
   at once and left a helper with every file closed then left it running each time, 10 runs in
   10, where none is left now. Nothing a look has tells that helper from the stranger's
   process.
-- Nor does `bin/test-limit` end one whose command line `ps` didn't give, or what that one
-  started: it may be a daemon to spare. It asks again at each look, then leaves it, says
-  so, and the stop is no clean one. One it had held still goes on.
+- Nor does `bin/test-limit` end one whose command line the system doesn't give, or what
+  that one started: it may be a daemon to spare. It asks again at each look, then leaves
+  it, says so, and the stop is no clean one. One it had held still goes on.
 - A walk from parent to parent ends at one met before: a table whose parents go round
   once kept one going until it had taken 10 GB (OBSERVED, in another project), and no limit
   ends it, as it runs in the look that would.
-- Each signal `bin/test-limit` sends asks, in the same step, when the process at
-  that number started, and passes over one that isn't the one a look saw:
-  a number can come round again as soon as its process has gone, since macOS's
-  count may already be just below it. No process of a run's is signalled any
-  other way.
-- Whom a script would signal when a lookup fails, or tells it of strangers with odd
-  parents and numbers, is `test/test-limit-own-spec`'s and
-  `test/side-by-side-own-spec`'s to hold. Nothing in them can send a signal, a broken
-  guard or not: `test/lib/only-records.sh` writes each down instead, and refuses a
-  perl that could send one some other way. A new case of that kind goes there, with
-  made-up numbers macOS never hands out.
+- Each signal sends only once the system has said, right before, that the process at
+  that number started when a look saw it: a number can come round again as soon as its
+  process has gone, since macOS's count may already be just below it. No process of a
+  run's is signalled any other way.
 - `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
   9, and every child inherits it, on purpose: a build outlives a run that was
   killed, and goes on writing where the next one would. So what runs an app's
   own code from under it, a spec or another make target, is started with
-  `8>&-`: a service that code leaves running would hold every later run up. One
-  process's specs run in the splitter's own process, by `exec`, for its status,
-  its signals and its terminal, so a small loop beside it holds the lock until
-  that process ends; started from a subshell, it is no child of the specs' to
-  find.
+  `8>&-`: a service that code leaves running would hold every later run up.
+  `bin/spec-split`'s jobs hold its lock in a process of the kit's beside each
+  command, never in the command. One process's specs run in the splitter's own
+  process, by `exec`, for its status, its signals and its terminal, so a small
+  program beside it holds the lock until that process ends.
 - Nor may `rk_lock` wait for the process that started it, which waits for it in
   turn. The holder is found by its id, which it leaves in the lock file, among the
   waiter's own parents, and never by a variable handed down: `bin/clean-env` and

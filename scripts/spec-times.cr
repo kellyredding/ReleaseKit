@@ -21,18 +21,31 @@ module ReleaseKit
         name = "#{group.description} #{name}"
         group = group.parent
       end
-      path = example.file.lchop(@folders[0]).lchop(@folders[1])
-      @running = running = "#{path}:#{example.line} #{name}".gsub(/[\t\r\n]/, ' ')
+      @running = running = named(example.file, example.line, name)
       line("started", ::Time.utc.to_unix_ms / 1000.0, running)
     end
 
-    # Only of an example that started: a dry run and a pending one with no body
-    # report without. One pending partway is no skip, which would fail the check.
+    # A dry run reports without having started, and so does an example declared
+    # `pending`, whose body Crystal drops: it fails the check all the same.
+    # marked-pending is two-stage's word for one that went pending partway.
     def report(result)
-      return unless running = @running
-      @running = nil
-      word = result.kind.fail? || result.kind.error? ? "failed" : "passed"
-      line(word, result.elapsed.try(&.total_seconds) || 0.0, running)
+      if running = @running
+        @running = nil
+        word = case result.kind
+               when .pending?       then "marked-pending"
+               when .fail?, .error? then "failed"
+               else                      "passed"
+               end
+        line(word, result.elapsed.try(&.total_seconds) || 0.0, running)
+      elsif result.kind.pending?
+        name = named(result.file, result.line, result.description)
+        line("skipped", 0.0, "#{name} (pending, never run)")
+      end
+    end
+
+    private def named(file, line, name) : String
+      path = file.lchop(@folders[0]).lchop(@folders[1])
+      "#{path}:#{line} #{name}".gsub(/[\t\r\n]/, ' ')
     end
 
     # One write a line: the processes share the file.

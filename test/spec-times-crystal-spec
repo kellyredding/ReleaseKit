@@ -3,10 +3,10 @@
 # scripts/spec-times.cr, which bin/spec-split compiles into a Crystal app's spec
 # program, on a made-up program built with Crystal: bin/two-stage's lines name
 # each example by file and line, for a run that finishes and for one stopped
-# partway; the file holds a line as each example starts and ends, none for a dry
-# run or a pending one with no body; nothing a spec starts is handed the file;
-# and with no RK_TESTS_FILE nothing is written. One build serves every run, and
-# two-stage runs with a stand-in for test-limit.
+# partway; a pending example, partway or from the start, fails the run, named; the
+# file holds a line as each example starts and ends, none for a dry run; nothing a
+# spec starts is handed the file; and with no RK_TESTS_FILE nothing is written.
+# One build serves every run, and two-stage runs with a stand-in for test-limit.
 # Without Crystal it fails: the stand-in spec program compiles nothing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -33,6 +33,7 @@ rkt_check "scripts/spec-times.cr is written as crystal tool format writes it" \
 
 app="$rkt_tmp/app"
 mkdir -p "$app/spec"
+# Its three pending examples are there with PUT_OFF alone.
 printf '%s\n' \
   'require "spec"' \
   '' \
@@ -43,9 +44,12 @@ printf '%s\n' \
   '    it "has a\ttab" do' \
   '    end' \
   '  end' \
-  '  pending "has no body"' \
+  '  if ENV["PUT_OFF"]?' \
+  '    pending "has no body"' \
+  '    pending("has a body") { raise "it ran" }' \
+  '  end' \
   '  it "is put off partway" do' \
-  '    pending!' \
+  '    pending! if ENV["PUT_OFF"]?' \
   '  end' \
   '  it "leaves its child no tests file" do' \
   '    Process.run("/bin/dash", ["-c", "echo ${RK_TESTS_FILE-unset} >\"$SEEN\""])' \
@@ -73,8 +77,8 @@ printf '%s\n' \
 # One build for every run below, which compiling makes the slow part: under one
 # name for the check, whatever two-stage calls its own. Single quotes and an
 # export, so make needs no shell to run the recipe.
-printf '%s\n' 'export RK_CHECK_RUN = made' 'specs-run:' \
-  $'\t@\'$(KIT)/bin/spec-split\' --processes 2 --tmpdir \'$(ROOT)\' --together spec/stop_spec.cr --run-only' \
+printf '%s\n' 'export RK_CHECK_RUN = made' 'SPLIT ?= 2' 'specs-run:' \
+  $'\t@\'$(KIT)/bin/spec-split\' --processes $(SPLIT) --tmpdir \'$(ROOT)\' --together spec/stop_spec.cr --run-only' \
   >"$app/Makefile"
 export CRYSTAL_CACHE_DIR="$rkt_tmp/crystal-cache" KIT="$rkt_root" ROOT="$rkt_tmp" SEEN="$rkt_tmp/seen" TMPDIR="$rkt_tmp"
 rkt_run "$app" env RK_CHECK_RUN=made "$BASH" "$rkt_root/bin/spec-split" --build-only
@@ -90,14 +94,41 @@ cp "$rkt_root/bin/two-stage" "$rkt_tmp/kit/bin/"
 cp "$rkt_root/scripts/side-by-side.sh" "$rkt_tmp/kit/scripts/"
 printf '%s\n' 'while [ "$1" != -- ]; do shift 2; done' 'shift' 'exec "$@"' >"$rkt_tmp/kit/bin/test-limit"
 two_stage=("$BASH" "$rkt_tmp/kit/bin/two-stage" --builds "" --tests specs-run)
-rkt_run "$app" "${two_stage[@]}"
-rkt_check "a run that finishes passes, its pending examples no skip" \
-  eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" || { cat "$rkt_tmp/out" >&2; false; }'
+rkt_run "$app" env PUT_OFF=1 "${two_stage[@]}"
+rkt_check "a pending example fails the run, partway or from the start, each named by file and line, saying which" \
+  eval 'test "$rkt_status" = 1 && rkt_says "full check: FAILED" && rkt_not_says "full check: failed test" \
+    && rkt_says "full check: skipped test spec/a_spec.cr:14 an example is put off partway (it marked itself pending)" \
+    && rkt_says "full check: skipped test spec/a_spec.cr:11 an example has no body (pending, never run)" \
+    && rkt_says "full check: skipped test spec/a_spec.cr:12 an example has a body (pending, never run)"'
 rkt_check "...each example that ran counted, and named by file and line with all it is called" \
-  eval 'rkt_says "full check: all tests added up " && rkt_says " s, 7 tests" \
+  eval 'rkt_says "full check: all tests added up " && rkt_says " s, 6 tests" \
     && rkt_says " s, spec/a_spec.cr:4 an example passes" && rkt_says " s, spec/a_spec.cr:7 an example inner has a tab" \
-    && rkt_says " s, spec/stop_spec.cr:11 a stop hangs when told to" && rkt_not_says "has no body"'
+    && rkt_says " s, spec/stop_spec.cr:11 a stop hangs when told to"'
 rkt_check "...and what a spec starts isn't handed the file" eval 'test "$(<"$SEEN")" = unset'
+# Each line's event and name, sorted as the two processes share the file, and that a
+# start's seconds are since 1970 and any other's its own.
+# shellcheck disable=SC2034 # read by the check's eval
+events="$(awk -F'\t' '{ print $1 "|" $3; if (($1 == "started") != ($2 > 1000000000)) print "seconds: " $0 }' \
+  "$rkt_tmp"/releasekit-two-stage.*/specs-run.tests | LC_ALL=C sort)" || events="no file"
+# shellcheck disable=SC2034 # read by the check's eval
+expected="$({
+  for one in "a_spec.cr:4 an example passes" "a_spec.cr:7 an example inner has a tab" \
+    "a_spec.cr:17 an example leaves its child no tests file" "stop_spec.cr:4 a stop ends before it" \
+    "stop_spec.cr:7 a stop fails when told to" "stop_spec.cr:11 a stop hangs when told to"; do
+    printf '%s\n' "started|spec/$one" "passed|spec/$one"
+  done
+  printf '%s\n' "started|spec/a_spec.cr:14 an example is put off partway" \
+    "marked-pending|spec/a_spec.cr:14 an example is put off partway" \
+    "skipped|spec/a_spec.cr:11 an example has no body (pending, never run)" \
+    "skipped|spec/a_spec.cr:12 an example has a body (pending, never run)"
+} | LC_ALL=C sort)"
+rkt_check "...the file a line as each example starts and ends, one for each pending from the start, and none for the dry run" \
+  eval 'test "$events" = "$expected" || { printf "%s\n" "$events" >&2; false; }'
+
+rkt_run "$app" env SPLIT=1 "${two_stage[@]}"
+rkt_check "with neither, the run passes, and in one process names its examples too" \
+  eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" && rkt_says " s, 7 tests" \
+    && rkt_says " s, spec/a_spec.cr:14 an example is put off partway" || { cat "$rkt_tmp/out" >&2; false; }'
 
 # exec keeps the process, so the spec's signal reaches two-stage itself. The
 # redirection hides only bash's own line that the signal ended it.
@@ -111,22 +142,9 @@ rkt_check "...naming the example that finished, the one that failed and the one 
 
 echo "spec-times.cr: by hand"
 
-by_hand=(env RK_CHECK_RUN=made "$BASH" "$rkt_root/bin/spec-split" --processes 1 --tmpdir "$rkt_tmp" --run-only)
-rkt_run "$app" "${by_hand[@]}"
-rkt_check "with no RK_TESTS_FILE: every example run, and no file of theirs written" \
-  eval 'test "$rkt_status" = 0 && rkt_says "8 examples, 0 failures, 0 errors, 2 pending" \
+rkt_run "$app" env RK_CHECK_RUN=made PUT_OFF=1 "$BASH" "$rkt_root/bin/spec-split" --processes 1 --tmpdir "$rkt_tmp" --run-only
+rkt_check "with no RK_TESTS_FILE: as ever, pending examples and all, and no file of theirs written" \
+  eval 'test "$rkt_status" = 0 && rkt_says "9 examples, 0 failures, 0 errors, 3 pending" \
     && test -z "$(find "$rkt_tmp" -name "*.tests" -not -path "*/releasekit-two-stage.*")" || { cat "$rkt_tmp/out" >&2; false; }'
-rkt_run "$app" env RK_TESTS_FILE="$rkt_tmp/hand.tests" "${by_hand[@]}"
-# Each line's event and name, and that a start's seconds are since 1970 and an end's its own.
-# shellcheck disable=SC2034 # read by the check's eval
-events="$(awk -F'\t' '{ print $1 "|" $3; if (($1 == "started") != ($2 > 1000000000)) print "seconds: " $0 }' "$rkt_tmp/hand.tests")" || events="no file"
-expected=""
-for one in "a_spec.cr:4 an example passes" "a_spec.cr:7 an example inner has a tab" "a_spec.cr:11 an example is put off partway" \
-  "a_spec.cr:14 an example leaves its child no tests file" "stop_spec.cr:4 a stop ends before it" \
-  "stop_spec.cr:7 a stop fails when told to" "stop_spec.cr:11 a stop hangs when told to"; do
-  expected+="started|spec/$one"$'\n'"passed|spec/$one"$'\n'
-done
-rkt_check "with it, in one process: a line as each example starts and ends, and none for the dry run or a pending one with no body" \
-  eval 'test "$events" = "${expected%?}" || { printf "%s\n" "$events" >&2; false; }'
 
 rkt_done spec-times-crystal-spec

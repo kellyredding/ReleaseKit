@@ -652,6 +652,14 @@ rkt_check "NAME.tests: a pending one skipped, an unknown one failed, and one nev
 F|a loop
 C|2|lines" lines
 
+printf 'started\t100\tput off\nmarked-pending\t1\tput off\nskipped\t0\tleft\npending\t0\tlater\n' >"$logs/marked.tests"
+echo "0 1" >"$logs/marked.status"
+rkt_check "NAME.tests: one that marked itself pending is skipped, saying so; skipped and pending read as they were" \
+  reads "S|put off (it marked itself pending)
+S|left
+S|later
+C|0|marked" marked
+
 printf 'passed\t2\tfirst\n' >"$logs/between.tests"
 rkt_check "...stopped between its tests: the job is what is still running" reads "T|2.000|first
 C|1|between

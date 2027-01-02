@@ -35,6 +35,8 @@
 #                RESULT SECONDS NAME.
 #                  started                  SECONDS is when, since 1970
 #                  passed, failed, skipped  SECONDS is how long it took
+#                  marked-pending           the same: skipped, and said to have
+#                                           marked itself pending
 #                A test's started line comes before its result, under the same
 #                NAME, so one still running can be named; one that gets no
 #                result, the run not stopped, is a failed test. Append whole
@@ -89,6 +91,7 @@ rk2_read() {
     function result(word, seconds, name) {
       any = 1
       if (word == "skipped" || word == "pending") { print "S\t" name; return }
+      if (word == "marked-pending") { print "S\t" name " (it marked itself pending)"; return }
       spent += seconds
       printf "T\t%.3f\t%s\n", seconds, name
       if (word == "passed") passed++

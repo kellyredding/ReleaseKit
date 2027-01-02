@@ -3252,7 +3252,7 @@ full check: PASSED
   with M above 0 in a job that passed, the run fails. One job may print several
   names. A run that leaves a job out with `--not-run` leaves its names out too.
 - **`--not-run "NAME|WHY"`** names what this run leaves out, and why. A pass
-  then ends `PASSED IN PART`. A skipped test fails the run.
+  then ends `PASSED IN PART`. A skipped or pending test fails the run.
 - **A build may add tests,** a line each, in the file `RK_MORE_TESTS` names: each not
   named already runs with the rest.
 - **`--passed "PROGRAM ARG..."`** is run once the tests are over, before the lines
@@ -5168,10 +5168,12 @@ In order:
 `two-stage` job, so its lines name examples by `FILE:LINE` and not the job
 alone. `scripts/spec-times.cr`, built into the spec program, writes a line as
 each example starts and one as it ends, so a run stopped partway also names
-the example each process was on. One that `pending!` ends partway counts as
-passed, since a skipped test fails a full check; a `pending` one with no body
-isn't written. With no `RK_TESTS_FILE` nothing is written, and the specs'
-own children aren't handed it.
+the example each process was on. A pending example fails a full check, as a
+skipped test does, and its line says which kind it is: one that `pending!`
+ends partway ends `(it marked itself pending)`, and one declared `pending`,
+whose body Crystal never runs, if it has one, ends `(pending, never run)`.
+With no `RK_TESTS_FILE` nothing is written, and the specs' own children aren't
+handed it.
 
 It exits 0 when every process passed and every listed example ran once; 1
 when a build or a process failed, or the processes ran other than every

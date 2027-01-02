@@ -33,6 +33,10 @@ final class SigningKey {
             _ = try? shell.run("rkse_report", [name] + outcome, .aside, input: .own, output: .own, errors: .own)
         }
     }
+    /// Takes away FOLDER, which a release key was in, or says that it is still there.
+    static func remove(_ folder: String, _ complain: (String) -> Void) {
+        do { try Files.remove(folder) } catch { complain("\(folder) couldn't be removed, and may hold the release key: remove it.\n") }
+    }
     /// The functions that ask for a key, and the wait and the loader a key source is given, in SHELL.
     static func load(_ shell: AppShell, scripts: String) throws {
         if try shell.defines("rkse_obtain") { return }

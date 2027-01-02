@@ -84,8 +84,11 @@ struct SignatureRules {
         var template = Array("\(world.setting("TMPDIR") ?? "/tmp")/releasekit-certs.XXXXXX".utf8CString)
         guard let made = mkdtemp(&template) else { throw Stop("no folder could be made under TMPDIR") }
         let folder = String(cString: made)
-        defer { try? FileManager.default.removeItem(atPath: folder) }
-        _ = codesign("-d", "--extract-certificates=cert", path, in: folder)
+        // A signal as codesign runs ends this program from here, so the folder is the clean-up's too.
+        let gone = Ending.shared.add { try? FileManager.default.removeItem(atPath: folder) }
+        defer { Ending.shared.drop(gone) }
+        // It is asked from that folder, where a path that isn't whole would name nothing.
+        _ = codesign("-d", "--extract-certificates=cert", world.path(path), in: folder)
         guard let bytes = try? Files.read("\(folder)/cert0") else { throw Stop("no certificate could be read from \(label)'s signature") }
         return Checksum.sha1(bytes)
     }

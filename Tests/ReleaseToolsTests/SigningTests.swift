@@ -57,6 +57,77 @@ final class SigningTests: ToolsTestCase {
         XCTAssertNil(made.values["TMPDIR"])
     }
 
+    /// Each piece of a bundle is by the release's certificate, its own path given from the folder the signing was run
+    /// in: one signed by another inside it is never passed for the release's, nor one that can't be read.
+    func testABundleByTheReleasesIdentity() throws {
+        let bundle = "app/Sample.app", contents = "\(made.folder)/\(bundle)/Contents"
+        try write("\(contents)/Info.plist", bytes: Bytes(try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Sample", "CFBundleIdentifier": "com.example.sample"], format: .xml, options: 0)))
+        for path in ["MacOS/Sample", "Helpers/helper"] { try write("\(contents)/\(path)", bytes: MadeProgram.slice()) }
+        let here = FileManager.default.currentDirectoryPath
+        XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(made.folder))
+        defer { FileManager.default.changeCurrentDirectoryPath(here) }
+        // As codesign has it, which looks for what it is asked of from the folder it is started in.
+        let signs = { (by: @escaping (String) -> String?) in { (path: String) in path.hasPrefix("/") ? by(path) : nil } }
+        made.signs = signs { _ in "the release's" }
+        made.hasKeySource()
+        XCTAssertEqual(try made.sign([bundle, "app/sample-tool"]), 0, made.said)
+        XCTAssertEqual(made.signed.map(\.path), ["\(bundle)/Contents/Helpers/helper", bundle, "app/sample-tool"])
+        XCTAssertTrue(made.signed.allSatisfy { $0.words[2] == "--keychain" && $0.words.contains(MadeSigning.pin) })
+        XCTAssertEqual(made.did.filter { $0.hasPrefix("rkse_report") }, ["rkse_report sample-tool signed"])
+        clean()
+        for (by, says) in [("another's", "helper is signed by certificate \(MadeSigning.other), not the pinned \(MadeSigning.pin)"), (nil, "no certificate could be read from helper's signature")] as [(String?, String)] {
+            made.signs = signs { $0.hasSuffix("helper") ? by : "the release's" }
+            XCTAssertEqual(try made.sign([bundle]), 1)
+            XCTAssertEqual(made.said, "sign.sh: \(says)\n")
+            XCTAssertTrue(made.did.last!.hasPrefix("rkse_report sample-tool failed "))
+            clean()
+        }
+    }
+
+    /// security takes a path that isn't whole for one in the account's own folder of keychains.
+    func testAFolderForTemporaryFilesThatIsNoWholePath() throws {
+        let here = FileManager.default.currentDirectoryPath
+        XCTAssertTrue(FileManager.default.changeCurrentDirectoryPath(made.folder))
+        defer { FileManager.default.changeCurrentDirectoryPath(here) }
+        made.values["TMPDIR"] = "tmp"
+        XCTAssertEqual(try made.sign([tool]), 0, made.said)
+        XCTAssertTrue(made.signed[0].words[3].hasPrefix("\(made.folder)/tmp/releasekit-sign."), made.signed[0].words[3])
+        XCTAssertEqual(made.left, [])
+        // One whose path no line of security's can hold is refused before anyone is asked for the key.
+        let broken = "\(made.folder)/a line\nbreak"
+        try FileManager.default.createDirectory(atPath: broken, withIntermediateDirectories: true)
+        for (folder, says) in [(broken, "the path of the folder for temporary files, TMPDIR, holds a line break or is too long, so macOS's security command can't be given it."), ("/nowhere", "no folder could be made under TMPDIR.")] {
+            made.values["TMPDIR"] = folder
+            XCTAssertEqual(try made.sign([tool]), 1)
+            XCTAssertEqual(made.said, "Nothing was signed: \(says)\n")
+            XCTAssertFalse(made.did.contains("rkse_obtain") || made.did.contains("create-keychain"))
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: broken), [])
+    }
+
+    /// One security, the one the list was first read through, though it goes and PATH finds another by its name.
+    func testASecurityThatGoes() throws {
+        try made.write("\(made.folder)/other/security", "another")
+        chmod("\(made.folder)/other/security", 0o755)
+        made.values["PATH"] = "\(made.folder)/tools:\(made.folder)/other"
+        made.before["codesign"] = { [unowned made] in unlink("\(made!.folder)/tools/security") }
+        XCTAssertEqual(try made.sign([tool]), 0, made.said)
+        XCTAssertEqual(Set(made.given.filter { $0.hasSuffix("/security") }), ["\(made.folder)/tools/security"])
+    }
+
+    /// The key's own folder that can't be taken away is never left without a word.
+    func testAFolderThatStays() throws {
+        var folder = ""
+        made.before["codesign"] = { [unowned made] in
+            folder = (made!.list.last! as NSString).deletingLastPathComponent
+            _ = try? made!.write("\(folder)/held/it", "x")
+            chmod("\(folder)/held", 0)
+        }
+        XCTAssertEqual(try made.sign([tool]), 0)
+        XCTAssertEqual(made.said, "\(folder) couldn't be removed, and may hold the release key: remove it.\n")
+        chmod("\(folder)/held", 0o755)
+    }
+
     func testAdHocAsksForNothing() throws {
         made.values = made.values.filter { ["RK_BINARY_ID_PREFIX", "PATH", "TMPDIR", "HOME"].contains($0.key) }
         XCTAssertEqual(try made.sign([tool], "adhoc"), 0)
@@ -93,6 +164,45 @@ final class SigningTests: ToolsTestCase {
         made.hooks["rkse_obtain"] = { [unowned made] _ in made!.values["RK_KEY_VIA"] = "remote"; return 1 }
         try ends(1, without)
         XCTAssertEqual(made.did.last, "rkse_report sample-tool failed signing sample-tool failed at this machine")
+        // It is told with no TMPDIR where there was none.
+        made.values["TMPDIR"] = nil
+        made.hooks["rkse_report"] = { [unowned made] _ in XCTAssertNil(made!.values["TMPDIR"]); return 0 }
+        XCTAssertEqual(try made.sign([tool]), 1)
+        XCTAssertTrue(made.did.last!.hasPrefix("rkse_report "))
+    }
+
+    /// The certificate install.app.sh names, of the app these scripts are vendored into, or of RK_ROOT's, and never one
+    /// under the folder the signing is run in.
+    func testThePinOfTheAppTheseScriptsAreIn() throws {
+        let app = "\(made.folder)/app", other = "\(made.folder)/other", scripts = "\(app)/vendor/ReleaseKit/scripts"
+        var pins: [String: String] = [:]
+        for root in [app, other] {
+            let certificate = try Self.certificate((root as NSString).lastPathComponent)
+            pins[root] = Checksum.sha1(certificate)
+            try write("\(root)/release.der", bytes: certificate)
+            try made.write("\(root)/install.app.sh", "RK_CERTIFICATE=release.der\n")
+        }
+        made.values["RK_RELEASE_SHA1"] = nil
+        // Each run in a shell of its own.
+        let values = made.values
+        func signs(_ root: String?, _ identity: String, _ settings: [String: String] = [:], scripts from: String? = nil) throws -> Int32 {
+            made.values = values.merging(settings) { $1 }
+            made.values["RK_ROOT"] = root
+            made.identity = identity
+            made.signs = { _ in nil }
+            return try made.sign([tool], scripts: from ?? scripts)
+        }
+        // Each gets as far as the signature, whose stand-in names no certificate.
+        for (root, settings) in [(nil, [:]), (nil, ["RK_CERTIFICATE": "release.der"]), (other, [:])] as [(String?, [String: String])] {
+            XCTAssertEqual(try signs(root, pins[root ?? app]!, settings), 1)
+            XCTAssertTrue(made.said == "sign.sh: no certificate could be read from sample-tool's signature\n" && made.signed.count == 1 && made.signed[0].words.contains(pins[root ?? app]!), made.said)
+            XCTAssertEqual(try signs(root, pins[root == nil ? other : app]!, settings), 1)
+            XCTAssertEqual(made.said, "Nothing was signed: 1Password's identity isn't the pinned \(pins[root ?? app]!) (the certificate release.der).\n")
+        }
+        XCTAssertEqual(try signs(nil, pins[app]!, ["RK_CERTIFICATE": "another.der"]), 2)
+        XCTAssertTrue(made.said.hasPrefix("sign.sh: RK_CERTIFICATE is 'another.der' in the app's settings but 'release.der' in install.app.sh") && made.did.isEmpty, made.said)
+        XCTAssertEqual(try signs(nil, pins[app]!, scripts: "\(made.folder)/scripts"), 2)
+        XCTAssertTrue(made.said.hasPrefix("sign.sh: no signing identity is pinned: RK_RELEASE_SHA1 in the app's settings is empty.") && made.did.isEmpty, made.said)
     }
 
     // MARK: - What is refused
@@ -105,6 +215,12 @@ final class SigningTests: ToolsTestCase {
         try ends(1, "Nothing was signed: The stand-in signer's identity isn't the pinned \(MadeSigning.pin) (RK_RELEASE_SHA1 in the app's settings).\n")
         XCTAssertEqual(made.did.last, "rkse_report sample-tool failed the identity isn't the pinned one")
         XCTAssertFalse(made.did.contains("set-list"))
+        made.hasKeySource(password: "another password")
+        try ends(1, "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)\nNothing was signed: the password from the stand-in signer didn't open its identity file.\n")
+        // A local key is 1Password's, whatever a key source is called.
+        made.hooks["rkse_obtain"] = { [unowned made] in try made!.gives($0, "local") }
+        try ends(1, "Nothing was signed: 1Password's identity isn't the pinned \(MadeSigning.pin) (RK_RELEASE_SHA1 in the app's settings).\n")
+        made.hasKeySource()
 
         // What was signed is held to it again, and a signature that can't be read is no pass.
         made.identity = MadeSigning.pin
@@ -228,6 +344,10 @@ final class SigningTests: ToolsTestCase {
         let says = "Nothing was signed: the keychain search list names no keychain that exists, so it was left as it is.\n"
         for list in [[], ["/nowhere/a.keychain-db"]] {
             made.list = list
+            try ends(1, says)
+            XCTAssertEqual(made.did, ["list-keychains", "list-keychains", "delete-keychain"])
+            // A key source that was never asked hears nothing, whatever the caller's shell says of one.
+            made.values["RK_KEY_VIA"] = "remote"
             try ends(1, says)
             XCTAssertEqual(made.did, ["list-keychains", "list-keychains", "delete-keychain"])
         }

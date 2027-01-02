@@ -152,7 +152,9 @@ final class MadeSigning: AppShell {
             signed.append((path, words))
             return Answer(said: Bytes("\(path): replacing existing signature\n".utf8))
         case "extract":
-            if signed.contains(where: { $0.path == start.words.last! }), let by = signs(start.words.last!) { _ = try? write("\(start.folder)/cert0", by) }
+            // Found from the folder it is started in, as the real one finds it.
+            let asked = start.words.last!
+            if signed.contains(where: { [$0.path, "\(folder)/\($0.path)"].contains(asked) }), let by = signs(asked) { _ = try? write("\(start.folder)/cert0", by) }
             return Answer()
         case "list-keychains": return Answer(out: Bytes(list.map { "    \"\($0)\"\n" }.joined().utf8))
         case "set-list":

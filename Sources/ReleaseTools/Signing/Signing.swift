@@ -143,7 +143,8 @@ final class Signing {
         // Before the folder, as what is added first runs last.
         let key = try SigningKey(shell, name: settings["RK_SIGNING_NAME"], failing: "signing \(settings.label) failed at this machine")
         let work: String
-        do { work = try Files.scratch("releasekit-sign", world.environment) } catch { throw nothing("no folder could be made under TMPDIR.") }
+        // Whole, whatever TMPDIR is: security takes any other path for one in the account's own folder of keychains.
+        do { work = world.path(try Files.scratch("releasekit-sign", world.environment)) } catch { throw nothing("no folder could be made under TMPDIR.") }
         let name = "release-signing.keychain-db", keychain = "\(work)/\(name)"
         // The list may have it by its physical path: TMPDIR is under /var, a link.
         let own = [keychain, realpath(work, nil).map { real in defer { free(real) }; return "\(String(cString: real))/\(name)" } ?? keychain]
@@ -153,7 +154,7 @@ final class Signing {
             if obtaining { complain("To build without it: bin/package --local --sign adhoc\n") }
             restore(security, own)
             _ = security.run(["delete-keychain", keychain])
-            try? Files.remove(work)
+            SigningKey.remove(work, complain)
             key.giveBack()
         }
         defer {

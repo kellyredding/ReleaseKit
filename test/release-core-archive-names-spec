@@ -39,28 +39,15 @@ rkt_check "RK_DESCRIPTION_NOUN: the description names nothing else so" rkt_not_s
 rkt_check "RK_DESCRIPTION_NOUN: the display name still names the release" rkt_says "Releasing Sample Tool 0.0.1"
 rkt_check "RK_DESCRIPTION_NOUN: and what was verified" rkt_says "archive verified: Sample Tool 0.0.1, signed by"
 rkt_check "an app that ships no releasekit-update: the description names no update" rkt_not_says "Later updates"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
-  bin/package --local --sign op --out "$rkt_tmp/dist-label"
-rkt_check "RK_SIGNING_LABEL: packages" test "$rkt_status" = 0
-rkt_check "RK_SIGNING_LABEL: names what is signed" rkt_says "Signing Sample Viewer.app (op)"
-rkt_check "RK_SIGNING_LABEL: the key source's label, beside the display name" \
-  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app" \
-  RKT_SIGNING_PROGRESS_LABEL="Sample Viewer.app and the command" bin/package --local --sign op --out "$rkt_tmp/dist-progress"
-rkt_check "RK_SIGNING_PROGRESS_LABEL: packages" test "$rkt_status" = 0
-rkt_check "RK_SIGNING_PROGRESS_LABEL: names the signing's progress line" \
-  rkt_says "==> Signing Sample Viewer.app and the command (op)"
-rkt_check "RK_SIGNING_PROGRESS_LABEL: the key source's label is still RK_SIGNING_LABEL" \
-  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
 rm -rf "${app:?}/dist"
 
-# --- How to update -------------------------------------------------------------
+# --- How to update, and the signing's labels ------------------------------------
 
 # The app ships releasekit-update, so the description says how to update, in the
 # words the archive's manifest gives the helper. RKT_PACKAGE_UPDATE is a command
 # bin/package alone is given; RKT_OWN_LINE has the app's own hook say it too.
+# The signing's labels are read on the two releases here that package anew.
+labelled=(RKT_DISPLAY_NAME="Sample Tool" RKT_SIGNING_LABEL="Sample Viewer.app")
 rkt_fake_swift "$fakebin"
 mkdir -p "$rkt_tmp/tmp"
 updating=("${signing[@]}" TMPDIR="$rkt_tmp/tmp")
@@ -81,10 +68,15 @@ described() {
   sed 's/^/        /' "$rkt_tmp/out" >&2
   return 1
 }
-rkt_run "$app" "${updating[@]}" bin/release --dry-run
+: >"$RKT_HOOKS"
+rkt_run "$app" "${updating[@]}" "${labelled[@]}" bin/release --dry-run
 rkt_check "releasekit-update shipped: exits 0" test "$rkt_status" = 0
 rkt_check "releasekit-update shipped: the description says how to update, once, after the app's own part and before the notes" \
   described "Sample Viewer 0.0.1 installs into ~/Applications." 'Later updates: `sample-tool update`.'
+rkt_check "RK_SIGNING_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_LABEL: names what is signed" rkt_says "Signing Sample Viewer.app (op)"
+rkt_check "RK_SIGNING_LABEL: the key source's label, beside the display name" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
 rkt_run "$app" "${updating[@]}" RKT_NO_NEW_HOOKS=1 bin/release --dry-run
 rkt_check "...and with no part of the app's own, after the install steps" \
   eval 'test "$rkt_status" = 0 && described "Later updates: \`sample-tool update\`."'
@@ -92,9 +84,16 @@ rkt_run "$app" "${updating[@]}" RKT_OWN_LINE=1 bin/release --dry-run
 rkt_check "an app whose own part still says it: said twice, and nothing refused" \
   eval 'test "$rkt_status" = 0 && described "Later updates: \`sample-tool update\`." "Later updates: \`sample-tool update\`."'
 rm -rf "${app:?}/dist"
-rkt_run "$app" "${updating[@]}" RKT_PACKAGE_UPDATE="sample-tool --update" bin/release --dry-run
+: >"$RKT_HOOKS"
+rkt_run "$app" "${updating[@]}" "${labelled[@]}" RKT_SIGNING_PROGRESS_LABEL="Sample Viewer.app and the command" \
+  RKT_PACKAGE_UPDATE="sample-tool --update" bin/release --dry-run
 rkt_check "RK_UPDATE_COMMAND, set where only bin/package sees it: the command the description gives" \
   eval 'test "$rkt_status" = 0 && described "Sample Viewer 0.0.1 installs into ~/Applications." "Later updates: \`sample-tool --update\`."'
+rkt_check "RK_SIGNING_PROGRESS_LABEL: packages" test "$rkt_status" = 0
+rkt_check "RK_SIGNING_PROGRESS_LABEL: names the signing's progress line" \
+  rkt_says "==> Signing Sample Viewer.app and the command (op)"
+rkt_check "RK_SIGNING_PROGRESS_LABEL: the key source's label is still RK_SIGNING_LABEL" \
+  grep -q "^key source Sample Viewer.app | Sample Tool 0.0.1 (" "$RKT_HOOKS"
 # That dry run's archive, its update's command no longer text and its checksum
 # made to match again, for a release, no dry run, which reuses and verifies it.
 mkdir -p "$rkt_tmp/tamper"

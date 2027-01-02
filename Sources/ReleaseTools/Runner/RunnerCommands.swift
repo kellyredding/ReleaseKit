@@ -28,6 +28,15 @@ extension Command {
             }
         },
         Command(name: "two-stage-jobs") { arguments, world in TwoStage(asked: .init(), world: world).jobs(arguments) },
+        Command(name: "canary") { arguments, world in
+            Descriptors.standard()
+            guard arguments.count == 1 else {
+                put("usage: canary\n", to: 2)
+                return 2
+            }
+            signal(SIGPIPE, SIG_IGN)
+            return Canary(kit: arguments[0], environment: world.environment).run()
+        },
         Command(name: "side-by-side") { arguments, world in
             Descriptors.standard()
             return RunnerCommands.sideBySide(arguments, world)

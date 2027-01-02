@@ -103,19 +103,7 @@ if [[ -z "$rkit_archive" ]]; then
   # same clean tree, commit, kit and toolchain as it would at the real home.
   # Nothing is written to the real home's store.
   rkit_tree="$(git -C "$rkit_app" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null || true)"
-  if [[ -n "$rkit_real" && "$rkit_tree" =~ ^[0-9a-f]{40}$ ]]; then
-    rkit_from="$(HOME="$rkit_real" rk_gate_store)/trees/$rkit_tree"
-    rkit_to="$(rk_gate_store)/trees/$rkit_tree"
-    if rk_gate_private "${rkit_from%/*/*/*}" "${rkit_from%/*/*}" "${rkit_from%/*}" "$rkit_from"; then
-      mkdir -p "${rkit_to%/*/*/*/*}"
-      for rkit_dir in "${rkit_to%/*/*/*}" "${rkit_to%/*/*}" "${rkit_to%/*}" "$rkit_to"; do mkdir -m 700 "$rkit_dir"; done
-      for rkit_record in "$rkit_from"/*; do
-        if [[ -f "$rkit_record" ]] && rkit_name="${rkit_record##*/}" && rk_gate_name "${rkit_name%+full}" && rk_gate_private "$rkit_record"; then
-          cp -p "$rkit_record" "$rkit_to/"
-        fi
-      done
-    fi
-  fi
+  if [[ -n "$rkit_real" && "$rkit_tree" =~ ^[0-9a-f]{40}$ ]]; then rk_program_ask gates lend "$rkit_real" "$rkit_tree"; fi
   # This run's own id, by which bin/package, its child, tells the app's hooks
   # and jobs it is an install test (RK_INSTALL_TEST).
   export RK_INSTALL_TEST_RUN="$$"

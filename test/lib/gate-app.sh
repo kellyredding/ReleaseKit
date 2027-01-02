@@ -18,7 +18,8 @@ rkt_gate_app() {
   shift
   mkdir -p "$rkt_at/bin" "$rkt_kit/bin" "$rkt_kit/scripts" "$rkt_kit/test"
   command ln -s "$rkt_root"/scripts/* "$rkt_kit/scripts/"
-  command ln -s "$rkt_root"/bin/{full-check,two-stage,test-limit,keychain-list-guard,install-test} "$rkt_kit/bin/"
+  command ln -s "$rkt_root"/{Package.swift,Sources} "$rkt_kit/"
+  command ln -s "$rkt_root"/bin/{clean-env,full-check,two-stage,test-limit,keychain-list-guard,install-test} "$rkt_kit/bin/"
   ln -s "$rkt_root/releasekit.mk" "$rkt_kit/releasekit.mk"
   ln -s /usr/bin/true "$rkt_kit/test/installer"
   printf '%s\n' v0.0.0 0123456789012345678901234567890123456789 >"$rkt_kit/VERSION"

@@ -158,11 +158,12 @@ endif
 # its commit and the tree's id when clean ("COMMIT TREE"). Exported, so the
 # makes a gate starts in this folder inherit it rather than read it again; a
 # make in another folder reads its own. A plain command, since a redirect, a pipe
-# or a builtin here starts /bin/sh on every make.
+# or a builtin here starts /bin/sh on every make. It is told what this make is
+# about to run, so that a gate that fails leaves no earlier pass on record.
 RK_MK_GATE_FIRST :=
 ifneq ($(RK_GATE_ROOT),$(CURDIR))
 RK_GATE_ROOT := $(CURDIR)
-RK_GATE_START := $(shell $(RK_MK_DIR)/scripts/gate-record --start)
+RK_GATE_START := $(shell $(RK_MK_DIR)/scripts/gate-record --start $(or $(MAKECMDGOALS),$(RK_MK_DEFAULT_GOAL)))
 export RK_GATE_ROOT RK_GATE_START
 RK_MK_GATE_FIRST := yes
 endif

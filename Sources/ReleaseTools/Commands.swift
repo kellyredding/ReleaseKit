@@ -43,7 +43,7 @@ public struct Command {
         return command.run(Array(words.dropFirst(2)), .real)
     }
 
-    private static func say(_ outcome: Outcome) -> Int32 {
+    static func say(_ outcome: Outcome) -> Int32 {
         let whole = write(outcome.out, to: 1)
         write(outcome.err, to: 2)
         // A find no one could be told of is no pass, and neither is a "clean" that never got there.

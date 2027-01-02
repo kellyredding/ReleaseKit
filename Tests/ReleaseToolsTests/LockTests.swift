@@ -38,6 +38,29 @@ final class LockTests: ToolsTestCase {
         refuses("couldn't lock /nowhere/lock") { try Lock("/nowhere/lock", for: "build") { _ in } }
     }
 
+    /// The moment another has taken it and has still to write its number, the file naming one who started
+    /// this waiter: it waits, for whoever writes holds the folder.
+    func testOneThatHasYetToWriteItsNumber() throws {
+        let folder = try scratch(), file = try write("\(folder)/lock", "41"), others = open(file, O_RDWR), door = open(folder, O_RDONLY), mine = open(file, O_RDWR)
+        defer { [others, door, mine].forEach { close($0) } }
+        XCTAssertEqual([flock(door, LOCK_EX), flock(others, LOCK_EX)], [0, 0])
+        let has = expectation(description: "it has it")
+        var said = "", failed: Error?
+        Thread.detachNewThread {
+            do { try Lock.take(mine, file, "build", holder: 7, above: { [41: 0] }) { said += $0; flock(others, LOCK_UN) } } catch { failed = error }
+            has.fulfill()
+        }
+        usleep(300_000)
+        XCTAssertEqual(said, "")
+        _ = ftruncate(others, 0)
+        _ = pwrite(others, "99\n", 3, 0)
+        flock(door, LOCK_UN)
+        wait(for: [has], timeout: 20)
+        XCTAssertNil(failed)
+        XCTAssertEqual(said, "Waiting for another build in this checkout\n")
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "7\n")
+    }
+
     /// Held by what was started with it, for as long as that runs, and by the shell that asks for it.
     func testAShells() throws {
         let folder = try scratch(), file = "\(folder)/lock", program = Bundle(for: LockTests.self).bundleURL.deletingLastPathComponent().path + "/releasekit"

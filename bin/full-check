@@ -161,10 +161,6 @@ if $rkfc_install; then
   if rkfc_toolchain="$("$rkfc_app/bin/package" --toolchain 2>/dev/null)" && [[ -n "$rkfc_toolchain" ]]; then rkfc_trusts=true; fi
   rkfc_head="$(rk_gate_head "$rkfc_app")"
   if $rkfc_trusts && rk_gate_trusted full-check "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since"; then rkfc_whole=true; fi
-  # Only once it has been asked about. Left there, it would clear a release after this run
-  # had failed.
-  rk_gate_forget full-check "$rkfc_head" \
-    || rkfc_refuse "the record that a full check passed on this tree before couldn't be taken away, so nothing was run"
 fi
 
 rkfc_all_builds="" rkfc_all_tests="" rkfc_all_counted="" rkfc_runs="" rkfc_record=() rkfc_left=()
@@ -198,6 +194,13 @@ for rkfc_i in ${rkfc_gates[@]+"${!rkfc_gates[@]}"}; do
 done
 [[ -z "$rkfc_only" || -n "$rkfc_runs" ]] || rkfc_refuse "$rkfc_only names nothing to run"
 [[ ${#rkfc_gates[@]} -gt 0 ]] || rkfc_refuse "the app names nothing to run"
+# Only once each has been asked about, and of each that runs. Left there, an earlier
+# pass would clear a release after this run had failed.
+rkfc_begins=()
+read -r -a rkfc_begins <<<"$rkfc_runs"
+! $rkfc_install || rkfc_begins+=(full-check)
+"$rkfc_vendored/scripts/gate-record" --begin "${rkfc_begins[@]}" \
+  || rkfc_refuse "the record of an earlier pass on this tree couldn't be taken away, so nothing was run"
 ! $rkfc_again || echo "==> Running every check again: some passed before on this same code, but no whole run has"
 
 # By its path from the app's root: two-stage takes its words apart at a space, and the

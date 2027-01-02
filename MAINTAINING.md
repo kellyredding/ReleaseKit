@@ -306,9 +306,9 @@ cases would fail every time.
   only they show.
 - **What make tells a gate:** `test/lib/gate-app.sh` is a small app with the shared
   make file, its scripts links to the kit's, nothing vendored or compiled.
-  `test/gate-record-spec` and `test/full-check-spec` show each kind of thing make
-  passes on with one real make there, and ask the scripts' own functions for every
-  other spelling. So a new option or setting needs a line, not a make.
+  `test/full-check-spec` shows each kind of thing make passes on with one real make
+  there, and asks the scripts' own functions for every other spelling, as `GateMakeTests`
+  and `GateTests` do for a gate's record. So a new option or setting needs a line, not a make.
 - **A program a spec stopped partway would leave running** is started by
   `rkt_run_held`, and the spec's EXIT trap runs `rkt_stop_held` first, which ends
   all of it: a wait in it may be ten minutes long.
@@ -991,7 +991,7 @@ says how in its README commit.
   records nothing under a make told otherwise: `-i`, `-e`, `-o`, `-W`, `-f`,
   `-n`, `-t`, `-q` or a variable on its command line. `MAKEFLAGS` carries all
   but `-f`, `-o` and `-W` down to every make below; those three are read from
-  the top-level make's own command line (`ps`), found as the `MAKELEVEL`-th
+  the top-level make's own command line (`MakeTold`), found as the `MAKELEVEL`-th
   make up the chain of parents, and a chain that doesn't reach it records
   nothing. A variable a shell's own `MAKEFLAGS` holds is on no command line, and
   `full-check`'s jobs run without `MAKEFLAGS` while make still exports the
@@ -1026,7 +1026,7 @@ says how in its README commit.
   environment, it stops the record and refuses a package or release, whether or
   not the app sweeps. What else a Makefile reads, the kit can't know. A gate `bin/release` or `bin/package` runs
   itself is trusted as a record is, so before running anything, each calls
-  `rk_gate_why` (`gates.sh`), which runs `releasekit-gate-why` under a make
+  `GateQuestions.why`, which runs `releasekit-gate-why` under a make
   of its own, in the same environment the gates get, and refuses on any
   answer: that target's `gate-record --why` gives the reasons the last line
   would, from the same functions, so the two never disagree. Its recipe starts
@@ -1069,7 +1069,7 @@ says how in its README commit.
   and can't read the app's bash settings, and the readers, `bin/package` in
   process and `bin/release` through it, read `RK_TOOLS` the same way. Beside
   them it holds each tool the kit itself runs a gate with,
-  `rk_gate_kit_tools` in `gates.sh` (`make`), which the preflight requires
+  `Toolchain.kits` (`make`), which the preflight requires
   from the same list, so a tool the kit adds never goes unfingerprinted for
   an app that leaves it out of `RK_TOOLS`; a tool named twice is held once,
   in `RK_TOOLS`'s order then the kit's, so an app that lists `make` keeps its
@@ -1078,11 +1078,18 @@ says how in its README commit.
   this user's alone and no link, as `releasekit-update`'s build folder is.
   `bin/install-test` packages under a sandboxed `HOME`, so it copies the
   real home's records for `HEAD`'s tree into the sandbox's store, checking the real
-  store as `rk_gate_trusted` would before it copies, since a copy is this
+  store as `GateStore.trusted` would before it copies, since a copy is this
   user's whatever its source was; the package's own trust check then decides,
   unchanged, and no variable points the core at another store. The real home
   comes from the password database, as `git-credentials.sh` finds it, with
-  `RK_REAL_HOME` for the specs alone. `test/gate-record-spec` holds each.
+  `RK_REAL_HOME` for the specs alone. `GateTests` and `GateMakeTests` hold each.
+- A check that runs puts its own records for the tree by as it begins
+  (`GateStore.begin`), so an earlier pass never stays on record after a failure: each
+  goal of the first make here, as that make reads `releasekit.mk` (`gate-record
+  --start`), and each gate `bin/full-check` runs (`--begin`). They are kept beside it,
+  under the number of the process the check runs in, and only what runs under that very
+  process has them again: a recipe that asks of its own target, whose record holds, so
+  that it isn't run, and a full check's, once its gate has passed alone.
 - A target `releasekit.mk` takes over from the apps is a `::` rule. MEASURED
   (GNU Make 3.81): of two `:` rules with recipes the later wins with a warning,
   so which one runs hangs on where the `include` sits, while a `:` and a `::`
@@ -1252,7 +1259,7 @@ says how in its README commit.
   until the id is written and while one is read, lets no waiter read the id of the
   holder before. What is started so that it has no parent here (launchd's, or one
   whose starter has ended) isn't told from an unrelated one, and waits.
-  `test/lock-spec` holds each. A spec of what could wait for ever starts it through
+  `LockTests` holds each. A spec of what could wait for ever starts it through
   `rkt_unless`, which ends it, and all it started, by the line that says it waits:
   how long a thing takes is the machine's load's to say, so no case turns on it.
 - `scripts/xcode-build` removes a product before it builds it, and again unless

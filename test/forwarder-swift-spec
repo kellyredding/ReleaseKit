@@ -6,17 +6,26 @@
 # as vendored, and passes the vendored test/forwarder. Then what that test
 # doesn't look at, the cases both fronts are held to
 # (lib/forwarder-front-cases.sh): what the app printed before it hands over, how
-# its own checks and ReleaseKit's exit together, and a bash that won't start. Last,
+# its own checks and ReleaseKit's exit together, and a bash that won't start. And
 # a program built with ReleaseUpdate from the same copy, offline too. The two
 # builds are made once for all they are made from (lib/kept-build.sh), with what
 # they were seen to do, and the checks read that.
+# Once the first program is there, the vendored test runs beside the rest, each
+# this spec again with its part's name, over the one app. Not through rkt_parts,
+# which starts a dozen programs more than this xargs does.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "${0%/*}" && pwd)"
 # The vendoring is a fork's (lib/vendor-in-fork.sh), which /bin/bash alone can make.
 [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
-rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+if [ -n "${1:-}" ]; then
+  # In the spec's own folder, which removes it.
+  rkt_tmp="$RKT_SWIFT_TMP/parts/$1"
+  trap rkt_exit_guard EXIT
+else
+  rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
+  rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
+  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+fi
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/vendor-setup.sh
@@ -26,9 +35,24 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/kept-build.sh
 . "$here/lib/kept-build.sh"
 
+made_in="${RKT_SWIFT_TMP:-$rkt_tmp}"
+app="$made_in/app"
+build="$made_in/build"
+# The two programs, and what their builds were seen to do.
+made="$made_in/made"
+program="$made/example-tool"
+# Sets rkt_kept to the name of the two builds of what is there now, with the
+# compiler $swift_said names.
+named() {
+  rkt_kept_name forwarder-swift "$swift_said" "$app/vendor/ReleaseKit" Package.swift Sources \
+    -- test/forwarder-swift-spec test/fixtures/forwarder/forward.swift test/lib/vendor-setup.sh bin/clean-env
+}
+
+# The app, vendored, and its first program built, or both builds as kept; sets
+# built, false for kept ones.
+first_build() {
 echo "ReleaseForward: an app built with it, from vendor/ReleaseKit"
 
-app="$rkt_tmp/app"
 # In a shell of its own, which takes the file tools' functions with it.
 (
   # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
@@ -39,7 +63,7 @@ app="$rkt_tmp/app"
   [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
   exit "$rkt_status"
 )
-mkdir -p "$app/tool/Sources/example-tool"
+mkdir -p "$app/tool/Sources/example-tool" "$rkt_tmp/parts/forwarder/tmp" "$rkt_tmp/parts/rest"
 cp "$here/fixtures/forwarder/forward.swift" "$app/tool/Sources/example-tool/main.swift"
 cat >"$app/tool/Package.swift" <<'EOF'
 // swift-tools-version: 6.0
@@ -55,15 +79,6 @@ let package = Package(
     swiftLanguageModes: [.v5]
 )
 EOF
-build="$rkt_tmp/build"
-# The two programs, and what their builds were seen to do.
-made="$rkt_tmp/made"
-# Sets rkt_kept to the name of the two builds of what is there now, with the
-# compiler $swift_said names.
-named() {
-  rkt_kept_name forwarder-swift "$swift_said" "$app/vendor/ReleaseKit" Package.swift Sources \
-    -- test/forwarder-swift-spec test/fixtures/forwarder/forward.swift test/lib/vendor-setup.sh bin/clean-env
-}
 built=true
 if swift_said="$(xcrun swift --version 2>&1 && echo .)" && named && rkt_cache_take "$rkt_kept" "$made"; then
   built=false
@@ -78,23 +93,25 @@ else
   find "$build" -name "ReleaseForward*" -print -quit >"$made/first-forward"
   find "$build" -name "ReleaseUpdate*" -print -quit >"$made/first-update"
   [ ! -e "$app/tool/Package.resolved" ] || echo locked >"$made/first-lock"
-  [ "$rkt_status" != 0 ] || cp "$build/release/example-tool" "$made/example-tool"
+  [ "$rkt_status" != 0 ] || cp "$build/release/example-tool" "$program"
 fi
 rkt_check "a program depending on vendor/ReleaseKit by path builds with the network out of reach" \
   test "$(<"$made/first-status")" = 0
 rkt_check "...with nothing of ReleaseUpdate's in its build" \
   eval 'test -s "$made/first-forward" && test -f "$made/first-update" && test ! -s "$made/first-update"'
 rkt_check "...and no lock file for it" test ! -e "$made/first-lock"
+}
 
-program="$made/example-tool"
-mkdir -p "$rkt_tmp/tmp"
+part_forwarder() {
 rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
   --app "Example Tool" --doctor "$program"
 rkt_check "it passes the vendored forwarder test, every check but 9, the step after an update that the library has none of" \
   eval '{ test "$rkt_status" = 0 && test "$(grep -Ec "^ok    ([1-8]|10) " "$rkt_tmp/out")" = 9 \
     && test "$(grep "not checked" "$rkt_tmp/out" | cut -c1-20)" = "ok    9 not checked:"; } \
     || { cat "$rkt_tmp/out" >&2; false; }'
+}
 
+part_rest() {
 echo "ReleaseForward: what both fronts do"
 
 front_app "$program"
@@ -154,6 +171,31 @@ rkt_check "...and pinning nothing by URL" test ! -e "$made/second-lock"
 rkt_run "$app" "$made/example-update" help
 rkt_check "what it built is the update command" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
+}
+
+if [ -n "${1:-}" ]; then
+  built="$RKT_SWIFT_BUILT"
+  exec >"$rkt_tmp.log" 2>&1
+  "part_$1"
+  # Written only by a part that ran to its end: one that died partway leaves none.
+  echo "$rkt_passed $rkt_failed" >"$rkt_tmp.counts"
+  exit
+fi
+first_build
+printf '%s\n' forwarder rest \
+  | RKT_SWIFT_TMP="$rkt_tmp" RKT_SWIFT_BUILT="$built" RKT_SNAPSHOT_SHARED="$snapshot" \
+    xargs -P "${RKT_PART_JOBS:-2}" -n 1 "$BASH" "$here/forwarder-swift-spec" || true
+for part in forwarder rest; do
+  [ ! -f "$rkt_tmp/parts/$part.log" ] || printf '%s\n' "$(<"$rkt_tmp/parts/$part.log")"
+  if [ -f "$rkt_tmp/parts/$part.counts" ] && read -r passed failed <"$rkt_tmp/parts/$part.counts"; then
+    rkt_passed=$((rkt_passed + passed))
+    rkt_failed=$((rkt_failed + failed))
+  else
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  the part $part didn't run to its end, its output above" >&2
+  fi
+done
+# Here, once no part is still at work on that copy.
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "both built, and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
 

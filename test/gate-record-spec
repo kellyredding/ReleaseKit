@@ -129,7 +129,7 @@ rkt_run_held "$app" make skippable
 rkt_check "...and RK_GATE_HAS in a recipe: the work run" rkt_says "skippable ran its work"
 rkt_run_held "$app" make gate
 rkt_check "make gate on a clean tree: passes, saying it recorded" \
-  eval 'test "$rkt_status" = 0 && rkt_says "gate passed on ${head_commit:0:12}: recorded, so its release won'"'"'t run it again"'
+  eval 'test "$rkt_status" = 0 && rkt_says "gate passed on ${head_commit:0:12}: recorded, so a package of it won'"'"'t run it again"'
 as_written="$(<"$record")"
 lines=()
 while IFS= read -r line; do lines+=("$line"); done <<<"$as_written"

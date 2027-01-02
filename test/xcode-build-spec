@@ -849,7 +849,7 @@ rkt_check "$v: ...what it saves of its environment, looked for and found to be c
 : >"$RKT_CALLS"
 rkt_run "$repo" /usr/bin/make app-smoke
 rkt_check "$v: make smoke, from the root: built, the project left alone, and run with its words" eval 'ended 0 && written 0 && says_line "it ran"'
-rkt_check "$v: ...a gate, so what it built left the tree clean, and it is recorded" rkt_says ": recorded, so its release won't run it again"
+rkt_check "$v: ...a gate, so what it built left the tree clean, and it is recorded" rkt_says ": recorded, so a package of it won't run it again"
 if [ "$shell" = /bin/bash ]; then
   rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
   rkt_check "$v: ...so nothing runs it again" ended 0

@@ -15,7 +15,7 @@
 #
 # from which it makes `check`, and `app-check` the same way, and a gate of any other name
 # that RK_MORE_GATES, above the include, holds. A target of the app's own that its
-# package runs as a gate ends with RK_GATE_PASSED, naming what it ran, so a release of
+# package runs as a gate ends with RK_GATE_PASSED, naming what it ran, so a package of
 # the same clean tree it passed on trusts it, as it does those ("A gate's record"):
 #
 #   sweep: lint

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Records a gate that passed on a clean tree, for that exact tree, so the
-# app's release, and the package step inside it, trust it rather than run the
-# gate again (README.md, "A gate's record"). Run by make, never by hand,
-# through releasekit.mk:
+# app's package, and a full check or a release where the record is enough for
+# them, trust it rather than run the gate again (README.md, "A gate's record").
+# Run by make, never by hand, through releasekit.mk:
 #
 #   gate-record --start
 #       Prints "COMMIT TREE", the commit and its tree's id, when the app's tree
@@ -297,4 +297,4 @@ if ! rkgr_why="$(rk_gate_write "$rkgr_gate" "$rkgr_start" "$rkgr_by" "$(rk_gate_
   echo "$rkgr_gate passed, but it wasn't recorded: $rkgr_why" >&2
   exit "$rkgr_missed"
 fi
-echo "$rkgr_gate passed on ${rkgr_start:0:12}: recorded, so its release won't run it again"
+echo "$rkgr_gate passed on ${rkgr_start:0:12}: recorded, so a package of it won't run it again"

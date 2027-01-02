@@ -3457,9 +3457,10 @@ an app still sweeps until ReleaseKit drops the rule.
 
 ### A gate's record
 
-A check that passed on a clean tree isn't run again by the release of a
-commit with that same tree: the commit itself, or one amended or rebased
-without changing a file. The proof is a record of the gate, for that exact tree. A
+A check that passed on a clean tree isn't run again by a package of a commit
+with that same tree: the commit itself, or one amended or rebased without
+changing a file. Nor by its release, but where that asks for a full check (the
+table below). The proof is a record of the gate, for that exact tree. A
 gate made of lists ("Every check at once") is recorded as its run ends, covering each
 of its jobs. A target of the app's own, such as one its package runs as a gate,
 records itself in its last line:
@@ -3566,7 +3567,7 @@ stops, leaves none.
   the person's git settings show), exported
   (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a gate starts there inherit
   it. The last line reads the tree again. Clean and the same tree: recorded,
-  saying `check passed on 0123456789ab: recorded, so its release won't run it
+  saying `check passed on 0123456789ab: recorded, so a package of it won't run it
   again`. A tree that had changes from the start records nothing and says
   nothing; one that changed while the gate ran records nothing and says
   `check passed, but the tree changed while it ran, so it wasn't recorded for
@@ -3597,10 +3598,11 @@ stops, leaves none.
   there); a tool named twice is held once. So no app names `make` or
   `shellcheck` in `RK_TOOLS` for its records' sake.
 - **Trusted only for its tree, as it is now.** `bin/release` trusts a gate
-  of `RK_RELEASE_GATES`, and `bin/package` a gate of `RK_PACKAGE_GATES`, when
-  a record for `HEAD`'s tree, the tree clean, is of that target or covers it
-  (and is for `HEAD` itself, when trusted by commit), and its kit and
-  toolchain are this machine's now; any other runs as before. A record, its
+  of `RK_RELEASE_GATES` that has no lists, and `bin/package` a gate of
+  `RK_PACKAGE_GATES`, when a record for `HEAD`'s tree, the tree clean, is of
+  that target or covers it (and is for `HEAD` itself, when trusted by commit),
+  and its kit and toolchain are this machine's now; any other runs as before.
+  One that has lists needs more for a release ("Releasing"). A record, its
   tree's folder or the store that another user could change, or that is a
   link, is never trusted, nor written through. `bin/release --fresh` trusts
   none; the package step it starts then trusts only records written since
@@ -3674,10 +3676,10 @@ stops, leaves none.
   gate that didn't pass as written; it can't stop someone who means to forge
   one.
 
-So a release right after the landing gate passed runs none of the checks that
-gate ran, and a release that runs `make check` itself writes the record its
-own package step then trusts for the targets `make check` covers. A gate
-without the line still runs, every time.
+So a release right after a full check passed on the same tree runs none of its
+gates, and one that runs the full check itself writes the records its own package
+step then trusts for the targets each gate covers. A gate without the line, or
+lists, still runs, every time.
 
 ### Signing
 

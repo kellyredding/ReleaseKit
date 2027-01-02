@@ -139,9 +139,9 @@ final class CanaryTests: KitTestCase {
     }
 
     func testWhatHangsIsStoppedAtItsLimitAskedFirst() throws {
-        XCTAssertTrue(Canary.limits(["RKT_CANARY_BUILD_LIMIT": "1", "RKT_CANARY_RUN_LIMIT": "1"]) == (120, 120), "no variable shortens them outside the kit's tests")
-        XCTAssertTrue(Canary.limits(["RK_SANDBOX": "1", "RKT_CANARY_BUILD_LIMIT": "1"]) == (1, 120))
-        let short = ["RKT_CANARY_BUILD_LIMIT": "2", "RKT_CANARY_RUN_LIMIT": "2"]
+        XCTAssertTrue(Canary.limits(["RKT_CANARY_BUILD_LIMIT": "1", "RKT_CANARY_RUN_LIMIT": "1", "RKT_CANARY_KILL_GRACE": "1"]) == (120, 120, 5), "no variable shortens them outside the kit's tests")
+        XCTAssertTrue(Canary.limits(["RK_SANDBOX": "1", "RKT_CANARY_BUILD_LIMIT": "1"]) == (1, 120, 5))
+        let short = ["RKT_CANARY_BUILD_LIMIT": "2", "RKT_CANARY_RUN_LIMIT": "2", "RKT_CANARY_KILL_GRACE": "1"]
         // The compiler hangs, and can act on SIGINT; the program hangs and ignores it.
         try standIns(Self.fixed, "trap '' INT TERM; \(Self.hang)")
         try write("\(folder)/task-tuple.build", "trap ': >\"$R/asked\"; exit 1' INT\nsleep 900 & echo $! >>\"$R/pids\"; echo $$ >>\"$R/pids\"; wait")

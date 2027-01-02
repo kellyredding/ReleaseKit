@@ -18,12 +18,12 @@ struct Canary {
     var warn: (String) -> Void = { put($0 + "\n", to: 2) }
 
     /// The seconds a compile and a run get: far past the second or so each takes, so only a hang meets one.
-    /// The kit's tests alone shorten them, under their marker.
-    static func limits(_ environment: [String: String]) -> (build: Int, run: Int) {
-        func limit(_ name: String) -> Int {
-            environment["RK_SANDBOX"] == "1" ? environment[name].flatMap(Int.init) ?? 120 : 120
+    /// Then the seconds one told to stop has before KILL. The kit's tests alone shorten them, under their marker.
+    static func limits(_ environment: [String: String]) -> (build: Int, run: Int, grace: Int) {
+        func limit(_ name: String, _ usual: Int = 120) -> Int {
+            environment["RK_SANDBOX"] == "1" ? environment[name].flatMap(Int.init) ?? usual : usual
         }
-        return (limit("RKT_CANARY_BUILD_LIMIT"), limit("RKT_CANARY_RUN_LIMIT"))
+        return (limit("RKT_CANARY_BUILD_LIMIT"), limit("RKT_CANARY_RUN_LIMIT"), limit("RKT_CANARY_KILL_GRACE", 5))
     }
 
     // MARK: - Running one thing for so long
@@ -63,7 +63,7 @@ struct Canary {
 
     /// Runs WORDS in a group of its own, its output in OUT, and stops it with all it started after SECONDS,
     /// or when told to stop. SIGINT first, on which swiftc ends its frontends, where TERM leaves them
-    /// running; KILL 5 s later.
+    /// running; KILL 5 s later (`limits`).
     func within(_ seconds: Int, _ words: [String], out: String, events: Events) -> Ran {
         let file = open(out, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
         // A stop heard between two of these runs nothing more.
@@ -81,7 +81,7 @@ struct Canary {
             if (told != nil || late) && killAt == nil {
                 // One more look before it is reaped, while what it started is still found under it.
                 signal(SIGINT, pid, &job)
-                killAt = system.clock() + 5
+                killAt = system.clock() + Double(Self.limits(environment).grace)
             } else if let at = killAt, system.clock() >= at {
                 signal(SIGKILL, pid, &job)
                 status = Spawn.ended(pid, wait: true)

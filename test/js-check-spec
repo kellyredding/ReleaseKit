@@ -4,7 +4,8 @@
 # files it reads, each read as Swift makes it and parsed, never run; the line it
 # names; each mark it refuses, and the string left unmarked; and what it says
 # when it can't run, or finds nothing. It needs macOS alone, no node and no
-# Xcode. xcode-build-spec holds xcode-build to running it.
+# Xcode. xcode-build-spec holds xcode-build to running it. A run of osascript is
+# what takes the time, so the cases that are one app file each share one run.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-js-check-spec.XXXXXX")"
@@ -18,24 +19,66 @@ rkt_half_setup
 sh="${rkt_shells[0]}"
 v="bash $("$sh" -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
 
-app="$rkt_tmp/the app"
+own_app="$rkt_tmp/the app"
+app="$own_app"
 page=Sources/Page.swift
+# One app of many, a folder for each case that shares its run. mode is "write"
+# while their files are made, "ask" while each is asked what the run said of its
+# own, and "" for a case with a run of its own.
+shared="$rkt_tmp/shared run" mode="" cases=0
 # Usage: fresh: an app folder with no files.
-fresh() { rm -rf "${app:?}"; mkdir -p "$app/Sources"; }
+fresh() {
+  if [ -z "$mode" ]; then rm -rf "${app:?}"; mkdir -p "$app/Sources"; return; fi
+  cases=$((cases + 1))
+  app="$shared/c$cases"
+}
 # Usage: put PATH LINE...
-put() { mkdir -p "$(dirname "$app/$1")"; printf '%s\n' "${@:2}" >"$app/$1"; }
+put() {
+  [ "$mode" != ask ] || return 0
+  local folder="$app/$1"
+  folder="${folder%/*}"
+  [ -d "$folder" ] || mkdir -p "$folder"
+  printf '%s\n' "${@:2}" >"$app/$1"
+}
 # Usage: swift LINE...: the one Swift file of a fresh app.
 swift() { fresh; put "$page" "$@"; }
 # Usage: string LINE...: one marked string, bad, its first line the file's 3rd.
 string() { swift '// js-validate' 'let bad = """' "$@" '"""'; }
-look() { rkt_run "$app" "$sh" "$rkt_root/scripts/js-check" "$@"; }
+# Usage: checked SCRIPTS MISTAKES: the run's last line
+checked() {
+  local word=scripts found=""
+  [ "$1" != 1 ] || word=script
+  [ "$2" = 0 ] || found=", mistakes found: $2"
+  echo "js-check: $1 $word checked$found"
+}
+# The shared run as this case's own app would have had it: the mistakes in its
+# folder, named from there, each with the line under it, and the count of what
+# --list names there.
+asked() {
+  local line mine="c$cases/" said="" mistakes=0 scripts=0 under=""
+  while IFS= read -r line; do
+    case "$line" in
+      "$mine"*) said+="${line#"$mine"}"$'\n' mistakes=$((mistakes + 1)) under=1 ;;
+      "    "*) [ -z "$under" ] || said+="$line"$'\n' ;;
+      *) under="" ;;
+    esac
+  done <"$rkt_tmp/shared.said"
+  while IFS= read -r line; do
+    case "$line" in "$mine"*) scripts=$((scripts + 1)) ;; esac
+  done <"$rkt_tmp/shared.list"
+  { printf '%s' "$said"; checked "$scripts" "$mistakes"; } >"$rkt_tmp/out"
+  rkt_status=$((mistakes > 0))
+}
+look() {
+  case "$mode" in
+    write) ;;
+    ask) asked ;;
+    *) rkt_run "$app" "$sh" "$rkt_root/scripts/js-check" "$@" ;;
+  esac
+}
 said() { cat "$rkt_tmp/out" >&2; return 1; }
 # Usage: passes N: it passed, saying only that it checked N scripts.
-passes() {
-  local word=scripts
-  [ "$1" != 1 ] || word=script
-  test "$rkt_status" = 0 && test "$(cat "$rkt_tmp/out")" = "js-check: $1 $word checked" || said
-}
+passes() { test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$(checked "$1" 0)" || said; }
 # Usage: fails_at LINE WHAT: of the one Swift file.
 fails_at() { if test "$rkt_status" = 1 && rkt_says "$page:$1: $2"; then return 0; fi; said; }
 
@@ -48,6 +91,10 @@ rkt_check "$v: ...naming the file, the line of the error, the string and what is
 rkt_check "$v: ...then the line itself" grep -qx '    const b = (;' "$rkt_tmp/out"
 rkt_check "$v: ...and how many it checked" rkt_says "js-check: 1 script checked, mistakes found: 1"
 
+marked=('// js-validate' 'let a = """' '1;' '"""')
+no_mark="this string is JavaScript with no mark: write // js-validate on the line above it"
+
+one_file_cases() {
 swift '// js-validate' 'static let one = """' 'const a = 1;' '"""' '    // js-validate' '    return """' '    const b = 2;' '    """'
 look
 rkt_check "$v: two that parse: passes, and says 2" passes 2
@@ -266,8 +313,6 @@ rkt_check "$v: one that never ends fails, at its first line" fails_at 3 "bad nev
 
 echo "js-check ($v): a script with no mark, in a file that has one"
 
-marked=('// js-validate' 'let a = """' '1;' '"""')
-no_mark="this string is JavaScript with no mark: write // js-validate on the line above it"
 for script in 'go();' 'x = 1' 'a;'; do
   swift "${marked[@]}" 'let b = """' "$script" '"""'
   look
@@ -306,10 +351,36 @@ put Resources/page.js 'const a = 1;' 'const b = (;'
 look
 rkt_check "$v: one with an error fails, at its line" eval 'test "$rkt_status" = 1 && rkt_says "Resources/page.js:2: SyntaxError: "'
 
+fresh
 put Resources/page.js 'const a = 1;'
 put Resources/vendored.min.js '(;'
 look
 rkt_check "$v: one that parses is counted, and a .min.js is passed over" passes 1
+}
+
+# What differs between these is all in what osascript runs, the same whichever
+# bash started it, so they run once, under the first.
+if [ "${RKT_HALF:-}" != own ]; then
+  # Their folders with one start: any past the last stays empty, and so unread.
+  mkdir -p "$shared"/c{1..120}/Sources
+  (
+    mode="write"
+    rkt_check() { :; }
+    one_file_cases
+  ) >/dev/null
+  rkt_run "$shared" "$sh" "$rkt_root/scripts/js-check"
+  shared_status="$rkt_status"
+  cp "$rkt_tmp/out" "$rkt_tmp/shared.said"
+  (cd "$shared" && "$sh" "$rkt_root/scripts/js-check" --list >"$rkt_tmp/shared.list" 2>/dev/null) || true
+  mode=ask
+  one_file_cases
+  mode="" app="$own_app"
+  listed=0 mistaken=0
+  while IFS= read -r line; do listed=$((listed + 1)); done <"$rkt_tmp/shared.list"
+  while IFS= read -r line; do case "$line" in c[0-9]*/*:[0-9]*:*) mistaken=$((mistaken + 1)) ;; esac; done <"$rkt_tmp/shared.said"
+  rkt_check "$v: one run over them all: it fails, counting each script --list names and each mistake" \
+    eval 'test "$shared_status" = 1 && grep -qxF "$(checked "$listed" "$mistaken")" "$rkt_tmp/shared.said"'
+fi
 
 echo "js-check ($v): what it reads"
 
@@ -321,19 +392,12 @@ swift 'let a = 1'
 look
 rkt_check "$v: no scripts: passes, and says 0" passes 0
 
-for folder in build .hidden Example.xcodeproj Sources/.hidden; do put "$folder/bad.js" '(;'; done
-look
-rkt_check "$v: nothing in its build, a *.xcodeproj or a name starting with a dot" passes 0
-
+for folder in build .hidden Example.xcodeproj Sources/.hidden node_modules/left Sources/node_modules; do put "$folder/bad.js" '(;'; done
 put Sources/build/bad.js '(;'
 look
 rkt_check "$v: a folder named build further down is the app's own, and read" eval 'test "$rkt_status" = 1 && rkt_says "Sources/build/bad.js:1: "'
-
-fresh
-put node_modules/left/index.js 'import a from "b";'
-put Sources/node_modules/bad.js '(;'
-look
-rkt_check "$v: nothing in a node_modules" passes 0
+rkt_check "$v: nothing in its build, a node_modules, a *.xcodeproj or a name starting with a dot" \
+  rkt_says "js-check: 1 script checked, mistakes found: 1"
 
 # 2000 names of 600 bytes and more: over the 1 MB a command's words may take.
 fresh
@@ -411,9 +475,9 @@ rkt_check "$v: FILE:LINE: NAME for each script, parsing none" \
   eval 'test "$rkt_status" = 0 && test "$(LC_ALL=C sort "$rkt_tmp/out")" = $'"'"'Resources/page.js:1: the whole file\nSources/Page.swift:2: bad'"'"''
 
 swift "${marked[@]}" 'let b = """' 'x = 1' '"""'
-rkt_run "$app" /bin/sh -c '"$0" "$1" --list 2>"$2"' "$sh" "$rkt_root/scripts/js-check" "$rkt_tmp/err"
+rkt_run "$app" /bin/dash -c '"$0" "$1" --list 2>"$2"' "$sh" "$rkt_root/scripts/js-check" "$rkt_tmp/err"
 rkt_check "$v: a mistake it finds goes to stderr, the list to stdout, and it fails" \
-  eval 'test "$rkt_status" = 1 && test "$(cat "$rkt_tmp/out")" = "$page:2: a" && grep -qxF "$page:5: $no_mark" "$rkt_tmp/err"'
+  eval 'test "$rkt_status" = 1 && test "$(<"$rkt_tmp/out")" = "$page:2: a" && grep -qxF "$page:5: $no_mark" "$rkt_tmp/err"'
 
 swift 'let a = 1'
 look --list
@@ -430,8 +494,8 @@ not_app="so no script was checked. The app's scripts aren't what's wrong."
 # A system with no osascript: what else js-check starts, and nothing more.
 mkdir -p "$rkt_tmp/without" "$rkt_tmp/broken" "$rkt_tmp/silent"
 for tool in /usr/bin/dirname /usr/bin/mktemp /usr/bin/find /bin/rm; do ln -s "$tool" "$rkt_tmp/without/"; done
-printf '%s\n' '#!/bin/sh' 'echo "execution error: a stand-in failure (-2700)" >&2' 'exit 1' >"$rkt_tmp/broken/osascript"
-printf '%s\n' '#!/bin/sh' 'exit 0' >"$rkt_tmp/silent/osascript"
+printf '%s\n' '#!/bin/dash' 'echo "execution error: a stand-in failure (-2700)" >&2' 'exit 1' >"$rkt_tmp/broken/osascript"
+printf '%s\n' '#!/bin/dash' 'exit 0' >"$rkt_tmp/silent/osascript"
 chmod +x "$rkt_tmp/broken/osascript" "$rkt_tmp/silent/osascript"
 string 'const a = 1;'
 rkt_run "$app" env PATH="$rkt_tmp/without" "$sh" "$rkt_root/scripts/js-check"

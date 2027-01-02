@@ -116,25 +116,22 @@ if [ -n "${RKT_HELD:-}" ]; then
   }
   case "$RKT_HELD_AT" in
     start) eval "rkt_$(declare -f rk_sbs_stop)"; rk_sbs_stop() { rkt_release; rkt_rk_sbs_stop; } ;;
-    term) kill() { [ "$1" != -TERM ] || rkt_release; builtin kill "$@"; } ;;
+    term) eval "rkt_$(declare -f rk_sbs_signal)"; rk_sbs_signal() { [ "$1" != TERM ] || rkt_release; rkt_rk_sbs_signal "$@"; } ;;
   esac
 fi
 # With RKT_EVENTS, each TERM and KILL to a group is noted in that file, by the
 # log folder of the run that sends it, and the clock stands still: SECONDS, once
 # unset, is a variable like any other, so a stop's wait ends by its count alone.
-# The KILLs to a nested run's groups are perl's, which notes them so too, and the
-# times in the notes, by that clock, are an hour on, past any job's start.
+# Each is perl's, which notes it in the same step, and the times in the notes of a
+# nested run, by that clock, are an hour on, past any job's start.
 if [ -n "${RKT_EVENTS:-}" ]; then
-  rkt_kill='kill "-KILL"' rkt_noted='open my $e, ">>", $ENV{RKT_EVENTS}; print $e "$ENV{RKT_LOGS} -KILL $group\n"; close $e; '
+  rkt_kill='kill "-$signal"' rkt_noted='open my $e, ">>", $ENV{RKT_EVENTS}; print $e "$ENV{RKT_LOGS} -$signal $group\n"; close $e; '
+  case "$rk_sbs_perl" in *"$rkt_kill"*) ;; *) exit 98 ;; esac
   /usr/bin/perl() {
     RKT_LOGS="${rk_sbs_logdir##*/}" command /usr/bin/perl "$1" "${2/"$rkt_kill"/$rkt_noted$rkt_kill}" "${@:3}"
   }
   eval "rkt_$(declare -f rk_sbs_note)"
   rk_sbs_note() { local SECONDS=3600; rkt_rk_sbs_note "$@"; }
-  kill() {
-    case "$1" in -TERM | -KILL) echo "${rk_sbs_logdir##*/} $1 ${3#-}" >>"$RKT_EVENTS" ;; esac
-    builtin kill "$@"
-  }
   unset SECONDS
   SECONDS=0
 fi

@@ -873,18 +873,30 @@ says how in its README commit.
   be another process's by then, and that one line clears it however often it was
   noted as started: a stop just after a fork notes it twice.
 - No stop signals a number that may be another program's: bash frees a job's as it
-  ends, waited for or not. A group that a look finds gone is never signalled again
+  ends, waited for or not. So every signal to a group is one perl's
+  (`rk_sbs_perl`), which first asks macOS, in the same step, when the process of
+  that number started: one that started after the job was forked, or after a nested
+  run's note, isn't the job. A stop starts one perl for the `TERM` and one for the
+  `KILL`, if any is left for it, however many jobs there are, and a job that is never
+  stopped costs none: the second it was forked in is the shell's own `SECONDS`, which
+  the perl counts back from its own clock. The shell's `kill` is used for signal 0 and for
+  its own shell alone. Nothing but a plain whole number above 1, of nine digits at
+  most, gets any signal (`rk_sbs_number`, and `rkl_number` in `bin/test-limit`): `kill`
+  takes 0 for the caller's own group, and the group 1, `01` too, for every process there
+  is, and a number too large for 32 bits, 4294967297 say, can be cut down to either. A group that a look finds gone is never signalled again
   in that run, by a second stop either. A nested run that was killed never notes
-  its jobs' ends, so each start is noted with its time, and the perl that sends the
-  `KILL` first asks macOS when the process of that number started: one that started
-  after the note isn't the job. That the run itself began earlier would prove
-  nothing, since a number used again is used again during the run. A group whose
+  its jobs' ends, so each start is noted with its time. That the run itself began
+  earlier would prove nothing, since a number used again is used again during the run. A group whose
   first process has ended has no start to ask for, and gets the `KILL`, as a job's
   leftovers must: a number used again by a group whose own first process has ended
   too is the one gap left. Only "no such process" says it has ended. macOS refuses
   to answer for one that runs as root, a set-user-ID program such as `top`, and a
   group it refuses to answer for is left. A note with no time, `date` having failed, gets none: a
   leftover costs less than somebody else's work.
+- An interrupt that comes before the first fork finds the finished probe's number in
+  `$!`, so a stop adds the last fork's only once `$!` has changed. Should its caller go
+  on, the fork that follows runs no job: the child looks for the interrupt itself, as
+  one can come between any look of the runner's and the fork.
 - A nested run's grace is never made shorter to have it done first, which would
   need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU
   burners on 16 cores), the innermost's second took more than 2.4 by the time it

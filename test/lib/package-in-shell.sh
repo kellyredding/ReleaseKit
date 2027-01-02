@@ -194,8 +194,9 @@ codesign() {
     *) rkt_real codesign "$@" ;;
   esac
 }
-# Takes the folders a program was built in out of it: a stand-in's has none.
-/usr/bin/perl() { :; }
+# Takes the folders a program was built in out of it: a stand-in's has none. The perl
+# by which side-by-side.sh stops a job is the real one.
+/usr/bin/perl() { case "$*" in *signal_group*) command /usr/bin/perl "$@" ;; esac; }
 /usr/bin/tar() {
   local rkt_word rkt_to=""
   for rkt_word in "$@"; do

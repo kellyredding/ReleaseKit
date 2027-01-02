@@ -3111,7 +3111,8 @@ a build in `rk_build`.
 - **A stop** sends `TERM` to each job's process group, which holds the job and
   all it started that stayed there. Once those groups are gone, or
   `RK_SIDE_BY_SIDE_GRACE` seconds (2) are up, it sends `KILL` to any still
-  there, and then to the groups of the jobs of any run nested in a job. Neither
+  there, and then to the groups of the jobs of any run nested in a job. Neither goes
+  to a number that macOS says another program has been given since, and neither
   reaches a process that put itself in a group of its own, such as a build
   tool's daemon, or what a test tool keeps to clean up after a `KILL`: it ends
   when it chooses. How long a stop takes depends on how busy the machine is.

@@ -26,7 +26,7 @@ rk_side_by_side() {
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
   local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=() rk_sbs_watch=""
-  local rk_sbs_gone=() rk_sbs_since=0 rk_sbs_epoch=""
+  local rk_sbs_gone=() rk_sbs_since=0 rk_sbs_epoch="" rk_sbs_forked=() rk_sbs_before=""
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -72,6 +72,8 @@ rk_side_by_side() {
       echo "The stop grace \"$rk_sbs_grace\" isn't a whole number of seconds; giving a stopped job the default 2."
       rk_sbs_grace=2 ;;
   esac
+  # By ten, or bash takes 08 for a broken octal number.
+  rk_sbs_grace=$((10#$rk_sbs_grace))
 
   RK_FAILED=()
   RK_STOPPED=()
@@ -116,6 +118,8 @@ rk_side_by_side() {
     fi
     # Job control for each job's fork alone, which puts the job and all it
     # starts in a process group of its own; left on, all else it starts would be.
+    # Until the fork $! is the last one's, or the finished probe's.
+    rk_sbs_before="$!"
     rk_sbs_forking=true
     set -m
     if $rk_sbs_quiet; then
@@ -123,6 +127,14 @@ rk_side_by_side() {
     else
       rk_sbs_run "$rk_sbs_name" "$rk_sbs_logdir" &
     fi
+    if [ -n "$rk_sbs_interrupted" ]; then
+      # Stopped since, and the caller goes on: a job forked after the stop runs nothing.
+      rk_sbs_forking=false
+      $rk_sbs_monitor || set +m
+      wait "$!" 2>/dev/null || true
+      return 130
+    fi
+    rk_sbs_forked[${#rk_sbs_pids[@]}]=$SECONDS
     rk_sbs_pids+=("$!")
     rk_sbs_note + "$!"
     rk_sbs_forking=false
@@ -140,7 +152,7 @@ rk_side_by_side() {
       # wait for the last job reaped it.
       if $rk_sbs_stopping || [ -n "$rk_sbs_reaped" ] \
         || [ -f "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] \
-        || ! kill -0 "${rk_sbs_pids[$rk_sbs_i]}" 2>/dev/null; then
+        || ! rk_sbs_there "${rk_sbs_pids[$rk_sbs_i]}"; then
         rk_sbs_end "$rk_sbs_i" "$rk_sbs_stopping" "$rk_sbs_reaped"
         [ -z "$rk_sbs_interrupted" ] || break 2
         rk_sbs_ended[rk_sbs_i]="$rk_sbs_how"
@@ -215,6 +227,8 @@ rk_sbs_errexit_probe() {
 # app's rk_job runs bare in a subshell under set -e, never in an if, || or &&,
 # where bash would drop set -e inside it.
 rk_sbs_run() {
+  # The run was interrupted before this fork, so no stop knows of it.
+  [ -z "$rk_sbs_interrupted" ] || exit 130
   local rk_sbs_status rk_sbs_began=$SECONDS rk_sbs_groups="$2/$1.groups"
   # The job's fork is made with job control on, and its shell keeps the flag
   # (MEASURED, bash 3.2 and 5.3): so a run nested in the job read it as the
@@ -260,7 +274,7 @@ rk_sbs_watcher() {
   # shellcheck disable=SC2016 # perl's own
   exec /usr/bin/perl -e '
     syscall(6, $_) for 3 .. 255;
-    my ($runner, $looks, @jobs) = (getppid, 0, grep { $_ } @ARGV);
+    my ($runner, $looks, @jobs) = (getppid, 0, grep { /^[1-9]\d{0,8}$/ && $_ > 1 } @ARGV);
     while (getppid == $runner) {
       my @left = grep { kill 0, $_ } @jobs;
       last if (@left < @jobs || ++$looks % 10 == 0) && !syswrite(STDOUT, "\n");
@@ -286,7 +300,7 @@ rk_sbs_unwatch() {
 # that signal's, not the job's, and the wait goes on.
 rk_sbs_await() {
   local rk_sbs_pid="${rk_sbs_pids[$1]}" rk_sbs_got rk_sbs_trapped
-  while kill -0 "$rk_sbs_pid" 2>/dev/null; do
+  while rk_sbs_there "$rk_sbs_pid"; do
     wait "$rk_sbs_pid" && rk_sbs_got=0 || rk_sbs_got=$?
     [ -z "$rk_sbs_interrupted" ] || return 0
     rk_sbs_trapped=""
@@ -357,9 +371,38 @@ rk_sbs_note() {
   done <<<"$RK_SIDE_BY_SIDE_GROUPS"
 }
 
+# Whether NUMBER can be a process or a group of one's own: a plain whole number above 1
+# of nine digits at most, as kill takes 0 for this very group and 1 for every process
+# there is, and a number too large for 32 bits can be cut down to either. So nothing, 0,
+# 1, 01, a sign, a space and 4294967297 are refused, wherever it came from.
+# Usage: rk_sbs_number NUMBER
+rk_sbs_number() { case "$1" in '' | *[!0-9]* | 0* | 1 | ??????????*) return 1 ;; esac; }
+# Whether a process has the number PID. Usage: rk_sbs_there PID
+rk_sbs_there() { rk_sbs_number "$1" && kill -0 "$1" 2>/dev/null; }
+
+# The one way a stop signals a group, for perl: SIGNAL to GROUP, a number as above, unless
+# the process with that number started after the second AT, or AT isn't known. It asks the
+# system when (336 is proc_info) in the same breath, as a number is free once its process
+# has ended, and another program's soon after. A group whose own first process has gone is
+# a job's leftovers, and is signalled.
+# shellcheck disable=SC2016 # perl's own
+rk_sbs_perl='# A Ctrl-C meanwhile is for the runner, which has a trap for it.
+$SIG{$_} = "IGNORE" for qw(INT TERM HUP);
+sub signal_group {
+  my ($signal, $group, $at) = map { $_ // "" } @_[0 .. 2];
+  return if $group !~ /^[1-9]\d{0,8}$/ || $group < 2 || $at !~ /^\d+$/;
+  my $told = "\0" x 136;
+  $! = 0;
+  # Gone only by ESRCH (3): a process that runs as root, there still, is refused with EPERM.
+  return if syscall(336, 2, $group + 0, 3, 0, $told, 136) == 136 ? unpack("Q", substr $told, 120, 8) > $at : $! != 3;
+  # Not told apart: a number taken again by a group whose own first process has ended too.
+  kill "-$signal", $group;
+}
+'
+
 # KILL to each group noted as started, and not as ended, by the runs nested in the
 # jobs still running; a run that was killed never notes an end. So its number may be
-# another program's: one that started after the note, by proc_info (336), is left.
+# another program's: one that started after the note is left.
 rk_sbs_kill_nested() {
   local rk_sbs_at rk_sbs_files=()
   for rk_sbs_at in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
@@ -368,26 +411,17 @@ rk_sbs_kill_nested() {
   done
   [ "${#rk_sbs_files[@]}" -gt 0 ] || return 0
   # shellcheck disable=SC2016 # perl's own
-  /usr/bin/perl -e '
+  /usr/bin/perl -e "$rk_sbs_perl"'
     for my $file (@ARGV) {
       open my $in, "<", $file or next;
       my (@groups, %noted);
       while (<$in>) {
-        my ($what, $group, $at) = /^([+-])(\d+)(?: (\d+))?$/ or next;
-        next if $group < 2; # kill would take it for this group, or for every process
+        my ($what, $group, $at) = /^([+-])([1-9]\d{0,8})(?: (\d+))?$/ or next;
         if ($what eq "-") { delete $noted{$group}; next }
         push @groups, $group if !exists $noted{$group};
         $noted{$group} = $at;
       }
-      for my $group (@groups) {
-        defined(my $at = delete $noted{$group}) or next;
-        my $told = "\0" x 136;
-        $! = 0;
-        # Gone only by ESRCH (3): a process that runs as root, there still, is refused with EPERM.
-        next if syscall(336, 2, $group + 0, 3, 0, $told, 136) == 136 ? unpack("Q", substr $told, 120, 8) > $at : $! != 3;
-        # Not told apart: a number taken again by a group whose own first process has ended too.
-        kill "-KILL", $group;
-      }
+      for my $group (@groups) { signal_group("KILL", $group, delete $noted{$group}) }
     }' "${rk_sbs_files[@]}" || true
 }
 
@@ -416,7 +450,11 @@ rk_sbs_stop() {
     rk_sbs_alive=false
     for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
       [ -n "${rk_sbs_pids[$rk_sbs_i]}" ] && [ -z "${rk_sbs_gone[$rk_sbs_i]-}" ] || continue
-      if kill -0 -- "-${rk_sbs_pids[$rk_sbs_i]}" 2>/dev/null; then rk_sbs_alive=true; else rk_sbs_gone[rk_sbs_i]=1; fi
+      if rk_sbs_number "${rk_sbs_pids[$rk_sbs_i]}" && kill -0 -- "-${rk_sbs_pids[$rk_sbs_i]}" 2>/dev/null; then
+        rk_sbs_alive=true
+      else
+        rk_sbs_gone[rk_sbs_i]=1
+      fi
     done
     $rk_sbs_alive || break
     rk_sbs_polls=$((rk_sbs_polls + 1))
@@ -429,13 +467,23 @@ rk_sbs_stop() {
 }
 
 # Usage: rk_sbs_signal SIGNAL: SIGNAL to the group of each job still running, but
-# one already found gone.
+# one already found gone. One program for them all, and none while no job is stopped:
+# the second each was forked in is this shell's own SECONDS, told as how long ago.
 rk_sbs_signal() {
-  local rk_sbs_at
+  local rk_sbs_at rk_sbs_to=()
   for rk_sbs_at in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
-    [ -z "${rk_sbs_pids[$rk_sbs_at]}" ] || [ -n "${rk_sbs_gone[$rk_sbs_at]-}" ] \
-      || kill "-$1" -- "-${rk_sbs_pids[$rk_sbs_at]}" 2>/dev/null || true
+    if [ -z "${rk_sbs_gone[$rk_sbs_at]-}" ] && [ -n "${rk_sbs_forked[$rk_sbs_at]-}" ] \
+      && rk_sbs_number "${rk_sbs_pids[$rk_sbs_at]}"; then
+      rk_sbs_to+=("${rk_sbs_pids[$rk_sbs_at]}" "$((SECONDS - ${rk_sbs_forked[$rk_sbs_at]}))")
+    fi
   done
+  [ "${#rk_sbs_to[@]}" -gt 0 ] || return 0
+  # shellcheck disable=SC2016 # perl's own
+  /usr/bin/perl -e "$rk_sbs_perl"'
+    my ($signal, $now) = (shift, time);
+    while (my ($group, $ago) = splice @ARGV, 0, 2) { signal_group($signal, $group, $now - $ago) }' \
+    "$1" "${rk_sbs_to[@]}" \
+    || echo "side-by-side: couldn't ask the system about the jobs, so $1 was sent to none of them" >&2
 }
 
 # Usage: rk_sbs_interrupt SIGNAL. Stops every job, no second signal cutting
@@ -448,10 +496,12 @@ rk_sbs_interrupt() {
   local rk_sbs_i rk_sbs_self rk_sbs_line rk_sbs_command=""
   trap '' INT TERM HUP
   # A job forked a moment ago, before its pid was kept.
-  if $rk_sbs_forking; then
+  if $rk_sbs_forking && [ "$!" != "$rk_sbs_before" ]; then
     case " ${rk_sbs_pids[*]-} " in
       *" $! "*) ;;
-      *) rk_sbs_pids+=("$!") ;;
+      *)
+        rk_sbs_forked[${#rk_sbs_pids[@]}]=$SECONDS
+        rk_sbs_pids+=("$!") ;;
     esac
     rk_sbs_note + "$!"
   fi
@@ -479,7 +529,7 @@ rk_sbs_interrupt() {
     # This shell's own pid, in a subshell too: exec makes dash this shell's child.
     # shellcheck disable=SC2016 # dash expands its own
     rk_sbs_self="$(exec /bin/dash -c 'echo "$PPID"')"
-    kill -s "$1" "$rk_sbs_self"
+    ! rk_sbs_number "$rk_sbs_self" || kill -s "$1" "$rk_sbs_self"
     return 0
   fi
   # trap -p prints `trap -- 'COMMAND' SIGNAL`, quoted to be read back.

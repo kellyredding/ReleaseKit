@@ -354,6 +354,8 @@ rkt_done() {
   if [ -n "${rkt_real_home:-}" ]; then
     rkt_check "this machine's keychain search list is as it was, its login keychain on it" rk_sandbox_list_same
   fi
+  # A spec that had its looks and its fetch answered (lib/release-stand-ins.sh).
+  [ -z "${rkt_answer_looks:-}" ] || rkt_stand_ins_knew
   # A spec given kept answers, each asked of the real program as well (lib/answers.sh).
   if [ -n "${RKT_ANSWERS_AGAIN:-}" ] && [ -e "$rkt_tmp/answers-asked" ]; then
     rkt_check "asked again, every kept answer is the real program's ($(rkt_answers_asked_again) of them)" rkt_answers_same

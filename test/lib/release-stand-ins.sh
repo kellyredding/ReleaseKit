@@ -1,17 +1,19 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2016,SC2154 # the given lines are the release's own; rkt_tmp, app and origin are the setup's
 # Slow questions a release asks on its way to what a spec is about, answered in the
-# release's own shell alone, each as the real program answers of the app made ready
-# (release-core-refusals-spec's head names where each keeps a real run). A spec sources
-# this after lib/release-core-setup.sh with rkt_ready=1, and ends with
-# rkt_stand_ins_knew. RKT_REAL_LOOKS set leaves the looks real, RKT_REAL_FETCH the fetch.
+# release's own shell alone, each as the real program answers of the app made ready:
+#   - rkt_answer_looks=1, set with rkt_ready=1 before lib/release-core-setup.sh: every look
+#     for private details, and the fetch, where neither is the spec's subject. No more to do.
+#   - This sourced after the setup: the repository's and assembly's looks, the fetch, the
+#     gate and install test questions; the spec ends with rkt_stand_ins_knew.
+# RKT_REAL_LOOKS set leaves the looks real, RKT_REAL_FETCH the fetch, for a case too.
 
 # Records the app as it is now as what the stand-ins answer of: a question asked of
 # another state is refused. Usage: rkt_stand_ins_made, again after a case set that changes
 # the check for private details or the Makefile on purpose.
 rkt_stand_ins_made() {
-  printf 'rkt_made_makefile=%q rkt_made_look=%q rkt_made_half=%q rkt_made_origin=%q\n' "$(<"$app/Makefile")" \
-    "$(<"$app/scripts/check-disclosure.sh")" "$(<"$app/scripts/check-disclosure.app.sh")" "$origin" >>"$rkt_tmp/answers.given"
+  printf 'rkt_made_makefile=%q rkt_made_look=%q rkt_made_half=%q rkt_made_origin=%q rkt_answer_looks=%q\n' "$(<"$app/Makefile")" \
+    "$(<"$app/scripts/check-disclosure.sh")" "$(<"$app/scripts/check-disclosure.app.sh")" "$origin" "${rkt_answer_looks:-}" >>"$rkt_tmp/answers.given"
 }
 rkt_stand_ins_made
 # One asked what it can't answer says so in a file, which the spec's last check reads:
@@ -25,13 +27,17 @@ rkt_holds() {
   while [[ "$rkt_held" == *$'\n' ]]; do rkt_held="${rkt_held%$'\n'}"; done
   [ "$rkt_held" = "$2" ]
 }
-rkt_as_made() { rkt_holds scripts/check-disclosure.sh "$rkt_made_look" && rkt_holds scripts/check-disclosure.app.sh "$rkt_made_half"; }
+# Whether the app at ROOT, none for the folder the release is in, looks as it did.
+rkt_as_made() { rkt_holds "${1:-}scripts/check-disclosure.sh" "$rkt_made_look" && rkt_holds "${1:-}scripts/check-disclosure.app.sh" "$rkt_made_half"; }
 if [ -z "${RKT_REAL_LOOKS:-}" ]; then
   bash() {
     case "$#:${1:-}:${2:-}" in
       2:scripts/check-disclosure.sh:--release) rkt_as_made || rkt_unknown "bash $*, of other checks"; echo clean ;;
       3:*/scripts/vendor-check.sh:disclosure) rkt_as_made || rkt_unknown "bash $*, of other checks" ;;
-      3:*/scripts/check-disclosure.sh:--release | 3:scripts/check-disclosure.sh:--archive) rkt_ask 0 bash "$@" ;;
+      3:*/scripts/check-disclosure.sh:--release | 3:scripts/check-disclosure.sh:--archive)
+        if [ -z "$rkt_answer_looks" ]; then rkt_ask 0 bash "$@"; return; fi
+        rkt_as_made "${1%scripts/check-disclosure.sh}" || rkt_unknown "bash $*, of other checks"
+        echo clean ;;
       *check-disclosure.sh* | *vendor-check.sh*) rkt_unknown "bash $*" ;;
       *) rkt_ask 0 bash "$@" ;;
     esac
@@ -53,6 +59,9 @@ if [ -z "${RKT_REAL_FETCH:-}" ]; then
     esac
   }
 fi
+EOF
+# The setup takes those alone for rkt_answer_looks.
+[ -n "${rkt_looks_alone:-}" ] || cat >>"$rkt_tmp/answers.given" <<'EOF'
 make() {
   case "$*" in
     "--no-print-directory -s releasekit-gate-why")

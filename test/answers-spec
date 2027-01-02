@@ -592,6 +592,14 @@ again "what is there where a program writes (the same answer)" 'echo spoiled >t/
 again "a stand-in itself" 'at="$(type -P gh)"; sed "s/auth status/auth other/" "$at" >"$at.new"; chmod 755 "$at.new"; mv -f "$at.new" "$at"' 'gh auth status'
 rm -f "$RKT_TOP/fakebin/gh"
 cp "$RKT_TOP/answers-stand-ins/gh" "$RKT_TOP/fakebin/gh"
+# No stand-in starts swift (checked below), so a spec's own on PATH is nothing to their
+# answers. Any other name there still is, and the swift is to a script that starts programs.
+its_swift='printf "#!/bin/bash\necho a swift of the case\n" >"$RKT_TOP/fakebin/swift"; chmod 755 "$RKT_TOP/fakebin/swift"'
+same "a swift put on PATH, to a stand-in" "$its_swift" 'gh auth status'
+again "another program beside it, to a stand-in (the same answer)" 'ln -s /usr/bin/true "$RKT_TOP/fakebin/swiftc"' 'gh auth status'
+rm -f "$RKT_TOP/fakebin/swift" "$RKT_TOP/fakebin/swiftc"
+again "a swift put on PATH, to make (the same answer)" "$its_swift" 'make --no-print-directory -n install-test >/dev/null 2>&1'
+rm -f "$RKT_TOP/fakebin/swift"
 
 # part: scripts
 # What a script reads, and the scripts themselves.
@@ -876,6 +884,8 @@ printf '\n'
 EOF
 
 echo "what changed is asked anew"
+# What lets a stand-in's key leave swift out.
+rkt_check "no stand-in names swift" eval '! grep -w swift "$RKT_SHARED_FAKES"/{gh,op,security,codesign} >&2'
 mkdir -p "$top/outside"
 # Five of one line, in a loop, for the tools that read a program. Usage: rows_of FILE
 rows_of() {
@@ -950,6 +960,82 @@ side worked-out again "" "$top/worked-out"
 rkt_check "...or nothing that was kept, only what is worked out here" eval '! judged worked-out'
 fi # takes again
 
+# --- The looks and the fetch a spec has answered -----------------------------------------
+
+echo "a spec's looks and fetch, answered (lib/release-stand-ins.sh)"
+looking="$top/looking"
+mkdir -p "$looking/app/scripts" "$looking/app/.git/refs/remotes/origin" "$looking/origin.git/refs/heads" "$looking/elsewhere"
+echo "install-test:" >"$looking/app/Makefile"
+echo "the check" >"$looking/app/scripts/check-disclosure.sh"
+echo "the app's half" >"$looking/app/scripts/check-disclosure.app.sh"
+echo one >"$looking/origin.git/refs/heads/main"
+echo one >"$looking/app/.git/refs/remotes/origin/main"
+# A release's shell with the stand-ins of a spec that set rkt_answer_looks=1, taken by the
+# setup (HOW setup) or sourced by the spec after it (HOW after), or of one that set nothing
+# (HOW unset). What isn't answered says that it was asked. Usage: looked HOW QUESTIONS
+looked() {
+  (
+    rkt_tmp="$looking" app="$looking/app" origin="$looking/origin.git" rkt_answer_looks=1 rkt_looks_alone=""
+    case "$1" in setup) rkt_looks_alone=1 ;; unset) rkt_answer_looks="" ;; esac
+    : >"$rkt_tmp/answers.given"
+    rm -f "${rkt_tmp:?}/stood-in.unknown"
+    # shellcheck source=SCRIPTDIR/lib/release-stand-ins.sh
+    . "$here/lib/release-stand-ins.sh"
+    # git and bash are functions that ask, as rkt_answers_tools leaves them.
+    rkt_tmp="$rkt_tmp" /bin/bash -c 'rkt_ask() { shift; echo "asked $*"; }; git() { rkt_ask 0 git "$@"; }; bash() { rkt_ask 0 bash "$@"; }
+      . "$rkt_tmp/answers.given"; cd "$rkt_tmp/app" && eval "$1"' _ "$2" 2>&1
+  )
+}
+questions='bash scripts/check-disclosure.sh --release
+bash /kit/scripts/vendor-check.sh disclosure "$PWD" && echo assembly
+(cd ../elsewhere && bash "$rkt_tmp/app/scripts/check-disclosure.sh" --release text)
+bash scripts/check-disclosure.sh --archive one.tar.gz
+git fetch -q origin main --tags && echo fetch
+git rev-parse HEAD
+bash other.sh
+declare -F make env || :'
+text_look="asked bash $looking/app/scripts/check-disclosure.sh --release text"
+archive_look="asked bash scripts/check-disclosure.sh --archive one.tar.gz"
+all_answered=$'clean\nassembly\nclean\nclean\nfetch\nasked git rev-parse HEAD\nasked bash other.sh'
+rkt_check "set before the setup: every look and the fetch answered, and nothing else stood in" \
+  test "$(looked setup "$questions")" = "$all_answered"
+rkt_check "set, and the stand-ins sourced after the setup: the same, with make and env" \
+  test "$(looked after "$questions")" = "$all_answered"$'\nmake\nenv'
+rkt_check "not set, as before: the looks at a text and at an archive stay real" \
+  test "$(looked unset "$questions")" = $'clean\nassembly\n'"$text_look"$'\n'"$archive_look"$'\nfetch\nasked git rev-parse HEAD\nasked bash other.sh\nmake\nenv'
+left_real=$'asked git fetch -q origin main --tags\nasked bash scripts/check-disclosure.sh --release'
+rkt_check "RKT_REAL_LOOKS and RKT_REAL_FETCH leave a case's real" test \
+  "$(export RKT_REAL_LOOKS=1 RKT_REAL_FETCH=1; looked setup 'git fetch -q origin main --tags; bash scripts/check-disclosure.sh --release')" = "$left_real"
+# Usage: refused WHAT-IT-SAYS QUESTION, after a change to what was recorded.
+refused() {
+  local said
+  said="$(looked setup "echo changed >>scripts/check-disclosure.sh; $2")" && return 1
+  echo "the check" >"$looking/app/scripts/check-disclosure.sh"
+  [ -z "$said" ] && [ "$(<"$looking/stood-in.unknown")" = "no answer for: $1" ]
+}
+rkt_check "a check for private details that changed: the repository's look refused, not answered" \
+  refused "bash scripts/check-disclosure.sh --release, of other checks" 'bash scripts/check-disclosure.sh --release'
+rkt_check "...and an archive's" \
+  refused "bash scripts/check-disclosure.sh --archive one, of other checks" 'bash scripts/check-disclosure.sh --archive one'
+rkt_check "...and a text's, asked from another folder" \
+  refused "bash $looking/app/scripts/check-disclosure.sh --release text, of other checks" 'cd ../elsewhere && bash "$rkt_tmp/app/scripts/check-disclosure.sh" --release text'
+echo two >"$looking/origin.git/refs/heads/main"
+rkt_check "an origin that moved: the fetch refused" \
+  eval '! looked setup "git fetch -q origin main --tags" && grep -q "the origin having moved" "$looking/stood-in.unknown"'
+# Usage: done_says: rkt_done's status in such a spec, its stand-ins asked as stood-in.unknown says.
+done_says() {
+  (
+    rkt_tmp="$looking" app="$looking/app" origin="$looking/origin.git" rkt_answer_looks=1 rkt_looks_alone=1 rkt_failed=0
+    : >"$rkt_tmp/answers.given"
+    # shellcheck source=SCRIPTDIR/lib/release-stand-ins.sh
+    . "$here/lib/release-stand-ins.sh"
+    rkt_done looking >/dev/null 2>&1
+  )
+}
+rkt_check "such a spec fails when a stand-in was asked what it doesn't know, with nothing of its own to say so" eval '! done_says'
+rm -f "${looking:?}/stood-in.unknown"
+rkt_check "...and passes when none was" done_says
+
 # --- The app kept -----------------------------------------------------------------------
 
 echo "the ready app's name, and one kept that won't unpack"
@@ -975,6 +1061,7 @@ rkt_check "another umask is another name" \
 
 if takes dryrun; then
 echo "one whole dry run: every program real, answered, and answered again"
+home_was="$HOME" path_was="$PATH"
 rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
@@ -1014,6 +1101,31 @@ done
 rkt_check "once more: no form that is answered starts" eval '! grep "^run " "$top/once-more.starts" >&2'
 rkt_check "once more: and few others do ($(grep -c . "$top/once-more.starts") started)" \
   test "$(grep -c . "$top/once-more.starts")" -le 40
+# The same release in a spec of its own that sets rkt_answer_looks=1, as a spec does,
+# beside rkt_ready=1. A bash of its own: this one's tools are functions of the first app.
+cat >"$top/looks-spec" <<'EOF'
+set -euo pipefail
+here="$1" rkt_tmp="$2"
+mkdir -p "$rkt_tmp"
+. "$here/lib/helpers.sh"
+trap 'rkt_exit_guard' EXIT
+rkt_ready=1 rkt_answer_looks=1
+. "$here/lib/release-core-setup.sh"
+: >"$rkt_tmp/real-starts"
+dry_run RKT_APPROVE=record
+command cp "$rkt_tmp/real-starts" "$3.starts"
+{ command cat "$rkt_tmp/out"; echo "ended with $rkt_status"; } >"$3.run"
+rkt_done looks
+EOF
+looks=0
+HOME="$home_was" PATH="$path_was" "$BASH" "$top/looks-spec" "$here" "$top/answered-looks" "$top/looks" >"$top/looks.said" || looks=$?
+rkt_check "such a spec ends well, its stand-ins asked only what they know" test "$looks" = 0
+[ "$looks" = 0 ] || cat "$top/looks.said" >&2
+rkt_check "with the looks answered, it ends well, and no look said it looked" \
+  eval 'test "$(tail -n 1 "$top/looks.run")" = "ended with 0" && grep -q "Dry run: stopping before the tag" "$top/looks.run" && ! grep -q "private details: looked at" "$top/looks.run"'
+# "answered" above was this release, on the same ready app, without the setting.
+rkt_check "...and no look or fetch started, where the same release without it started a look" \
+  eval '! grep -E "check-disclosure|vendor-check| fetch " "$top/looks.starts" >&2 && grep check-disclosure "$top/answered.starts" >/dev/null'
 fi # takes dryrun
 rkt_check "a spec's last look at the keychains, its folder gone, asks nothing of the answers" \
   eval '(grep() { exit 70; }; rkt_exit_guard)'

@@ -143,6 +143,14 @@ else
   rkt_run_as="$(declare -f rkt_run)"
   eval "rkt_really ${rkt_run_as#rkt_run }"
   rkt_run() { rkt_answered "$@"; }
+  # A spec in which no look for private details and no fetch is the subject sets
+  # rkt_answer_looks=1 beside rkt_ready=1, and neither then starts anything.
+  if [ -n "${rkt_answer_looks:-}" ]; then
+    rkt_looks_alone=1
+    # shellcheck source=SCRIPTDIR/release-stand-ins.sh
+    . "$here/lib/release-stand-ins.sh"
+    rkt_looks_alone=""
+  fi
 fi
 
 signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)

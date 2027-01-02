@@ -249,9 +249,10 @@ sub checks_rm {
   return (slurp($at) // '') =~ m{\A#!/bin/sh\n# Stand-in for rm, first on PATH for Claude's shell commands };
 }
 # What a program that starts others by name finds: every one in PATH's folders, but the
-# system's, which this machine's macOS stands for.
+# system's, which this machine's macOS stands for. A stand-in's key leaves swift out, as
+# none starts it (answers-spec holds that) and a spec that fakes it would ask them all anew.
 sub on_path {
-  my ($env) = @_;
+  my ($env, $stand_in) = @_;
   # "functions()" are those a bash hands on, and what each of them reads, no one here knows.
   real() if grep { length($env->{$_} // '') } qw(BASH_ENV ENV PERL5OPT PERL5LIB functions());
   real() unless -d ($env->{TMPDIR} // '/tmp') && -w _ && -x _;
@@ -260,6 +261,7 @@ sub on_path {
     next if $folder =~ m{\A/(?:usr/)?s?bin\z};
     real() unless ours($folder);
     for my $name (sort(entries($folder))) {
+      next if $stand_in && $name eq 'swift';
       my $at = Cwd::abs_path("$folder/$name") // real();
       # Nor what a stand-in of a case's own reads, but for two no script answered here starts.
       real() if ours($at) && $name !~ /\A(?:swift|xcodebuild)\z/ && (slurp($at) // real()) ne (slurp("$stand_ins/$name") // '');
@@ -512,7 +514,7 @@ sub known_of {
     my @writes = ($form->{writes} ? $form->{writes}->(\%asked) : (), @{$of{OUT} // []});
     for (@writes) { real() unless length($_ // '') && ours($_) && ours(Cwd::abs_path($_ =~ s{/[^/]*\z}{}r) // real()) && !-l $_ }
     push @reads, sub { $form->{reads}->(\%asked) } if $form->{reads};
-    push @reads, sub { on_path($env) } if $form->{starts} || ours($at);
+    push @reads, sub { on_path($env, ours($at)) } if $form->{starts} || ours($at);
     my $read = sub { join "\0", map { $_->() } @reads };
     my $now = $read->();
     my %before = map { $_ => held($_) } @writes;

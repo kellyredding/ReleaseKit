@@ -439,6 +439,29 @@ rkt_check "lock.sh, $v: ...that begins: none, though the record is there" eval '
 notes "" passed
 rkt_check "lock.sh, $v: ...that passed under none: none" eval 'ended 0 && test -z "$(<"$rkt_tmp/out")"'
 
+echo "xcode-build ($v): what a check that builds first runs"
+# Usage: not_this_checks CONFIGURATION: refused, nothing run.
+not_this_checks() { ended 1 && rkt_says "xcode-build: what is in Example App/build, $1, isn't this check's" && not_called "ran "; }
+builds RK_CHECK_RUN=one "${of_smoke[@]}" Debug Smoke
+builds RK_CHECK_RUN=one run --run ran it
+rkt_check "$v: what this check built: run" eval 'ended 0 && called "ran it, 1 words, its program there, git entries 0"'
+builds RK_CHECK_RUN=two run --run ran it
+rkt_check "$v: what another check built: refused, and not run" not_this_checks Debug
+builds RK_CHECK_RUN=one run --configuration Release --run ran it
+rkt_check "$v: a configuration this check didn't build: refused, naming it" not_this_checks Release
+builds "${of_smoke[@]}" Debug Smoke
+builds RK_CHECK_RUN=one run --run ran it
+rkt_check "$v: a build by hand came after it: refused" not_this_checks Debug
+builds run --run ran it
+rkt_check "$v: in no check: run, whoever built it" eval 'ended 0 && called "ran it, 1 words, its program there, git entries 0"'
+builds RK_CHECK_RUN=one "${of_smoke[@]}" Debug Smoke
+builds RK_CHECK_RUN=one RKT_XCODE=fails "${of_smoke[@]}" Debug Smoke
+builds RK_CHECK_RUN=one run --run ran it
+rkt_check "$v: this check's own build, which failed: refused" not_this_checks Debug
+builds RK_CHECK_RUN=one "${of_smoke[@]}" Release Smoke
+builds RK_CHECK_RUN=one run --configuration Release --run ran it
+rkt_check "$v: a Release build of this check's: run" eval 'ended 0 && rkt_not_says "isn'"'"'t this check"'
+
 echo "xcode-build ($v): the project"
 project="$app/ExampleApp.xcodeproj"
 # Usage: rewrites NAME COMMAND: what is made next writes the project. `generate`
@@ -804,7 +827,7 @@ rm -f "${repo:?}/vendor/ReleaseKit"
 mkdir -p "$repo/vendor/ReleaseKit/scripts"
 ln -s "$rkt_root"/scripts/* "$repo/vendor/ReleaseKit/scripts/"
 ln -s "$rkt_root/bin" "$rkt_root/test" "$rkt_root/releasekit.mk" "$rkt_root/releasekit-xcode.mk" "$repo/vendor/ReleaseKit/"
-printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' '.PHONY: app-check' 'app-check:' \
+printf '%s\n' 'include vendor/ReleaseKit/releasekit.mk' 'RK_CLEAN_KEEP := $(RK_CLEAN_KEEP)' '.PHONY: app-smoke' 'app-smoke:' \
   '	$(MAKE) -C "Example App" -f Makefile smoke' '	@$(RK_GATE_PASSED)' >"$repo/Makefile"
 printf '%s\n' 'Example App/build/' 'Example App/*.xcodeproj/' >"$repo/.gitignore"
 rkt_git -C "$repo" init -q
@@ -824,15 +847,15 @@ rkt_check "$v: ...the settings, RK_ROOT, RK_ARCHS, ARCHS and XCODE_XCCONFIG_FILE
 rkt_check "$v: ...what it saves of its environment, looked for and found to be clean-env's short list" \
   eval 'rkt_says "saved-env: none holds the environment it was built in" && grep -q "^RKT_CALLS=" "$app/build/Build/saved"'
 : >"$RKT_CALLS"
-rkt_run "$repo" /usr/bin/make app-check
+rkt_run "$repo" /usr/bin/make app-smoke
 rkt_check "$v: make smoke, from the root: built, the project left alone, and run with its words" eval 'ended 0 && written 0 && says_line "it ran"'
 rkt_check "$v: ...a gate, so what it built left the tree clean, and it is recorded" rkt_says ": recorded, so its release won't run it again"
 if [ "$shell" = /bin/bash ]; then
-  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-check
+  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
   rkt_check "$v: ...so nothing runs it again" ended 0
   echo two >"$repo/Shared/Shared.swift"
   rkt_git -C "$repo" commit -qam "a change beside the app"
-  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-check
+  rkt_run "$repo" vendor/ReleaseKit/scripts/gate-record --has app-smoke
   rkt_check "$v: ...until a package beside the app's folder changes" ended 1
   makes RKT_XCODE=saves RK_CLEAN_KEEP="$RK_CLEAN_KEEP RELEASEKIT_PLANTED_VALUE" /usr/bin/make
   rkt_check "$v: a secret let through to a build that saves it: fails, naming the file, and no app is left" \
@@ -853,10 +876,10 @@ echo "releasekit-xcode.mk"
 makefile() { printf '%s\n' "$1" 'include ../vendor/ReleaseKit/releasekit-xcode.mk' "${@:2}" >"$app/Makefile"; }
 settings='RK_XCODE_APP = Example Tool'
 makefile "$settings" 'RK_XCODE_SCHEME = ExampleApp' 'smoke:;$(call rk_xcode_build,Smoke,Debug) --run $(RK_XCODE_PRODUCTS)/Debug/Smoke "it ran"' \
-  'both:;$(call rk_xcode_build,Smoke,Release,One Two,beside)' 'again:;$(call rk_xcode_run) one' 'again-beside:;$(call rk_xcode_run,beside) one "two words"' \
+  'both:;$(call rk_xcode_build,Smoke,Release,One Two,beside)' 'again:;$(call rk_xcode_run) one' 'again-beside:;$(call rk_xcode_run,beside) one "two words"' 'again-release:;$(call rk_xcode_run,beside,Release) one' \
   'version:;$(MAKE_VERSION)'
 # What make would run for each target, a line each, as the words the tool gets.
-rkt_run "$app" env RK_XCODE_APP=Other RK_XCODE_SCHEME=Other /usr/bin/make -n version build release generate clean smoke both again again-beside
+rkt_run "$app" env RK_XCODE_APP=Other RK_XCODE_SCHEME=Other /usr/bin/make -n version build release generate clean smoke both again again-beside again-release
 i=0
 words_are() {
   local line want got
@@ -885,6 +908,8 @@ want_words=("$tool" run --run one)
 rkt_check "rk_xcode_run" words_are
 want_words=("$tool" run --folder beside --run one "two words")
 rkt_check "...in a folder" words_are
+want_words=("$tool" run --folder beside --configuration Release --run one)
+rkt_check "...Release" words_are
 exec 5<&-
 printf '%s\n' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'RK_XCODE_APP = Example Tool  ' >"$app/Makefile"
 rkt_run "$app" env RK_XCODE_SCHEME=Other /usr/bin/make -n
@@ -913,7 +938,7 @@ done
 mkdir -p "$rkt_tmp/root/ExampleApp/build"
 awk '/^```make$/ { text = ""; on = 1; next } /^```$/ { if (on && text ~ /app-build app-release app-clean: app-%/) printf "%s", text; on = 0 } on { text = text $0 "\n" }' \
   "$rkt_root/README.md" >"$rkt_tmp/root/Makefile"
-for target in app-build app-check; do
+for target in app-build app-release; do
   rkt_run "$rkt_tmp/root" /usr/bin/make "$target"
   rkt_check "README.md's $target, the app's Makefile missing: fails" eval 'test "$rkt_status" != 0 && rkt_says "Makefile: No such file or directory"'
 done

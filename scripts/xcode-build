@@ -5,12 +5,14 @@
 #
 #   xcode-build build --scheme SCHEME --configuration Debug|Release
 #                     [--folder FOLDER] --app NAME | PRODUCT... [--run COMMAND...]
-#   xcode-build run [--folder FOLDER] --run COMMAND...
+#   xcode-build run [--folder FOLDER] [--configuration Debug|Release] --run COMMAND...
 #   xcode-build generate | clean
 #
 # What is built is removed first and, unless the build passes, last, so what is
 # at its path is always this build's or nothing. COMMAND runs what was built,
-# with the next build in that folder waiting until it has ended.
+# with the next build in that folder waiting until it has ended. In a check that builds
+# before it tests (RK_CHECK_RUN), run refuses what another build left in that
+# configuration's folder, Debug's unless it is told.
 set -euo pipefail
 
 rkxb_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,7 +26,7 @@ rkxb_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$rkxb_kit/scripts/ended.sh"
 rkxb_die() { echo "xcode-build: $*" >&2; exit 1; }
 rkxb_usage() {
-  echo "usage: xcode-build build --scheme SCHEME --configuration Debug|Release [--folder FOLDER] --app NAME | PRODUCT... [--run COMMAND...], or run [--folder FOLDER] --run COMMAND..., or generate, or clean" >&2
+  echo "usage: xcode-build build --scheme SCHEME --configuration Debug|Release [--folder FOLDER] --app NAME | PRODUCT... [--run COMMAND...], or run [--folder FOLDER] [--configuration Debug|Release] --run COMMAND..., or generate, or clean" >&2
   exit 2
 }
 
@@ -53,7 +55,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$rkxb_folder" =~ ^build(/[A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || rkxb_usage
 case "$rkxb_verb" in
-  run) [[ ${#rkxb_run[@]} -gt 0 && -z "$rkxb_scheme$rkxb_configuration$rkxb_app" && ${#rkxb_made[@]} == 0 ]] || rkxb_usage ;;
+  run)
+    : "${rkxb_configuration:=Debug}"
+    [[ ${#rkxb_run[@]} -gt 0 && -z "$rkxb_scheme$rkxb_app" && "$rkxb_configuration" =~ ^(Debug|Release)$ && ${#rkxb_made[@]} == 0 ]] || rkxb_usage ;;
   build)
     [[ "$rkxb_scheme" != "" && "$rkxb_configuration" =~ ^(Debug|Release)$ ]] || rkxb_usage
     [[ -z "$rkxb_app" || ${#rkxb_made[@]} == 0 ]] || rkxb_usage
@@ -252,8 +256,13 @@ rkxb_lock_folder() { rk_lock "$rkxb_folder/.releasekit.lock" "build into $(basen
 # Let go of in COMMAND alone, or a process it leaves running would hold up every
 # later build.
 rkxb_run_it() { "${rkxb_run[@]}" 8>&-; }
+# Which check built last in this folder, or none: emptied as a build begins.
+rkxb_checked="$rkxb_folder/Build/Products/$rkxb_configuration/.releasekit.check"
 if [[ "$rkxb_verb" == run ]]; then
   rkxb_lock_folder
+  if [[ -n "${RK_CHECK_RUN:-}" && "$(cat "$rkxb_checked" 2>/dev/null || true)" != "$RK_CHECK_RUN" ]]; then
+    rkxb_die "what is in $(basename "$rkxb_here")/$rkxb_folder, $rkxb_configuration, isn't this check's: another build in this checkout came after it, or none of the check's builds makes it. Nothing was run."
+  fi
   rkxb_run_it
   exit 0
 fi
@@ -264,6 +273,8 @@ rkxb_refuse_running "${rkxb_made[@]}"
 
 rkxb_passed=false
 rkxb_note
+mkdir -p "${rkxb_checked%/*}"
+: >"$rkxb_checked"
 # shellcheck disable=SC2329 # run by the traps
 rkxb_end() {
   trap '' INT TERM HUP
@@ -336,6 +347,7 @@ for rkxb_path in "${rkxb_made[@]}"; do
     || rkxb_die "xcodebuild passed but made no $(basename "$rkxb_path"). Is that the name of what $rkxb_scheme makes?"
 done
 for rkxb_path in "${rkxb_made[@]}"; do rk_made "$rkxb_path" passed; done
+printf '%s\n' "${RK_CHECK_RUN:-}" >"$rkxb_checked"
 rkxb_passed=true
 [[ ${#rkxb_run[@]} == 0 ]] || rkxb_run_it
 rk_done

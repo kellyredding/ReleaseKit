@@ -17,7 +17,7 @@
 # PRODUCT what it makes (SCHEME), and FOLDER a folder under build/ for one that
 # runs beside another build. A target that only runs what an earlier one made:
 #
-#   $(call rk_xcode_run[,FOLDER]) COMMAND
+#   $(call rk_xcode_run[,FOLDER[,Release]]) COMMAND
 #
 # All else about a build is scripts/xcode-build's. Written for make 3.81.
 RKX_TOOL := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))/scripts/xcode-build
@@ -32,7 +32,8 @@ $(foreach rkx_var,RK_XCODE_APP RK_XCODE_SCHEME,\
 
 rk_xcode_build = $(RKX_TOOL) build --scheme "$(strip $(1))" --configuration "$(strip $(2))" \
   $(if $(strip $(4)),--folder "$(strip $(4))") $(or $(strip $(3)),"$(strip $(1))")
-rk_xcode_run = $(RKX_TOOL) run $(if $(strip $(1)),--folder "$(strip $(1))") --run
+rk_xcode_run = $(RKX_TOOL) run $(if $(strip $(1)),--folder "$(strip $(1))") \
+  $(if $(strip $(2)),--configuration "$(strip $(2))") --run
 rkx_app = $(RKX_TOOL) build --app "$(strip $(RK_XCODE_APP))" \
   --scheme "$(strip $(or $(RK_XCODE_SCHEME),$(RK_XCODE_APP)))" --configuration $(1)
 

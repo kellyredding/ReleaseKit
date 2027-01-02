@@ -63,9 +63,11 @@ rm -rf "${app:?}/dist"
 # A dry run with a copy whose version the app gives, then its archive's manifest
 # changed and its checksum made to match again, so the reused archive is
 # verified anew.
-copying=(RK_BINARY_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
-# The installer names the copy too, as the program list holds it to.
+copying=(RKT_COPIES=sample-copy=sample-tool RKT_BINARY_VERSION=0.0.1)
+# The installer names the copy too, as the program list holds it to. The app sets
+# the copy from an RKT_ name: an RK_ one would be part of every kept question.
 printf '%s\n' 'RK_BINARIES="sample-tool sample-copy"' >>"$app/install.app.sh"
+printf '%s\n' 'RK_BINARY_COPIES="${RKT_COPIES:-}"' >>"$app/bin/lib/app.sh"
 rkt_assemble
 rkt_landed "install.app.sh names the copy"
 rkt_run "$app" "${signing[@]}" "${copying[@]}" bin/release --dry-run

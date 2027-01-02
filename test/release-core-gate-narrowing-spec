@@ -11,7 +11,9 @@
 # nothing else but the system's, and HOME is a sandbox, so no case can reach
 # GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-narrowing-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -30,13 +32,27 @@ git() { case "$1" in fetch) ;; *) rkt_ask 0 git "$@" ;; esac; }
 env() { case "$*" in *"make --no-print-directory -n install-test") ;; *) rkt_ask 0 env "$@" ;; esac; }
 # With RKT_LOST_WHY, no file for make to say in, and no word of that.
 mktemp() { case "${RKT_LOST_WHY:-}$*" in 1*/releasekit-gate-why.*) ;; *) rkt_ask 0 mktemp "$@" ;; esac; }
+# A case's MAKEFLAGS is read by make and by scripts of the kit's it runs (gate-record,
+# side-by-side, full-check). make is asked with it, as is env or bash, by which a
+# script is started. No other program reads it, so each is asked without it, and
+# answered once for all the cases.
+rkt_t="$(declare -f rkt_ask)"
+eval "rkt_asked_as_is ${rkt_t#rkt_ask }"
+rkt_ask() {
+  case "$2" in
+    make | env | bash) rkt_asked_as_is "$@" ;;
+    *) (unset MAKEFLAGS; rkt_asked_as_is "$@") ;;
+  esac
+}
 EOF
 
 echo "release-core: a gate the environment or make's options would narrow"
 
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
+# Asked in the words the release asks it, from the app's folder as cd names it, so
+# its kept answer is the release's own.
 # shellcheck disable=SC2034 # read by the checks' evals
-record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
+record="$records/trees/$(cd "$app" && git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}')/check+full"
 # No check ran, and nothing was packaged. Usage: before_any_check
 before_any_check() {
   test "$(grep -c "^checks" "$RKT_HOOKS")" = 0 && rkt_not_says "Running every" && test ! -e "$app/dist/$RKT_ASSET"

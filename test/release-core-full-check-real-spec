@@ -3,8 +3,8 @@
 # release-core.sh through the sample app, covers the real full check, its install test alone
 # stood in for: a dry run that stops as that test fails, the same one again, which runs
 # every gate again and goes through, and the release after it on the same commit,
-# which finds its record and its archive. When a release asks for one is
-# release-core-full-check-spec's, and this is set up as that is.
+# which finds its record and its archive, then that release asked for again. When a
+# release asks for one is release-core-full-check-spec's, and this is set up as that is.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-full-check-real-spec.XXXXXX")"
@@ -44,5 +44,11 @@ rkt_check "...each gate recorded, and the run itself" eval 'gates_recorded && te
 releases bin/release
 rkt_check "the release after a dry run, on the same commit: no check again, its archive reused, released" \
   eval 'test "$rkt_status" = 0 && order "approved " && rkt_says "==> Reusing the archive a dry run checked and built" && rkt_says "==> Released v0.0.1" && gh_created_release'
+# Asked for again, it is already made. Its programs are given their kept answers: one dry
+# run and one release stay real from end to end, every program started:
+# release-core-release-spec's "a dry run" and "the release" checks.
+releases bin/release
+rkt_check "a release already made: exits 0" test "$rkt_status" = 0
+rkt_check "a release already made: says so" rkt_says "sample-tool 0.0.1 is already released"
 
 rkt_done release-core-full-check-real-spec

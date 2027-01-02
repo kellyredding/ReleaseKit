@@ -109,7 +109,8 @@
 #                         non-zero status refuses the build
 #   rk_manifest_fields VERSION
 #                         prints manifest fields of the app's own, one a line,
-#                         each "key": <one line of JSON>
+#                         each "key": <one line of JSON>; asked before
+#                         anything is signed
 #   rk_binary_version NAME
 #                         prints bin/NAME's version, X.Y.Z, for the manifest's
 #                         binary_versions (RK_TOOL's is VERSION's, and a
@@ -388,6 +389,7 @@ done
 if $rkp_update_helper; then
   rkp_update_command="${RK_UPDATE_COMMAND:-$RK_TOOL update}"
   rkp_update_markers="${RK_UPDATE_MARKERS:-bin/package install.sh}"
+  rkp_update_fetch="$(rk_setting fetch "$RK_ROOT")"
   [[ -n "${RK_REPO:-}" ]] || { echo "bin/package: releasekit-update installs from RK_REPO's releases: set it where bin/package sees it" >&2; exit 2; }
   [[ -n "${RK_UPDATE_INSTALLS:-}" ]] \
     || { echo "bin/package: releasekit-update's help says what an install replaces: set RK_UPDATE_INSTALLS" >&2; exit 2; }
@@ -941,6 +943,27 @@ for rkp_artifact in "${rkp_staged[@]}"; do
   rk_check_min_macos "$rkp_artifact"
 done
 
+# The app's own manifest fields: one a line, each "key": <one line of JSON>. Asked here, as
+# nothing after the signing holds them to anything, so what they read is under the look below.
+rkp_fields=()
+if declare -F rk_manifest_fields >/dev/null; then
+  # Ended by a line of its own (rk_list_whole), which the hook's status decides.
+  set +e
+  rkp_field_text="$( (set -e; rk_manifest_fields "$rkp_version"); rkp_status=$?; (( rkp_status != 0 )) || printf '\n.'; exit "$rkp_status")"
+  rkp_status=$?
+  set -e
+  if (( rkp_status != 0 )) || ! rk_list_whole "$rkp_field_text"; then rk_die "the app's own manifest fields failed; nothing was packaged."; fi
+  for rkp_line in ${rk_listed[@]+"${rk_listed[@]}"}; do
+    [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
+      || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
+    case "${BASH_REMATCH[1]}" in
+      version|commit|dirty|built_at|signing|certificate_sha1|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|privacy_grants|launch_services|bundles|update)
+        rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
+    esac
+    rkp_fields+=("${rkp_line%,}")
+  done
+fi
+
 # --- The checkout again ------------------------------------------------------
 
 # What is no longer as it was when a clean package began, a line each: the
@@ -1042,26 +1065,6 @@ for rkp_bundle in ${rkp_bundles[@]+"${rkp_bundles[@]}"}; do
     "$rkp_name" "$rkp_bundle_id" "$rkp_version" "$(rk_artifact_sha256 "$rkp_stage/$rkp_name")")")
 done
 
-# The app's own fields: one a line, each "key": <one line of JSON>.
-rkp_fields=()
-if declare -F rk_manifest_fields >/dev/null; then
-  # Ended by a line of its own (rk_list_whole), which the hook's status decides.
-  set +e
-  rkp_field_text="$( (set -e; rk_manifest_fields "$rkp_version"); rkp_status=$?; (( rkp_status != 0 )) || printf '\n.'; exit "$rkp_status")"
-  rkp_status=$?
-  set -e
-  if (( rkp_status != 0 )) || ! rk_list_whole "$rkp_field_text"; then rk_die "the app's own manifest fields failed; nothing was packaged."; fi
-  for rkp_line in ${rk_listed[@]+"${rk_listed[@]}"}; do
-    [[ "$rkp_line" =~ ^\"([A-Za-z0-9_.-]+)\":\ .+$ ]] \
-      || rk_die "the app's manifest fields hold '$rkp_line', not \"key\": <one line of JSON>"
-    case "${BASH_REMATCH[1]}" in
-      version|commit|dirty|built_at|signing|certificate_sha1|binary_sha256|binaries_sha256|archs|min_macos|binary_versions|privacy_grants|launch_services|bundles|update)
-        rk_die "the app's manifest fields hold \"${BASH_REMATCH[1]}\", which is the manifest's own field" ;;
-    esac
-    rkp_fields+=("${rkp_line%,}")
-  done
-fi
-
 printf '%s\n' "$rkp_version" > "$rkp_stage/VERSION"
 # One field a line, two spaces in: install-core.sh's rki_manifest_field reads
 # it so. One binary's checksum is binary_sha256; several are name:sha256
@@ -1121,7 +1124,7 @@ if $rkp_update_helper; then
     printf ']'
   }
   # shellcheck disable=SC2086 # the markers are a list of words
-  rkp_manifest_lines+=("\"update\": {\"command\": $(rkp_json "$rkp_update_command"), \"repository\": $(rkp_json "$RK_REPO"), \"asset\": $(rkp_json "$RK_ASSET"), \"checkout_markers\": $(rkp_json_list $rkp_update_markers), \"installs\": $(rkp_json "$RK_UPDATE_INSTALLS"), \"fetch\": $(rkp_json "$(rk_setting fetch "$RK_ROOT")"), \"display_name\": $(rkp_json "$RK_DISPLAY_NAME")}")
+  rkp_manifest_lines+=("\"update\": {\"command\": $(rkp_json "$rkp_update_command"), \"repository\": $(rkp_json "$RK_REPO"), \"asset\": $(rkp_json "$RK_ASSET"), \"checkout_markers\": $(rkp_json_list $rkp_update_markers), \"installs\": $(rkp_json "$RK_UPDATE_INSTALLS"), \"fetch\": $(rkp_json "$rkp_update_fetch"), \"display_name\": $(rkp_json "$RK_DISPLAY_NAME")}")
 fi
 rkp_manifest_lines+=(${rkp_fields[@]+"${rkp_fields[@]}"})
 {

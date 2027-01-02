@@ -126,6 +126,8 @@ package_in_shell RKT_FIELDS='tools = 1'
 rkt_check "a line that isn't a field: refused" rkt_says "the app's manifest fields hold 'tools = 1'"
 package_in_shell RKT_FIELDS_FAIL=1
 rkt_check "rk_manifest_fields failing: exits 1" test "$rkt_status" = 1
+rkt_check "rk_manifest_fields: asked before the signing, so no field holds an edit made while the key is waited for" \
+  eval 'rkt_says "==> Adding the app'"'"'s fields" && rkt_not_says "==> Signing"'
 rkt_check "rk_manifest_fields failing: says so in plain words" \
   rkt_says "bin/package: the app's own manifest fields failed; nothing was packaged."
 rkt_check "rk_manifest_fields failing: names neither the hook nor its status" rkt_not_says "rk_manifest_fields"

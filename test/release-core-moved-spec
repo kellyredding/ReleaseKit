@@ -4,8 +4,8 @@
 # another commit under a release: it signs and tags only the one it checked and was
 # approved for. It moves during the full check, during another gate, back to an older
 # commit, as the package begins, and once the archive is signed. Each time the other commit
-# is clean, and the first has a full check's record of its own. Set up as
-# release-core-full-check-spec is.
+# is clean, and the first has a full check's record of its own. And one edited once the
+# archive is signed, with no move. Set up as release-core-full-check-spec is.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-moved-spec.XXXXXX")"
@@ -19,15 +19,16 @@ rkt_ready=1
 . "$here/lib/release-full-check.sh"
 # In the release's own shell, the checkout moves to RKT_MOVES_TO where RKT_MOVES_AT says:
 # at package, once the release has looked and before its package does; at archive, once it is
-# signed; at tag, right before git makes it. With RKT_LOST_HEAD, git's answer once the gates
-# are asked about is lost, as one is that bash has no pipe to open for.
+# signed, when RKT_EDITS is run there too; at tag, right before git makes it. With
+# RKT_LOST_HEAD, git's answer once the gates are asked about is lost, as one is that bash has
+# no pipe to open for.
 cat >>"$rkt_tmp/answers.given" <<'EOF'
 moves_at() { case "${RKT_MOVES_AT:-}" in "$1") rkt_ask 0 git reset -q --hard "$RKT_MOVES_TO" ;; esac; }
 rm() { case "$*" in "-rf "*/app/dist) moves_at package ;; esac; rkt_tool rm "$@"; }
 bash() {
   case "$*" in
     *"check-disclosure.sh --release"* | *"vendor-check.sh disclosure "*) ;;
-    *"check-disclosure.sh --archive "*) moves_at archive; rkt_ask 0 bash "$@" ;;
+    *"check-disclosure.sh --archive "*) moves_at archive; eval "${RKT_EDITS:-}"; rkt_ask 0 bash "$@" ;;
     *) rkt_ask 0 bash "$@" ;;
   esac
 }
@@ -109,6 +110,11 @@ rkt_check "once the archive is signed: refused, nothing tagged or published" \
   eval 'refused_on "$older" bin/release "nothing was tagged or published" && untouched'
 rkt_check "...and the archive not marked as checked, or the next release would reuse it" \
   eval 'rkt_says "==> Reusing the archive" && not_marked'
+rkt_git -C "$app" reset -q --hard "$released"
+releases RKT_RELEASE_GATES=check RKT_EDITS='echo fetch=curl >>releasekit.conf; echo "Never checked." >>release-notes/v0.0.1.md' bin/release
+rkt_check "releasekit.conf and the notes edited by then, the commit the same: refused, naming each, the archive not marked" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/release: the checkout changed while this release was made, so nothing was tagged or published:" \
+    && rkt_says " M release-notes/v0.0.1.md" && rkt_says " M releasekit.conf" && untouched && not_marked'
 back_on "$released"
 rkt_archive_back
 releases RKT_RELEASE_GATES=check RKT_MOVES_AT=tag RKT_MOVES_TO="$older" bin/release

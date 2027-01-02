@@ -2413,12 +2413,12 @@ whatever the app's build and checks write in the checkout is ignored by git,
 or comes out the same as what is committed (a project's generated
 `Info.plist`, a lockfile). An edit undone before the second look isn't seen.
 
-Nor is one made after it, while the signing waits for an approval, say. That
-touches nothing that ships but what is read from the checkout only then: each
-`RK_ENTITLEMENTS` plist and `releasekit.conf`, as the code is signed and the
-manifest written, and any file the app's `rk_manifest_fields` or
-`rk_binary_version` reads. So leave those as they are until the package is
-written.
+Nor does a package see one made after it, while the signing waits for an
+approval, say. That touches nothing that ships but what is read from the
+checkout only then: each `RK_ENTITLEMENTS` plist and `releasekit.conf`, as the
+code is signed, and any file the app's `rk_binary_version` reads. So leave those
+as they are until the package is written. A release looks once more before it
+publishes, and refuses an edit to any file that is still there ("Releasing").
 
 **`RK_INSTALL_TEST` tells the hooks and jobs which run this is:** `true` in
 the run `make install-test` starts, `false` in every other, a real package
@@ -2976,7 +2976,17 @@ Only the commit the release checked and was approved for is signed, tagged and
 published. A checkout that has moved to another by the time it packages, signs or tags
 stops it, naming both, whatever is recorded of the other: `bin/release: the checkout is on
 commit 0123456789ab now, not 89abcdef0123, the one this release checked and was approved
-for, so nothing was packaged or signed.`
+for, so nothing was packaged or signed.` So does a file changed, staged, added or left
+there untracked, before the key is asked for ("Packaging") or while it is waited for and
+after, a dry run too. The archive made meanwhile is never reused:
+
+```text
+bin/release: the checkout changed while this release was made, so nothing was tagged or published:
+ M releasekit.conf
+  Put it back, or commit it, then release again. If nothing else was writing in the checkout, the release was: have git ignore dist/, and whatever the app's own checks and hooks write.
+```
+
+With a full check that passed on record:
 
 ```text
 ==> Releasing example-tool 1.2.0
@@ -3047,9 +3057,9 @@ it anew. In order, a release:
 3. checks the archive for private details, verifies it, then runs the app's
    `rk_verify`;
 4. installs the archive in a throwaway home, `make install-test`;
-5. checks the description for private details and that the checkout is still on
-   that commit, then writes `dist/.checked-commit`, the stamp a later release's
-   reuse reads;
+5. checks the description for private details and that the checkout is still that
+   commit's, every file of it, then writes `dist/.checked-commit`, the stamp a
+   later release's reuse reads;
 6. stops there for a dry run; otherwise tags, pushes the tag and publishes.
 
 ### Running checks side by side
@@ -4530,7 +4540,8 @@ a build tool's daemon.
    needs (a generated project, say, written once when two builds read it). An
    app that wrote its version or commit into a bundle's `Info.plist` itself
    stops, since the core stamps each bundle (`RKBuildCommit` for the commit).
-   Have git ignore what the builds and the checks write, or no release goes on.
+   Have git ignore `dist/`, where a release puts its archive, and what the builds,
+   the checks and the hooks write, or no release goes on.
    A build with Xcode is `releasekit-xcode.mk`'s, whose two lines are the app's
    Makefile ("An app built with Xcode"), never `xcodebuild` lines of its own.
 5. Write `bin/release`: name every check the release runs, make targets, in
@@ -4873,7 +4884,7 @@ alone.
 | `rk_build` | package | as the `build` job, beside the app's builds (`RK_PACKAGE_JOBS`), the package's gates and `releasekit-update`, in a subshell under `set -e`, its input `/dev/null` and its stderr its job's log | prints the path of each artifact those builds make, one a line, and nothing else on stdout; the core reads them once every job has passed, so it looks at none, and stamps each bundle's version and commit (`RKBuildCommit`) itself; non-zero stops the package, the other jobs too |
 | `rk_after_build ARTIFACT...` | package | once every job of the run has ended (the builds, `releasekit-update`, the gates), before anything is signed, in a subshell under `set -e`, its input `/dev/null`, its output in its own log; given each path `rk_build` printed, and `RK_UPDATE_BUILT`, the built helper's path, exported (empty without one) | non-zero stops the package with that status, its log shown ("Packaging") |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
-| `rk_manifest_fields VERSION` | package | writing the manifest, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
+| `rk_manifest_fields VERSION` | package | once everything is staged, before the signing, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
 | `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |

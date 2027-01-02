@@ -293,6 +293,10 @@ rkr_same_commit() {
 }
 [[ -s "$release_notes" ]] \
   || rk_die "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
+# What is published, read while the tree is the commit's, and never again.
+rkr_notes_text=""
+IFS= read -r -d '' rkr_notes_text <"$release_notes" || true
+[[ -n "$rkr_notes_text" ]] || rk_die "$release_notes couldn't be read, so nothing was tagged or published."
 gh auth status >/dev/null 2>&1 || rk_die "gh is not signed in. Run: gh auth login"
 # bin/vendor writes bin/assemble for an own installer only beside a half.
 rkr_assemble="run vendor/ReleaseKit/bin/assemble"
@@ -418,8 +422,8 @@ fi
 # --- Check and package, unless a dry run already did for this commit -------
 
 # Written only after a run's checks pass, its archive verifies and the checkout is
-# still on the commit it was for, which it holds. A new commit, a changed archive or
-# --fresh means a full run.
+# still the commit's it was for, which it holds, with no change. A new commit, a changed
+# archive or --fresh means a full run.
 rkr_dist="$RK_ROOT/dist"
 rkr_stamp="$rkr_dist/.checked-commit"
 rkr_reuse=false
@@ -816,7 +820,7 @@ rkr_notes="$rkr_verify/release-description"
   fi
   echo "## What's new"
   echo
-  cat "$release_notes"
+  printf '%s' "$rkr_notes_text"
   if [[ -n "$RK_RECORD_LINE" ]]; then
     echo
     echo "$RK_RECORD_LINE"
@@ -824,9 +828,14 @@ rkr_notes="$rkr_verify/release-description"
 } > "$rkr_notes"
 rkr_search_text "$rkr_notes" "the release's description" \
   "$rkr_put_right rk_description_preamble's, $release_notes, and RK_RECORD_LINE, which the approval may set"
-# The notes, what looked at the archive, and some of what the package put in it after its
-# own last look, were read from the checkout too. Only then is the archive one to reuse.
+# What the signing read, what looked at the archive and the app's part of the description
+# came from the checkout after the package's own last look at it. Only once it is still the
+# commit's, file for file, is the archive one to publish, or to reuse.
 rkr_same_commit "nothing was tagged or published"
+rkr_tree_changes
+# shellcheck disable=SC2031 # set in this shell, by the line above
+[[ -z "$rk_answer" ]] \
+  || rk_die "the checkout changed while this release was made, so nothing was tagged or published:"$'\n'"$rk_answer"$'\n'"  Put it back, or commit it, then release again. If nothing else was writing in the checkout, the release was: have git ignore dist/, and whatever the app's own checks and hooks write."
 printf '%s\n' "$rkr_head" > "$rkr_stamp"
 
 if $dry_run; then

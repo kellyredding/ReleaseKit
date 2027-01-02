@@ -1275,15 +1275,14 @@ says how in its README commit.
   just before the signing, never between or later: the second read comes after
   all that builds and after everything staged is copied, `RK_STAGED_PATHS`'
   files straight from the checkout among it, so no change made until then is
-  missed; and before the signing, whose wait for an approval takes minutes in
-  which an edit seldom touches anything that ships, so reading later would
-  refuse good releases. What is read from the checkout after it does ship, and
-  isn't covered: `RK_ENTITLEMENTS`' files and `releasekit.conf`, which the
-  signing reads, `releasekit.conf` for the manifest too, and whatever files
-  `rk_manifest_fields` and `rk_binary_version` read. It is held to `git status
-  --porcelain`, as a gate's record is, so a build that rewrites a tracked file
-  with its own bytes passes, and one that leaves a new file git doesn't ignore
-  doesn't. Both name `--untracked-files=normal`, or a person's
+  missed; and before the signing, so that no approval is asked for a build that
+  can't ship. The app's manifest fields are asked for before it, since nothing
+  after the signing holds them to anything. What is read from the checkout after
+  it does ship: `RK_ENTITLEMENTS`' files and `releasekit.conf`, which the signing
+  reads, and whatever files `rk_binary_version` reads. Only a release covers
+  those, which looks once more (below). It is held to `git status --porcelain`,
+  as a gate's record is, so a build that rewrites a tracked file with its own
+  bytes passes, and one that leaves a new file git doesn't ignore doesn't. Both name `--untracked-files=normal`, or a person's
   `status.showUntrackedFiles=no` would hide that file. `bin/release` names it too, or
   it would run a full check whose record no such tree ever gets. A `--local`
   package to be signed with the release identity is held to it as a release is,
@@ -1335,10 +1334,14 @@ says how in its README commit.
   checks have gone by, and names its commit in `RK_RELEASE_RUN`, which holds
   `bin/package` to it from its own first look to its last, right before it signs. What is
   signed is the staged copy, so a move after that changes no program in the archive. What
-  the package reads later is still the checkout's (above), as are the release's notes and
-  the scripts that look at the archive: so it looks once more before it tags, and names the
-  commit to git. Only after that look is the archive marked as checked, or the next release
-  would reuse one that holds another commit's words.
+  the package reads later is still the checkout's (above), as are the scripts that look at
+  the archive and the app's part of the description: so it looks once more before it tags,
+  at the commit and at every file, and names the commit to git. That refuses a release for
+  an edit of any file, even one that ships nothing, as no one can say which do. Only after
+  that look is the archive marked as checked, or the next release would reuse one that holds
+  words no commit has. The notes are read once, as the release begins. Left open: an edit
+  made and undone between two looks is never seen, though one that changed how the code was
+  signed fails where the release verifies the archive, if it was undone by then.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and

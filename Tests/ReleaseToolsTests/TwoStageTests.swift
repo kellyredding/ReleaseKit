@@ -237,6 +237,32 @@ final class TwoStageTests: KitTestCase {
         XCTAssertEqual(told, "")
     }
 
+    /// A command can exit 124 of its own: it is the limit only with the file of what was running then.
+    func test124IsTheLimitOnlyWithWhatWasRunning() throws {
+        for (body, ending) in [("exit 124", "FAILED"), ("echo \"1\t1\t00:01\tx\" >\"$5\"; exit 124", "STOPPED at the limit: make the slowest tests faster, don't just run it again")] {
+            try write("\(folder)/limit", "#!/bin/bash\n[ \"$1 $2 $3 $4\" = 'test-limit --limit 300 --running' ] || exit 2\n\(body)")
+            XCTAssertEqual(chmod("\(folder)/limit", 0o755), 0)
+            var said: [String] = []
+            let run = TwoStage(asked: .init(with: ["\(folder)/job"], tests: ["unit"]), world: .made(try environment(), folder: folder), program: "\(folder)/limit", say: { said.append($0) })
+            XCTAssertEqual(run.run(), 1)
+            XCTAssertEqual(said.last, "full check: \(ending)")
+        }
+        signal(SIGPIPE, SIG_DFL)
+    }
+
+    func testWhatCantBeReadOfAJobsTestsFailsTheRun() throws {
+        try job("unit", "chmod 0 \"$logs/unit.log\"")
+        XCTAssertEqual(try run("--builds", "made", "--tests", "unit whole", "--passed", "\(folder)/told who"), 1)
+        XCTAssertEqual(failed, ["unit"])
+        XCTAssertTrue(err.contains("two-stage: what unit's tests came to couldn't be read, so it counts as failed\n"), err)
+        XCTAssertTrue(out.hasSuffix("full check: FAILED\n"), out)
+        XCTAssertEqual(told, "who made whole \n")
+        // Nor is any test job told of where whether the counted ones showed is what can't be.
+        XCTAssertEqual(try run("--builds", "made", "--tests", "unit whole", "--counted", "Hidden", "--passed", "\(folder)/told who"), 1)
+        XCTAssertTrue(failed.contains("Hidden"), out)
+        XCTAssertEqual(told, "who made \n")
+    }
+
     func testWithNoWithEachJobIsMakesTargetAndMakeIHasNoSay() throws {
         try write("\(folder)/Makefile", "build good: ; @echo \"$@ $(MAKEFLAGS).\" >>\"$$R/made\"\nbad: ; @exit 2\n")
         let caller = try start([Self.bash, "\(Self.root)/bin/two-stage", "--builds", "build", "--tests", "good bad"], ["MAKEFLAGS": "i"])

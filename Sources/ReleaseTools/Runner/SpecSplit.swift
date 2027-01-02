@@ -165,6 +165,17 @@ struct SpecSplit {
 
     // MARK: - The run's folder
 
+    /// The lock file held, whatever is at its path by now; "" where the system doesn't say.
+    static func number(of lock: Lock) -> String { Processes.file(lock.descriptor).map { "\($0.device):\($0.inode)" } ?? "" }
+
+    /// What a folder's OWNER file, a token and a lock's number, proves of it: that a run under the LOCK held now
+    /// made it, and that it is the one a record's TOKEN is of. A number that isn't known proves neither.
+    static func proved(_ owner: String, token: String, lock: String) -> (lock: Bool, its: Bool) {
+        let lines = owner.split(separator: "\n", omittingEmptySubsequences: false)
+        let held = !lock.isEmpty && lines.count > 1 && lines[1] == lock
+        return (held, held && !token.isEmpty && lines[0] == token)
+    }
+
     /// What is in it but its owner file goes first, so a removal cut short can be finished. What can't be
     /// removed stays, and stops nothing.
     static func remove(folder: String) {
@@ -274,15 +285,15 @@ struct SpecSplit {
         }
         defer { lock.letGo() }
         // The lock this run holds, by its own file: a copy, or one made since, is another.
-        let here = Processes.file(lock.descriptor).map { "\($0.device):\($0.inode)" } ?? ""
+        let here = Self.number(of: lock)
         // What a KILLed run left: its token proves the folder, and the number that it held this very lock.
         if FileManager.default.fileExists(atPath: world.path(record)) {
             let words = text(record).split(separator: "\n").first?.split(separator: " ", maxSplits: 1).map(String.init) ?? []
             if words.count == 2 {
-                let owner = text("\(words[1])/owner").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-                if !words[0].isEmpty, !here.isEmpty, owner.count > 1, owner[0] == words[0], owner[1] == here { Self.remove(folder: words[1]) }
+                let proved = Self.proved(text("\(words[1])/owner"), token: words[0], lock: here)
+                if proved.its { Self.remove(folder: words[1]) }
                 // One that couldn't all be removed is proved by the number all the same: asked of no more.
-                if owner.count > 1, owner[1] == here { unlink(world.path("\(words[1])/owner")) }
+                if proved.lock { unlink(world.path("\(words[1])/owner")) }
             }
         }
         // Again, since the files may have changed while it waited.

@@ -26,6 +26,7 @@ final class FullCheckTests: KitTestCase {
         echo "start $1 $RK_CHECK_RUN" >>"$R/runs"
         case " $FAILS " in *" $1 "*) echo "$1's own words"; exit 3 ;; esac
         [ "$WRITES" != "$1" ] || : >written-by-a-job
+        [ "$SWAPS" != "$1" ] || mv -f "$R/soon" "$SWAPPED"
         if [ "$HOLDS" = "$1" ]; then echo held >"$R/held"; sleep 900; fi
         echo "end $1" >>"$R/runs"
         """)
@@ -303,6 +304,23 @@ final class FullCheckTests: KitTestCase {
         XCTAssertNotEqual(try make("full-check", more: ["COUNTED": "Shown"]), 0)
         line("Shown must show a test that passed")
         XCTAssertEqual(recorded, [], "whose it was can't be told")
+    }
+
+    /// The real limit, which is asked for its 300 s and given 8 in their place once the builds have begun.
+    func testAStopAtTheLimitRecordsNothingNotEvenAGateThatHadPassedSoNoneGetsByInTwoHalves() throws {
+        let program = "\(folder)/programs/\(String(repeating: "0", count: 64))/releasekit"
+        try script("soon", "if [ \"$1 $2\" = 'test-limit --limit' ]; then echo \"$3\" >\"$R/asked\"; shift 3; set -- test-limit --limit 8 \"$@\"; fi\nexec '\(Self.built)' \"$@\"")
+        XCTAssertNotEqual(try make("full-check", more: ["SWAPS": "b1", "SWAPPED": program, "HOLDS": "t1"]), 0)
+        XCTAssertEqual(read("asked"), "300\n")
+        XCTAssertEqual(ending, "full check: STOPPED at the limit: make the slowest tests faster, don't just run it again")
+        XCTAssertTrue(read("runs").contains("end t2\n") && read("runs").contains("end shared\n"), "app-check's every job had passed: \(read("runs"))")
+        XCTAssertEqual(recorded, [])
+        XCTAssertEqual(left.count, 1)
+        line(left[0])
+        XCTAssertEqual(try make("full-check"), 0, said)
+        XCTAssertEqual(ran, ["b1", "b2", "shared", "t1", "t2"])
+        XCTAssertFalse(said.contains(startsOver))
+        XCTAssertEqual(recorded, ["app-check+full", "check+full", "full-check"])
     }
 
     func testAnInterruptRecordsNothingAndSaysNoEnding() throws {

@@ -92,7 +92,30 @@ final class SpecSplitTests: KitTestCase {
         }, line: line)
     }
     private func release(_ count: Int) { put(String(repeating: "\n", count: count), to: fifos["release"]!) }
-    private func alive(_ name: String) -> Bool { Processes.table()?.contains { !$0.ended && (Processes.arguments($0.pid)?.contains { $0.contains(name) } ?? false) } ?? true }
+    /// Whether a process of this case's spec program runs.
+    private var specsRun: Bool {
+        let program = "/\((folder as NSString).lastPathComponent)/app/tool/build/spec-all"
+        return Processes.table()?.contains { !$0.ended && (Processes.arguments($0.pid)?.contains { $0.hasSuffix(program) } ?? false) } ?? true
+    }
+    private var record: String { "app/tool/build/spec-split/run-folder" }
+    /// So many files in the run's folder that removing it takes a while, and the program that is removing it,
+    /// held still partway.
+    private func fill() throws {
+        let shared = "\(short)/\(try XCTUnwrap(runFolders.first))/shared"
+        for n in 0..<5_000 { close(open("\(shared)/\(n)", O_WRONLY | O_CREAT, 0o600)) }
+    }
+    private func heldRemoving(_ caller: pid_t, hold: Bool = true, line: UInt = #line) throws -> Proc {
+        let end = System.real.clock() + 60
+        while System.real.clock() < end {
+            if let found = Processes.table()?.first(where: { $0.parent == caller && !$0.ended && Processes.arguments($0.pid)?.contains("spec-clean") == true }) {
+                if hold { XCTAssertTrue(Signals.send(SIGSTOP, to: found, .real), line: line) }
+                XCTAssertEqual(runFolders.count, 1, "held too late", line: line)
+                return found
+            }
+            usleep(500)
+        }
+        throw Refusal("no folder was being removed: \(said)")
+    }
 
     // MARK: - As an app runs it
 
@@ -251,7 +274,6 @@ final class SpecSplitTests: KitTestCase {
         XCTAssertEqual(wait(first), 143, said)
         XCTAssertTrue(said.contains("Interrupted: stopped shard0, shard1. Logs: build/spec-split\n"), said)
         XCTAssertEqual(wait(second), 0, read("second.out") + read("second.err"))
-        XCTAssertFalse(alive("RKT_HOLD_NONE"))
         XCTAssertTrue(read("second.out").contains("==> Running 9 examples as 2 processes side by side"), read("second.out"))
         XCTAssertTrue(read("nested-said").contains(refusedInside), read("nested-said"))
         XCTAssertTrue(read("runs").contains("nested 2\n"), read("runs"))
@@ -279,6 +301,11 @@ final class SpecSplitTests: KitTestCase {
         try FileManager.default.removeItem(atPath: "\(tool)/build/.spec-split.lock")
         XCTAssertEqual(mkdir("\(tool)/build/.spec-split.lock", 0o700), 0)
         XCTAssertEqual(try split("--processes", "2"), 2)
+        XCTAssertTrue(said.contains("couldn't lock build/.spec-split.lock"), said)
+        XCTAssertEqual(read("calls"), "")
+        // Nor where the caller holds the number the jobs are handed it under.
+        let caller = try start([Programs.find("bash", path: Repo.path)!, "-c", "exec 8>\"$R/another-lock\"; exec '\(Self.root)/bin/spec-split' --processes 2"], in: tool, settings([:]))
+        XCTAssertEqual(wait(caller), 2)
         XCTAssertTrue(said.contains("couldn't lock build/.spec-split.lock"), said)
         XCTAssertEqual(read("calls"), "")
     }
@@ -313,12 +340,16 @@ final class SpecSplitTests: KitTestCase {
             XCTAssertTrue(said.contains("Interrupted: stopped shard0, shard1. Logs: build/spec-split"), said)
             XCTAssertEqual(runFolders, [])
             XCTAssertFalse(exists("app/tool/build/spec-split/run-folder"))
+            until("no process left running", { !specsRun })
+            XCTAssertFalse(read("runs").contains("let go"), read("runs"))
         }
         for (processes, signal) in [("2", SIGTERM), ("2", SIGHUP), ("1", SIGTERM)] {
             let caller = try starts(["--processes", processes], ["RKT_DRY_HOLD": "1"])
             held(1)
+            XCTAssertTrue(specsRun)
             kill(caller, signal)
             XCTAssertEqual(wait(caller), 128 + signal, said)
+            until("no dry run left running", { !specsRun })
             XCTAssertEqual(ran, ["dry"], "no process run")
             XCTAssertTrue(said.contains("Interrupted: stopped dry-run. Logs: build/spec-split"), said)
             XCTAssertEqual(runFolders, [])
@@ -369,6 +400,70 @@ final class SpecSplitTests: KitTestCase {
         XCTAssertEqual(wait(second), 0, read("second.out") + read("second.err"))
         XCTAssertEqual(runFolders, [])
         XCTAssertFalse(exists("app/tool/build/spec-split/run-folder"))
+    }
+
+    /// A runner above KILLs the splitter's group soon after its TERM, and removing the folder can take longer.
+    func testTheFolderGoesThoughItsRunIsKilledAsItIsRemoved() throws {
+        let caller = try starts(["--processes", "2"], ["RKT_HOLD": "1"])
+        held(2)
+        try fill()
+        kill(caller, SIGTERM)
+        // Not held: macOS sends a HUP to a stopped process's group as its parent goes.
+        _ = try heldRemoving(caller, hold: false)
+        kill(-caller, SIGKILL)
+        XCTAssertEqual(wait(caller), 137)
+        XCTAssertTrue(exists(record) && runFolders.count == 1, "removed before the KILL, which shows nothing")
+        until("the folder gone", { runFolders.isEmpty && !exists(record) })
+    }
+
+    func testAFolderPartlyRemovedIsFinishedByTheNextRun() throws {
+        let caller = try starts(["--processes", "2"], ["RKT_HOLD": "1"])
+        held(2)
+        try fill()
+        kill(caller, SIGTERM)
+        let removing = try heldRemoving(caller)
+        kill(-caller, SIGKILL)
+        Signals.send(SIGKILL, to: removing, .real)
+        XCTAssertEqual(wait(caller), 137)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: "\(short)/\(runFolders[0])/owner") && exists(record), "what proves it goes last")
+        XCTAssertEqual(try split("--processes", "2"), 0, said)
+        XCTAssertEqual(runFolders, [])
+        XCTAssertFalse(exists(record))
+    }
+
+    func testACtrlCAsTheFolderIsRemovedAtTheEndStillRemovesIt() throws {
+        let caller = try starts(["--processes", "2"], ["RKT_HOLD": "1"])
+        held(2)
+        try fill()
+        release(2)
+        let removing = try heldRemoving(caller)
+        kill(-caller, SIGINT)
+        Signals.send(SIGCONT, to: removing, .real)
+        XCTAssertEqual(wait(caller), 130, said)
+        XCTAssertTrue(said.contains("8 examples in 2 processes, "), said)
+        XCTAssertEqual(runFolders, [])
+        XCTAssertFalse(exists(record))
+    }
+
+    func testWhatAFoldersOwnerFileProves() throws {
+        func proved(_ owner: String, _ token: String, _ lock: String) -> [Bool] { let found = SpecSplit.proved(owner, token: token, lock: lock); return [found.lock, found.its] }
+        XCTAssertEqual(proved("mine\n1:2\n", "mine", "1:2"), [true, true])
+        XCTAssertEqual(proved("another\n1:2\n", "mine", "1:2"), [true, false])
+        XCTAssertEqual(proved("\n1:2\n", "", "1:2"), [true, false])
+        for owner in ["", "mine", "mine\n", "mine\n1:3\n"] { XCTAssertEqual(proved(owner, "mine", "1:2"), [false, false], owner) }
+        // No number to be had, beside a file that names none.
+        for owner in ["mine\n\n", "mine\n"] { XCTAssertEqual(proved(owner, "mine", ""), [false, false]) }
+        // A lock made anew at the path since this run's was taken: the one held counts.
+        let path = "\(folder)/a-lock", lock = try Lock(path, for: "spec run") { _ in }
+        defer { lock.letGo() }
+        let number = SpecSplit.number(of: lock)
+        XCTAssertFalse(number.isEmpty)
+        try write("\(folder)/new-lock", "")
+        XCTAssertEqual(rename("\(folder)/new-lock", path), 0)
+        XCTAssertEqual(SpecSplit.number(of: lock), number)
+        var since = stat()
+        XCTAssertEqual(stat(path, &since), 0)
+        XCTAssertNotEqual(number, "\(since.st_dev):\(since.st_ino)")
     }
 
     func testOnlyAFolderItsRecordProvesIsRemoved() throws {

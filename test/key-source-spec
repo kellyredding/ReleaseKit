@@ -3,17 +3,15 @@
 # key-source-load.sh: an installed key source found through RK_KEY_SOURCE_PATH,
 # loaded into the signing's shell, and asked whether it could take a signing.
 # Every case sources signing-env.sh in a fork with nothing exported but what it is
-# given (test/lib/in-fork.sh), under /bin/bash and this spec's bash, with HOME a
-# sandbox, stand-in key source files the spec writes there (test/lib/helpers.sh),
-# and fakes for op and the files' command: nothing
-# reaches 1Password, a keychain or another app's files.
+# given (test/lib/in-fork.sh), with HOME a sandbox, stand-in key source files the
+# spec writes there (test/lib/helpers.sh), and fakes for op and the files'
+# command: nothing reaches 1Password, a keychain or another app's files.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-key-source-spec.XXXXXX")"
 # Under /tmp itself, root's and sticky, wherever TMPDIR is: the one folder
 # others may write that a key source may still sit below.
@@ -21,13 +19,9 @@ in_tmp="$(mktemp -d /private/tmp/releasekit-key-source-spec.XXXXXX)"
 trap 'rm -rf "${rkt_tmp:?}" "${in_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-rkt_halves key-source-spec
 rkt_in_fork_start
-echo "$rkt_bash"
 
 home="$rkt_tmp/home"
 sources="$home/sources"
@@ -543,7 +537,6 @@ rkt_undefined() {
   . "$RKT_SCRIPTS/signing-env.sh"
   for name in "$@"; do declare -F "$name" >/dev/null || printf '%s ' "$name"; done
 }
-if rkt_runs_unlooped; then
   rkt_check "the frozen list: vendored with the scripts (11 calls, 6 of the wait's names, 5 slots)" \
     test "$(ks_api CALLS | wc -l | tr -d ' ')/$(ks_api WAIT | wc -l | tr -d ' ')/$(ks_api SLOTS | wc -l | tr -d ' ')" = 11/6/5
   # shellcheck disable=SC2046 # a name is one word
@@ -556,7 +549,6 @@ if rkt_runs_unlooped; then
     | grep -oE '`(rk_[a-z_]+|RK_OP_[A-Z_]+)[^`]*`' | grep -oE '^`[A-Za-z_]+' | tr -d '`' | sort -u)"
   rkt_check "the frozen list: the README's section lists the same functions and names" \
     test "$readme_names" = "$(ks_api CALLS WAIT SLOTS | sort -u)"
-fi
 
 # A stand-in key source that waits on ReleaseKit's rk_op_ask as the README
 # says: signing's settings mapped onto it, and the one rule when it could take

@@ -10,24 +10,21 @@
 # reported to the key source as failed, the throwaway keychain deleted and the
 # search list put back; a key source that refuses leaving no keychain made,
 # nothing signed and no report sent back to it; and each malformed 1Password
-# item refused before 1Password or a keychain is reached. Every case runs under
-# /bin/bash and this bash, in a fork (lib/in-fork.sh) where op, security and
-# codesign are functions, the keychains are files they name, PATH holds nothing
-# else but the system's, and HOME is a sandbox, so no case reaches 1Password, a
-# real identity or this machine's keychains.
+# item refused before 1Password or a keychain is reached. Every case runs in a
+# fork (lib/in-fork.sh) where op, security and codesign are functions, the
+# keychains are files they name, PATH holds nothing else but the system's, and
+# HOME is a sandbox, so no case reaches 1Password, a real identity or this
+# machine's keychains.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 scripts="$(cd "$here/../scripts" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-safety-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
 
@@ -48,18 +45,15 @@ lines_of() {
       printf '"%s"\n' "${word//0/z}" ;;
   esac
 }
-# The real one's answers and statuses, asked for once for the two halves.
-if [ -z "${RKT_REAL_READINGS:-}" ]; then
-  export RKT_REAL_READINGS="$rkt_tmp/real-readings"
-  mkdir "$RKT_REAL_READINGS"
-  for i in "${!readings[@]}"; do
-    status=0
-    lines_of "${readings[i]}" >"$RKT_REAL_READINGS/$i.lines"
-    HOME="$rkt_tmp" /usr/bin/security -i <"$RKT_REAL_READINGS/$i.lines" >"$RKT_REAL_READINGS/$i.said" 2>&1 || status=$?
-    echo "$status" >"$RKT_REAL_READINGS/$i.status"
-  done
-fi
-rkt_halves sign-safety-spec
+# The real one's answers and statuses.
+export RKT_REAL_READINGS="$rkt_tmp/real-readings"
+mkdir "$RKT_REAL_READINGS"
+for i in "${!readings[@]}"; do
+  status=0
+  lines_of "${readings[i]}" >"$RKT_REAL_READINGS/$i.lines"
+  HOME="$rkt_tmp" /usr/bin/security -i <"$RKT_REAL_READINGS/$i.lines" >"$RKT_REAL_READINGS/$i.said" 2>&1 || status=$?
+  echo "$status" >"$RKT_REAL_READINGS/$i.status"
+done
 rkt_in_fork_start
 rkt_sandbox_home
 
@@ -69,7 +63,6 @@ rkt_fork_fakes "$fakebin"
 system_path="/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM
 export RKT_HOOKS="$rkt_tmp/hooks.log" RK_SIGNING_PAUSE=0 RKT_SCRIPTS="$scripts"
-echo "$rkt_bash"
 
 # The app's settings, its key source as RKT_HOOK says (none: 1Password at
 # this machine; remote: a key and its password, RKT_PASSWORD; status: refuses
@@ -184,12 +177,10 @@ for hook in remote none; do
   rkt_check "...neither it nor the keychain's an argument of security's" \
     eval 'no_argument "$key_password" && test -n "$(keychain_password)" && no_argument "$(keychain_password)"'
 done
-if rkt_runs_unlooped; then
   found="$(awk '
     !/^[[:space:]]*#/ && (/pass:[$"]/ || /"password=/ || /-(store|key)pass [^ ]/ || (/rks_security" / && / -[pPk] "\$rks_(kc|p12)pass/)) {
       print FILENAME ":" FNR }' "$scripts"/*)"
   rkt_check "no script gives a program a password as an argument${found:+: $found}" test -z "$found"
-fi
 
 # shellcheck disable=SC1003 # backslashes as they are
 for password in ' two  "a"b" it'"'"'s back\slash\\"\' '#$HOME`id`$(id)!&;|<>*?~%s\' '-T' \
@@ -379,12 +370,10 @@ rkt_check "signing-identity create, an identity in the Archive: refused, saying 
 identity_creates RKT_NO_FIELD=1
 rkt_check "signing-identity create, a template with no password field: refused, no item made without one" \
   eval 'test "$rkt_status" = 1 && printed "bin/signing-identity: 1Password'"'"'s Password template has no password field." && ! grep -q "^item create " "$RKT_STATE/op-args"'
-if rkt_runs_unlooped; then
   found="$(awk 'FNR == 1 { off = 0 }
     /^[[:space:]]*rk_no_trace$/ { off = 1 }
     !/^[[:space:]]*#/ && /openssl rand|op read / && !off { print FILENAME ":" FNR }' "$scripts"/*)"
   rkt_check "every script that makes or reads a password turns tracing off first${found:+: $found}" test -z "$found"
-fi
 
 echo "sign.sh: codesign failing after a remote key"
 

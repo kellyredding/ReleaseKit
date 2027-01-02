@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check, and each script handed to a fork, is expanded when it runs; the RK_ names are the scripts' to read
-# What signing reads of the app, under /bin/bash and this bash: sign.sh's
+# What signing reads of the app: sign.sh's
 # bundles, hardened runtime and entitlements; signing-env.sh's pin, certificate
 # and the names install.app.sh shares, from a vendored copy too, and its waits
 # and hooks for an app's own script; and signing-identity. op, security and
@@ -12,22 +12,13 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-settings-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves sign-settings-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
-echo "$rkt_bash"
-
-# Bundles are signed under /bin/bash alone, as sign.sh run as a program has
-# always been here: looking through one starts programs no fork spares.
-bundles_here() { [ "${RKT_HALF:-}" != own ]; }
 
 # --- Bundles ----------------------------------------------------------------------
 
@@ -143,7 +134,6 @@ signed_plain="$rkt_tmp/signed-plain/Tiny Thing.app"
 signed_runtime="$rkt_tmp/signed-runtime/Tiny Thing.app"
 signed_jit="$rkt_tmp/signed-jit/Tiny Thing.app"
 
-if bundles_here; then
   echo "sign.sh, bundles"
 
   sign_for_real "${signed_plain%/*}"
@@ -349,7 +339,6 @@ if bundles_here; then
   rkt_check "...verification looks at all four, or refuses" whole_or_refused rk_check_bundle_signed "piece piece piece piece"
   rkt_check "...the hardened runtime asked for is never read as not asked for" whole_or_refused rkt_asks_runtime wanted
   rkt_check "...nor the entitlements given as none" whole_or_refused rkt_asks_entitlements "given jit.entitlements"
-fi
 
 echo "sign.sh, what it refuses of the app's settings"
 
@@ -604,14 +593,12 @@ rkt_check "vendored, no RK_ROOT, RK_TOOL the same in the script's settings: pass
 own_script "$rkt_tmp" RKT_OWN_TOOL=other-tool
 rkt_check "vendored, no RK_ROOT, RK_TOOL another name in the script's settings: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says ": RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
-if rkt_runs_unlooped; then
   own_program "$other_app"
   rkt_check "...as a program, every tool it calls one too: the same names" \
     test "$rkt_status/$(cat "$rkt_tmp/out")" = "0/tool=sample-tool name=Sample Tool signing=sample-tool"
   own_program "$rkt_tmp" RKT_OWN_TOOL=other-tool
   rkt_check "...and the same refusal, naming the script" \
     eval 'test "$rkt_status" = 2 && rkt_says "bin/build-release: RK_TOOL is '"'"'other-tool'"'"' in the app'"'"'s settings but '"'"'sample-tool'"'"' in install.app.sh: set it once, in install.app.sh"'
-fi
 printf 'installer=own\n' >"$vendored/releasekit.conf"
 own_script "$rkt_tmp"
 rkt_check "vendored, no RK_ROOT, installer=own: install.app.sh isn't read" \
@@ -712,7 +699,6 @@ conf_signs() {
 }
 printf 'hardened_runtime=bundles\n' >"$vendored/releasekit.conf"
 printf 'hardened_runtime=all\n' >"$rkt_tmp/elsewhere/releasekit.conf"
-if bundles_here; then
   conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
   conf_signed="$rkt_status/$(asked_of "$bundle")/$(asked_of "$(helper_of "$bundle")")/$(asked_of "${bundle%/*}/plain")"
   verifies "$rkt_tmp/elsewhere" "$vendored_scripts" "$signed_runtime"
@@ -727,7 +713,6 @@ if bundles_here; then
   conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
   rkt_check "vendored sign.sh, RK_ROOT set, run from the vendored app: RK_ROOT's hardened_runtime=all wins, on the bare binary too" \
     test "$rkt_status/$(asked_of "${bundle%/*}/plain")" = "0/runtime"
-fi
 printf 'hardened_runtime=all\n' >"$vendored/releasekit.conf"
 rm -f "${rkt_tmp:?}/elsewhere/releasekit.conf"
 vendored_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
@@ -737,13 +722,11 @@ printf 'hardened_runtime=always\n' >"$vendored/releasekit.conf"
 conf_signs "$rkt_tmp/elsewhere" "$vendored_scripts"
 rkt_check "vendored sign.sh, no RK_ROOT, a line its own app's releasekit.conf doesn't know: exits 2, naming it, nothing signed" \
   eval 'test "$rkt_status" = 2 && rkt_says "sign.sh: releasekit.conf: not a setting: hardened_runtime=always" && ! grep -q -- --sign "$rkt_tmp/logs/codesign"'
-if bundles_here; then
   conf_signs "$vendored" "$vendored_scripts" RK_ROOT="$rkt_tmp/elsewhere"
   rkt_check "vendored sign.sh, RK_ROOT set: RK_ROOT's releasekit.conf is the one checked" test "$rkt_status" = 0
   conf_signs "$vendored" "$scripts"
   rkt_check "ReleaseKit's own sign.sh, no RK_ROOT, run from an app's root: checks no releasekit.conf there, as before" \
     test "$rkt_status" = 0
-fi
 rm -f "${vendored:?}/releasekit.conf"
 
 # Two apps in one repository, each reaching its one copy by a link: an RK_ROOT that

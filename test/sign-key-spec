@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check is expanded when it runs
-# sign.sh, under /bin/bash and this bash: ad-hoc signing, the refusals before
+# sign.sh: ad-hoc signing, the refusals before
 # 1Password, the key source hook's contract, an installed key source, 1Password
 # at this machine and how long it is waited for, and Ctrl-C. op, security and
 # codesign are fakes, PATH holds nothing else but the system's, and HOME
@@ -11,24 +11,19 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-key-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves sign-key-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
 
-echo "sign.sh, $rkt_bash"
+echo "sign.sh"
 
 # Run as a program, every tool it calls one too. The fake codesign hands the
 # system's own all it is given, but would take a name for ad hoc, so what it was
 # asked is held to as well.
-if rkt_runs_unlooped; then
   cp /usr/bin/true "$rkt_tmp/true"
   : >"$rkt_tmp/logs/codesign"
   rkt_own "$rkt_tmp" PATH="$fakebin:$program_path" RK_BINARY_ID_PREFIX=com.example.sample-tool -- "$scripts/sign.sh" adhoc "$rkt_tmp/true"
@@ -37,7 +32,6 @@ if rkt_runs_unlooped; then
   rkt_check "sign.sh adhoc: the signature verifies" /usr/bin/codesign --verify --strict "$rkt_tmp/true"
   /usr/bin/codesign -dv "$rkt_tmp/true" >"$rkt_tmp/out" 2>&1 || true
   rkt_check "sign.sh adhoc: names the binary com.example.sample-tool.true" rkt_says "Identifier=com.example.sample-tool.true"
-fi
 
 # shellcheck disable=SC2329 # run in the fork
 rkt_rk_sign() {

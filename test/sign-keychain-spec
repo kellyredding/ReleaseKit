@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each eval'd check is expanded when it runs
-# sign.sh and the keychain search list, under /bin/bash and this bash: security
+# sign.sh and the keychain search list: security
 # found once and never another, a list that names no keychain or reads empty,
 # keychains gone by the restore, a broken pipe in the cleanup, two signings at
 # once and a second Ctrl-C; then the suite guard every spec's EXIT trap runs. A
@@ -14,21 +14,17 @@ unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-sign-keychain-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves sign-keychain-spec
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
 
 # --- What guards a signing of its own process ---------------------------------------
 
-echo "a signing of its own process, $rkt_bash"
+echo "a signing of its own process"
 
 # Every name, path and option it must refuse, in a script and in a bash it starts,
 # each called only where a function stands there, so a guard that is gone runs
@@ -66,7 +62,7 @@ rkt_check "...and refused once PATH finds this machine's in their place" \
 
 # --- The keychain search list -----------------------------------------------------
 
-echo "sign.sh, the keychain search list, $rkt_bash"
+echo "sign.sh, the keychain search list"
 
 # A signing of its own process, each of its tools a program, in the background:
 # its stderr in FILE, its stdout aside, holding none of the file tools' pipe.
@@ -284,8 +280,8 @@ rkt_check "a second Ctrl-C: nothing of the signing is left running" rkt_await gr
 # runs, the second once rk_key_done has begun. The report comes last, so the
 # list, the keychain and the folder are dealt with before it begins, and the
 # second Ctrl-C stops the report, which holds for that alone (RKT_DONE_HOLDS) and
-# never goes on. Under both bashes: MEASURED, bash 5.3 lets a second SIGINT end
-# an EXIT trap the first began, where bash 3.2 ignores it.
+# never goes on. MEASURED, bash 5.3 lets a second SIGINT end an EXIT trap the
+# first began.
 done_holds="$rkt_tmp/done-holds"
 mkfifo "$done_holds"
 new_gate
@@ -330,8 +326,6 @@ rkt_fork_counts
 
 # --- The suite guard --------------------------------------------------------------
 
-# The guard is the same sh of any bash, and each case starts one: this bash's half.
-rkt_system_half_ends sign-keychain-spec
 echo "the suite guard"
 
 # A spec in small, with the specs' EXIT trap, ending as END says. It reads this

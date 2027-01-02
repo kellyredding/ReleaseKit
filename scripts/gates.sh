@@ -46,18 +46,16 @@ rk_gate_store() { printf '%s\n' "$HOME/Library/Caches/ReleaseKit/gate-records"; 
 # written and trusted for this.
 rk_gate_head() {
   local rkg_head rkg_changes
+  # Asked first, as every make asks this and a tree being worked on has changes. Clean
+  # only where git said so to its end: MEASURED (/bin/bash 3.2), a bash with no pipe to
+  # open for a $(…) gives nothing and goes on, which would read as no changes.
+  rkg_changes="$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo "all said")" || rkg_changes=""
+  if [[ "$rkg_changes" != "all said" ]]; then echo -; return 0; fi
   # Both in one asking, a line each. What git can't name it prints as it was given, and
   # fails: neither is taken for an id.
   rkg_head="$(git -C "$1" rev-parse 'HEAD^{commit}' 'HEAD^{tree}' 2>/dev/null)" || rkg_head=""
   rkg_head="${rkg_head/$'\n'/ }"
-  # Clean only where git said so to its end: MEASURED (/bin/bash 3.2), a bash with no
-  # pipe to open for a $(…) gives nothing and goes on, which would read as no changes.
-  rkg_changes="$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo "all said")" || rkg_changes=""
-  if ! rk_gate_is_head "$rkg_head" || [[ "$rkg_changes" != "all said" ]]; then
-    echo -
-  else
-    echo "$rkg_head"
-  fi
+  if rk_gate_is_head "$rkg_head"; then echo "$rkg_head"; else echo -; fi
 }
 # Usage: rk_gate_is_head WORDS: WORDS are "COMMIT TREE", as rk_gate_head gives them.
 rk_gate_is_head() { [[ "$1" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$ ]]; }

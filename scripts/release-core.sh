@@ -483,13 +483,20 @@ else
       ! $rkr_fresh || rkr_why="--fresh trusts no record from before"
       rk_say "Running make full-check, before anything is signed: $rkr_why, for $(rkr_join "${rkr_missing[@]}")"
       # Its own lines are kept too, and are the last thing said when it doesn't pass.
-      # A status that never came is a failure.
+      # A status that never came is a failure. Ctrl-C reaches tee as well, which with -i
+      # stays for what the check says as it stops; and the release then ends by it, noted
+      # here, as MEASURED, bash 5.3 goes on where the last of a pipeline ends well.
       rkr_logs="$(mktemp -d "${TMPDIR:-/tmp}/$RK_TOOL-release-full-check.XXXXXX")"
-      rkr_checked=""
+      rkr_checked="" rkr_interrupted=false
+      rkr_app_trap="$(trap -p INT)"
+      trap 'rkr_interrupted=true' INT
       {
         env -u MAKEFLAGS -u MFLAGS RK_FULL_CHECK_SINCE="$rkr_since" make --no-print-directory full-check </dev/null 2>&1 \
           && echo passed >"${rkr_logs:?}/status"
-      } | tee "${rkr_logs:?}/said" >&3 || true
+      } | tee -i "${rkr_logs:?}/said" >&3 || true
+      trap - INT
+      eval "$rkr_app_trap"
+      ! $rkr_interrupted || kill -s INT "$$"
       [[ ! -f "$rkr_logs/status" ]] || IFS= read -r rkr_checked <"$rkr_logs/status" || true
       if [[ "$rkr_checked" != passed ]]; then
         echo "bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:" >&2

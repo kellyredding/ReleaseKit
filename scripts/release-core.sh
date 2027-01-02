@@ -53,7 +53,7 @@
 #                        as bin/package takes them (package-core.sh)
 #   RK_RELEASE_GATES     every check the release runs before packaging, make
 #                        targets, side by side; one a gate's record says passed
-#                        on this very tree isn't run again (gates.sh)
+#                        on this very tree isn't run again
 #
 # with the signing settings signing-env.sh lists, and, optionally, defines:
 #
@@ -108,24 +108,13 @@ rk_say() { printf '==> %s\n' "$*" >&3; }
 rk_die() { printf 'bin/release: %s\n' "$*" >&2; exit 1; }
 rk_usage_die() { echo "bin/release: $*" >&2; exit 2; }
 
-# --- What the program asks of the kit's own shell -----------------------------
-
 # What signing needs and the pin it is held to, its values left in this shell.
-# shellcheck disable=SC2329 # the program asks for each of these by name
+# shellcheck disable=SC2329 # the program asks for it by name
 rkr_signing_ready() {
   # shellcheck source=SCRIPTDIR/signing-env.sh
   . "$rkr_dir/signing-env.sh"
   rk_require_signing_env bin/release
   rk_require_pin bin/release
-}
-# Usage: rkr_gates_run LOGS GATE...
-# shellcheck disable=SC2329
-rkr_gates_run() {
-  # shellcheck source=SCRIPTDIR/side-by-side.sh
-  . "$rkr_dir/side-by-side.sh"
-  # In a shell of its own, so the app's own rk_job, if any, is untouched.
-  rk_job() { make --no-print-directory "$1"; }
-  rk_side_by_side "$@"
 }
 
 set -euo pipefail

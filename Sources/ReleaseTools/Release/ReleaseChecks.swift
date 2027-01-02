@@ -2,7 +2,7 @@ import Foundation
 
 extension Release.Checks {
     /// The app's own make, in the environment its gates get, and the records they left.
-    static func real(_ shell: AppShell, kit: String, root: String, _ world: World) -> Release.Checks {
+    static func real(_ shell: AppHalf, kit: String, root: String, _ world: World) -> Release.Checks {
         var asking = world
         asking.program = { words, _ in try? shell.answer(words, world) }
         let questions = GateQuestions(root: root, world: asking)
@@ -25,7 +25,10 @@ extension Release.Checks {
                 let now = GateNow(at: tree, kit: GateNow.kit("\(kit)/scripts"), toolchain: said)
                 return { gate, since, full in store.trusted(gate, now, since: since, full: full) }
             },
-            run: { gates, logs in try shell.run("rkr_gates_run", [logs] + gates, .aside, input: .nothing, output: .own, errors: .own) == 0 })
+            // Each to its end, so one run says all that is wrong.
+            run: { gates, logs in
+                try AppJobs.run(gates.map { ($0, ["make", "--no-print-directory", $0]) }, logs: logs, stopOnFailure: false, shell, world).status == 0
+            })
     }
 }
 

@@ -559,11 +559,11 @@ struct Checkout: Equatable {
 /// Jobs that the app's own shell runs, as some are functions only it has, each in a process group of its own and
 /// watched from here.
 enum AppJobs {
-    static func run(_ jobs: [(name: String, command: [String])], logs: String, _ half: AppHalf, _ world: World) throws -> SideBySide.Result {
+    static func run(_ jobs: [(name: String, command: [String])], logs: String, stopOnFailure: Bool = true, _ half: AppHalf, _ world: World) throws -> SideBySide.Result {
         let state = State()
         var run = SideBySide(logs: logs)
         // A signal is Ending's to hear, and its clean-up, which stops them, ends only once every job has.
-        (run.stopOnFailure, run.signals, run.caller) = (true, [], nil)
+        (run.stopOnFailure, run.signals, run.caller) = (stopOnFailure, [], nil)
         (run.environment, run.folder) = (world.environment, world.folder)
         run.asked = { state.lock.withLock { state.isStopping ? SIGTERM : nil } }
         run.grace = SideBySide.grace(world.environment["RK_SIDE_BY_SIDE_GRACE"]).seconds

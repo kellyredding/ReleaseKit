@@ -949,7 +949,7 @@ says how in its README commit.
   `rk_job`; an app's own `rk_job`, which an app may define at the top of
   `bin/package` for a run inside `rk_after_build`, or `rk_build` in one that
   still builds there, is saved first and put back inside the `build` job and
-  after the run. `bin/release` does the same around its gates' run.
+  after the run. `bin/release` runs its gates as plain makes, so it has no use for one.
 - `bin/full-check` runs two-stage in its own process (`FullCheck`), having made no file.
   Two-stage calls it back (`--passed`, `full-check --record`) before it prints its
   lines, so that how the run ended stays the last thing said. What passed is the

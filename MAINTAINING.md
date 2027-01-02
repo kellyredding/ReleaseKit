@@ -890,9 +890,20 @@ says how in its README commit.
   run's groups, where one left notes. A job that is never stopped costs none: the second
   it was forked in is the shell's own `SECONDS`, which the perl counts back from its own
   clock. The shell's `kill` is used for signal 0, for its own shell, and where that perl
-  fails: then only for the group of a job `jobs -rp` still lists, which bash hasn't
-  reaped, so its number is no one else's. A job whose shell has ended gets nothing
-  more that way, though a program of its own that ignored `TERM` may run on.
+  fails: then for the group of a job `jobs -rp` still lists, which bash hasn't reaped, so
+  its number is no one else's, and for the `KILL` of a group whose job's shell has ended,
+  only where that same stop sent it `TERM`, every look since found it there, no process has
+  its number and it answers `kill -0` still. A number is given out again only once no
+  process and no group has it, so a process with it means the group is a stranger's, and
+  XNU's `forkproc` hands them out in turn, so all of them would have to go by between two
+  looks. A job that holds a nested run, by its `NAME.groups`, gets no such `KILL`, which
+  can end that run before it has sent its own jobs theirs: MEASURED by review, 10 stops
+  in 20 left a nested job running, and none without it. Any other group still there is
+  left running and said to be, never stopped, as when an interrupt starts a second stop:
+  it sends that group no `TERM` of its own. That `kill` counts toward what a guard on an
+  agent's shell lets a script end, 20 groups unless `kill_limit` says more, so a run that
+  comes to use it adds, once, the jobs it started and recorded as it did: nothing looked
+  up at the stop, which, wrong, would raise the guard to fit itself.
   Nothing but a plain whole number above 1, of nine digits at most, gets any signal
   (`rk_sbs_number`, and `rkl_number` in `bin/test-limit`): `kill` takes 0 for the
   caller's own group, and the group 1, `01` too, for every process there is, and a number

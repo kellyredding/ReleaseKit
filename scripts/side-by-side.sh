@@ -27,6 +27,7 @@ rk_side_by_side() {
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
   local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=() rk_sbs_watch=""
   local rk_sbs_gone=() rk_sbs_since=0 rk_sbs_epoch="" rk_sbs_forked=() rk_sbs_before="" rk_sbs_sent=()
+  local rk_sbs_on=() rk_sbs_still=() rk_sbs_raised=""
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -184,6 +185,7 @@ rk_side_by_side() {
     case "${rk_sbs_ended[$rk_sbs_i]}" in
       failed) RK_FAILED+=("${rk_sbs_names[$rk_sbs_i]}") ;;
       stopped) RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}") ;;
+      "left running") rk_sbs_still+=("${rk_sbs_names[$rk_sbs_i]}") ;;
     esac
   done
   if [ "${#RK_FAILED[@]}" = 0 ]; then
@@ -198,6 +200,7 @@ rk_side_by_side() {
   printf '%s of %s failed side by side in %s s: %s' "${#RK_FAILED[@]}" "$(rk_sbs_count "${#rk_sbs_names[@]}")" \
     "$((SECONDS - rk_sbs_started))" "$(rk_sbs_join "${RK_FAILED[@]}")"
   [ "${#RK_STOPPED[@]}" = 0 ] || printf '; stopped: %s' "$(rk_sbs_join "${RK_STOPPED[@]}")"
+  [ "${#rk_sbs_still[@]}" = 0 ] || printf '; left running: %s' "$(rk_sbs_join "${rk_sbs_still[@]}")"
   printf '. Logs: %s\n' "$rk_sbs_logdir"
   return 1
 }
@@ -319,8 +322,9 @@ rk_sbs_await() {
 
 # Usage: rk_sbs_end INDEX STOPPING [STATUS]. Reaps the job at INDEX, or takes
 # STATUS for it when rk_sbs_await's wait reaped it already, so no job is
-# waited for twice; prints how it ended, and sets rk_sbs_how to passed, failed
-# or stopped. With STOPPING true, rk_sbs_stopped says whether the stop ended it.
+# waited for twice; prints how it ended, and sets rk_sbs_how to passed, failed,
+# stopped or left running. With STOPPING true, rk_sbs_stopped says whether its
+# status is the stop's doing, and rk_sbs_on whether the stop left it running.
 rk_sbs_end() {
   local rk_sbs_status=0 rk_sbs_seconds="" rk_sbs_said="" rk_sbs_job="${rk_sbs_names[$1]}"
   if [ -n "${3:-}" ]; then
@@ -333,7 +337,8 @@ rk_sbs_end() {
   rk_sbs_pids[$1]=""
   if $2 && rk_sbs_stopped "$1"; then
     rk_sbs_how=stopped
-    echo "    $rk_sbs_job stopped after $((SECONDS - rk_sbs_started)) s"
+    [ -z "${rk_sbs_on[$1]-}" ] || rk_sbs_how="left running"
+    echo "    $rk_sbs_job $rk_sbs_how after $((SECONDS - rk_sbs_started)) s"
     return 0
   fi
   [ ! -s "$rk_sbs_logdir/$rk_sbs_job.status" ] \
@@ -404,10 +409,12 @@ sub signal_group {
 # jobs still running; a run that was killed never notes an end. So its number may be
 # another program's: one that started after the note is left.
 rk_sbs_kill_nested() {
-  local rk_sbs_at rk_sbs_files=()
+  local rk_sbs_at rk_sbs_files=() rk_sbs_holding=()
   for rk_sbs_at in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
-    [ -z "${rk_sbs_pids[$rk_sbs_at]}" ] || [ ! -e "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups" ] \
-      || rk_sbs_files+=("$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups")
+    if [ -n "${rk_sbs_pids[$rk_sbs_at]}" ] && [ -s "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups" ]; then
+      rk_sbs_files+=("$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups")
+      rk_sbs_holding+=("${rk_sbs_names[$rk_sbs_at]}")
+    fi
   done
   [ "${#rk_sbs_files[@]}" -gt 0 ] || return 0
   # shellcheck disable=SC2016 # perl's own
@@ -422,7 +429,8 @@ rk_sbs_kill_nested() {
         $noted{$group} = $at;
       }
       for my $group (@groups) { signal_group("KILL", $group, delete $noted{$group}) }
-    }' "${rk_sbs_files[@]}" || true
+    }' "${rk_sbs_files[@]}" \
+    || echo "side-by-side: couldn't ask the system about the jobs of runs nested in $(rk_sbs_join "${rk_sbs_holding[@]}"), so KILL was sent to none of them" >&2
 }
 
 # Stops every job still running: TERM to its process group, then KILL to any
@@ -435,10 +443,8 @@ rk_sbs_kill_nested() {
 # second stop either: bash frees a job's number as it ends, waited for or not.
 rk_sbs_stop() {
   local rk_sbs_alive rk_sbs_polls=0 rk_sbs_until rk_sbs_i IFS=$' \t\n'
-  # A bash script that an agent runs may end no more than 20 groups without this, and a
-  # stop ends each job's: 40 leaves room over the 22 jobs the biggest check has today.
-  # shellcheck disable=SC2034 # read by what guards kill, not here
-  kill_limit=40
+  # The jobs this stop sent TERM (rk_sbs_signal_listed): each stop's afresh.
+  local rk_sbs_termed=()
   # Which jobs had written their status before any was told to stop: noted by
   # the first stop alone, should an interrupt begin another.
   if ! $rk_sbs_told; then
@@ -489,28 +495,61 @@ rk_sbs_signal() {
     my ($signal, $now) = (shift, time);
     while (my ($group, $ago) = splice @ARGV, 0, 2) { signal_group($signal, $group, $now - $ago) }' \
     "$1" "${rk_sbs_to[@]}"; then
-    for rk_sbs_at in "${rk_sbs_of[@]}"; do rk_sbs_sent[rk_sbs_at]=1; done
+    for rk_sbs_at in "${rk_sbs_of[@]}"; do
+      rk_sbs_sent[rk_sbs_at]=1
+      [ "$1" != TERM ] || rk_sbs_termed[rk_sbs_at]=1
+    done
   else
     rk_sbs_signal_listed "$1" "${rk_sbs_of[@]}"
   fi
 }
 
 # Usage: rk_sbs_signal_listed SIGNAL INDEX...: for when the perl fails: the
-# shell's own kill, to the group of each job at INDEX that jobs -rp still lists.
-# Bash hasn't reaped those, so their numbers are no one else's. A job never sent
-# a signal had ended by itself: its own status counts, and it isn't said to be
-# stopped.
+# shell's own kill, to the group of each job at INDEX that jobs -rp still lists,
+# as bash hasn't reaped those, so their numbers are no one else's. KILL goes to
+# one no longer listed too, where this stop sent it TERM, no look since found it
+# gone (rk_sbs_signal leaves those out), no process has its number and it answers
+# still. A number is given out again only once no process and no group has it, so
+# a process with it means the group is a stranger's; and XNU (forkproc) hands
+# them out in turn, so all of them would have to go by between two looks, 0.2 s
+# apart. Nor to a job that holds a nested run, by its notes: the KILL can end that
+# run before it has sent its own jobs theirs. Any other group still there at the
+# KILL is left running (rk_sbs_on) and said to be. A job never sent a signal had
+# ended by itself: its own status counts, and it isn't said to be stopped.
 rk_sbs_signal_listed() {
-  local rk_sbs_signal="$1" rk_sbs_at rk_sbs_listed rk_sbs_to=()
+  local rk_sbs_signal="$1" rk_sbs_at rk_sbs_pid rk_sbs_listed rk_sbs_ours rk_sbs_to=() rk_sbs_kept=()
   shift
+  # A bash script that an agent runs may end only 20 groups with its own kill unless
+  # it says more, on a line of its own. Once a run, add the jobs this runner started
+  # and recorded (rk_sbs_pids): never a number looked up at the stop, as a wrong
+  # lookup would then raise the guard to fit itself.
+  if [ -z "${rk_sbs_raised-}" ]; then
+    rk_sbs_raised=1
+    # The caller's only when it is a plain whole number of nine digits at most: any
+    # other could end the stop partway, in the sum, under set -u or set -e.
+    local rk_sbs_limit=${kill_limit-}
+    case "$rk_sbs_limit" in '' | *[!0-9]* | 0* | ??????????*) rk_sbs_limit=20 ;; esac
+    kill_limit=$((rk_sbs_limit + ${#rk_sbs_pids[@]}))
+  fi
   rk_sbs_listed=$'\n'"$(jobs -rp)"$'\n'
   for rk_sbs_at; do
-    if [[ "$rk_sbs_listed" == *$'\n'"${rk_sbs_pids[$rk_sbs_at]}"$'\n'* ]] \
-      && kill -"$rk_sbs_signal" -- "-${rk_sbs_pids[$rk_sbs_at]}" 2>/dev/null; then
+    rk_sbs_pid=${rk_sbs_pids[$rk_sbs_at]} rk_sbs_ours=false
+    if [[ "$rk_sbs_listed" == *$'\n'"$rk_sbs_pid"$'\n'* ]]; then
+      rk_sbs_ours=true
+    elif [ "$rk_sbs_signal" = KILL ] && [ -n "${rk_sbs_termed[$rk_sbs_at]-}" ] \
+      && [ ! -s "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_at]}.groups" ] && ! rk_sbs_there "$rk_sbs_pid"; then
+      ! kill -0 -- "-$rk_sbs_pid" 2>/dev/null || rk_sbs_ours=true
+    fi
+    if $rk_sbs_ours && kill -"$rk_sbs_signal" -- "-$rk_sbs_pid" 2>/dev/null; then
       rk_sbs_sent[rk_sbs_at]=1
+      [ "$rk_sbs_signal" != TERM ] || rk_sbs_termed[rk_sbs_at]=1
       rk_sbs_to+=("${rk_sbs_names[$rk_sbs_at]}")
-    elif [ -z "${rk_sbs_sent[$rk_sbs_at]-}" ]; then
-      rk_sbs_ran[rk_sbs_at]=1
+    else
+      [ -n "${rk_sbs_sent[$rk_sbs_at]-}" ] || rk_sbs_ran[rk_sbs_at]=1
+      if [ "$rk_sbs_signal" = KILL ] && kill -0 -- "-$rk_sbs_pid" 2>/dev/null; then
+        rk_sbs_on[rk_sbs_at]=1
+        rk_sbs_kept+=("${rk_sbs_names[$rk_sbs_at]}")
+      fi
     fi
   done
   if [ "${#rk_sbs_to[@]}" -gt 0 ]; then
@@ -518,6 +557,8 @@ rk_sbs_signal_listed() {
   else
     echo "side-by-side: couldn't ask the system about the jobs, so $rk_sbs_signal was sent to none of them" >&2
   fi
+  [ "${#rk_sbs_kept[@]}" = 0 ] \
+    || echo "side-by-side: left running, as it couldn't safely send them KILL: $(rk_sbs_join "${rk_sbs_kept[@]}")" >&2
 }
 
 # Usage: rk_sbs_interrupt SIGNAL. Stops every job, no second signal cutting
@@ -527,7 +568,7 @@ rk_sbs_signal_listed() {
 # MEASURED (bash 3.2), SIGNAL sent from here with the caller's trap back never
 # ran that trap. Should the caller go on, rk_side_by_side returns 130.
 rk_sbs_interrupt() {
-  local rk_sbs_i rk_sbs_self rk_sbs_line rk_sbs_command=""
+  local rk_sbs_i rk_sbs_self rk_sbs_line rk_sbs_command="" rk_sbs_still=()
   trap '' INT TERM HUP
   # A job forked a moment ago, before its pid was kept.
   if $rk_sbs_forking && [ "$!" != "$rk_sbs_before" ]; then
@@ -547,14 +588,17 @@ rk_sbs_interrupt() {
     wait "${rk_sbs_pids[$rk_sbs_i]}" || true
     rk_sbs_note - "${rk_sbs_pids[$rk_sbs_i]}"
     rk_sbs_pids[rk_sbs_i]=""
-    ! rk_sbs_stopped "$rk_sbs_i" || RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}")
+    if [ -n "${rk_sbs_on[$rk_sbs_i]-}" ]; then
+      rk_sbs_still+=("${rk_sbs_names[$rk_sbs_i]}")
+    elif rk_sbs_stopped "$rk_sbs_i"; then
+      RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}")
+    fi
   done
+  rk_sbs_line="Interrupted"
+  [ "${#RK_STOPPED[@]}" = 0 ] || rk_sbs_line+=": stopped $(rk_sbs_join "${RK_STOPPED[@]}")"
+  [ "${#rk_sbs_still[@]}" = 0 ] || rk_sbs_line+="; left running: $(rk_sbs_join "${rk_sbs_still[@]}")"
   echo ""
-  if [ "${#RK_STOPPED[@]}" -gt 0 ]; then
-    echo "Interrupted: stopped $(rk_sbs_join "${RK_STOPPED[@]}"). Logs: $rk_sbs_logdir"
-  else
-    echo "Interrupted. Logs: $rk_sbs_logdir"
-  fi
+  echo "$rk_sbs_line. Logs: $rk_sbs_logdir"
   rk_sbs_interrupted="$1"
   trap - INT TERM HUP
   eval "$rk_sbs_traps"

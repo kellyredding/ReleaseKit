@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # each job's body is expanded by the job's own shell
 # scripts/side-by-side.sh's stop of jobs that don't end at once: a kill for a job that
-# outlives its grace, by the clock on a busy machine, a job's clean-up process left to
+# outlives its grace, by the clock on a busy machine, one for a program that outlives
+# its job's shell where the perl can't start, a job's clean-up process left to
 # its work, a nested job's group noted twice, a group's number taken by another's
 # process, a nested run started as late as can be, who sends each TERM and KILL of a
 # stop, in what order and after how short a wait, nested runs' jobs and all, a TERM
@@ -48,6 +49,23 @@ polls="$(count_lines "?*" "$RKT_CASE/polls")"
 rkt_check "$v, a stop on a busy machine: by the clock, not after 10 polls of a second each" \
   test "$polls" -ge 1 -a "$polls" -le 3
 rkt_check "$v, a stop on a busy machine: every process of its is gone" none_alive
+
+# The perl that signals can't start, and the job's shell ends on its TERM while its
+# program ignores it: jobs -rp lists the job no more, and the KILL reaches it all the
+# same. The failing job's wait is perl's too, so it alone is given a perl that starts.
+sbs_case outlives
+job outlives 'trap "" TERM
+sleep 900 &
+trap - TERM
+rkt_record "$RKT_CASE/pids" "$!"
+wait'
+job bad 'PERL5OPT= rkt_until "$RKT_CASE/pids" 1
+false'
+PERL5OPT=-Mrk::nothing_of_this_name sbs_run --stop-on-failure "$RKT_CASE/logs" outlives bad
+rkt_check "$v, a perl that can't start, a program that outlives its job's shell: killed" all_gone
+rkt_check "$v, ...by the shell's KILL, as its TERM was" \
+  err_says "so the shell sent KILL to those still running: outlives"
+rkt_check "$v, ...and its job said to be stopped" result_is "status=1 failed=bad stopped=outlives"
 
 # A clean-up process a job started, its child still but in a group of its own,
 # as a test tool keeps one to put right what a KILL of it leaves: the KILL

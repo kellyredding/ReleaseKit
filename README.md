@@ -3187,7 +3187,8 @@ since the last build, as a restart can leave it, it names the saved build plan
 to delete (`Build/Intermediates.noindex/XCBuildData`), and deletes nothing.
 With every job passing, the last line is
 `4 jobs passed side by side in 38 s`; after a stop it adds
-`; stopped: NAMES` before the logs.
+`; stopped: NAMES` before the logs, and `; left running: NAMES` for any it
+couldn't safely kill, as can happen where `/usr/bin/perl` fails.
 
 ### A script that cleans up after itself
 

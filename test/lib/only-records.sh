@@ -10,8 +10,9 @@
 #                        and every "kill" in it a sub that writes, "perl -KILL 7000020".
 #                        What the system says of a process (proc_info) is made up for
 #                        each in RKT_TOLD, "PID SECOND"..., the second it started, or
-#                        gone, or refused. A text that still could send a signal is
-#                        never started: "refused", and status 98
+#                        SECOND/GROUP where it leads no group, or gone, or refused. A
+#                        text that still could send a signal is never started:
+#                        "refused", and status 98
 #   the script itself    may hold no other way to one: a "builtin kill", a killall
 #
 # A case's shell calls it once the script is sourced, so nothing there replaces
@@ -69,8 +70,9 @@ kill() {
       my %told = split " ", $ENV{RKT_TOLD};
       my $of = $told{$_[0]} // "gone";
       if ($of !~ /^\d/) { $! = $of eq "gone" ? 3 : 1; return -1 }
-      substr($_[3], 100, 4) = pack "L", $_[0];
-      substr($_[3], 120, 8) = pack "Q", $of;
+      my ($second, $group) = split m{/}, $of;
+      substr($_[3], 100, 4) = pack "L", $group // $_[0];
+      substr($_[3], 120, 8) = pack "Q", $second;
       return 136;
     }
 '"$rkt_code" "${@:3}"

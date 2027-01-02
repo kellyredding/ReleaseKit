@@ -1110,6 +1110,20 @@ says how in its README commit.
   only a leftover. A new way to find a run's processes is one more such proof,
   never a name or a command line. Its spec holds a case for each, and cases for
   numbers that are used again.
+- A parent is the weakest of those proofs, since a table can name a wrong one, and is
+  there for daemons: OBSERVED, Gradle's closes every file and begins a session of its
+  own, which its workers and Kotlin's daemon are in, so nothing else tells whose they
+  are. So a process is taken by its parent only when it started no earlier than that
+  parent and than the run, and nothing that was there before the run ever is. A stranger
+  started during the run, and given a parent of the run's by a wrong table, isn't told
+  apart. One that is older, as a daemon is too when the clock was set back during the
+  run, or whose start can't be read, is left running and named.
+- Nor does `bin/test-limit` end one whose command line `ps` didn't give, or what that one
+  started: it may be a daemon to spare. It asks again at each look, then leaves it, says
+  so, and the stop is no clean one. One it had held still goes on.
+- A walk from parent to parent ends at one met before: a table whose parents go round
+  once kept one going until it had taken 10 GB (OBSERVED, in another project), and no limit
+  ends it, as it runs in the look that would.
 - Each signal `bin/test-limit` sends asks, in the same step, when the process at
   that number started, and passes over one that isn't the one a look saw:
   a number can come round again as soon as its process has gone, since macOS's

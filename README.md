@@ -3391,6 +3391,9 @@ test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]
   and what COMMAND asked another program to start, such as the tests under
   a Gradle daemon that was there before the run. A full check runs Gradle with
   `--no-daemon` for that.
+- **What it can't tell it leaves running, and names:** a process whose command line
+  the system doesn't give, which may be a daemon other work shares, and one shown as
+  started by the run but older than the run, as one can be when the clock was set back.
 
 ### A Crystal app's specs, side by side
 

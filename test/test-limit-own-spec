@@ -3,8 +3,11 @@
 # bin/test-limit, by whom it chooses: nothing it would ever signal is outside its
 # run, whatever it is told of the other processes. Made-up tables stand in for the
 # system's: rows for process 1 and for strangers whose parent and group are
-# nothing, 0, 1, their own or each other's, a table cut off at every place, and one
-# that fails. Each is given to a look, then to a whole stop.
+# nothing, 0, 1, their own or each other's, a table cut off in a row, and one
+# that fails. Each is given to a look, then to a whole stop. So are a stranger with
+# a believable but wrong parent, which its start gives away, Gradle's daemons, which
+# only their parent and their session tell of, parents that go round above the run, and
+# a daemon to spare whose command line the system doesn't give.
 #
 # No case here can signal anything, even with the guard it tests broken: the
 # stop's own way to send a signal writes its list to a file, no kill or perl of the
@@ -37,6 +40,7 @@ rkl_dir="$3" rkl_run=7000020 rkl_runner=7000010 rkl_self=7000011 rkl_origin=1 rk
 rkl_first=0 rkl_second=0 rkl_state=here
 : >"$rkl_dir/mark"
 /bin/sleep() { :; }
+eval "real_$(declare -f rkl_signal)"
 
 # Each signal as the stop would send it: its name, then whom it lists, or the
 # group. A KILL is where the system answers again, the run gone.
@@ -47,6 +51,7 @@ rkl_signal() {
   [ "$1" != KILL ] || table=gone
 }
 
+# When one started, as a table has it and as a look does.
 at() { printf 'S Fri Jan 1 08:00:%s 2027 x' "$1"; }
 run_rows="7000010 1 7000010 $(at 10)
 7000011 7000010 7000011 $(at 11)
@@ -66,13 +71,22 @@ odd_rows="1 0 1 $(at 01)
 7000036 1  $(at 36)
 7000037   $(at 37)
 7000038 0 1 $(at 38)
+4294967296 7000020 4294967296 $(at 36)
+4294967297 7000020 4294967297 $(at 37)
 7000039 1 0 $(at 39)"
+# Gradle's shape: a daemon with a session and a group of its own, which the run's child
+# started, a worker of its, and Kotlin's daemon in that session, its parent gone.
+daemon_rows="7000050 7000021 7000050 $(at 30)
+7000051 7000050 7000050 $(at 31)
+7000052 1 7000052 $(at 32)"
+orphan_rows="${daemon_rows/7000021/1}"
 # What the system says, by $table.
 rkl_table() {
   case "$table" in
     good) printf '%s\n' "$run_rows" ;;
     odd) printf '%s\n' "$odd_rows" "$run_rows" "$odd_rows" ;;
-    gone) printf '%s\n' "${run_rows%%"7000020 "*}$odd_rows" ;;
+    gone) printf '%s\n' "${run_rows%%"7000020 "*}$stays" ;;
+    rows) printf '%s\n' "$rows" ;;
     empty) ;;
     fails) return 1 ;;
     partway) printf '%s\n' "$run_rows" "$odd_rows"; return 1 ;;
@@ -80,19 +94,33 @@ rkl_table() {
   esac
 }
 rkl_holders() { printf '%s\n' p7000011 p7000020 p7000021 p7000022; }
-# Each one's command line, which is asked for by itself.
-/bin/ps() { printf '%s 00:10 /example/job\n' 7000020 7000021 7000022; }
+# What a KILL leaves there.
+stays="$odd_rows"
+# Each one's command line, which is asked for by itself: $lines, without the run's
+# child's once it was held, where $once is set.
+all_lines="7000020 00:10 /example/job
+7000021 00:10 /example/job
+7000022 00:10 /example/job"
+lines="$all_lines" once=""
+/bin/ps() {
+  local line
+  while IFS= read -r line; do
+    [ -n "$once" ] && [[ "$line" == "7000021 "* && "$(<"$RKT_SENT")" == *STOP* ]] || printf '%s\n' "$line"
+  done <<<"$lines"
+}
 sessions="1 1 7000010 7000010 7000011 7000010 7000020 7000020 7000021 7000020 7000022 7000022 7000030 0 7000031 1
-  7000032 7000032 7000033 7000034 7000034 7000033 7000038 1 7000039 1"
+  7000032 7000032 7000033 7000034 7000034 7000033 7000038 1 7000039 1
+  7000050 7000050 7000051 7000050 7000052 7000050 7000053 7000020 7000060 7000060 7000061 7000061 7000062 7000062 7000063 7000060"
 # Usage: knows SESSIONS: what the system says of each one's: "PID SESSION"...
 knows() { rkl_session="my %made = (split ' ', '${1//$'\n'/ }'); sub session { \$made{\$_[0]} || 0 }"; }
 held="hold 7000020 Fri_Jan_1_08:00:20_2027
 hold 7000021 Fri_Jan_1_08:00:21_2027
 hold 7000022 Fri_Jan_1_08:00:22_2027"
-# One look from nothing: whom it takes. Usage: look
+# One look from what $seen holds: whom it takes. Usage: look
+seen=""
 look() {
   local pid taken=""
-  : >"$rkl_dir/seen"
+  printf '%s\n' "$seen" >"$rkl_dir/seen"
   : >"$rkl_dir/found"
   printf '%s\n' "$held" >"$rkl_dir/hold"
   if rkl_look "$rkl_dir/hold"; then
@@ -139,6 +167,139 @@ echo "look-partway=$(look)"
 table=fails
 echo "look-fails=$(look)"
 
+# A run's number that is nothing, 0, 1 or no plain whole number, where the system tells
+# no process's session: with 0, each would be in the run's.
+table=odd answers=""
+knows ""
+for rkl_run in "" 0 1 00 01 -7000020 07000020 "7000020 " 4294967296 4294967297; do answers+="$(look),"; done
+echo "look-no-run=$answers"
+rkl_run=7000020
+knows "$sessions"
+
+# --- By its parent alone ------------------------------------------------------------
+# No mark, so that only the run, its child and what they lead are known otherwise.
+held=""
+unsure() { local line out=""; while IFS= read -r line; do out+="$line,"; done <"$rkl_dir/unsure"; echo "$out"; }
+table=rows
+rows="$run_rows
+$daemon_rows"
+echo "parent-gradle=$(look)"
+# And once what started the daemon has ended, by that look.
+seen="$(<"$rkl_dir/seen")"
+rows="${run_rows%%"7000021 "*}$orphan_rows"
+echo "parent-gradle-later=$(look)"
+seen=""
+rows="$run_rows
+7000050 7000021 7000050 $(at 21)"
+echo "parent-same-second=$(look)"
+# A stranger from before the run, and another in its session; then one from after the
+# run began, older than the parent it is shown under; then one whose start is no time.
+rows="$run_rows
+7000060 7000020 7000060 $(at 19)
+7000063 7000060 7000060 $(at 40)"
+echo "parent-older-than-run=$(look)/$(unsure)"
+rows="$run_rows
+7000061 7000021 7000061 $(at 20)"
+echo "parent-older-than-parent=$(look)/$(unsure)"
+# Older than the run alone, under one that holds the mark, older than the run too.
+held="hold 7000055 Fri_Jan_1_08:00:10_2027"
+rows="$run_rows
+7000055 1 7000055 $(at 10)
+7000056 7000055 7000056 $(at 12)"
+echo "parent-old-too=$(look)/$(unsure)"
+held=""
+rows="$run_rows
+7000062 7000020 7000062 S Fri Foo 1 08:00:30 2027 x"
+echo "parent-no-time=$(look)/$(unsure)"
+# The run's own number, another process's by now, its parent said to be the script.
+seen="begun 7000020 Fri_Jan_1_08:00:20_2027"
+rows="${run_rows%%"7000020 "*}7000020 7000010 7000020 $(at 59)"
+echo "parent-of-the-run=$(look)"
+seen=""
+held="$mark"
+
+# --- Parents that go round ------------------------------------------------------------
+# Above the run, at the first look, when what started it is worked out: the script its
+# own parent, then two that are each other's, then three; then the run its own parent,
+# and its child and the next each other's. A second of the processor ends a walk that
+# never would: the system ends that one program alone.
+above="$run_rows"
+# Usage: rounds NAME ORIGIN PARENT ROWS
+rounds() {
+  rows="${above/7000010 1 /7000010 $3 }
+$4"
+  (
+    ulimit -t 1
+    rkl_origin="$2" seen=new
+    look 2>"$rkl_dir/said"
+  ) >"$rkl_dir/answer" 2>/dev/null
+  echo "$1=$(<"$rkl_dir/answer")/$(<"$rkl_dir/said")"
+}
+rounds round-itself 1 7000010 ""
+rounds round-two 7000012 7000012 "7000012 7000013 7000012 $(at 02)
+7000013 7000012 7000013 $(at 03)"
+rounds round-three 7000012 7000012 "7000012 7000013 7000012 $(at 02)
+7000013 7000014 7000013 $(at 03)
+7000014 7000012 7000014 $(at 04)"
+above="${run_rows/7000020 7000010 /7000020 7000020 }"
+above="${above/7000021 7000020 /7000021 7000022 }"
+above="${above/7000022 7000020 7000022/7000022 7000021 7000022}"
+rounds round-run 1 1 ""
+
+# --- What is ended, and what is asked about again -----------------------------------
+# Usage: parts NAME: each list once the command lines are $lines.
+parts() {
+  local list out="" line
+  printf '%s\n' "7000020 7000010 7000020" "7000050 7000020 7000050" "7000051 7000050 7000050" >"$rkl_dir/found"
+  rkl_part
+  for list in end left unread; do
+    out+="$list"
+    [ ! -s "$rkl_dir/$list" ] || while IFS= read -r line; do out+=" $line"; done <"$rkl_dir/$list"
+    out+=","
+  done
+  echo "$1=$out"
+}
+spared="7000050 00:10 /example/adb -L tcp:5037 fork-server server --reply-fd 4"
+child="7000051 00:10 /example/helper"
+lines="$all_lines
+$spared
+$child"
+parts parts-told
+lines=""
+parts parts-nothing
+lines="$all_lines
+$child"
+parts parts-not-the-daemon
+lines="$all_lines
+7000050 00:10 (adb)
+$child"
+parts parts-name-alone
+lines="$all_lines
+7000050 00:10
+$child"
+parts parts-no-line
+lines="$all_lines"
+
+# --- The signals ------------------------------------------------------------------------
+# The stop's own way to send one, over the lists a look left. Each of these would be
+# the process the look saw.
+started="Fri_Jan_1_08:00:20_2027" second=1798790420
+: >"$RKT_SENT"
+for of in 0 1 00 01 12 012 4294967296 4294967297 +7000020 -7000021 7000022x 7000020 7000021; do echo "seen $of $started"; done >"$rkl_dir/seen"
+printf '%s\n' "" 0 1 00 01 012 4294967296 4294967297 +7000020 -7000021 " 7000022" 7000022x "7000020 1 7000020" 7000021 >"$rkl_dir/end"
+RKT_TOLD="0 $second 1 $second 12 $second 4294967296 $second 4294967297 $second 7000020 $second 7000021 $second"
+real_rkl_signal TERM "$rkl_dir/end"
+while IFS= read -r line; do echo "list $line"; done <"$RKT_SENT"
+# A group, by one of the run's that the system says is in it.
+: >"$RKT_SENT"
+echo 7000020 >"$rkl_dir/end"
+for of in 0 1 00 01 012 +12 -12 "12 " "" 4294967296 4294967297 7000020; do
+  RKT_TOLD="7000020 $second/$((10#${of//[!0-9]/}0 / 10))"
+  real_rkl_signal TERM "$rkl_dir/end" "$of"
+done
+while IFS= read -r line; do echo "group $line"; done <"$RKT_SENT"
+RKT_TOLD=""
+
 # --- A whole stop -----------------------------------------------------------------
 # Each begins with what a good look left, then the system answers so, until its KILL.
 # Usage: stops NAME HOW TABLE
@@ -147,16 +308,36 @@ stops() {
   : >"$RKT_SENT"
   rkl_blind=false rkl_how=stop rkl_state=here
   : >"$rkl_dir/seen"
+  : >"$rkl_dir/unsure"
   table=good
   rkl_sweep
   table="$3"
   rkl_close "$2" 2>"$rkl_dir/said"
+  echo "$1-status=$?"
+  while IFS= read -r line; do echo "$1-says=$line"; done <"$rkl_dir/said"
   while IFS= read -r line; do echo "$1 $line"; done <"$RKT_SENT"
 }
 # In the start of the run's own child, so neither it nor the next is there.
 cut=$((${#run_rows} - 80))
 for now in good empty fails partway cut odd; do stops "stop-$now" stop "$now"; done
 for now in good fails; do stops "ended-$now" ended "$now"; done
+# A stranger older than the run, whose wrong parent is the run, and has gone by the end.
+rows="$run_rows
+7000060 7000020 7000060 $(at 05)"
+stays="7000060 1 7000060 $(at 05)"
+stops stop-stranger stop rows
+# Daemons whose command line the system doesn't give, one in the run's own group.
+rows="$run_rows
+$daemon_rows
+7000053 7000020 7000020 $(at 33)"
+stays="$orphan_rows
+7000053 1 7000020 $(at 33)"
+stops stop-unread stop rows
+# The run's child, whose command line the system no longer gives once it is held.
+once=1 stays="7000021 1 7000020 $(at 21)"
+rows="$run_rows"
+stops stop-held stop rows
+once="" stays="$odd_rows"
 # The run ended by itself, and no look ever had an answer.
 : >"$RKT_SENT"
 : >"$rkl_dir/seen"
@@ -181,7 +362,7 @@ for shell in "${rkt_shells[@]}"; do
   }
   run="7000020 7000021 7000022"
   rkt_check "$v, the cases ran to their end, no signal refused or sent by any other way" \
-    eval 'says "ran to its end" && [[ "$said" != *refused* && "$said" != *" kill "* && "$said" != *" perl "* ]] || { printf "%s\n" "$said" | sed "s/^/        /" >&2; false; }'
+    eval 'says "ran to its end" && [[ "$said" != *refused* && "$said" != *" kill "* ]] || { printf "%s\n" "$said" | sed "s/^/        /" >&2; false; }'
 
   rkt_check "$v, a look: process 1, and strangers whose parent and group are nothing, 0, 1, their own or each other's, are never taken" \
     says "look-odd=$run "
@@ -193,6 +374,45 @@ for shell in "${rkt_shells[@]}"; do
   rkt_check "$v, a look: a table that fails partway is no answer" says "look-partway=no answer"
   rkt_check "$v, a look: one that fails at once is no answer" says "look-fails=no answer"
 
+  rkt_check "$v, a look: a run's number that is nothing, 0, 1 or no plain whole number is no answer" \
+    says "look-no-run=no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,no answer,"
+
+  rkt_check "$v, Gradle's daemon, its worker and Kotlin's: taken, by the daemon's parent and its session" \
+    says "parent-gradle=$run 7000050 7000051 7000052 "
+  rkt_check "$v, ...and still, once what started it has ended" says "parent-gradle-later=7000020 7000050 7000051 7000052 "
+  rkt_check "$v, one that started in the same second as its parent: taken" says "parent-same-second=$run 7000050 "
+  rkt_check "$v, a stranger from before the run, its parent said to be the run: never taken, nor one in its session, and named" \
+    says "parent-older-than-run=$run /7000060 x,"
+  rkt_check "$v, a stranger older than the parent it is shown under: never taken, and named" \
+    says "parent-older-than-parent=$run /7000061 x,"
+  rkt_check "$v, one older than the run, its parent older still: not taken, and named" says "parent-old-too=$run 7000055 /7000056 x,"
+  rkt_check "$v, one whose start is no time: not taken by its parent, and named" says "parent-no-time=$run /7000062 x,"
+
+  rkt_check "$v, the run's own number used again, its parent said to be the script: not taken" says "parent-of-the-run="
+
+  round="test-limit: the parents above this run go round, so nothing tells what started it, and the end of that may not stop it"
+  rkt_check "$v, the script its own parent: the look ends, takes the run's alone, and says what it can't tell" says "round-itself=$run /$round"
+  rkt_check "$v, two above it each other's parent: the same" says "round-two=$run /$round"
+  rkt_check "$v, three above it in a ring: the same" says "round-three=$run /$round"
+  rkt_check "$v, the run its own parent, its child and the next each other's: the look ends, and takes them by the mark" says "round-run=$run /"
+
+  rkt_check "$v, a daemon to spare and what it started, each one's command line told: left" says "parts-told=end 7000020,left 7000050 7000051,unread,"
+  rkt_check "$v, no command line told at all: none is to be ended" says "parts-nothing=end,left,unread 7000020 7000050 7000051,"
+  for none in not-the-daemon name-alone no-line; do
+    rkt_check "$v, a daemon whose command line isn't told ($none): neither it nor what it started is to be ended" \
+      says "parts-$none=end 7000020,left,unread 7000050 7000051,"
+  done
+
+  # Usage: tells NAME LINES: NAME's lines are just these.
+  tells() {
+    local line got=""
+    while IFS= read -r line; do case "$line" in "$1 "*) got+="${line#"$1 "};" ;; esac; done <<<"$said"
+    [ "$got" = "$2" ] || { echo "        $1: $got" >&2; return 1; }
+  }
+  rkt_check "$v, a list with nothing, 0, 1, 01, 012, a sign, a space, a letter and one too large in it: only the plain numbers are sent a signal" \
+    tells list "perl TERM 7000020;perl TERM 7000021;"
+  rkt_check "$v, a group that is any of those: sent none" tells group "perl -TERM 7000020;"
+
   # Usage: only_its_own NAME: NAME sent a signal, and each to the run's alone.
   only_its_own() {
     local line word sent=0
@@ -201,7 +421,7 @@ for shell in "${rkt_shells[@]}"; do
       sent=$((sent + 1))
       for word in ${line#"$1 "}; do
         case "$word" in
-          TERM | STOP | KILL | group | of | 7000020 | 7000021 | 7000022) ;;
+          TERM | STOP | CONT | KILL | group | of | 7000020 | 7000021 | 7000022) ;;
           *) echo "        $line" >&2; return 1 ;;
         esac
       done
@@ -217,6 +437,15 @@ for shell in "${rkt_shells[@]}"; do
     [ "${case%%|*}" != stop-cut ] || whom=7000020
     rkt_check "$v, ${case#*|}: and each of the run's it knows of gets its KILL" says "${case%%|*} KILL $whom"
   done
+  rkt_check "$v, a stop, a stranger from before the run shown as its child: every signal is for the run's own" only_its_own stop-stranger
+  rkt_check "$v, ...and the stop is no clean one, and names it, its parent gone by then" \
+    eval 'says "stop-stranger-status=1" && says "stop-stranger-says=test-limit: left running, as it couldn'\''t tell whether it is the run'\''s: x (pid 7000060)"'
+  rkt_check "$v, a stop, daemons with no command line, one in the run's group: no signal is for them, or for that group" \
+    eval 'only_its_own stop-unread && says "stop-unread TERM 7000020 7000021" && says "stop-unread KILL $run" && [[ "$said" != *"stop-unread TERM group"* ]]'
+  rkt_check "$v, ...and the stop is no clean one, and names them" \
+    eval 'says "stop-unread-status=1" && says "stop-unread-says=test-limit: left running, as the system didn'\''t say whether other work may share it: (pid 7000050), (pid 7000051), (pid 7000052), (pid 7000053)"'
+  rkt_check "$v, a stop, one's command line no longer told once it is held still: it goes on, and is never killed" \
+    eval 'says "stop-held CONT 7000021" && says "stop-held KILL 7000020 7000022" && says "stop-held-status=1"'
   rkt_check "$v, a stop where no lookup ever answered: signals nothing, and says it couldn't ask" \
     eval '[[ "$said" == *"never-answered=/test-limit: couldn'\''t ask the system which processes are the run'\''s"* ]]'
 done

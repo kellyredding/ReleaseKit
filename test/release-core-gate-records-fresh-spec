@@ -35,10 +35,13 @@ record="$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
 # An archive checked for this commit is there, and isn't reused.
 rkt_archive_back
 : >"$RKT_HOOKS"
+began="$(date +%s)"
 rkt_run "$app" "${unsigned[@]}" bin/release --fresh --dry-run
 rkt_check "--fresh: every gate runs, the record aside, and the archive is made again" \
   eval 'reached_signing && rkt_says "anything is signed: --fresh trusts no record from before, for make check" \
     && rkt_says "==> Running every other check side by side: make spec-check" && rkt_says "==> Packaging sample-tool"'
+since="$(sed -n 's/^full check of .*, since //p' "$RKT_HOOKS")"
+rkt_check "--fresh: the full check told to trust no record from before the release began" test "$since" -ge "$began"
 rkt_check "--fresh: the package step trusts only what this run recorded" rkt_says "so not run again: make syntax"
 sed -i '' 's/^passed .*/passed 1/' "$record"
 chmod 600 "$record"

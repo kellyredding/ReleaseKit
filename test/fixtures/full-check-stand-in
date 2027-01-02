@@ -6,11 +6,9 @@
 # but one a full check recorded since RK_FULL_CHECK_SINCE. RKT_FULL_CHECK has it end
 # another way:
 #   fails       a test failed
-#   stopped     at its limit
 #   dies        with no line of its own
-#   held       by Ctrl-C, RKT_HOOKS.held there once it waits for one, with the words of
+#   held        by Ctrl-C, RKT_HOOKS.held there once it waits for one, with the words of
 #               the real one's runner a second after
-#   unrecorded  PASSED IN PART, and no record
 #   edits       a file of the app's changed meanwhile, and no record
 #   moves       its gates recorded, but another commit was made meanwhile
 #   leaves      the same, and the checkout put on RKT_MOVES_TO
@@ -35,13 +33,11 @@ echo "full check of ${rkt_gates[*]}, since ${RK_FULL_CHECK_SINCE-unset}" >>"${RK
 echo "a full check's own noise"
 case "${RKT_FULL_CHECK:-}" in
   fails) printf 'full check: %s\n' "failed test lint" FAILED; exit 1 ;;
-  stopped) printf 'full check: %s\n' "running server-run, started 4 s before the limit" "STOPPED at the limit"; exit 1 ;;
   dies) echo "it broke"; exit 1 ;;
   held)
     trap 'sleep 1; echo "Interrupted: stopped server-run. Logs: /a/folder"; trap - INT; kill -s INT "$$"' INT
     : >"$RKT_HOOKS.held"
     while :; do sleep 0.2; done ;;
-  unrecorded) echo "full check: PASSED IN PART"; exit 0 ;;
   edits) echo "/* an edit */" >>"$rkt_app/src/sample-tool.c"; echo "full check: PASSED"; exit 0 ;;
 esac
 rkt_head="$(rk_gate_head "$rkt_app")"

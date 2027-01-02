@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover the gates and
-# a gate's record of them: a release with no record runs every gate, those a
-# full check holds by one (release-core-full-check-spec), and a record for the
-# commit is trusted and its gate not run again. --fresh, which puts the record
+# a gate's record of them: which gates an app may name, and a record for the commit
+# trusted beside a gate with none, which runs. A release with no record, or with them
+# all, is release-core-full-check-spec's. --fresh, which puts the record
 # aside, is release-core-gate-records-fresh-spec's. Its own sample app,
 # origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
@@ -17,7 +17,7 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
-# A ready app has one gate, whose record it brings: here both are, and no record.
+# A ready app has one gate, whose record it brings: here are two.
 export RKT_RELEASE_GATES="check spec-check"
 
 echo "release-core: the gates, and a gate's record of them"
@@ -42,29 +42,13 @@ reached_signing() {
   test "$rkt_status" = 4 && rkt_says "bin/package: signing failed" && grep -q "^key source" "$RKT_HOOKS"
 }
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
-rm -rf "${records:?}" "${app:?}/dist"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
-rkt_check "no record: every gate runs, the one with lists in a full check" \
-  eval 'reached_signing && rkt_says "anything is signed: no full check is recorded on this same tree, for make check" \
-    && rkt_says "==> Running every other check side by side: make spec-check"'
-rkt_check "...which recorded it" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
-rkt_check "...the package step trusted the record it had just written" \
-  eval 'rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make syntax"'
-rkt_check "...the preflight ran once in the whole release" test "$(grep -c '^preflight' "$RKT_HOOKS")" = 1
-
-rm -rf "${app:?}/dist"
+rkt_check "the record the app brings is there" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
 rkt_check "a record for the commit: that gate isn't run again" \
   eval 'reached_signing \
     && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make check"'
 rkt_check "...the other still runs" rkt_says "==> Running every other check side by side: make spec-check"
-rkt_check "...and so does the package step's, trusted" rkt_says "so not run again: make syntax"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${unsigned[@]}" RKT_RELEASE_GATES=check bin/release --dry-run
-rkt_check "every gate recorded: no check runs at all" \
-  eval 'reached_signing && rkt_not_says "Running every" && rkt_says "so not run again: make check"'
-rkt_check "...nor the package step's, trusted" rkt_says "so not run again: make syntax"
+rkt_check "...and the package step's doesn't, trusted" rkt_says "so not run again: make syntax"
 
 rkt_done release-core-gate-records-spec

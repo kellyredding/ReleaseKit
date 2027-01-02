@@ -21,12 +21,18 @@ public struct Command {
                 write("\(arguments.dropFirst().first ?? "git-hook"): refused; the hook ended partway\n", to: 2)
                 return 2
             }
-            let settings = GitHook.Settings(root: arguments[0], half, disclosure: ShellHalf(world.environment["RK_DISCLOSURE_HALF"]))
+            guard let choices = try? Choices(at: arguments[0]), case let faults = choices.faults(who: arguments[1]), faults.isEmpty else {
+                let faults = (try? Choices(at: arguments[0]))?.faults(who: arguments[1]) ?? ["\(arguments[1]): releasekit.conf couldn't be read"]
+                write(faults.map { $0 + "\n" }.joined(), to: 2)
+                return 2
+            }
+            let settings = GitHook.Settings(root: arguments[0], half, disclosure: ShellHalf(world.environment["RK_DISCLOSURE_HALF"]),
+                                            mainAllowed: choices[.main_commits] == "allowed")
             return GitHook(settings: settings, world: world, say: { write($0 + "\n", to: 2) }, hand: { write($0, to: 1) })
                 .run(Array(arguments.dropFirst()))
         },
         Command(name: "approval") { arguments, world in say(Approval.run(arguments, world, terminal: Approval.terminal)) },
-    ] + runners
+    ] + runners + checks
 
     /// The program itself. Usage: the words it was started with, its own name first
     public static func main(_ words: [String]) -> Int32 {
@@ -45,7 +51,7 @@ public struct Command {
     }
 
     @discardableResult
-    private static func write(_ text: String, to file: Int32) -> Bool {
+    static func write(_ text: String, to file: Int32) -> Bool {
         let bytes = RawText.encode(text)
         var at = 0
         while at < bytes.count {

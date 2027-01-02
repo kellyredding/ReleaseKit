@@ -51,12 +51,8 @@ rkh_scripts="${BASH_SOURCE[0]%/*}"
 [[ ${BASH_SOURCE[0]} == */* ]] || rkh_scripts=.
 # A CDPATH in the shell would send a relative folder elsewhere, and print it.
 rkh_scripts="$(CDPATH='' cd -- "$rkh_scripts" && pwd)"
-# shellcheck source=SCRIPTDIR/settings.sh
-. "$rkh_scripts/settings.sh"
 # shellcheck source=SCRIPTDIR/program.sh
 . "$rkh_scripts/program.sh"
-rk_settings_check "$rkh_hook" "$rkh_root" || rkh_end 2
-rk_program_say main-commits "$(rk_setting main_commits "$rkh_root")"
 
 # --- The app's check for private details ----------------------------------------
 

@@ -108,3 +108,13 @@ rk_program() {
   # shellcheck disable=SC2034 # its caller's
   rk_program_at="$rk_program_store/$rkpg_key/releasekit"
 }
+
+# Runs the program of the kit this file is in with WORD..., and is its status.
+# Usage: rk_program_ask WORD...
+rk_program_ask() {
+  if [ -z "${rk_program_asked:-}" ]; then
+    rk_program "" "$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)" || return 2
+    rk_program_asked="$rk_program_at"
+  fi
+  "$rk_program_asked" "$@"
+}

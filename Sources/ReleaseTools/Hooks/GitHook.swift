@@ -25,9 +25,9 @@ struct GitHook {
         var check = PrivateCheck.unread
 
         init(root: String) { self.root = root }
-        init(root: String, _ half: ShellHalf, disclosure: ShellHalf?) {
+        init(root: String, _ half: ShellHalf, disclosure: ShellHalf?, mainAllowed: Bool) {
             self.root = root
-            mainAllowed = half.first("main-commits") == ["allowed"]
+            self.mainAllowed = mainAllowed
             self.half = .init(half)
             let words = half.first("private-check") ?? []
             switch words.first {

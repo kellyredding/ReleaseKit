@@ -306,12 +306,12 @@ final class GitHookTests: ToolsTestCase {
         XCTAssertEqual(half.first("no-half"), [])
         XCTAssertNil(half.first("end"))
 
-        let hooks = try XCTUnwrap(ShellHalf("main-commits\u{1F}allowed\u{1F}\u{1E}private-check\u{1F}assembled\u{1F}\u{1E}skip-files\u{1F}a\u{1F}b\u{1F}\u{1E}line-ids\u{1F}\u{1E}judges-lines\u{1F}\u{1E}end\u{1F}\u{1E}"))
-        let settings = GitHook.Settings(root: "/r", hooks, disclosure: half)
+        let hooks = try XCTUnwrap(ShellHalf("private-check\u{1F}assembled\u{1F}\u{1E}skip-files\u{1F}a\u{1F}b\u{1F}\u{1E}line-ids\u{1F}\u{1E}judges-lines\u{1F}\u{1E}end\u{1F}\u{1E}"))
+        let settings = GitHook.Settings(root: "/r", hooks, disclosure: half, mainAllowed: true)
         XCTAssertTrue(settings.mainAllowed && settings.half.judgesLines && settings.half.skipped == ["a", "b"] && settings.half.lineIds.isEmpty)
         guard case .assembled(let given) = settings.check else { return XCTFail("not the kit's own check") }
         XCTAssertFalse(given.isThere)
         // One whose half stopped partway.
-        guard case .unread = GitHook.Settings(root: "/r", hooks, disclosure: nil).check else { return XCTFail("taken as read") }
+        guard case .unread = GitHook.Settings(root: "/r", hooks, disclosure: nil, mainAllowed: false).check else { return XCTFail("taken as read") }
     }
 }

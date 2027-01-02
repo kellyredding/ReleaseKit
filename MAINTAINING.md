@@ -112,6 +112,26 @@ What an app writes stays bash: one bash reads it and hands the program what it s
   half says goes in the environment through `rk_program_say`, each call a record,
   the last of them `end`, and is read by `ShellHalf`, which takes nothing without
   that last. Nothing private goes in an argument, which any program here can read.
+- **The app's settings:** `Choices` is its `releasekit.conf`, `InstallerHalf` what its
+  `install.app.sh` sets, read by one bash, and `AppHalf.values` and `list` its own
+  script's `RK_` variables, as the script's shell has them at that moment. `Lock`,
+  `BuildRecord` and `SourceFile` are the checkout's lock, whose build a product is, and
+  who could change a file another app installs.
+- **The app's hooks:** an app's own script (`bin/package`, `bin/release`) defines them in
+  its one bash, which ends in `rk_app_half WHO KIT COMMAND WORD…`
+  (`scripts/app-half.sh`): that shell starts the program and then runs each hook it is
+  asked for over a descriptor, to the end. The command is an `AppHalf.command`, and says
+  where each hook runs (`AppHalf.Place`): in the shell itself, where what it sets stays,
+  or in one of its own, or beside the rest (`start`). The hook has the terminal unless it
+  is given files, and its own status comes back. A shell or a hook that ends partway
+  throws or is a failure, never an empty answer. Once a hook run in the shell itself has
+  failed, only the hooks of a clean-up run.
+- **However it ends:** what has to be put right goes in `Ending.shared.add`, which an
+  `AppHalf.command` runs at its end, at a throw, and at a Ctrl-C, a `TERM` or a `HUP`,
+  whichever of the two the signal reached. Each program started by `Programs.run` is sent
+  the signal and waited for first. Nothing else of the command goes on, and the script
+  ends by that signal. So a program is started by `Programs.run` alone, which passes on no
+  descriptor but those named in `holding`: a lock's, or the 3 that `rk_say` writes to.
 - **To add its tests:** a class in `Tests/ReleaseToolsTests` that calls those
   functions in one process, a row a case, with a made-up `World` (`World.made`) or a
   real git in a throwaway repository (`Repo`). Only what a real run alone shows, the

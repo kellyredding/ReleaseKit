@@ -46,6 +46,22 @@ final class DisclosureRunTests: KitTestCase {
         }
     }
 
+    /// A signal that comes just as a command's folder is made: it goes all the same.
+    func testAFolderMadeAsASignalComesIsRemoved() throws {
+        let ending = Ending(), ended = expectation(description: "it ended")
+        defer { signal(SIGHUP, SIG_DFL); signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL) }
+        ending.heed(startedInBackground: false) { XCTAssertEqual($0, SIGHUP); ended.fulfill() }
+        let folder = "\(temporary)/made"
+        XCTAssertNotNil(ending.adding {
+            mkdir(folder, 0o700)
+            kill(getpid(), SIGHUP)
+            usleep(300_000)
+            return { rmdir(folder) }
+        })
+        wait(for: [ended], timeout: 20)
+        XCTAssertEqual(try left(), [])
+    }
+
     /// A pattern in a file that is no UTF-8 names that very byte, as a file in that encoding holds it.
     func testAByteOfAHalfsThatIsNoText() throws {
         let text = try write("\(folder)/text", bytes: Bytes("caf".utf8) + [0xE9, 0x0A] + Bytes("café\n".utf8))

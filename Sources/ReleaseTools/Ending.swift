@@ -46,6 +46,17 @@ final class Ending: @unchecked Sendable {
     func add(_ run: @escaping () -> Void) -> Int {
         lock.withLock { count += 1; cleanups.append((count, run)); return count }
     }
+    /// Makes something and adds what takes it away, which MAKE returns, as one: a signal comes before both or
+    /// after both, never between. Nil where nothing could be made.
+    func adding(_ make: () -> (() -> Void)?) -> Int? {
+        park()
+        return lock.withLock {
+            guard let run = make() else { return nil }
+            count += 1
+            cleanups.append((count, run))
+            return count
+        }
+    }
     /// Runs one early, or only forgets it.
     func drop(_ id: Int, run: Bool = true) {
         let found = lock.withLock { () -> (() -> Void)? in
@@ -171,11 +182,19 @@ final class Ending: @unchecked Sendable {
 /// A folder under TMPDIR for one command, gone when it ends.
 enum Scratch {
     static func folder(_ name: String, _ environment: [String: String], ending: Ending = .shared) throws -> String {
+        try made(name, environment, ending: ending).folder
+    }
+    /// The same, with the number of its clean-up, for one that goes sooner.
+    static func made(_ name: String, _ environment: [String: String], ending: Ending = .shared) throws -> (folder: String, cleanUp: Int) {
         let under = environment["TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/tmp"
-        var template = Array("\(under)/\(name).XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { throw Refusal("no folder could be made under \(under)") }
-        let folder = String(cString: made)
-        ending.add { try? FileManager.default.removeItem(atPath: folder) }
-        return folder
+        var template = Array("\(under)/\(name).XXXXXX".utf8CString), folder = ""
+        let cleanUp = ending.adding {
+            guard let made = mkdtemp(&template) else { return nil }
+            let path = String(cString: made)
+            folder = path
+            return { try? FileManager.default.removeItem(atPath: path) }
+        }
+        guard let cleanUp else { throw Refusal("no folder could be made under \(under)") }
+        return (folder, cleanUp)
     }
 }

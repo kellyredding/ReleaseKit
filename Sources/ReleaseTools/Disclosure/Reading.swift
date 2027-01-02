@@ -69,11 +69,8 @@ struct Reader {
     /// Every file git would take now, read as a commit of them would hold it: through an index and a
     /// store of objects of its own, so nothing here changes.
     func tree() throws -> Reading {
-        var template = Array("\(world.setting("TMPDIR") ?? "/tmp")/check-disclosure.XXXXXX".utf8CString)
-        guard let made = mkdtemp(&template) else { throw Refusal("there's no temporary folder to work in") }
-        let work = String(cString: made)
         // It comes to hold every file here, so it goes however this ends, by a signal too.
-        let cleanUp = Ending.shared.add { try? FileManager.default.removeItem(atPath: work) }
+        guard let (work, cleanUp) = try? Scratch.made("check-disclosure", world.environment) else { throw Refusal("there's no temporary folder to work in") }
         defer { Ending.shared.complete(cleanUp) }
         do {
             try FileManager.default.createDirectory(atPath: "\(work)/objects", withIntermediateDirectories: false)

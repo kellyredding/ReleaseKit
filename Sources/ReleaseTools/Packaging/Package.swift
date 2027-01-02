@@ -53,12 +53,19 @@ final class Package {
         // So nothing the shell sources later reads them again.
         try half.set("rk_settings_shared_root", root)
         (self.choices, self.values) = (choices, values)
-        settings = try PackageSettings(values, choices: choices, root: root, sees: half.defines)
+        let asked = Result { try PackageWords(given) }
+        do { settings = try PackageSettings(values, choices: choices, root: root, sees: half.defines) } catch {
+            // As in run(): an archive an earlier run left is gone before this one refuses.
+            if let words = try? asked.get(), words.question == nil, !words.preflight, let asset = values["RK_ASSET"], !asset.isEmpty {
+                try? Self.clear("\(words.out.map { world.path($0) } ?? "\(root)/dist")/\(asset)")
+            }
+            throw error
+        }
         for (name, value) in [("RK_DISPLAY_NAME", settings.name), ("RK_SIGNING_LABEL", settings.label), ("RK_SIGNING_PROGRESS_LABEL", settings.progressLabel)] { try half.set(name, value) }
         let faults = choices.faults(who: "bin/package")
         faults.forEach(Self.complain)
         guard faults.isEmpty else { throw Stop("", status: 2) }
-        words = try PackageWords(given)
+        words = try asked.get()
         out = words.out.map { world.path($0) } ?? "\(root)/dist"
         caller = PackageCaller(releaseRun: values["RK_RELEASE_RUN"], installTestRun: values["RK_INSTALL_TEST_RUN"], parent: parent, local: words.isLocal)
         self.world = world
@@ -138,7 +145,8 @@ final class Package {
     }
     private static var packaged = false
 
-    private func clearArchive() throws {
+    private func clearArchive() throws { try Self.clear(archive) }
+    private static func clear(_ archive: String) throws {
         for path in [archive, "\(archive).sha256"] { try Files.remove(path) }
     }
 

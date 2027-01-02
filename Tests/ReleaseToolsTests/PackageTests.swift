@@ -67,6 +67,12 @@ final class PackageTests: ToolsTestCase {
         XCTAssertEqual(plain.commands(local: true, kitTools: ["make"]), ["git", "xcrun", "tar", "shasum", "otool", "lipo", "codesign", "ditto"])
         XCTAssertEqual(PackageSettings.missing("shellcheck"), "'shellcheck' is not installed. Run: brew install shellcheck")
         XCTAssertEqual(PackageSettings.missing("gh"), "'gh' is not installed.")
+        // A folder of a command's name is none, though it may be entered.
+        let places = try scratch(), tool = try write("\(places)/two/jq", "#!/bin/sh")
+        try FileManager.default.createDirectory(atPath: "\(places)/one/jq", withIntermediateDirectories: true)
+        XCTAssertNil(Programs.find("jq", path: "\(places)/one:\(places)/two"))
+        chmod(tool, 0o755)
+        XCTAssertEqual(Programs.find("jq", path: "\(places)/one:\(places)/two"), tool)
         // What an installer of the app's own does with its bundles isn't known unless the app says.
         XCTAssertNil(try settings(conf: "installer=own\n").launchServices)
         XCTAssertEqual(try settings(["RK_LAUNCH_SERVICES": "false"], conf: "installer=own\n").launchServices, "false")
@@ -178,6 +184,8 @@ final class PackageTests: ToolsTestCase {
             bin="$scratch/out" arch="${triple%%-*}"
             if [ -n "${show:-}" ]; then [ "$FAILS" != path ] && echo "$bin"; exit; fi
             echo "$triple $scratch" >>"$LOG"
+            [ -z "${MEETS:-}" ] || for ((i = 0; i < 600; i++)); do [ "$(grep -c '^x86_64-\\|^arm64-' "$LOG")" -lt 2 ] || break; sleep 0.1; done
+            [ "$i" != 600 ] || { echo "error: the other slice's build never started beside it"; exit 1; }
             [ "$FAILS" != "$arch" ] && [ ! -e "$scratch/broken" ] || { echo "error: a stand-in failure building for $arch"; exit 1; }
             mkdir -p "$bin"
             [ -e "$bin/releasekit-update" ] || { cp "$MADE/${MACOS:-15}/$arch" "$bin/releasekit-update"; echo "compiled $scratch" >>"$LOG"; }
@@ -206,8 +214,8 @@ final class PackageTests: ToolsTestCase {
         }
         func kept() throws -> [String] { try files.contentsOfDirectory(atPath: temporary).filter { $0.hasPrefix("releasekit-update-build.") }.map { "\(temporary)/\($0)" }.sorted() }
 
-        // Two architectures: each slice by its triple in a folder of its own, joined in one.
-        let both = try builds(["arm64", "x86_64"])
+        // Two architectures: each slice by its triple in a folder of its own, side by side, joined in one.
+        let both = try builds(["arm64", "x86_64"], ["MEETS": "1"])
         XCTAssertEqual(both.said, "")
         XCTAssertEqual(try MachO(both.out).slices.map { "\($0.arch) \($0.minMacOS)" }.sorted(), ["arm64 [\"15.0\"]", "x86_64 [\"15.0\"]"])
         XCTAssertEqual(try kept().count, 1)

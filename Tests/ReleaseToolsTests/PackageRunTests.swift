@@ -37,7 +37,9 @@ final class PackageRunTests: KitTestCase {
         try write("app/Makefile", """
             include vendor/ReleaseKit/releasekit.mk
             RK_GATE_VARIABLES = NARROWED
-            .PHONY: syntax smoke-build
+            .PHONY: syntax smoke-build slow-gate
+            slow-gate:
+            \t@until grep -q '^build ended' "$$R/hooks"; do sleep 0.05; done; sleep 0.3; echo "slow-gate ended" >>"$$R/hooks"
             syntax:
             \t@echo "the gate's own words"; echo syntax >>"$$R/hooks"; [ "$$FAILS" != syntax ]
             \t@$(RK_GATE_PASSED)
@@ -140,14 +142,14 @@ final class PackageRunTests: KitTestCase {
             rk_manifest_fields() { rk_say "Adding the app's fields"; echo "\\"tools\\": {\\"a\\": \\"$1\\"}"; }
             rk_binary_version() { did "version $1"; echo 1.2.3-rc.1; }
             rk_after_build() {
-              did "after $# ${1##*/} ${2##*/} [${RK_UPDATE_BUILT-unset}] ${RK_SET_ASIDE-alone}"
+              did "after $RK_INSTALL_TEST $# ${1##*/} ${2##*/} [${RK_UPDATE_BUILT-unset}] ${RK_SET_ASIDE-alone}"
               rk_say "the app's step says"; echo "the step's noise"
             }
             """, ["--local", "--sign", "adhoc", "--out", "dist"])
         XCTAssertEqual(ran.status, 0, ran.all)
         XCTAssertEqual(ran.hooks.first, "preflight")
         XCTAssertEqual(ran.hooks.sorted(), ["preflight", "syntax", "smoke-build false 14.0 allowed", "build false 14.0 3 !HOME='\(folder)/real home' gh auth git-credential",
-                                            "after 2 sample-tool Sample Viewer.app [] alone", "version sample-copy"].sorted())
+                                            "after false 2 sample-tool Sample Viewer.app [] alone", "version sample-copy"].sorted())
         // The app's own step once every job has ended, and a binary's version only once it is signed.
         XCTAssertEqual(ran.hooks.suffix(2).map { String($0.prefix { $0 != " " }) }, ["after", "version"])
         XCTAssertEqual(read("gh"), "auth status\n")
@@ -236,12 +238,36 @@ final class PackageRunTests: KitTestCase {
         XCTAssertTrue(read("run.err").hasPrefix("looked\n"))
         _ = try stops(1, "bin/package: this machine can't build sample-tool.\n", "rk_preflight() { false; echo 'never reached'; }")
         _ = try stops(1, "bin/package: 'no-such-tool' is not installed.\n", "RK_TOOLS=no-such-tool RK_TIP_MISSING_TOOL='a tip'")
-        _ = try stops(1, "bin/package: the checks wouldn't run as their Makefile says: ", "", ["--local", "--sign", "adhoc"], ["NARROWED": "1"])
-        _ = try stops(1, "MAKEFLAGS", "", ["--local", "--sign", "adhoc"], ["MAKEFLAGS": "n"])
-        for (lines, says) in [("RK_TOOL=", "the app sets no RK_TOOL"), ("unset -f rk_build", "the app defines no rk_build"), ("RK_STAGED_PATHS=a=bin", "RK_STAGED_PATHS takes SRC=DEST words")] {
-            XCTAssertEqual(try packages(lines).status, 2)
-            XCTAssertTrue(read("run.err").hasPrefix("bin/package: \(says)"), read("run.err"))
+        // No tip of an app's is read any more, that one's or another's.
+        for folder in ["scripts", "Sources"] {
+            for entry in try Files.tree("\(Self.root)/\(folder)") where entry.kind == .file {
+                let text = RawText.decode(try Files.read("\(Self.root)/\(folder)/\(entry.path)"))
+                XCTAssertFalse(["RK_TIP_", "rk_tip", "rk_die_tip"].contains(where: text.contains), entry.path)
+            }
         }
+        // One of Xcode's components is asked for every time, though it passed for this Xcode before.
+        try write("\(folder)/tools/xcodebuild", "#!/bin/bash", "echo \"$*\" >>\"$R/asked\"", "echo \"Status: ${STATUS:-uninstalled}\"")
+        chmod("\(folder)/tools/xcodebuild", 0o755)
+        XCTAssertEqual(try packages("RK_XCODE_COMPONENTS=NewKit", ["--preflight"], ["STATUS": "installed"]).status, 0, read("run.err"))
+        _ = try stops(1, "bin/package: this machine can't build sample-tool: Xcode's NewKit component isn't installed. Run: xcodebuild -downloadComponent NewKit.\n", "RK_XCODE_COMPONENTS=NewKit")
+        XCTAssertEqual(read("asked"), "-showComponent NewKit\n-showComponent NewKit\n")
+        _ = try packages("", ["--preflight"])
+        XCTAssertEqual(read("asked").split(separator: "\n").count, 2, "an app that needs none never asks")
+        unlink("\(folder)/tools/xcodebuild")
+        _ = try stops(1, "bin/package: the checks wouldn't run as their Makefile says: ", "", ["--local", "--sign", "adhoc"], ["NARROWED": "1"])
+        _ = try stops(1, ". Unset MAKEFLAGS, then package again.\n", "", ["--local", "--sign", "adhoc"], ["MAKEFLAGS": "n"])
+        // What make said of them lost: here its answer's file, taken away.
+        try write("\(folder)/tools/make", "#!/bin/bash", "[ -z \"${RK_GATE_WHY:-}\" ] || /bin/unlink \"$RK_GATE_WHY\"")
+        chmod("\(folder)/tools/make", 0o755)
+        _ = try stops(1, "bin/package: make couldn't be asked whether the checks would run as their Makefile says; nothing was packaged or signed.\n", "")
+        unlink("\(folder)/tools/make")
+        for (lines, says) in [("RK_TOOL=", "the app sets no RK_TOOL"), ("unset -f rk_build", "the app defines no rk_build"), ("RK_STAGED_PATHS=a=bin", "RK_STAGED_PATHS takes SRC=DEST words"),
+                              ("RK_ENTITLEMENTS=com.example.sample-tool.viewer=src/nothing", "RK_ENTITLEMENTS gives com.example.sample-tool.viewer ")] {
+            XCTAssertTrue(try stops(2, "bin/package: \(says)", lines).err.hasPrefix("bin/package: \(says)"))
+        }
+        try write("\(out)/sample-tool.tar.gz", "old")
+        XCTAssertEqual(try packages("RK_STAGED_PATHS=a=bin", ["--preflight", "--out", out]).status, 2)
+        XCTAssertEqual(read("dist/sample-tool.tar.gz"), "old\n", "the preflight writes nothing")
         // A job that fails: each is named, its log shown, and the rest stopped.
         let gate = try stops(1, "bin/package: syntax failed; nothing was packaged or signed.\n", "RK_PACKAGE_GATES=syntax; rk_after_build() { did after; }", ["--local", "--sign", "adhoc"], ["FAILS": "syntax"], builds: true)
         XCTAssertTrue(gate.out.contains("    syntax FAILED in ") && gate.out.contains("the gate's own words\n") && !gate.hooks.contains("after"), gate.all)
@@ -250,10 +276,18 @@ final class PackageRunTests: KitTestCase {
         let build = try stops(1, "bin/package: build failed; nothing was packaged or signed.\n", "lint() { rk_say 'lint passed'; echo 'lint noise'; return 1; }; during() { rk_run_logged lint lint; did 'never reached'; }", builds: true)
         XCTAssertTrue(build.out.contains("bin/package: lint failed; nothing was packaged or signed. Full log: \(folder)/tmp/sample-tool-package.") && build.out.contains("lint noise\n") && !build.hooks.contains("never reached"), build.all)
         XCTAssertEqual(build.out.components(separatedBy: "==> lint passed").count, 2)
-        // The app's own step, by its own status.
+        // The update helper's own, its log shown, and the app's step never run.
+        try write("\(folder)/tools/swift", "#!/bin/bash", "[ \"$1\" != --version ] || { echo 'Swift version 6.4.4 (stand-in)'; exit; }", "echo 'error: a stand-in build failure' >&2; exit 1")
+        chmod("\(folder)/tools/swift", 0o755)
+        let helper = try stops(1, "bin/package: releasekit-update failed; nothing was packaged or signed.\n",
+                               "RK_HELPERS=releasekit-update RK_REPO=example/sample RK_UPDATE_INSTALLS='Updates it.'; rk_after_build() { did after; }", builds: true)
+        XCTAssertTrue(helper.out.contains("    releasekit-update FAILED in ") && helper.out.contains("error: a stand-in build failure\n") && helper.out.contains("bin/package: swift couldn't build releasekit-update; its log: ")
+            && !helper.hooks.contains("after"), helper.all)
+        unlink("\(folder)/tools/swift")
+        // The app's own step, by its own status; what names the plan to delete is above the lines of its log that are shown.
         let after = try stops(7, "bin/package: the app's own step after the build failed; nothing was packaged or signed. Its log: \(folder)/tmp/sample-tool-package.",
-                              "rk_after_build() { echo \"error: unable to spawn process '/x/MetalToolchain/metal'\"; echo \"the step's noise\"; return 7; }", builds: true)
-        XCTAssertTrue(after.err.contains("the step's noise\n") && after.err.contains("Xcode's Metal tools have moved since the last build. Delete this folder") && !after.err.contains("rk_after_build"), after.err)
+                              "rk_after_build() { echo \"error: unable to spawn process '/x/MetalToolchain/metal'\"; printf '%s\\n' {1..50}; echo \"the step's noise\"; return 7; }", builds: true)
+        XCTAssertTrue(after.err.contains("the step's noise\n") && !after.err.contains("unable to spawn") && after.err.contains("Xcode's Metal tools have moved since the last build. Delete this folder") && !after.err.contains("rk_after_build"), after.err)
         let partway = try stops(1, "the app's own step after the build failed", "rk_after_build() { false; did 'never reached'; }", builds: true)
         XCTAssertFalse(partway.hooks.contains("never reached"))
         // What the build names, and what it makes of it.
@@ -309,6 +343,8 @@ final class PackageRunTests: KitTestCase {
             ("rk_manifest_fields() { echo '\"a\": nope'; }", "manifest.json is not JSON a property list can hold; check the app's manifest fields:\n{\n"),
             ("RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { echo soon; }", "the app's version for bin/other is 'soon', not a version like 1.2.3."),
             ("RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { false; echo 1.2.3; }", "the app's version for bin/other couldn't be read; nothing was packaged."),
+            // The archive written, and its checksum not.
+            ("during() { mkdir -p \"$R/dist/sample-tool.tar.gz.sha256/a\"; }", "it ended partway, so this is a failure\n"),
         ] {
             let ran = try packages(lines)
             XCTAssertEqual(ran.status, 1)
@@ -365,7 +401,7 @@ final class PackageRunTests: KitTestCase {
         try marked(true)
         try back()
         // What git ignores, and a tracked file's own bytes again, change nothing.
-        let same = try packages("during() { cd \"$RK_ROOT\"; mkdir -p dist; cp src/version.h dist/a; cat dist/a >src/version.h; }")
+        let same = try packages("during() { cd \"$RK_ROOT\"; mkdir -p dist; cp src/version.h dist/a; cat dist/a >src/version.h; echo >\"$RK_LOG_DIR/build/.another-build.made\"; }")
         XCTAssertTrue(same.status == 0 && !same.out.contains("The checkout changed"), same.all)
         try marked(false)
         // git that says nothing is never taken for a clean checkout.
@@ -430,6 +466,7 @@ final class PackageRunTests: KitTestCase {
         leavesNothing(try packages("", ["--sign", "adhoc"]), 1, "bin/package: a release must be signed with the release identity (--sign op).\n")
         // With a key source the app's own, its status is the package's; with auto, only one that could sign now is asked.
         XCTAssertEqual(try opts("--local", source).status, 3)
+        XCTAssertEqual(try opts("--local", source + "rk_key_source_possible() { return 1; }").status, 3, "never ad hoc but by the app's own setting")
         XCTAssertEqual(try opts("--local", conf: "installer=own\nlocal_sign=auto\n", source + "rk_key_source_possible() { did \"asked $1\"; return 0; }").status, 3)
         XCTAssertTrue(read("hooks").contains("asked sample-tool\n"))
         for lines in ["", source + "rk_key_source_possible() { return 1; }"] {
@@ -445,7 +482,10 @@ final class PackageRunTests: KitTestCase {
         // An installed key source is loaded once, before the build, for the release identity alone.
         try app.git("checkout", "-q", ".")
         let installed = try write("\(folder)/installed/key-source.sh", "echo sourced >>\"$R/hooks\""), named = ["RK_KEY_SOURCE_PATH": installed]
-        XCTAssertFalse(try packages("", ["--local", "--sign", "adhoc"], named).hooks.contains("sourced"))
+        for words in [["--local", "--sign", "adhoc"], ["--local", "--preflight"], ["--help"]] {
+            let ran = try opts(words.joined(separator: " "), op: true, "", named)
+            XCTAssertTrue(ran.status == 0 && !ran.hooks.contains("sourced") && !exists("op"), ran.all)
+        }
         let op = try opts("--local --sign op", op: true, "RK_RELEASE_SHA1=\(String(repeating: "A", count: 40)) FAILS=build", named)
         XCTAssertEqual(op.hooks.map { String($0.prefix { $0 != " " }) }, ["sourced", "build"], op.all)
         // Without gh's sign-in a local package goes on, its build given the same helper, which then says what to do.
@@ -512,6 +552,12 @@ final class PackageRunTests: KitTestCase {
         try says("package-installed-key-source-old", "", "--local --sign op", installed.merging(["OP_GIVES": "1", "OP_SAYS": " "]) { $1 })
         unlink("\(folder)/tools/op")
         try says("package-local-op-missing", "", "--local")
+        // One too old to sign, and one that isn't there, stand for no op: it says which, and then that.
+        for (path, first) in [(source, "doesn't define what sample-tool's signing needs; install it again"), ("\(home)/nothing.sh", "")] {
+            let refused = try packages(half, ["--local"], release.merging(["RK_KEY_SOURCE_PATH": path]) { $1 })
+            leavesNothing(refused, 1, "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed.\n")
+            XCTAssertTrue(refused.err.split(separator: "\n")[0].hasSuffix(first) && !refused.hooks.contains { $0.hasPrefix("build") }, refused.err)
+        }
         try installs("rk_key_source_possible() { return 0; }")
         try says("package-installed-key-source-no-op", "", "--local", installed)
     }
@@ -534,22 +580,34 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(try started(String(repeating: "1", count: 40)), [])
         XCTAssertTrue(read("run.err").contains("bin/package: the checkout is on commit \(head.prefix(12)) now, not 111111111111, the one this release checked and was approved for, so nothing was packaged or signed."), read("run.err"))
 
+        // One that names no commit is refused as well.
+        XCTAssertEqual(try started(""), [])
+        XCTAssertTrue(read("run.err").contains("bin/package: the checkout is on commit \(head.prefix(12)) now, not , the one this release checked"), read("run.err"))
+
         // An install test's own, whose hooks and jobs are told so, and its package gates left for its tests.
-        try write("\(folder)/case", "RK_PACKAGE_GATES=syntax RK_PACKAGE_JOBS=smoke-build")
+        try write("\(folder)/case", "RK_PACKAGE_GATES=syntax RK_PACKAGE_JOBS=smoke-build; rk_after_build() { did \"after $RK_INSTALL_TEST\"; }")
         unlink("\(folder)/hooks")
         let test = "RK_INSTALL_TEST_RUN=$$ RK_INSTALL_TEST_GATES_LATER='\(folder)/later' '\(app.root)/bin/package' --local --sign adhoc --out '\(out)'; exit"
         XCTAssertEqual(wait(try start(["/bin/bash", "-c", test], settings)), 0, read("run.err"))
         XCTAssertTrue(read("run.out").contains("==> Left for the tests to check: make syntax\n") && !read("run.out").contains("Checking beside the build"))
         XCTAssertEqual(read("later"), "syntax\n")
-        XCTAssertEqual(read("hooks").split(separator: "\n").map { $0.split(separator: " ").prefix(2).joined(separator: " ") }.sorted(), ["build true", "smoke-build true"])
+        XCTAssertEqual(read("hooks").split(separator: "\n").map { $0.split(separator: " ").prefix(2).joined(separator: " ") }.sorted(), ["after true", "build true", "smoke-build true"])
         leavesNothing(try packages("", ["--local", "--sign", "adhoc"], ["RK_INSTALL_TEST_GATES_LATER": "\(folder)/later"]), 1, "bin/package: RK_INSTALL_TEST_GATES_LATER is for the install test's own ad hoc package, and this is another: unset it, and package again.\n")
     }
 
     /// An app's build and its job, each waiting for the other to begin, pass only side by side. And an old checkout, as
     /// CheckoutCurrent says of it, is refused before either, and asked about by no release's run or question.
     func testSideBySideAndFromAnOldCheckout() throws {
-        let met = try packages("RK_PACKAGE_JOBS=smoke-build; during() { : >\"$R/building\"; until grep -q smoke-build \"$R/hooks\"; do sleep 0.05; done; }", ["--local", "--sign", "adhoc"], ["MEETS": "1"])
+        // The app's own step waits for a gate that ends after both.
+        let met = try packages("RK_PACKAGE_GATES=slow-gate RK_PACKAGE_JOBS=smoke-build; rk_after_build() { did after; }\nduring() { : >\"$R/building\"; until grep -q smoke-build \"$R/hooks\"; do sleep 0.05; done; did 'build ended'; }",
+                               ["--local", "--sign", "adhoc"], ["MEETS": "1"])
         XCTAssertEqual(met.status, 0, met.all)
+        XCTAssertEqual(met.hooks.suffix(3), ["build ended", "slow-gate ended", "after"])
+        // One that runs its builds through a runner of its own inside its build.
+        let nested = try packages("rk_job() { did \"nested $1\"; }; during() { mkdir \"$RK_LOG_DIR/nested\"; rk_side_by_side \"$RK_LOG_DIR/nested\" one two >&3; }")
+        XCTAssertEqual(nested.status, 0, nested.all)
+        XCTAssertEqual(nested.hooks.filter { $0.hasPrefix("nested") }.sorted(), ["nested one", "nested two"])
+        XCTAssertTrue(nested.out.contains("2 jobs passed side by side in ") && nested.out.contains("1 job passed side by side in "), nested.out)
 
         try app.git("init", "-q", "--bare", "\(folder)/origin")
         try app.git("remote", "add", "origin", "\(folder)/origin")
@@ -559,13 +617,16 @@ final class PackageRunTests: KitTestCase {
         // Nothing is asked of a test, so the program, started by one, is told it is none.
         let program = try write("\(folder)/no-test", "#!/bin/bash", "unset RK_SANDBOX", "exec '\(Self.built)' \"$@\"")
         chmod(program, 0o755)
+        // But what make starts is, or it would look for its program in the account's own store, and build it there.
+        try write("\(folder)/tools/make", "#!/bin/bash", "export RK_SANDBOX=1", "exec '\(try XCTUnwrap(Programs.find("make", path: settings["PATH"]!)))' \"$@\"")
+        chmod("\(folder)/tools/make", 0o755)
         settings["RK_PROGRAM_STORE"] = try store(program, root: "\(app.root)/vendor/ReleaseKit")
         let adhoc = ["--local", "--sign", "adhoc"], words = "bin/package: this checkout is 1 commit behind origin's main, so this would build old code; nothing was built."
         let old = try packages()
         leavesNothing(old, 1, words)
         XCTAssertTrue(old.hooks.isEmpty)
         XCTAssertEqual(try packages("RK_RELEASE_BRANCH=releases", adhoc).status, 0, read("run.err"))
-        for question in [["--preflight"], ["--toolchain"], ["--help"], ["--xcode-components"]] { XCTAssertEqual(try packages("", question + ["--out", out]).status, 0) }
+        for question in [["--preflight"], ["--toolchain"], ["--help"], ["--xcode-components"]] { XCTAssertEqual(try packages("", question + ["--out", out]).status, 0, question[0]) }
         try write("\(folder)/case", source)
         wait(try start(["/bin/bash", "-c", "RK_RELEASE_RUN=\"$$ 0 \(try app.git("rev-parse", "HEAD"))\" '\(app.root)/bin/package' --out '\(out)'; exit"], settings.merging(release) { $1 }))
         XCTAssertTrue(read("hooks").contains("told ") && !read("run.err").contains(words), read("run.err"))
@@ -638,6 +699,98 @@ final class PackageRunTests: KitTestCase {
         XCTAssertTrue(missing.status != 0 && missing.err.hasPrefix("bin/package: this machine can't build sample-tool: Xcode's NewKit component isn't installed. Run: xcodebuild -downloadComponent NewKit.\n"), missing.err)
         XCTAssertEqual(try makes("releasekit-xcode-components", ["STATUS": "installed"]).status, 0)
         XCTAssertEqual(read("asked"), "-showComponent NewKit\n-showComponent NewKit\n")
+        // Stamped for this Xcode, a build isn't made to ask again.
+        XCTAssertEqual(try makes("releasekit-xcode-components").status, 0)
+        XCTAssertEqual(read("asked"), "-showComponent NewKit\n-showComponent NewKit\n")
+    }
+
+    /// A check that the app's own step after the build runs, held to a record of its own too, which a gate's line finds.
+    func testARecordOfTheStepAfterTheBuild() throws {
+        let check = "specs() { did specs; [ \"$FAILS\" != specs ]; did 'specs passed'; }; rk_after_build() { rk_gate_check after-specs specs; }\n"
+        func isRecorded(line: UInt = #line) throws -> Int32 {
+            try write("\(folder)/case", check)
+            return wait(try start(["\(app.root)/vendor/ReleaseKit/scripts/gate-record", "--has", "after-specs"], in: app.root, settings), line: line)
+        }
+        let failed = try packages(check, ["--local", "--sign", "adhoc"], ["FAILS": "specs"])
+        leavesNothing(failed, 1, "bin/package: the app's own step after the build failed; nothing was packaged or signed. Its log: ")
+        XCTAssertTrue(failed.hooks.contains("specs") && !failed.hooks.contains("specs passed"))
+        XCTAssertEqual(try isRecorded(), 1, read("run.err"))
+        let first = try packages(check)
+        XCTAssertTrue(first.status == 0 && first.hooks.contains("specs passed") && first.out.contains("==> after-specs passed on "), first.all)
+        XCTAssertEqual(try isRecorded(), 0, read("run.err"))
+        let second = try packages(check)
+        XCTAssertTrue(second.status == 0 && !second.hooks.contains("specs") && second.out.contains("), so not run again: after-specs\n"), second.all)
+        XCTAssertEqual(try isRecorded(), 0, read("run.err"))
+    }
+
+    // MARK: - What it is made of, and where
+
+    /// Programs that say the folders they were built in, for two architectures, as an app's own build leaves them: what
+    /// ships names neither folder, runs, and is signed; and what the build made is left as it was.
+    func testTheFoldersItWasBuiltIn() throws {
+        let home = "\(folder)/real home", own = "\(folder)/own", viewer = "\(own)/Sample Viewer.app", inside = "\(viewer)/Contents/MacOS"
+        try write("\(own)/paths.c", "#include <stdio.h>", "int main(void) { puts(ROOT \"/src/a.c\"); puts(HOME \"/kit/b.c\"); puts(HOME \"uel/c.c\"); puts(HOME); return 0; }")
+        func runs(_ words: [String], line: UInt = #line) throws -> String {
+            let answer = try XCTUnwrap(Programs.run("/usr/bin/xcrun", words), line: line)
+            XCTAssertEqual(answer.status, 0, RawText.decode(answer.said), line: line)
+            return RawText.decode(answer.out)
+        }
+        let both = ["-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=14.0"]
+        _ = try runs(["clang", "-g"] + both + ["-DROOT=\"\(app.root)\"", "-DHOME=\"\(home)\"", "-c", "-o", "\(own)/paths.o", "\(own)/paths.c"])
+        _ = try runs(["clang"] + both + ["-o", "\(own)/sample-tool", "\(own)/paths.o"])
+        try FileManager.default.createDirectory(atPath: inside, withIntermediateDirectories: true)
+        for name in ["Sample Viewer", "sample-second"] { try FileManager.default.copyItem(atPath: "\(own)/sample-tool", toPath: "\(inside)/\(name)") }
+        // Left at another version, and with one of the two.
+        try write("\(viewer)/Contents/Info.plist", "{ CFBundleExecutable = \"Sample Viewer\"; CFBundleIdentifier = \"com.example.sample-tool.viewer\"; CFBundleShortVersionString = \"9.9.9\"; }")
+        let asBuilt = RawText.decode(try Files.read("\(own)/sample-tool"))
+        XCTAssertTrue(asBuilt.contains("\(app.root)/") && asBuilt.contains("\(home)/"))
+        XCTAssertEqual(try MachO("\(own)/sample-tool").slices.map(\.namesFolders), [true, true])
+        let was = try Files.tree(own).filter { $0.kind == .file }.map { try Checksum.sha256(file: "\(own)/\($0.path)") }
+        // A file with what macOS keeps beside its bytes, and another tar earlier on PATH, which takes none of its options.
+        XCTAssertEqual(Programs.run("/usr/bin/xattr", ["-w", "com.example.note", "a", "\(app.root)/src/version.h"])?.status, 0)
+        XCTAssertEqual(Programs.run("/usr/bin/chflags", ["hidden", "\(app.root)/src/version.h"])?.status, 0)
+        try write("\(folder)/tools/tar", "#!/bin/bash", "case \"$*\" in *--uid*) exit 64 ;; esac", "exec /usr/bin/tar \"$@\"")
+        chmod("\(folder)/tools/tar", 0o755)
+
+        let ran = try packages("RK_ARCHS='arm64 x86_64' RK_BINARY_COPIES=sample-copy=sample-tool RK_STAGED_PATHS=src/version.h=lib/version.h\nrk_build() { echo \"$R/own/sample-tool\"; echo \"$R/own/Sample Viewer.app\"; }")
+        XCTAssertEqual(ran.status, 0, ran.all)
+        _ = try manifest()
+        let package = "\(folder)/unpacked/sample-tool", shipped = "\(package)/bin/sample-tool"
+        for program in [shipped, "\(package)/bin/sample-copy"] + ["Sample Viewer", "sample-second"].map({ "\(package)/Sample Viewer.app/Contents/MacOS/\($0)" }) {
+            let text = RawText.decode(try Files.read(program))
+            XCTAssertFalse(text.contains(app.root) || text.contains("\(home)/"), program)
+            XCTAssertEqual(try MachO(program).slices.map(\.namesFolders), [false, false], program)
+        }
+        for arch in ["arm64", "x86_64"] { XCTAssertEqual(Programs.run("/usr/bin/codesign", ["--verify", "--strict", "--arch", arch, shipped])?.status, 0, arch) }
+        // It runs, each path as long as it was, and one that only starts like the home is another's.
+        func over(_ path: String) -> String { "/" + String(repeating: "_", count: path.utf8.count - 1) }
+        XCTAssertEqual(RawText.decode(try XCTUnwrap(Programs.run(shipped, [])).out), "\(over(app.root))/src/a.c\n\(over(home))/kit/b.c\n\(home)uel/c.c\n\(over(home))\n")
+        XCTAssertTrue(try runs(["nm", "-arch", "arm64", shipped]).contains(" T _main\n"), "its functions keep their names, for a crash report")
+        XCTAssertNoThrow(try Artifact("\(package)/Sample Viewer.app").checkStamp(version: "0.0.1", commit: try app.git("rev-parse", "--short=12", "HEAD")))
+        XCTAssertEqual(try Files.tree(own).filter { $0.kind == .file }.map { try Checksum.sha256(file: "\(own)/\($0.path)") }, was)
+        // Nothing of the account, nor of a file's attributes or flags, in any header of the archive.
+        let listed = RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/tar", ["-tvzf", archive, "--numeric-owner"])).out).split(separator: "\n")
+        XCTAssertTrue(listed.allSatisfy { $0.split(separator: " ")[2...3] == ["0", "0"] } && listed.contains { $0.hasSuffix("/lib/version.h") }, "\(listed)")
+        let whole = try XCTUnwrap(Programs.run("/usr/bin/gzip", ["-dc", archive])).out
+        var types: Set<UInt8> = [], at = 0
+        while at + 512 <= whole.count, whole[at] != 0 {
+            types.insert(whole[at + 156])
+            let size = try XCTUnwrap(Int(RawText.decode(whole[(at + 124)..<(at + 136)]).trimmingCharacters(in: CharacterSet(charactersIn: " \0")), radix: 8))
+            at += 512 + (size + 511) / 512 * 512
+        }
+        XCTAssertEqual(types, [UInt8(ascii: "0"), UInt8(ascii: "5")], "files and folders, and no extra record")
+    }
+
+    /// A library from Homebrew's folder, by a real program: refused before anything is signed, unless the app allows its root.
+    func testWhatAProgramLoads() throws {
+        let greeting = "/opt/homebrew/lib/libgreet.dylib", sample = "\(Self.root)/test/sample-app/src"
+        for words in [["-dynamiclib", "-install_name", greeting, "-o", "\(folder)/libgreet.dylib", "\(sample)/viewer/greeting.c"], ["-o", "\(folder)/foreign/sample-tool", "\(sample)/sample-tool.c", "\(folder)/libgreet.dylib"]] {
+            try FileManager.default.createDirectory(atPath: "\(folder)/foreign", withIntermediateDirectories: true)
+            XCTAssertEqual(Programs.run("/usr/bin/xcrun", ["clang", "-arch", "arm64", "-mmacosx-version-min=14.0"] + words)?.status, 0)
+        }
+        let build = "rk_build() { echo \"$R/foreign/sample-tool\"; }; "
+        leavesNothing(try packages(build), 1, "bin/package: sample-tool links a library outside the system (RK_ALLOWED_LIBRARY_ROOTS allows none of these):\n\(greeting)\n")
+        XCTAssertEqual(try packages(build + "RK_ALLOWED_LIBRARY_ROOTS=/opt/homebrew/lib/").status, 0, read("run.err"))
     }
 
     // MARK: - One that is stopped

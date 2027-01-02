@@ -153,6 +153,11 @@ final class VendorTests: ToolsTestCase {
             XCTAssertEqual(Files.isProgram("\(copy)/\(file)"), Files.isProgram("\(kit.root)/\(file)"), file)
         }
         XCTAssertTrue(written.allSatisfy(held.contains))
+        // None of the kit's own tests, its tooling or a rule of its own.
+        XCTAssertEqual(held.filter { $0.hasPrefix("test/") }, ["test/forwarder", "test/installer", "test/saved-env"])
+        XCTAssertFalse(held.contains { $0.hasPrefix("Tests/") || "/\($0)".contains("/.") })
+        XCTAssertEqual(held.filter { $0.hasPrefix("Lint/") }, ["Lint/Canary/task-tuple.swift", "Lint/Canary/task-var.swift", "Lint/rule-tests/task-closure-reassigned-var-test.yml",
+                                                               "Lint/rule-tests/task-closure-tuple-await-test.yml", "Lint/rules/task-closure-reassigned-var.yml", "Lint/rules/task-closure-tuple-await.yml"])
         for path in VendoredPaths.all { XCTAssertTrue(Files.isThere("\(Self.root)/\(path)"), "\(path) is listed, and isn't in this tree") }
         XCTAssertEqual(text("vendor/ReleaseKit/VERSION"), "v0.0.0\n\(try kit.git("rev-parse", "v0.0.0"))\n")
         // The checksums are shasum's own, which checks them, and cover each file but themselves.
@@ -223,6 +228,12 @@ final class VendorTests: ToolsTestCase {
         finds("vendor/ReleaseKit/Lint/Canary/task-var.swift is missing", "vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's", "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's")
         try write("\(copy)/scripts/sign.sh", bytes: RawText.encode(sign))
         unlink("\(copy)/scripts/extra.sh")
+        XCTAssertNil(vendor())
+        // Nor is anything but a plain file one of its files.
+        try FileManager.default.moveItem(atPath: "\(copy)/scripts/sign.sh", toPath: "\(app)/sign.sh")
+        symlink("../../../sign.sh", "\(copy)/scripts/sign.sh")
+        symlink("../../../sign.sh", "\(copy)/scripts/extra.sh")
+        finds("vendor/ReleaseKit/scripts/sign.sh differs from ReleaseKit v0.0.0's", "vendor/ReleaseKit/scripts/extra.sh is not ReleaseKit v0.0.0's")
         XCTAssertNil(vendor())
         // A copy another release's bin/vendor wrote, its sums written for what it took.
         unlink("\(copy)/test/forwarder")
@@ -354,7 +365,20 @@ final class VendorTests: ToolsTestCase {
             XCTAssertEqual(err, ["vendor-check: \(says)"])
             XCTAssertEqual(text("install.sh"), pinless)
         }
+        // Nor is one lost where there are too few files left to read with, however few: the program says so, or can't start.
         try write("\(app)/install.app.sh", half + "RK_CERTIFICATE=certificates/release.der")
+        var passed = 0
+        for most in 3...40 {
+            func asked(_ mode: String) throws -> Answer {
+                try XCTUnwrap(Programs.run("/bin/bash", ["-c", "ulimit -n \(most); exec \"$@\"", "_", KitTestCase.built, "vendor-check", mode, app], environment: kit.environment.merging(["TMPDIR": "\(app)/.."]) { $1 }))
+            }
+            XCTAssertNotEqual(try asked("copy").status, 0, "\(most)")
+            let wrote = try asked("assemble").status == 0
+            XCTAssertEqual(text("install.sh"), wrote ? pinned : pinless, "\(most)")
+            if wrote { passed += 1 }
+            try write("\(app)/install.sh", bytes: RawText.encode(pinless))
+        }
+        XCTAssertTrue((1..<38).contains(passed), "\(passed) passed, where some have enough and some don't")
         chmod("\(app)/install.app.sh", 0)
         finds(unread)
         XCTAssertEqual(run("assemble"), 1)

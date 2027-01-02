@@ -4,7 +4,7 @@ struct VendoredCopy {
     var listed: [(sum: String, file: String)] = []
     /// What each of those that is there comes to now; "" for one that can't be read.
     var sums: [String: String] = [:]
-    /// Every file in it but SHA256SUMS, by the order of its bytes.
+    /// Every file and link in it but SHA256SUMS, by the order of its bytes.
     var files: [String] = []
     /// The paths its release vendors that aren't there.
     var missing: [String] = []
@@ -42,8 +42,11 @@ struct VendoredCopy {
     init?(at folder: String) throws {
         guard let list = try? Files.read("\(folder)/SHA256SUMS") else { return nil }
         listed = Self.lines(list)
-        for (_, file) in listed where Files.isFile("\(folder)/\(file)") { sums[file] = (try? Checksum.sha256(file: "\(folder)/\(file)")) ?? "" }
-        do { files = try Files.tree(folder).filter { $0.kind == .file && $0.path != "SHA256SUMS" }.map(\.path) } catch {
+        for (_, file) in listed where Files.isFile("\(folder)/\(file)") {
+            // A link in a file's place is none of its release's, whatever it leads to now.
+            sums[file] = Files.kind("\(folder)/\(file)") == .link ? "" : (try? Checksum.sha256(file: "\(folder)/\(file)")) ?? ""
+        }
+        do { files = try Files.tree(folder).filter { $0.kind != .folder && $0.path != "SHA256SUMS" }.map(\.path) } catch {
             throw Refusal("vendor/ReleaseKit couldn't all be looked through")
         }
         missing = VendoredPaths.all.filter { !Files.isThere("\(folder)/\($0)") }

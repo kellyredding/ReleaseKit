@@ -165,6 +165,31 @@ final class ArtifactTests: ToolsTestCase {
         chmod(program, 0o555)
         try BuildPaths.remove(["/made/up"], from: Artifact(program)) { _, _ in "never asked" }
         XCTAssertTrue(RawText.decode(try Files.read(program)).hasSuffix("/_______") && access(program, X_OK) == 0 && access(program, W_OK) != 0)
+        // One with nothing to take out is left as it is on disk, and a script in a program's place still runs.
+        var was = stat(), now = stat()
+        let plain = try write("\(folder)/plain", bytes: MadeProgram.slice() + Bytes("/made/upper".utf8)), script = try write("\(folder)/script", "#!/bin/sh", "echo /made/up/a")
+        utimes(plain, [timeval(tv_sec: 1234, tv_usec: 0), timeval(tv_sec: 1234, tv_usec: 0)])
+        stat(plain, &was)
+        try BuildPaths.remove(["/made/up"], from: Artifact(plain)) { _, _ in "never asked" }
+        stat(plain, &now)
+        XCTAssertTrue(now.st_ino == was.st_ino && now.st_mtimespec.tv_sec == 1234)
+        chmod(script, 0o755)
+        try BuildPaths.remove(["/made/up"], from: Artifact(script)) { _, _ in "never asked" }
+        XCTAssertEqual(Programs.run(script, []).map { RawText.decode($0.out) }, "/_______/a\n")
+        // By a folder's two names, where a link leads to it.
+        symlink(folder, "\(folder)/linked")
+        XCTAssertEqual(BuildPaths.named(["\(folder)/linked"]), ["\(folder)/linked", folder])
+        // A read-only library in a bundle stays so, with nothing left beside it.
+        let bundle = "\(folder)/Sample.app", library = try write("\(bundle)/Contents/Frameworks/libpaths.dylib", bytes: MadeProgram.slice(debug: true) + Bytes("/made/up/a".utf8))
+        chmod(library, 0o444)
+        try BuildPaths.remove(["/made/up"], from: Artifact(bundle)) { _, to in
+            try? Data(MadeProgram.slice() + Bytes("/made/up/a".utf8)).write(to: URL(fileURLWithPath: to))
+            return nil
+        }
+        stat(library, &now)
+        XCTAssertEqual(now.st_mode & 0o7777, 0o444)
+        XCTAssertEqual(try Files.read(library), MadeProgram.slice() + Bytes("/_______/a".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: "\(bundle)/Contents/Frameworks"), ["libpaths.dylib"])
         stops("program's debug entries, which name the folders it was built in, couldn't be removed:\nno room") {
             try BuildPaths.remove(["/made/up"], from: Artifact(try write("\(folder)/other/program", bytes: MadeProgram.slice(debug: true)))) { _, _ in "no room" }
         }

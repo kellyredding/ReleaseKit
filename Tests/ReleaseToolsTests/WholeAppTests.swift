@@ -43,9 +43,24 @@ final class WholeAppTests: KitTestCase {
         XCTAssertEqual(try runs(["\(copy)/bin/check"], root: copy), 0, said)
         XCTAssertEqual(read("run.out"), "vendor-check: vendor/ReleaseKit is ReleaseKit v0.0.0's, and install.sh is its assembly\n")
 
-        // Its installer test, as the app's Makefile runs it. The list of keychains it guards is the sandbox's.
+        // What else an app starts or sources from there, each finding what it needs beside it. The list of keychains they
+        // read, and the installer test guards, is the sandbox's.
         try write("\(account)/Library/Keychains/login.keychain-db", "")
         try files.createDirectory(atPath: "\(account)/Library/Preferences", withIntermediateDirectories: true)
+        try write("\(folder)/installed/key-source.sh", "RK_KEY_SOURCE_COMMAND=true RK_KEY_SOURCE_NAME='a source'", "rk_key_source() { :; }", "rk_key_source_way() { :; }", "rk_key_done() { :; }", "rk_key_source_possible() { return 0; }")
+        let sourced = "set -euo pipefail; cd \"$APP\"; RK_TOOL=sample-tool RK_BINARY_ID_PREFIX=com.example.sample-tool; . vendor/ReleaseKit/scripts/"
+        for (script, status, says) in [
+            ("cd \"$APP\" && vendor/ReleaseKit/test/saved-env vendor -- vendor/ReleaseKit/bin/clean-env /usr/bin/touch vendor/ReleaseKit/VERSION", 0, "saved-env: none holds the environment it was built in\n"),
+            ("\"$APP/vendor/ReleaseKit/bin/keychain-list-guard\" /bin/echo guarded", 0, "guarded\n"), (sourced + "key-source-api.sh; echo \"${RK_KEY_SOURCE_API_CALLS[0]}\"", 0, "rk_op_ask\n"),
+            (sourced + "signing-env.sh; rk_key_source_load; echo \"$RK_KEY_SOURCE_STATE\"", 0, "ready\n"), (sourced + "sandbox-home.sh; rk_sandbox_home \"$HOME/sandbox\"; echo \"${HOME##*/}\"", 0, "sandbox\n"),
+            (sourced + "keystore-new.sh", 2, ": the app sets no RK_KEYSTORE_ALIAS"), (sourced + "keystore-core.sh --throwaway", 2, ": the app sets no RK_KEYSTORE_ARTIFACTS"),
+        ] as [(String, Int32, String)] {
+            XCTAssertEqual(try runs(["/bin/bash", "-c", script], root: copy, ["APP": app, "RK_KEY_SOURCE_PATH": "\(folder)/installed/key-source.sh"]), status, said)
+            XCTAssertTrue(said.contains(says), said)
+        }
+        XCTAssertEqual(try repo.git("status", "--porcelain"), "")
+
+        // Its installer test, as the app's Makefile runs it.
         XCTAssertEqual(try runs(["/usr/bin/make", "-C", app, "install-test"], root: copy), 0, said)
         XCTAssertTrue(read("run.out").contains("    releasekit-update passed in ") && read("run.out").contains("ok    1 "), said)
         XCTAssertEqual(try files.contentsOfDirectory(atPath: temporary).filter { $0.hasPrefix("releasekit-install-test") || $0.hasPrefix("sample-tool-package.") || $0.hasPrefix("sample-tool-stage.") }, [])
@@ -64,6 +79,10 @@ final class WholeAppTests: KitTestCase {
             let text = RawText.decode(try Files.read(program))
             XCTAssertFalse(text.contains("/sample app/") || text.contains("\(temporary)/"), program)
         }
+        // As swift built it, the helper names those folders, so what ships is no proof of itself.
+        let kept = try XCTUnwrap(try files.contentsOfDirectory(atPath: temporary).first { $0.hasPrefix("releasekit-update-build.") })
+        let asBuilt = try Files.tree("\(temporary)/\(kept)").filter { $0.kind == .file && $0.path.hasSuffix("/releasekit-update") }.map { RawText.decode(try Files.read("\(temporary)/\(kept)/\($0.path)")) }
+        XCTAssertTrue(asBuilt.contains { $0.contains("/sample app/") && $0.contains("\(temporary)/") }, "\(asBuilt.count) built")
         XCTAssertTrue(read("unpacked/sample-tool/manifest.json").contains(#"""
               "update": {"command": "sample-tool update", "repository": "example/sample-tool", "asset": "sample-tool-darwin-arm64.tar.gz", "checkout_markers": ["bin/package", "install.sh"], "installs": "Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\nis restarted.", "fetch": "gh", "display_name": "sample-tool"}
             """#), read("unpacked/sample-tool/manifest.json"))
@@ -83,8 +102,19 @@ final class WholeAppTests: KitTestCase {
         XCTAssertEqual(try runs([installed, "--local", app], root: copy, ["HOME": home]), 0, said)
         XCTAssertTrue(said.contains("signing: adhoc") && said.contains("is installed."), said)
         XCTAssertNotEqual(read(record), before)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: "\(home)/.local/bin"), ["sample-tool"])
+        XCTAssertEqual(try runs([installed, "help"], root: copy, ["HOME": home]), 0, said)
         // Built once for each architecture, and in one folder all along.
         XCTAssertEqual(try files.contentsOfDirectory(atPath: temporary).filter { $0.hasPrefix("releasekit-update-build.") }.count, 1)
         XCTAssertEqual(try repo.git("status", "--porcelain"), " M releasekit.conf")
+
+        // The vendored installer test reads from there whether the app's own installer has to be whole in its { … }, and
+        // is stopped where it makes its sandbox.
+        for (conf, more, held) in [(["installer=own"], [], "true"), (["installer=own", "wrapped=false"], [], "false"), (["installer=own", "wrapped=false"], ["--wrapped", "true"], "true")] {
+            try repo.put("releasekit.conf", conf.joined(separator: "\n"))
+            let stopped = "mktemp() { echo \"it holds the installer to wrapped=$wrapped\" >&2; return 3; }; export -f mktemp; exec \"$@\""
+            XCTAssertEqual(try runs(["/bin/bash", "-c", stopped, "_", "\(copy)/test/installer", "--install-sh", "\(app)/install.sh", "--archive", archive] + more, root: copy), 3, said)
+            XCTAssertTrue(said.contains("it holds the installer to wrapped=\(held)\n"), said)
+        }
     }
 }

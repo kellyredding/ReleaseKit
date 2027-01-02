@@ -309,6 +309,21 @@ An app moving from 0.11 changes what this touches:
     file, but a `.min.js`, in the folder that holds `project.yml` and in what the
     project takes from beside it.
 
+- **An app names what its checks run, and the kit makes the checks** ("Every check
+  at once"): every build first, then every test, for 300 seconds at most. As it
+  moves, an app:
+  - writes two lists for each gate, `RK_BUILDS_check` and `RK_TESTS_check`, and the
+    same for `app-check`, and names any other gate in `RK_MORE_GATES`;
+  - deletes its own `check`, `app-check` and such a gate's target, or make stops
+    and names its line;
+  - takes out `RK_FULL_CHECK_UNIT`, `RK_FULL_CHECK_APP` and `RK_FULL_CHECK_INSTALL`,
+    which are refused: the install test runs by itself;
+  - gives each test that compiles something a target of its own for the build.
+
+  Until it has lists, `make check` is refused. A check over the 300 seconds fails,
+  and nothing raises them. `make full-check` no longer trusts a gate run by itself
+  ("A gate's record").
+
 What it adds, each additive:
 
 - **The check for code Swift miscompiles** ("Code Swift miscompiles"): the
@@ -1198,15 +1213,11 @@ include vendor/ReleaseKit/releasekit.mk
 RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool \
     --helper .example-tool/bin/releasekit-update
 RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool
-RK_FULL_CHECK_UNIT = check
-RK_FULL_CHECK_APP = app-check
-RK_FULL_CHECK_INSTALL = install-test
+RK_BUILDS_check = tool-build specs-build
+RK_TESTS_check = lint specs-run releasekit-check wiring-check scripts-lint forwarder-test
 RK_WIRING_NAMES = Example Tool, example-tool
 RK_WIRING_APPROVES = release Example Tool
 RK_WIRING_REFUSES = release it now
-
-check: lint releasekit-check wiring-check scripts-lint
-	@$(RK_GATE_PASSED) lint releasekit-check wiring-check scripts-lint
 ```
 
 - **`make releasekit-check`** runs `vendor/ReleaseKit/bin/check`, and the
@@ -1247,12 +1258,10 @@ check: lint releasekit-check wiring-check scripts-lint
   doctor, `--update-command` and `--doctor-command` when they are flags
   (`--update-command "example-tool --update"`), and the app's built program: it holds the program's `update`, and
   its `doctor`, to `RULES.md`'s rule 13 ("The forwarder test", below). The app's `make check` runs it after its build.
-- **`make full-check`** runs every check the app names, as fast as they run
-  without racing: the unit checks (`RK_FULL_CHECK_UNIT`) and app checks
-  (`RK_FULL_CHECK_APP`) side by side, then the install test
-  (`RK_FULL_CHECK_INSTALL`) once they all passed, then one line for each
-  check, its time and how it ended ("Every check at once", below). No app
-  keeps a full check of its own.
+- **`make check`, `make app-check` and `make full-check`** run what the app's lists
+  name: the first two one gate each, the last every gate and the install test, every
+  build before any test and the tests for 300 seconds at most ("Every check at
+  once", below). No app writes a `check` or a full check of its own.
 - **`make releasekit-xcode-components`** runs the app's `bin/package
   --xcode-components`: whether this machine's Xcode has each component the
   app's build needs (`RK_XCODE_COMPONENTS`), refused in the preflight's
@@ -1294,10 +1303,11 @@ check: lint releasekit-check wiring-check scripts-lint
   machine.
 - **`$(GH_GIT)`** goes in front of each command that fetches a private package,
   and lends it `gh`'s sign-in ("Fetching private packages", below).
-- **`$(RK_GATE_PASSED)`** ends each gate the app's release runs, naming the
-  targets it ran: on a clean tree it records the gate as passed on that
-  commit, so the release and its package step don't run it, or what it
-  covers, again ("A gate's record", below).
+- **`$(RK_GATE_PASSED)`** ends each target of the app's own that its package runs
+  as a gate (`RK_PACKAGE_GATES`), naming the targets it ran: on a clean tree it
+  records the gate as passed on that commit, so the release and its package step
+  don't run it, or what it covers, again ("A gate's record", below). `make check`
+  and the other gates made of lists record themselves.
 - **`$(RK_CLEAN_ENV)`** goes in front of every `xcodebuild` and `swift build`,
   so no credential in the environment is saved in a build folder;
   `make releasekit-check` fails on a line without it ("What a build is given",
@@ -2528,7 +2538,7 @@ makes.
   build of its own runs. Several commands
   go in a target of their own: `--run make --no-print-directory smoke-run`.
   A target that only runs what an earlier one built starts
-  `$(call rk_xcode_run[,FOLDER])`. A build that waits says so, on a package's
+  `$(call rk_xcode_run[,FOLDER[,Release]])`. A build that waits says so, on a package's
   terminal too, where its log isn't shown:
 
   ```text
@@ -2641,14 +2651,30 @@ targets:
 Then the root Makefile, beside `releasekit.mk`'s `include`:
 
 ```make
-.PHONY: app-build app-release app-clean app-check
+.PHONY: app-build app-release app-clean
 app-build app-release app-clean: app-%: ; $(MAKE) -C ExampleApp -f Makefile $*
-app-check:                                  # with a smoke test: its check, not its build
-	$(MAKE) -C ExampleApp -f Makefile build
-	@$(RK_GATE_PASSED)
+RK_BUILDS_app-check = app-build
 ```
 
-Keep each `-f Makefile` ("Packaging").
+With a smoke test, its build goes with the app's and its run among the tests:
+
+```make
+# ExampleApp/Makefile
+.PHONY: smoke-build smoke-built
+smoke-build: ; $(call rk_xcode_build,ExampleSmoke,Debug)
+smoke-built: ; $(call rk_xcode_run) $(RK_XCODE_PRODUCTS)/Debug/ExampleSmoke "$(abspath ../fixtures/export.json)"
+
+# Makefile
+.PHONY: app-check-build app-smoke-run
+app-check-build: ; $(MAKE) -C ExampleApp -f Makefile build smoke-build
+app-smoke-run:   ; $(MAKE) -C ExampleApp -f Makefile smoke-built
+RK_BUILDS_app-check = app-check-build
+RK_TESTS_app-check = app-smoke-run
+```
+
+`rk_xcode_run` refuses there unless this check's own build made what is in the
+folder, Debug; a Release one is `$(call rk_xcode_run,FOLDER,Release)`. Keep each
+`-f Makefile` ("Packaging").
 
 and `bin/package`:
 
@@ -2998,10 +3024,10 @@ run as its Makefile says: a `MAKEFLAGS` in the shell, which could tell make to
 run nothing and pass, counts only from a make above it.
 
 ```make
-CHECKS := lint specs scripts-test contracts
+PARTS := hooks-test release-test contracts
 
-check: check-prepare
-	@vendor/ReleaseKit/bin/side-by-side $(CHECKS)
+scripts-test: scripts-prepare
+	@vendor/ReleaseKit/bin/side-by-side $(PARTS)
 ```
 
 What must happen first (a download two checks share, a package resolve) goes
@@ -3135,73 +3161,51 @@ rk_done                                           # last of all
 
 ### Every check at once
 
-`make full-check`, from `releasekit.mk`, runs every check an app names in the
-one order that is fastest without racing: its unit checks and its app checks
-side by side, then its install test, alone, once they all passed, since its
-package builds where they build and test. The app names the make targets of
-each, in its Makefile, and nothing else:
+An app names what each of its checks runs, and `releasekit.mk` makes the checks.
+Two lists for a gate, of make targets: what compiles, and what tests it.
 
 ```make
+RK_MORE_GATES = server-test             # above the include: a gate beside the kit's two
 include vendor/ReleaseKit/releasekit.mk
-RK_FULL_CHECK_UNIT = check              # the scripts' tests, lint, specs
-RK_FULL_CHECK_APP = app-check           # the app's build and its own checks
-RK_FULL_CHECK_INSTALL = install-test    # last, alone
+RK_BUILDS_check = tool-build specs-build
+RK_TESTS_check = lint specs-run releasekit-check wiring-check scripts-lint forwarder-test
+RK_BUILDS_app-check = app-check-build
+RK_TESTS_app-check = app-smoke-run
+RK_COUNTED_app-check = ExampleSmoke     # programs whose tests must show up
+RK_TESTS_server-test = server-run
 ```
 
-```text
-==> The unit and app checks, side by side: make check app-check
-    app-check passed in 95 s
-    check passed in 120 s
-2 jobs passed side by side in 120 s
-==> Then the install test: make install-test
-    install-test passed in 60 s
-1 job passed side by side in 60 s
-
-==> Every check, and how it ended:
-    check         passed in 120 s
-    app-check     passed in 95 s
-    install-test  passed in 60 s
-3 checks passed in 181 s
-```
-
-- **Each check is `make --no-print-directory TARGET`,** run by the kit's
-  runner ("Running checks side by side"), its output in a log of its own:
-  the unit and app checks all at once, one failing stopping none of the
-  others. The logs go in a folder under `TMPDIR`
-  (`releasekit-full-check.*`), removed when every check passed and kept when
-  one failed, its log shown.
-- **The install test runs only once every unit and app check passed,** its
-  targets one at a time, in the order given, the first to fail stopping the
-  rest. After a failure it never runs, and the summary says so.
-- **One summary at the end:** a line for each check in the order the app
-  named them, `passed in N s`, `FAILED in N s`, `passed before, on this same
-  tree (commit 1a2b3c4d5e6f): not run again`, naming the commit its record
-  passed on, or `not run, since a check before it failed`, then
-  one for the whole run: `3 checks passed in 181 s`, or `1 of 3 checks failed
-  in 95 s: check. Logs: /tmp/…`. A failed check fails `make full-check`.
-- **A gate's record holds here as at a release** ("A gate's record"). A
-  check that ends with `$(RK_GATE_PASSED)` records itself as it passes, so
-  the install test after it trusts the package gates that check covered
-  (`==> Passed before, on this same tree (commit 1a2b3c4d5e6f), so not run
-  again: make check`, in its log). A check a record says passed on this clean
-  tree, one `bin/package` would trust, isn't run again: `==> Passed before,
-  on this same tree (commit 1a2b3c4d5e6f), so not run again: make check,
-  make app-check`, a line for each commit the records passed on, their
-  targets in the order the app named them. So a second `make full-check` on the same
-  clean tree, after an amend or a rebase that changed no file too, runs only
-  what keeps no record, the install test. Run a check by its own target to
-  run it again.
-- **Each check runs as its Makefile says, as from a shell:** make's options
-  to `make full-check` (`-j`'s job server, `-i`, `-k`) reach none of them,
-  and the whole run is inside the keychain guard
-  (`vendor/ReleaseKit/bin/keychain-list-guard`), which fails it when the
-  keychain search list changed.
-- **Refused before anything runs,** saying why: no check named at all, a
-  check named twice, or a word that can't name a make target. A group may be
-  left empty, an app with no app checks of its own, say.
-
-`full-check` doesn't split builds from tests or limit how long they take; that
-is `two-stage`'s, next.
+- **`make full-check`** runs every gate that has lists, and the install test:
+  every build side by side, then, once all have passed, every test side by side, for
+  300 seconds at most, and ends with the `full check: ` lines ("Builds, then tests
+  on a clock", next). A target two gates name runs once.
+- **`make check`**, `make app-check` and each of `RK_MORE_GATES` runs that gate alone,
+  the same way, and ends `PASSED IN PART`, naming the others as not asked for.
+- **The install test is two of a full check's jobs, and no app lists it:** its
+  archive is made with the builds, and installed with the tests. Each of the
+  package's own checks (`RK_PACKAGE_GATES`) that is still to run joins the tests,
+  unless a list names it.
+- **Each job is `make TARGET`,** as from a shell: make's options to the check (`-j`'s
+  job server, `-i`, `-k`) reach none. A test only runs what a build made: a test
+  that compiles counts against the 300 seconds.
+- **Each gate is recorded when its every job passed** ("A gate's record"), in a run
+  where another gate failed too. One with a job that failed, was stopped or never
+  started isn't, and a run stopped at its limit, or by Ctrl-C, records none at all.
+  A record that should have been written and couldn't be fails the run: `full check:
+  no record check, the tree changed while it ran, …`.
+- **`make full-check` leaves out a gate that passed in a full check before, on this
+  same tree:** `full check: not run check, passed before on this same code, commit
+  1a2b3c4d5e6f`. Not one that passed by itself, by `make check`: each alone has 300
+  seconds of its own, so the whole would never be held to them. A release and a
+  package trust both.
+- **The whole run is inside the keychain guard**
+  (`vendor/ReleaseKit/bin/keychain-list-guard`), which fails it when the keychain
+  search list changed.
+- **Refused, saying what to write:** a gate with no list; a list for a gate there is
+  none of, as a misspelt one is; a list, or `RK_MORE_GATES`, from the shell or make's
+  command line, which could pass a check with half its jobs; `RK_TEST_LIMIT` or
+  `RK_SCREEN_LIMIT`, anywhere, since nothing changes the 300 seconds; a target of the
+  app's own named as one of these gates; and the `RK_FULL_CHECK_` settings of before.
 
 ### Builds, then tests on a clock
 
@@ -3210,6 +3214,9 @@ only once every build passed, its tests side by side, and ends with fixed lines,
 each starting `full check: `: the compile time, the running time with its limit
 and the load, the ten slowest tests, each failed, skipped and left-out thing,
 and `PASSED`, `PASSED IN PART`, `FAILED` or `STOPPED at the limit`.
+
+In an app `releasekit.mk` runs it, from the app's lists. A project with no
+`releasekit.mk` runs it itself:
 
 ```make
 check:
@@ -3246,6 +3253,12 @@ full check: PASSED
   names. A run that leaves a job out with `--not-run` leaves its names out too.
 - **`--not-run "NAME|WHY"`** names what this run leaves out, and why. A pass
   then ends `PASSED IN PART`. A skipped test fails the run.
+- **A build may add tests,** a line each, in the file `RK_MORE_TESTS` names: each not
+  named already runs with the rest.
+- **`--passed "PROGRAM ARG..."`** is run once the tests are over, before the lines
+  are printed, with one more argument: a file that names each job that passed, a line
+  each, by the runner's own answer. What it prints is among the lines, and the run
+  fails when it does. It isn't run after a stop.
 - **A test job says what each test took** in the file `RK_TESTS_FILE` names,
   in JUnit XML in the folder `RK_JUNIT_DIR` names (the job makes it, and may
   give each task a folder in it, as Gradle's results are copied), or by XCTest's
@@ -3319,9 +3332,7 @@ its own for them. In its Makefile:
 
 ```make
 RK_SWEEP_FOLDERS = Sources Tests
-
-check: releasekit-sweep releasekit-canary
-	@$(RK_GATE_PASSED) releasekit-sweep releasekit-canary
+RK_TESTS_check = releasekit-sweep releasekit-canary   # beside the app's other tests
 ```
 
 and in `bin/package`, so no package goes without them:
@@ -3364,17 +3375,29 @@ an app still sweeps until ReleaseKit drops the rule.
 
 A check that passed on a clean tree isn't run again by the release of a
 commit with that same tree: the commit itself, or one amended or rebased
-without changing a file. The proof is a record the gate itself writes, for
-that exact tree, in its make target's last line:
+without changing a file. The proof is a record of the gate, for that exact tree. A
+gate made of lists ("Every check at once") is recorded as its run ends, covering each
+of its jobs. A target of the app's own, such as one its package runs as a gate,
+records itself in its last line:
 
 ```make
-check: check-prepare
-	@vendor/ReleaseKit/bin/side-by-side $(CHECKS)
-	@$(RK_GATE_PASSED) $(CHECKS)
-server-test:
-	server/bin/test-local
-	@$(RK_GATE_PASSED)
+sweep: lint
+	tool/bin/sweep
+	@$(RK_GATE_PASSED) lint
 ```
+
+**There are two kinds, and both can be there at once.** One says a full check held the
+gate: `make full-check`, with every gate the app has. The other says the gate passed
+when it was run by itself, `make check` say, or by its own last line.
+
+| | A full check's | The gate's by itself |
+|---|---|---|
+| A release, a package or an install from a checkout | trusts it | trusts it |
+| `make full-check` | trusts it | runs the gate again |
+
+A full check is what holds the whole app to its 300 seconds, so it only leaves out what
+another full check ran. A gate run by itself never takes a full check's record away;
+a full check's takes the other's place.
 
 - **Written only by a pass.** `RK_GATE_PASSED`, from `releasekit.mk`, runs
   `vendor/ReleaseKit/scripts/gate-record --passed TARGET COVERED...`, the
@@ -3465,7 +3488,7 @@ server-test:
   only on the commit it passed on as well as its tree. A check inside the
   build (below) is always held by commit too.
 - **Per user, outside the tree, never committed:**
-  `~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE`, the folders
+  `~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE`, or `GATE+full` for a full check's, the folders
   `700` and the record `600`, written by rename. A folder of a tree no record
   has touched for 30 days is removed when one is written, as is a folder of a
   commit, where a kit before 0.10.0 kept its records, which no kit now reads.
@@ -3526,10 +3549,9 @@ server-test:
   by commit, kit and toolchain, so `make check` then `make install-test` on
   a clean tree runs the package gates `make check` covers once. Nothing is
   written to the real home's store.
-- **Trusted by `make full-check` too,** for each check it names, read as
-  `--has` reads it, so a check that passed on this clean tree isn't run
-  again ("Every check at once"). It writes no record itself: each check's own
-  last line does.
+- **Trusted by `make full-check` too,** where a full check wrote it, for each of its
+  gates, so one that passed there on this clean tree isn't run again ("Every check at
+  once").
 - **Nor run narrowed by a release or a package.** A gate `bin/release` or
   `bin/package` runs itself is trusted as a record is, and the make of an
   app's build, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs itself, may
@@ -4411,8 +4433,8 @@ a build tool's daemon.
 5. Write `bin/release`: name every check the release runs, make targets, in
    `RK_RELEASE_GATES`, define `rk_verify` and `rk_description_preamble` if
    needed (never to say how to update, which the description says itself),
-   then source `release-core.sh`. End each of those targets with
-   `@$(RK_GATE_PASSED)`, naming the targets it ran ("A gate's record").
+   then source `release-core.sh`. Each is one of the gates made of the app's lists
+   ("Every check at once"), which record themselves ("A gate's record").
 6. Decide who may release. To release on someone's word, define `rk_approve`,
    with `rk_app_option` for its options, or load an installed approval
    source, whose path each signer's shell profile exports
@@ -4469,23 +4491,18 @@ a build tool's daemon.
    why ("What a build is given").
 10. Include `vendor/ReleaseKit/releasekit.mk` in the Makefile ("In every
     app"), set `RK_INSTALL_TEST_ARGS`, `RK_WIRING_NAMES`, `RK_WIRING_APPROVES`
-    and `RK_WIRING_REFUSES`, and wire `make check` to run `releasekit-check`,
-    `wiring-check` and `scripts-lint` alongside the app's own checks, side by
-    side through
-    `vendor/ReleaseKit/bin/side-by-side` ("Running checks side by side") when
-    there are several, never a runner of its own (a Crystal app's specs
-    through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
-    specs", never a splitter of its own), and end it, and every
-    other gate `RK_RELEASE_GATES` names, with `@$(RK_GATE_PASSED)` and the
-    targets it ran, naming in `RK_GATE_VARIABLES` every variable of its own
-    that the environment could set to change what those gates check or what its
-    builds make, and no other: none the kit names for every app ("A gate's
-    record"), and never `MACOSX_DEPLOYMENT_TARGET`, which
-    `bin/package` sets itself, nor `CRYSTAL_CACHE_DIR`, which moves only
-    Crystal's cache. Name its unit checks, app checks and install test in
-    `RK_FULL_CHECK_UNIT`, `RK_FULL_CHECK_APP` and `RK_FULL_CHECK_INSTALL`,
-    so `make full-check` runs them all, and drop any full check of the app's
-    own ("Every check at once"). Wrap the app's own signing
+    and `RK_WIRING_REFUSES`, and name what its checks run in `RK_BUILDS_check` and
+    `RK_TESTS_check`, `releasekit-check`, `wiring-check` and `scripts-lint` among the
+    tests, and the same for `app-check` and any gate of `RK_MORE_GATES` ("Every check
+    at once"), never a `check`, a full check or a runner of its own (a Crystal app's
+    specs through `vendor/ReleaseKit/bin/spec-split`, "Splitting a Crystal app's
+    specs", never a splitter of its own). End each target of its own in
+    `RK_PACKAGE_GATES` with `@$(RK_GATE_PASSED)`. Name in `RK_GATE_VARIABLES` every
+    variable of its own that the environment could set to change what those gates
+    check or what its builds make, and no other: none the kit names for every app ("A
+    gate's record"), and never `MACOSX_DEPLOYMENT_TARGET`, which `bin/package` sets
+    itself, nor `CRYSTAL_CACHE_DIR`, which moves only
+    Crystal's cache. Wrap the app's own signing
     tests in `vendor/ReleaseKit/bin/keychain-list-guard`, or give them
     `rk_sandbox_home` and `rk_sandbox_guard` ("Signing"). An installer that
     refuses anything not signed with its pinned certificate is given
@@ -4650,9 +4667,9 @@ reaches ReleaseKit.
 | `RK_PRIVACY_GRANTS` | installer, package | no (none; in package, an assembled installer's) | the privacy grants the app's bundles hold, words: `full-disk-access`. After an install, unless `--no-register`, one line for each the privacy log shows macOS failing to match to a bundle's signature in the last half hour, since the install before, saying to renew it in System Settings; the grant is never changed ("A privacy grant the app holds"). Any other word is refused |
 | `RK_FIRST_INSTALL`, `RK_PREVIOUS_VERSION` | installer, set for the app's hooks | — | `true` when nothing of the app's was there before, else `false`; the record's version before this install, empty without one |
 | `RK_INSTALL_TEST_ARGS` | `make install-test` (`releasekit.mk`), and every release's run of it | no | a Makefile variable: the app's own arguments to the installer test (`--expect`, `--absent`, `--keep`, `--version-cmd`, `--helper`, `--retired`, `--certificate`, `--authority`), after `--pass --no-register`. An app that retires a file it used to install names it with `--retired`, and keeps no spec of its own for the removal ("The installer test") |
-| `RK_FULL_CHECK_UNIT` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's unit checks, make targets, run side by side with `RK_FULL_CHECK_APP`'s, each unless a gate's record says it passed on this clean tree ("Every check at once") |
-| `RK_FULL_CHECK_APP` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's app checks (its build and its own checks), make targets, run side by side with `RK_FULL_CHECK_UNIT`'s, as they are |
-| `RK_FULL_CHECK_INSTALL` | `make full-check` (`releasekit.mk`) | no (none) | a Makefile variable: the app's install test, make targets (`install-test`), run one at a time once every unit and app check passed, never after a failure. With none of the three set, `make full-check` is refused |
+| `RK_BUILDS_check`, `RK_TESTS_check`, and the same for `app-check` and each of `RK_MORE_GATES` | `make check` and the rest (`releasekit.mk`) | for the gate | Makefile variables: the gate's jobs, make targets, those that compile and then those that test, which have 300 s together with every other gate's in a full check. Refused from the shell or make's command line ("Every check at once") |
+| `RK_COUNTED_check`, and the same for the others | the same | no (none) | a Makefile variable: the programs of that gate whose tests must show up, by a line `NAME: N passed, M failed` or result files ("Builds, then tests on a clock") |
+| `RK_MORE_GATES` | `releasekit.mk` | no (none) | a Makefile variable, set above the `include`: the names of the app's gates beside `check` and `app-check`, each of which then has its two lists |
 | `RK_SWEEP_FOLDERS` | `make releasekit-sweep` (`releasekit.mk`) | for the sweep | a Makefile variable: the folders of the app's Swift, words, that the sweep reads for the shapes Swift miscompiles; with none the sweep fails. Never taken from the environment: set there, it is ignored, and counts as one of `RK_GATE_VARIABLES` ("Code Swift miscompiles") |
 | `RK_XCODE_APP` | `releasekit-xcode.mk` | for an app built with Xcode | a Makefile variable: the bundle's name, without `.app` ("An app built with Xcode") |
 | `RK_XCODE_SCHEME` | `releasekit-xcode.mk` | no (`RK_XCODE_APP`) | a Makefile variable: the app's scheme |

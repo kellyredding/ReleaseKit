@@ -20,6 +20,12 @@
 #       as RK_GATE_ENVIRONMENT). Either way it exits 0: what ran, ran. The
 #       record is trusted by commit, not by tree alone, when GATE or a target
 #       it covers is one RK_GATE_BY_COMMIT names (releasekit.mk exports it).
+#   gate-record --record GATE,GATE...|- GATE COVERED...
+#       --passed for a gate bin/full-check runs, whose jobs, COVERED, each passed, in a
+#       full check of the gates named first, or with "-" in a run of GATE alone: the
+#       same, from a process under make's recipe and not its last line, and exits 1
+#       where the record it should have written couldn't be: a run that ends well
+#       without one would be taken for recorded.
 #   gate-record --has TARGET
 #       Exits 0 when a record bin/package would trust says TARGET passed on
 #       this very tree: the tree clean, the record of TARGET or covering it,
@@ -46,7 +52,7 @@ rkgr_here="$(cd "${rkgr_here:-/}" && pwd -P)"
 rkgr_root="$(cd "$rkgr_here/../../.." && pwd -P)"
 
 rkgr_usage() {
-  echo "usage: gate-record --start, gate-record --why, gate-record --has TARGET, or gate-record --passed GATE [COVERED]..., as a make target's last line (RK_GATE_PASSED)" >&2
+  echo "usage: gate-record --start, gate-record --why, gate-record --has TARGET, or gate-record --passed GATE [COVERED]..., as a make target's last line (RK_GATE_PASSED), or --record from bin/full-check" >&2
   exit 2
 }
 
@@ -192,6 +198,8 @@ rkgr_core_why() {
   esac
 }
 
+# What it exits with where a record it should have written couldn't be.
+rkgr_missed=0
 case "${1:-}" in
   --start)
     [[ $# -eq 1 ]] || rkgr_usage
@@ -213,6 +221,12 @@ case "${1:-}" in
     rk_gate_trusted "$2" "$rkgr_start" "$(rk_gate_kit "$rkgr_here")" "$rkgr_toolchain" || exit 1
     exit 0 ;;
   --passed) shift ;;
+  --record)
+    [[ $# -ge 3 ]] || rkgr_usage
+    rkgr_missed=1
+    # shellcheck disable=SC2034 # rk_gate_write reads it
+    [[ "$2" == - ]] || rk_gate_held="${2//,/ }"
+    shift 2 ;;
   *) rkgr_usage ;;
 esac
 [[ $# -ge 1 ]] || rkgr_usage
@@ -240,11 +254,11 @@ fi
 rkgr_end="$(rk_gate_head "$rkgr_root")"
 if [[ "${rkgr_end#* }" != "${rkgr_start#* }" ]]; then
   echo "$rkgr_gate passed, but the tree changed while it ran, so it wasn't recorded for the tree it started on (commit ${rkgr_start:0:12})" >&2
-  exit 0
+  exit "$rkgr_missed"
 fi
 if ! rkgr_toolchain="$("$rkgr_root/bin/package" --toolchain 2>/dev/null)"; then
   echo "$rkgr_gate passed, but bin/package couldn't say this machine's toolchain, so it wasn't recorded" >&2
-  exit 0
+  exit "$rkgr_missed"
 fi
 # Trusted by commit when the gate, or a target it vouches for, reads more than
 # the tree, as the app's Makefile says (RK_GATE_BY_COMMIT).
@@ -256,6 +270,6 @@ for rkgr_word in "$rkgr_gate" "$@"; do
 done
 if ! rkgr_why="$(rk_gate_write "$rkgr_gate" "$rkgr_start" "$rkgr_by" "$(rk_gate_kit "$rkgr_here")" "$rkgr_toolchain" "$@" 2>&1)"; then
   echo "$rkgr_gate passed, but it wasn't recorded: $rkgr_why" >&2
-  exit 0
+  exit "$rkgr_missed"
 fi
 echo "$rkgr_gate passed on ${rkgr_start:0:12}: recorded, so its release won't run it again"

@@ -537,7 +537,7 @@ rkt_git -C "$taken" commit -qm "takes the sweep and the canaries"
 export PATH="$RKT_SWEEP_SHARED/compiler:$PATH"
 rkt_run "$taken" make check
 rkt_check "README's lines, taken as they are: make check passes, both having run" \
-  eval 'test "$rkt_status" = 0 && rkt_says "sweep: 2 Swift files hold neither shape" && rkt_says "canary: tuple shape: " && rkt_says "canary: var shape: "'
+  eval 'test "$rkt_status" = 0 && rkt_says "releasekit-sweep passed in " && rkt_says "releasekit-canary passed in " && rkt_says "full check: PASSED IN PART"'
 for target in releasekit-sweep releasekit-canary; do
   rkt_run "$taken" vendor/ReleaseKit/scripts/gate-record --has "$target"
   rkt_check "...and records $target as passed, so a package doesn't run it again" test "$rkt_status" = 0

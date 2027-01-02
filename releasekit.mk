@@ -4,20 +4,22 @@
 # line that ends each of the app's gates, and the target the cores ask before
 # they run one (releasekit-gate-why). The app's
 # Makefile includes it, wherever it likes, and sets what its installer test
-# expects, what its forwarder test runs, and what its full check runs:
+# expects, what its forwarder test runs, and what its checks are, the targets that
+# compile and then those that test what they made ("Every check at once"):
 #
 #   include vendor/ReleaseKit/releasekit.mk
 #   RK_INSTALL_TEST_ARGS = --expect .example-tool/bin/example-tool --version-cmd .local/bin/example-tool
 #   RK_FORWARDER_TEST_ARGS = --app "Example Tool" .build/release/example-tool
-#   RK_FULL_CHECK_UNIT = check
-#   RK_FULL_CHECK_APP = app-check
-#   RK_FULL_CHECK_INSTALL = install-test
+#   RK_BUILDS_check = tool-build specs-build
+#   RK_TESTS_check = lint specs-run releasekit-check wiring-check scripts-lint forwarder-test
 #
-# A gate its release runs ends with RK_GATE_PASSED, naming what it ran, so a
-# release of the same clean tree it passed on trusts it ("A gate's record"):
+# from which it makes `check`, and `app-check` the same way, and a gate of any other name
+# that RK_MORE_GATES, above the include, holds. A target of the app's own that its
+# package runs as a gate ends with RK_GATE_PASSED, naming what it ran, so a release of
+# the same clean tree it passed on trusts it, as it does those ("A gate's record"):
 #
-#   check: lint specs
-#   	@$(RK_GATE_PASSED) lint specs
+#   sweep: lint
+#   	@$(RK_GATE_PASSED) lint
 #
 # and the app names, once, every variable its gates read that the environment
 # could set to change what they run, so a run with one of them set there
@@ -82,13 +84,42 @@ releasekit-sweep:
 releasekit-canary:
 	@$(RK_MK_DIR)/scripts/canary
 
-# Every check the app names: its unit and app checks side by side, then its
-# install test once they all passed, then a line for each, inside the keychain
-# guard. Each runs as its Makefile says, as from a shell: make's options to this
-# make (-j's job server, -i, -k) reach none of them through MAKEFLAGS.
+# The app's gates, each made of two lists, RK_BUILDS_GATE and RK_TESTS_GATE: every
+# build, then every test, for 300 s at most (bin/two-stage). RK_COUNTED_GATE names
+# the programs whose tests must show up. Each job runs as its Makefile says, as from
+# a shell: make's options to this make reach none of them.
+# A rule's name is read where it stands, so the app names any other here first.
+RK_MK_GATES := $(strip check app-check $(filter-out check app-check,$(sort $(RK_MORE_GATES))))
+RK_MK_LISTS := $(foreach rk_mk_gate,$(RK_MK_GATES),$(addsuffix _$(rk_mk_gate),RK_BUILDS RK_TESTS RK_COUNTED))
+RK_MK_ALL_JOBS = $(strip $(RK_BUILDS_$(1)) $(RK_TESTS_$(1)))
+# What the lists' names are, whatever set them, read as a recipe runs. VAR is from
+# the Makefile when its $(origin) is "file" or "override". Anything else, -e's
+# "environment override" too, could pass a gate with half its jobs.
+# Usage: $(call RK_MK_SET_BY,ORIGIN%...,NAME...)
+RK_MK_SET_BY = $(strip $(foreach rk_mk_var,$(2),$(if $(filter $(1),$(origin $(rk_mk_var))),$(rk_mk_var))))
+# A list for a gate there is none of would be a check that never runs.
+RK_MK_STRAY = $(filter-out $(RK_MK_LISTS),$(call RK_MK_SET_BY,file override,$(filter RK_BUILDS_% RK_TESTS_% RK_COUNTED_%,$(.VARIABLES))))
+RK_MK_OLD = $(call RK_MK_SET_BY,file override,RK_FULL_CHECK_UNIT RK_FULL_CHECK_APP RK_FULL_CHECK_INSTALL)
+RK_MK_LIMITS = $(strip $(foreach rk_mk_var,RK_TEST_LIMIT RK_SCREEN_LIMIT,$(if $(filter-out undefined,$(origin $(rk_mk_var))),$(rk_mk_var))))
+RK_MK_OUTSIDE = $(call RK_MK_SET_BY,environment% command%,RK_MORE_GATES $(RK_MK_LISTS))
+RK_MK_LATE = $(filter-out $(RK_MK_GATES),$(RK_MORE_GATES))
+RK_MK_EMPTY = $(strip $(foreach rk_mk_gate,$(filter-out check app-check,$(RK_MK_GATES)),$(if $(call RK_MK_ALL_JOBS,$(rk_mk_gate)),,$(rk_mk_gate))))
+RK_MK_CHECKED = $(strip \
+  $(if $(RK_MK_LIMITS),$(error $(RK_MK_LIMITS) is set, and nothing changes the 300 s a check's tests have: take it out, or unset it)) \
+  $(if $(RK_MK_OLD),$(error $(RK_MK_OLD) does nothing now. Take it out of the Makefile: what it named goes in RK_BUILDS_ and RK_TESTS_ with the gate's name after, $(RK_MK_GATES), and install-test runs by itself)) \
+  $(if $(RK_MK_OUTSIDE),$(error $(RK_MK_OUTSIDE) is set outside the Makefile, which alone says what a gate runs: unset it)) \
+  $(if $(RK_MK_LATE),$(error RK_MORE_GATES is below the include of releasekit.mk, which makes each gate it names: put it above)) \
+  $(if $(RK_MK_STRAY),$(error $(RK_MK_STRAY) names no gate, so it would never run. There are $(RK_MK_GATES): name another in RK_MORE_GATES)) \
+  $(if $(RK_MK_EMPTY),$(error RK_MORE_GATES names $(RK_MK_EMPTY), with nothing to run. $(call RK_MK_ADD,$(firstword $(RK_MK_EMPTY))))))
+RK_MK_GIVEN = $(foreach rk_mk_gate,$(RK_MK_GATES),$(if $(call RK_MK_ALL_JOBS,$(rk_mk_gate)),--gate $(rk_mk_gate) \
+  --builds $(call RK_MK_QUOTED,$(RK_BUILDS_$(rk_mk_gate))) --tests $(call RK_MK_QUOTED,$(RK_TESTS_$(rk_mk_gate))) \
+  --counted $(call RK_MK_QUOTED,$(RK_COUNTED_$(rk_mk_gate)))))
+RK_MK_ADD = Add to the Makefile, with the app's own targets: RK_BUILDS_$(1) = each that compiles, and RK_TESTS_$(1) = each that tests
+
+# Every gate that has lists, and the install test, inside the keychain guard. Each
+# gate alone is below, with the other names an app might have for itself.
 full-check:
-	@env -u MAKEFLAGS -u MFLAGS $(RK_MK_DIR)/bin/keychain-list-guard $(RK_MK_DIR)/bin/full-check \
-	  --unit "$(RK_FULL_CHECK_UNIT)" --app "$(RK_FULL_CHECK_APP)" --install "$(RK_FULL_CHECK_INSTALL)"
+	@$(RK_MK_CHECKED)$(if $(strip $(RK_MK_GIVEN)),,$(error The app names nothing to check. $(call RK_MK_ADD,check)))$(RK_MK_DIR)/bin/keychain-list-guard $(RK_MK_DIR)/bin/full-check --install $(RK_MK_GIVEN)
 
 # Whether this machine's Xcode has the components the app's build needs, as
 # its bin/package names them (RK_XCODE_COMPONENTS), refused in bin/package's
@@ -162,7 +193,7 @@ override RK_GATE_ENVIRONMENT = $(if $(filter $(RK_MK_LINTING),$(.DEFAULT_GOAL)),
 endif
 export RK_GATE_ENVIRONMENT
 # The variables this make or one above it was given on its command line or in
-# MAKEFLAGS: make exports them, so full-check's checks still see them with
+# MAKEFLAGS: make exports them, so full-check's jobs still see them with
 # MAKEFLAGS off. Not in RK_GATE_ENVIRONMENT, which the sweep takes no folders from.
 override RK_GATE_GIVEN := $(sort $(RK_GATE_GIVEN) $(foreach rk_mk_var,$(.VARIABLES),$(if $(filter command,$(origin $(rk_mk_var))),$(rk_mk_var))))
 export RK_GATE_GIVEN
@@ -185,20 +216,27 @@ RK_GATE_HAS = $(RK_MK_DIR)/scripts/gate-record --has
 releasekit-gate-why:
 	+@$(RK_MK_DIR)/scripts/gate-record --why >"$${RK_GATE_WHY:-/dev/stdout}"
 
-# What each app once wrote for itself. Each is a :: rule, so make stops at an
-# app's own rule of the same name, wherever the include sits, where of two :
-# rules the later one wins with a warning.
+# What each app once wrote for itself, the gates above among it. Each is a :: rule,
+# so make stops at an app's own rule of the same name, wherever the include sits,
+# where of two : rules the later one wins with a warning.
 .PHONY: hooks wiring-check scripts-lint
 # make's own words for it ("both : and :: entries") name only the rule it read
 # last, so first a look at the text, which misses a name a variable holds. Plain
 # too: the pipe, and its /bin/sh, only once there is a line to name.
 ifeq ($(RK_MK_GATE_FIRST),yes)
-RK_MK_OWN := /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check|scripts-lint)( [^:=]*)?:([^=]|$$)' \
+RK_MK_NONE :=
+RK_MK_ALTERNATIVES := $(subst $(RK_MK_NONE) $(RK_MK_NONE),,$(RK_MK_GATES:%=|%))
+RK_MK_OWN := /usr/bin/grep -sHnoE '^([A-Za-z0-9_.-][^:=]* )?(hooks|wiring-check|scripts-lint$(RK_MK_ALTERNATIVES))( [^:=]*)?:([^=]|$$)' \
   /dev/null $(filter-out $(RK_MK_DIR)/releasekit.mk,$(MAKEFILE_LIST))
 ifneq ($(shell $(RK_MK_OWN)),)
-$(error ReleaseKit makes hooks, wiring-check and scripts-lint for every app. Delete the app's own, at $(shell $(RK_MK_OWN) | /usr/bin/cut -d : -f 1,2))
+$(error What an app's check ran goes in RK_BUILDS_check, each target that compiles, and RK_TESTS_check, each that tests, and so on for app-check and any other gate with lists. ReleaseKit makes those, hooks, wiring-check and scripts-lint for every app. Delete the app's own, at $(shell $(RK_MK_OWN) | /usr/bin/cut -d : -f 1,2))
 endif
 endif
+
+# A gate alone (RK_MK_GATES, above).
+.PHONY: $(RK_MK_GATES)
+$(RK_MK_GATES)::
+	@$(RK_MK_CHECKED)$(if $(call RK_MK_ALL_JOBS,$@),,$(error $@ names nothing to run. $(call RK_MK_ADD,$@)))$(RK_MK_DIR)/bin/full-check --only $@ $(RK_MK_GIVEN)
 
 hooks::
 	@$(RK_MK_DIR)/scripts/hooks-on

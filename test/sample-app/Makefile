@@ -1,10 +1,8 @@
-# sample-tool's gates. make check ends with ReleaseKit's record of it, so a
-# release of the commit it passed on runs neither it nor the syntax check it
+# sample-tool's one gate, make check, which ReleaseKit makes of this list and records,
+# so a release of the commit it passed on runs neither it nor the syntax check it
 # covers again (README.md, "A gate's record").
-.PHONY: check syntax
-
-check: syntax
-	@$(RK_GATE_PASSED) syntax
+.PHONY: syntax
+RK_TESTS_check = syntax
 
 # The sources, held to the compiler's warnings.
 syntax:

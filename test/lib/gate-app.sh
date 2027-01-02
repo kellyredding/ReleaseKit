@@ -8,6 +8,7 @@
 # Its bin/package says a toolchain, or nothing and 1 with RKT_NO_TOOLCHAIN set.
 # Packaging, as bin/install-test asks it, it says which of RKT_ASKED a record
 # spares there, and writes an archive of nothing, which its installer test passes.
+# Told to leave its own checks for later, it names RKT_LATER's.
 
 # DIR, a new folder: the app, its Makefile the shared file and then LINES,
 # committed. Usage: rkt_gate_app DIR LINE...
@@ -16,7 +17,7 @@ rkt_gate_app() {
   shift
   mkdir -p "$rkt_at/bin" "$rkt_kit/bin" "$rkt_kit/scripts" "$rkt_kit/test"
   command ln -s "$rkt_root"/scripts/* "$rkt_kit/scripts/"
-  command ln -s "$rkt_root/bin/full-check" "$rkt_root/bin/keychain-list-guard" "$rkt_root/bin/install-test" "$rkt_kit/bin/"
+  command ln -s "$rkt_root"/bin/{full-check,two-stage,test-limit,keychain-list-guard,install-test} "$rkt_kit/bin/"
   ln -s "$rkt_root/releasekit.mk" "$rkt_kit/releasekit.mk"
   ln -s /usr/bin/true "$rkt_kit/test/installer"
   printf '%s\n' v0.0.0 0123456789012345678901234567890123456789 >"$rkt_kit/VERSION"
@@ -26,6 +27,7 @@ rkt_gate_app() {
     'for gate in $RKT_ASKED; do' \
     '  if "${0%/*}/../vendor/ReleaseKit/scripts/gate-record" --has "$gate"; then echo "spared: $gate"; else echo "run: $gate"; fi' \
     'done' \
+    'if [ -n "$RK_INSTALL_TEST_GATES_LATER" ]; then for gate in $RKT_LATER; do echo "$gate"; done >"$RK_INSTALL_TEST_GATES_LATER"; fi' \
     'mkdir -p "$5" && : >"$5/example.tar.gz"' >"$rkt_at/bin/package"
   chmod +x "$rkt_at/bin/package"
   # dash, or make starts /bin/sh, its own, for a line, which can take seconds.

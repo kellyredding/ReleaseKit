@@ -6,11 +6,12 @@
 # an app's landing script for rk_gate_say_land_trusted. Every name here
 # starts with rk_gate_ or rkg_, its locals' too.
 #
-# A record is one file,
-# ~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE, this user's alone,
-# holding:
+# A record is one file, this user's alone, in
+# ~/Library/Caches/ReleaseKit/gate-records/trees/TREE: GATE+full where a full check
+# wrote it, and GATE where the gate was run by itself, so neither is written over the
+# other's place. A full check's, which vouches for more, takes the other away. Holding:
 #
-#   ReleaseKit gate record 2
+#   ReleaseKit gate record 3
 #   gate GATE
 #   tree TREE                the clean tree's id the gate ran on (HEAD^{tree})
 #   commit COMMIT            the full commit it ran on
@@ -18,6 +19,8 @@
 #                            than the tree (RK_GATE_BY_COMMIT), or a check
 #                            inside the build (rk_gate_check)
 #   kit TAG COMMIT           vendor/ReleaseKit/VERSION's two lines
+#   written by a full check of GATE...    every gate the app has lists for, or
+#                            "written by the gate alone"
 #   covers TARGET...         the targets the gate ran, which it vouches for too
 #   passed SECONDS           when it passed, seconds since the epoch
 #   toolchain
@@ -25,8 +28,10 @@
 #
 # It is trusted only when its tree is the clean tree's (and its commit
 # HEAD's, when trusted by commit), its kit and toolchain this machine's now,
-# and it and every folder of the store are this user's alone. Folders of
-# commits, where records before format 2 went, are never read, and go with
+# and it and every folder of the store are this user's alone. Either kind will do for
+# a package or a release. A full check trusts only what a full check wrote, or each
+# gate run by itself would have its own 300 s, and the whole never be held to it.
+# Folders of commits, where records before format 2 went, are never read, and go with
 # the 30-day sweep.
 
 # The store, under HOME: per user, outside every checkout.
@@ -127,12 +132,13 @@ rk_gate_private() {
   (( (8#$rkg_mode & 8#022) == 0 ))
 }
 
-# Usage: rk_gate_trusted TARGET HEAD KIT TOOLCHAIN [SINCE]
+# Usage: rk_gate_trusted TARGET HEAD KIT TOOLCHAIN [SINCE [full]]
 # 0 when a record for HEAD's tree ("COMMIT TREE", as rk_gate_head gives it),
 # and for its commit too when the record is trusted by commit, written by this
 # KIT with this TOOLCHAIN, no earlier than SINCE (seconds since the epoch, 0
 # by default), is of TARGET or covers it, leaving the commit it passed on in
-# rk_gate_trusted_commit; 1 otherwise, saying nothing.
+# rk_gate_trusted_commit; 1 otherwise, saying nothing. With full, only one a full check
+# wrote.
 rk_gate_trusted_commit=""
 rk_gate_trusted() {
   local rkg_target="$1" rkg_head="$2" rkg_kit="$3" rkg_toolchain="$4" rkg_since="${5:-0}"
@@ -147,7 +153,7 @@ rk_gate_trusted() {
   done
   for rkg_file in "$rkg_dir"/*; do
     if [[ -f "$rkg_file" ]] && rk_gate_private "$rkg_file" \
-       && rkg_holds "$rkg_file" "$rkg_target" "$rkg_head" "$rkg_kit" "$rkg_toolchain" "$rkg_since"; then
+       && rkg_holds "$rkg_file" "$rkg_target" "$rkg_head" "$rkg_kit" "$rkg_toolchain" "$rkg_since" "${6:-}"; then
       return 0
     fi
   done
@@ -183,15 +189,21 @@ rk_gate_said_trusted() {
   done
 }
 
-# Usage: rkg_holds FILE TARGET HEAD KIT TOOLCHAIN SINCE
+# Usage: rkg_holds FILE TARGET HEAD KIT TOOLCHAIN SINCE KIND
 rkg_holds() {
-  local rkg_gate="${1##*/}" rkg_lines=() rkg_line rkg_covers rkg_passed rkg_commit
+  local rkg_name="${1##*/}" rkg_gate rkg_lines=() rkg_line rkg_covers rkg_passed rkg_commit
+  rkg_gate="${rkg_name%+full}"
   rk_gate_name "$rkg_gate" || return 1
+  [[ -z "$7" || "$rkg_name" == *+full ]] || return 1
   while IFS= read -r rkg_line || [[ -n "$rkg_line" ]]; do rkg_lines+=("$rkg_line"); done <"$1" || return 1
-  (( ${#rkg_lines[@]} >= 9 )) || return 1
-  [[ "${rkg_lines[0]}" == "ReleaseKit gate record 2" && "${rkg_lines[1]}" == "gate $rkg_gate" \
+  (( ${#rkg_lines[@]} >= 10 )) || return 1
+  [[ "${rkg_lines[0]}" == "ReleaseKit gate record 3" && "${rkg_lines[1]}" == "gate $rkg_gate" \
      && "${rkg_lines[2]}" == "tree ${3#* }" && "${rkg_lines[5]}" == "kit $4" \
-     && "${rkg_lines[6]}" == "covers"* && "${rkg_lines[8]}" == toolchain ]] || return 1
+     && "${rkg_lines[7]}" == "covers"* && "${rkg_lines[9]}" == toolchain ]] || return 1
+  case "$rkg_name ${rkg_lines[6]}" in
+    *"+full written by a full check of "?* | "$rkg_gate written by the gate alone") ;;
+    *) return 1 ;;
+  esac
   [[ "${rkg_lines[3]}" =~ ^commit\ ([0-9a-f]{40})$ ]] || return 1
   rkg_commit="${BASH_REMATCH[1]}"
   case "${rkg_lines[4]}" in
@@ -199,11 +211,11 @@ rkg_holds() {
     "trusted by commit") [[ "$rkg_commit" == "${3%% *}" ]] || return 1 ;;
     *) return 1 ;;
   esac
-  [[ "${rkg_lines[7]}" =~ ^passed\ ([0-9]+)$ ]] || return 1
+  [[ "${rkg_lines[8]}" =~ ^passed\ ([0-9]+)$ ]] || return 1
   rkg_passed="${BASH_REMATCH[1]}"
   (( 10#$rkg_passed >= 10#$6 )) || return 1
-  [[ "$(printf '%s\n' "${rkg_lines[@]:9}")" == "$5" ]] || return 1
-  rkg_covers=" ${rkg_lines[6]#covers} "
+  [[ "$(printf '%s\n' "${rkg_lines[@]:10}")" == "$5" ]] || return 1
+  rkg_covers=" ${rkg_lines[7]#covers} "
   [[ "$2" == "$rkg_gate" || "$rkg_covers" == *" $2 "* ]] || return 1
   # shellcheck disable=SC2034 # read by the caller of rk_gate_trusted
   rk_gate_trusted_commit="$rkg_commit"
@@ -211,11 +223,15 @@ rkg_holds() {
 
 # Usage: rk_gate_write GATE HEAD BY KIT TOOLCHAIN [COVERED]...
 # Writes GATE's record for HEAD ("COMMIT TREE"), trusted BY "tree" or
-# "commit", by rename, in folders made this user's alone; folders of trees,
+# "commit", as a full check's of each of rk_gate_held, or with none there as the
+# gate's alone, by rename, in folders made this user's alone; folders of trees,
 # or of commits from before, untouched for 30 days go. 1, saying why on
 # stderr, when the store isn't this user's alone or can't be written.
+rk_gate_held=""
 rk_gate_write() {
   local rkg_gate="$1" rkg_head="$2" rkg_by="$3" rkg_kit="$4" rkg_toolchain="$5" rkg_store rkg_dir rkg_tmp rkg_word
+  local rkg_file="$1" rkg_wrote="the gate alone"
+  [[ -z "$rk_gate_held" ]] || rkg_file+="+full" rkg_wrote="a full check of $rk_gate_held"
   shift 5
   rk_gate_is_head "$rkg_head" && [[ "$rkg_by" == tree || "$rkg_by" == commit ]] \
     || { echo "rk_gate_write takes a clean HEAD and tree or commit, not '$rkg_head' '$rkg_by'" >&2; return 1; }
@@ -228,16 +244,17 @@ rk_gate_write() {
   done
   rkg_tmp="$(mktemp "$rkg_dir/.$rkg_gate.XXXXXX")" || { echo "couldn't write in $rkg_dir" >&2; return 1; }
   if ! {
-    printf '%s\n' "ReleaseKit gate record 2" "gate $rkg_gate" "tree ${rkg_head#* }" "commit ${rkg_head%% *}" \
-      "trusted by $rkg_by" "kit $rkg_kit"
+    printf '%s\n' "ReleaseKit gate record 3" "gate $rkg_gate" "tree ${rkg_head#* }" "commit ${rkg_head%% *}" \
+      "trusted by $rkg_by" "kit $rkg_kit" "written by $rkg_wrote"
     printf 'covers %s\n' "$*"
     printf 'passed %s\n' "$(date +%s)"
     printf 'toolchain\n%s\n' "$rkg_toolchain"
-  } >"$rkg_tmp" || ! chmod 600 "$rkg_tmp" || ! mv -f "$rkg_tmp" "$rkg_dir/$rkg_gate"; then
+  } >"$rkg_tmp" || ! chmod 600 "$rkg_tmp" || ! mv -f "$rkg_tmp" "$rkg_dir/$rkg_file"; then
     rm -f "${rkg_tmp:?}"
-    echo "couldn't write $rkg_dir/$rkg_gate" >&2
+    echo "couldn't write $rkg_dir/$rkg_file" >&2
     return 1
   fi
+  [[ "$rkg_file" == "$rkg_gate" || ! -e "$rkg_dir/$rkg_gate" ]] || rm -f "${rkg_dir:?}/${rkg_gate:?}"
   touch "$rkg_dir"
   find "${rkg_dir%/*}" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
   find "$rkg_store" -mindepth 1 -maxdepth 1 -type d ! -name trees -mtime +30 -exec rm -rf {} + 2>/dev/null || true

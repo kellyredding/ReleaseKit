@@ -826,7 +826,7 @@ says how in its README commit.
   the top-level make's own command line (`ps`), found as the `MAKELEVEL`-th
   make up the chain of parents, and a chain that doesn't reach it records
   nothing. A variable a shell's own `MAKEFLAGS` holds is on no command line, and
-  `full-check` takes `MAKEFLAGS` off its checks while make still exports the
+  `full-check`'s jobs run without `MAKEFLAGS` while make still exports the
   variable to them, so each make hands on the names it was given
   (`RK_GATE_GIVEN`). They stay out of `RK_GATE_ENVIRONMENT`, since the sweep takes
   its folders from a command line but never from the environment. Both lists are
@@ -942,21 +942,24 @@ says how in its README commit.
   `bin/package` for a run inside `rk_after_build`, or `rk_build` in one that
   still builds there, is saved first and put back inside the `build` job and
   after the run. `bin/release` does the same around its gates' run.
-- `bin/full-check` writes no record and skips nothing a record doesn't
-  cover: it trusts a check's record as `gate-record --has` does, the kit and
-  the toolchain read once and the commit and tree read again before each stage, and
-  each check it runs records itself through its own last line, under the
-  top-level make's `RK_GATE_START`. `releasekit.mk` runs it with `MAKEFLAGS`
-  and `MFLAGS` unset: MEASURED (GNU Make 3.81), a make a recipe starts
-  without `$(MAKE)`, as the runner does, still inherits `-i`, and `-j`'s job
-  server and an unlimited `-j`, through them, so `make -i full-check` would
-  pass a failing check. `-i` and the rest on that top-level make's own
-  command line still keep each check from recording (`gate-record`'s read of
-  it). The install test runs only after `rk_side_by_side` returned with every
-  unit and app check passed, never as a job beside them: its package builds
-  where they build. `test/full-check-spec` proves the order without a clock:
-  its checks wait to see each other start, and its install test notes how
-  many had ended when it began.
+- `bin/full-check` becomes `bin/two-stage` by `exec`, having made no file, so it has
+  nothing to clean up and no signal of the run's to hand on. `two-stage` calls it back
+  (`--passed`, `full-check --record`) before it prints its lines, so that how the run
+  ended stays the last thing said. What passed is the runner's own answer, written by
+  the side that ran the tests once it has one for every job, never the status beside a
+  job's log, which a job that answers a stop with 0 writes too.
+- A run stopped at its limit records nothing, not even a gate whose every job had
+  passed: run twice, each run would vouch for a half, and the whole be over its 300 s.
+  For the same reason `bin/full-check` trusts only a record a full check wrote.
+- An answer read through a `$(…)` is never taken for a pass when it is empty: MEASURED
+  (`/bin/bash` 3.2), a bash with no pipe to open for one gives nothing and goes on. So
+  what a job's tests came to always holds a line, what the counted ones showed ends with
+  one, and the two calls that write a record say how they went to a file.
+- The lists are read by the make that runs the gate, so what that make was told may have
+  changed them (`-e`, a variable), though no job of the run sees it: `two-stage` takes
+  `MAKEFLAGS` off. So `bin/full-check` asks `gate-record --why` while `MAKEFLAGS` still
+  says, and then records nothing. `releasekit.mk` refuses a list whose `$(origin)` isn't
+  the Makefile.
 - `bin/spec-split` runs Crystal's tools, and only an app that runs it needs
   them: an app with none never does. Of the kit's own specs,
   `test/forwarder-crystal-spec` alone needs Crystal, and fails without it, since

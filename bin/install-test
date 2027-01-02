@@ -81,6 +81,10 @@ rkit_real="$(rkit_real_home)"
 rkit_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-test.XXXXXX")"
 # shellcheck disable=SC2016 # expanded as it ends
 rk_on_exit 'rm -rf "${rkit_tmp:?}"; rk_sandbox_guard'
+# Stopped, as at a check's limit, bash would end without that and leave the sandbox.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 rk_sandbox_home "$rkit_tmp/home"
 # The kit's test marker, as every harness sets it: an install under it goes
 # only into a sandboxed HOME, which this is.
@@ -104,7 +108,7 @@ if [[ -z "$rkit_archive" ]]; then
       mkdir -p "${rkit_to%/*/*/*/*}"
       for rkit_dir in "${rkit_to%/*/*/*}" "${rkit_to%/*/*}" "${rkit_to%/*}" "$rkit_to"; do mkdir -m 700 "$rkit_dir"; done
       for rkit_record in "$rkit_from"/*; do
-        if [[ -f "$rkit_record" ]] && rk_gate_name "${rkit_record##*/}" && rk_gate_private "$rkit_record"; then
+        if [[ -f "$rkit_record" ]] && rkit_name="${rkit_record##*/}" && rk_gate_name "${rkit_name%+full}" && rk_gate_private "$rkit_record"; then
           cp -p "$rkit_record" "$rkit_to/"
         fi
       done

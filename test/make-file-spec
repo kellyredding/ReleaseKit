@@ -290,7 +290,7 @@ line_of() {
     [[ "$line" != "$1"* ]] || { echo "$n"; return; }
   done <"$app/Makefile"
 }
-kit_names=(hooks wiring-check scripts-lint)
+kit_names=(hooks wiring-check scripts-lint check)
 for taken in "${kit_names[@]}"; do
   for place in top middle end; do
     makefile "$place" "# $taken: the app's own" '.PHONY: first '"$taken" 'first:;@echo first' "other $taken:" '	@echo "the app'"'"'s own ran"'
@@ -538,7 +538,7 @@ missing="shellcheck is missing, and this app's checks need it. Run: brew install
 # Usage: lint_makefile FIRST: FIRST above the include, where one is given, then the app's targets.
 lint_makefile() {
   printf '%s\n' ${1:+"$1"} 'include vendor/ReleaseKit/releasekit.mk' \
-    "${2:-check}: slow scripts-lint" 'slow:;@echo "slow ran"' 'build:;@echo "built"' >"$lint/Makefile"
+    "RK_TESTS_${2:-check} = slow scripts-lint" 'slow:;@echo "slow ran"' 'build:;@echo "built"' >"$lint/Makefile"
 }
 lint_makefile
 for goal in check full-check scripts-lint "build check"; do
@@ -547,12 +547,10 @@ for goal in check full-check scripts-lint "build check"; do
   rkt_check "no shellcheck, make $goal: fails at once, saying how to get it" \
     eval 'failed && rkt_says "$missing" && rkt_not_says "slow ran" && rkt_not_says "built"'
 done
-rkt_run "$lint" env PATH="$system" /usr/bin/make
-rkt_check "...make alone, where that is check, the include at the top: the same" eval 'failed && rkt_says "$missing" && rkt_not_says "slow ran"'
 lint_makefile '.DEFAULT_GOAL := check'
 rkt_run "$lint" env PATH="$system" /usr/bin/make
 rkt_check "...and below where it is named: the same" eval 'failed && rkt_says "$missing" && rkt_not_says "slow ran"'
-lint_makefile '' build-all
+lint_makefile '' app-check
 for goal in build hooks slow releasekit-gate-why; do
   rkt_run "$lint" env PATH="$system" /usr/bin/make "$goal"
   rkt_check "...make $goal: never asked for it" rkt_not_says "shellcheck"

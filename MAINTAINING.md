@@ -588,6 +588,20 @@ says how in its README commit.
   file's copies, as `rki_rotate` needs. The former name is only ever compared,
   never fetched from, and the value is set with `sed` and read back with `plutil`,
   whose own `-replace` would set the manifest out as no reader here expects it.
+- An archive's list of its files (`files.sha256`) is written by `FileList` and read by
+  installers of other releases, a newer one on the default branch and an older one
+  kept for the way back, so its name, its signature's and each line's form never
+  change meaning. The installer makes the same lines of what it unpacked and holds
+  the two to each other, sorted by their bytes, rather than `shasum -c`, which says
+  nothing of a file the list leaves out, or of a link. MEASURED (macOS 26.6):
+  `codesign --detached` signs a plain file into another, with a real identity as
+  ad hoc, and verifies it with `/usr/bin/codesign` alone, no developer tools; a byte
+  changed, added or taken fails, and a signature in the file's own attributes is
+  never read beside one that is named. `tar` gives a letter with an accent back as
+  two characters, whatever went in, so the list names it so.
+- It is made before the signing, so that the one signing, and one approval, covers
+  it too. Its first line names the app, the version and the commit, as the manifest
+  does, and an installer holds the two to each other.
 - `releasekit-update`'s guard on a test's update (`TestUpdateGuard`) knows a
   test without the test's help, since the update that once replaced an
   installed app ran from a spec with the real `HOME` and no marker: it takes

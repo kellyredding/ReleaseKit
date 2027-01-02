@@ -84,6 +84,21 @@ final class SigningTests: ToolsTestCase {
         }
     }
 
+    /// An archive's list is signed in the same signing, last, into a file of its own, and held to the pin as the rest.
+    func testAListWithWhatItSigns() throws {
+        let list = try made.write("\(made.folder)/app/files.sha256", "a list"), signature = "\(list).signature"
+        XCTAssertEqual(try made.sign([tool], list: (list, signature)), 0, made.said)
+        XCTAssertEqual(made.signed.map(\.path), [tool, list])
+        XCTAssertEqual(Array(made.signed[1].words.dropFirst(4)), ["--identifier", "com.example.sample-tool.files.sha256", "--sign", MadeSigning.pin, "--timestamp=none", "--detached", signature, list])
+        XCTAssertEqual(made.did.filter { ["rkse_obtain", "codesign", "extract"].contains($0) }, ["rkse_obtain", "codesign", "codesign", "extract", "extract"])
+        XCTAssertTrue(made.given.contains(signature))
+        clean()
+        made.signs = { $0 == list ? "another's" : "the release's" }
+        XCTAssertEqual(try made.sign([tool], list: (list, signature)), 1)
+        XCTAssertEqual(made.said, "sign.sh: files.sha256 is signed by certificate \(MadeSigning.other), not the pinned \(MadeSigning.pin)\n")
+        clean()
+    }
+
     /// security takes a path that isn't whole for one in the account's own folder of keychains.
     func testAFolderForTemporaryFilesThatIsNoWholePath() throws {
         let here = FileManager.default.currentDirectoryPath

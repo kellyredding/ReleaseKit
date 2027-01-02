@@ -37,7 +37,11 @@
 #                  as RK_RELEASE_SHA1, and the installer never reads the file
 #   RK_INSTALLED_PATHS  paths in the archive folder, as RK_STAGED_PATHS staged
 #                  them, installed at the same path under RK_ROOT_DIR, never
-#                  writable by group or others (default: none)
+#                  writable by group or others, each file as the archive's
+#                  files.sha256 lists it (default: none)
+#   RK_EARLIER_ARCHIVES  with a pin of its own and RK_INSTALLED_PATHS, the
+#                  SHA-256s, words, of the archives it still installs that
+#                  were made before archives had a files.sha256 (default: none)
 #   RK_RETIRED_PATHS  paths under RK_ROOT_DIR an older install left and this
 #                  one no longer installs (a script under lib/, a binary of
 #                  bin/ the app dropped): each removed before rk_before_record,
@@ -210,6 +214,10 @@ read -r -a rki_former <<<"${RK_FORMER_REPOS:-}"
 for rki_p in ${rki_former[@]+"${rki_former[@]}"}; do
   [[ "$rki_p" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && "$rki_p" != "$RK_REPO" ]] \
     || rk_die "RK_FORMER_REPOS takes the names RK_REPO had before, each OWNER/NAME, not $rki_p"
+done
+IFS=$' \t\n' read -r -d '' -a rki_earlier <<<"${RK_EARLIER_ARCHIVES:-}" || true
+for rki_p in ${rki_earlier[@]+"${rki_earlier[@]}"}; do
+  [[ "$rki_p" =~ ^[0-9a-f]{64}$ ]] || rk_die "RK_EARLIER_ARCHIVES takes archives' SHA-256s, each 64 digits of 0-9 and a-f, not $rki_p"
 done
 # bin/assemble writes the certificate's SHA-1 in; the file itself is never
 # read here, where it would be whatever sits in the folder this runs from.
@@ -685,32 +693,99 @@ fi
 rki_pin="${RK_RELEASE_SHA1:-$rki_recorded_pin}"
 rki_pin_said="the pinned $rki_pin"
 [[ -n "${RK_RELEASE_SHA1:-}" ]] || rki_pin_said="the one its manifest records, $rki_pin"
+# Each signature's certificate goes into a folder of its own number.
+rki_n=0
+# Ends the install unless CODE's signature holds to the pin: its own, or for a plain
+# file the one SIGNATURE, a file beside it, holds. Both by their paths in the archive.
+# Usage: rki_hold CODE [SIGNATURE]
+rki_hold() {
+  local rki_code="$1" rki_deep=() rki_of=("$rki_pkg/$1") rki_shown rki_sha1 rki_c
+  [[ $# == 1 ]] || rki_of=(--detached "$rki_pkg/$2" "$rki_pkg/$1")
+  [[ "$rki_code" != *.app ]] || rki_deep=(--deep)
+  rki_n=$((rki_n + 1))
+  codesign --verify ${rki_deep[@]+"${rki_deep[@]}"} --strict "${rki_of[@]}" </dev/null >/dev/null 2>&1 \
+    || rk_die "$rki_code in $RK_ASSET does not verify; nothing was installed"
+  if [[ -n "${RK_IDENTITY:-}" && -n "${RK_RELEASE_SHA1:-}" ]]; then
+    rki_shown="$(codesign -dv --verbose=2 "${rki_of[@]}" </dev/null 2>&1 || true)"
+    [[ "$rki_shown" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] \
+      || rk_die "$rki_code in $RK_ASSET is not signed by $RK_IDENTITY; nothing was installed"
+  fi
+  mkdir "$rki_work/certificates/$rki_n" || rk_die "no certificate could be read from $rki_code in $RK_ASSET; nothing was installed"
+  codesign -d --extract-certificates="$rki_work/certificates/$rki_n/cert" "${rki_of[@]}" </dev/null >/dev/null 2>&1 || true
+  rki_sha1="unreadable (signed ad hoc?)"
+  if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then
+    rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0")"
+    rki_sha1="${rki_sha1%% *}"
+    for rki_c in aA bB cC dD eE fF; do rki_sha1="${rki_sha1//${rki_c%?}/${rki_c#?}}"; done
+  fi
+  [[ "$rki_sha1" == "$rki_pin" ]] \
+    || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
+}
 if [[ -n "$rki_pin" ]]; then
-  rki_n=0
-  rki_signed=("${rki_binaries[@]/#/bin/}")
-  for rki_h in ${rki_helpers[@]+"${rki_helpers[@]}"}; do rki_signed+=("bin/$rki_h"); done
-  for rki_code in "${rki_signed[@]}" ${rki_bundles[@]+"${rki_bundles[@]}"}; do
-    rki_n=$((rki_n + 1))
-    rki_deep=()
-    [[ "$rki_code" == bin/* ]] || rki_deep=(--deep)
-    codesign --verify ${rki_deep[@]+"${rki_deep[@]}"} --strict "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 \
-      || rk_die "$rki_code in $RK_ASSET does not verify; nothing was installed"
-    if [[ -n "${RK_IDENTITY:-}" && -n "${RK_RELEASE_SHA1:-}" ]]; then
-      rki_shown="$(codesign -dv --verbose=2 "$rki_pkg/$rki_code" </dev/null 2>&1 || true)"
-      [[ "$rki_shown" == *$'\n'"Authority=$RK_IDENTITY"$'\n'* ]] \
-        || rk_die "$rki_code in $RK_ASSET is not signed by $RK_IDENTITY; nothing was installed"
-    fi
-    mkdir "$rki_work/certificates/$rki_n" || rk_die "no certificate could be read from $rki_code in $RK_ASSET; nothing was installed"
-    codesign -d --extract-certificates="$rki_work/certificates/$rki_n/cert" "$rki_pkg/$rki_code" </dev/null >/dev/null 2>&1 || true
-    rki_sha1="unreadable (signed ad hoc?)"
-    if [[ -s "$rki_work/certificates/$rki_n/cert0" ]]; then
-      rki_sha1="$(shasum -a 1 "$rki_work/certificates/$rki_n/cert0")"
-      rki_sha1="${rki_sha1%% *}"
-      for rki_c in aA bB cC dD eE fF; do rki_sha1="${rki_sha1//${rki_c%?}/${rki_c#?}}"; done
-    fi
-    [[ "$rki_sha1" == "$rki_pin" ]] \
-      || rk_die "$rki_code in $RK_ASSET is signed by a certificate whose SHA-1 is $rki_sha1, not $rki_pin_said; nothing was installed"
+  for rki_b in "${rki_binaries[@]}" ${rki_helpers[@]+"${rki_helpers[@]}"}; do rki_hold "bin/$rki_b"; done
+  for rki_a in ${rki_bundles[@]+"${rki_bundles[@]}"}; do rki_hold "$rki_a"; done
+fi
+
+# The archive lists its files in files.sha256, which is signed as its programs are
+# (bin/package writes it, FileList.swift): what is at a path of RK_INSTALLED_PATHS is
+# installed as the list has it.
+# Each path of RK_INSTALLED_PATHS the archive holds.
+rki_held=()
+for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
+  if [[ -e "$rki_pkg/$rki_p" || -L "$rki_pkg/$rki_p" ]]; then rki_held+=("./$rki_p"); fi
+done
+# The list's lines for what is at those paths, made here, in the order of their bytes.
+# Usage: rki_lines_there
+rki_lines_there() (
+  LC_ALL=C
+  (( ${#rki_held[@]} > 0 )) || exit 0
+  cd "$rki_pkg" || exit 1
+  {
+    find "${rki_held[@]}" -type f -print0 | xargs -0 shasum -a 256 || exit 1
+    find "${rki_held[@]}" ! -type f ! -type d -print0 | while IFS= read -r -d '' rki_f; do
+      if [[ ! -L "$rki_f" ]]; then printf 'other  %s\n' "$rki_f"; continue; fi
+      rki_to="$(readlink -n "$rki_f" && echo .)" || exit 1
+      printf 'link  %s -> %s\n' "$rki_f" "${rki_to%.}"
+    done || exit 1
+  } | sort -u
+)
+# The list's own lines for what RK_INSTALLED_PATHS names, in that order.
+# Usage: rki_lines_listed
+rki_lines_listed() (
+  LC_ALL=C
+  while IFS= read -r rki_line; do
+    rki_f="${rki_line#*  }"
+    if [[ "$rki_line" == "link  "* ]]; then rki_f="${rki_f%% -> *}"; fi
+    for rki_p in ${rki_paths[@]+"${rki_paths[@]}"}; do
+      if [[ "$rki_f" == "./$rki_p" || "$rki_f" == "./$rki_p/"* ]]; then printf '%s\n' "$rki_line"; fi
+    done
+  done <"$rki_pkg/files.sha256" | sort -u
+)
+if [[ -e "$rki_pkg/files.sha256" || -L "$rki_pkg/files.sha256" ]]; then
+  for rki_f in files.sha256 files.sha256.signature; do
+    [[ -f "$rki_pkg/$rki_f" && ! -L "$rki_pkg/$rki_f" ]] || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no $rki_f)"
   done
+  [[ -z "$rki_pin" ]] || rki_hold files.sha256 files.sha256.signature
+  IFS= read -r rki_line <"$rki_pkg/files.sha256" || rki_line=""
+  [[ "$rki_line" == "files of $RK_TOOL $(rki_manifest_field version "$rki_pkg/manifest.json") ($(rki_manifest_field commit "$rki_pkg/manifest.json"))" ]] \
+    || rk_die "$RK_ASSET's files.sha256 is another build's; nothing was installed"
+  # Nothing is reached through a folder that is a link.
+  for rki_p in ${rki_held[@]+"${rki_held[@]}"}; do
+    rki_above "$rki_p"
+    while [[ "$rki_up" != . ]]; do
+      [[ ! -L "$rki_pkg/$rki_up" ]] || rk_die "what $RK_ASSET holds isn't what its files.sha256 lists; nothing was installed"
+      rki_above "$rki_up"
+    done
+  done
+  rki_there="$(rki_lines_there && echo .)" && rki_lists="$(rki_lines_listed && echo .)" && [[ "$rki_there" == *. && "$rki_lists" == *. ]] \
+    || rk_die "what $RK_ASSET holds couldn't be read; nothing was installed"
+  [[ "$rki_there" == "$rki_lists" ]] || rk_die "what $RK_ASSET holds isn't what its files.sha256 lists; nothing was installed"
+elif [[ -n "${RK_RELEASE_SHA1:-}" ]] && (( ${#rki_held[@]} > 0 )); then
+  # One made before archives had a list is known by its checksum, which this installer names.
+  rki_sum="$(shasum -a 256 "$rki_work/$RK_ASSET")"
+  rki_sum="${rki_sum%% *}"
+  [[ "$rki_sum" =~ ^[0-9a-f]{64}$ && " ${rki_earlier[*]-} " == *" $rki_sum "* ]] \
+    || rk_die "$RK_ASSET is not a release archive of $RK_DISPLAY_NAME (no files.sha256, and RK_EARLIER_ARCHIVES doesn't name it)"
 fi
 
 # An archive's update settings are this app's own: of its repository, by the name it

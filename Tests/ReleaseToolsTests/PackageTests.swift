@@ -74,7 +74,7 @@ final class PackageTests: ToolsTestCase {
 
     func testTheSettingsItRefuses() throws {
         for name in needed.keys { says(2, "the app sets no \(name)") { try self.settings([name: ""]) } }
-        let staged = "RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json or a bundle), not "
+        let staged = "RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json, files.sha256, its signature or a bundle), not "
         let update = ["RK_HELPERS": "releasekit-update", "RK_REPO": "example/sample", "RK_UPDATE_INSTALLS": "Updates it."]
         for (more, words) in [
             (["RK_MIN_MACOS": "15.1"], "RK_MIN_MACOS takes a whole major version, such as 15, not '15.1'"),
@@ -100,7 +100,7 @@ final class PackageTests: ToolsTestCase {
             (update.merging(["RK_UPDATE_INSTALLS": "a\u{7F}"]) { $1 }, "RK_UPDATE_INSTALLS holds a control character other than a newline"),
             (update.merging(["RK_MIN_MACOS": "13"]) { $1 }, "releasekit-update runs on macOS 14 or later, but RK_MIN_MACOS is 13"),
         ] { says(2, words) { try self.settings(more) } }
-        for word in ["a", "=b", "a=", "a=/b", "a=b/../c", "a=bin", "a=bin/x", "a=VERSION", "a=manifest.json", "a=X.app", "a=X.app/y"] { says(2, staged + "'\(word)'") { try self.settings(["RK_STAGED_PATHS": word]) } }
+        for word in ["a", "=b", "a=", "a=/b", "a=b/../c", "a=bin", "a=bin/x", "a=VERSION", "a=manifest.json", "a=files.sha256", "a=files.sha256.signature", "a=X.app", "a=X.app/y"] { says(2, staged + "'\(word)'") { try self.settings(["RK_STAGED_PATHS": word]) } }
         says(2, "the app defines no rk_build") { try self.settings(defines: []) }
         says(2, "the app's checks before signing are make targets now, which bin/package runs beside the build.\n    name them in RK_PACKAGE_GATES and remove rk_checks (README.md, \"A gate's record\")") { try self.settings(defines: ["rk_build", "rk_checks"]) }
         let machine = try settings(["RK_BUILD_MIN_MACOS": "26", "RK_DISPLAY_NAME": "Sample"])

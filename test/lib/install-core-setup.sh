@@ -105,6 +105,26 @@ full_archive() {
   (cd "$dir/stage" && COPYFILE_DISABLE=1 tar -czf "$dir/example-tool-darwin-arm64.tar.gz" example-tool)
 }
 
+# Gives full_archive's DIR the list bin/package writes of its other files, signed ad
+# hoc, and archives it again. Usage: listed DIR [COMMIT]
+listed() {
+  local dir="$1" pkg="$1/stage/example-tool" f
+  rm -f "${pkg:?}/files.sha256" "${pkg:?}/files.sha256.signature"
+  (
+    cd "$pkg" || exit 1
+    echo "files of example-tool 0.0.2 (${2:-0123456789ac})"
+    find . \( -path ./bin -o -path './*.app' -o -path ./manifest.json -o -path ./files.sha256 \) -prune -o -type f -print0 | xargs -0 shasum -a 256
+    find . \( -path ./bin -o -path './*.app' \) -prune -o -type l -print | while IFS= read -r f; do echo "link  $f -> $(readlink "$f")"; done
+  ) >"$dir/files.sha256"
+  mv "$dir/files.sha256" "$pkg/files.sha256"
+  # For a spec whose codesign does nothing.
+  : >"$pkg/files.sha256.signature"
+  codesign --force --sign - --detached "$pkg/files.sha256.signature" "$pkg/files.sha256"
+  archive_again "$dir"
+}
+# Usage: archive_again DIR: its stage as it is now
+archive_again() { (cd "$1/stage" && COPYFILE_DISABLE=1 tar -czf "$1/example-tool-darwin-arm64.tar.gz" example-tool); }
+
 # The full archive, the installer with the app's paths, Launch Services and its
 # two hooks, a fake lsregister that logs (its dump naming two build folders'
 # copies of the bundle and an unrelated one), and what runs them: full, full_sh,

@@ -59,11 +59,12 @@ struct PackageSigning {
     }
     private func hasOp() throws -> Bool { try half.run("command", ["-v", "op"], .answer, output: .nothing) == 0 }
 
-    /// Signs each of ARTIFACTS as SETTLED. WHAT tells whoever approves it what is being signed. The signing's own
-    /// status passes through unchanged, a key source's codes too.
-    func sign(_ artifacts: [String], _ settled: Settled, what: String) throws {
+    /// Signs each of ARTIFACTS as SETTLED, and the list of the archive's other files in FOLDER. WHAT tells whoever
+    /// approves it what is being signed. The signing's own status passes through unchanged, a key source's codes too.
+    func sign(_ artifacts: [String], listIn folder: String, _ settled: Settled, what: String) throws {
         try half.set("RK_SIGNING_WHAT", what)
-        let status = try Signing(half, scripts: scripts, world: world).run([settled.mode] + artifacts, pin: settled.pin)
+        let status = try Signing(half, scripts: scripts, world: world).run([settled.mode] + artifacts, pin: settled.pin,
+                                                                           list: ("\(folder)/\(FileList.name)", "\(folder)/\(FileList.signature)"))
         if status != 0 { throw Stop("signing failed", status: status) }
     }
 }

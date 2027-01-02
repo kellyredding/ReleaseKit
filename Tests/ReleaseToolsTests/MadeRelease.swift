@@ -223,6 +223,8 @@ final class MadeRelease: AppShell {
         try put("VERSION", Bytes("0.0.1\n".utf8))
         let manifest = Manifest.Made(tree, viewer)
         try put("manifest.json", Bytes(manifest.text.utf8))
+        try put(FileList.name, RawText.encode(FileList.text(tree, tool: "sample-tool", version: "0.0.1", commit: String(Self.head.prefix(12)))))
+        try put(FileList.signature, Bytes("a signature".utf8))
         try change(tree)
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let bytes = Bytes("\(tree)\n".utf8), sum = Checksum.sha256(bytes)

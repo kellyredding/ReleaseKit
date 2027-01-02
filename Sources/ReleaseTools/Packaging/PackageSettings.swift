@@ -157,7 +157,7 @@ struct PackageSettings {
         }
         staged = try Names.words(value("RK_STAGED_PATHS")).map { word in
             guard let staged = Self.staged(word) else {
-                throw refuse("RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json or a bundle), not '\(word)'")
+                throw refuse("RK_STAGED_PATHS takes SRC=DEST words, DEST a new path in the archive folder (not bin/, VERSION, manifest.json, \(FileList.name), its signature or a bundle), not '\(word)'")
             }
             return staged
         }
@@ -193,7 +193,7 @@ struct PackageSettings {
         let source = String(word[..<equals]), destination = String(word[word.index(after: equals)...])
         let first = destination.prefix { $0 != "/" }
         guard !source.isEmpty, !destination.isEmpty, !destination.hasPrefix("/"), !"/\(destination)/".contains("/../"), first != "bin",
-              destination != "VERSION", destination != "manifest.json", !first.hasSuffix(".app") else { return nil }
+              !FileList.reserved.contains(String(first)), !first.hasSuffix(".app") else { return nil }
         return Staged(source: source, destination: destination)
     }
 

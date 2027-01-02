@@ -189,6 +189,13 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(try Files.read("\(package)/share/src/viewer/helper.c"), try Files.read("\(app.root)/src/viewer/helper.c"))
         XCTAssertEqual(try Files.read("\(package)/share/one/version.h"), try Files.read("\(app.root)/src/version.h"))
         XCTAssertEqual(read("dist/sample-tool.tar.gz.sha256"), "\(try Checksum.sha256(file: archive))  sample-tool.tar.gz\n")
+        // All but its programs and its manifest are in its list, signed as they are.
+        let list = read("unpacked/sample-tool/files.sha256")
+        XCTAssertEqual(list, try FileList.text(package, tool: "sample-tool", version: "0.0.1", commit: head))
+        XCTAssertTrue(list.hasPrefix("files of sample-tool 0.0.1 (\(head))\n") && ["VERSION", "share/one/version.h", "share/src/viewer/helper.c"].allSatisfy { list.contains("  ./\($0)\n") }, list)
+        let by = ["--detached", "\(package)/files.sha256.signature", "\(package)/files.sha256"]
+        XCTAssertEqual(Programs.run("/usr/bin/codesign", ["--verify", "--strict"] + by)?.status, 0)
+        XCTAssertTrue(RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/codesign", ["-dv"] + by)).said).contains("\nIdentifier=com.example.sample-tool.files.sha256\n"))
         // Signed as the system reads it: the runtime on the bundle alone, as the app's setting has it, and its entitlements.
         func signed(_ path: String) throws -> String { RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/codesign", ["-dv", "--entitlements", "-", path])).said) }
         XCTAssertEqual(Programs.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", viewer])?.status, 0)

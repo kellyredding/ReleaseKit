@@ -359,6 +359,23 @@ An app moving from 0.11 changes what this touches:
   under one then holds the name of now. An app that was never renamed changes
   nothing. One that was, with releases from before it, adds the line, or those no
   longer install.
+- **An archive lists its files, signed** ("The list of an archive's files"): two
+  files more at its top, `files.sha256` and `files.sha256.signature`, signed with the
+  programs in the one signing. What `RK_INSTALLED_PATHS` names is installed only as
+  the list has it. What an app does:
+  - one with `RK_INSTALLED_PATHS` and a pin names the archives it released before
+    this in `RK_EARLIER_ARCHIVES`, in the commit that vendors this release. **Without
+    that, its `install.sh` installs no release that holds those paths until its next
+    one is made,** a first install and every `APP update` included, and no older one
+    after;
+  - one that stages a link leading out of what it stages, or to nothing, or a name
+    with a control character, a `\` or a ` -> ` in it, changes that: `bin/package`
+    refuses it;
+  - a test of its own that holds the archive's very layout takes the two files in,
+    and a stand-in `codesign` gives the real one `--detached SIGNATURE FILE` too, or
+    answers for it.
+
+  Any other app changes nothing, and a person notices nothing.
 
 What it adds, each additive:
 
@@ -1812,6 +1829,7 @@ RK_MIN_MACOS=14
 # RK_HELPERS="releasekit-update"              # installed, never linked
 
 # RK_INSTALLED_PATHS="skills lib/key-source.sh"   # staged, installed under RK_ROOT_DIR
+# RK_EARLIER_ARCHIVES="9f86d081…"                  # releases from before files.sha256
 # RK_RETIRED_PATHS="lib/old-helper.sh"             # left by an older install, removed
 # RK_LAUNCH_SERVICES=true                          # register each bundle
 # RK_LAUNCH_AGENT="com.example.example-tool"       # restarts a copy running from before
@@ -1975,6 +1993,28 @@ Beyond its binaries, helpers and bundles, in this order:
   one leaves the installed copy as it is, and nothing else under
   `RK_ROOT_DIR` the list doesn't name is touched.
   Never `bin/`, `packages/`, the record or a bundle.
+
+  What the archive holds at these paths must be what its `files.sha256` lists
+  there, each file, each link and nothing else, and the list's signature is held
+  to the pin as a program's is ("The list of an archive's files"). Otherwise
+  nothing is installed: "what ASSET holds isn't what its files.sha256 lists". An
+  installer with a pin of its own takes an archive that holds these paths and has
+  no list, as each has that was made before ReleaseKit wrote one, only where
+  **`RK_EARLIER_ARCHIVES`** names it by its SHA-256. An app names there each
+  earlier release it still wants to install, its latest until the next one among
+  them, in the commit that vendors ReleaseKit's first release with the list:
+
+  ```bash
+  # 1.1.0 and 1.2.0
+  RK_EARLIER_ARCHIVES="
+    9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+  "
+  ```
+
+  Each is what `shasum -a 256 ARCHIVE` prints of the archive as it was released.
+  An app whose releases never held these paths names none, and a package kept for
+  the way back needs no name, as it goes back with the `install.sh` it came with.
 - **`RK_RETIRED_PATHS`**, paths under `RK_ROOT_DIR` an older install left
   and this one no longer installs (a script under `lib/`, a binary of `bin/`
   the app dropped), are removed, each said `Removed PATH, which APP no
@@ -2273,7 +2313,8 @@ signed, so the app's builds only build: `CFBundleShortVersionString` and
 built from, the manifest's `commit`. It checks the stamp after signing, and
 the release checks it again, against `VERSION` and the commit it releases. The core writes one
 archive, `RK_TOOL/` holding `bin/<each binary>`, each bundle, whatever
-`RK_STAGED_PATHS` stages, `VERSION` and `manifest.json`, and its `.sha256`.
+`RK_STAGED_PATHS` stages, `VERSION`, `manifest.json` and the signed list of its
+files ("The list of an archive's files"), and its `.sha256`.
 `--local` allows a dirty tree, and a source or a package from outside the
 repository ("An app built with Xcode"), and signs with the release identity, through
 `op` or a key source, never falling back to ad hoc (`local_sign=op`, the
@@ -2295,6 +2336,26 @@ nothing, so an error message that names its source shows
 was built. The archive gives every file's owner as `root` and its group as
 `wheel`, with no attribute or flag of the file's. What isn't a program is left
 alone: a bundle's other files, and whatever `RK_STAGED_PATHS` stages.
+
+**The list of an archive's files,** `files.sha256`, names each file beside its
+programs, its bundles and its manifest: `VERSION` and what was staged. It is made
+once everything is staged, and signed in the same signing as the programs, by the
+same identity, into `files.sha256.signature` beside it, so no one is asked twice.
+Its first line says what it is of, and each other line is a file's checksum, as
+`shasum` prints it, or a link and where it leads:
+
+```text
+files of example-tool 1.2.3 (0123456789ab)
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  ./VERSION
+60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752  ./lib/key-source.sh
+link  ./skills/one/README.md -> SKILL.md
+```
+
+The release holds the archive to it, and so does the installer ("The installer").
+By hand: `codesign --verify --detached files.sha256.signature files.sha256`, in the
+archive's folder. What no line can say is refused before the signing: a name or a
+link's target with a control character, a `\` or a ` -> ` in it, a link that leads out
+of the archive or to nothing, and anything that is no file, folder or link.
 
 **The checks, the builds and the helper run side by side** through the kit's
 runner ("Running checks side by side"), once the preflight, the tree, the
@@ -3102,7 +3163,8 @@ It then verifies the archive: its checksum, that it holds no private detail
 (a slice for each `RK_ARCHS` lists, when the app sets it), and its signature (by
 `RK_IDENTITY`, its certificate the pinned one, as its identifier, with the
 hardened runtime as `hardened_runtime` says), a bundle's version and every
-piece of its nested code too. Once that passes, the app's `rk_verify` runs, if
+piece of its nested code too, and every other file against the archive's signed
+list of them. Once that passes, the app's `rk_verify` runs, if
 it has one. Then the app's installer is tested on that very archive, signed
 with the real key: `make install-test`, `RK_INSTALL_TEST_ARCHIVE` naming it, which installs it five ways in a
 throwaway home and builds nothing ("In every app", "The installer test"),
@@ -4839,7 +4901,7 @@ reaches ReleaseKit.
 | `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), then the commit it checked and was approved for, for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran, and refuses a checkout on any other commit, and leaves it to the release to say where the archive is. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
-| `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |
+| `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is, and named in the archive's signed list of its files ("The list of an archive's files"). Never `bin/`, a bundle, `VERSION`, `manifest.json`, `files.sha256` or `files.sha256.signature` |
 | `RK_ALLOWED_LIBRARY_ROOTS` | package, release | no (none) | roots under Homebrew or `/usr/local` an artifact may load libraries from |
 | `RK_ENTITLEMENTS` | package, release, signing | no (none) | `IDENTIFIER=PLIST` words: the code signed as `IDENTIFIER` (a bundle's `CFBundleIdentifier`, a binary's `PREFIX.<its name>`) carries `PLIST`'s entitlements, a path under the app's root. Given only with the hardened runtime, so one for code `hardened_runtime` leaves off is refused; verification holds the code to them |
 | `RK_VERSION_CHECK` | release | no | a file whose version must match `VERSION`: its top-level `version:` key's, read as `version: X.Y.Z` and `version: "X.Y.Z"` alike (single quotes too, a trailing `# comment` aside), an indented one, such as a dependency's, never; a file without that key (a source file) gives its first `"X.Y.Z"` |
@@ -4878,7 +4940,8 @@ reaches ReleaseKit.
 | `RK_UPDATE_COMMAND` | package | no (`RK_TOOL update`) | what the user types to update, in `releasekit-update`'s help and lines (its usage, its refusals, a preview's rerun line, its doctor's), and in the release description's "Later updates" line ("Releasing"), which `bin/release` reads from the archive's manifest: a flag, `example-tool --update`, for an app whose update is one. Such an app gives the same words to `make forwarder-test` as `--update-command`, and its doctor's as `--doctor-command` ("The forwarder test"); `APP --update --doctor` then runs the kit's doctor alone |
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
-| `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy; `bin/`, `packages/`, the record or a bundle is refused ("The installer") |
+| `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy; each file must be as the archive's `files.sha256` lists it; `bin/`, `packages/`, the record or a bundle is refused ("The installer") |
+| `RK_EARLIER_ARCHIVES` | installer | no (none) | with a pin and `RK_INSTALLED_PATHS`, the SHA-256s, words, in lower case, of the archives released before ReleaseKit wrote a `files.sha256`, which install as they are; any other that holds those paths and has no list is refused ("The installer") |
 | `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, or one in `packages/`, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |

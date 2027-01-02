@@ -18,11 +18,13 @@ final class Signing {
         var runtime: Bool
         /// What it is given of RK_ENTITLEMENTS.
         var entitlements: String?
+        /// For a plain file, the file its signature goes into.
+        var detached: String?
 
         func words(identity: String, keychain: String?) -> [String] {
             ["codesign", "--force"] + (keychain.map { ["--keychain", $0] } ?? []) + (runtime ? ["--options", "runtime"] : [])
                 + (entitlements.map { ["--entitlements", $0] } ?? []) + (identifier.map { ["--identifier", $0] } ?? [])
-                + ["--sign", identity, "--timestamp=none", path]
+                + ["--sign", identity, "--timestamp=none"] + (detached.map { ["--detached", $0] } ?? []) + [path]
         }
     }
 
@@ -43,14 +45,15 @@ final class Signing {
         }
     }
 
-    /// PIN, where it is given, is the one this was to be signed with when its build began.
-    func run(_ words: [String], pin: String? = nil) throws -> Int32 {
+    /// PIN, where it is given, is the one this was to be signed with when its build began. LIST, a plain file, is
+    /// signed last, in the same signing, into the file SIGNATURE.
+    func run(_ words: [String], pin: String? = nil, list: (path: String, signature: String)? = nil) throws -> Int32 {
         do {
             guard let mode = words.first, ["op", "adhoc"].contains(mode), words.count > 1 else {
                 complain("usage: sign.sh op|adhoc <artifact>...\n")
                 return 2
             }
-            let steps = try plan(Array(words.dropFirst()))
+            let steps = try plan(Array(words.dropFirst()), list: list)
             if mode == "adhoc" { try sign(steps, identity: "-", keychain: nil) } else { try signWithIdentity(steps, held: pin) }
             return 0
         } catch let stop as Stop {
@@ -64,7 +67,7 @@ final class Signing {
     private var root: String?
 
     /// Every piece, in the order it is signed, all of it listed before a key is asked for.
-    private func plan(_ paths: [String]) throws -> [Step] {
+    private func plan(_ paths: [String], list: (path: String, signature: String)?) throws -> [Step] {
         for path in paths where !Artifact.isFile(path) && !Artifact.isBundle(path) { throw Stop("not a binary or a .app bundle: \(path)", status: 2) }
         let values = try shell.values(["RK_BINARY_ID_PREFIX", "RK_ENTITLEMENTS", "RK_ROOT", "PATH", "HOME", "TMPDIR"])
         // As the shell has them now: a key source's own folder may be on PATH.
@@ -90,7 +93,7 @@ final class Signing {
         if let other = Names.words(values["RK_ENTITLEMENTS"]).map({ String($0.prefix { $0 != "=" }) }).first(where: { !hardened.contains($0) }) {
             throw Stop("RK_ENTITLEMENTS gives entitlements to \(other), but nothing signed here is that, with the hardened runtime (hardened_runtime=\(choices[.hardened_runtime]))", status: 2)
         }
-        return steps
+        return steps + (list.map { [Step(path: $0.path, identifier: rules.identifier(of: $0.path), runtime: false, detached: $0.signature)] } ?? [])
     }
 
     /// A bundle inside-out, each piece of its nested code before whatever holds it. One that can't all be listed
@@ -220,7 +223,7 @@ final class Signing {
             try sign(steps, identity: pin, keychain: keychain)
             let rules = SignatureRules(how: .identity, world: world)
             for step in steps {
-                let label = (step.path as NSString).lastPathComponent, sha1 = try rules.certificate(of: step.path, label: label)
+                let label = (step.path as NSString).lastPathComponent, sha1 = try rules.certificate(of: step.path, label: label, detached: step.detached)
                 guard sha1 == pin else {
                     key.outcome = ["failed", "what was signed isn't signed by the pinned identity"]
                     throw Stop("\(label) is signed by certificate \(sha1), not the pinned \(pin)")

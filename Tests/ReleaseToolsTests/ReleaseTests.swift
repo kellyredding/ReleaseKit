@@ -669,9 +669,18 @@ final class ReleaseTests: ToolsTestCase {
         try refused("bin/release: Sample Other.app is in the archive, but not in its manifest\n") { try FileManager.default.createDirectory(atPath: "\($0)/Sample Other.app", withIntermediateDirectories: false) }
         try refused("bin/release: the archive holds no lib/version.h, which RK_STAGED_PATHS stages\n", more: { $0.values["RK_STAGED_PATHS"] = "src/version.h=lib/version.h" }) { _ in }
 
+        // Its other files, held to the list of them.
+        for name in ["files.sha256", "files.sha256.signature"] {
+            try refused("bin/release: the archive holds no files.sha256, the signed list of its files\n") { try FileManager.default.removeItem(atPath: "\($0)/\(name)") }
+        }
+        let unlike = "bin/release: the archive's files aren't those its files.sha256 lists\n"
+        try refused(unlike, put("VERSION", Bytes("0.0.2\n".utf8)))
+        try refused(unlike, put("notes.txt", Bytes("notes\n".utf8)))
+        try refused(unlike) { try FileManager.default.removeItem(atPath: "\($0)/VERSION") }
+
         // Its programs' rules and its signature, as ArtifactTests holds each: asked of all it holds, here.
         try refused("bin/release: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)\n", more: { $0.values["RK_ARCHS"] = "arm64 x86_64" }) { _ in }
-        for (path, words) in [("sample-tool", "sample-tool"), ("Sample Viewer.app", "Sample Viewer.app")] {
+        for (path, words) in [("sample-tool", "sample-tool"), ("Sample Viewer.app", "Sample Viewer.app"), ("files.sha256", "files.sha256")] {
             try refused("bin/release: \(words) does not verify\n", more: { $0.signature = { ($0 as NSString).lastPathComponent == path ? "broken" : nil } }) { _ in }
             try refused("bin/release: \(words) is signed by certificate \(Checksum.sha1(Bytes("another".utf8))), not the pinned \(Made.pin)\n", more: { $0.signature = { ($0 as NSString).lastPathComponent == path ? "another" : nil } }) { _ in }
         }

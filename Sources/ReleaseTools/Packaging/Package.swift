@@ -5,7 +5,7 @@ import Foundation
 /// scripts/package-core.sh, whose shell has the app's settings and hooks and runs each hook it is asked for.
 ///
 /// The archive holds one folder, RK_TOOL, with bin/<each binary>, each .app bundle, the paths RK_STAGED_PATHS
-/// names, VERSION and manifest.json.
+/// names, VERSION, manifest.json, and the signed list of its files that are no program or bundle (FileList).
 final class Package {
     private var world: World
     private let half: AppHalf
@@ -122,9 +122,12 @@ final class Package {
         let from = "\(commit)\(dirty ? ", uncommitted changes" : "")"
 
         Self.say("Signing \(settings.progressLabel) (\(sign.mode))")
-        try signing.sign(staged.artifacts, sign, what: "\(settings.name) \(version) (\(from))")
+        // Listed before the signing, so one signing, and one approval, covers the list too.
+        try Data("\(version)\n".utf8).write(to: URL(fileURLWithPath: "\(staged.folder)/VERSION"))
+        try Data(RawText.encode(FileList.text(staged.folder, tool: settings.tool, version: version, commit: commit))).write(to: URL(fileURLWithPath: "\(staged.folder)/\(FileList.name)"))
+        try signing.sign(staged.artifacts, listIn: staged.folder, sign, what: "\(settings.name) \(version) (\(from))")
         let manifest = try manifest(staged, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign, fields: fields)
-        try writeArchive(staged, manifest, version: version)
+        try writeArchive(staged, manifest)
         Self.packaged = true
         // A release says where it puts it itself: this folder is its own, and gone when it ends.
         if caller.release != nil { return 0 }
@@ -480,6 +483,7 @@ final class Package {
             try bundle.checkStamp(version: version, commit: commit)
             bundles.append(.init(name: bundle.name, identifier: identifier, version: version, sha256: try bundle.checksum()))
         }
+        try rules.check("\(stage.folder)/\(FileList.name)", bundle: false, identifier: "\(settings.prefix).\(FileList.name)", label: FileList.name, detached: "\(stage.folder)/\(FileList.signature)")
         let all = Self.fields(settings, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign, sums: sums,
                               versions: Files.isFile("\(stage.folder)/bin/\(settings.tool)") ? versions : nil)
         return Manifest(fields: all + fields, bundles: bundles)
@@ -519,9 +523,8 @@ final class Package {
         return fields
     }
 
-    private func writeArchive(_ stage: Stage, _ manifest: Manifest, version: String) throws {
+    private func writeArchive(_ stage: Stage, _ manifest: Manifest) throws {
         let file = "\(stage.folder)/manifest.json"
-        try Data("\(version)\n".utf8).write(to: URL(fileURLWithPath: "\(stage.folder)/VERSION"))
         try Data(RawText.encode(manifest.text)).write(to: URL(fileURLWithPath: file))
         // A field of the app's that isn't JSON would reach every install record.
         guard world.start(["plutil", "-convert", "xml1", "-o", "/dev/null", "--", file])?.status == 0 else {

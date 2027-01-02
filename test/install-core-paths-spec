@@ -126,6 +126,101 @@ full_installs "$h" "$full_sh" "$full" --no-register
 rkt_check "rk_after_install failing: ignored, the install done" eval 'test "$rkt_status" = 0 && rkt_says "is installed."'
 rm -f "${h:?}/fail-after"
 
+echo "install-core.sh, the archive's list of its files"
+
+list_dir="$rkt_tmp/listed"
+full_archive "$list_dir" one two
+pkg="$list_dir/stage/example-tool"
+listed_archive="$list_dir/example-tool-darwin-arm64.tar.gz"
+echo "a name" >"$pkg/skills/one/a name.md"
+echo "a letter" >"$pkg/skills/one/é.md"
+echo "hidden" >"$pkg/skills/.hidden"
+echo "no path of the installer's" >"$pkg/notes.txt"
+mkdir "$pkg/skills/empty"
+ln -s SKILL.md "$pkg/skills/one/README.md"
+ln -s ../lib "$pkg/skills/lib"
+listed "$list_dir"
+h="$rkt_tmp/home-listed"
+installs "$h" "$full_sh" "$listed_archive"
+rkt_check "an archive with a list: installs, each file, link and name as it was" \
+  eval 'test "$rkt_status" = 0 && diff -r "$pkg/skills" "$h/.example-tool/skills" && cmp -s "$pkg/lib/source.sh" "$h/.example-tool/lib/source.sh" \
+    && test "$(readlink "$h/.example-tool/skills/one/README.md") $(readlink "$h/.example-tool/skills/lib")" = "SKILL.md ../lib"'
+rkt_check "...and the list itself isn't installed" test -z "$(find "$h" -name 'files.sha256*')"
+h="$rkt_tmp/home-unlisted"
+# Usage: unlike WHAT COMMAND...: the stage changed so, and then as it was
+unlike() {
+  local what="$1"
+  shift
+  cp -R "$pkg" "$list_dir/was"
+  (cd "$pkg" && "$@")
+  archive_again "$list_dir"
+  installs "$h" "$full_sh" "$listed_archive"
+  rkt_check "$what: refused, nothing installed" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" \
+      && rkt_says "what example-tool-darwin-arm64.tar.gz holds isn'"'"'t what its files.sha256 lists; nothing was installed"'
+  rm -rf "${pkg:?}"
+  mv "$list_dir/was" "$pkg"
+}
+unlike "a file that isn't as it is listed" cp notes.txt lib/source.sh
+unlike "a listed file that isn't there" rm -f skills/one/SKILL.md
+unlike "a listed path that isn't there" rm -rf lib
+unlike "a file that isn't listed" cp lib/source.sh skills/two/more.sh
+unlike "a link that leads elsewhere" ln -sfn ../bin skills/lib
+unlike "a link that isn't listed" ln -s SKILL.md skills/two/README.md
+unlike "a pipe" mkfifo skills/pipe
+cp "$pkg/files.sha256" "$pkg/files.sha256.signature" "$rkt_tmp/"
+listed "$list_dir" 0123456789ad
+installs "$h" "$full_sh" "$listed_archive"
+rkt_check "another build's list: refused, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" && rkt_says "example-tool-darwin-arm64.tar.gz'"'"'s files.sha256 is another build'"'"'s; nothing was installed"'
+cp "$rkt_tmp/files.sha256" "$pkg/"
+rm -f "${pkg:?}/files.sha256.signature"
+archive_again "$list_dir"
+installs "$h" "$full_sh" "$listed_archive"
+rkt_check "a list with no signature beside it: refused, nothing installed" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" && rkt_says "example-tool-darwin-arm64.tar.gz is not a release archive of example-tool (no files.sha256.signature)"'
+listed "$list_dir"
+
+# A pinned installer, over a stand-in for the release's identity that signed them all.
+was="$ins_stand_ins"
+pinned_sum="$(printf 'the stand-in certificate' | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+{
+  cat "$was"
+  rkt_text <<'EOF'
+codesign() {
+  local rkt_a
+  echo "$*" >>"$HOME/codesign.log"
+  for rkt_a in "$@"; do
+    case "$rkt_a" in --extract-certificates=*) printf 'the stand-in certificate' >"${rkt_a#--extract-certificates=}0" ;; esac
+  done
+  case "$*" in *" -dv "* | "-dv "*) printf 'Identifier=x\nAuthority=Example Release Signing\nSealed=none\n' >&2 ;; esac
+}
+EOF
+} >"$rkt_tmp/signed.sh"
+ins_stand_ins="$rkt_tmp/signed.sh"
+pinned_sh="$rkt_tmp/pinned.sh" pins=("RK_RELEASE_SHA1=$pinned_sum" 'RK_IDENTITY="Example Release Signing"' 'RK_INSTALLED_PATHS="skills lib/source.sh"')
+assembled "$pinned_sh" "${pins[@]}"
+h="$rkt_tmp/home-pinned"
+mkdir -p "$h"
+installs "$h" "$pinned_sh" "$listed_archive"
+rkt_check "a pinned installer: the list's signature is held to the pin as a program's is" \
+  eval 'test "$rkt_status" = 0 && test "$(count_like "*--detached *files.sha256.signature *files.sha256" "$h/codesign.log")" = 3'
+earlier_sum="$(shasum -a 256 "$full")"
+assembled "$rkt_tmp/earlier.sh" "${pins[@]}" "RK_EARLIER_ARCHIVES=\"
+  $(printf 'another' | shasum -a 256 | cut -d' ' -f1)
+  ${earlier_sum%% *}
+\""
+installs "$h" "$rkt_tmp/earlier.sh" "$full"
+rkt_check "an archive from before there was a list, named by its checksum: installs" \
+  eval 'test "$rkt_status" = 0 && test -f "$h/.example-tool/skills/two/SKILL.md"'
+ins_stand_ins="$was"
+for bad in "${earlier_sum:0:63}" "${earlier_sum:0:63}G" 1.2.3; do
+  assembled "$rkt_tmp/bad-earlier.sh" "RK_EARLIER_ARCHIVES=\"$bad\""
+  installs "$rkt_tmp/home-unlisted" "$rkt_tmp/bad-earlier.sh" "$archive"
+  rkt_check "RK_EARLIER_ARCHIVES of ${#bad} characters, $bad: refused before anything" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-unlisted/.example-tool" && rkt_says "RK_EARLIER_ARCHIVES takes archives'"'"' SHA-256s, each 64 digits of 0-9 and a-f, not $bad"'
+done
+
 echo "install-core.sh, the paths the app no longer installs"
 
 # RK_RETIRED_PATHS: a file, a folder and a binary an older install left, and

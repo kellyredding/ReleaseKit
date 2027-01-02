@@ -92,6 +92,70 @@ final class ArtifactTests: ToolsTestCase {
         stops("program is signed without the hardened runtime, which hardened_runtime=all asks for") { try rules.check(program, bundle: false, identifier: nil, label: "program") }
     }
 
+    func testTheListOfItsOtherFiles() throws {
+        let folder = "\(try scratch())/sample-tool"
+        func link(_ path: String, to target: String) throws { try FileManager.default.createSymbolicLink(atPath: "\(folder)/\(path)", withDestinationPath: target) }
+        func list() throws -> String { try FileList.text(folder, tool: "sample-tool", version: "1.2.3", commit: "0123456789ab") }
+        for path in ["VERSION", "manifest.json", "files.sha256", "files.sha256.signature", "bin/sample-tool", "Sample Viewer.app/Contents/Info.plist", "lib/b.sh", "lib/a b.sh", "lib/.hidden", "lib.sh"] {
+            try write("\(folder)/\(path)", bytes: Bytes(path.utf8))
+        }
+        // By the system's own call, which takes each as it is spelled.
+        for path in ["lib/\u{E9}.sh", "lib/u\u{308}.sh", "lib/\u{2126}.sh"] {
+            let file = open("\(folder)/\(path)", O_CREAT | O_WRONLY, 0o644)
+            XCTAssertEqual(Darwin.write(file, path, path.utf8.count), path.utf8.count)
+            close(file)
+        }
+        try FileManager.default.createDirectory(atPath: "\(folder)/empty", withIntermediateDirectories: false)
+        try link("lib/link", to: "../VERSION")
+        try link("lib/folder", to: "../lib")
+        func line(_ path: String, as spelled: String? = nil) -> String { "\(Checksum.sha256(Bytes(path.utf8)))  ./\(spelled ?? path)\n" }
+        let whole = "files of sample-tool 1.2.3 (0123456789ab)\n" + line("VERSION") + line("lib.sh") + line("lib/.hidden") + line("lib/a b.sh") + line("lib/b.sh")
+            + line("lib/\u{E9}.sh", as: "lib/e\u{301}.sh") + "link  ./lib/folder -> ../lib\nlink  ./lib/link -> ../VERSION\n" + line("lib/u\u{308}.sh") + line("lib/\u{2126}.sh")
+        let listed = try list()
+        XCTAssertEqual(Bytes(listed.utf8), Bytes(whole.utf8), listed)
+        // As it still is once it has been archived and unpacked.
+        let out = try scratch()
+        XCTAssertEqual(Programs.run("/usr/bin/tar", ["-czf", "\(out)/a.tar.gz", "-C", (folder as NSString).deletingLastPathComponent, "sample-tool"])?.status, 0)
+        XCTAssertEqual(Programs.run("/usr/bin/tar", ["-xzf", "\(out)/a.tar.gz", "-C", out])?.status, 0)
+        XCTAssertEqual(Bytes(try FileList.text("\(out)/sample-tool", tool: "sample-tool", version: "1.2.3", commit: "0123456789ab").utf8), Bytes(whole.utf8))
+
+        // Signed into a file of its own by the real codesign, and read back from there.
+        var world = World.made(["TMPDIR": folder])
+        world.program = World.starting(ProcessInfo.processInfo.environment)
+        let file = try write("\(folder)/files.sha256", bytes: Bytes(whole.utf8)), signature = "\(folder)/files.sha256.signature"
+        var rules = SignatureRules(how: .adhoc, hardenedRuntime: "all", prefix: "com.example", world: world)
+        func check() throws { try rules.check(file, bundle: false, identifier: "com.example.files.sha256", label: "files.sha256", detached: signature) }
+        stops("files.sha256 does not verify", check)
+        let step = Signing.Step(path: file, identifier: rules.identifier(of: file), runtime: false, detached: signature)
+        XCTAssertEqual(world.program(step.words(identity: "-", keychain: nil), nil)?.status, 0)
+        try check()
+        XCTAssertEqual(try Files.read(file), Bytes(whole.utf8))
+        rules.how = .identity
+        stops("files.sha256 is not signed by an identity", check)
+        rules.how = .adhoc
+        try write(file, bytes: Bytes(whole.utf8) + [0x0A])
+        stops("files.sha256 does not verify", check)
+
+        // What no line can name, and a link that leads out or nowhere.
+        for (path, target, says) in [("out", "/etc/hosts", "out is a link to /etc/hosts, which isn't a file or folder of the archive"), ("lib/up", "../../other", "lib/up is a link to ../../other, which isn't"),
+                                     ("gone", "nothing", "gone is a link to nothing, which isn't"), ("lib/through", "folder/../../..", "lib/through is a link to folder/../../.., which isn't"),
+                                     ("a -> b", "VERSION", "\"a -> b\" can't be listed in the archive"), ("a\nb", "VERSION", "\"a\\nb\" can't be listed in the archive")] {
+            try link(path, to: target)
+            stops(says) { _ = try list() }
+            unlink("\(folder)/\(path)")
+        }
+        try write("\(folder)/back\\slash", "")
+        stops("can't be listed in the archive") { _ = try list() }
+        unlink("\(folder)/back\\slash")
+        XCTAssertEqual(mkfifo("\(folder)/lib/pipe", 0o600), 0)
+        stops("lib/pipe is no file, folder or link, so it can't be in the archive") { _ = try list() }
+        unlink("\(folder)/lib/pipe")
+        XCTAssertEqual(try list(), whole)
+        chmod("\(folder)/empty", 0)
+        defer { chmod("\(folder)/empty", 0o755) }
+        stops("the archive's files couldn't all be listed") { _ = try list() }
+    }
+
     func testBuildPaths() throws {
         let clean = BuildPaths.without(["/made/up", "/made/up/app"], Bytes("a /made/up/app/x /made/upper /made/up\0/made/up".utf8))
         XCTAssertEqual(clean.map { RawText.decode($0) }, "a /___________/x /made/upper /_______\0/_______")

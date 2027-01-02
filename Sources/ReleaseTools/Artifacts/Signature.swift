@@ -17,7 +17,8 @@ struct SignatureRules {
     var prefix = ""
     let world: World
 
-    private func codesign(_ words: String..., in folder: String? = nil) -> Answer? { world.program(["codesign"] + words, folder) }
+    private func codesign(_ words: String..., in folder: String? = nil) -> Answer? { codesign(words, in: folder) }
+    private func codesign(_ words: [String], in folder: String? = nil) -> Answer? { world.program(["codesign"] + words, folder) }
 
     func wantsRuntime(bundle: Bool) throws -> Bool {
         switch hardenedRuntime {
@@ -28,11 +29,13 @@ struct SignatureRules {
         }
     }
 
-    /// What the signature at PATH is, as LABEL in any words, signed as IDENTIFIER where one is given.
-    func check(_ path: String, bundle: Bool, identifier: String?, label: String) throws {
-        let verified = bundle && Artifact.kind(path) == S_IFDIR ? codesign("--verify", "--deep", "--strict", path) : codesign("--verify", "--strict", path)
+    /// What the signature at PATH is, as LABEL in any words, signed as IDENTIFIER where one is given. DETACHED is
+    /// the file that holds it, for a plain file, which no setting for code is asked of.
+    func check(_ path: String, bundle: Bool, identifier: String?, label: String, detached: String? = nil) throws {
+        let of = Self.words(path, detached: detached)
+        let verified = codesign(["--verify"] + (bundle && Artifact.kind(path) == S_IFDIR ? ["--deep"] : []) + ["--strict"] + of)
         guard verified?.status == 0 else { throw Stop("\(label) does not verify") }
-        guard let shown = codesign("-dv", "--verbose=2", path), shown.status == 0 else { throw Stop("\(label)'s signature couldn't be read") }
+        guard let shown = codesign(["-dv", "--verbose=2"] + of), shown.status == 0 else { throw Stop("\(label)'s signature couldn't be read") }
         let lines = RawText.decode(shown.out + shown.said).components(separatedBy: "\n")
         switch how {
         case .adhoc: break
@@ -41,6 +44,15 @@ struct SignatureRules {
         }
         if let identifier, !lines.contains("Identifier=\(identifier)") { throw Stop("\(label) is not signed as \(identifier)") }
 
+        if detached == nil { try checkRuntime(path, bundle: bundle, identifier: identifier, label: label, lines) }
+        if case .pinned(_, let pin) = how {
+            let sha1 = try certificate(of: path, label: label, detached: detached)
+            guard sha1 == pin else { throw Stop("\(label) is signed by certificate \(sha1), not the pinned \(pin)") }
+        }
+    }
+    private static func words(_ path: String, detached: String?) -> [String] { (detached.map { ["--detached", $0] } ?? []) + [path] }
+
+    private func checkRuntime(_ path: String, bundle: Bool, identifier: String?, label: String, _ lines: [String]) throws {
         let has = lines.contains { Self.flags($0).contains("runtime") }, wants = try wantsRuntime(bundle: bundle)
         if wants, !has { throw Stop("\(label) is signed without the hardened runtime, which hardened_runtime=\(hardenedRuntime) asks for") }
         if has, !wants { throw Stop("\(label) is signed with the hardened runtime, which hardened_runtime=\(hardenedRuntime) leaves off") }
@@ -48,10 +60,6 @@ struct SignatureRules {
             let signed = codesign("-d", "--entitlements", "-", "--xml", path).flatMap { Artifact.property($0.out) } as? NSDictionary
             let wanted = (try? Files.read(file)).flatMap { Artifact.property($0) } as? NSDictionary
             guard let wanted, signed == wanted else { throw Stop("\(label) is not signed with the entitlements in \(file)") }
-        }
-        if case .pinned(_, let pin) = how {
-            let sha1 = try certificate(of: path, label: label)
-            guard sha1 == pin else { throw Stop("\(label) is signed by certificate \(sha1), not the pinned \(pin)") }
         }
     }
 
@@ -79,8 +87,8 @@ struct SignatureRules {
         return rest[rest.index(after: rest.startIndex)..<end].split(separator: ",").map(String.init)
     }
 
-    /// The SHA-1 of the certificate the signature at PATH is by.
-    func certificate(of path: String, label: String) throws -> String {
+    /// The SHA-1 of the certificate the signature at PATH, or the one DETACHED holds for it, is by.
+    func certificate(of path: String, label: String, detached: String? = nil) throws -> String {
         var template = Array("\(world.setting("TMPDIR") ?? "/tmp")/releasekit-certs.XXXXXX".utf8CString)
         guard let made = mkdtemp(&template) else { throw Stop("no folder could be made under TMPDIR") }
         let folder = String(cString: made)
@@ -88,7 +96,7 @@ struct SignatureRules {
         let gone = Ending.shared.add { try? FileManager.default.removeItem(atPath: folder) }
         defer { Ending.shared.drop(gone) }
         // It is asked from that folder, where a path that isn't whole would name nothing.
-        _ = codesign("-d", "--extract-certificates=cert", world.path(path), in: folder)
+        _ = codesign(["-d", "--extract-certificates=cert"] + Self.words(world.path(path), detached: detached.map { world.path($0) }), in: folder)
         guard let bytes = try? Files.read("\(folder)/cert0") else { throw Stop("no certificate could be read from \(label)'s signature") }
         return Checksum.sha1(bytes)
     }

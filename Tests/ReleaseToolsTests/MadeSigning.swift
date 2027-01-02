@@ -78,9 +78,9 @@ final class MadeSigning: AppShell {
     /// For another run, in a shell of its own.
     func reset() { (did, said, printed, given, signed, ended) = ([], "", "", [], [], false) }
     /// Signs PATHS, and how it ended.
-    func sign(_ paths: [String], _ mode: String = "op", scripts: String? = nil, pin: String? = nil) throws -> Int32 {
+    func sign(_ paths: [String], _ mode: String = "op", scripts: String? = nil, pin: String? = nil, list: (path: String, signature: String)? = nil) throws -> Int32 {
         reset()
-        return try Signing(self, scripts: scripts ?? "\(folder)/scripts", world: world, say: say, complain: complain).run([mode] + paths, pin: pin)
+        return try Signing(self, scripts: scripts ?? "\(folder)/scripts", world: world, say: say, complain: complain).run([mode] + paths, pin: pin, list: list)
     }
     /// What is left anywhere of a run that has ended.
     var left: [String] {

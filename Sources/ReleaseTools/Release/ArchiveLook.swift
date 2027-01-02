@@ -1,7 +1,7 @@
 import Foundation
 
 /// Holds an unpacked archive to its manifest, and both to the release: every program and bundle, its checksum,
-/// its version, what it runs on and who signed it.
+/// its version, what it runs on and who signed it; and its other files to their signed list.
 struct ArchiveLook {
     /// The folder of the tool's name that it was unpacked to.
     var folder: String
@@ -48,7 +48,16 @@ struct ArchiveLook {
         try checkVersions(manifest)
         try checkBundles(manifest)
         for path in staged where access("\(folder)/\(path)", F_OK) != 0 { throw Stop("the archive holds no \(path), which RK_STAGED_PATHS stages") }
+        try checkList()
         return try update(manifest)
+    }
+
+    /// Every other file, held to the list, and the list to its signature, by the pinned identity.
+    private func checkList() throws {
+        let list = "\(folder)/\(FileList.name)", signature = "\(folder)/\(FileList.signature)"
+        guard Artifact.isFile(list), Artifact.isFile(signature), let bytes = try? Files.read(list) else { throw Stop("the archive holds no \(FileList.name), the signed list of its files") }
+        try self.signature.check(list, bundle: false, identifier: "\(prefix).\(FileList.name)", label: FileList.name, detached: signature)
+        guard try RawText.encode(FileList.text(folder, tool: tool, version: version, commit: commit)) == bytes else { throw Stop("the archive's files aren't those its \(FileList.name) lists") }
     }
 
     /// Each program: its checksum as the manifest records it, its libraries, and its signature, by the pinned

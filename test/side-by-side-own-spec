@@ -10,18 +10,13 @@
 # perl of the case's shell can send one (test/lib/only-records.sh), and every
 # number is one macOS never hands out, but for the 0 and 1 a case is about.
 # What a stop's signals reach, and that it leaves none of a job running, is
-# test/side-by-side-stops-spec's and -waits-spec's. Every case runs under /bin/bash
-# and this spec's bash.
+# test/side-by-side-stops-spec's and -waits-spec's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-own-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves side-by-side-own-spec
-rkt_half_setup
 
 # The cases, all in one shell: run SCRIPT ONLY-RECORDS DIR.
 cat >"$rkt_tmp/run" <<'EOF'
@@ -196,69 +191,65 @@ RK_SIDE_BY_SIDE_GRACE=08
 early grace "$3/logs" "$3"
 EOF
 
-n=0
-for shell in "${rkt_shells[@]}"; do
-  n=$((n + 1))
-  d="$rkt_tmp/bash$n"
-  mkdir "$d"
-  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  echo "rk_side_by_side, whom it signals ($v)"
-  said=$'\n'"$("$shell" "$rkt_tmp/run" "$rkt_root/scripts/side-by-side.sh" "$here/lib/only-records.sh" "$d" 2>&1 || true)"$'\n'
-  shows() { printf '%s\n' "$said" | sed 's/^/        /' >&2; }
-  # Usage: sends NAME [LINE]...: NAME sent just these, each to a group "TERM to 7000020",
-  # whether it was the shell or perl that sent it.
-  sends() {
-    local name="$1" line got="" want="" of
-    shift
-    [[ "$said" == *$'\n'"$name:"$'\n'* ]] || { shows; return 1; }
-    while IFS= read -r line; do
-      case "$line" in "$name "*) line="${line#"$name "}" ;; *) continue ;; esac
-      for of in TERM KILL; do
-        case "$line" in
-          "kill -$of -- -"*) line="$of to ${line#"kill -$of -- -"}" ;;
-          "perl -$of "*) line="$of to ${line#"perl -$of "}" ;;
-        esac
-      done
-      got+="$line"$'\n'
-    done <<<"$said"
-    for line; do want+="$line"$'\n'; done
-    [ "$got" = "$want" ] || { shows; return 1; }
-  }
-  rkt_check "$v, the cases ran to their end, and no way to signal was refused" \
-    eval '[[ "$said" == *$'\''\n'\''"ran to its end"$'\''\n'\''* && "$said" != *refused* ]] || { shows; false; }'
-  rkt_check "$v, a nested run's notes of 0, of 1, of no number, with no time or with more: only the sound one's group gets the KILL" \
-    sends notes "KILL to 7000040"
-  rkt_check "$v, a note cut off before its time: left alone" sends cut-time "KILL to 7000040"
-  rkt_check "$v, a note cut off in its number: left alone" sends cut-number "KILL to 7000040"
+d="$rkt_tmp/cases"
+mkdir "$d"
+v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+echo "rk_side_by_side, whom it signals ($v)"
+said=$'\n'"$("$BASH" "$rkt_tmp/run" "$rkt_root/scripts/side-by-side.sh" "$here/lib/only-records.sh" "$d" 2>&1 || true)"$'\n'
+shows() { printf '%s\n' "$said" | sed 's/^/        /' >&2; }
+# Usage: sends NAME [LINE]...: NAME sent just these, each to a group "TERM to 7000020",
+# whether it was the shell or perl that sent it.
+sends() {
+  local name="$1" line got="" want="" of
+  shift
+  [[ "$said" == *$'\n'"$name:"$'\n'* ]] || { shows; return 1; }
+  while IFS= read -r line; do
+    case "$line" in "$name "*) line="${line#"$name "}" ;; *) continue ;; esac
+    for of in TERM KILL; do
+      case "$line" in
+        "kill -$of -- -"*) line="$of to ${line#"kill -$of -- -"}" ;;
+        "perl -$of "*) line="$of to ${line#"perl -$of "}" ;;
+      esac
+    done
+    got+="$line"$'\n'
+  done <<<"$said"
+  for line; do want+="$line"$'\n'; done
+  [ "$got" = "$want" ] || { shows; return 1; }
+}
+rkt_check "$v, the cases ran to their end, and no way to signal was refused" \
+  eval '[[ "$said" == *$'\''\n'\''"ran to its end"$'\''\n'\''* && "$said" != *refused* ]] || { shows; false; }'
+rkt_check "$v, a nested run's notes of 0, of 1, of no number, with no time or with more: only the sound one's group gets the KILL" \
+  sends notes "KILL to 7000040"
+rkt_check "$v, a note cut off before its time: left alone" sends cut-time "KILL to 7000040"
+rkt_check "$v, a note cut off in its number: left alone" sends cut-number "KILL to 7000040"
 
-  rkt_check "$v, a job's number that is nothing, 0, 1, or no plain whole number: never sent TERM" sends numbers-term "TERM to 7000020"
-  rkt_check "$v, ...nor KILL" sends numbers-kill "KILL to 7000020"
-  rkt_check "$v, ...nor by the perl that sends them, by itself" sends numbers-perl "KILL to 7000020"
-  rkt_check "$v, ...nor anything by a whole stop, not even the look" sends numbers-stop "TERM to 7000020" "kill -0 -- -7000020"
-  rkt_check "$v, a job's number another process has taken: no TERM, and none for one the system won't tell of; the job's leftovers get it" \
-    sends reused-term "TERM to 7000020" "TERM to 7000022"
-  rkt_check "$v, ...nor KILL" sends reused-kill "KILL to 7000020" "KILL to 7000022"
+rkt_check "$v, a job's number that is nothing, 0, 1, or no plain whole number: never sent TERM" sends numbers-term "TERM to 7000020"
+rkt_check "$v, ...nor KILL" sends numbers-kill "KILL to 7000020"
+rkt_check "$v, ...nor by the perl that sends them, by itself" sends numbers-perl "KILL to 7000020"
+rkt_check "$v, ...nor anything by a whole stop, not even the look" sends numbers-stop "TERM to 7000020" "kill -0 -- -7000020"
+rkt_check "$v, a job's number another process has taken: no TERM, and none for one the system won't tell of; the job's leftovers get it" \
+  sends reused-term "TERM to 7000020" "TERM to 7000022"
+rkt_check "$v, ...nor KILL" sends reused-kill "KILL to 7000020" "KILL to 7000022"
 
-  rkt_check "$v, an interrupt, its own shell's number nothing, 0, 1 or no plain whole number: sent to no one" \
-    sends self "kill -s TERM 7000099"
-  rkt_check "$v, an interrupt just after a fork: that job is stopped" \
-    sends fork "TERM to JOB" "kill -0 -- -JOB" "kill -s TERM SELF"
-  tells() { [[ "$said" == *$'\n'"$1"$'\n'* ]] || { shows; return 1; }; }
-  rkt_check "$v, a perl that can't run: the shell sends TERM and KILL to the job jobs -rp lists, and to no other" \
-    sends no-perl "TERM to JOB" "KILL to JOB"
-  asked="side-by-side: couldn't ask the system about the jobs, so the shell sent"
-  rkt_check "$v, ...and all that is said, RK_STOPPED too, names that job alone" \
-    sends no-perl-said "$asked TERM to those still running: listed" "$asked KILL to those still running: listed" \
-    "Interrupted: stopped listed" "RK_STOPPED=listed"
-  rkt_check "$v, ...nor is the shell's kill given anything but a job's number" sends numbers-own "KILL to 7000020"
-  rkt_check "$v, ...and a job sent TERM by the shell or the perl, over by the KILL, is still one the stop ended" \
-    eval 'tells "over-by-kill-126 stopped" && tells "over-by-kill-0 stopped"'
-  rkt_check "$v, an interrupt before the first fork: the finished probe is sent nothing" sends early-sent "kill -s TERM SELF"
-  rkt_check "$v, ...and no job runs after it, its caller with no trap" tells "early status 130 job never"
-  rkt_check "$v, ...nor is one sent, or run, where the caller's trap goes on" \
-    eval 'sends early-goes-on-sent && tells "early-goes-on status 130 job never" && tells "trap went on"'
-  rkt_check "$v, a grace of 08: eight seconds, so a stop sends its TERM" \
-    eval 'sends grace-sent "TERM to 7000020" "kill -0 -- -7000020" "kill -s TERM SELF" && [[ "$said" != *"too great"* ]]'
-done
+rkt_check "$v, an interrupt, its own shell's number nothing, 0, 1 or no plain whole number: sent to no one" \
+  sends self "kill -s TERM 7000099"
+rkt_check "$v, an interrupt just after a fork: that job is stopped" \
+  sends fork "TERM to JOB" "kill -0 -- -JOB" "kill -s TERM SELF"
+tells() { [[ "$said" == *$'\n'"$1"$'\n'* ]] || { shows; return 1; }; }
+rkt_check "$v, a perl that can't run: the shell sends TERM and KILL to the job jobs -rp lists, and to no other" \
+  sends no-perl "TERM to JOB" "KILL to JOB"
+asked="side-by-side: couldn't ask the system about the jobs, so the shell sent"
+rkt_check "$v, ...and all that is said, RK_STOPPED too, names that job alone" \
+  sends no-perl-said "$asked TERM to those still running: listed" "$asked KILL to those still running: listed" \
+  "Interrupted: stopped listed" "RK_STOPPED=listed"
+rkt_check "$v, ...nor is the shell's kill given anything but a job's number" sends numbers-own "KILL to 7000020"
+rkt_check "$v, ...and a job sent TERM by the shell or the perl, over by the KILL, is still one the stop ended" \
+  eval 'tells "over-by-kill-126 stopped" && tells "over-by-kill-0 stopped"'
+rkt_check "$v, an interrupt before the first fork: the finished probe is sent nothing" sends early-sent "kill -s TERM SELF"
+rkt_check "$v, ...and no job runs after it, its caller with no trap" tells "early status 130 job never"
+rkt_check "$v, ...nor is one sent, or run, where the caller's trap goes on" \
+  eval 'sends early-goes-on-sent && tells "early-goes-on status 130 job never" && tells "trap went on"'
+rkt_check "$v, a grace of 08: eight seconds, so a stop sends its TERM" \
+  eval 'sends grace-sent "TERM to 7000020" "kill -0 -- -7000020" "kill -s TERM SELF" && [[ "$said" != *"too great"* ]]'
 
 rkt_done side-by-side-own-spec

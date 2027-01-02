@@ -838,7 +838,7 @@ says how in its README commit.
   the signal itself, as it would have without the runner, not by a status. With
   a trap of the caller's, it runs that trap itself: MEASURED (`/bin/bash`
   3.2), the signal sent with the caller's trap back never ran that trap.
-  `test/side-by-side-waits-spec` holds each, under both bashes, and checks that no
+  `test/side-by-side-waits-spec` holds each, and checks that no
   process a job started outlives a run by the pids the jobs record. The stops that
   take a `KILL` are `test/side-by-side-stops-spec`'s. Those two and
   `test/side-by-side-spec` look at files by the shell itself and wait by one program

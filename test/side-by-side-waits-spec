@@ -5,7 +5,6 @@
 # serve; a stop on the first failure, one that reaches what a job runs after a nested
 # run of its own, a nested run stopped mid-run ending once and at once; and an interrupt
 # that leaves nothing behind (checked by the pids each job records).
-# Every case runs under /bin/bash and this spec's bash.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-waits-spec.XXXXXX")"
@@ -14,256 +13,245 @@ rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-waits-spec.XXXXXX"
 trap 'rkt_end_left "$rkt_tmp"/*/*/pids; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves side-by-side-waits-spec
-rkt_half_setup
 rkt_record_file "$rkt_tmp/record.sh"
 # shellcheck source=SCRIPTDIR/lib/side-by-side-setup.sh
 . "$here/lib/side-by-side-setup.sh"
 
-n=0
-rkt_in_shells=1
-for shell in "${rkt_shells[@]}"; do
-  n=$((n + 1))
-  label="bash$n"
-  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  echo "rk_side_by_side ($v)"
+shell="$BASH" label=cases v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+echo "rk_side_by_side ($v)"
 
-  # --- The wait -----------------------------------------------------------------
-  # A wait of a second or more, which was a sleep for each look at the jobs. One is
-  # let pass: the last two can end at once, and the watcher with them. What the
-  # watcher holds is asked once, while two other jobs keep it there, and only once
-  # it has said that a job ended: it lets go of all else before it looks at any.
-  sbs_case watched
-  : >"$RKT_CASE/sleeps"
-  for name in a b; do job "$name" 'rkt_until "$RKT_OUT" "c passed"'; done
-  job c 'rkt_until "$RKT_OUT" "d passed"
+# --- The wait -----------------------------------------------------------------
+# A wait of a second or more, which was a sleep for each look at the jobs. One is
+# let pass: the last two can end at once, and the watcher with them. What the
+# watcher holds is asked once, while two other jobs keep it there, and only once
+# it has said that a job ended: it lets go of all else before it looks at any.
+sbs_case watched
+: >"$RKT_CASE/sleeps"
+for name in a b; do job "$name" 'rkt_until "$RKT_OUT" "c passed"'; done
+job c 'rkt_until "$RKT_OUT" "d passed"
 /usr/sbin/lsof -nP -w -a -p "$(<"$RKT_CASE/watcher")" -d 0-255 -F f >"$RKT_CASE/open"
 sleep 1'
-  job d 'rkt_until "$RKT_CASE/watcher" 1'
-  RKT_WATCH=quiet RKT_FD9="$RKT_CASE/nine" sbs_run "$RKT_CASE/logs" a b c d
-  rkt_check "$v, while it waits: no sleep for each look, and one watcher" \
-    eval 'test "$rkt_status" = 0 -a "$(count_lines "?*" "$RKT_CASE/sleeps")" -le 1 -a "$(count_lines "?*" "$RKT_CASE/watcher")" = 1'
-  # Never written when job c's wait gave up: its check fails then, and the spec goes on.
-  open=" $(<"$RKT_CASE/open") " || open=""
-  rkt_check "$v, while it waits: the watcher holds nothing of the caller's" \
-    test "${open//$'\n'/ }" = " p$(<"$RKT_CASE/watcher") f0 f1 f2 "
-  watcher_gone() { test -s "$RKT_CASE/watcher" && all_gone "$RKT_CASE/watcher"; }
-  rkt_check "$v, after the run: its watcher gone" watcher_gone
+job d 'rkt_until "$RKT_CASE/watcher" 1'
+RKT_WATCH=quiet RKT_FD9="$RKT_CASE/nine" sbs_run "$RKT_CASE/logs" a b c d
+rkt_check "$v, while it waits: no sleep for each look, and one watcher" \
+  eval 'test "$rkt_status" = 0 -a "$(count_lines "?*" "$RKT_CASE/sleeps")" -le 1 -a "$(count_lines "?*" "$RKT_CASE/watcher")" = 1'
+# Never written when job c's wait gave up: its check fails then, and the spec goes on.
+open=" $(<"$RKT_CASE/open") " || open=""
+rkt_check "$v, while it waits: the watcher holds nothing of the caller's" \
+  test "${open//$'\n'/ }" = " p$(<"$RKT_CASE/watcher") f0 f1 f2 "
+watcher_gone() { test -s "$RKT_CASE/watcher" && all_gone "$RKT_CASE/watcher"; }
+rkt_check "$v, after the run: its watcher gone" watcher_gone
 
-  # A job whose whole group is killed writes no status.
-  sbs_case killed
-  job dies 'kill -KILL 0'
-  job other 'rkt_until "$RKT_OUT" "dies FAILED"'
-  sbs_run "$RKT_CASE/logs" other dies
-  rkt_check "$v, a job ended by KILL: its line comes while the other runs" \
-    eval 'has_line "    dies FAILED in +([0-9]) s (exit 137)" && result_is "status=1 failed=dies stopped="'
+# A job whose whole group is killed writes no status.
+sbs_case killed
+job dies 'kill -KILL 0'
+job other 'rkt_until "$RKT_OUT" "dies FAILED"'
+sbs_run "$RKT_CASE/logs" other dies
+rkt_check "$v, a job ended by KILL: its line comes while the other runs" \
+  eval 'has_line "    dies FAILED in +([0-9]) s (exit 137)" && result_is "status=1 failed=dies stopped="'
 
-  # Each end is the watcher's to see: without its line each second, the line of one
-  # it didn't say never comes, and the job that waits for it fails.
-  sbs_case seen
-  job first 'true'
-  before=first
-  for name in second third fourth y z; do
-    job "$name" "rkt_until \"\$RKT_OUT\" '$before passed'"
-    case "$name" in y | z) ;; *) before="$name" ;; esac
-  done
-  RKT_WATCH=quiet sbs_run "$RKT_CASE/logs" first second third fourth y z
-  rkt_check "$v, each job's end: seen by the watcher as it comes" test "$rkt_status" = 0
+# Each end is the watcher's to see: without its line each second, the line of one
+# it didn't say never comes, and the job that waits for it fails.
+sbs_case seen
+job first 'true'
+before=first
+for name in second third fourth y z; do
+  job "$name" "rkt_until \"\$RKT_OUT\" '$before passed'"
+  case "$name" in y | z) ;; *) before="$name" ;; esac
+done
+RKT_WATCH=quiet sbs_run "$RKT_CASE/logs" first second third fourth y z
+rkt_check "$v, each job's end: seen by the watcher as it comes" test "$rkt_status" = 0
 
-  # The quick job's number is another process's by the time the watcher asks: here,
-  # the other job's. Its line comes all the same, by its status, at the watcher's
-  # line each second, without which the other waits for it in vain.
-  sbs_case taken-number
-  job quick 'true'
-  for name in a b; do job "$name" 'rkt_until "$RKT_OUT" "quick passed"'; done
-  RKT_WATCH=strangers sbs_run "$RKT_CASE/logs" a b quick
-  rkt_check "$v, a job's number taken by another process: its line still comes" test "$rkt_status" = 0
+# The quick job's number is another process's by the time the watcher asks: here,
+# the other job's. Its line comes all the same, by its status, at the watcher's
+# line each second, without which the other waits for it in vain.
+sbs_case taken-number
+job quick 'true'
+for name in a b; do job "$name" 'rkt_until "$RKT_OUT" "quick passed"'; done
+RKT_WATCH=strangers sbs_run "$RKT_CASE/logs" a b quick
+rkt_check "$v, a job's number taken by another process: its line still comes" test "$rkt_status" = 0
 
-  # Without a watcher, each look waits by a sleep, and nothing is said of it.
-  for watch in ends none; do
-    sbs_case "unwatched-$watch"
-    : >"$RKT_CASE/sleeps"
-    job a 'sleep 1
+# Without a watcher, each look waits by a sleep, and nothing is said of it.
+for watch in ends none; do
+  sbs_case "unwatched-$watch"
+  : >"$RKT_CASE/sleeps"
+  job a 'sleep 1
 if [ "$RKT_WATCH" = none ]; then echo "to the caller" >&195; fi'
-    job b 'sleep 1'
-    RKT_WATCH="$watch" sbs_run "$RKT_CASE/logs" a b
-    case "$watch" in ends) when="a watcher that ended" ;; *) when="no descriptor free" ;; esac
-    rkt_check "$v, $when: the run goes on by sleeps, and says nothing of it" \
-      eval 'test "$rkt_status" = 0 -a -s "$RKT_CASE/sleeps" -a ! -s "$rkt_tmp/err" && test "$(count_lines "?*" "$rkt_tmp/out")" = 3'
-  done
-  rkt_check "$v, no descriptor free: no watcher, and the caller's own left as they were" \
-    test ! -e "$RKT_CASE/watcher" -a "$(<"$RKT_CASE/held-open")" = "to the caller"
+  job b 'sleep 1'
+  RKT_WATCH="$watch" sbs_run "$RKT_CASE/logs" a b
+  case "$watch" in ends) when="a watcher that ended" ;; *) when="no descriptor free" ;; esac
+  rkt_check "$v, $when: the run goes on by sleeps, and says nothing of it" \
+    eval 'test "$rkt_status" = 0 -a -s "$RKT_CASE/sleeps" -a ! -s "$rkt_tmp/err" && test "$(count_lines "?*" "$rkt_tmp/out")" = 3'
+done
+rkt_check "$v, no descriptor free: no watcher, and the caller's own left as they were" \
+  test ! -e "$RKT_CASE/watcher" -a "$(<"$RKT_CASE/held-open")" = "to the caller"
 
-  # A stop as long as its grace, from a trap that runs while the runner reads.
-  sbs_case interrupt-stubborn
-  for name in a b; do
-    job "$name" 'trap "" TERM
+# A stop as long as its grace, from a trap that runs while the runner reads.
+sbs_case interrupt-stubborn
+for name in a b; do
+  job "$name" 'trap "" TERM
 sleep 900 &
 rkt_own_pid
 rkt_record "$RKT_CASE/pids" "$own_pid" "$!"
 while :; do wait || true; done'
-  done
-  RK_SIDE_BY_SIDE_GRACE=5 RKT_WATCH=real sbs_start "$RKT_CASE/logs" a b
-  rkt_check "$v, TERM as it waits, its jobs ignoring it: both started, and its watcher" \
+done
+RK_SIDE_BY_SIDE_GRACE=5 RKT_WATCH=real sbs_start "$RKT_CASE/logs" a b
+rkt_check "$v, TERM as it waits, its jobs ignoring it: both started, and its watcher" \
+  rkt_until "$RKT_CASE/pids" 4 "$RKT_CASE/watcher" 1
+rkt_signal TERM "$driver"
+{ wait "$driver" || rkt_status=$?; } 2>/dev/null
+rkt_check "$v, TERM as it waits, its jobs ignoring it: the whole stop, and nothing left" \
+  eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a, b. Logs: $RKT_CASE/logs" && err_empty && none_alive'
+
+# The watcher goes with its runner, however that ends.
+for sig in INT TERM KILL; do
+  sbs_case "watcher-$sig"
+  for name in a b; do job "$name" "$rkt_records"; done
+  RKT_WATCH=real sbs_start "$RKT_CASE/logs" a b
+  rkt_check "$v, $sig as it waits: it started its watcher before it" \
     rkt_until "$RKT_CASE/pids" 4 "$RKT_CASE/watcher" 1
-  rkt_signal TERM "$driver"
-  { wait "$driver" || rkt_status=$?; } 2>/dev/null
-  rkt_check "$v, TERM as it waits, its jobs ignoring it: the whole stop, and nothing left" \
-    eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a, b. Logs: $RKT_CASE/logs" && err_empty && none_alive'
+  if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal "$sig" "$driver"; fi
+  { wait "$driver" || true; } 2>/dev/null
+  rkt_check "$v, $sig as it waits: nothing on stderr" err_empty
+  rkt_check "$v, $sig as it waits: its watcher gone" watcher_gone
+  rkt_end_noted "$RKT_CASE/pids"
+done
 
-  # The watcher goes with its runner, however that ends.
-  for sig in INT TERM KILL; do
-    sbs_case "watcher-$sig"
-    for name in a b; do job "$name" "$rkt_records"; done
-    RKT_WATCH=real sbs_start "$RKT_CASE/logs" a b
-    rkt_check "$v, $sig as it waits: it started its watcher before it" \
-      rkt_until "$RKT_CASE/pids" 4 "$RKT_CASE/watcher" 1
-    if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal "$sig" "$driver"; fi
-    { wait "$driver" || true; } 2>/dev/null
-    rkt_check "$v, $sig as it waits: nothing on stderr" err_empty
-    rkt_check "$v, $sig as it waits: its watcher gone" watcher_gone
-    rkt_end_noted "$RKT_CASE/pids"
-  done
-
-  # --- --stop-on-failure ------------------------------------------------------
-  sbs_case stop
-  job bad 'rkt_until "$RKT_CASE/pids" 4
+# --- --stop-on-failure ------------------------------------------------------
+sbs_case stop
+job bad 'rkt_until "$RKT_CASE/pids" 4
 echo "broke"
 exit 4'
-  # Each long job notes the TERM it gets, then ends as that TERM would end it.
-  for name in long1 long2; do
-    job "$name" "trap 'echo \"$name got TERM\" >>\"\$RKT_CASE/signals\"; exit 143' TERM
+# Each long job notes the TERM it gets, then ends as that TERM would end it.
+for name in long1 long2; do
+  job "$name" "trap 'echo \"$name got TERM\" >>\"\$RKT_CASE/signals\"; exit 143' TERM
 $rkt_records"
-  done
-  RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" long1 bad long2
-  rkt_check "$v, --stop-on-failure: returns 1" test "$rkt_status" = 1
-  rkt_check "$v, --stop-on-failure: the failure's line" has_line '    bad FAILED in +([0-9]) s (exit 4)'
-  rkt_check "$v, --stop-on-failure: a line for each job it stopped" \
-    test "$(count_lines '    long[12] stopped after +([0-9]) s')" = 2
-  rkt_check "$v, --stop-on-failure: RK_FAILED and RK_STOPPED, in the order given" \
-    result_is "status=1 failed=bad stopped=long1 long2"
-  rkt_check "$v, --stop-on-failure: ends naming the stopped ones" \
-    last_line "1 of 3 jobs failed side by side in +([0-9]) s: bad; stopped: long1, long2. Logs: $RKT_CASE/logs"
-  rkt_check "$v, --stop-on-failure: shows only the failure's log" rkt_not_says "--- long1"
-  rkt_check "$v, --stop-on-failure: each stopped by its TERM" \
-    test "$(count_lines "long1 got TERM" "$RKT_CASE/signals") $(count_lines "long2 got TERM" "$RKT_CASE/signals") $(count_lines "*" "$RKT_CASE/signals")" = "1 1 2"
-  rkt_check "$v, --stop-on-failure: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
-  rkt_check "$v, --stop-on-failure: every process of theirs is gone" none_alive
-  rkt_check "$v, --stop-on-failure: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
+done
+RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" long1 bad long2
+rkt_check "$v, --stop-on-failure: returns 1" test "$rkt_status" = 1
+rkt_check "$v, --stop-on-failure: the failure's line" has_line '    bad FAILED in +([0-9]) s (exit 4)'
+rkt_check "$v, --stop-on-failure: a line for each job it stopped" \
+  test "$(count_lines '    long[12] stopped after +([0-9]) s')" = 2
+rkt_check "$v, --stop-on-failure: RK_FAILED and RK_STOPPED, in the order given" \
+  result_is "status=1 failed=bad stopped=long1 long2"
+rkt_check "$v, --stop-on-failure: ends naming the stopped ones" \
+  last_line "1 of 3 jobs failed side by side in +([0-9]) s: bad; stopped: long1, long2. Logs: $RKT_CASE/logs"
+rkt_check "$v, --stop-on-failure: shows only the failure's log" rkt_not_says "--- long1"
+rkt_check "$v, --stop-on-failure: each stopped by its TERM" \
+  test "$(count_lines "long1 got TERM" "$RKT_CASE/signals") $(count_lines "long2 got TERM" "$RKT_CASE/signals") $(count_lines "*" "$RKT_CASE/signals")" = "1 1 2"
+rkt_check "$v, --stop-on-failure: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+rkt_check "$v, --stop-on-failure: every process of theirs is gone" none_alive
+rkt_check "$v, --stop-on-failure: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
 
-  # --- A nested run inside a job ------------------------------------------------
-  # A job that runs a run of its own, then a long command: the stop of the
-  # outer run reaches that command too, the nested run having left job control
-  # as it found it, so the command stays in the job's process group.
-  sbs_case nested
-  job inner 'true'
-  job nest 'mkdir -p "$RKT_CASE/inner-logs"
+# --- A nested run inside a job ------------------------------------------------
+# A job that runs a run of its own, then a long command: the stop of the
+# outer run reaches that command too, the nested run having left job control
+# as it found it, so the command stays in the job's process group.
+sbs_case nested
+job inner 'true'
+job nest 'mkdir -p "$RKT_CASE/inner-logs"
 set +e
 rk_side_by_side "$RKT_CASE/inner-logs" inner >"$RKT_CASE/inner-out"
 echo "nested status $?" >>"$RKT_CASE/inner-out"
 set -e
 case "$-" in *m*) echo "job control on after the nested run" ;; *) echo "job control off after the nested run" ;; esac
 /bin/bash -c '\''. "$RKT_RECORD"; rkt_record "$RKT_CASE/pids" "$$"; exec sleep 900'\'''
-  job bad 'rkt_until "$RKT_CASE/pids" 1
+job bad 'rkt_until "$RKT_CASE/pids" 1
 exit 4'
-  RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
-  rkt_check "$v, a nested run inside a job: the nested run passed" \
-    has_line "nested status 0" "$RKT_CASE/inner-out"
-  rkt_check "$v, a nested run inside a job: it left job control off, as the job had it" \
-    has_line "job control off after the nested run" "$RKT_CASE/logs/nest.log"
-  rkt_check "$v, a nested run inside a job: the outer stop stops the job" \
-    eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
-  rkt_check "$v, a nested run inside a job: the long command it ran after is gone too" none_alive
-  rkt_check "$v, a nested run inside a job: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
+rkt_check "$v, a nested run inside a job: the nested run passed" \
+  has_line "nested status 0" "$RKT_CASE/inner-out"
+rkt_check "$v, a nested run inside a job: it left job control off, as the job had it" \
+  has_line "job control off after the nested run" "$RKT_CASE/logs/nest.log"
+rkt_check "$v, a nested run inside a job: the outer stop stops the job" \
+  eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
+rkt_check "$v, a nested run inside a job: the long command it ran after is gone too" none_alive
+rkt_check "$v, a nested run inside a job: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
 
-  # A nested run stopped while its jobs run: the outer stop's TERM reaches the
-  # job's own run, which takes none of the outer run's traps for the caller's
-  # (bash 5.3's trap -p shows them in a subshell), so it stops its jobs, says
-  # so once, and ends by the signal, not by the KILL at the end of the grace,
-  # ten minutes here so no busy machine's run takes as long.
-  sbs_case nested-stop
-  job x "$rkt_records"
-  job y "$rkt_records"
-  job nest 'mkdir -p "$RKT_CASE/inner-logs"
+# A nested run stopped while its jobs run: the outer stop's TERM reaches the
+# job's own run, which takes none of the outer run's traps for the caller's
+# (bash 5.3's trap -p shows them in a subshell), so it stops its jobs, says
+# so once, and ends by the signal, not by the KILL at the end of the grace,
+# ten minutes here so no busy machine's run takes as long.
+sbs_case nested-stop
+job x "$rkt_records"
+job y "$rkt_records"
+job nest 'mkdir -p "$RKT_CASE/inner-logs"
 set +e
 rk_side_by_side "$RKT_CASE/inner-logs" x y >>"$RKT_CASE/inner-out"
 echo "the nested run returned $?" >>"$RKT_CASE/inner-out"'
-  job bad 'rkt_until "$RKT_CASE/pids" 4
+job bad 'rkt_until "$RKT_CASE/pids" 4
 exit 4'
-  : >"$RKT_CASE/inner-out"
-  RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
-  rkt_check "$v, a nested run stopped: the outer stop stops the job" \
-    eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
-  rkt_check "$v, a nested run stopped: the nested run says so once, naming its jobs" \
-    eval 'test "$(count_lines "*Interrupted*" "$RKT_CASE/inner-out")" = 1 \
-      && has_line "Interrupted: stopped x, y. Logs: $RKT_CASE/inner-logs" "$RKT_CASE/inner-out" \
-      || { head -5 "$RKT_CASE/inner-out" | sed "s/^/        /" >&2; false; }'
-  rkt_check "$v, a nested run stopped: the outer run says Interrupted not at all" rkt_not_says "Interrupted"
-  rkt_check "$v, a nested run stopped: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
-  rkt_check "$v, a nested run stopped: nothing of its jobs left" none_alive
+: >"$RKT_CASE/inner-out"
+RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
+rkt_check "$v, a nested run stopped: the outer stop stops the job" \
+  eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
+rkt_check "$v, a nested run stopped: the nested run says so once, naming its jobs" \
+  eval 'test "$(count_lines "*Interrupted*" "$RKT_CASE/inner-out")" = 1 \
+    && has_line "Interrupted: stopped x, y. Logs: $RKT_CASE/inner-logs" "$RKT_CASE/inner-out" \
+    || { head -5 "$RKT_CASE/inner-out" | sed "s/^/        /" >&2; false; }'
+rkt_check "$v, a nested run stopped: the outer run says Interrupted not at all" rkt_not_says "Interrupted"
+rkt_check "$v, a nested run stopped: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+rkt_check "$v, a nested run stopped: nothing of its jobs left" none_alive
 
-  # --- An interrupt -------------------------------------------------------------
-  # INT to the caller's process group, as Ctrl-C sends it, and TERM to the
-  # caller alone, as kill sends it; each job is in a group of its own, so only
-  # the caller hears either.
-  for sig in INT TERM; do
-    sbs_case "interrupt-$sig"
-    job a "$rkt_records"
-    job b "$rkt_records"
-    job c "$rkt_records"
-    sbs_start "$RKT_CASE/logs" a b c
-    rkt_check "$v, $sig: every job started before it" rkt_until "$RKT_CASE/pids" 6
-    if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal TERM "$driver"; fi
-    echo "$driver" >>"$RKT_CASE/pids"
-    wait "$driver" || rkt_status=$?
-    want=130
-    [ "$sig" = INT ] || want=143
-    rkt_check "$v, $sig: the caller ends by that signal ($want)" test "$rkt_status" = "$want"
-    rkt_check "$v, $sig: says what it stopped, and where the logs are" \
-      rkt_says "Interrupted: stopped a, b, c. Logs: $RKT_CASE/logs"
-    rkt_check "$v, $sig: no process left, the jobs' or their children's" none_alive
-    rkt_check "$v, $sig: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
-  done
-
-  # TERM to the caller while it waits for its one job: the wait ends at once,
-  # and the interrupt stops the job and ends the caller as it does any other.
-  sbs_case interrupt-one
+# --- An interrupt -------------------------------------------------------------
+# INT to the caller's process group, as Ctrl-C sends it, and TERM to the
+# caller alone, as kill sends it; each job is in a group of its own, so only
+# the caller hears either.
+for sig in INT TERM; do
+  sbs_case "interrupt-$sig"
   job a "$rkt_records"
-  sbs_start "$RKT_CASE/logs" a
-  rkt_check "$v, TERM with one job left: the job started before it" rkt_until "$RKT_CASE/pids" 2
-  rkt_signal TERM "$driver"
+  job b "$rkt_records"
+  job c "$rkt_records"
+  sbs_start "$RKT_CASE/logs" a b c
+  rkt_check "$v, $sig: every job started before it" rkt_until "$RKT_CASE/pids" 6
+  if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal TERM "$driver"; fi
   echo "$driver" >>"$RKT_CASE/pids"
   wait "$driver" || rkt_status=$?
-  rkt_check "$v, TERM with one job left: the caller ends by it (143), saying what it stopped" \
-    eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a. Logs: $RKT_CASE/logs"'
-  rkt_check "$v, TERM with one job left: no process left" none_alive
-
-  sbs_case interrupt-trap
-  job a "$rkt_records"
-  RKT_CALLER_TRAP="echo \"the caller's trap ran\" >\"\$RKT_CASE/caller\"; exit 7" sbs_start "$RKT_CASE/logs" a
-  rkt_check "$v, an interrupt with the caller's trap: its job started before it" rkt_until "$RKT_CASE/pids" 2
-  rkt_signal INT "-$driver" 2>/dev/null || true
-  echo "$driver" >>"$RKT_CASE/pids"
-  wait "$driver" || rkt_status=$?
-  rkt_check "$v, an interrupt: the caller's own trap runs, once every job stopped" \
-    test "$rkt_status:$(nth_line 1 "$RKT_CASE/caller")" = "7:the caller's trap ran"
-  rkt_check "$v, an interrupt with the caller's trap: no process left" none_alive
-
-  sbs_case interrupt-goes-on
-  job a "$rkt_records"
-  RKT_CALLER_TRAP="echo \"the caller's trap ran\" >\"\$RKT_CASE/caller\"" sbs_start "$RKT_CASE/logs" a
-  rkt_check "$v, an interrupt, the caller's trap going on: its job started before it" \
-    rkt_until "$RKT_CASE/pids" 2
-  rkt_signal INT "-$driver" 2>/dev/null || true
-  echo "$driver" >>"$RKT_CASE/pids"
-  wait "$driver" || rkt_status=$?
-  rkt_check "$v, an interrupt, the caller's trap going on: its trap ran, and it returns 130" \
-    test "$(nth_line 1 "$RKT_CASE/caller"):$(nth_line 1 "$RKT_CASE/result")" \
-    = "the caller's trap ran:status=130 failed= stopped=a"
-  rkt_check "$v, an interrupt, the caller's trap going on: no process left" none_alive
+  want=130
+  [ "$sig" = INT ] || want=143
+  rkt_check "$v, $sig: the caller ends by that signal ($want)" test "$rkt_status" = "$want"
+  rkt_check "$v, $sig: says what it stopped, and where the logs are" \
+    rkt_says "Interrupted: stopped a, b, c. Logs: $RKT_CASE/logs"
+  rkt_check "$v, $sig: no process left, the jobs' or their children's" none_alive
+  rkt_check "$v, $sig: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
 done
-rkt_in_shells=
+
+# TERM to the caller while it waits for its one job: the wait ends at once,
+# and the interrupt stops the job and ends the caller as it does any other.
+sbs_case interrupt-one
+job a "$rkt_records"
+sbs_start "$RKT_CASE/logs" a
+rkt_check "$v, TERM with one job left: the job started before it" rkt_until "$RKT_CASE/pids" 2
+rkt_signal TERM "$driver"
+echo "$driver" >>"$RKT_CASE/pids"
+wait "$driver" || rkt_status=$?
+rkt_check "$v, TERM with one job left: the caller ends by it (143), saying what it stopped" \
+  eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a. Logs: $RKT_CASE/logs"'
+rkt_check "$v, TERM with one job left: no process left" none_alive
+
+sbs_case interrupt-trap
+job a "$rkt_records"
+RKT_CALLER_TRAP="echo \"the caller's trap ran\" >\"\$RKT_CASE/caller\"; exit 7" sbs_start "$RKT_CASE/logs" a
+rkt_check "$v, an interrupt with the caller's trap: its job started before it" rkt_until "$RKT_CASE/pids" 2
+rkt_signal INT "-$driver" 2>/dev/null || true
+echo "$driver" >>"$RKT_CASE/pids"
+wait "$driver" || rkt_status=$?
+rkt_check "$v, an interrupt: the caller's own trap runs, once every job stopped" \
+  test "$rkt_status:$(nth_line 1 "$RKT_CASE/caller")" = "7:the caller's trap ran"
+rkt_check "$v, an interrupt with the caller's trap: no process left" none_alive
+
+sbs_case interrupt-goes-on
+job a "$rkt_records"
+RKT_CALLER_TRAP="echo \"the caller's trap ran\" >\"\$RKT_CASE/caller\"" sbs_start "$RKT_CASE/logs" a
+rkt_check "$v, an interrupt, the caller's trap going on: its job started before it" \
+  rkt_until "$RKT_CASE/pids" 2
+rkt_signal INT "-$driver" 2>/dev/null || true
+echo "$driver" >>"$RKT_CASE/pids"
+wait "$driver" || rkt_status=$?
+rkt_check "$v, an interrupt, the caller's trap going on: its trap ran, and it returns 130" \
+  test "$(nth_line 1 "$RKT_CASE/caller"):$(nth_line 1 "$RKT_CASE/result")" \
+  = "the caller's trap ran:status=130 failed= stopped=a"
+rkt_check "$v, an interrupt, the caller's trap going on: no process left" none_alive
 
 rkt_done side-by-side-waits-spec

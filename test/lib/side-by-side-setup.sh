@@ -55,8 +55,9 @@ set -euo pipefail
 . "$RKT_LIB"
 . "$RKT_RECORD"
 rk_job() { . "$RKT_CASE/jobs/$1"; }
-# This shell's own process, in own_pid, a subshell's too, which bash 3.2 can only ask.
-rkt_own_pid() { own_pid="${BASHPID:-$(exec /bin/dash -c 'echo "$PPID"')}"; }
+# This shell's own process, in own_pid, a subshell's too. Taken first: in a background
+# command's own arguments, BASHPID would be its fork's.
+rkt_own_pid() { own_pid="$BASHPID"; }
 [ -z "${RKT_CALLER_TRAP:-}" ] || trap "$RKT_CALLER_TRAP" INT
 [ -z "${RKT_CD:-}" ] || cd "$RKT_CD"
 # With RKT_RMS, each rm the runner starts is noted in that file.

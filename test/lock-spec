@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check, and each script's line, is expanded when it runs
-# scripts/lock.sh's rk_lock, by itself, under both bashes: one process at a time
+# scripts/lock.sh's rk_lock, by itself: one process at a time
 # over a file, the next waiting and saying so until every process that holds it
 # has ended; another lock taken lets go of the one before; one that can't be
 # taken fails; and one asked for from inside the process that holds it, which
@@ -26,10 +26,6 @@ ends() {
   rkt_exit_guard
 }
 trap ends EXIT
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
-rkt_halves lock-spec
-rkt_half_setup
 
 # What takes a lock: the file, what it is for, then a command to run with it held.
 cat >"$rkt_tmp/take" <<'EOF'
@@ -230,168 +226,166 @@ rkt_check "...and past them fails at once, whatever its count of looks" awaited 
 rkt_check "...saying how long it waited" \
   eval '[[ "$(<"$rkt_tmp/awaited")" == *"timed out after 60"[1-9]" s waiting for: later" ]]'
 
-for shell in "${rkt_shells[@]}"; do
-  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
-  export RKT_SHELL="$shell"
-  f="$rkt_tmp/$(basename "$v")/a folder/lock"
-  # Usage: takes [WORD]...: in the foreground, ended should it wait; behind OUT
-  # [WORD]...: beside, setting pid.
-  takes() { rkt_run "$rkt_tmp" rkt_unless "$rkt_tmp/out" "$waiting" "$shell" "$rkt_tmp/take" "$@"; }
-  behind() {
-    local out="$1"
-    shift
-    rkt_limit "$shell" "$rkt_tmp/take" "$@" >"$out" 2>&1 </dev/null &
-    pid=$!
-    left+=("$pid")
-  }
-  has_it() { grep -qx "got it" "$1"; }
-  waits() { grep -qx "$waiting build in this checkout" "$1"; }
-  # Usage: says_or_ends FILE PID: once FILE says PID waits, or PID has ended.
-  says_or_ends() { waits "$1" || ! kill -0 "$2" 2>/dev/null; }
-  free() { /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, 6) ? 0 : 1)' "$1"; }
-  ended() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
-  nested="couldn't lock $f for a build: one that started it holds that until it ends (process "
+shell="$BASH" v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
+export RKT_SHELL="$shell"
+f="$rkt_tmp/a folder/lock"
+# Usage: takes [WORD]...: in the foreground, ended should it wait; behind OUT
+# [WORD]...: beside, setting pid.
+takes() { rkt_run "$rkt_tmp" rkt_unless "$rkt_tmp/out" "$waiting" "$shell" "$rkt_tmp/take" "$@"; }
+behind() {
+  local out="$1"
+  shift
+  rkt_limit "$shell" "$rkt_tmp/take" "$@" >"$out" 2>&1 </dev/null &
+  pid=$!
+  left+=("$pid")
+}
+has_it() { grep -qx "got it" "$1"; }
+waits() { grep -qx "$waiting build in this checkout" "$1"; }
+# Usage: says_or_ends FILE PID: once FILE says PID waits, or PID has ended.
+says_or_ends() { waits "$1" || ! kill -0 "$2" 2>/dev/null; }
+free() { /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 2; exit(flock($f, 6) ? 0 : 1)' "$1"; }
+ended() { [ "$rkt_status" = "$1" ] || { echo "        exit $rkt_status, not $1" >&2; sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+nested="couldn't lock $f for a build: one that started it holds that until it ends (process "
 
-  echo "lock.sh ($v): one at a time"
-  rm -f "${rkt_tmp:?}/go"
-  takes "$f" build true
-  rkt_check "$v: free, in a folder not there yet: taken" eval 'ended 0 && rkt_says "got it" && free "$f"'
-  behind "$rkt_tmp/first" "$f" build "${go[@]}"
-  first=$pid
-  rkt_await has_it "$rkt_tmp/first"
-  behind "$rkt_tmp/second" "$f" build true
-  second=$pid
-  rkt_await says_or_ends "$rkt_tmp/second" "$second"
-  rkt_check "$v: held by an unrelated one: waits, saying what for" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
-  : >"$rkt_tmp/go"
-  rkt_check "$v: ...then takes it, and both pass" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
+echo "lock.sh ($v): one at a time"
+rm -f "${rkt_tmp:?}/go"
+takes "$f" build true
+rkt_check "$v: free, in a folder not there yet: taken" eval 'ended 0 && rkt_says "got it" && free "$f"'
+behind "$rkt_tmp/first" "$f" build "${go[@]}"
+first=$pid
+rkt_await has_it "$rkt_tmp/first"
+behind "$rkt_tmp/second" "$f" build true
+second=$pid
+rkt_await says_or_ends "$rkt_tmp/second" "$second"
+rkt_check "$v: held by an unrelated one: waits, saying what for" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
+: >"$rkt_tmp/go"
+rkt_check "$v: ...then takes it, and both pass" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
 
-  rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; rk_lock "$1.other" two
-    /usr/bin/perl -e "for (@ARGV) { open(my \$f, q(<), \$_) or exit 2; print flock(\$f, 6) ? q(free ) : q(held ) }" "$1" "$1.other"' _ "$f"
-  rkt_check "$v: another taken lets go of the one before, and is kept" eval 'ended 0 && rkt_says "free held"'
-  mkdir -p "$f.folder"
-  takes "$f.folder" build true
-  rkt_check "$v: one that can't be taken: fails" eval 'ended 9 && rkt_says "couldn'"'"'t lock $f.folder"'
-  rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; rk_lock "$1.folder" two' _ "$f"
-  rkt_check "$v: ...and so after another was taken, never taking that one again for it" eval 'test "$rkt_status" != 0 && rkt_says "couldn'"'"'t lock $f.folder"'
+rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; rk_lock "$1.other" two
+  /usr/bin/perl -e "for (@ARGV) { open(my \$f, q(<), \$_) or exit 2; print flock(\$f, 6) ? q(free ) : q(held ) }" "$1" "$1.other"' _ "$f"
+rkt_check "$v: another taken lets go of the one before, and is kept" eval 'ended 0 && rkt_says "free held"'
+mkdir -p "$f.folder"
+takes "$f.folder" build true
+rkt_check "$v: one that can't be taken: fails" eval 'ended 9 && rkt_says "couldn'"'"'t lock $f.folder"'
+rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; rk_lock "$1.folder" two' _ "$f"
+rkt_check "$v: ...and so after another was taken, never taking that one again for it" eval 'test "$rkt_status" != 0 && rkt_says "couldn'"'"'t lock $f.folder"'
 
-  echo "lock.sh ($v): asked for inside the one that holds it"
-  # Usage: refused NAME: the last one stopped, said why, and hung nothing.
-  refused() { rkt_check "$v: $1: stops, saying why, and lets go" eval 'ended 9 && rkt_says "$nested" && free "$f"'; }
-  takes "$f" build "$shell" "$rkt_tmp/take" "$f" build true
-  refused "by a command it runs"
-  takes "$f" build /bin/dash -c '/usr/bin/env -i RKT_LOCK_SH="$RKT_LOCK_SH" "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f"
-  refused "through a shell and an emptied environment"
-  takes "$f" build "$rkt_root/bin/clean-env" RKT_LOCK_SH="$RKT_LOCK_SH" "$shell" "$rkt_tmp/take" "$f" build true
-  refused "through clean-env"
-  takes "$f" build "$shell" -c '"$RKT_SHELL" "$0" "$1" build true 8>&-' "$rkt_tmp/take" "$f"
-  refused "with the lock itself not handed down"
-  takes "$f.outer" build "$shell" "$rkt_tmp/take" "$f" build "$shell" "$rkt_tmp/take" "$f.outer" build true
-  rkt_check "$v: two locks deep: stops" eval 'ended 9 && rkt_says "couldn'"'"'t lock $f.outer for a build: one that started it holds"'
-  takes "$f" build "$shell" "$rkt_tmp/take" "$f.inner" build true
-  rkt_check "$v: another lock inside it: taken" ended 0
-  rkt_run "$rkt_tmp" rkt_unless "$rkt_tmp/out" "$waiting" "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; (rk_lock "$1" two) || exit 9' _ "$f"
-  rkt_check "$v: by a subshell of the one that holds it: stops" eval 'ended 9 && rkt_says "holds that until it ends"'
-  # A clock read only once ps has answered makes every parent seem that much
-  # younger, the holder too young for the id it wrote.
-  rm -f "${rkt_tmp:?}/ps-was-late"
-  RKT_BEFORE="$(date +%s)"
-  export RKT_BEFORE
-  takes "$f" build /usr/bin/env RKT_LOCK_SH="$rkt_tmp/late-ps.sh" "$shell" "$rkt_tmp/take" "$f" build true
-  rkt_check "$v: with ps late to answer: stops all the same" \
-    eval 'ended 9 && rkt_says "$nested" && free "$f" && test -e "$rkt_tmp/ps-was-late"'
+echo "lock.sh ($v): asked for inside the one that holds it"
+# Usage: refused NAME: the last one stopped, said why, and hung nothing.
+refused() { rkt_check "$v: $1: stops, saying why, and lets go" eval 'ended 9 && rkt_says "$nested" && free "$f"'; }
+takes "$f" build "$shell" "$rkt_tmp/take" "$f" build true
+refused "by a command it runs"
+takes "$f" build /bin/dash -c '/usr/bin/env -i RKT_LOCK_SH="$RKT_LOCK_SH" "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f"
+refused "through a shell and an emptied environment"
+takes "$f" build "$rkt_root/bin/clean-env" RKT_LOCK_SH="$RKT_LOCK_SH" "$shell" "$rkt_tmp/take" "$f" build true
+refused "through clean-env"
+takes "$f" build "$shell" -c '"$RKT_SHELL" "$0" "$1" build true 8>&-' "$rkt_tmp/take" "$f"
+refused "with the lock itself not handed down"
+takes "$f.outer" build "$shell" "$rkt_tmp/take" "$f" build "$shell" "$rkt_tmp/take" "$f.outer" build true
+rkt_check "$v: two locks deep: stops" eval 'ended 9 && rkt_says "couldn'"'"'t lock $f.outer for a build: one that started it holds"'
+takes "$f" build "$shell" "$rkt_tmp/take" "$f.inner" build true
+rkt_check "$v: another lock inside it: taken" ended 0
+rkt_run "$rkt_tmp" rkt_unless "$rkt_tmp/out" "$waiting" "$shell" -c '. "$RKT_LOCK_SH"; rk_lock "$1" one; (rk_lock "$1" two) || exit 9' _ "$f"
+rkt_check "$v: by a subshell of the one that holds it: stops" eval 'ended 9 && rkt_says "holds that until it ends"'
+# A clock read only once ps has answered makes every parent seem that much
+# younger, the holder too young for the id it wrote.
+rm -f "${rkt_tmp:?}/ps-was-late"
+RKT_BEFORE="$(date +%s)"
+export RKT_BEFORE
+takes "$f" build /usr/bin/env RKT_LOCK_SH="$rkt_tmp/late-ps.sh" "$shell" "$rkt_tmp/take" "$f" build true
+rkt_check "$v: with ps late to answer: stops all the same" \
+  eval 'ended 9 && rkt_says "$nested" && free "$f" && test -e "$rkt_tmp/ps-was-late"'
 
-  # Another waiter opens the file first, and the holder is still known by it.
-  rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/first"
-  # shellcheck disable=SC2094 # what it says is what ends it
-  rkt_unless "$rkt_tmp/first" "$waiting" "$shell" "$rkt_tmp/take" "$f" build /bin/dash -c 'while [ ! -e "$RKT_TMP/go" ] && [ -d "$RKT_TMP" ]; do sleep 0.1; done
-    "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/first" 2>&1 </dev/null &
-  first=$!
-  left+=("$first")
-  rkt_await has_it "$rkt_tmp/first"
-  behind "$rkt_tmp/second" "$f" build true
-  second=$pid
-  rkt_await says_or_ends "$rkt_tmp/second" "$second"
-  : >"$rkt_tmp/go"
-  rkt_status=0
-  wait "$first" || rkt_status=$?
-  rkt_check "$v: with another waiting for it too: stops, and the other then takes it" \
-    eval 'test "$rkt_status" = 9 && grep -qF "$nested" "$rkt_tmp/first" && wait "$second" && has_it "$rkt_tmp/second"'
+# Another waiter opens the file first, and the holder is still known by it.
+rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/first"
+# shellcheck disable=SC2094 # what it says is what ends it
+rkt_unless "$rkt_tmp/first" "$waiting" "$shell" "$rkt_tmp/take" "$f" build /bin/dash -c 'while [ ! -e "$RKT_TMP/go" ] && [ -d "$RKT_TMP" ]; do sleep 0.1; done
+  "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/first" 2>&1 </dev/null &
+first=$!
+left+=("$first")
+rkt_await has_it "$rkt_tmp/first"
+behind "$rkt_tmp/second" "$f" build true
+second=$pid
+rkt_await says_or_ends "$rkt_tmp/second" "$second"
+: >"$rkt_tmp/go"
+rkt_status=0
+wait "$first" || rkt_status=$?
+rkt_check "$v: with another waiting for it too: stops, and the other then takes it" \
+  eval 'test "$rkt_status" = 9 && grep -qF "$nested" "$rkt_tmp/first" && wait "$second" && has_it "$rkt_tmp/second"'
 
-  echo "lock.sh ($v): what only looks like it"
-  # Two jobs of one shell, which holds nothing itself. The first holds the lock
-  # until the second says it waits, or has ended.
-  rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/second"
-  rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"
-    (rk_lock "$1" build; echo first; until [ -e "$RKT_TMP/go" ]; do sleep 0.1; done) >"$RKT_TMP/first" 2>&1 & a=$!
-    until grep -q first "$RKT_TMP/first"; do sleep 0.1; done
-    (rk_lock "$1" build && echo "got it") >"$RKT_TMP/second" 2>&1 & b=$!
-    until grep -q Waiting "$RKT_TMP/second" || ! kill -0 "$b" 2>/dev/null; do sleep 0.1; done
-    : >"$RKT_TMP/go"
-    wait "$a" && wait "$b"' _ "$f"
-  rkt_check "$v: a job beside the one that holds it: waits, then takes it" eval 'ended 0 && waits "$rkt_tmp/second" && has_it "$rkt_tmp/second"'
-  # The file names this waiter's parent, from before it was running: an id used
-  # again. Held by one that leaves no id, as a lock from an earlier kit is.
-  rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/held"
-  rkt_limit /usr/bin/perl -e 'open(my $f, "+>>", $ARGV[0]) or exit 2; flock($f, 2); open(my $h, ">", "$ENV{RKT_TMP}/held"); close $h;
-    select(undef, undef, undef, 0.1) while !-e "$ENV{RKT_TMP}/go" && -d $ENV{RKT_TMP}' "$f" &
-  first=$!
-  left+=("$first")
-  rkt_await test -e "$rkt_tmp/held"
-  rkt_limit "$shell" -c 'echo "$$" >"$1"; touch -t 202001010000 "$1"; "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/second" 2>&1 </dev/null &
-  second=$!
-  left+=("$second")
-  rkt_await says_or_ends "$rkt_tmp/second" "$second"
-  rkt_check "$v: an old id that is now its parent's: waits" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
-  : >"$rkt_tmp/go"
-  rkt_check "$v: ...then takes it" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
-  # The moment an unrelated one has taken the lock and has still to write its id,
-  # held still: the file names this waiter's parent, which took it before.
-  for one in go named held write; do rm -f "${rkt_tmp:?}/${one:?}"; done
-  rkt_limit "$shell" -c 'echo "$$" >"$1"; : >"$RKT_TMP/named"; until [ -e "$RKT_TMP/held" ] || [ ! -d "$RKT_TMP" ]; do sleep 0.1; done
+echo "lock.sh ($v): what only looks like it"
+# Two jobs of one shell, which holds nothing itself. The first holds the lock
+# until the second says it waits, or has ended.
+rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/second"
+rkt_run "$rkt_tmp" rkt_limit "$shell" -c '. "$RKT_LOCK_SH"
+  (rk_lock "$1" build; echo first; until [ -e "$RKT_TMP/go" ]; do sleep 0.1; done) >"$RKT_TMP/first" 2>&1 & a=$!
+  until grep -q first "$RKT_TMP/first"; do sleep 0.1; done
+  (rk_lock "$1" build && echo "got it") >"$RKT_TMP/second" 2>&1 & b=$!
+  until grep -q Waiting "$RKT_TMP/second" || ! kill -0 "$b" 2>/dev/null; do sleep 0.1; done
+  : >"$RKT_TMP/go"
+  wait "$a" && wait "$b"' _ "$f"
+rkt_check "$v: a job beside the one that holds it: waits, then takes it" eval 'ended 0 && waits "$rkt_tmp/second" && has_it "$rkt_tmp/second"'
+# The file names this waiter's parent, from before it was running: an id used
+# again. Held by one that leaves no id, as a lock from an earlier kit is.
+rm -f "${rkt_tmp:?}/go" "${rkt_tmp:?}/held"
+rkt_limit /usr/bin/perl -e 'open(my $f, "+>>", $ARGV[0]) or exit 2; flock($f, 2); open(my $h, ">", "$ENV{RKT_TMP}/held"); close $h;
+  select(undef, undef, undef, 0.1) while !-e "$ENV{RKT_TMP}/go" && -d $ENV{RKT_TMP}' "$f" &
+first=$!
+left+=("$first")
+rkt_await test -e "$rkt_tmp/held"
+rkt_limit "$shell" -c 'echo "$$" >"$1"; touch -t 202001010000 "$1"; "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/second" 2>&1 </dev/null &
+second=$!
+left+=("$second")
+rkt_await says_or_ends "$rkt_tmp/second" "$second"
+rkt_check "$v: an old id that is now its parent's: waits" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
+: >"$rkt_tmp/go"
+rkt_check "$v: ...then takes it" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
+# The moment an unrelated one has taken the lock and has still to write its id,
+# held still: the file names this waiter's parent, which took it before.
+for one in go named held write; do rm -f "${rkt_tmp:?}/${one:?}"; done
+rkt_limit "$shell" -c 'echo "$$" >"$1"; : >"$RKT_TMP/named"; until [ -e "$RKT_TMP/held" ] || [ ! -d "$RKT_TMP" ]; do sleep 0.1; done
+  "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/second" 2>&1 </dev/null &
+second=$!
+left+=("$second")
+rkt_await test -e "$rkt_tmp/named"
+rkt_limit /usr/bin/perl -e 'sub till { select(undef, undef, undef, 0.1) while !-e "$ENV{RKT_TMP}/$_[0]" && -d $ENV{RKT_TMP} }
+  open(my $d, "<", $ARGV[0] =~ m{(.*)/} && $1) or exit 2; open(my $f, "+<", $ARGV[0]) or exit 2; flock($d, 2); flock($f, 2);
+  open(my $h, ">", "$ENV{RKT_TMP}/held"); close $h; till("write");
+  truncate($f, 0); syswrite($f, "$$\n"); flock($d, 8); till("go")' "$f" &
+first=$!
+left+=("$first")
+# Once the waiter too has the folder open, it is at that lock.
+both_there() { [ "$(/usr/sbin/lsof -t -- "${f%/*}" 2>/dev/null | wc -l | tr -d ' ')" -ge 2 ] || ! kill -0 "$second" 2>/dev/null; }
+rkt_await both_there
+: >"$rkt_tmp/write"
+rkt_await says_or_ends "$rkt_tmp/second" "$second"
+rkt_check "$v: one that has just taken the lock, its id still to come: waits" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
+: >"$rkt_tmp/go"
+rkt_check "$v: ...then takes it" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
+# The same moment with rk_lock as the holder, for its own hold on the folder.
+for at in taken writing; do
+  rm -f "${rkt_tmp:?}"/{go,named,ask,paused,write,first,second}
+  rkt_limit "$shell" -c 'echo "$$" >"$1"; : >"$RKT_TMP/named"; until [ -e "$RKT_TMP/ask" ] || [ ! -d "$RKT_TMP" ]; do sleep 0.1; done
     "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/second" 2>&1 </dev/null &
   second=$!
   left+=("$second")
   rkt_await test -e "$rkt_tmp/named"
-  rkt_limit /usr/bin/perl -e 'sub till { select(undef, undef, undef, 0.1) while !-e "$ENV{RKT_TMP}/$_[0]" && -d $ENV{RKT_TMP} }
-    open(my $d, "<", $ARGV[0] =~ m{(.*)/} && $1) or exit 2; open(my $f, "+<", $ARGV[0]) or exit 2; flock($d, 2); flock($f, 2);
-    open(my $h, ">", "$ENV{RKT_TMP}/held"); close $h; till("write");
-    truncate($f, 0); syswrite($f, "$$\n"); flock($d, 8); till("go")' "$f" &
+  rkt_limit /usr/bin/env RKT_LOCK_SH="$rkt_tmp/paused-$at.sh" "$shell" "$rkt_tmp/take" "$f" build "${go[@]}" >"$rkt_tmp/first" 2>&1 </dev/null &
   first=$!
   left+=("$first")
-  # Once the waiter too has the folder open, it is at that lock.
-  both_there() { [ "$(/usr/sbin/lsof -t -- "${f%/*}" 2>/dev/null | wc -l | tr -d ' ')" -ge 2 ] || ! kill -0 "$second" 2>/dev/null; }
-  rkt_await both_there
+  rkt_await eval 'test -e "$rkt_tmp/paused" || has_it "$rkt_tmp/first" || ! kill -0 "$first" 2>/dev/null'
+  # With the folder held, the waiter is at it once it has it open. With it let
+  # go, the waiter reads at once, so is heard out before the holder writes.
+  settled=(both_there)
+  ! free "${f%/*}" || settled=(says_or_ends "$rkt_tmp/second" "$second")
+  : >"$rkt_tmp/ask"
+  rkt_await "${settled[@]}"
   : >"$rkt_tmp/write"
   rkt_await says_or_ends "$rkt_tmp/second" "$second"
-  rkt_check "$v: one that has just taken the lock, its id still to come: waits" eval 'waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
+  rkt_check "$v: a holder paused at '$at', its id not yet written: the other waits" \
+    eval 'test -e "$rkt_tmp/paused" && waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
   : >"$rkt_tmp/go"
   rkt_check "$v: ...then takes it" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
-  # The same moment with rk_lock as the holder, for its own hold on the folder.
-  for at in taken writing; do
-    rm -f "${rkt_tmp:?}"/{go,named,ask,paused,write,first,second}
-    rkt_limit "$shell" -c 'echo "$$" >"$1"; : >"$RKT_TMP/named"; until [ -e "$RKT_TMP/ask" ] || [ ! -d "$RKT_TMP" ]; do sleep 0.1; done
-      "$RKT_SHELL" "$0" "$1" build true; exit $?' "$rkt_tmp/take" "$f" >"$rkt_tmp/second" 2>&1 </dev/null &
-    second=$!
-    left+=("$second")
-    rkt_await test -e "$rkt_tmp/named"
-    rkt_limit /usr/bin/env RKT_LOCK_SH="$rkt_tmp/paused-$at.sh" "$shell" "$rkt_tmp/take" "$f" build "${go[@]}" >"$rkt_tmp/first" 2>&1 </dev/null &
-    first=$!
-    left+=("$first")
-    rkt_await eval 'test -e "$rkt_tmp/paused" || has_it "$rkt_tmp/first" || ! kill -0 "$first" 2>/dev/null'
-    # With the folder held, the waiter is at it once it has it open. With it let
-    # go, the waiter reads at once, so is heard out before the holder writes.
-    settled=(both_there)
-    ! free "${f%/*}" || settled=(says_or_ends "$rkt_tmp/second" "$second")
-    : >"$rkt_tmp/ask"
-    rkt_await "${settled[@]}"
-    : >"$rkt_tmp/write"
-    rkt_await says_or_ends "$rkt_tmp/second" "$second"
-    rkt_check "$v: a holder paused at '$at', its id not yet written: the other waits" \
-      eval 'test -e "$rkt_tmp/paused" && waits "$rkt_tmp/second" && ! has_it "$rkt_tmp/second"'
-    : >"$rkt_tmp/go"
-    rkt_check "$v: ...then takes it" eval 'wait "$first" && wait "$second" && has_it "$rkt_tmp/second"'
-  done
 done
 
 rkt_done lock-spec

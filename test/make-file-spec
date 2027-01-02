@@ -336,24 +336,55 @@ line_of() {
   done <"$app/Makefile"
 }
 kit_names=(hooks wiring-check scripts-lint check)
+# All four in one Makefile: make names every such line in one message, so one
+# make in each place, asked for all four, answers for each.
+taken_lines=()
 for taken in "${kit_names[@]}"; do
-  for place in top middle end; do
-    makefile "$place" "# $taken: the app's own" '.PHONY: first '"$taken" 'first:;@echo first' "other $taken:" '	@echo "the app'"'"'s own ran"'
-    at="Makefile:$(line_of "other $taken")"
-    makes "$taken"
-    rkt_check "$taken, $place: make stops, naming the app's line to delete" \
-      eval 'failed && rkt_says "for every app. Delete the app'"'"'s own, at $at.  Stop." && rkt_not_says "own ran"'
+  taken_lines+=("# $taken: the app's own" '.PHONY: first '"$taken" "other-$taken $taken:" '	@echo "the app'"'"'s own ran"')
+done
+# Whether make stopped naming LINE among the app's lines, and none that isn't one
+# of those in all. Usage: names_line LINE
+# shellcheck disable=SC2329 # run by rkt_check
+names_line() {
+  local said line
+  rkt_says "for every app. Delete the app's own, at " || return 1
+  said="$(<"$rkt_tmp/out")"
+  said="${said#*"for every app. Delete the app's own, at "}"
+  said="${said%%".  Stop."*}"
+  for line in $said; do
+    [[ " $all " == *" $line "* ]] || { echo "        named, and not the app's: $line" >&2; return 1; }
   done
+  [[ " $said " == *" $1 "* ]] || { echo "        $1 not named: $said" >&2; return 1; }
+}
+for place in top middle end; do
+  makefile "$place" "# ReleaseKit's names, each the app's own" 'first:;@echo first' "${taken_lines[@]}"
+  all=""
+  for taken in "${kit_names[@]}"; do all+="Makefile:$(line_of "other-$taken ") "; done
+  makes "${kit_names[@]}"
+  for taken in "${kit_names[@]}"; do
+    at="Makefile:$(line_of "other-$taken ")"
+    rkt_check "$taken, $place: make stops, naming the app's line to delete" \
+      eval 'failed && names_line "$at" && rkt_not_says "own ran"'
+  done
+done
+for taken in "${kit_names[@]}"; do
   both="target file \`$taken' has both : and :: entries.  Stop."
   for place in top end; do
     makefile "$place" "NAMED = $taken" 'first:;@echo first' '$(NAMED):;@echo "the app'"'"'s own ran"'
     makes "$taken"
     rkt_check "...its name in a variable, $place: make itself stops" eval 'failed && rkt_says "$both" && rkt_not_says "own ran"'
   done
-  makefile top "CHECKS := $taken first:x" "first: HELD = $taken: and more" 'first:;@echo "$(HELD)"' "	@echo $taken: in a recipe"
-  makes first
+done
+held=() said_by=()
+for taken in "${kit_names[@]}"; do
+  held+=("CHECKS := $taken first:x" "first: HELD = $taken: and more")
+  said_by+=("	@echo $taken: in a recipe")
+done
+makefile top "${held[@]}" 'first:;@echo "$(HELD)"' "${said_by[@]}"
+makes first
+for taken in "${kit_names[@]}"; do
   rkt_check "$taken in a list, a variable and a recipe: none is a target, so nothing stops" \
-    eval 'ended 0 && rkt_says "$taken: in a recipe"'
+    eval 'ended 0 && [[ $'"'"'\n'"'"'"$(<"$rkt_tmp/out")"$'"'"'\n'"'"' == *$'"'"'\n'"'"'"$taken: in a recipe"$'"'"'\n'"'"'* ]]'
 done
 makefile end 'first:;@echo first' 'hooks:;@echo "the app'"'"'s own ran"'
 makes first

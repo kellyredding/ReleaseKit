@@ -83,30 +83,33 @@ rkt_committed() {
   rkt_git -C "$app" commit -qm "$1"
   rkt_pushed
 }
-# ...and a full check's record of make check written for it, as on the commit before: the gates
-# are release-core-gate-records-spec's subject. Usage: rkt_landed MESSAGE
+# ...and a full check's records written for it, of make check and of the run itself, as on
+# the commit before: the gates are release-core-gate-records-spec's subject.
+# Usage: rkt_landed MESSAGE
 rkt_landed() {
   rkt_committed "$1"
   rkt_vouched
 }
-# That record names the swift PATH finds now, which a spec may have put a stand-in for.
+# Those records name the swift PATH finds now, which a spec may have put a stand-in for.
 rkt_vouched() {
-  local rkt_tree rkt_swift rkt_line rkt_record="" rkt_trees="$HOME/Library/Caches/ReleaseKit/gate-records/trees"
+  local rkt_tree rkt_swift rkt_line rkt_record rkt_kept rkt_trees="$HOME/Library/Caches/ReleaseKit/gate-records/trees"
   rkt_tree="$(cd "$app" && git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}')"
   [ ! -e "$rkt_trees/$rkt_tree/check+full" ] || return 0
   rkt_swift="$(cd "$app" && swift --version 2>/dev/null)"
-  while IFS= read -r rkt_line; do
-    case "$rkt_line" in
-      "tree "*) rkt_line="tree $rkt_tree" ;;
-      "commit "*) rkt_line="commit $(<"$app/.git/refs/heads/main")" ;;
-      "swift "*) rkt_line="swift ${rkt_swift%%$'\n'*}" ;;
-    esac
-    rkt_record="$rkt_record$rkt_line"$'\n'
-  done <"$rkt_trees/$rkt_ready_tree/check+full"
   mkdir -p "$rkt_trees/$rkt_tree"
   chmod 700 "$rkt_trees/$rkt_tree"
-  printf '%s' "$rkt_record" >"$rkt_trees/$rkt_tree/check+full"
-  chmod 600 "$rkt_trees/$rkt_tree/check+full"
+  for rkt_kept in check+full full-check; do
+    rkt_record=""
+    while IFS= read -r rkt_line; do
+      case "$rkt_line" in
+        "tree "*) rkt_line="tree $rkt_tree" ;;
+        "commit "*) rkt_line="commit $(<"$app/.git/refs/heads/main")" ;;
+        "swift "*) rkt_line="swift ${rkt_swift%%$'\n'*}" ;;
+      esac
+      rkt_record="$rkt_record$rkt_line"$'\n'
+    done <"$rkt_trees/$rkt_ready_tree/$rkt_kept"
+    (umask 077 && printf '%s' "$rkt_record" >"$rkt_trees/$rkt_tree/$rkt_kept")
+  done
 }
 # install.sh and the check for private details, assembled again. Usage: rkt_assemble
 rkt_assemble() { (cd "$app" && rkt_answered_exec vendor/ReleaseKit/scripts/vendor-check.sh assemble "$app") >/dev/null; }

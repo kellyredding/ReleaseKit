@@ -9,14 +9,17 @@
 #       --tests "TARGET..." --counted "NAME..."]...
 #   vendor/ReleaseKit/bin/full-check --only GATE [--gate ...]...
 #
-# The first runs every gate given, but one that passed on this clean tree in a full
-# check before, by its own record and no other (gates.sh), and the install test: its
-# archive made with the builds, then installed with the tests, beside the package's own
-# checks. The second runs GATE alone, whatever its record says. A target two gates name
-# runs once.
+# The first runs every gate given, and the install test: its archive made with the builds,
+# then installed with the tests, beside the package's own checks. Where a whole run passed
+# on this clean tree before, it leaves out each gate a full check recorded there. Where
+# none has, it runs them all again, saying so, or an app over its 300 s would pass in two
+# halves, each on a clock of its own. The second runs GATE alone, whatever its record
+# says. A target two gates name runs once.
 #
-# A gate whose every job passed is recorded (gate-record --record). This becomes
-# two-stage, which hands what passed back to it before it says how the run ended:
+# A gate whose every job passed is recorded (gate-record --record). That a whole run ended
+# well is make's to record, on the line after this one's (releasekit.mk), and that record
+# goes as the next run begins. This becomes two-stage, which hands what passed back to it
+# before it says how the run ended:
 #
 #   full-check --record HELD "GATE:TARGET,..."... FILE    two-stage's alone to call,
 #                                                         HELD the gates of a full
@@ -144,7 +147,7 @@ done
 # toolchain the app's bin/package says (nothing is trusted when it can't say it), and
 # the app's commit and tree when its tree is clean.
 rkfc_app="$(cd "$rkfc_vendored/../.." && pwd -P)"
-rkfc_trusts=false
+rkfc_trusts=false rkfc_whole=false rkfc_again=false
 # Refused, never read as 0, which trusts every record: bash takes a word for 0, and a
 # number too long for it for one below.
 rkfc_since="${RK_FULL_CHECK_SINCE-0}"
@@ -154,6 +157,11 @@ if $rkfc_install; then
   rkfc_kit="$(rk_gate_kit "$rkfc_vendored/scripts")"
   if rkfc_toolchain="$("$rkfc_app/bin/package" --toolchain 2>/dev/null)" && [[ -n "$rkfc_toolchain" ]]; then rkfc_trusts=true; fi
   rkfc_head="$(rk_gate_head "$rkfc_app")"
+  if $rkfc_trusts && rk_gate_trusted full-check "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since"; then rkfc_whole=true; fi
+  # Only once it has been asked about. Left there, it would clear a release after this run
+  # had failed.
+  rk_gate_forget full-check "$rkfc_head" \
+    || rkfc_refuse "the record that a full check passed on this tree before couldn't be taken away, so nothing was run"
 fi
 
 rkfc_all_builds="" rkfc_all_tests="" rkfc_all_counted="" rkfc_runs="" rkfc_record=() rkfc_left=()
@@ -170,8 +178,11 @@ for rkfc_i in ${rkfc_gates[@]+"${!rkfc_gates[@]}"}; do
     continue
   fi
   if $rkfc_trusts && rk_gate_trusted "$rkfc_gate" "$rkfc_head" "$rkfc_kit" "$rkfc_toolchain" "$rkfc_since" full; then
-    rkfc_left+=(--not-run "$rkfc_gate|passed before on this same code, commit ${rk_gate_trusted_commit:0:12}")
-    continue
+    if $rkfc_whole; then
+      rkfc_left+=(--not-run "$rkfc_gate|passed before on this same code, commit ${rk_gate_trusted_commit:0:12}")
+      continue
+    fi
+    rkfc_again=true
   fi
   rkfc_words="${rkfc_builds[rkfc_i]}${rkfc_tests[rkfc_i]:+ ${rkfc_tests[rkfc_i]}}"
   rkfc_words="${rkfc_words# }"
@@ -184,6 +195,7 @@ for rkfc_i in ${rkfc_gates[@]+"${!rkfc_gates[@]}"}; do
 done
 [[ -z "$rkfc_only" || -n "$rkfc_runs" ]] || rkfc_refuse "$rkfc_only names nothing to run"
 [[ ${#rkfc_gates[@]} -gt 0 ]] || rkfc_refuse "the app names nothing to run"
+! $rkfc_again || echo "==> Running every check again: some passed before on this same code, but no whole run has"
 
 # By its path from the app's root: two-stage takes its words apart at a space, and the
 # app's own path may hold one.

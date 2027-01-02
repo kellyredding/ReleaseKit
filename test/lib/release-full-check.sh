@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154,SC2034 # the setup's names, and the specs' to read
-# What release-core-full-check-spec, its -stops- and its -real- one share: the
+# What release-core-full-check-spec, its -stops-, its -again- and its -real- one share: the
 # sample app with two gates a full check holds and one it doesn't, a release of it, and
 # what its hooks said, in order. Sourced after lib/release-core-setup.sh.
 #
@@ -42,3 +42,19 @@ order() {
   test "$said" = "$1" || { echo "        in order: $said" >&2; return 1; }
 }
 releases() { rkt_run "$app" "${signing[@]}" "$@"; }
+
+# A release as far as its signing, whose key source then fails: what most cases are about
+# has all been said by then. release-core-full-check-real-spec has whole ones.
+# Usage: signs [NAME=VALUE]... COMMAND...; signing: that is where the last one ended.
+signs() { releases RKT_KEY_STATUS=4 "$@"; }
+signing() { rkt_says "==> Signing sample-tool (op)" && test "$(hooked "key source")" = 1; }
+# One that ends sooner, at the gate a full check doesn't hold, which fails: what it does
+# about the full check comes before that. Usage: checks [NAME=VALUE]... COMMAND...;
+# checked: that is where the last one ended.
+checks() { releases RKT_CHECKS=fail-first "$@"; }
+checked() { rkt_says "bin/release: a check failed; nothing was packaged." && test "$(hooked checks)" = 1; }
+# It got no further than its full check: nothing was packaged, nor a key or 1Password
+# asked for. Usage: nothing_signed
+nothing_signed() { order "approved full-check " && test ! -e "$app/dist/$RKT_ASSET" && test "$(rkt_calls op)" = 0 && untouched; }
+running="==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for"
+ended="bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:"

@@ -330,8 +330,8 @@ An app moving from 0.11 changes what this touches:
   before anything is signed, a dry run too, so it can take as long as that does. An
   app changes nothing in `bin/release`. Its release steps run `make full-check`
   first, to have a failure before anyone is asked to approve, and a test of its own
-  that runs `bin/release` in a scratch copy has a full check's record there, or a
-  stand-in `vendor/ReleaseKit/bin/full-check`.
+  that runs `bin/release` in a scratch copy has a full check's records there, the run's
+  own too, or a stand-in `vendor/ReleaseKit/bin/full-check`.
 
 What it adds, each additive:
 
@@ -2950,13 +2950,15 @@ signing settings are set.
 Then it asks for a full check. Every gate that has lists ("Every check at once"),
 whether `RK_RELEASE_GATES` names it or not, needs a record a full check wrote on this
 very tree: one from the gate run by itself won't do, as each alone has 300 seconds of
-its own. With any of them missing it says which, and why, and runs `make full-check`
-once, alone, in a dry run as in a release, before it packages or signs anything or
-asks 1Password. That leaves out a gate a full check has passed already. If it fails,
-or is stopped at its limit, the release ends there, the check's own `full check:`
-lines the last thing said. If it passes, the records are looked for again, and the
-release goes on only with each of them there: a file or a commit changed meanwhile
-leaves none for this tree.
+its own. Nor will any of them without the record that the last full check there ended
+well as a whole, its install test and keychain guard too. With any of them missing it
+says which, and why, and runs `make full-check` once, alone, in a dry run as in a
+release, before it packages or signs anything or asks 1Password. What that leaves out is
+under "Every check at once". If it fails, or is stopped at its limit, the release ends
+there, the check's own `full check:` lines the last thing said, and the same release
+again asks for another. If it passes, the records are looked for again, and the release
+goes on only with each of them there: a file or a commit changed meanwhile leaves none
+for this tree.
 
 Any other gate of `RK_RELEASE_GATES`, one no lists are for, runs unless a record of
 its own says it passed on this very tree ("A gate's record"), side by side, each
@@ -2979,15 +2981,13 @@ the repository ("An app built with Xcode").
 ==> Packaging
 ```
 
-With no full check's record of one of them:
+With no full check that passed on record:
 
 ```text
-==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make app-check
-full check: not run check, passed before on this same code, commit 0123456789ab
+==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check, make app-check
 full check: failed test app-smoke-run
 full check: FAILED
 bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:
-full check: not run check, passed before on this same code, commit 0123456789ab
 full check: failed test app-smoke-run
 full check: FAILED
 ```
@@ -3231,11 +3231,18 @@ RK_TESTS_server-test = server-run
   started isn't, and a run stopped at its limit, or by Ctrl-C, records none at all.
   A record that should have been written and couldn't be fails the run: `full check:
   no record check, the tree changed while it ran, …`.
-- **`make full-check` leaves out a gate that passed in a full check before, on this
-  same tree:** `full check: not run check, passed before on this same code, commit
-  1a2b3c4d5e6f`. Not one that passed by itself, by `make check`: each alone has 300
-  seconds of its own, so the whole would never be held to them. A release and a
-  package trust both.
+- **The run itself is recorded too, only when all of it ended well,** the install test and
+  the keychain guard included, which belong to no gate. That record goes as the next full
+  check on the same tree begins, so it always speaks for the last one. Its own words
+  aren't shown: the last line stays how the run ended.
+- **Where the last whole run on this same tree passed, `make full-check` leaves out each
+  gate,** and runs the install test and the rest: `full check: not run check, passed
+  before on this same code, commit 1a2b3c4d5e6f`, ending `PASSED IN PART`, which counts
+  as a whole run that passed. Where none did, it leaves out nothing, and says so if a
+  run that failed has recorded a gate: `==> Running every check again: some passed before
+  on this same code, but no whole run has`. Nor does it ever leave out a gate for passing
+  by itself, by `make check`. With such a gate left out, an app over its 300 seconds
+  would pass in parts, each on a clock of its own. A package trusts every record.
 - **The whole run is inside the keychain guard**
   (`vendor/ReleaseKit/bin/keychain-list-guard`), which fails it when the keychain
   search list changed.
@@ -3464,13 +3471,19 @@ when it was run by itself, `make check` say, or by its own last line.
 | | A full check's | The gate's by itself |
 |---|---|---|
 | A package or an install from a checkout | trusts it | trusts it |
-| `make full-check` | trusts it | runs the gate again |
-| A release, for a gate that has lists | trusts it | runs the full check |
+| `make full-check` | trusts it, once a whole run passed | runs the gate again |
+| A release, for a gate that has lists | trusts it, once a whole run passed | runs the full check |
 | A release, for any other gate | none is written | trusts it |
 
 A full check is what holds the whole app to its 300 seconds, so it only leaves out what
-another full check ran, and a release needs one ("Releasing"). A gate run by itself never takes a full check's record away;
-a full check's takes the other's place.
+another full check ran, and a release needs one ("Releasing"). A gate run by itself never
+takes a full check's record away; a full check's takes the other's place.
+
+**A full check that ended well records itself as well,** as `full-check`, since each gate
+is recorded even where the run then failed: at another gate, the install test or the
+keychain guard. Without that record, a full check and a release trust no gate's. The next
+full check on the same tree takes it away as it begins, so one that fails, or that Ctrl-C
+stops, leaves none.
 
 - **Written only by a pass.** `RK_GATE_PASSED`, from `releasekit.mk`, runs
   `vendor/ReleaseKit/scripts/gate-record --passed TARGET COVERED...`, the
@@ -3561,9 +3574,9 @@ a full check's takes the other's place.
   only on the commit it passed on as well as its tree. A check inside the
   build (below) is always held by commit too.
 - **Per user, outside the tree, never committed:**
-  `~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE`, or `GATE+full` for a full check's, the folders
-  `700` and the record `600`, written by rename. A folder of a tree no record
-  has touched for 30 days is removed when one is written, as is a folder of a
+  `~/Library/Caches/ReleaseKit/gate-records/trees/TREE/GATE`, or `GATE+full` for a
+  gate a full check held, and `full-check` for the run itself, the folders `700` and
+  the record `600`, written by rename. A folder of a tree no record has touched for 30 days is removed when one is written, as is a folder of a
   commit, where a kit before 0.10.0 kept its records, which no kit now reads.
 - **What it holds:** the gate, the tree's id, the full commit it ran on,
   whether it is trusted by tree or by commit, the kit
@@ -3622,9 +3635,9 @@ a full check's takes the other's place.
   by commit, kit and toolchain, so `make check` then `make install-test` on
   a clean tree runs the package gates `make check` covers once. Nothing is
   written to the real home's store.
-- **Trusted by `make full-check` too,** where a full check wrote it, for each of its
-  gates, so one that passed there on this clean tree isn't run again ("Every check at
-  once").
+- **Trusted by `make full-check` too,** where a full check wrote it and the last whole run
+  on this clean tree passed, for each of its gates, which aren't run again ("Every check
+  at once").
 - **Nor run narrowed by a release or a package.** A gate `bin/release` or
   `bin/package` runs itself is trusted as a record is, and the make of an
   app's build, a job of `RK_PACKAGE_JOBS` or one `rk_build` runs itself, may

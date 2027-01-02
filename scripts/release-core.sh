@@ -446,11 +446,15 @@ else
   # Usage: rkr_join WORD...: the words, comma-separated.
   rkr_join() { local IFS=,; printf '%s\n' "$*" | sed 's/,/, /g'; }
   # Every gate a full check holds, into rkr_trusted or, with no full check's record,
-  # rkr_missing.
+  # rkr_missing. Without the whole run's own record none counts, as bin/full-check has it:
+  # each gate is recorded in a run that failed elsewhere, at its install test, a check of
+  # the package's or the keychain guard.
   rkr_full_records() {
+    local rkr_whole=false
     rkr_trusted=() rkr_missing=()
+    ! rkr_asks full-check || rkr_whole=true
     for rkr_word in "${rk_gate_listed[@]}"; do
-      if rkr_asks "$rkr_word" full; then rkr_trusted+=("$rk_gate_trusted_commit make $rkr_word"); else rkr_missing+=("make $rkr_word"); fi
+      if $rkr_whole && rkr_asks "$rkr_word" full; then rkr_trusted+=("$rk_gate_trusted_commit make $rkr_word"); else rkr_missing+=("make $rkr_word"); fi
     done
   }
   rkr_run=()
@@ -460,9 +464,9 @@ else
     || rk_die "make couldn't say which gates a full check holds, so nothing was packaged or signed. make releasekit-gate-lists says why, and is ReleaseKit's (vendor/ReleaseKit/releasekit.mk):"$'\n'"$rk_gate_lists_said"
   rkr_look_again
   # Each gate alone has 300 seconds of its own, so only a full check, which holds them
-  # all to one clock, clears a release. Here, before bin/package: nothing has been
-  # signed, nor 1Password asked. Alone, as its tests are timed, and what it builds and
-  # installs is where the package's builds go.
+  # all to one clock, clears a release, and only one that ended well. Here, before
+  # bin/package: nothing has been signed, nor 1Password asked. Alone, as its tests are
+  # timed, and what it builds and installs is where the package's builds go.
   if (( ${#rk_gate_listed[@]} > 0 )); then
     rkr_full_records
     if (( ${#rkr_missing[@]} > 0 )); then

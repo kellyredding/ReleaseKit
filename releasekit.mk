@@ -117,9 +117,12 @@ RK_MK_GIVEN = $(foreach rk_mk_gate,$(RK_MK_GATES),$(if $(call RK_MK_ALL_JOBS,$(r
 RK_MK_ADD = Add to the Makefile, with the app's own targets: RK_BUILDS_$(1) = each that compiles, and RK_TESTS_$(1) = each that tests
 
 # Every gate that has lists, and the install test, inside the keychain guard. Each
-# gate alone is below, with the other names an app might have for itself.
+# gate alone is below, with the other names an app might have for itself. Its last line
+# is reached only once the guard is content too: with no record of a whole run, no gate's
+# counts here or for a release. Silent, since how a run ended is the last thing it says.
 full-check:
 	@$(RK_MK_CHECKED)$(if $(strip $(RK_MK_GIVEN)),,$(error The app names nothing to check. $(call RK_MK_ADD,check)))$(RK_MK_DIR)/bin/keychain-list-guard $(RK_MK_DIR)/bin/full-check --install $(RK_MK_GIVEN)
+	@$(RK_GATE_PASSED) >/dev/null 2>&1 || true
 
 # Whether this machine's Xcode has the components the app's build needs, as
 # its bin/package names them (RK_XCODE_COMPONENTS), refused in bin/package's

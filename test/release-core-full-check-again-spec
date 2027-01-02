@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034 # each eval is as written, its words read there
+# release-core.sh through the sample app, covers a full check that ended badly though every
+# gate it holds passed, and was recorded: one the keychain guard failed, which belongs to
+# no gate. It stops the release, and the same release again asks for another. One whose
+# install test failed is release-core-full-check-real-spec's, and that bin/full-check and
+# make keep the run's own record so, full-check-spec's. Set up as
+# release-core-full-check-spec is.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-full-check-again-spec.XXXXXX")"
+trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+rkt_ready=1
+# shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
+. "$here/lib/release-core-setup.sh"
+# shellcheck source=SCRIPTDIR/lib/release-full-check.sh
+. "$here/lib/release-full-check.sh"
+
+echo "release-core: the release after a full check that failed in no gate"
+
+# What a full check has left of each gate. Usage: gates_recorded
+gates_recorded() { test -f "$tree/check+full" && test -f "$tree/server-check+full"; }
+tree="$store/trees/$(git -C "$app" rev-parse "HEAD^{tree}")"
+
+anew
+signs RK_GUARD_SECURITY=/usr/bin/true bin/release --dry-run
+rkt_check "every gate passed, in a keychain guard that then failed: stops, and the guard's words come last, never PASSED" \
+  eval 'test "$rkt_status" = 1 && rkt_says "$ended" && nothing_signed \
+    && test "$(tail -n 1 "$rkt_tmp/out")" = "Nothing was changed back: put the list right by hand."'
+rkt_check "...each gate recorded, and the run itself not" eval 'gates_recorded && test ! -e "$tree/full-check"'
+: >"$RKT_HOOKS"
+checks bin/release --dry-run
+rkt_check "...the same release again: each gate's record is no pass, so the full check runs again, for them all" \
+  eval 'rkt_says "$running make check, make server-check" && test "$(hooked "full check")" = 1'
+rkt_check "...and ends well: recorded as a whole, and the release goes on" eval 'checked && test -f "$tree/full-check"'
+
+rkt_done release-core-full-check-again-spec

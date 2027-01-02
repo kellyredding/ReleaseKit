@@ -3,10 +3,11 @@
 # release-core.sh through the sample app, covers the full check a release asks for: run
 # once, before anything is signed, when a gate it holds has no full check's record on
 # this tree, a dry run too; and the gates it doesn't hold, trusted or run as they were.
-# What stops a release there is release-core-full-check-stops-spec's, and a whole
-# release on the real one release-core-full-check-real-spec's. Here the full check is a
-# stand-in (lib/full-check-setup.sh), started by a real make. Its own sample app, origin and scratch folder; the setup is
-# lib/release-core-setup.sh, with the ready app of lib/release-ready.sh. gh, op, security
+# What stops a release there is release-core-full-check-stops-spec's, the release after
+# one that stopped release-core-full-check-again-spec's, and a whole release on the real
+# one release-core-full-check-real-spec's. Here the full check is a stand-in
+# (lib/full-check-setup.sh), started by a real make. Its own sample app, origin and
+# scratch folder; the setup is lib/release-core-setup.sh, with the ready app of lib/release-ready.sh. gh, op, security
 # and codesign are fakes, PATH holds nothing else but the system's, and HOME is a
 # sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
@@ -23,16 +24,6 @@ rkt_ready=1
 
 echo "release-core: the full check a release asks for"
 
-# A release as far as its signing, whose key source then fails: what these cases are
-# about has all been said by then. release-core-full-check-real-spec has whole ones.
-# Usage: signs [NAME=VALUE]... COMMAND...; signing: that is where the last one ended.
-signs() { releases RKT_KEY_STATUS=4 "$@"; }
-signing() { rkt_says "==> Signing sample-tool (op)" && test "$(hooked "key source")" = 1; }
-# One that ends sooner, at the gate a full check doesn't hold, which fails: what it does
-# about the full check comes before that. Usage: checks [NAME=VALUE]... COMMAND...;
-# checked: that is where the last one ended.
-checks() { releases RKT_CHECKS=fail-first "$@"; }
-checked() { rkt_says "bin/release: a check failed; nothing was packaged." && test "$(hooked checks)" = 1; }
 # A record of GATE, as a full check's or as the gate's alone. Usage: recorded full|alone GATE...
 recorded() (
   rkt_as="$1"
@@ -45,7 +36,6 @@ recorded() (
     rk_gate_write "$gate" "$(rk_gate_head "$app")" tree "$(rk_gate_kit "$app/vendor/ReleaseKit/scripts")" "$toolchain"
   done
 )
-running="==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for"
 passed_before="==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make check, make server-check"
 
 anew
@@ -78,9 +68,9 @@ rkt_check "each gate's own record alone: no full check's, so it runs" \
   eval 'checked && rkt_says "$running make check, make server-check" && test "$(hooked "full check")" = 1'
 anew
 recorded full check
-recorded alone server-check
+recorded alone server-check full-check
 checks RKT_RELEASE_GATES="check full-check spec-check" bin/release --dry-run
-rkt_check "a full check's record of one, and RK_RELEASE_GATES naming the full check too: run once, for the other" \
+rkt_check "a whole run's record and one gate's, and RK_RELEASE_GATES naming the full check too: run once, for the other" \
   eval 'checked && rkt_says "$running make server-check" && test "$(hooked "full check")" = 1 && rkt_says "==> Running every other check side by side: make spec-check"'
 
 : >"$RKT_HOOKS"

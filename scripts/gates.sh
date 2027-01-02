@@ -9,7 +9,9 @@
 # A record is one file, this user's alone, in
 # ~/Library/Caches/ReleaseKit/gate-records/trees/TREE: GATE+full where a full check
 # wrote it, and GATE where the gate was run by itself, so neither is written over the
-# other's place. A full check's, which vouches for more, takes the other away. Holding:
+# other's place. A full check's, which vouches for more, takes the other away. One named
+# full-check says a whole run of it ended well, its install test and keychain guard too,
+# which belong to no gate. Holding:
 #
 #   ReleaseKit gate record 3
 #   gate GATE
@@ -29,8 +31,9 @@
 # It is trusted only when its tree is the clean tree's (and its commit
 # HEAD's, when trusted by commit), its kit and toolchain this machine's now,
 # and it and every folder of the store are this user's alone. Either kind will do for
-# a package or a release. A full check trusts only what a full check wrote, or each
-# gate run by itself would have its own 300 s, and the whole never be held to it.
+# a package, or for a gate of a release's that has no lists. A full check, and a release
+# for the gates one holds, trust only what a full check wrote, and only with a whole run's
+# record there too, or each gate would have its own 300 s, and the whole never be held to it.
 # Folders of commits, where records before format 2 went, are never read, and go with
 # the 30-day sweep.
 
@@ -287,6 +290,18 @@ rk_gate_write() {
   touch "$rkg_dir"
   find "${rkg_dir%/*}" -mindepth 1 -maxdepth 1 -type d -mtime +30 -exec rm -rf {} + 2>/dev/null || true
   find "$rkg_store" -mindepth 1 -maxdepth 1 -type d ! -name trees -mtime +30 -exec rm -rf {} + 2>/dev/null || true
+}
+
+# Usage: rk_gate_forget GATE HEAD: takes away the record GATE wrote for itself on HEAD's
+# tree ("COMMIT TREE"), if there is one; 1 when it couldn't.
+rk_gate_forget() {
+  local rkg_store rkg_file
+  rk_gate_is_head "$2" || return 0
+  rkg_store="$(rk_gate_store)"
+  [[ -n "$rkg_store" ]] || return 1
+  rkg_file="$rkg_store/trees/${2#* }/$1"
+  [[ -e "$rkg_file" || -L "$rkg_file" ]] || return 0
+  rm -f "${rkg_file:?}" 2>/dev/null
 }
 
 # Usage: rk_gate_say_land_trusted [TARGET]...

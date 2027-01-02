@@ -371,7 +371,7 @@ final class ScriptsTests: XCTestCase {
         "test/release-core-fetch-spec", "test/release-core-archive-names-spec", "test/release-core-archs-spec",
         "test/release-core-full-check-real-spec", "test/release-core-archive-details-spec",
         "test/release-core-full-check-spec", "test/release-core-full-check-stops-spec",
-        "test/release-core-gate-records-spec",
+        "test/release-core-full-check-again-spec", "test/release-core-gate-records-spec",
         "test/release-core-gate-records-fresh-spec", "test/release-core-archive-reuse-spec",
         "test/release-core-refusals-spec", "test/release-core-key-status-spec", "test/release-core-installer-spec",
         "test/release-core-refusals-build-spec", "test/release-core-archive-details-list-spec",

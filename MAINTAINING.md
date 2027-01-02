@@ -177,7 +177,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs twenty-three, the signing spec three, the compat spec five, the forwarder
+  specs twenty-four, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
@@ -1017,6 +1017,14 @@ says how in its README commit.
   `bin/release` clears a release by nothing else. It looks for the records again once
   the check has run, and never goes by its status: `PASSED IN PART` is 0 too, and the
   tree may have changed.
+- Neither trusts a gate's record without the whole run's, the last line of
+  `releasekit.mk`'s `full-check`. Each gate is recorded as its own jobs pass, in a run that
+  fails elsewhere too, and a job that dies at once leaves the others the machine: OBSERVED
+  in a trial, what was stopped at its limit as a whole passed in two runs, one of them
+  failed. Nor is the install test, a check of the package's or the keychain guard any
+  gate's. `bin/full-check` takes that record away as it begins, or an older pass would
+  clear a release after a failure, and only once it has asked whether it was there, or no
+  gate would ever be left out.
 - An answer read through a `$(…)` is never taken for a pass when it is empty: MEASURED
   (`/bin/bash` 3.2), a bash with no pipe to open for one gives nothing and goes on. So
   what a job's tests came to always holds a line, what the counted ones showed ends with

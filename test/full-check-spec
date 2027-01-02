@@ -5,12 +5,13 @@
 # tiny targets: every build before any test, each job once, one run's id for them all;
 # the install test as two of those jobs, the package's own checks among the tests and
 # none lost; what an earlier pass covers left out; one gate alone; two in one make. Then
-# which gate is recorded, and as which kind, a full check trusting only a full check's:
-# never one with a job that failed, was stopped or never
-# started, whatever the job's own status says, nor any once the run is stopped at its
-# limit or by Ctrl-C; and a record that should have been written and couldn't be fails
-# the run. Nothing is left behind but the logs it names. Then what is refused: lists
-# from outside the Makefile, for no gate, or none; the settings from before; a limit.
+# which gate is recorded, and as which kind, a full check trusting only a full check's,
+# and only once a whole run has passed: never one with a job that failed, was stopped or
+# never started, whatever the job's own status says, nor any once the run is stopped at its
+# limit or by Ctrl-C; the run itself, only where the last one ended well; and a record that
+# should have been written and couldn't be fails the run. Nothing is left behind but the
+# logs it names. Then what is refused: lists from outside the Makefile, for no gate, or
+# none; the settings from before; a limit.
 #
 # The runs go side by side, each in an app of its own, and what the lines themselves
 # say is two-stage-spec's. Nothing signs, and HOME is a sandbox, where the records go.
@@ -47,11 +48,12 @@ if [ "$RKT_HOLDS" = "$1" ]; then
 fi
 echo "end $1" >>"$RKT_RUNS"
 EOF
-# The installer test: notes the archive it is given, and changes the keychain list
-# with RKT_SPOILS. Where a job is held, it goes on until it is stopped too.
+# The installer test: notes the archive it is given, fails with RKT_BREAKS, and changes the
+# keychain list with RKT_SPOILS. Where a job is held, it goes on until it is stopped too.
 cat >"$rkt_tmp/installer" <<'EOF'
 #!/bin/bash
 while [ $# -gt 0 ]; do [ "$1" != --archive ] || echo "installed ${2##*/}" >>"$RKT_RUNS"; shift; done
+[ -z "$RKT_BREAKS" ] || { echo "it didn't install"; exit 1; }
 [ -z "$RKT_SPOILS" ] || echo "/another.keychain-db" >>"$RKT_LIST"
 [ -z "$RKT_HOLDS" ] || while :; do read -r -t 1 _ <"$RKT_RUNS.never" || true; done
 EOF
@@ -79,7 +81,7 @@ exit 124
 EOF
 chmod +x "$rkt_tmp"/{job,installer,security,limit}
 export RKT_JOB="$rkt_tmp/job" RK_GUARD_SECURITY="$rkt_tmp/security" \
-  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_LATER=""
+  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_BREAKS="" RKT_LATER=""
 
 # The app every run has a copy of: two gates, which share a job, and a check its package
 # runs, which records itself.
@@ -140,6 +142,10 @@ recorded() {
   found="$(printf '%s' "$found" | tr ' ' '\n' | sed 's|.*/||; /^\*$/d' | sort | tr '\n' ' ')"
   [ "$found" = "${*:+$* }" ] || { echo "        recorded: $found" >&2; shown "$rkt_tmp/out"; }
 }
+# Why gates that passed before run again, said N times. Usage: starts_over N
+starts_over() {
+  [ "$(grep -cxF '==> Running every check again: some passed before on this same code, but no whole run has' "$rkt_tmp/out")" = "$1" ] || shown "$rkt_tmp/out"
+}
 # Nothing in the case's TMPDIR but the logs folder the run names, or nothing at all.
 left_named() {
   local one
@@ -163,6 +169,8 @@ new_case later
 begins RKT_LATER=sweep RKT_FAILS=sweep make full-check
 new_case install
 begins RKT_SPOILS=1 make full-check
+new_case "not installed"
+begins RKT_BREAKS=1 make full-check
 new_case changed
 begins RKT_WRITES=t1 make full-check
 new_case unwritable
@@ -195,7 +203,7 @@ echo "make full-check: builds, then tests, each job once"
 
 judged whole
 rkt_check "passes, every job once, those two gates name among them, and the package's own check" \
-  eval 'ended 0 && ending PASSED && ran b1 b2 shared sweep t1 t2'
+  eval 'ended 0 && ending PASSED && ran b1 b2 shared sweep t1 t2 && starts_over 0'
 rkt_check "every build ended before any test started" \
   test "$(awk '$1 == "end" && $2 ~ /^b/ { built++ } $1 == "start" && $2 !~ /^b/ && built < 2 { print $2 }' "$RKT_RUNS")" = ""
 rkt_check "one run's id for them all" test "$(awk '$1 == "start" { print $3 }' "$RKT_RUNS" | sort -u | grep -c .)" = 1
@@ -203,7 +211,8 @@ rkt_check "the archive is made with the builds, and that one installed" \
   eval 'says_line "==> Building, side by side: b1 b2 install-test-archive" && grep -qx "installed example.tar.gz" "$RKT_RUNS"'
 rkt_check "the package's own checks join the tests, but one named there already, a gate run whole and a build" \
   says_line "==> Testing, side by side: t1 shared t2 install-test sweep"
-rkt_check "each gate is recorded as a full check's, and the package's check by its own last line" recorded app-check+full check+full sweep
+rkt_check "each gate is recorded as a full check's, and the package's check by its own last line; and the run itself" \
+  recorded app-check+full check+full full-check sweep
 rkt_check "...the gate's record covering each of its jobs, and naming the gates that check held" \
   test "$(grep -x -e "covers b1 t1 shared" -e "written by a full check of check app-check" "$store"/trees/*/check+full | grep -c .)" = 2
 rkt_check "...saying so above the run's lines, which end it" \
@@ -232,8 +241,11 @@ judged build
 rkt_check "a build fails: no test starts, and no gate is recorded" \
   eval 'failed && ending FAILED && says_line "full check: failed build b1" && ran b1 b2 && recorded && left_named'
 judged later
-rkt_check "the package's own check fails: so does the run, and it has no record" \
+rkt_check "the package's own check fails: so does the run, and neither has a record" \
   eval 'failed && ending FAILED && says_line "full check: failed test sweep" && recorded app-check+full check+full'
+judged "not installed"
+rkt_check "the install test alone fails: every gate is recorded, and the run itself isn't" \
+  eval 'failed && ending FAILED && says_line "full check: failed test install-test" && recorded app-check+full check+full'
 judged limit
 rkt_check "stopped at the limit: no gate is recorded, not even the one whose every job had passed" \
   eval 'failed && rkt_says "full check: STOPPED at the limit" && grep -qx "end t2" "$RKT_RUNS" && recorded'
@@ -252,35 +264,50 @@ echo "what a later run trusts, on the same commit"
 again() {
   in_case "$1"
   shift
-  rm -f "${at:?}/ended"
+  rm -f "${at:?}/ended" "${RKT_RUNS:?}.held"
   : >"$RKT_RUNS"
   begins "$@"
 }
 again "two at once" make full-check
 again failing make full-check
+again limit RKT_HOLDS=t1 make full-check
 again whole make check
 wait
 judged "two at once"
 rkt_check "make check and make app-check, each by itself, then a full check: trusts neither, and records both as its own" \
-  eval 'ended 0 && ending PASSED && ran b1 b2 shared t1 t2 && recorded app-check+full check+full'
+  eval 'ended 0 && ending PASSED && ran b1 b2 shared t1 t2 && recorded app-check+full check+full full-check && starts_over 0'
 judged failing
-commit="$(git -C "$app" rev-parse --short=12 HEAD)"
-rkt_check "a full check that failed, then another: the gate that passed in the first is trusted, the other run" \
-  eval 'ended 0 && ending "PASSED IN PART" && says_line "full check: not run app-check, passed before on this same code, commit $commit" \
-    && ran b1 shared t1 && recorded app-check+full check+full'
+rkt_check "a full check that failed, then another: every gate again, the one that passed in the first too, saying why, and the run itself recorded" \
+  eval 'ended 0 && ending PASSED && ran b1 b2 shared t1 t2 && starts_over 1 && recorded app-check+full check+full full-check'
+judged limit
+rkt_check "one stopped at the limit, then another: every job again, and nothing recorded, so none gets by in two halves" \
+  eval 'failed && rkt_says "full check: STOPPED at the limit" && ran b1 b2 shared t1 t2 && recorded'
 judged whole
-rkt_check "a full check, then make check: run, and recorded beside the full one" eval 'ended 0 && ran b1 shared t1 && recorded app-check+full check check+full sweep'
+rkt_check "a full check, then make check: run, and recorded beside the full one" eval 'ended 0 && ran b1 shared t1 && recorded app-check+full check check+full full-check sweep'
+again "two at once" RKT_BREAKS=1 make full-check
 again whole RKT_LATER=sweep make full-check
+again failing RKT_HOLDS="the install test" make full-check
+held=$!
+until [[ "$(<"$RKT_RUNS")" == *installed* ]]; do rkt_running "$held" || break; sleep 0.1; done
+rkt_signal INT "-$held" || true
 wait
 judged whole
+commit="$(git -C "$app" rev-parse --short=12 HEAD)"
 rkt_check "...then a full check: still trusts both of its own, saying so, and runs the install test" \
   eval 'ended 0 && ending "PASSED IN PART" && says_line "full check: not run check, passed before on this same code, commit $commit" \
-    && says_line "full check: not run app-check, passed before on this same code, commit $commit" && ran sweep && grep -q "^installed" "$RKT_RUNS"'
+    && says_line "full check: not run app-check, passed before on this same code, commit $commit" && ran sweep && grep -q "^installed" "$RKT_RUNS" && starts_over 0'
+rkt_check "...which counts as a whole run that passed" recorded app-check+full check check+full full-check sweep
+judged "two at once"
+rkt_check "one that passed, then another that fails: the run's own record goes, each gate's stays" \
+  eval 'failed && ending FAILED && recorded app-check+full check+full'
+judged failing
+rkt_check "...or that Ctrl-C stops partway, its gates left out: the same" \
+  eval 'failed && test "$(<"$RKT_RUNS")" = "installed example.tar.gz" && rkt_not_says "full check: PASSED" && recorded app-check+full check+full'
 again whole RK_FULL_CHECK_SINCE="$(($(date +%s) + 3600))" RKT_LATER=sweep make full-check
 wait
 judged whole
-rkt_check "...then one told to trust no record from before a time after theirs: runs both again" \
-  eval 'ended 0 && ending PASSED && ran b1 b2 shared sweep t1 t2'
+rkt_check "...then one told to trust no record from before a time after theirs: runs both again, as if none had passed" \
+  eval 'ended 0 && ending PASSED && ran b1 b2 shared sweep t1 t2 && starts_over 0'
 
 echo "a record that should have been written"
 
@@ -304,6 +331,7 @@ rkt_check "a variable its gates read, set in the shell: runs, and says why it is
 judged install
 rkt_check "a check that changed the keychain search list: fails, saying so" \
   eval 'failed && rkt_says "keychain-list-guard: the keychain search list changed while"'
+rkt_check "...every gate recorded, and the run itself not" recorded app-check+full check+full
 
 in_case whole
 by_hand="$rkt_tmp/made-up/passed"

@@ -237,7 +237,7 @@ cases would fail every time.
   yours to run plain.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
-- **A spec in parts:** the signing spec is three files, the compat spec four, the forwarder
+- **A spec in parts:** the signing spec is three files, the compat spec two, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it) and the
@@ -1187,16 +1187,16 @@ says how in its README commit.
   sandbox as well. `CheckoutCurrentTests` keeps the real git to one
   case: MEASURED (macOS 26.6, load 65), a fetch from a repository on disk took 4 to
   8 s to start its other end.
-- `RK_PACKAGE_JOBS` are the app's builds, make targets run as `rk_job` runs a
-  gate, but never looked up in a gate's record: they are no checks, so nothing
+- `RK_PACKAGE_JOBS` are the app's builds, make targets run as a gate is, but
+  never looked up in a gate's record: they are no checks, so nothing
   vouches for one, and `releasekit-gate-why`, asked of every package, asks
   nothing of its own about them. A job may not be a gate too, so no target
   runs twice in one run. An app names every build of its own there, so one
   runner stops them all at the first failure and says it once; one nested in
   `rk_build` works still, but its failure is said by both runners. `rk_build`
   runs beside the jobs, not after them, so an app that builds there loses no
-  time, and what it printed is read only once `rk_side_by_side` has returned
-  with every job passed: read sooner, a path would name a file still being
+  time, and what it printed is read only once every job has
+  passed: read sooner, a path would name a file still being
   made, or an earlier build's. It passes at once in an app whose builds are
   all jobs, since the core can't tell printing from building. Nor, where no
   build of the kit's left a record (above), can it tell

@@ -263,6 +263,8 @@ final class PackageTests: ToolsTestCase {
         XCTAssertEqual(try builds(["arm64"], ["FAILS": "path"]).said, "swift couldn't say where it built releasekit-update for arm64")
         unlink("\(kit)/Package.swift")
         XCTAssertEqual(try builds(["arm64"]).said, "couldn't read what releasekit-update's build depends on in \(kit)")
+        // As bin/package's job, which fails with it.
+        XCTAssertEqual(HelperBuild.command([kit, "\(folder)/out", folder, "15", "arm64"], .made(["TMPDIR": temporary])), 1)
     }
 
     // MARK: - The installer test

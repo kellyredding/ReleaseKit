@@ -30,7 +30,7 @@ final class WholeAppTests: KitTestCase {
         // For both architectures and macOS 15, each set once, in install.app.sh.
         let half = RawText.decode(try Files.read("\(app)/install.app.sh")).replacingOccurrences(of: "RK_MIN_MACOS=14", with: "RK_MIN_MACOS=15")
         try write("\(app)/install.app.sh", half + "RK_ARCHS=\"arm64 x86_64\"\nRK_HELPERS=\"releasekit-update\"")
-        try write("\(app)/bin/lib/app.sh", RawText.decode(try Files.read("\(app)/bin/lib/app.sh")) + "RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\\nis restarted.'")
+        try write("\(app)/bin/lib/app.sh", RawText.decode(try Files.read("\(app)/bin/lib/app.sh")) + "RK_UPDATE_INSTALLS=$'Updates ~/.sample-tool and Sample Viewer.app. A running \"viewer\"\\nis restarted.'\nrk_after_build() { rk_say \"Its helper: $(bash -c '\"$RK_UPDATE_BUILT\" --start-check')\"; }")
         XCTAssertEqual(try runs(["\(kit.root)/bin/vendor", app, "v0.0.0"], root: kit.root), 0, said)
         XCTAssertEqual(read("run.out").split(separator: "\n").map(String.init), [
             "vendor-check: wrote scripts/check-disclosure.sh", "vendor-check: wrote install.sh", "vendor-check: vendor/ReleaseKit is ReleaseKit v0.0.0's, and install.sh is its assembly",
@@ -53,6 +53,8 @@ final class WholeAppTests: KitTestCase {
         // A package of its own, whose helper is the one built for that.
         let out = "\(folder)/dist", archive = "\(out)/sample-tool-darwin-arm64.tar.gz"
         XCTAssertEqual(try runs(["\(app)/bin/package", "--local", "--sign", "adhoc", "--out", out], root: copy), 0, said)
+        // The app's own step after the build is handed the helper, and may start it.
+        XCTAssertTrue(read("run.out").contains("==> Its helper: releasekit-update starts\n"), said)
         try files.createDirectory(atPath: "\(folder)/unpacked", withIntermediateDirectories: true)
         XCTAssertEqual(Programs.run("/usr/bin/tar", ["-xzf", archive, "-C", "\(folder)/unpacked"])?.status, 0)
         let package = "\(folder)/unpacked/sample-tool", helper = "\(package)/bin/releasekit-update"

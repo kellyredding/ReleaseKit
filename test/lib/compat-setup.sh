@@ -37,9 +37,8 @@
 # app's release runs, and needs the app's half of: the sample's is the one file
 # here 0.10 didn't ask for.
 # The files run side by side, each with an app of its own, and between them
-# compare every golden once (a package's help and manifest are PackageTests'):
-# compat-signing-spec 1Password at this machine, compat-key-source-spec an
-# installed key source, compat-release-spec the release and an installed
+# compare every golden once (a package's help and manifest are PackageTests', and
+# its signing PackageRunTests'): compat-release-spec the release and an installed
 # approval source, and compat-install-spec the installer.
 
 golden="${RKT_WRITE_GOLDEN:-}"
@@ -95,16 +94,13 @@ printf '%s\n' \
   'RK_XCODE_COMPONENTS="StandInToolchain"' \
   'RK_APPROVAL_NAMES="Sample Tool, sample-tool"' \
   'RK_APPROVAL_SOURCE_PATH="$HOME/.stand-in-approver/approval-source.sh"' \
-  'RK_SIGNING_WAIT="${RKT_SIGNING_WAIT-90}"' \
+  'RK_SIGNING_WAIT=90' \
   'RK_KEY_SOURCE_NAME="the stand-in vault"' \
   'RK_KEY_SOURCE_PATH="$HOME/.stand-in-signer/key-source.sh"' \
   'RK_HELPERS="releasekit-update"' \
   'RK_UPDATE_INSTALLS=$'"'"'Updates ~/.sample-tool and Sample Viewer.app. A running viewer\nkeeps running; restart it when you are ready.'"'" \
   'RK_UPDATE_COMMAND="sample-tool self-update"' \
   'RK_UPDATE_MARKERS="bin/package src/version.h"' \
-  'rk_preflight() {' \
-  '  [ -z "${RKT_CANT_BUILD:-}" ] || { echo "looked for the stand-in toolchain"; echo "the stand-in toolchain is not installed"; return 1; }' \
-  '}' \
   'rk_app_option() {' \
   '  case "$1" in' \
   '    --words) [ $# -ge 2 ] || rk_usage_die "--words needs the words that approve the release"; sample_tool_words="$2"; RK_OPTION_TAKES=2 ;;' \
@@ -120,7 +116,6 @@ printf '%s\n' \
   'rk_key_source_way() { echo "$2'"'"'s key comes from the stand-in vault"; }' \
   'rk_key_done() { echo "The stand-in vault heard: $*" >&2; }' \
   'rk_fetch_failed() { echo "Unlock the stand-in vault, then package again (op said: $1)."; }' \
-  '[ -z "${RKT_NO_KEY_SOURCE:-}" ] || unset -f rk_key_source rk_key_source_way rk_key_done' \
   '[ -z "${RKT_NO_APPROVAL_HOOKS:-}" ] || unset -f rk_app_option rk_approve' \
   'eval "rkt_sample_$(declare -f rk_build)"' \
   'rk_build() { rkt_build_once; }' \
@@ -142,24 +137,14 @@ installer_lines=(
   '}'
 )
 printf '%s\n' "${installer_lines[@]}" >>"$app/install.app.sh"
-# A spec whose packagings answer for git needs no installer, commit or origin.
-if [ -z "${rkt_compat_packagings_only:-}" ]; then
-  "$app/vendor/ReleaseKit/bin/assemble" >/dev/null
-  rkt_git -C "$app" add -A
-  rkt_git -C "$app" commit -qm "sample-tool's names, choices and hooks for the spec"
-  origin="$rkt_tmp/origin.git"
-  rkt_git init -q --bare "$origin"
-  rkt_git -C "$app" remote add origin "$origin"
-  rkt_git -C "$app" push -q origin main
-fi
+"$app/vendor/ReleaseKit/bin/assemble" >/dev/null
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool's names, choices and hooks for the spec"
+origin="$rkt_tmp/origin.git"
+rkt_git init -q --bare "$origin"
+rkt_git -C "$app" remote add origin "$origin"
+rkt_git -C "$app" push -q origin main
 signing=(env SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
-
-# A PATH folder with the tools an app's package needs but no op, for a
-# package with neither op nor a key source.
-compat_no_op_bin() {
-  mkdir -p "$rkt_tmp/fakebin-no-op"
-  for tool in gh security codesign swift xcodebuild; do ln -s "$fakebin/$tool" "$rkt_tmp/fakebin-no-op/$tool"; done
-}
 
 # What differs from run to run, masked: and the package's jobs side by side,
 # which end in whatever order they finish, their lines from the run's start to

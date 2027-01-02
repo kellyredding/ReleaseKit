@@ -1,14 +1,11 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154 # rkt_tmp is the part's
-# The build each case's rk_build runs, for the package and compat
-# parts: a clone of the build made for the same setting, in a folder of the
-# spec's own that nothing outlives. The first case to need a setting compiles
-# it, through the app's own rk_build, and keeps a clone. The key is all clang's
-# output depends on: the sources, the architectures, the macOS it aims at, the
-# SDK and the compiler, and the build's own text (its flags). A case whose
-# subject is the compile (RKT_REAL_BUILD), or brings extra programs in
-# (RKT_FOREIGN, RKT_FAT_FOREIGN), compiles for itself and keeps nothing. Where
-# lib/package-in-shell.sh has defined a build of its own, that runs instead.
+# The build each case's rk_build runs, for the compat parts: a clone of the
+# build made for the same setting, in a folder of the spec's own that nothing
+# outlives. The first case to need a setting compiles it, through the app's own
+# rk_build, and keeps a clone. The key is all clang's output depends on: the
+# sources, the architectures, the macOS it aims at, the SDK and the compiler,
+# and the build's own text (its flags).
 #
 # A setup sources this after the spec's rkt_tmp is set, and where its app's
 # bin/lib/app.sh already holds `eval "rkt_sample_$(declare -f rk_build)"`, the
@@ -41,8 +38,6 @@ rkt_prebuilt_install() {
   cat >>"$1" <<'EOF'
 rkt_build_once() {
   local out="$RK_LOG_DIR/build" key store tmp
-  if declare -F rkt_stand_in_build >/dev/null; then rkt_stand_in_build; return; fi
-  if [ -n "${RKT_REAL_BUILD:-}${RKT_FOREIGN:-}${RKT_FAT_FOREIGN:-}" ]; then rkt_sample_rk_build; return; fi
   key="$({
     printf '%s\n' "archs=${RK_ARCHS:-}" "min=${RK_MIN_MACOS:-}" "target=${MACOSX_DEPLOYMENT_TARGET:-}" "sdkroot=${SDKROOT:-}" "$RKT_SDK_ID"
     declare -f rkt_sample_rk_build

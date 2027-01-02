@@ -15,6 +15,9 @@ final class MadeXcode {
     /// What the one generated project is changed by.
     var generated = 0
     var status: Int32 = 0
+    /// What the last program, and xcodebuild, was started behind.
+    private var behind: [String] = []
+    private(set) var guarded: [String] = []
     let here: String
 
     init(_ here: String) { self.here = here }
@@ -29,11 +32,14 @@ final class MadeXcode {
             default: return Answer(status: status)
             }
         }
+        behind = []
         while let first = words.first, ["saved-env", "clean-env"].contains((first as NSString).lastPathComponent) {
+            behind += [(first as NSString).lastPathComponent] + words[1...].prefix { $0 != "--" && first.hasSuffix("saved-env") }
             words = Array(words.dropFirst((words.firstIndex(of: "--") ?? 0) + 1))
         }
         guard let first = words.first else { return nil }
         let tool = (first as NSString).lastPathComponent
+        if tool == "xcodebuild" { guarded = behind }
         calls.append(([tool] + words.dropFirst()).joined(separator: " ").replacingOccurrences(of: "\(here)/", with: ""))
         if let status = failing[tool] { out = "\(tool)'s own words\n"; return say(status) }
         switch tool {
@@ -108,7 +114,7 @@ final class XcodeTests: ToolsTestCase {
 
     private let ofApp = ["build", "--app", "Example Tool", "--scheme", "ExampleApp", "--configuration"]
     private let ofSmoke = ["build", "--scheme", "Smoke", "--configuration"]
-    private var top: String?
+    private var top: String?, terminal: Int32?
 
     @discardableResult
     private func builds(_ words: [String], _ more: [String: String] = [:]) throws -> Int32 {
@@ -119,7 +125,7 @@ final class XcodeTests: ToolsTestCase {
         }
         world.launch = { made.launch($0) }
         var status: Int32
-        do { status = try XcodeBuild(kit: "\(repo)/vendor/ReleaseKit", request: try XCTUnwrap(XcodeRequest(words)), world: world, terminal: nil, say: { self.said += $0 }).run() } catch let stop as Stop {
+        do { status = try XcodeBuild(kit: "\(repo)/vendor/ReleaseKit", request: try XCTUnwrap(XcodeRequest(words)), world: world, terminal: terminal, say: { self.said += $0 }).run() } catch let stop as Stop {
             if !stop.words.isEmpty { said += "xcode-build: \(stop.words)\n" }
             status = stop.status
         }
@@ -178,6 +184,8 @@ final class XcodeTests: ToolsTestCase {
             "xcodebuild -project ExampleApp.xcodeproj -scheme ExampleApp -configuration Debug -derivedDataPath build -destination platform=macOS,arch=\(machine) SDK_STAT_CACHE_ENABLE=NO ONLY_ACTIVE_ARCH=YES MARKETING_VERSION=1.2.3 build",
             "lsregister -u build/Build/Products/Debug/Example Tool.app",
         ])
+        // Given the short environment, and what it saves of it looked through once it is built.
+        XCTAssertEqual(xcode.guarded, ["saved-env", "build/Build", "build/Logs", "clean-env"])
         stat(debug, &now)
         XCTAssertTrue(now.st_ino != was.st_ino && !isThere("\(debug)/last"))
         XCTAssertEqual(xcode.known, [])
@@ -251,8 +259,14 @@ final class XcodeTests: ToolsTestCase {
         func line(_ path: String) -> String { "xcode-build: this builds from \(path), outside this repository: no check's record and no package's commit says what was in it\n" }
         try asBuilt()
         try resolves()
+        // In a package, whose log of it isn't shown, its terminal is told too.
+        let shown = "\(repo)/../shown"
+        terminal = open(shown, O_WRONLY | O_CREAT, 0o600)
         XCTAssertEqual(try builds(ofApp + ["Debug"]), 0, said)
+        close(try XCTUnwrap(terminal))
+        terminal = nil
         XCTAssertEqual(said, line("Sources/Linked.swift") + line("../../Taken"))
+        XCTAssertEqual(RawText.decode(try Files.read(shown)), said)
         // A project with packages is lent gh's sign-in, and what it runs isn't.
         XCTAssertTrue(xcodebuild?.hasSuffix(" lent") == true && xcode.calls.contains("js-check . ../Kit"), "\(xcode.calls)")
         try asBuilt()

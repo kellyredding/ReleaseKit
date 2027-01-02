@@ -268,6 +268,34 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(read("dist/sample-tool.tar.gz"), "old\n")
     }
 
+    /// What an assembled installer's half says too: read there, and held to what the build made before anything is signed.
+    func testWhatTheInstallerNames() throws {
+        try app.put("releasekit.conf", "hardened_runtime=bundles")
+        func half(_ binaries: String) throws { try app.put("install.app.sh", "RK_TOOL=sample-tool RK_DISPLAY_NAME='Sample Tool' RK_ARCHS=arm64 RK_PRIVACY_GRANTS=full-disk-access RK_BINARIES='\(binaries)'") }
+        try half("sample-tool sample-copy")
+        let ran = try packages("RK_BINARY_COPIES=sample-copy=sample-tool")
+        XCTAssertEqual(ran.status, 0, ran.all)
+        XCTAssertTrue(ran.out.contains("==> Packaging Sample Tool 0.0.1 ("), ran.out)
+        let manifest = try manifest()
+        XCTAssertTrue(manifest.contains("\n  \"privacy_grants\": \"full-disk-access\",\n  \"launch_services\": false,\n"), manifest)
+        // A mismatch is named a line each, all in one run.
+        try half("sample-tool viewer")
+        let parted = try packages("RK_BINARY_COPIES=extra=sample-tool")
+        leavesNothing(parted, 1, "bin/package: ")
+        XCTAssertEqual(parted.err, "bin/package: the build made bin/extra, which install.app.sh names in neither RK_BINARIES nor RK_HELPERS, so no install would put it in place.\n"
+            + "bin/package: install.app.sh names viewer in RK_BINARIES, but the build made no bin/viewer, so every install would refuse the archive.\n")
+        for (lines, name) in [("RK_DISPLAY_NAME=Other", "RK_DISPLAY_NAME"), ("RK_ARCHS='arm64 x86_64'", "RK_ARCHS"), ("RK_HELPERS=other", "RK_HELPERS")] {
+            try app.put("install.app.sh", "RK_TOOL=sample-tool RK_DISPLAY_NAME='Sample Tool' RK_ARCHS=arm64 RK_HELPERS=helper")
+            let two = try packages(lines)
+            leavesNothing(two, 2, name)
+            XCTAssertTrue(two.hooks.isEmpty && two.err.hasPrefix("bin/package: "), two.all)
+        }
+        // Nor is a setting it doesn't know taken for none.
+        try app.put("releasekit.conf", "installer=own", "hardened_runtime=some")
+        let unknown = try packages()
+        XCTAssertTrue(unknown.status == 2 && unknown.hooks.isEmpty && unknown.err.contains("releasekit.conf") && unknown.err.contains("hardened_runtime=some"), unknown.all)
+    }
+
     /// Once it is signed, which only the archive's own files still hold.
     func testWhatStopsItOnceSigned() throws {
         for (lines, says) in [
@@ -369,6 +397,10 @@ final class PackageRunTests: KitTestCase {
         }
         unlink(BuildRecord.record(last))
         XCTAssertEqual(try packages("rk_build() { echo '\(last)'; }").status, 0)
+        // A file of the checkout's edited as a program is copied is seen too, every copy being made before the look.
+        try write("\(folder)/as-copied", "case \"$1\" in */sample-tool) echo '/* an edit */' >>\"$R/app/src/version.h\" ;; esac")
+        let edited = try packages("RK_STAGED_PATHS=src/version.h=share/version.h")
+        XCTAssertTrue(edited.status == 0 && edited.out.contains("with uncommitted changes. Since it began:\n     M src/version.h\n"), edited.all)
     }
 
     // MARK: - Which identity signs
@@ -402,6 +434,71 @@ final class PackageRunTests: KitTestCase {
         leavesNothing(lacks, 2, "bin/package: SAMPLE_ACCOUNT is not set.")
         XCTAssertTrue(lacks.err.contains("no signing identity is pinned") && lacks.err.hasSuffix("To build without them: bin/package --local --sign adhoc\n") && !lacks.hooks.contains { $0.hasPrefix("build") }, lacks.err)
         XCTAssertFalse(exists("op"))
+
+        // An installed key source is loaded once, before the build, for the release identity alone.
+        try app.git("checkout", "-q", ".")
+        let installed = try write("\(folder)/installed/key-source.sh", "echo sourced >>\"$R/hooks\""), named = ["RK_KEY_SOURCE_PATH": installed]
+        XCTAssertFalse(try packages("", ["--local", "--sign", "adhoc"], named).hooks.contains("sourced"))
+        let op = try opts("--local --sign op", op: true, "RK_RELEASE_SHA1=\(String(repeating: "A", count: 40)) FAILS=build", named)
+        XCTAssertEqual(op.hooks.map { String($0.prefix { $0 != " " }) }, ["sourced", "build"], op.all)
+        // Without gh's sign-in a local package goes on, its build given the same helper, which then says what to do.
+        let without = try packages("", ["--local", "--sign", "adhoc"], ["GH_OUT": "1"])
+        XCTAssertTrue(without.status == 0 && without.hooks.first?.hasPrefix("build false 14.0 3 ") == true, without.all)
+        XCTAssertEqual(without.err, "bin/package: gh isn't signed in, so this goes on with no GitHub sign-in: a private package can't be fetched\n")
+    }
+
+    /// What signing says through a package, and its status, as the last minor said them (test/fixtures/compat), with the
+    /// release identity stood in for: op and security are made up, and codesign signs ad hoc and says an identity did.
+    func testSigningSaysWhatItSaid() throws {
+        let pin = "3064171442FE48CA98C043401B3449F73CA463B8", home = "\(folder)/home", source = "\(home)/.stand-in-signer/key-source.sh"
+        for (tool, lines) in [
+            ("op", ["echo \"${OP_SAYS:-[ERROR] not yet}\" >&2", "[ -n \"${OP_GIVES:-}\" ] || exit 1", "while [ $# -gt 0 ]; do [ \"$1\" != --out-file ] || { echo p12 >\"$2\"; exit; }; shift; done", "echo password"]),
+            ("security", ["case \"$1\" in -i) read -r line; echo \"${line%% *}\" >>\"$R/security\" ;; list-keychains) [ $# -gt 3 ] || echo \"    \\\"$R/case\\\"\" ;;", "find-identity) echo \"  1) ${FOUND:-\(pin)} \\\"Sample Signing\\\"\" ;; esac"]),
+            ("codesign", ["words=()", "while [ $# -gt 0 ]; do case \"$1\" in --keychain) shift ;; --sign) words+=(--sign -); shift ;; *) words+=(\"$1\") ;; esac; shift; done",
+                          "/usr/bin/codesign \"${words[@]}\" || exit", "case \"${words[0]}\" in -dv) echo 'Authority=Sample Signing' >&2 ;; esac"]),
+        ] {
+            try write("\(folder)/tools/\(tool)", (["#!/bin/bash"] + lines).joined(separator: "\n"))
+            chmod("\(folder)/tools/\(tool)", 0o755)
+        }
+        try write("\(home)/.local/bin/stand-in-signer", "#!/bin/sh")
+        chmod("\(home)/.local/bin/stand-in-signer", 0o755)
+        try app.put("releasekit.conf", "hardened_runtime=bundles")
+        try app.put("install.app.sh", "RK_TOOL=sample-tool RK_IDENTITY='Sample Signing' RK_RELEASE_SHA1=\(pin)")
+        func installs(_ possible: String) throws {
+            try write(source, "declare -F rk_op_ask rk_op_say_ended >/dev/null || return 0", "RK_KEY_SOURCE_COMMAND=stand-in-signer RK_KEY_SOURCE_NAME='the stand-in signer'",
+                      "rk_key_source_way() { echo \"$2's key comes from the stand-in signer\"; }", "rk_key_source() { printf 'stand-in p12' >\"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }",
+                      "rk_key_done() { echo \"The stand-in signer heard: $*\" >&2; }", possible)
+        }
+        let half = "RK_RELEASE_SHA1=\(pin) RK_PIN_WHERE='RK_RELEASE_SHA1 in bin/lib/app.sh' RK_SIGNING_PAUSE=0 RK_SIGNING_TRIES=2 RK_SIGNING_WAIT=${WAIT-90}\n"
+        let vault = "RK_KEY_SOURCE_NAME='the stand-in vault'\nrk_key_source() { printf 'stand-in p12' >\"$5\"; RK_KEY_VIA=remote RK_KEY_PASSWORD=stand-in; }\n"
+            + "rk_key_source_way() { echo \"$2's key comes from the stand-in vault\"; }\nrk_key_done() { echo \"The stand-in vault heard: $*\" >&2; }\n"
+        func says(_ golden: String, _ lines: String = "", _ words: String = "--local --sign op", _ more: [String: String] = [:], line: UInt = #line) throws {
+            unlink("\(folder)/security")
+            let ran = try packages(half + lines, words.words, release.merging(more) { $1 }, line: line)
+            let whole = try String(contentsOfFile: "\(Self.root)/test/fixtures/compat/\(golden)", encoding: .utf8).split(separator: "\n").map(String.init)
+            let steps = #"^(==> |    \S+ passed in |\d+ jobs passed |TMP/|exit )"#
+            XCTAssertEqual(ran.err.split(separator: "\n").map(String.init), whole.filter { $0.range(of: steps, options: .regularExpression) == nil }, "\(golden)\n\(ran.out)", line: line)
+            XCTAssertEqual("exit \(ran.status)", whole.last, golden, line: line)
+            for step in ["==> Packaging", "==> Signing", "==> Wrote"] { XCTAssertEqual(ran.out.contains(step), whole.contains { $0.hasPrefix(step) }, "\(golden): \(step)", line: line) }
+        }
+        try says("package-op-never-provided")
+        try says("package-op-signed-out", "", "--local --sign op", ["OP_SAYS": "[ERROR] You are not currently signed in."])
+        try says("package-op-bad-wait", "", "--local --sign op", ["WAIT": "soon"])
+        XCTAssertFalse(exists("security"))
+        try says("package-key-source-not-pinned", vault, "--local --sign op", ["FOUND": String(repeating: "F", count: 40)])
+        try says("package-cant-build", "rk_preflight() { echo 'looked for the stand-in toolchain'; echo 'the stand-in toolchain is not installed'; return 1; }", "--preflight")
+        // One another app installed, signing; too old, so that 1Password signs; and in place of an op that isn't there.
+        let installed = ["RK_KEY_SOURCE_PATH": source]
+        try installs("rk_key_source_possible() { return 0; }")
+        try says("package-installed-key-source", "", "--local --sign op", installed)
+        XCTAssertEqual(read("security"), "\"create-keychain\"\n\"unlock-keychain\"\n\"import\"\n\"set-key-partition-list\"\n")
+        XCTAssertTrue(try manifest().contains("\n  \"signing\": \"op\",\n  \"certificate_sha1\": \"\(pin)\",\n"))
+        try installs("")
+        try says("package-installed-key-source-old", "", "--local --sign op", installed.merging(["OP_GIVES": "1", "OP_SAYS": " "]) { $1 })
+        unlink("\(folder)/tools/op")
+        try says("package-local-op-missing", "", "--local")
+        try installs("rk_key_source_possible() { return 0; }")
+        try says("package-installed-key-source-no-op", "", "--local", installed)
     }
 
     // MARK: - A release's own run, and an install test's

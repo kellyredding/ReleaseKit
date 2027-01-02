@@ -213,7 +213,6 @@ final class Package {
             GateNow(at: $0, kit: GateNow.kit("\(kit)/scripts"), toolchain: Toolchain.lines(tools: settings.tools, world))
         } : nil
         let held = PackageGates(settings.gates, now: now, since: since, store: GateStore(home: world.environment["HOME"]))
-        if !held.hasToolchain { Self.say("This machine's toolchain couldn't be read, so no check's record is trusted, and none is written") }
         trustedGates = GateWords.trusted(held.trusted)
         var left = held.left
         if let later {

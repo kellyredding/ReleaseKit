@@ -5,12 +5,9 @@ import Foundation
 struct PackageGates {
     var trusted: [(commit: String, target: String)] = []
     var left: [String] = []
-    /// Whether this machine's toolchain could be read: where it couldn't, no record is trusted or written.
-    var hasToolchain = true
 
     /// NOW is nil on a tree with changes, which trusts none, and only a record written since SINCE counts.
     init(_ gates: [String], now: GateNow?, since: Int, store: GateStore) {
-        hasToolchain = now?.toolchain.isEmpty != true
         for gate in gates {
             if let now, let commit = store.trusted(gate, now, since: since) { trusted.append((commit, "make \(gate)")) } else { left.append(gate) }
         }

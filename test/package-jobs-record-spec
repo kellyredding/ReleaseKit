@@ -6,7 +6,9 @@
 # jobs are told, in one packaging of its own and one of bin/install-test's. Its
 # own sample app and scratch folder; the setup is lib/package-jobs-setup.sh. gh,
 # op, security and codesign are fakes (codesign signs ad hoc for real), PATH
-# holds nothing else but the system's, and HOME is a sandbox.
+# holds nothing else but the system's, and HOME is a sandbox. The installer test
+# bin/install-test ends with is a stand-in: the real one over the sample app's
+# package is installer-selftest's.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -25,6 +27,11 @@ told() {
   test -n "$(hook_line "build: install test $1")" && test -n "$(hook_line "smoke-build: install test $1")" \
     && test -n "$(hook_line "after build: install test $1")"
 }
+# Says what bin/install-test handed it, once that is the app's installer and an
+# archive, sandboxed. Committed, since a tree with changes has no record.
+printf '%s\n' '#!/bin/dash' '[ -f "$2" ] && [ -s "$4" ] && [ "$1 $3 $5 $6" = "--install-sh --archive --pass --no-register" ] || exit 1' \
+  'echo "installer test: ${2##*/} on ${4##*/}" >>"$RKT_HOOKS"' >"$app/vendor/ReleaseKit/test/installer"
+rkt_git -C "$app" commit -qam "a stand-in installer test"
 commit="$(git -C "$app" rev-parse --short=12 HEAD)"
 rkt_run "$app" make check
 rkt_check "make check on a clean tree: records" rkt_says "check passed on $commit: recorded"
@@ -52,5 +59,7 @@ rkt_check "...under bin/install-test: true, in rk_build, the job and rk_after_bu
   eval 'if [ "$rkt_status" != 0 ]; then rkt_says "status 0"; else told true || { cat "$RKT_HOOKS" >&2; false; }; fi'
 rkt_check "bin/install-test, a record for this tree at the real home: the gate it covers not run again in its sandbox" \
   eval 'rkt_says "==> Passed before, on this same tree (commit $commit), so not run again: make syntax" && rkt_not_says "Checking beside the build"'
+rkt_check "...and what it packaged there is handed to the installer test, with the app's installer" \
+  eval 'test -n "$(hook_line "installer test: install.sh on sample-tool-darwin-arm64.tar.gz")"'
 
 rkt_done package-jobs-record-spec

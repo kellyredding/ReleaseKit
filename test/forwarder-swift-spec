@@ -25,7 +25,9 @@ case "${1:-}" in
   vendor) rkt_tmp="$RKT_SWIFT_TMP" ;;
   *)
     rkt_tmp="$RKT_SWIFT_TMP/parts/$1"
-    trap rkt_exit_guard EXIT ;;
+    trap rkt_exit_guard EXIT
+    # Started by env -i, so its runs of the program need none of their own (rkt_only).
+    [ "$1" != cases ] || RKT_CLEARED=$$ ;;
 esac
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
@@ -69,7 +71,7 @@ first_build() {
 echo "ReleaseForward: an app built with it, from vendor/ReleaseKit"
 
 RKT_SWIFT_TMP="$rkt_tmp" RKT_SNAPSHOT_SHARED="$snapshot" /bin/bash "$here/forwarder-swift-spec" vendor
-mkdir -p "$app/tool/Sources/example-tool" "$rkt_tmp/parts/forwarder/tmp" "$rkt_tmp/parts/rest"
+mkdir -p "$app/tool/Sources/example-tool" "$rkt_tmp/parts/forwarder/tmp" "$rkt_tmp/parts/rest" "$rkt_tmp/parts/cases"
 cp "$here/fixtures/forwarder/forward.swift" "$app/tool/Sources/example-tool/main.swift"
 cat >"$app/tool/Package.swift" <<'EOF'
 // swift-tools-version: 6.0
@@ -117,13 +119,36 @@ rkt_check "it passes the vendored forwarder test, every check but 9, the step af
     || { cat "$rkt_tmp/out" >&2; false; }'
 }
 
-part_rest() {
+part_cases() {
 echo "ReleaseForward: what both fronts do"
 
 front_app "$program"
 # For the vendored test's two runs among them: the program's own get none of it.
 export RKT_FORWARDER_TOOLS="$tools"
 front_cases
+}
+
+# Adds what part NAME counted, and shows what it said: one that left no count
+# didn't run to its end. Usage: add_part NAME
+add_part() {
+  local passed failed
+  [ ! -f "$made_in/parts/$1.log" ] || printf '%s\n' "$(<"$made_in/parts/$1.log")"
+  if [ -f "$made_in/parts/$1.counts" ] && read -r passed failed <"$made_in/parts/$1.counts"; then
+    rkt_passed=$((rkt_passed + passed))
+    rkt_failed=$((rkt_failed + failed))
+  else
+    rkt_failed=$((rkt_failed + 1))
+    echo "  FAIL  the part $1 didn't run to its end, its output above" >&2
+  fi
+}
+
+part_rest() {
+# The cases start the program many times over: a shell of nothing but what this
+# spec reads, which hands each run its variables itself.
+env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-}" LC_ALL="${LC_ALL:-}" LC_CTYPE="${LC_CTYPE:-}" \
+  RKT_SWIFT_TMP="$made_in" RKT_SWIFT_BUILT="$built" RKT_SNAPSHOT_SHARED="$RKT_SNAPSHOT_SHARED" RKT_SDK_ID="$RKT_SDK_ID" \
+  "$BASH" "$here/forwarder-swift-spec" cases || true
+add_part cases
 
 # Last, and in the folder the first build left, so what both need is built once:
 # the first must hold nothing of this library.
@@ -193,16 +218,8 @@ first_build
 printf '%s\n' forwarder rest \
   | RKT_SWIFT_TMP="$rkt_tmp" RKT_SWIFT_BUILT="$built" RKT_SNAPSHOT_SHARED="$snapshot" \
     xargs -P "${RKT_PART_JOBS:-2}" -n 1 "$BASH" "$here/forwarder-swift-spec" || true
-for part in forwarder rest; do
-  [ ! -f "$rkt_tmp/parts/$part.log" ] || printf '%s\n' "$(<"$rkt_tmp/parts/$part.log")"
-  if [ -f "$rkt_tmp/parts/$part.counts" ] && read -r passed failed <"$rkt_tmp/parts/$part.counts"; then
-    rkt_passed=$((rkt_passed + passed))
-    rkt_failed=$((rkt_failed + failed))
-  else
-    rkt_failed=$((rkt_failed + 1))
-    echo "  FAIL  the part $part didn't run to its end, its output above" >&2
-  fi
-done
+add_part forwarder
+add_part rest
 # Here, once no part is still at work on that copy.
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "both built, and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0

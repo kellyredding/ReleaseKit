@@ -45,8 +45,18 @@ front_app() {
 tool() {
   local envs=()
   while [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
-  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp/tmp" \
+  rkt_run "$rkt_tmp" rkt_only HOME="$home" PATH=/usr/bin:/bin TMPDIR="$rkt_tmp/tmp" \
     ${envs[@]+"${envs[@]}"} "$home/.local/bin/example-tool" "$@"
+}
+# In a subshell, becomes COMMAND with the NAME=VALUEs ahead of it and nothing
+# else, as env -i would: with no env where env -i started this shell itself, a
+# bash 5 whose number is RKT_CLEARED. Usage: rkt_only NAME=VALUE... COMMAND [ARG]...
+rkt_only() {
+  [ "${RKT_CLEARED:-}" = "$$" ] || exec env -i "$@"
+  local rkt_n
+  for rkt_n in $(compgen -e); do export -n "${rkt_n?}"; done
+  while [[ "$1" == [A-Za-z_]*=* ]]; do export "${1?}"; shift; done
+  exec "$@"
 }
 printed() { test "$rkt_status/$(<"$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 # COMMAND with its stdin, or its stderr, closed.
@@ -59,12 +69,22 @@ front_cases() {
   tool nothing
   rkt_check "a command that forwards nothing: the program's own line alone" \
     printed "0/example-tool: a stand-in app whose update and doctor forward"
+  # In the program's place for one run, and says what it was handed.
+  mkdir -p "$rkt_tmp/handed/.local/bin"
+  printf '%s\n' '#!/usr/bin/perl' 'my @names = sort grep { /^(EXAMPLE_TOOL_SET|HOME|PATH|TMPDIR)$/ } keys %ENV;' \
+    'my $more = keys(%ENV) - @names;' \
+    'print "@names", $more ? " and $more more" : "", ": $ENV{EXAMPLE_TOOL_SET}, $ENV{PATH}\n";' \
+    >"$rkt_tmp/handed/.local/bin/example-tool"
+  chmod +x "$rkt_tmp/handed/.local/bin/example-tool"
+  RKT_PLANTED=inherited home="$rkt_tmp/handed" tool EXAMPLE_TOOL_SET="two words" nothing
+  rkt_check "a run is handed what its case sets and nothing else, whatever the shell holds" \
+    printed "0/EXAMPLE_TOOL_SET HOME PATH TMPDIR: two words, /usr/bin:/bin"
   tool EXAMPLE_TOOL_SAYS="before the update. " HELPER_STATUS=3 update --version 1.2.3
   rkt_check "update: what it printed before, on each, then the helper's, and the helper's status" \
     printed "3/before the update. before the update. the helper: --version 1.2.3"
-  rkt_run "$rkt_tmp" env -i HOME="$home" PATH="$home/.local/bin:/usr/bin:/bin" example-tool update
+  rkt_run "$rkt_tmp" rkt_only HOME="$home" PATH="$home/.local/bin:/usr/bin:/bin" example-tool update
   rkt_check "update, run by its name alone: the helper beside the program its link leads to" printed "0/the helper: "
-  rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin HELPER_LOG="$rkt_tmp/helper.log" EXAMPLE_TOOL_SAYS="before the update" \
+  rkt_run "$rkt_tmp" rkt_only HOME="$home" PATH=/usr/bin:/bin HELPER_LOG="$rkt_tmp/helper.log" EXAMPLE_TOOL_SAYS="before the update" \
     /usr/bin/perl -e 'pipe(my $read, my $write); close $read; open(STDOUT, ">&", $write); exec @ARGV' "$home/.local/bin/example-tool" update
   rkt_check "update, nothing left to read its stdout: what it printed is lost, and the update runs" \
     eval 'test "$rkt_status" = 141 && test "$(<"$rkt_tmp/helper.log")" = "ran "'
@@ -136,7 +156,7 @@ off  Example Tool's own checks printed no checks"
   # Usage: refused COMMAND [PERL]: the program's COMMAND with that word, started
   # once PERL has run.
   refused() {
-    rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin /usr/bin/perl -e "${2:-}"'; exec @ARGV[0, 1], "x" x $ARGV[2]' \
+    rkt_run "$rkt_tmp" rkt_only HOME="$home" PATH=/usr/bin:/bin /usr/bin/perl -e "${2:-}"'; exec @ARGV[0, 1], "x" x $ARGV[2]' \
       "$home/.local/bin/example-tool" "$1" "$long"
   }
   # shellcheck source=SCRIPTDIR/../../scripts/update-forward.sh

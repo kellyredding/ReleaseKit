@@ -170,6 +170,7 @@ fw_doctor_words=(doctor)
 fw_after=""
 fw_only=1
 fw_build=false
+fw_args=("$@")
 if [ "$*" = --build ]; then fw_build=true; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -201,6 +202,22 @@ done
 if ! $fw_build; then
   [ -n "$fw_app" ] && [ -n "$fw_program" ] || fw_usage
   [ -f "$fw_program" ] && [ -x "$fw_program" ] || { echo "forwarder: no program at $fw_program" >&2; exit 2; }
+fi
+# From bash 5 this test starts itself over through env -i, with what it reads
+# itself, and its own shell then hands each run its variables (fw_hand), with no
+# env for each. An older bash adds SHLVL to them, so there env -i starts each.
+fw_cleared=false
+if ! $fw_build && [ "${BASH_VERSINFO[0]}" -ge 5 ]; then
+  # Its own number, which an exec keeps and no setting of anyone's holds.
+  if [ "${fw_cleared_by:-}" != "$$" ]; then
+    fw_reads=("fw_cleared_by=$$")
+    for fw_name in HOME USER LOGNAME PATH TMPDIR LANG LC_ALL LC_CTYPE DEVELOPER_DIR TOOLCHAINS SDKROOT \
+      MACOSX_DEPLOYMENT_TARGET RK_SANDBOX RKT_FORWARDER_TOOLS RKT_FORWARDER_SETTLE_WAIT; do
+      [ -z "${!fw_name+set}" ] || fw_reads+=("$fw_name=${!fw_name}")
+    done
+    exec env -i "${fw_reads[@]}" "$BASH" "${BASH_SOURCE[0]}" "${fw_args[@]}"
+  fi
+  fw_cleared=true
 fi
 # The folder as dirname finds it, in bash: "." for a bare name.
 fw_here="${BASH_SOURCE[0]%/*}"
@@ -636,6 +653,22 @@ fw_first=""
 if $fw_keeps; then IFS= read -r -n 2 fw_first 2>/dev/null <"$fw_program" || true; fi
 if [ "$fw_first" != '#!' ] || ! ln "$fw_program" "$fw_copy" 2>/dev/null; then cp "$fw_program" "$fw_copy"; fi
 [ -x "$fw_copy" ] || chmod +x "$fw_copy"
+# The shell hands over only a script with #! or a Mach-O: any other file it
+# would run as a script of its own, where env -i fails to start it.
+fw_direct=false
+# shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
+if $fw_cleared && (. "$fw_here/../scripts/update-forward.sh" && rk_update_forward_runnable "$fw_copy"); then
+  fw_direct=true
+fi
+# In the subshell that becomes a run, "$@" its NAME=VALUEs and then its words:
+# the program gets those variables and nothing else.
+fw_hand() {
+  $fw_direct || exec env -i "$@"
+  local fw_name
+  for fw_name in $(compgen -e); do export -n "${fw_name?}"; done
+  while [[ "$1" == [A-Za-z_]*=* ]]; do export "${1?}"; shift; done
+  exec "$@"
+}
 # This test's own process, the parent of every program it runs, which the
 # stand-in never signals.
 echo "$$" >"$fw_sandbox/forwarder.pid"
@@ -739,9 +772,9 @@ fw_run() {
   # is on for that fork alone, and also keeps bash from ignoring SIGINT and
   # SIGQUIT in it, as it must for a run whose signals go to the program alone.
   case "$how" in GROUP-*|ALONE-*) set -m ;; esac
-  (cd "$fw_sandbox/tmp" && exec env -i HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH="$fw_path:/usr/bin:/bin" \
-    LANG="${LANG:-en_US.UTF-8}" "$fw_copy" "${fw_words[@]}" "$@" <<<"the input" \
-    >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr") &
+  (cd "$fw_sandbox/tmp" && fw_hand HOME="$fw_sandbox/home" TMPDIR="$fw_sandbox/tmp" PATH="$fw_path:/usr/bin:/bin" \
+    LANG="${LANG:-en_US.UTF-8}" "$fw_copy" "${fw_words[@]}" "$@") <<<"the input" \
+    >"$fw_sandbox/stdout" 2>"$fw_sandbox/stderr" &
   fw_pid=$!
   set +m
   wait "$fw_pid" || fw_status=$?

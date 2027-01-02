@@ -197,6 +197,18 @@ case_2fail_41_doctor_columns() {
   forwarder --app "Example Tool" --only-check 10 --doctor "$apps/doctor-columns"
   fails "--doctor, its own checks in columns" 10 "with a helper beside it that exits 0, doctor --json couldn't read the program's own checks: Example Tool's own checks printed a line that starts with no level"
 }
+case_2fail_42_handed() {
+  # No forwarder: its one run says what it was handed, and check 1 fails it. The
+  # odd name is one no shell can hold, as npm sets them.
+  printf '%s\n' '#!/usr/bin/perl' 'my @names = sort grep { /^(HOME|LANG|PATH|TMPDIR)$/ } keys %ENV;' \
+    'my $more = keys(%ENV) - @names;' "open my \$to, '>>', '$rkt_tmp/handed' or die;" \
+    'print $to "@names", $more ? " and $more more" : "", ": $ENV{LANG} $ENV{PATH}\n";' >"$rkt_tmp/records"
+  chmod +x "$rkt_tmp/records"
+  rkt_run "$rkt_tmp" env 'odd-name=1' RKT_PLANTED=inherited LANG=en_GB.UTF-8 RK_SANDBOX=1 \
+    RKT_FORWARDER_TOOLS="$fwd_tools" TMPDIR="$rkt_tmp/tmp" "$BASH" "$rkt_root/test/forwarder" --app "Example Tool" "$rkt_tmp/records"
+  rkt_check "whatever it is started with, the program is handed HOME, LANG, PATH and TMPDIR alone" \
+    eval '[[ "$(<"$rkt_tmp/handed")" == "HOME LANG PATH TMPDIR: en_GB.UTF-8 "*"/path-bin:/usr/bin:/bin" ]]'
+}
 
 case_3words_01_no_app() {
   forwarder "$apps/good"

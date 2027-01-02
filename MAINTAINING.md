@@ -1005,18 +1005,12 @@ says how in its README commit.
   runner runs once every job has stopped: it removes the run's folder, then
   sends the signal again with no trap for it. MEASURED (both bashes, both
   again): without it, the runner sent a TERM or a HUP again with the default
-  back, and the shell ended without its EXIT trap, leaving the folder. As a job
-  of another runner, that one KILLs the splitter its grace after its TERM, so
-  the splitter's own processes get none then (MEASURED: with as long a grace,
-  one that outlived its TERM left the folder every time). A KILL can still beat
-  the removal, so the next run removes the folder the build folder's record
-  names, by the token in the folder's owner file and under the lock the run
-  that made it held; the owner file is removed last, so a removal cut short can
-  be finished. A process's `TMPDIR` must leave a spec 64 of the 103 bytes
-  Crystal takes for a socket's path (MEASURED, Crystal 1.18: 104 refused), since
-  a spec makes its socket in a folder of its own under it, the longest seen 54
-  bytes past it; under macOS's own temp folder none does, so the spec's
-  processes' folders are under `/tmp`, as an app's are. It holds a run to every listed
+  back, and the shell ended without its EXIT trap, leaving the folder. A
+  process's `TMPDIR` must leave a spec 64 of the 103 bytes Crystal takes for
+  a socket's path (MEASURED, Crystal 1.18: 104 refused), since a spec makes
+  its socket in a folder of its own under it, the longest seen 54 bytes past
+  it; under macOS's own temp folder none does, so the spec's processes'
+  folders are under `/tmp`, as an app's are. It holds a run to every listed
   example exactly once by place and name, never by the count alone: a
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or

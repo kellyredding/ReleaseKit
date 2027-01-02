@@ -34,9 +34,7 @@
 # couldn't run them; one process, the spec binary's own status; an interrupt
 # (INT, TERM or HUP) stops every build, the dry run and every process,
 # removes the run's folder and ends it by that signal (130 for Ctrl-C, 143
-# for TERM, 129 for HUP). As a job of another runner its processes get no grace
-# then, so the folder goes before that runner's KILL; one a KILL still beat, the
-# next run in the same build folder removes.
+# for TERM, 129 for HUP).
 set -euo pipefail
 
 rksp_kit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -141,26 +139,13 @@ fi
 rksp_binary="$rksp_build/spec-all"
 rksp_logs="$rksp_build/spec-split"
 rksp_durations="$rksp_logs/durations.tsv"
-# The run's folder and its token, which its owner file holds too, while it may be there.
-rksp_record="$rksp_logs/run-folder"
 mkdir -p "$rksp_logs"
 rk_lock "$rksp_build/.spec-split.lock" "spec run" || exit 2
-# What a run KILLed before it could remove its folder left. It held this lock, so
-# it has ended; the token proves the folder is the one it made. The owner file goes
-# last, here and below, so a removal cut short can be finished.
-if [ -f "$rksp_record" ]; then
-  rksp_token="" rksp_left="" rksp_owner=""
-  read -r rksp_token rksp_left <"$rksp_record" || true
-  [ ! -f "$rksp_left/owner" ] || read -r rksp_owner <"$rksp_left/owner" || true
-  if [ -n "$rksp_token" ] && [ "$rksp_owner" = "$rksp_token" ]; then
-    rm -rf "${rksp_left:?}"/[!o]* "${rksp_left:?}"
-  fi
-fi
 # Again, since the files may have changed while it waited.
 rksp_find
 # The check whose --build-only made the spec program, beside it.
 rksp_stamp="$rksp_binary.run"
-rksp_old=("${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out" "${rksp_record:?}")
+rksp_old=("${rksp_logs:?}"/shard* "${rksp_logs:?}"/dry-run.* "${rksp_logs:?}/examples.xml" "${rksp_logs:?}/runner.out")
 if [ "$rksp_half" = --run-only ]; then
   # Asked under the lock: any build since would have taken the stamp with it.
   rksp_built=""
@@ -184,7 +169,7 @@ rksp_run=""
 rksp_quiet=""
 # shellcheck disable=SC2329 # run by the traps below
 rksp_clean() {
-  [ -z "$rksp_run" ] || rm -rf "${rksp_run:?}"/[!o]* "${rksp_run:?}" "${rksp_record:?}"
+  [ -z "$rksp_run" ] || rm -rf "${rksp_run:?}"
   rksp_run=""
 }
 # Usage: rksp_interrupt SIGNAL: the runner's line for the interrupt shown, as
@@ -208,10 +193,6 @@ trap 'rksp_interrupt HUP' HUP
 # lines in a file rather than shown, since what follows reports on each job;
 # an interrupt's line is shown all the same. Sets rksp_status to the runner's.
 rksp_quietly() {
-  # As another runner's job, this script is KILLed that one's grace after its TERM
-  # (MEASURED: as long a grace here left the run's folder every time a process
-  # outlived its TERM), so these jobs get none.
-  [ -z "${RK_SIDE_BY_SIDE_GROUPS-}" ] || local RK_SIDE_BY_SIDE_GRACE=0
   rksp_quiet="$rksp_logs/runner.out"
   set +e
   rk_side_by_side "$rksp_logs" "$@" >"$rksp_quiet"
@@ -348,9 +329,6 @@ rksp_keep() {
 # so a run of none fails as a split one does.
 if [ "$rksp_n" != 1 ]; then
   rksp_run="$(mktemp -d "${rksp_root%/}/rks.XXXX")"
-  rksp_token="$$-$RANDOM$RANDOM"
-  echo "$rksp_token" >"$rksp_run/owner"
-  echo "$rksp_token $rksp_run" >"$rksp_record"
   mkdir -p "$rksp_run/list" "$rksp_run/shared"
   export RK_SPEC_SHARED_DIR="$rksp_run/shared"
   unset SPEC_SPLIT

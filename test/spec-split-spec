@@ -425,56 +425,6 @@ rkt_check "$v: TERM mid-dry-run of one process: ends by it (143), the dry run st
   eval 'test "$rkt_status" = 143 && test -z "$let_go" && test "$(ran)" = "dry " \
     && rkt_says "Interrupted: stopped dry-run. Logs: build/spec-split"'
 
-echo "spec-split ($v): the run's folder, however the run is stopped"
-record="$tool/build/spec-split/run-folder"
-# Two stand-ins hold, and a process each leaves in its group, which a TERM doesn't end.
-split_held 4 RKT_LOCKS= RKT_HOLD=1 RKT_STUBBORN=1 RKT_REAL_SLEEP=1 -- --processes 2
-split_ends TERM
-rkt_check "$v: by hand, a TERM: its processes get their 2 s, and then the folder goes" \
-  eval 'test "$rkt_status" = 143 && test "$(lines_as "$RKT_RUNS" tidied)" = 2 && no_run_left && test ! -e "$record"'
-# Its own processes are set more grace than the runner above gives it, so a splitter
-# that waited for them would always be KILLed first.
-split_job 4 RKT_LOCKS= RKT_HOLD=1 RKT_STUBBORN=1 RKT_REAL_SLEEP=1 RK_SIDE_BY_SIDE_GRACE=20 -- --processes 2
-split_ends TERM
-rkt_check "$v: as another runner's job, KILLed sooner than its processes' grace would end: the folder gone all the same" \
-  eval 'test "$rkt_status" = 143 && has_line "$rkt_tmp/outer/split.log" "Interrupted: stopped shard0, shard1. Logs: build/spec-split" \
-    && no_run_left && test ! -e "$record"'
-
-# Killed outright, it can remove nothing, and its processes still use the folder.
-split_held 2 RKT_HOLD=1 -- --processes 2
-{ rkt_signal KILL "$held_pid"; wait "$held_pid" || true; } 2>/dev/null
-killed=("$TMPDIR"/rks.*)
-split_behind second own -- --processes 2
-second_line
-rkt_check "$v: a run killed outright: its folder stands while its processes run, the next run waiting" \
-  eval 'test "$line" = "$waiting" && test -f "${killed[0]}/owner" && test -f "$record"'
-hold_release 2
-behind_ends second
-rkt_check "$v: ...and removed by that run, once they have ended" \
-  eval 'test "$behind_status" = 0 && no_run_left && test ! -e "$record"'
-next_line 5 "all the killed run started to end" || true
-exec 5<&-
-hold_drained
-
-{ split_own RKT_LOCKS= RKT_CUT_SHORT=1 -- --processes 2; } 2>/dev/null
-rkt_check "$v: a run killed partway through removing its folder: some of it left" \
-  eval 'test "$rkt_status" = 137 && ! no_run_left'
-split -- --processes 2
-rkt_check "$v: ...which the next run removes" eval 'test "$rkt_status" = 0 && no_run_left && test ! -e "$record"'
-
-# Folders no record proves: another's token, and no owner file at all.
-mkdir "$TMPDIR/rks.else" "$TMPDIR/rks.bare"
-echo another >"$TMPDIR/rks.else/owner"
-: >"$TMPDIR/rks.else/kept"
-: >"$TMPDIR/rks.bare/kept"
-for left_one in else bare; do
-  echo "mine $TMPDIR/rks.$left_one" >"$record"
-  split -- --processes 2
-  rkt_check "$v: a record naming a folder that doesn't hold its token ($left_one): left as it is" \
-    eval 'test "$rkt_status" = 0 && test -f "$TMPDIR/rks.$left_one/kept" && test ! -e "$record"'
-done
-rm -rf "${TMPDIR:?}/rks.else" "${TMPDIR:?}/rks.bare"
-
 }
 
 # --- The two halves -----------------------------------------------------------------

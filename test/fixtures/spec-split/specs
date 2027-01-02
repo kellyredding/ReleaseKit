@@ -14,9 +14,6 @@
 #              that it holds, until it is let go: only a stop ends it sooner
 #   RKT_LEAVES every run leaves a process running, its pid and what left it in RKT_LEFT
 #   RKT_NESTS  the first process, or the only one, runs the splitter again (nested)
-#   RKT_STUBBORN  every run but a dry one starts a process in its group that, sent a
-#              TERM, takes a moment, notes "tidied" and stays; it says on RKT_HELD
-#              once it is ready
 set -u
 me="${FUNCNAME[0]:-$0}"
 files=()
@@ -44,13 +41,6 @@ echo "ran $name" >>"$RKT_RUNS"
 if [ -n "${RKT_LEAVES:-}" ]; then
   (IFS= read -r -t "${RKT_HANG:-600}" _ <>"$RKT_LEFT_HOLD" || true) >/dev/null 2>&1 17>&- &
   echo "$! $name" >>"$RKT_LEFT"
-fi
-if [ -n "${RKT_STUBBORN:-}" ] && ! $dry; then
-  # shellcheck disable=SC2016 # perl's own
-  (exec /usr/bin/perl -e '
-    $SIG{TERM} = sub { select undef, undef, undef, 0.3; open my $runs, ">>", $ARGV[0]; print $runs "tidied\n" };
-    open my $held, ">", $ARGV[1]; print $held "\n"; close $held;
-    my $end = time + ($ENV{RKT_HANG} || 600); sleep 1 while time < $end' "$RKT_RUNS" "$RKT_HELD") >/dev/null 2>&1 &
 fi
 if [ -n "${RKT_NESTS:-}" ]; then
   case "$name" in

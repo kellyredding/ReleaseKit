@@ -1,8 +1,6 @@
 #!/bin/dash
-# release-core-install-test-spec's test/installer, linked over the one vendored
-# in its app: the kit's own, kept beside it as installer.real, unless
-# RKT_STOOD_IN is set, for a case about how the release runs it.
-[ -n "$RKT_STOOD_IN" ] || exec /bin/bash "${0%/*}/installer.real" "$@"
+# test/installer's stand-in, linked over the one vendored in a spec's app
+# (lib/release-install-test-setup.sh), for the cases about how a release runs it.
 case " $* " in
   *" .sample-tool/bin/nothing-installs-this "*)
     echo "FAIL  nothing installs .sample-tool/bin/nothing-installs-this"

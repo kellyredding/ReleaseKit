@@ -153,7 +153,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs fourteen, the signing spec three, the compat spec five, the forwarder
+  specs sixteen, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
@@ -1169,16 +1169,17 @@ says how in its README commit.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and
-  nothing races the gates. `test/release-core-install-test-spec` alone holds
-  that step: every other spec that releases skips it with
+  nothing races the gates. The `test/release-core-install-test*-spec` parts
+  alone hold that step, one of them with the kit's real installer test and the
+  others with a stand-in: every other spec that releases skips it with
   `RKT_SKIP_INSTALL_TEST=1`, a setting for ReleaseKit's own specs and nothing
   else, never an app's, which `release-core.sh` honours only under the spec
   harness's marker, `RK_SANDBOX=1` (`rk_sandbox_home` sets it), and ignores
-  otherwise, so a real release always runs the step; the spec holds a real
+  otherwise, so a real release always runs the step; a part holds a real
   release with the setting and without the marker to running it. It is set
   by `test/lib/release-core-setup.sh` and `test/lib/compat-setup.sh`, and by
-  `test/bundle-spec` in its own environment, so the suite pays for the
-  installs (about 7 s on the sample app) in that spec alone. It never goes
+  `test/bundle-spec` in its own environment, so the suite pays for a real
+  install (about 7 s on the sample app) in one part alone. It never goes
   in the README's settings: no app sets it. Its specs show the fake
   `codesign`'s ad hoc signatures as the stand-in certificate's with
   `--certificate` and `--authority` in the app's `RK_INSTALL_TEST_ARGS`, as

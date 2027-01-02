@@ -333,7 +333,7 @@ final class ScriptsTests: XCTestCase {
         "test/gate-record-spec", "test/package-programs-spec", "test/two-stage-spec", "test/test-limit-spec",
         "test/vendor-update-spec", "test/approval-spec", "test/package-gates-preflight-spec",
         "test/forwarder-fails-spec", "test/key-source-spec", "test/sign-safety-spec", "test/sign-key-spec",
-        "test/compat-install-spec", "test/sweep-spec", "test/release-core-install-test-spec",
+        "test/compat-install-spec", "test/sweep-spec",
         "test/sign-settings-spec", "test/vendor-own-spec", "test/canary-spec",
         "test/disclosure-spec", "test/release-core-gate-narrowing-spec", "test/forwarder-bash-spec", "test/doctor-json-spec",
         "test/package-helper-kept-spec",
@@ -346,6 +346,8 @@ final class ScriptsTests: XCTestCase {
         "test/answers-spec", "test/release-core-refusals-spec", "test/release-core-archive-details-spec",
         "test/release-core-archive-names-spec", "test/release-core-archive-reuse-spec", "test/release-core-gate-records-spec",
         "test/release-core-archs-spec", "test/release-core-fetch-spec", "test/release-core-archive-verify-spec",
+        "test/release-core-install-test-spec", "test/release-core-install-test-fresh-spec",
+        "test/release-core-install-test-reuse-spec",
     ]
 
     /// What makes the app several release specs begin from, started before all of

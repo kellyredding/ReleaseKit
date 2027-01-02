@@ -142,6 +142,28 @@ fi
 mkdir -p "$scratch/tmp" "$scratch/home"
 rkt_in_shell_start
 
+# Stand-ins of this spec's own, for what the file tools leave to the real tool,
+# given to test/installer and to the installer alike. Every tool is real in
+# part_sample, and part_example holds each stand-in to the real one.
+#
+# mv of a link: the same link, made where mv would put it, and the old one gone.
+# Not in one step, as mv does it, which no case turns on.
+st_mv() {
+  local st_args=("$@") st_to st_text
+  [ "${1:-}" != -f ] || shift
+  if [ "$#" != 2 ] || [ ! -L "$1" ]; then rkt_tool mv "${st_args[@]}"; return; fi
+  st_to="$2"
+  [ ! -d "$st_to" ] || st_to="$st_to/${1##*/}"
+  # Onto itself, or onto a folder still: the real one's to refuse.
+  if [ "$st_to" = "$1" ] || { [ ! -L "$st_to" ] && [ -d "$st_to" ]; }; then rkt_tool mv "${st_args[@]}"; return; fi
+  st_text="$(rkt_tool readlink "$1")" || return
+  rkt_tool ln -sfn "$st_text" "$st_to" && rkt_tool rm -f "$1"
+}
+{
+  declare -f st_mv
+  echo 'mv() { st_mv "$@"; }'
+} >"$scratch/stand-ins.sh"
+
 # What the installer under test calls beside its tools, loaded by its own bash
 # (--env BASH_ENV), since test/installer starts that with an empty environment.
 # test/installer's fakes, first on its PATH, are read in a shell of the caller's
@@ -168,6 +190,7 @@ launchctl() { st_fake launchctl "$@"; }
 security() { st_fake security "$@"; }
 ins_fakes="${PATH%%:*}"
 . "$st_stand_ins"
+. "${BASH_SOURCE[0]%/*}/stand-ins.sh"
 [ "${st_signs:-}" != real ] || codesign() { st_fake codesign "$@"; }
 # No copy of a stand-in runs, so no process is one.
 ps() { :; }
@@ -189,6 +212,7 @@ EOF
 # NAME=VALUE... COMMAND: the same environment and command, with no start for env.
 # The file tools list a folder or a file for its find and stat.
 st_write >"$scratch/installer-tools.sh" <<'EOF'
+. "${BASH_SOURCE[0]%/*}/stand-ins.sh"
 env() {
   [ "${1:-}" = -i ] || { rkt_real env "$@"; return; }
   shift
@@ -403,6 +427,29 @@ st_real="$rkt_status $(<"$scratch/out")"
 rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same"
 [ "$rkt_status $(<"$scratch/out")" = "$st_real" ] \
   || { printf '%s\n' "the real tools:" "$st_real" "the stand-ins:" >&2; cat "$scratch/out" >&2; st_fail "a stand-in for find or stat answers otherwise than the real one"; }
+
+# mv of a link over a link, onto a name that isn't there, and into a folder: two
+# folders made alike, one moved in by the real tool and one by the stand-in.
+st_write >"$scratch/moves.sh" <<'EOF'
+cd "$1" && mv -f one two && mv three new && mv four folder
+EOF
+local st_side
+for st_side in real stood; do
+  mkdir -p "$scratch/moves/$st_side/folder"
+  echo a >"$scratch/moves/$st_side/file"
+  ln -s file "$scratch/moves/$st_side/one"
+  ln -s nothing "$scratch/moves/$st_side/two"
+  ln -s file "$scratch/moves/$st_side/three"
+  ln -s file "$scratch/moves/$st_side/four"
+done
+rkt_run "$scratch" /bin/bash "$scratch/moves.sh" "$scratch/moves/real"
+[ "$rkt_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the real mv fails on the stand-ins' folder"; }
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/moves.sh" "$scratch/moves/stood"
+[ "$rkt_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the stand-in for mv fails"; }
+local st_moved
+st_moved="$(rkt_tool listed '%N %HT %Y' "$scratch/moves/real")"
+[ "$(rkt_tool listed '%N %HT %Y' "$scratch/moves/stood")" = "$st_moved" ] \
+  || { printf '%s\n' "mv left:" "$st_moved" "the stand-in left:" >&2; rkt_tool listed '%N %HT %Y' "$scratch/moves/stood" >&2; st_fail "the stand-in for mv moves a link otherwise than the real one"; }
 }
 
 # --- A helper --------------------------------------------------------------------

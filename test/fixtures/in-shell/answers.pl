@@ -50,7 +50,7 @@ my $git = 'git( -C IN)?';
 my $tar = '/usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags';
 # The two lines settings.sh reads install.app.sh with.
 my ($one_name, $each_name) = map { s/([^\w ])/\\$1/gr =~ s/ /\\x20/gr } 'set +eu; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"',
-  'set +eu; . "$1" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done';
+  'set +eu; { rkv_open=1; ! IFS= read -r -d "" rkv_text || rkv_open=; } 2>/dev/null <"$1"; eval "$rkv_text${IFS:2}rkv_whole=\\$rkv_open" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done; printf "%s\0" "$rkv_whole"';
 my @forms = (
   # Nothing but the system's files and Xcode's.
   ['sw_vers -(product|build)Version'],
@@ -291,7 +291,7 @@ sub plain_awk { real() if script(@_) =~ /getline|system|close|rand|ENVIRON|ARGV|
 sub plain_settings {
   my $text = slurp($_[0]{file}[0]) // real();
   # But these, which the line that sources it calls.
-  real() if $text =~ /^(?:printf|set|shift)\(\)/m;
+  real() if $text =~ /^(?:printf|set|shift|read|eval)\(\)/m;
   $text =~ s/^\w+\(\) \{\n.*?^\}\n//msg;
   for (split /\n/, $text) { real() unless /\A\s*(?:#.*)?\z/ || /\A\w+=(?:"(?:[^"`\$\\]|\$HOME\b)*"|'[^']*'|[\w.\/:+-]*)(?:\s+#.*)?\z/ }
 }

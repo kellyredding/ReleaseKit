@@ -432,6 +432,10 @@ rkt_check "RK_CERTIFICATE not there: exits 2, saying so and how to make it" \
 certificate_case certificates/text.der
 rkt_check "RK_CERTIFICATE not DER: exits 2, saying so" \
   eval 'test "$rkt_status" = 2 && rkt_says "test: the certificate certificates/text.der isn'"'"'t a DER certificate."'
+rkt_fork "$rkt_tmp" PATH="$system_path" RK_ROOT="$certs/root" RK_CERTIFICATE=certificates/release.der RK_RELEASE_SHA1= -- rkt_env \
+  'shasum() { return 1; }; rk_require_pin test; echo "went on with <$RK_RELEASE_SHA1>"'
+rkt_check "RK_CERTIFICATE whose SHA-1 can't be had: exits 2, saying so, and never to make a new identity" \
+  eval 'test "$rkt_status" = 2 && rkt_says "test: the SHA-1 of the certificate certificates/release.der couldn'"'"'t be worked out" && rkt_not_says "signing-identity create" && rkt_not_says "went on"'
 certificate_case certificates/release.der "$der_sha1"
 rkt_check "RK_CERTIFICATE and RK_RELEASE_SHA1 both set by the app: refused, naming both" \
   eval 'test "$rkt_status" = 2 && rkt_says "the app sets both RK_CERTIFICATE (certificates/release.der) and RK_RELEASE_SHA1"'
@@ -457,6 +461,66 @@ rkt_check "RK_CERTIFICATE one file in the app's settings, another in install.app
 installer_certificate_case RK_RELEASE_SHA1="$der_sha1"
 rkt_check "a SHA-1 pin in the app's settings: install.app.sh's certificate not read in its place" \
   eval 'test "$rkt_status" = 0 && rkt_says "pin=$der_sha1 where=RK_RELEASE_SHA1 in the app'"'"'s settings"'
+
+# The pin an assembled installer holds, from that file: two values read whole, or a
+# refusal. An answer lost is never "pins nothing", which would leave an installer bare.
+mkdir -p "$certs/pinned/certificates"
+cp "$certs/root/certificates/release.der" "$certs/pinned/certificates/release.der"
+# Usage: pins_case LOST [LINE]...: LOST a tool that fails (none: none does), install.app.sh the LINEs.
+pins_case() {
+  local lost="$1"
+  shift
+  printf '%s\n' 'RK_TOOL="sample-tool"' "$@" >"$certs/pinned/install.app.sh"
+  rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_pins "$certs/pinned" "$lost"
+}
+# shellcheck disable=SC2329,SC2154 # run in the fork, where settings.sh sets the two
+rkt_pins() {
+  # shellcheck source=/dev/null # as above
+  . "$RKT_SCRIPTS/settings.sh"
+  [ "$2" = none ] || eval "$2() { return 1; }"
+  rk_install_app_pins test "$1" || exit
+  echo "pins <$rk_pin_sha1> by <$rk_pin_certificate>"
+}
+pin_unread() { [ "$rkt_status" = 2 ] && rkt_says "test: install.app.sh couldn't be read whole, so whether it pins a certificate isn't known." && rkt_not_says "pins <"; }
+pins_case none
+rkt_check "install.app.sh pins nothing: says so" eval 'test "$rkt_status" = 0 && rkt_says "pins <> by <>"'
+pins_case none "RK_RELEASE_SHA1=$der_sha1"
+rkt_check "install.app.sh pins a SHA-1: that one" eval 'test "$rkt_status" = 0 && rkt_says "pins <$der_sha1> by <>"'
+by_file='RK_CERTIFICATE=certificates/release.der'
+pins_case none "$by_file"
+rkt_check "install.app.sh pins a certificate: its SHA-1" eval 'test "$rkt_status" = 0 && rkt_says "pins <$der_sha1> by <certificates/release.der>"'
+pins_case env "$by_file"
+rkt_check "the shell that reads it not starting: exits 2, never taken for no pin" pin_unread
+pins_case none 'if true; then' 'done' "$by_file"
+rkt_check "a syntax error above the pin: exits 2, never taken for no pin" pin_unread
+pins_case none 'notes="$(cat <<END' 'never closed' "$by_file"
+rkt_check "a quote and a heredoc never closed above it: exits 2" pin_unread
+pins_case none ': <<END' 'never closed' "$by_file"
+rkt_check "a heredoc never closed above it, which is no error to bash: exits 2" pin_unread
+pins_case none "$by_file" 'false'
+rkt_check "...but one that ends in a false test is read" eval 'test "$rkt_status" = 0 && rkt_says "pins <$der_sha1> by <certificates/release.der>"'
+rm -f "${certs:?}/pinned/install.app.sh"
+rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_pins "$certs/pinned" none
+rkt_check "no install.app.sh: exits 2, saying so" \
+  eval 'test "$rkt_status" = 2 && rkt_says "test: install.app.sh isn'"'"'t there, so whether the installer pins a certificate isn'"'"'t known." && rkt_not_says "pins <"'
+pins_case none "$by_file" 'exit 0'
+rkt_check "install.app.sh ending that shell: exits 2, never taken for no pin" pin_unread
+# shellcheck disable=SC2016 # install.app.sh's own line
+pins_case none "$by_file" 'printf() { builtin printf "$@"; exit; }'
+rkt_check "a reading that stops after the first of the two: exits 2" pin_unread
+pins_case none "$by_file" 'printf() { builtin printf certificates/release.der; exit; }'
+rkt_check "...and partway through the first: exits 2" pin_unread
+pins_case shasum "$by_file"
+rkt_check "no SHA-1 of the certificate: exits 2, never an empty pin" \
+  eval 'test "$rkt_status" = 2 && rkt_says "test: the SHA-1 of certificates/release.der couldn'"'"'t be worked out, so the pin isn'"'"'t known." && rkt_not_says "pins <"'
+rkt_status=0
+"$BASH" -c '. "$1"; ulimit -n 5; rk_install_app_pins test "$2" || exit; echo "pins <$rk_pin_sha1>"' _ "$scripts/settings.sh" "$certs/pinned" >"$rkt_tmp/out" 2>&1 || rkt_status=$?
+rkt_check "no file left to read it through: exits 2" pin_unread
+chmod 000 "$certs/pinned/install.app.sh"
+rkt_fork "$rkt_tmp" PATH="$system_path" RKT_SCRIPTS="$scripts" -- rkt_pins "$certs/pinned" none
+rkt_check "install.app.sh that can't be opened: exits 2" pin_unread
+chmod 644 "$certs/pinned/install.app.sh"
+
 # The names install.app.sh shares, RK_TOOL among them, read there too, so
 # sign.sh and an app's own signing script get them.
 shared_case() {

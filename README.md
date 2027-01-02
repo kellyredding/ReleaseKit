@@ -213,6 +213,9 @@ An app moving from 0.11 changes what this touches:
   approve nothing and are asked for again, and no name is read over a line break,
   a comma, the end of a sentence or a dash with a space beside it. An app whose
   wiring check has such words under `--approves` takes them out.
+- **An `install.app.sh` that can't be read whole is refused** ("The installer"),
+  where a syntax error, an `exit` at its top level or a reading that failed passed
+  for an installer that pins nothing. An app takes such an `exit` out.
 - **A bundle whose code can't all be listed is refused** ("Signing"), by the
   signing, by `bin/package` and by `bin/release`, where 0.11 signed and passed
   what it had found, and so is a program `otool` can't read. An app changes
@@ -1842,7 +1845,9 @@ refused by `bin/assemble` and `bin/check` alike; and `bin/release` refuses,
 before anything slow, an `install.sh` pinned to another certificate than the
 one the release is signed and verified against. `install.app.sh` sets names
 and defines hooks, and runs nothing else at its top level: ReleaseKit's tools
-read a name from it by sourcing it alone. With more than one binary, the summary says
+read a name from it in a shell of its own. One that can't be read to its end, for
+an `exit` there, a syntax error or a file that can't be opened, is refused by
+`bin/assemble`, `bin/check` and `bin/release`, never taken to pin nothing. With more than one binary, the summary says
 `Binaries:  N in DIR (linked into ~/.local/bin)` and the install `Installed N
 binaries`; one binary keeps its `Binary:` and `Installed NAME` lines, and each
 helper its own. The summary's "Signed by:" line names one

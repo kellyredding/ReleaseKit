@@ -384,9 +384,9 @@ rk_require_pin bin/release
 # The installer's pin and the release's, named in two places bin/check can't
 # both read, held to one certificate before anything slow.
 if [[ "$(rk_setting installer "$RK_ROOT")" == assembled ]]; then
-  rkr_installer_pin="$(rk_install_app_pin bin/release "$RK_ROOT")" || exit 2
-  [[ -z "$rkr_installer_pin" || "$rkr_installer_pin" == "$RK_RELEASE_SHA1" ]] \
-    || rk_die "install.sh pins certificate SHA-1 $rkr_installer_pin, but this release is signed and verified against $RK_RELEASE_SHA1 ($RK_PIN_WHERE): point both at one certificate, then run vendor/ReleaseKit/bin/assemble."
+  rk_install_app_pins bin/release "$RK_ROOT" || exit 2
+  [[ -z "$rk_pin_sha1" || "$rk_pin_sha1" == "$RK_RELEASE_SHA1" ]] \
+    || rk_die "install.sh pins certificate SHA-1 $rk_pin_sha1, but this release is signed and verified against $RK_RELEASE_SHA1 ($RK_PIN_WHERE): point both at one certificate, then run vendor/ReleaseKit/bin/assemble."
 fi
 
 rk_say "Releasing $RK_DISPLAY_NAME $version"

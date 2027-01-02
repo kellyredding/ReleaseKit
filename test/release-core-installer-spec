@@ -35,6 +35,16 @@ refuses "an install.sh pinned to another certificate than the release's" 1 \
   "bin/release: install.sh pins certificate SHA-1 0123456789ABCDEF0123456789ABCDEF01234567, but this release is signed and verified against $RKT_PIN (RK_RELEASE_SHA1 in bin/lib/app.sh): point both at one certificate, then run vendor/ReleaseKit/bin/assemble." \
   "${signing[@]}" RKT_RELEASE_GATES="check spec-check" bin/release --dry-run
 rkt_check "an install.sh pinned to another certificate: refused before the checks" eval '! grep -q "^checks" "$RKT_HOOKS"'
+# The same pin, whose reading alone is lost: the two would go uncompared. The file ends
+# the shell that asks for RK_CERTIFICATE, and the app's other names are still read.
+printf '%s\n' "$installer_as_it_was" 'RK_RELEASE_SHA1="0123456789ABCDEF0123456789ABCDEF01234567"' \
+  '[ "${2:-}" != RK_CERTIFICATE ] || exit 0' >"$app/install.app.sh"
+rkt_landed "install.app.sh: a pin that can't be read"
+: >"$RKT_HOOKS"
+refuses "an installer whose pin can't be read" 2 \
+  "bin/release: install.app.sh couldn't be read whole, so whether it pins a certificate isn't known." \
+  "${signing[@]}" RKT_RELEASE_GATES="check spec-check" bin/release --dry-run
+rkt_check "an installer whose pin can't be read: refused before the checks" eval '! grep -q "^checks" "$RKT_HOOKS"'
 # One install.app.sh, one full run: the installer pinned to the release's
 # certificate, and the app's name set there alone, both read from that run.
 installer_pins "RK_RELEASE_SHA1=\"$RKT_PIN\"" 'RK_DISPLAY_NAME="Sample Tool"'

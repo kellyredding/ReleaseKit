@@ -256,7 +256,7 @@ t "mktemp -d, two" eval 'a="$(mktemp -d "$TMPDIR/two.XXXXXX")" && b="$(mktemp -d
 t "tar, written by its path" eval 'COPYFILE_DISABLE=1 /usr/bin/tar --uid 0 --gid 0 --uname root --gname wheel --no-xattrs --no-fflags -czf "$TMPDIR/made.tar.gz" -C t deep && /usr/bin/tar -xzOf "$TMPDIR/made.tar.gz" | LC_ALL=C sort'
 t "command -v" eval 'command -v otool; command -v no-such-tool || echo none'
 t "env -i, an installer's name" env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c 'set +eu; . "$1" >/dev/null 2>&1; printf "%s" "${!2-}"' _ "$PWD/install.app.sh" RK_ASSET
-t "env -i, an installer's names" eval 'env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c '\''set +eu; . "$1" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done'\'' _ "$PWD/install.app.sh" RK_TOOL RK_NONE RK_ROOT_DIR | tr "\0" "\n"'
+t "env -i, an installer's names" eval 'env -i HOME="$HOME" PATH=/usr/bin:/bin bash -c '\''set +eu; { rkv_open=1; ! IFS= read -r -d "" rkv_text || rkv_open=; } 2>/dev/null <"$1"; eval "$rkv_text${IFS:2}rkv_whole=\$rkv_open" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done; printf "%s\0" "$rkv_whole"'\'' _ "$PWD/install.app.sh" RK_TOOL RK_NONE RK_ROOT_DIR | tr "\0" "\n"'
 t "git rev-parse" git rev-parse HEAD
 t "git rev-parse of nothing" git rev-parse -q --verify 'refs/tags/gone^{commit}'
 t "git -C, the tree" git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}'

@@ -558,7 +558,8 @@ if [[ "$rkp_sign" == "op" ]]; then
 fi
 # An ad hoc build installs nowhere a pinned install.sh runs, but the installer test.
 rkp_adhoc_note=""
-if [[ "$(rk_setting installer "$RK_ROOT")" == assembled && -n "$(rk_install_app_pin bin/package "$RK_ROOT" 2>/dev/null || true)" ]]; then
+if [[ "$(rk_setting installer "$RK_ROOT")" == assembled ]] \
+   && rk_install_app_pins bin/package "$RK_ROOT" 2>/dev/null && [[ -n "$rk_pin_sha1" ]]; then
   rkp_adhoc_note=" (a pinned install.sh refuses it; make install-test passes it)"
 fi
 if $rkp_local && [[ "$rkp_local_sign" == op && "$rkp_sign" == op ]] \

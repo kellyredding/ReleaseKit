@@ -74,11 +74,8 @@ rkv_tag() { head -1 "$rkv_vendor/VERSION" 2>/dev/null | tr -d '[:space:]'; }
 # Nothing without one; exits 1, saying why, for one the assembly can't take.
 # Usage: rkv_pin_line
 rkv_pin_line() {
-  local certificate="" sha1
-  sha1="$(rk_install_app_pin vendor-check "$rkv_app")" || exit 1
-  # With no pin there is no certificate to name, and no shell started to ask.
-  [[ -z "$sha1" ]] || certificate="$(rk_install_app_value "$rkv_app" RK_CERTIFICATE)"
-  [[ -z "$certificate" ]] || printf "RK_RELEASE_SHA1=%s   # the SHA-1 of install.app.sh's RK_CERTIFICATE, %s\n" "$sha1" "$certificate"
+  rk_install_app_pins vendor-check "$rkv_app" || exit 1
+  [[ -z "$rk_pin_certificate" ]] || printf "RK_RELEASE_SHA1=%s   # the SHA-1 of install.app.sh's RK_CERTIFICATE, %s\n" "$rk_pin_sha1" "$rk_pin_certificate"
 }
 
 # The assembly: a header, then the app's fetch setting, its pin when
@@ -171,7 +168,8 @@ case "$rkv_mode" in
       [[ "$rkv_installer" == assembled ]] || exit 0
     fi
     rkv_need_app_half
-    rkv_pin="$(rkv_pin_line)" || exit 1
+    rk_ask rkv_pin_line || exit 1
+    rkv_pin="$rk_answer"
     rkv_assemble "$rkv_pin" > "$rkv_app/install.sh.new"
     chmod 755 "$rkv_app/install.sh.new"
     mv -f "$rkv_app/install.sh.new" "$rkv_app/install.sh"
@@ -242,9 +240,9 @@ case "$rkv_mode" in
     elif [[ "$rkv_installer" == assembled ]]; then
       if [[ ! -f "$rkv_app/install.app.sh" ]]; then
         rkv_failures+=("install.app.sh is missing: an assembled install.sh is made from it")
-      elif ! rkv_pin="$(rkv_pin_line 2>"$rkv_found")"; then
+      elif ! rk_ask rkv_pin_line 2>"$rkv_found"; then
         rkv_failures+=("$(sed 's/^vendor-check: //' "$rkv_found")")
-      elif [[ ! -f "$rkv_app/install.sh" ]] || ! cmp -s <(rkv_assemble "$rkv_pin") "$rkv_app/install.sh"; then
+      elif rkv_pin="$rk_answer"; [[ ! -f "$rkv_app/install.sh" ]] || ! cmp -s <(rkv_assemble "$rkv_pin") "$rkv_app/install.sh"; then
         # The pin named first, when it is what differs.
         rkv_held="$(sed -n '1,8{s/^RK_RELEASE_SHA1=\([^ ]*\) .*/\1/p;}' "$rkv_app/install.sh" 2>/dev/null || true)"
         rkv_want="${rkv_pin#RK_RELEASE_SHA1=}"

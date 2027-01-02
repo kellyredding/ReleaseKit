@@ -61,12 +61,15 @@ rk_archs_named() {
 
 # The SHA-1 of the DER certificate FILE, upper case without colons: what the
 # installer and verification hash a signature's extracted certificate to.
-# Returns 1, printing nothing, when FILE isn't one.
+# Returns 1, printing nothing, when FILE isn't one, and 2 when its SHA-1 can't be had.
 # Usage: rk_certificate_sha1 FILE
 rk_certificate_sha1() {
+  local sha1
   [[ -f "$1" ]] || return 1
   /usr/bin/openssl x509 -inform DER -noout -in "$1" >/dev/null 2>&1 || return 1
-  shasum -a 1 "$1" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]'
+  sha1="$(shasum -a 1 "$1" | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
+  [[ "$sha1" =~ ^[0-9A-F]{40}$ ]] || return 2
+  printf '%s\n' "$sha1"
 }
 
 # NAME's value as the install.app.sh of the app at ROOT sets it, read by
@@ -82,15 +85,18 @@ rk_install_app_value() {
 }
 
 # Each NAME's value as rk_install_app_value reads it, all from one shell, in
-# order, each ended by a NUL byte; nothing without the file.
-# Usage: rk_install_app_values ROOT NAME...
+# order, each ended by a NUL byte, then one more: 1 when that shell got to the end of
+# the file, or nothing. A file it can't open, or stops reading at a syntax error or a
+# heredoc never closed, gives every name as empty as one that sets none. So the last
+# line it is given sets that one (after IFS's third character, a line break). Nothing
+# at all without the file. Usage: rk_install_app_values ROOT NAME...
 rk_install_app_values() {
   local root="$1"
   shift
   [[ -f "$root/install.app.sh" ]] || return 0
   # shellcheck disable=SC2016 # expanded by the shell it starts
   env -i HOME="${HOME:-}" PATH=/usr/bin:/bin bash -c \
-    'set +eu; . "$1" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done' \
+    'set +eu; { rkv_open=1; ! IFS= read -r -d "" rkv_text || rkv_open=; } 2>/dev/null <"$1"; eval "$rkv_text${IFS:2}rkv_whole=\$rkv_open" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done; printf "%s\0" "$rkv_whole"' \
     _ "$root/install.app.sh" "$@"
 }
 
@@ -204,29 +210,48 @@ rk_settings_shared_app() {
   [[ -z "$rkss_root" ]] || rk_settings_shared "$1" "$rkss_root"
 }
 
-# The pin the installer of the app at ROOT holds: the SHA-1 of the certificate
-# its install.app.sh names in RK_CERTIFICATE, under ROOT, or its
-# RK_RELEASE_SHA1; nothing when it pins nothing. Returns 2, saying why on
-# stderr as WHO, when it names both, a path outside ROOT, a file that isn't
-# there or one that isn't a DER certificate. Usage: rk_install_app_pin WHO ROOT
-rk_install_app_pin() {
-  local who="$1" root="$2" certificate sha1
-  certificate="$(rk_install_app_value "$root" RK_CERTIFICATE)"
-  sha1="$(rk_install_app_value "$root" RK_RELEASE_SHA1)"
-  if [[ -z "$certificate" ]]; then printf '%s' "$sha1"; return 0; fi
-  if [[ -n "$sha1" ]]; then
+# The pin the installer of the app at ROOT holds, into rk_pin_sha1: the SHA-1 of the
+# certificate its install.app.sh names in RK_CERTIFICATE, under ROOT, or its
+# RK_RELEASE_SHA1; rk_pin_certificate is that RK_CERTIFICATE. Both empty when it pins
+# nothing, which only a file read to its end can say. Returns 2, saying why on stderr
+# as WHO, when there is no such file, as an assembled installer has one, when it can't
+# be read whole, when it names both, a path outside ROOT, a file that isn't there or
+# one that isn't a DER certificate. Usage: rk_install_app_pins WHO ROOT
+rk_install_app_pins() {
+  local who="$1" root="$2" status=0 whole=""
+  rk_pin_certificate="" rk_pin_sha1=""
+  if [[ ! -f "$root/install.app.sh" ]]; then
+    echo "$who: install.app.sh isn't there, so whether the installer pins a certificate isn't known." >&2
+    return 2
+  fi
+  # Each value ends by a NUL, so one cut short, or never sent, fails its read. Said by
+  # whole: MEASURED (bash 5.3), with no file left for the <( ), an if ! of it passes.
+  { IFS= read -r -d '' rk_pin_certificate && IFS= read -r -d '' rk_pin_sha1 && IFS= read -r -d '' whole; } \
+    < <(rk_install_app_values "$root" RK_CERTIFICATE RK_RELEASE_SHA1) || true
+  if [[ "$whole" != 1 ]]; then
+    rk_pin_certificate="" rk_pin_sha1=""
+    echo "$who: install.app.sh couldn't be read whole, so whether it pins a certificate isn't known. A syntax error in it, or an exit at its top level, ends the reading early." >&2
+    return 2
+  fi
+  [[ -n "$rk_pin_certificate" ]] || return 0
+  if [[ -n "$rk_pin_sha1" ]]; then
     echo "$who: install.app.sh sets both RK_CERTIFICATE and RK_RELEASE_SHA1: keep RK_CERTIFICATE alone, and bin/assemble writes its SHA-1." >&2
     return 2
   fi
-  if [[ "$certificate" == /* || "/$certificate/" == */../* ]]; then
-    echo "$who: install.app.sh's RK_CERTIFICATE is $certificate: it takes a path under the app's root." >&2
+  if [[ "$rk_pin_certificate" == /* || "/$rk_pin_certificate/" == */../* ]]; then
+    echo "$who: install.app.sh's RK_CERTIFICATE is $rk_pin_certificate: it takes a path under the app's root." >&2
     return 2
   fi
-  if [[ ! -f "$root/$certificate" ]]; then
-    echo "$who: install.app.sh's RK_CERTIFICATE names $certificate, which isn't there." >&2
+  if [[ ! -f "$root/$rk_pin_certificate" ]]; then
+    echo "$who: install.app.sh's RK_CERTIFICATE names $rk_pin_certificate, which isn't there." >&2
     return 2
   fi
-  rk_certificate_sha1 "$root/$certificate" || { echo "$who: $certificate isn't a DER certificate." >&2; return 2; }
+  rk_pin_sha1="$(rk_certificate_sha1 "$root/$rk_pin_certificate")" || status=$?
+  if (( status == 1 )); then echo "$who: $rk_pin_certificate isn't a DER certificate." >&2; return 2; fi
+  if (( status != 0 )) || [[ -z "$rk_pin_sha1" ]]; then
+    echo "$who: the SHA-1 of $rk_pin_certificate couldn't be worked out, so the pin isn't known." >&2
+    return 2
+  fi
 }
 
 # The conf file of the app at ROOT, or nothing without a ROOT.

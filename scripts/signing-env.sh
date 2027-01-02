@@ -335,12 +335,16 @@ rk_require_signing_env() {
 # SHA-1, and refuses an RK_RELEASE_SHA1 the app set beside it.
 # Usage: rk_require_pin <the caller's name, for its messages>
 rk_require_pin() {
-  local who="$1" certificate sha1
+  local who="$1" certificate sha1 status=0
   if [[ -n "${RK_CERTIFICATE:-}" ]]; then
     certificate="$(rk_settings_app_path "$RK_CERTIFICATE")"
     if [[ ! -f "$certificate" ]]; then
       echo "$who: no signing identity is pinned: the certificate $RK_CERTIFICATE isn't there." >&2
-    elif ! sha1="$(rk_certificate_sha1 "$certificate")"; then
+    elif sha1="$(rk_certificate_sha1 "$certificate")" || status=$?; [[ "$status" == 0 && -z "$sha1" || "$status" == 2 ]]; then
+      # The certificate is there and good: a new identity is no answer to this.
+      echo "$who: the SHA-1 of the certificate $RK_CERTIFICATE couldn't be worked out, so nothing was signed or checked against it. Run this again." >&2
+      exit 2
+    elif (( status != 0 )); then
       echo "$who: the certificate $RK_CERTIFICATE isn't a DER certificate." >&2
     elif [[ -n "${RK_RELEASE_SHA1:-}" && "$RK_RELEASE_SHA1" != "${rks_derived_pin:-}" ]]; then
       echo "$who: the app sets both RK_CERTIFICATE ($RK_CERTIFICATE) and RK_RELEASE_SHA1 ($RK_RELEASE_SHA1): keep RK_CERTIFICATE alone, whose SHA-1 is the pin." >&2

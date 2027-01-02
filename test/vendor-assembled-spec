@@ -444,11 +444,13 @@ installs --from "$rkt_tmp/pin-archive.tar.gz" --no-register || rkt_status=$?
 rkt_check "a certificate planted where install.sh runs: never read, the written-in pin holds" \
   eval 'test "$rkt_status" = 1 && rkt_says "not the pinned $der_sha1"'
 # shellcheck disable=SC2034 # says is read by the eval'd checks
-for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der" "certificates/text.der"; do
+for bad in "both" "unread" "/etc/release.der" "../release.der" "certificates/nothing.der" "certificates/text.der"; do
   cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
   case "$bad" in
     both) printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' "RK_RELEASE_SHA1=$der_sha1" >>"$app/install.app.sh"
           says="install.app.sh sets both RK_CERTIFICATE and RK_RELEASE_SHA1: keep RK_CERTIFICATE alone" ;;
+    unread) printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' 'exit 0' >>"$app/install.app.sh"
+            says="install.app.sh couldn't be read whole, so whether it pins a certificate isn't known." ;;
     /*|../*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE is $bad: it takes a path under the app's root." ;;
     *nothing*) printf 'RK_CERTIFICATE=%s\n' "$bad" >>"$app/install.app.sh"; says="RK_CERTIFICATE names $bad, which isn't there." ;;
     *) printf 'not a certificate\n' >"$app/certificates/text.der"
@@ -456,8 +458,60 @@ for bad in "both" "/etc/release.der" "../release.der" "certificates/nothing.der"
   esac
   rkt_vendored assemble "$app"
   rkt_check "bin/assemble refuses RK_CERTIFICATE $bad, naming it" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+  rkt_check "...and leaves install.sh as it was" cmp -s "$rkt_tmp/pinned-install.sh" "$app/install.sh"
   rkt_vendored check "$app"
   rkt_check "bin/check refuses RK_CERTIFICATE $bad too" eval 'test "$rkt_status" = 1 && rkt_says "$says"'
+done
+
+# A reading of the pin that fails is no answer, in bin/assemble and bin/check alike: an
+# installer that pins nothing is written only for an app that says so.
+# Usage, in a fork: rkt_losing env|shasum|nothing COMMAND [ARG]...
+# shellcheck disable=SC2329 # run in the fork
+rkt_losing() {
+  local rkt_lost="$1"
+  shift
+  case "$rkt_lost" in
+    env) env() { return 127; } ;;
+    shasum) shasum() { [ "$1 $2" != "-a 1" ] || return 1; rkt_tool shasum "$@"; } ;;
+  esac
+  "$@"
+}
+# bin/assemble and bin/check, WHAT lost to them, over an installer that holds no pin: the
+# one a lost reading would write, and would pass. Usage: lost_pin NAME WHAT SAYS
+lost_pin() {
+  # shellcheck disable=SC2034 # read by the eval'd checks
+  local lost_says="vendor-check: $3"
+  rkt_fork "$app" -- rkt_losing "$2" rkt_runs_wrapper "$app/vendor/ReleaseKit/bin/assemble"
+  rkt_check "$1: bin/assemble refuses, saying so, and leaves install.sh as it was" \
+    eval 'test "$rkt_status" = 1 && rkt_says "$lost_says" && cmp -s "$rkt_tmp/no-pin-install.sh" "$app/install.sh"'
+  rkt_fork "$app" -- rkt_losing "$2" rkt_runs_wrapper "$app/vendor/ReleaseKit/bin/check"
+  rkt_check "$1: bin/check refuses, saying so" eval 'test "$rkt_status" = 1 && rkt_says "$lost_says"'
+}
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$app/install.app.sh"
+unread="install.app.sh couldn't be read whole, so whether it pins a certificate isn't known."
+cp "$rkt_tmp/pinned-install.sh" "$app/install.sh"
+pin_line_as
+cp "$app/install.sh" "$rkt_tmp/no-pin-install.sh"
+lost_pin "the shell that reads the pin not starting" env "$unread"
+lost_pin "shasum failing" shasum "the SHA-1 of certificates/release.der couldn't be worked out, so the pin isn't known."
+chmod 000 "$app/install.app.sh"
+lost_pin "install.app.sh that can't be opened" nothing "$unread"
+chmod 644 "$app/install.app.sh"
+echo 'exit 0' >>"$app/install.app.sh"
+lost_pin "install.app.sh ending in an exit" nothing "$unread"
+printf '%s\n' 'if true; then' 'done' 'RK_CERTIFICATE=certificates/release.der' | cat "$rkt_tmp/install.app.sh" - >"$app/install.app.sh"
+lost_pin "a syntax error above the pin" nothing "$unread"
+cp "$rkt_tmp/install.app.sh" "$app/install.app.sh"
+printf '%s\n' 'RK_CERTIFICATE=certificates/release.der' >>"$app/install.app.sh"
+# Too few files left from where the pin is read: before that, or after, other answers
+# would be lost too. Each a bash of its own, as the limit would reach this spec's tools.
+# shellcheck disable=SC2016 # the trap's own words, in that bash
+few='set -T; trap '"'"'case "$BASH_COMMAND" in *rk_install_app_*) ulimit -n 9 ;; esac'"'"' DEBUG; . "$1" "$2" "$3"'
+for script in assemble check; do
+  rkt_run "$app" /bin/bash -c "$few" _ "$app/vendor/ReleaseKit/scripts/vendor-check.sh" "$script" "$app"
+  rkt_check "too few files left: bin/$script refuses, and no installer without its pin is written or passed" \
+    eval 'test "$rkt_status" = 1 && rkt_says "$unread" && cmp -s "$rkt_tmp/no-pin-install.sh" "$app/install.sh"'
 done
 }
 

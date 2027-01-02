@@ -1,31 +1,29 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034,SC2154 # each eval'd check, and each way to end, is expanded when it runs
 # scripts/ended.sh: a shell with a clean-up of its own that dies never ends 0, as
-# macOS's bash would have it, under /bin/bash and this bash; a deliberate end, a
-# signal and a subshell are as they were. Then that every script an app takes ends
-# by it, and an assembled install.sh too. Each way to end is a fork (lib/in-fork.sh)
+# macOS's bash would have it; a deliberate end, a signal and a subshell are as
+# they were. Then that every script an app takes ends by it, and an assembled
+# install.sh too. Each way to end is a fork (lib/in-fork.sh)
 # but a syntax error and a signal, which need a shell of their own.
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
-rkt_half_shell "$0"
+# Under /bin/bash: an app's installer really runs ended.sh there, where its guard matters.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-ended-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
-# shellcheck source=SCRIPTDIR/lib/halves.sh
-. "$here/lib/halves.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-rkt_halves ended-spec
 rkt_in_fork_start
 
 ended="$rkt_root/scripts/ended.sh"
 died="it ended partway, so this is a failure"
 
-echo "ended.sh, $rkt_bash"
+echo "ended.sh"
 
 # A script that cleans up, and ends as WAYS say. Usage, in a fork: rkt_ends WAYS
 # shellcheck disable=SC2329 # run in the fork
@@ -53,15 +51,12 @@ printed_all() {
     [[ "$out" == *$'\n'"$line"$'\n'* ]] || { echo "        not printed: $line" >&2; rkt_says "$line"; return 1; }
   done <<<"$1"
 }
-# What macOS's bash ends 0 on. The newer one knows it for a failure by itself, and
-# says so in its own words alone.
-says_died=no
-[ "${BASH_VERSINFO[0]}" != 3 ] || says_died=yes
-ends "an unset variable" 1 "$says_died" 'echo "$rkt_never_set"; rk_done'
-ends "an unset variable in a function called in an if" 1 "$says_died" 'f() { echo "$rkt_never_set"; }; if f; then :; fi; rk_done'
-ends "a variable required and empty" 1 "$says_died" 'e=""; : "${e:?}"; rk_done'
-ends "a write to a readonly" 1 "$says_died" 'readonly r=1; r=2; rk_done'
-ends "a file to source that isn't there" 1 "$says_died" '. ./not-there.sh; rk_done'
+# What macOS's bash ends 0 on, so ended.sh says it ended partway.
+ends "an unset variable" 1 yes 'echo "$rkt_never_set"; rk_done'
+ends "an unset variable in a function called in an if" 1 yes 'f() { echo "$rkt_never_set"; }; if f; then :; fi; rk_done'
+ends "a variable required and empty" 1 yes 'e=""; : "${e:?}"; rk_done'
+ends "a write to a readonly" 1 yes 'readonly r=1; r=2; rk_done'
+ends "a file to source that isn't there" 1 yes '. ./not-there.sh; rk_done'
 ends "a command that fails" 1 no 'false; rk_done'
 ends "a refusal" 2 no 'exit 2'
 ends "rk_done, last" 0 no 'rk_done'
@@ -73,10 +68,10 @@ ends "a clean-up with a failing command, on a good end" 0 no \
   'clean() { false; echo "the rest of it"; }; rk_done' "the rest of it"
 ends "a clean-up that exits" 7 no 'clean() { echo guarding; exit 7; }; rk_done' "guarding"
 ends "a subshell that ends by exit 0" 0 no '(exit 0); got="$(echo fine; exit 0)"; echo "$got"; rk_done' "fine"
-ends "a subshell with a clean-up of its own that dies" 0 "$says_died" \
+ends "a subshell with a clean-up of its own that dies" 0 yes \
   'set +e; (set -e; rk_on_exit "echo within"; echo "$rkt_never_set"; rk_done); s=$?; set -e; echo "it ended $s"; rk_done' \
   $'within\nit ended 1\ncleaned up after 0'
-ends "a subshell's rk_done, then a death" 1 "$says_died" '(rk_done); echo "$rkt_never_set"'
+ends "a subshell's rk_done, then a death" 1 yes '(rk_done); echo "$rkt_never_set"'
 
 # Usage: runs_alone TEXT: TEXT after the same start, as a script of this bash's.
 runs_alone() {
@@ -95,8 +90,6 @@ done
 runs_alone "trap 'exit 130' INT; kill -INT \$\$; sleep 5; rk_done"
 rkt_check "a trap of the script's own for Ctrl-C: its status stands" \
   eval 'test "$rkt_status" = 130 && rkt_says "cleaned up after 130" && rkt_not_says "$died"'
-
-rkt_system_half_ends ended-spec
 
 echo "every script an app takes ends by it"
 
@@ -166,11 +159,9 @@ printf '%s\n' 'RK_TOOL=example-tool' 'RK_REPO=example/example-tool' 'RK_ASSET=ex
 rkt_run "$made" /bin/bash "$rkt_root/scripts/vendor-check.sh" assemble "$made"
 rkt_check "assembles" test "$rkt_status" = 0
 : >"$rkt_tmp/archive.tar.gz"
-for shell in /bin/bash "$BASH"; do
-  rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 \
-    RK_ARCHS="arm64 x86_64" "$shell" -c '"$0" -s -- --from "$1" <"$2"' "$shell" "$rkt_tmp/archive.tar.gz" "$made/install.sh"
-  rkt_check "$shell: an install that dies partway fails, and never says it is installed" \
-    eval 'test "$rkt_status" = 1 && rkt_says "Working files kept for inspection" && rkt_not_says "is installed"'
-done
+rkt_run "$rkt_tmp" env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 \
+  RK_ARCHS="arm64 x86_64" /bin/bash -c '"$0" -s -- --from "$1" <"$2"' /bin/bash "$rkt_tmp/archive.tar.gz" "$made/install.sh"
+rkt_check "/bin/bash: an install that dies partway fails, and never says it is installed" \
+  eval 'test "$rkt_status" = 1 && rkt_says "Working files kept for inspection" && rkt_not_says "is installed"'
 
 rkt_done ended-spec

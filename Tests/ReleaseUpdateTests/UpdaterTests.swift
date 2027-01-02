@@ -21,6 +21,13 @@ final class UpdaterTests: BesideThePoolTestCase {
         super.tearDown()
     }
 
+    func testItsGitNamesNoCredentialHelper() async throws {
+        let named = try await FakeRunner(realGit: true).ask(
+            ["git", "-C", scratch.path, "config", "--get-all", "credential.helper"])
+        XCTAssertEqual(named.status, 1)
+        XCTAssertEqual(named.stdout, Data())
+    }
+
     override func setUpWithError() throws {
         try super.setUpWithError()
         let made = FileManager.default.temporaryDirectory
@@ -317,8 +324,9 @@ final class UpdaterTests: BesideThePoolTestCase {
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         // The control: git asked loudly, as run asks, says it here.
         let loud = try await stderrDuring {
-            _ = try? await ProcessUpdateRunner().run(["git", "-C", plain.path, "rev-parse", "--show-toplevel"],
-                                                     stdin: nil, captureStdout: true)
+            _ = try? await ProcessUpdateRunner().run(
+                FakeRunner.noConfig + ["git", "-C", plain.path, "rev-parse", "--show-toplevel"],
+                stdin: nil, captureStdout: true)
         }
         XCTAssertTrue(loud.contains("not a git repository"), loud)
 
@@ -635,7 +643,7 @@ final class UpdaterTests: BesideThePoolTestCase {
             .appendingPathComponent("release-update-tests-git-\(UUID().uuidString)")
         let initialised = Process()
         initialised.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        initialised.arguments = ["git", "init", "-q", made.path]
+        initialised.arguments = FakeRunner.noConfig + ["git", "init", "-q", made.path]
         try initialised.run()
         initialised.waitUntilExit()
         XCTAssertEqual(initialised.terminationStatus, 0)

@@ -67,14 +67,18 @@ key=credential.https://github.com.helper
 helper="!HOME='/a b' gh auth git-credential"
 lent=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0=hush
   GIT_CONFIG_KEY_1="$key" GIT_CONFIG_VALUE_1= GIT_CONFIG_KEY_2="$key" GIT_CONFIG_VALUE_2="$helper")
-given PATH=/usr/bin:/bin HOME="$rkt_tmp" "${lent[@]}" -- git config --get-all "$key"
+# For a case that runs git behind clean-env, which would drop the setting (helpers.sh).
+no_system=(GIT_CONFIG_NOSYSTEM=1 RK_CLEAN_KEEP=GIT_CONFIG_NOSYSTEM)
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" "${no_system[@]}" -- git config --show-origin --get-all credential.helper
+rkt_check "a git run behind clean-env here names no credential helper" eval 'test "$rkt_status:$(cat "$rkt_tmp/out")" = 1:'
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" "${no_system[@]}" "${lent[@]}" -- git config --get-all "$key"
 rkt_check "gh's sign-in, as git-credentials.sh lends it: git reads it" \
   eval 'test "$rkt_status" = 0 && test "$(tail -2 "$rkt_tmp/out")" = "$(printf "\n%s" "$helper")"'
 rkt_check "...another setting, which could hold a token, left out, saying so and not what it holds" \
   eval 'rkt_says "clean-env: left out 1 of GIT_CONFIG_COUNT" && rkt_not_says hush && rkt_not_says extraheader'
 rkt_run "$rkt_tmp" /usr/bin/env -i PATH=/usr/bin:/bin "${lent[@]}" /bin/bash -px "$clean_env" /usr/bin/true
 rkt_check "...nor with shell tracing on" eval 'test "$rkt_status" = 0 && rkt_says "+ set +x" && rkt_not_says hush'
-given PATH=/usr/bin:/bin HOME="$rkt_tmp" RK_CLEAN_KEEP=GIT_CONFIG_COUNT "${lent[@]}" -- git config http.https://github.com/.extraheader
+given PATH=/usr/bin:/bin HOME="$rkt_tmp" GIT_CONFIG_NOSYSTEM=1 RK_CLEAN_KEEP="GIT_CONFIG_COUNT GIT_CONFIG_NOSYSTEM" "${lent[@]}" -- git config http.https://github.com/.extraheader
 rkt_check "...and kept with GIT_CONFIG_COUNT in RK_CLEAN_KEEP" said hush
 for like in '!f() { echo password=hush; }; f' '!f() { [ "$1" = store ] || echo "GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login" >&2; }; f; echo password=hush'; do
   given PATH=/bin GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="$key" GIT_CONFIG_VALUE_0="$like" -- /bin/dash -c 'echo "${GIT_CONFIG_COUNT-unset}"'
@@ -88,11 +92,14 @@ rkt_check "a GIT_CONFIG_COUNT that isn't a count: refused" refused "GIT_CONFIG_C
 rkt_fakes "$rkt_tmp/fakebin"
 mkdir -p "$rkt_tmp/real home"
 printf '%s\n' "GH_GIT = . $rkt_root/scripts/git-credentials.sh && rk_git_credentials_from_gh make &&" \
-  "include $rkt_root/releasekit.mk" 'build:' '	@$(GH_GIT) $(RK_CLEAN_ENV) git config --get-all '"$key" >"$rkt_tmp/Makefile"
+  "include $rkt_root/releasekit.mk" 'build:' '	@$(GH_GIT) $(RK_CLEAN_ENV) git config --get-all '"$key" \
+  '	@$(RK_CLEAN_ENV) git config --show-origin --get-all credential.helper || :' >"$rkt_tmp/Makefile"
+# The specs' own setting, which clean-env drops unless it is named (helpers.sh).
 rkt_run "$rkt_tmp" /usr/bin/env -i PATH="$rkt_tmp/fakebin:/usr/bin:/bin" HOME="$rkt_tmp" RKT_LOGS="$RKT_LOGS" \
-  RK_REAL_HOME="$rkt_tmp/real home" RK_CLEAN_ENV=/usr/bin/false make build
+  GIT_CONFIG_NOSYSTEM=1 RK_CLEAN_KEEP=GIT_CONFIG_NOSYSTEM RK_REAL_HOME="$rkt_tmp/real home" RK_CLEAN_ENV=/usr/bin/false make build
 rkt_check "after a Makefile's GH_GIT, by releasekit.mk's RK_CLEAN_ENV, which the environment can't replace" \
   eval 'test "$rkt_status" = 0 && test "$(sed -n 2p "$rkt_tmp/out")" = "!HOME='"'"'$rkt_tmp/real home'"'"' gh auth git-credential" && test "$(grep -c "" "$rkt_tmp/out")" = 3 && rkt_not_says "left out"'
+rkt_check "...and the build's git there names no keychain helper" rkt_not_says osxkeychain
 
 echo "clean-env: its command"
 

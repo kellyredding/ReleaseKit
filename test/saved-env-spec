@@ -122,8 +122,15 @@ build_by() {
 # keep. A part's second build is over its first, so it costs little.
 # Usage: builds [KEPT]
 builds() {
-  rkt_run "$rkt_tmp" env BASH_ENV="$rkt_tmp/startup" HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/build-tmp" RK_CLEAN_KEEP="${1:-}" \
+  rkt_run "$rkt_tmp" env BASH_ENV="$rkt_tmp/startup" HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/build-tmp" RK_CLEAN_KEEP="$git_kept ${1:-}" \
     RKT_BUILD_TMP="$rkt_tmp" "$saved_env" "$build" -- "$rkt_tmp/build" "$clean_env" "$build"
+}
+# Kept whatever a case keeps: the setting that has the git a build starts read no system
+# config (helpers.sh).
+git_kept=GIT_CONFIG_NOSYSTEM
+names_no_helper() {
+  rkt_check "what this build is run with: its git names no credential helper" \
+    eval 'test -z "$(cd "$rkt_tmp" && env HOME="$rkt_tmp/home" RK_CLEAN_KEEP="$git_kept" "$clean_env" git config --get-all credential.helper)"'
 }
 # Whether saved-env named a file whose path matches. Usage: named PATTERN
 named() { grep -qE "built in: .*$1\$" "$rkt_tmp/out"; }
@@ -178,6 +185,7 @@ echo "public let sample = made" >"$pkg/Sources/Sample/Sample.swift"
 
 build_by 'cd "$RKT_BUILD_TMP/pkg"' \
   '"$clean_env" swift build --scratch-path "$2/spm" --cache-path "$2/cache" --config-path "$2/config" --security-path "$2/security"'
+names_no_helper
 builds
 passes "swift build"
 rkt_check "...the plugin's state file among those looked at" \
@@ -216,6 +224,7 @@ cat >"$rkt_tmp/project/Sample.xcodeproj/project.pbxproj" <<'EOF'
 EOF
 
 build_by 'cd "$RKT_BUILD_TMP/project"' '"$clean_env" xcodebuild -target Sample SYMROOT="$2/xcode" OBJROOT="$2/xcode" build'
+names_no_helper
 builds
 passes xcodebuild
 rkt_check "...the attachments of its build description among those looked at" \

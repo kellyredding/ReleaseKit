@@ -812,6 +812,7 @@ mkdir -p "$bins"
 ln -s "$(type -P rm)" "$bins/rm"
 ln -s "$shell" "$bins/bash"
 for name in xcodebuild xcodegen lsregister gh; do ln -s "$fixtures/program" "$bins/$name"; done
+rkt_git_link "$bins"
 export PATH="$bins:/usr/bin:/bin:/usr/sbin:/sbin"
 export RK_CLEAN_KEEP="RKT_STAND_INS RKT_CALLS RKT_LS RKT_XCODE"
 printf '%s\n' 'RK_XCODE_APP = Example Tool' 'include ../vendor/ReleaseKit/releasekit-xcode.mk' 'RK_XCODE_SCHEME = ExampleApp' '.PHONY: smoke' \

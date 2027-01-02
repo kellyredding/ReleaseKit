@@ -90,6 +90,8 @@ side() {
     ln -s "$rg_at" "$rkt_tmp/fakebin/rg"
     ln -s "$jq_at" "$rkt_tmp/fakebin/jq"
     export PATH="$rkt_tmp/fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$rkt_tmp/home" RKT_TOP="$rkt_tmp"
+    # HOME is this side's now, and its rows write the global config there (helpers.sh).
+    unset GIT_CONFIG_GLOBAL
     # shellcheck source=SCRIPTDIR/lib/in-shell.sh
     . "$here/lib/in-shell.sh"
     # shellcheck source=SCRIPTDIR/lib/answers.sh
@@ -497,6 +499,9 @@ again "a file's mode (the same answer)" 'chmod 600 t/words' 'awk "END { print NR
 again "what a link leads to" 'echo more >>t/deep/er/leaf' 'awk "END { print NR }" t/to-leaf'
 again "a setting a stand-in reads" 'export RKT_GH_SIGNED_OUT=1' 'gh auth status'
 unset RKT_GH_SIGNED_OUT
+again "a commit, asked of the git linked beside the stand-ins" \
+  'git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=Example -c user.email=example@example.com commit -q --allow-empty -m quick' \
+  'git rev-parse HEAD'
 # part: filters
 again "where a link leads" 'ln -sfn deep/other t/to-leaf' 'awk "{ print }" t/to-leaf'
 word=2

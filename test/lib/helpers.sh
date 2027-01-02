@@ -10,6 +10,11 @@
 # Every bash script a spec starts loads the file BASH_ENV names, which an
 # agent's shell sets and which can put real programs ahead of the stand-ins.
 unset BASH_ENV
+# No spec's git reads a system config: Xcode's names the keychain's helper, in one that
+# no GIT_CONFIG_SYSTEM replaces (MEASURED, Apple Git-157). env -i and clean-env drop it.
+export GIT_CONFIG_NOSYSTEM=1
+# Nor the account's own, which may name it too, until HOME is the spec's (rkt_sandbox_home).
+export GIT_CONFIG_GLOBAL=/dev/null
 
 rkt_root="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
@@ -580,13 +585,15 @@ rkt_sample_app() {
 rkt_sandbox_home() {
   rk_sandbox_home "$rkt_tmp/signing-home"
   rkt_real_home="$RK_SANDBOX_REAL_HOME"
+  unset GIT_CONFIG_GLOBAL
 }
 
 # The fake security's search list (RKT_KEYCHAIN_LIST, one path a line) back to
 # the one keychain it starts with, which exists. Usage: rkt_keychains_reset
 rkt_keychains_reset() { printf '%s\n' "$rkt_tmp/keychains/login.keychain-db" >"$RKT_KEYCHAIN_LIST"; }
 
-# Fakes in DIR for gh, op, security and codesign, logging to $rkt_tmp/logs.
+# Fakes in DIR for gh, op, security and codesign, logging to $rkt_tmp/logs, beside
+# Xcode's git (rkt_git_link).
 # Their answers follow RKT_* variables: RKT_IDENTITY and RKT_CERT (the
 # signature codesign reports, and its certificate's bytes), RKT_FOUND_SHA1 (the
 # identity security finds), RKT_IMPORT_FAILS (a password that doesn't open the
@@ -621,6 +628,7 @@ rkt_fakes() {
   export RKT_LOGS="$rkt_tmp/logs"
   rkt_link_fakes "$dir" || rkt_write_fakes "$dir"
   rkt_fake_shellcheck "$dir"
+  rkt_git_link "$dir"
   export RKT_IDENTITY="Sample Tool Release Signing"
   export RKT_CERT="sample-tool's stand-in certificate"
   RKT_PIN="$(printf '%s' "$RKT_CERT" | shasum -a 1 | cut -d' ' -f1 | tr '[:lower:]' '[:upper:]')"
@@ -636,6 +644,15 @@ rkt_fakes() {
 # A shellcheck in DIR that passes anything: releasekit.mk stops an app's make
 # check without one. Usage: rkt_fake_shellcheck DIR
 rkt_fake_shellcheck() { mkdir -p "$1" && ln -sf /usr/bin/true "$1/shellcheck"; }
+
+# Xcode's own git, linked in DIR for a PATH to find ahead of /usr/bin's, a shim that is
+# one program file with make, otool and some seventy more names, and starts this git: a
+# call there is two starts. RKT_XCODE_GIT is which, found once. Usage: rkt_git_link DIR
+rkt_git_link() {
+  [ -n "${RKT_XCODE_GIT:-}" ] || RKT_XCODE_GIT="$(xcrun --find git 2>/dev/null)" || RKT_XCODE_GIT=""
+  export RKT_XCODE_GIT
+  [ ! -x "$RKT_XCODE_GIT" ] || [ -e "$1/git" ] || ln -s "$RKT_XCODE_GIT" "$1/git"
+}
 
 # DIR's gh, op, security and codesign as hard links to RKT_SHARED_FAKES's; 1,
 # leaving none in DIR, when there are none to link or the volume can't.

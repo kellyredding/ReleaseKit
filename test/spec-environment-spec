@@ -16,6 +16,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-spec-environment-spec.XXXXXX")"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# As it was handed, before helpers.sh sets it, for the planted run to check.
+[ -n "${RKT_PLANTED:-}" ] || export RKT_HANDED_NOSYSTEM="${GIT_CONFIG_NOSYSTEM:-}"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 
@@ -37,6 +39,10 @@ fi
 # The RK_ names this run holds once helpers.sh is sourced, before the spec sets any.
 handed="$(compgen -e | grep '^RK_' | sort | paste -sd ' ' - || true)"
 handed_real_home="${RK_REAL_HOME:-}"
+handed_path="$PATH"
+# Asked while HOME is still the account's, whose own config may name a helper.
+rkt_check "before a spec's HOME is its own, its git names no credential helper" \
+  eval 'test "$GIT_CONFIG_GLOBAL" = /dev/null && test -z "$(cd "$rkt_tmp" && git config --get-all credential.helper)"'
 rkt_sandbox_home
 # shellcheck source=SCRIPTDIR/lib/sign-setup.sh
 . "$here/lib/sign-setup.sh"
@@ -47,6 +53,24 @@ rkt_check "a shell's RK_ settings: none left once helpers.sh is sourced, but the
   test "$handed" = "RK_REAL_HOME RK_SANDBOX"
 rkt_check "the harness's markers: RK_REAL_HOME handed on as it was" \
   test "$handed_real_home" = "$RKT_PLANTED/real home"
+# Xcode's git names the keychain's helper in a config of its own (helpers.sh).
+rkt_check "a spec's git: no credential helper named, so none asks the keychain" \
+  eval 'helpers="$(cd "$rkt_tmp" && "$fakebin/git" config --show-origin --get-all credential.helper)"; test "$?/$helpers" = 1/'
+# /usr/bin's git is a shim that starts Xcode's, two starts a call (rkt_git_link).
+rkt_check "the stand-ins' folder: its git is Xcode's own" \
+  eval 'test "$fakebin/git" -ef "$(xcrun --find git)" && ! test "$fakebin/git" -ef /usr/bin/git'
+git_ahead() {
+  local dir IFS=:
+  for dir in $handed_path; do
+    [ "$dir" != /usr/bin ] || return 1
+    [ ! "$dir/git" -ef "${RKT_XCODE_GIT:-}" ] || return 0
+  done
+  return 1
+}
+# Only `swift test` shares the stand-ins, and its PATH is what is held here.
+[ -z "${RKT_SHARED_FAKES:-}" ] || rkt_check "a whole run's PATH: Xcode's git ahead of /usr/bin" git_ahead
+[ -z "${RKT_SHARED_FAKES:-}" ] \
+  || rkt_check "a whole run hands every job the setting, a check that isn't a spec too" test "$RKT_HANDED_NOSYSTEM" = 1
 
 signs "1Password giving up, in a shell exporting a key source and a wait" none -- RKT_OP_FAILS=99 RK_SIGNING_TRIES=3
 rkt_check "a shell's key source and wait: a signing at this machine fails 1, after every try" \

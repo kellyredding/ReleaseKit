@@ -133,6 +133,11 @@ EOF
 rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
 rkt_check "the network is out of reach behind clean-env too" \
   test "$(<"$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
+# A HOME whose config names a helper, as the account's may.
+mkdir -p "$rkt_tmp/named"
+printf '[credential]\n\thelper = made-up\n' >"$rkt_tmp/named/.gitconfig"
+rkt_check "a build's git, behind clean-env, names no credential helper, whatever HOME's config says" \
+  eval 'helpers="$(cd "$rkt_tmp" && HOME="$rkt_tmp/named" offline "$rkt_root/bin/clean-env" git config --get-all credential.helper)"; test "$?/$helpers" = 1/'
 if $built; then
   rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build" --product example-update
   echo "$rkt_status" >"$made/second-status"

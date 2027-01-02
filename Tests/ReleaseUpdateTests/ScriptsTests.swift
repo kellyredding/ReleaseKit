@@ -493,7 +493,18 @@ final class ScriptsTests: XCTestCase {
         [ -z "$events" ] || printf '%s\t%s\t%s\n' "$result" "$SECONDS" "$2" >>"$events"
         echo "$status $SECONDS" >"$log.status"
         """#
-        var environment = ["RKT_PART_JOBS": String(partJobs)]
+        // No job's git reads a system config, which names the keychain's helper: the
+        // specs set this themselves too (helpers.sh), and a check that isn't one doesn't.
+        var environment = ["RKT_PART_JOBS": String(partJobs), "GIT_CONFIG_NOSYSTEM": "1"]
+        // Xcode's own git, linked once (rkt_git_link, which says why), in a folder
+        // just ahead of /usr/bin, so every spec and script it starts finds it there.
+        let git = folder.appendingPathComponent("xcode-git").path
+        if let found = bash(#". test/lib/helpers.sh && mkdir "$1" && rkt_git_link "$1" && printf %s "$RKT_XCODE_GIT""#, git), !found.isEmpty {
+            environment["RKT_XCODE_GIT"] = found
+            var path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+            path.insert(git, at: path.firstIndex(of: "/usr/bin") ?? path.endIndex)
+            environment["PATH"] = path.joined(separator: ":")
+        }
         if scripts.contains(where: { $0.hasPrefix("test/") }) {
             environment.merge(sharedByEverySpec(in: folder)) { _, made in made }
         }

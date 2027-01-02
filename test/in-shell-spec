@@ -383,6 +383,10 @@ for shell in "${rkt_shells[@]}"; do
   echo answer >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"
   rkt_check "the case's own stand-ins are there for it" rkt_says "the stand-in"
+  # Nothing of the spec's environment is there, the setting among it (helpers.sh).
+  printf '%s\n' 'cd "$HOME" 2>/dev/null || cd /' 'git config --show-origin --get-all credential.helper' 'echo "status $?"' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+  rkt_check "its git names no credential helper, so none asks the keychain" test "$(<"$rkt_tmp/out")" = "status 1"
 done
 
 echo "what a folder holds, asked of the file tools"

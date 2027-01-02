@@ -29,6 +29,7 @@ rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
 
 rkt_sandbox_home
 rkt_fake_shellcheck "$rkt_tmp/tools"
+rkt_git_link "$rkt_tmp/tools"
 export PATH="$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 unset MAKELEVEL MAKEFLAGS MFLAGS CRYSTAL_PATH SHELL
 

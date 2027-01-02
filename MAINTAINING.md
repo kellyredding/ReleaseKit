@@ -165,6 +165,15 @@ cases would fail every time.
   can't part; the sandbox leaves every other `RK_` name, an app's own
   settings. `test/spec-environment-spec` holds the specs, and an app's test
   in the vendored sandbox, to it.
+- **A spec's git** is Xcode's own, linked ahead of `/usr/bin`'s, which is a shim
+  that starts it, so a call is one start (`rkt_git_link`). It reads no config
+  that may name the keychain's helper: Xcode's own does, so `helpers.sh` sets
+  `GIT_CONFIG_NOSYSTEM=1`, and an account's may, so `GIT_CONFIG_GLOBAL` is
+  `/dev/null` until `HOME` is the spec's (`rkt_sandbox_home`). A run started by
+  `env -i`, `clean-env` or `exec -c` loses both, so wherever one can start a git
+  the first is named again, and the second too where `HOME` is still the
+  account's. Only specs are set up so: no shipped script, make file or app
+  setting is.
 - **A quick check, never a release:** `bin/kit-check RKT_QUICK=1` skips the specs
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,

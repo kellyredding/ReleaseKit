@@ -44,10 +44,16 @@ final class FakeRunner: UpdateRunner, @unchecked Sendable {
         calls.filter { $0.argv.first != "git" }
     }
 
+    /// Ahead of a real git's words, so it reads neither the system config nor the
+    /// account's, either of which may name the keychain's helper. A child is given
+    /// the environment this process started with, so `env`, which starts it, is
+    /// told in its words.
+    static let noConfig = ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"]
+
     func run(_ argv: [String], stdin: Data?, captureStdout: Bool) async throws -> (status: Int32, stdout: Data) {
         record(FakeCall(argv: argv, stdin: stdin))
         if realGit && argv.first == "git" {
-            return try await ProcessUpdateRunner().run(argv, stdin: stdin, captureStdout: captureStdout)
+            return try await ProcessUpdateRunner().run(Self.noConfig + argv, stdin: stdin, captureStdout: captureStdout)
         }
         return try reply(argv)
     }
@@ -55,7 +61,7 @@ final class FakeRunner: UpdateRunner, @unchecked Sendable {
     func ask(_ argv: [String]) async throws -> (status: Int32, stdout: Data) {
         record(FakeCall(argv: argv, stdin: nil))
         if realGit && argv.first == "git" {
-            return try await ProcessUpdateRunner().ask(argv)
+            return try await ProcessUpdateRunner().ask(Self.noConfig + argv)
         }
         return try reply(argv)
     }

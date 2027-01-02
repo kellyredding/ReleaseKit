@@ -211,7 +211,7 @@ rkt_ask() {
   echo "$rkt_said $rkt_name $*" >>"$rkt_real_starts"
   rkt_word="$rkt_name"
   # Asked again, it is started as the script would.
-  case "${RKT_ANSWERS_AGAIN:-}$rkt_program" in /usr/bin/git | /usr/bin/make) rkt_word="$rkt_xcode_tools/$rkt_name" ;; esac
+  case "${RKT_ANSWERS_AGAIN:-}$rkt_program" in /usr/bin/git | /usr/bin/make | "$rkt_tmp"/fakebin/git) rkt_word="$rkt_xcode_tools/$rkt_name" ;; esac
   if [ "$rkt_said" = real ]; then
     if [ "$rkt_has" = 0 ]; then (exec "$rkt_word" "$@"); return; fi
     rkt_answers_feed | (exec "$rkt_word" "$@")

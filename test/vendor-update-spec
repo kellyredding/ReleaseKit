@@ -146,6 +146,8 @@ helper() {
     "${offline_env[@]}" "$helper_at" "$@"
   : >|"$rkt_waiting"
 }
+rkt_check "what the helper and each build are run with: their git names no credential helper" \
+  eval 'test -z "$(cd "$rkt_tmp" && env -i HOME="$home" PATH="$system_path" "${offline_env[@]}" git config --get-all credential.helper)"'
 # Usage: minos_of FILE: each slice's minimum macOS, space-separated.
 minos_of() {
   local word value said=""

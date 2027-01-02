@@ -38,6 +38,7 @@ rkt_sandbox_home
 rkt_in_shell_start
 mkdir -p "$rkt_tmp/tmp" "$rkt_tmp/no-record-home"
 rkt_fake_shellcheck "$rkt_tmp/tools"
+rkt_git_link "$rkt_tmp/tools"
 export PATH="$rkt_tmp/own-rm:$rkt_tmp/tools:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$rkt_tmp/tmp"
 unset MAKELEVEL MAKEFLAGS MFLAGS CRYSTAL_PATH SHELL
 

@@ -116,7 +116,7 @@ rkt_in_shell_exec() {
   # shellcheck disable=SC2016 # expanded by the script's own shell
   exec -c "$rkt_shell" -c '
     eval "$2"
-    export HOME="$4" PATH="$rkt_tmp/own-rm:$5" TMPDIR="$3" LANG=en_US.UTF-8
+    export HOME="$4" PATH="$rkt_tmp/own-rm:$5" TMPDIR="$3" LANG=en_US.UTF-8 GIT_CONFIG_NOSYSTEM=1
     rkt_umask="$(builtin umask)" rkt_in_shell_lib="$1" rkt_in_shell_given="$2"
     . "$1"
     rkt_in_shell_tools

@@ -333,7 +333,7 @@ sub repository_at {
   my ($asked, $at) = @_;
   my $env = $asked->{env};
   for (grep { /\A(?:GIT_|XDG_CONFIG)/ } keys %$env) {
-    real() unless /\AGIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|MERGE_AUTOEDIT|OPTIONAL_LOCKS|PS1_\w+|TERMINAL_PROMPT|CONFIG_COUNT|CONFIG_VALUE_\d+)\z/ || (/\AGIT_CONFIG_KEY_\d+\z/ && $env->{$_} =~ /\Acredential\./);
+    real() unless /\AGIT_(?:EDITOR|SEQUENCE_EDITOR|PAGER|MERGE_AUTOEDIT|OPTIONAL_LOCKS|PS1_\w+|TERMINAL_PROMPT|CONFIG_NOSYSTEM|CONFIG_COUNT|CONFIG_VALUE_\d+)\z/ || (/\AGIT_CONFIG_KEY_\d+\z/ && $env->{$_} =~ /\Acredential\./);
   }
   my $git = -e "$at/.git" ? "$at/.git" : $at;
   real() unless ours($git) && !-l $git && -f "$git/HEAD" && -d "$git/refs";
@@ -460,6 +460,8 @@ for (@forms) {
   push @{$forms{$name =~ s{.*/}{}r}}, { %is, kinds => \@kinds, is => qr/\A$words\z/s };
 }
 sub of_the_system { return $_[0] =~ m{\A/(?:usr/)?(?:s?bin|libexec)/[^/]+\z} }
+# Xcode's git, which /usr/bin's only finds and starts: the one rkt_git_link linked.
+sub xcodes_git { my ($at, $env) = @_; return $at eq (Cwd::abs_path($env->{RKT_XCODE_GIT} || return 0) // '') }
 
 # All that is known of a question: read, which says what it reads as that is now; now,
 # what it said; writes, each path it may change; env, the settings in its key.
@@ -469,7 +471,7 @@ sub known_of {
   my %asked = (from => $from, env => $env, words => $args, input => $input, says => '');
   if (ours($at)) { $asked{says} = slurp($at) // real(); real() if $asked{says} ne (slurp("$stand_ins/$name") // '') || changes_its_mind($env) }
   # The system's own of these three reads a person's keychains and accounts.
-  else { real() if !of_the_system($at) || $name =~ /\A(?:gh|security|codesign)\z/ }
+  else { real() if !(of_the_system($at) || ($name eq 'git' && xcodes_git($at, $env))) || $name =~ /\A(?:gh|security|codesign)\z/ }
   my $words = join '', map { "\0$_" } @$args;
   for my $form (@{$forms{$name} // []}) {
     my @paths = $words =~ $form->{is} or next;

@@ -31,11 +31,13 @@ fresh_app() {
 
 # Every proxy a fetch could use is a port nothing listens on, so anything
 # SwiftPM tried to fetch would fail the build, as it does a URL dependency's.
-# clean-env, in front of the build, is told to keep them.
-# Usage: offline COMMAND...
+# clean-env, in front of the build, is told to keep them, and that the git SwiftPM and
+# the helper run reads neither the system's config nor HOME's, which is the account's
+# here (helpers.sh). Usage: offline COMMAND...
 offline_env=(http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
   HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 all_proxy=http://127.0.0.1:9 GIT_TERMINAL_PROMPT=0
-  RK_CLEAN_KEEP="http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy")
+  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+  RK_CLEAN_KEEP="http_proxy https_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY all_proxy GIT_CONFIG_NOSYSTEM GIT_CONFIG_GLOBAL")
 offline() { env "${offline_env[@]}" "$@"; }
 
 # The sample app vendored from the snapshot, as bin/vendor writes it.

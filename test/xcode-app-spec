@@ -69,9 +69,14 @@ block() {
 { printf '%s\n' 'settings:' '  base:' '    CODE_SIGN_IDENTITY: "-"'; block yaml; } >"$app/project.yml"
 echo '@main struct Example { static func main() { print("first") } }' >"$app/ExampleApp/Example.swift"
 
+# clean-env, in front of each build, is told to keep the one setting that has the git
+# xcodebuild starts read no system config (helpers.sh).
+kept=(RK_CLEAN_KEEP=GIT_CONFIG_NOSYSTEM)
+rkt_check "what each build is run with: its git names no credential helper" \
+  eval 'test -z "$(cd "$rkt_tmp" && env HOME="$rkt_tmp/home" "${kept[@]}" "$kit/bin/clean-env" git config --get-all credential.helper)"'
 # Usage: builds [TARGET]: make in the app, its log shown when it fails.
 builds() {
-  rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" make "$@"
+  rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" "${kept[@]}" make "$@"
   [ "$rkt_status" = 0 ] || tail -40 "$rkt_tmp/out" | sed 's/^/        /' >&2
 }
 says() { [ "$("$built/Contents/MacOS/Example Tool")" = "$1" ]; }
@@ -154,7 +159,7 @@ rkt_check "...nothing of it said to be from outside" rkt_not_says "outside this 
 }
 
 from() { rkt_says "xcode-build: this builds from $1, outside this repository$2"; }
-release_build() { rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" RK_PACKAGE_OUTSIDE=refused make; }
+release_build() { rkt_run "$app" rkt_limit env HOME="$rkt_tmp/home" "${kept[@]}" RK_PACKAGE_OUTSIDE=refused make; }
 
 part_outside() {
 echo "xcode-app: from outside the repository"

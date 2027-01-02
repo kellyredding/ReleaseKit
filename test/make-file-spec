@@ -33,6 +33,7 @@ unset MAKELEVEL MAKEFLAGS MFLAGS MAKEFILES CRYSTAL_PATH BASH_ENV
 tools="$rkt_tmp/tools"
 mkdir -p "$tools" "$rkt_tmp/real home"
 for tool in jq shellcheck; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+rkt_git_link "$tools"
 printf '%s\n' '#!/bin/dash' \
   '[ -z "$RKT_SIGNED_OUT" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; }' \
   '[ "$1 $2" = "auth status" ]' >"$tools/gh"

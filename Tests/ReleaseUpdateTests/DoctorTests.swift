@@ -1,4 +1,5 @@
 import CryptoKit
+import TestGuard
 import XCTest
 @testable import ReleaseUpdate
 
@@ -956,10 +957,9 @@ final class DoctorTests: BesideThePoolTestCase {
             let start = try XCTUnwrap(line.range(of: "; run ")), end = try XCTUnwrap(line.range(of: " to install the app again"))
             let ran = scratch.appendingPathComponent("ran")
             try? FileManager.default.removeItem(at: ran)
-            let shell = Process()
+            let shell = TestGuard.process(environment: ["HOME": scratch.path, "PATH": "/usr/bin:/bin"])
             shell.executableURL = URL(fileURLWithPath: "/bin/bash")
             shell.arguments = ["-c", String(line[start.upperBound..<end.lowerBound])]
-            shell.environment = ["HOME": scratch.path, "PATH": "/usr/bin:/bin"]
             try shell.run()
             shell.waitUntilExit()
             XCTAssertEqual(shell.terminationStatus, 0, line)

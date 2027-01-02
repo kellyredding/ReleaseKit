@@ -1,3 +1,4 @@
+import TestGuard
 import XCTest
 @testable import ReleaseTools
 
@@ -8,7 +9,7 @@ final class Repo {
 
     /// Xcode's own git ahead of /usr/bin's, which is a program that finds and starts it.
     static let path = {
-        let given = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        let given = TestGuard.path
         let xcode = (try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")).map { "\($0)/usr/bin" }
         return xcode.flatMap { access("\($0)/git", X_OK) == 0 ? "\($0):\(given)" : nil } ?? given
     }()

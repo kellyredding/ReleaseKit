@@ -1,3 +1,4 @@
+import TestGuard
 import XCTest
 @testable import ReleaseTools
 
@@ -6,7 +7,7 @@ import XCTest
 /// signal at the end.
 final class AppHalfTests: ToolsTestCase {
     static let shells: [String] = {
-        let latest = Programs.find("bash", path: ProcessInfo.processInfo.environment["PATH"] ?? "/bin") ?? "/bin/bash"
+        let latest = Programs.find("bash", path: TestGuard.path) ?? "/bin/bash"
         return latest == "/bin/bash" ? [latest] : ["/bin/bash", latest]
     }()
 
@@ -205,22 +206,7 @@ final class AppHalfTests: ToolsTestCase {
                 try write("\(folder)/app", hook, ". \"\(Self.root)/scripts/app-half.sh\"", "rk_app_half bin/app \"\" hook rk_it")
                 let out = open("\(folder)/out", O_WRONLY | O_CREAT, 0o600)
                 defer { close(out) }
-                var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?, all = sigset_t()
-                posix_spawn_file_actions_init(&actions)
-                posix_spawnattr_init(&attributes)
-                defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attributes) }
-                posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-                for end in [Int32(1), 2] { posix_spawn_file_actions_adddup2(&actions, out, end) }
-                posix_spawn_file_actions_addchdir_np(&actions, folder)
-                sigemptyset(&all)
-                for each in [SIGINT, SIGTERM, SIGHUP] { sigaddset(&all, each) }
-                posix_spawnattr_setsigdefault(&attributes, &all)
-                posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF))
-                var words: [UnsafeMutablePointer<CChar>?] = [strdup(bash), strdup("\(folder)/app"), nil]
-                var settings: [UnsafeMutablePointer<CChar>?] = [strdup("PATH=/usr/bin:/bin"), strdup("TMPDIR=\(folder)"), nil]
-                defer { (words + settings).forEach { free($0) } }
-                var shell = pid_t()
-                XCTAssertEqual(posix_spawn(&shell, bash, &actions, &attributes, &words, &settings), 0)
+                let shell = try Spawn.start([bash, "\(folder)/app"], environment: ["PATH": "/usr/bin:/bin", "TMPDIR": folder], in: folder, place: .group, out: out, alone: true).get()
                 for _ in 0..<400 where !FileManager.default.fileExists(atPath: "\(folder)/ready") { usleep(20_000) }
                 let program = try XCTUnwrap(child(of: shell, named: "releasekit"), bash)
                 let sleep = try XCTUnwrap(child(of: shell, named: "sleep"), bash)

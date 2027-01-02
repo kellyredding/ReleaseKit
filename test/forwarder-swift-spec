@@ -132,7 +132,7 @@ part_rest() {
 # The cases start the program many times over: a shell of nothing but what this
 # spec reads, which hands each run its variables itself.
 env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-}" LC_ALL="${LC_ALL:-}" LC_CTYPE="${LC_CTYPE:-}" \
-  RKT_SWIFT_TMP="$made_in" RKT_SWIFT_BUILT="$built" RKT_SNAPSHOT_SHARED="$RKT_SNAPSHOT_SHARED" RKT_SDK_ID="$RKT_SDK_ID" \
+  RKT_GUARD="$RKT_GUARD" RKT_SWIFT_TMP="$made_in" RKT_SWIFT_BUILT="$built" RKT_SNAPSHOT_SHARED="$RKT_SNAPSHOT_SHARED" RKT_SDK_ID="$RKT_SDK_ID" \
   "$BASH" "$here/forwarder-swift-spec" cases || true
 add_part cases
 

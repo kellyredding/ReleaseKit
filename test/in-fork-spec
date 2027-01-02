@@ -421,12 +421,10 @@ rkt_check "no refusal: none, the last case's forgotten" test "$counted" = 0
 counts rkt_fork_refusing "$rkt_tmp" PATH="$fakebin:/bin" -- rkt_swallows
 rkt_check "no refusal where one is expected: a failure" test "$counted" = 1
 
-# Read alone, under the sandbox's HOME, where the list names its own keychain.
-rkt_sandbox_home
-real_list="$(/usr/bin/security list-keychains -d user)"
-named="${real_list#*\"}"
-printf '%s\n' "${named%\"*}" >"$RKT_KEYCHAIN_LIST"
+# MEASURED (macOS 26.6): four spaces and a path in quotes, a line each. No test starts
+# the real one to read a list (lib/guard.sh).
+printf '%s\n' "/a b/login.keychain-db" /other.keychain-db >"$RKT_KEYCHAIN_LIST"
 rkt_check "security's search list: written as the real one writes it" \
-  eval 'test -n "$named" && test "$(security list-keychains -d user)" = "$real_list"'
+  eval 'test "$(security list-keychains -d user)" = "    \"/a b/login.keychain-db\""$'"'\n'"'"    \"/other.keychain-db\""'
 
 rkt_done in-fork-spec

@@ -209,9 +209,24 @@ cases would fail every time.
   `bin/clean-env RKT_ONLY_SPEC=ended-spec swift test --filter
   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`; several side by
   side, comma-separated (`RKT_ONLY_SPEC=ended-spec,clean-env-spec`).
+- **Every test is in a sandbox,** macOS's own, whose rules are `test/lib/guard.sh`'s
+  alone: no `op` or `gh` can be found in it, by any path; `security`, `curl` and `ssh`
+  don't start; nothing off this machine answers; and the account's keychains and sign-ins
+  can't be read. What a test starts is in it too, through a shell, a git hook or
+  `env -i`. The native tests' process enters it as their bundle is loaded
+  (`Tests/TestGuard`), which takes the account's sign-ins from the environment and gives
+  it a `HOME`, and a spec run by hand starts itself again in it (`helpers.sh`). So a test
+  that forgets a stand-in is told `op: command not found`, or `curl: Operation not
+  permitted`, and one that starts a program through `ReleaseTools` fails then and there,
+  by the program's name. To keep another program out, add it to one of the two lists there.
+  A test that wants Foundation's `Process` takes `TestGuard.process`, and the real `security` runs for
+  one named keychain in a folder of the test's own. `TestGuardTests` holds all this. Not
+  held: what a test asks of a program already running (launchd, Launch Services), and
+  what runs in a sandbox of its own through `sandbox-exec`, as `swift build` has a manifest do.
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
   variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
-  but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`: the cores
+  but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`, and sets
+  `RK_GUARD_SECURITY` to the sandbox's stand-in: the cores
   read each as an app's setting, and a profile or a gate may export one, such
   as `RK_KEY_SOURCE_PATH`, which would load an installed key source into a
   case's signing. A case sets what it needs itself. The two that point at
@@ -316,9 +331,8 @@ cases would fail every time.
   shell, search list, op, security, codesign and keytool (`MadeSigning`).
   `KeyAskingTests` runs what stays bash, each case in a fork of one bash, and
   `SigningRunTests` the scripts and the real program, for what a shell or a signal has a
-  part in. A case that leaves a stand-in out, op above all, is run with only the
-  system's own folders on `PATH`, or the machine's is found in its place. The real
-  `security` is given a throwaway keychain under a home of its own, and no list. So no
+  part in. A case that leaves a stand-in out finds none of this machine's in its place.
+  The real `security` is given a throwaway keychain under a home of its own, and no list. So no
   test shows a real codesign signing by a keychain on the search list: a change to that
   is tried with a throwaway identity by hand.
 - **The runner's and the limit's tests** are in `Tests/ReleaseToolsTests`, each over
@@ -1283,17 +1297,14 @@ says how in its README commit.
   report last, with Ctrl-C back (`rkse_report`), so nothing a report does keeps the
   unlocked keychain on disk or on the list. SIGPIPE is ignored from before the key
   comes, or a line to a terminal that is gone would end the program before its clean-up.
-- Every spec that could reach `security` sets `HOME` to a sandbox first
-  (`rkt_sandbox_home`), and fails if this machine's keychain search list
-  changed: `rkt_done` checks at the end, and `rkt_exit_guard`, last in every
-  spec's EXIT trap, checks again however the spec ends, a spec that dies early
-  included, failing the run whatever the spec's own status. Both are
-  `scripts/sandbox-home.sh`, the sandbox an app's own tests take, so the
-  specs prove it. `security` keeps the user search list under `HOME`
-  (MEASURED, macOS 26.6: `security list-keychains -d user` lists nothing under
-  an empty sandboxed `HOME`, and the sandbox's own login keychain once one is
-  there), so even a real `security` reached by mistake changes only the
-  sandbox's.
+- No spec reads or changes this machine's keychain search list, whose files the
+  tests' sandbox shuts (`test/lib/guard.sh`). An app's own tests have
+  `scripts/sandbox-home.sh`, which reads the list before and after and gives them a
+  `HOME`, held by `test/check-tooling-spec` and `SigningRunTests`. `security` keeps the
+  user search list under `HOME` (MEASURED, macOS 26.6: `security list-keychains -d
+  user` lists nothing under an empty sandboxed `HOME`, and the sandbox's own login
+  keychain once one is there), so a real `security` an app's test reaches by mistake
+  changes only the sandbox's.
 - A long spec runs its parts side by side through `rkt_parts`
   (`test/lib/helpers.sh`): the spec again for each part, `RKT_PART` naming
   it, through `xargs -P`, never a bare `&`, under which a non-interactive

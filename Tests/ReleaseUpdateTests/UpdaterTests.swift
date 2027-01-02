@@ -1,3 +1,4 @@
+import TestGuard
 import XCTest
 @testable import ReleaseUpdate
 
@@ -641,7 +642,7 @@ final class UpdaterTests: BesideThePoolTestCase {
         if let madeRepository { return madeRepository }
         let made = FileManager.default.temporaryDirectory
             .appendingPathComponent("release-update-tests-git-\(UUID().uuidString)")
-        let initialised = Process()
+        let initialised = TestGuard.process()
         initialised.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         initialised.arguments = FakeRunner.noConfig + ["git", "init", "-q", made.path]
         try initialised.run()

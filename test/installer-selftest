@@ -32,7 +32,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-selftest.XXXXXX")"
 scratch="$(cd "$scratch" && pwd -P)"
 # `command`, since a part's rm is a function, which ends the shell when the file
 # tools have ended.
-trap 'command rm -rf "${scratch:?}"' EXIT
+trap 'command rm -rf "${scratch:?}"; rkt_exit_guard' EXIT
 
 st_fail() {
   echo "installer-selftest: $*" >&2

@@ -1,3 +1,4 @@
+import TestGuard
 import XCTest
 @testable import ReleaseTools
 
@@ -452,7 +453,7 @@ final class XcodeTests: ToolsTestCase {
         let sleeping = "\(debug)/Contents/MacOS/sleep"
         try write(sleeping, bytes: try Files.read("/bin/sleep"))
         chmod(sleeping, 0o755)
-        let process = Process()
+        let process = TestGuard.process()
         (process.executableURL, process.arguments) = (URL(fileURLWithPath: sleeping), ["600"])
         try process.run()
         defer { process.terminate(); process.waitUntilExit() }

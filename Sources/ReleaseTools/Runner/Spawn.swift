@@ -20,6 +20,10 @@ enum Spawn {
         guard let program = words.first, let path = program.contains("/") ? program : Programs.find(program, path: environment["PATH"] ?? "/usr/bin:/bin") else {
             return .failure(Failure(words: "\(words.first ?? ""): \(String(cString: strerror(ENOENT)))"))
         }
+        guard let asked = Programs.hold(.init(path: path, arguments: Array(words.dropFirst()), environment: environment, input: nil)) else {
+            return .failure(Failure(words: "\(program): \(String(cString: strerror(EPERM)))"))
+        }
+        let environment = asked.environment ?? environment
         var actions: posix_spawn_file_actions_t?, attributes: posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions)
         posix_spawnattr_init(&attributes)

@@ -22,11 +22,23 @@ enum Programs {
         case output
     }
 
+    /// A program about to be started, here or by Spawn.
+    struct Asked {
+        var path: String, arguments: [String], environment: [String: String]?, input: Bytes?
+    }
+    /// What is started for it, or nil for nothing. Always just what was asked: only ReleaseKit's own tests put
+    /// another in its place, in their own process (Tests/TestGuard), and no setting does.
+    nonisolated(unsafe) static var hold: (Asked) -> Asked? = { $0 }
+
     /// Nil where it couldn't be started, or what it said couldn't be read. HOLDING are descriptors it is
     /// left open, a lock's or the 3 that rk_say writes to.
     static func run(_ path: String, _ arguments: [String], environment: [String: String]? = nil,
                     in folder: String? = nil, input: Input = .nothing, out output: Output = .back, said errors: Output = .back,
                     holding: [Int32] = [], started told: (pid_t) -> Void = { _ in }) -> Answer? {
+        var given: Bytes?
+        if case .bytes(let bytes) = input { given = bytes }
+        guard let asked = hold(Asked(path: path, arguments: arguments, environment: environment, input: given)) else { return nil }
+        let (path, arguments, environment) = (asked.path, asked.arguments, asked.environment)
         var ends: [Int32] = []
         defer { for end in ends where end >= 0 { close(end) } }
         /// The place in ENDS of a pipe's two, the reading one first.

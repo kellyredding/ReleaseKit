@@ -17,8 +17,14 @@ export GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_GLOBAL=/dev/null
 
 rkt_root="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
+# In the tests' sandbox from here on: a spec run by hand starts again in it.
+# shellcheck source=SCRIPTDIR/guard.sh
+. "$rkt_root/test/lib/guard.sh"
+rkt_guard_enter "$@"
 # shellcheck source=SCRIPTDIR/../../scripts/sandbox-home.sh
 . "$rkt_root/scripts/sandbox-home.sh"
+# No test reads this machine's keychain search list, and none can change it (guard.sh).
+rk_sandbox_real_list() { printf '    "%s/Library/Keychains/login.keychain-db"\n' "$RK_SANDBOX_REAL_HOME"; }
 
 # Every RK_ variable the spec was started with, unset, so no case sees a
 # setting it didn't make: the cores read each one as an app's, and a shell
@@ -28,7 +34,8 @@ rkt_root="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 # RK_SANDBOX (and RK_SANDBOX_*) and RK_REAL_HOME. RKT_ names are the
 # harness's alone and stay. This machine's installed sources go first, as
 # the sandbox an app's own tests take clears them (rk_sandbox_clear_machine),
-# so the two lists can't part. Usage: rkt_clear_settings
+# so the two lists can't part. What a check of the search list asks in security's
+# place (RK_GUARD_SECURITY) is the sandbox's own again. Usage: rkt_clear_settings
 rkt_clear_settings() {
   local rkt_name
   rk_sandbox_clear_machine
@@ -38,6 +45,7 @@ rkt_clear_settings() {
       RK_*) unset "$rkt_name" ;;
     esac
   done
+  export RK_GUARD_SECURITY="$RKT_GUARD/keychain-list"
 }
 rkt_clear_settings
 
@@ -362,13 +370,9 @@ rkt_not_says() {
   return 1
 }
 
-# Usage: rkt_done SPEC-NAME; exits 1 when a check failed, or when this
-# machine's keychain search list changed since rkt_sandbox_home.
+# Usage: rkt_done SPEC-NAME; 1 when a check failed.
 # In a part rkt_parts runs, the counts are left for it to add up as well.
 rkt_done() {
-  if [ -n "${rkt_real_home:-}" ]; then
-    rkt_check "this machine's keychain search list is as it was, its login keychain on it" rk_sandbox_list_same
-  fi
   if [ -n "${RKT_PART:-}" ] && [ -n "${RKT_PARTS_DIR:-}" ]; then
     echo "$rkt_passed $rkt_failed" >"$RKT_PARTS_DIR/$RKT_PART.counts"
     echo "$1 ($RKT_PART): $rkt_passed passed, $rkt_failed failed"
@@ -417,11 +421,9 @@ rkt_parts() {
   done
 }
 
-# The real-list guard again, last in each spec's EXIT trap, so a spec that
-# ends before rkt_done, a failing command or a signal, still checks: the
-# sandbox's own guard (scripts/sandbox-home.sh), which an app's tests use too.
-# Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
-rkt_exit_guard() { unset -f grep || true; rk_sandbox_guard; }
+# Last in each spec's EXIT trap: the sandbox's own folder, gone with the spec that
+# made it (guard.sh). Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+rkt_exit_guard() { rkt_guard_leave; }
 
 # What rkt_snapshot and rkt_sample_app make, kept under TMPDIR between specs
 # and runs: each entry one tar file named for all it is made from, written by
@@ -587,10 +589,9 @@ rkt_sample_app() {
   rkt_cache_keep "$key" "$dest"
 }
 
-# HOME, exported, the spec's own sandbox (rk_sandbox_home), where security
-# keeps the user keychain search list: a real security reached by mistake
-# changes the sandbox's list, never this machine's, which rkt_done and
-# rkt_exit_guard read again. rkt_real_home is HOME as it was.
+# HOME, exported, a folder of the spec's own (rk_sandbox_home), where security
+# keeps the user keychain search list. rkt_real_home is HOME as it was, which
+# stands for the account's in every test (guard.sh).
 # Usage: rkt_sandbox_home, before any signing
 rkt_sandbox_home() {
   rk_sandbox_home "$rkt_tmp/signing-home"

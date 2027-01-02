@@ -1,4 +1,5 @@
 import CryptoKit
+import TestGuard
 import XCTest
 
 /// The bash half of ReleaseKit, run from `swift test` so one gate covers it:
@@ -234,7 +235,7 @@ final class ScriptsTests: XCTestCase {
         }
 
         private static func version(of command: [String]) -> String {
-            let process = Process()
+            let process = TestGuard.process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = command
             let pipe = Pipe()
@@ -438,6 +439,8 @@ final class ScriptsTests: XCTestCase {
           files=()
           while IFS= read -r file; do files+=("$file"); done <"$log.list"
           shellcheck -x "${files[@]}" ;;
+        # No test but a check of this tree itself: its list is the account's, whose home no job has.
+        bin/check-disclosure) RELEASEKIT_PRIVATE_LIST="${RELEASEKIT_PRIVATE_LIST:-$5}" "$2" ;;
         *) "$2" ;;
         esac >"$log.log" 2>&1 </dev/null
         status=$?
@@ -454,7 +457,7 @@ final class ScriptsTests: XCTestCase {
         let git = folder.appendingPathComponent("xcode-git").path
         if let found = bash(#". test/lib/helpers.sh && mkdir "$1" && rkt_git_link "$1" && printf %s "$RKT_XCODE_GIT""#, git), !found.isEmpty {
             environment["RKT_XCODE_GIT"] = found
-            var path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+            var path = TestGuard.path.split(separator: ":").map(String.init)
             path.insert(git, at: path.firstIndex(of: "/usr/bin") ?? path.endIndex)
             environment["PATH"] = path.joined(separator: ":")
         }
@@ -464,7 +467,8 @@ final class ScriptsTests: XCTestCase {
         print("ScriptsTests: \(jobs.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
         // The runner that loaded this bundle loads a class's bundle again for each.
         _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}",
-                       CommandLine.arguments[0], Bundle(for: ScriptsTests.self).bundlePath],
+                       CommandLine.arguments[0], Bundle(for: ScriptsTests.self).bundlePath,
+                       "\(NSHomeDirectoryForUser(NSUserName()) ?? "")/.config/releasekit/private-names.txt"],
                       input: slowestFirst(jobs), output: FileHandle.nullDevice,
                       environment: environment)
         return jobs.map { job in
@@ -530,7 +534,7 @@ final class ScriptsTests: XCTestCase {
     /// What bash prints running `script` from the package root with `arguments`
     /// as $1…, or nil when it fails.
     private static func bash(_ script: String, _ arguments: String...) -> String? {
-        let process = Process()
+        let process = TestGuard.process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = ["-c", script, "_"] + arguments
         process.currentDirectoryURL = packageRoot
@@ -547,7 +551,7 @@ final class ScriptsTests: XCTestCase {
     /// xargs from the package root, one argument a line on its input.
     private static func xargs(_ arguments: [String], input: [String], output: FileHandle,
                               environment: [String: String] = [:]) throws -> Int32 {
-        let process = Process()
+        let process = TestGuard.process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xargs")
         process.arguments = arguments
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }

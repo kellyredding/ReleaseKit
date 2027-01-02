@@ -1,3 +1,4 @@
+import TestGuard
 import XCTest
 
 /// No Swift here is written in either shape Swift's optimizer miscompiles
@@ -27,7 +28,7 @@ final class OptimizerShapeSweepTests: BesideThePoolTestCase {
     /// Runs ast-grep from the package root; nil, with a failure saying how to
     /// install it, when it isn't installed.
     private func astGrep(_ arguments: [String]) throws -> (status: Int32, output: String)? {
-        let process = Process()
+        let process = TestGuard.process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["ast-grep"] + arguments
         process.currentDirectoryURL = Self.packageRoot

@@ -123,13 +123,13 @@ done
 sandboxed changed fail errexit
 rkt_check "errexit: a test dying early, the list not as it was: the guard still fails it (1)" \
   eval 'test "$rkt_status" = 1 && rkt_says FAIL'
-# With every tool a program: this machine's own list, and what a command the
-# sandboxed test starts is handed of HOME and three settings.
+# With every tool a program but security, which no test starts (lib/guard.sh): what a
+# command the sandboxed test starts is handed of HOME and three settings.
 rkt_run "$rkt_tmp" env HOME="$rkt_real_home" RK_KEY_SOURCE_PATH=/elsewhere/key-source.sh \
   RK_APPROVAL_SOURCE_PATH=/elsewhere/approval-source.sh RK_SIGNING_WAIT=5 \
-  bash -c '. "$1"; trap rk_sandbox_guard EXIT; rk_sandbox_home "$2"; bash -c "$3"' _ "$rkt_root/scripts/sandbox-home.sh" \
-  "$rkt_tmp/settings-home" 'echo "$HOME ${RK_KEY_SOURCE_PATH-unset} ${RK_APPROVAL_SOURCE_PATH-unset} ${RK_SIGNING_WAIT-unset}"'
-rkt_check "the sandbox: this machine's key and approval sources unset, an app's own setting kept, the guard passing this machine's list" \
+  bash -c '/usr/bin/security() { "$RKT_GUARD/keychain-list" "$@"; }; . "$1"; trap rk_sandbox_guard EXIT; rk_sandbox_home "$2"; bash -c "$3"' \
+  _ "$rkt_root/scripts/sandbox-home.sh" "$rkt_tmp/settings-home" 'echo "$HOME ${RK_KEY_SOURCE_PATH-unset} ${RK_APPROVAL_SOURCE_PATH-unset} ${RK_SIGNING_WAIT-unset}"'
+rkt_check "the sandbox: this machine's key and approval sources unset, an app's own setting kept, the guard passing a list as it was" \
   eval 'test "$rkt_status" = 0 && test "$(<"$rkt_tmp/out")" = "$rkt_tmp/settings-home unset unset 5"'
 
 echo "releasekit.mk"

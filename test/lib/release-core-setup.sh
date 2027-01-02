@@ -3,7 +3,7 @@
 # What the release-core-*-spec files share: the sample app with the hooks
 # every case drives through RKT_APPROVE and RKT_CHECKS, its pin the fake
 # certificate's, and a key source in place of 1Password, committed and pushed
-# to its origin on main, with gh, op, security, codesign, jq and rg as the only
+# to its origin on main, with gh, op, security, codesign and jq as the only
 # tools beside the system's, and HOME a sandbox. The spec sets rkt_tmp, and
 # sources helpers.sh, before this.
 #
@@ -27,12 +27,9 @@ fi
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
-# The two real tools beside the system's: approval.sh matches words with jq, and
-# the archive is searched for private details with rg.
+# The one real tool beside the system's: approval.sh matches words with jq.
 rkt_jq="$(command -v jq)" || { echo "release-core-spec: jq is not installed: brew install jq" >&2; exit 1; }
-rkt_rg="$(command -v rg)" || { echo "release-core-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 ln -s "$rkt_jq" "$fakebin/jq"
-ln -s "$rkt_rg" "$fakebin/rg"
 export PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin"
 unset SAMPLE_TOOL_SIGNING_OP_ACCOUNT SAMPLE_TOOL_SIGNING_OP_ITEM BASH_ENV
 export RKT_HOOKS="$rkt_tmp/hooks.log"

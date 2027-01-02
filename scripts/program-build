@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Builds ReleaseKit's own program, releasekit, from the kit this script is in,
+# into STORE/KEY/releasekit: one build at a time for the account, and none where
+# another run has made it meanwhile. Started by scripts/program.sh, and by no one
+# else. A build that fails leaves nothing, says what swift said, and exits 1.
+#
+# With a KEY, its sources have to come to that. With ROOT, what they come to is
+# kept in STORE/atROOT/key, as of the moment before they were read.
+#
+# Usage: program-build STORE KEY [ROOT]
+set -euo pipefail
+case "${BASH_SOURCE[0]}" in */*) rkpb_kit="${BASH_SOURCE[0]%/*}/.." ;; *) rkpb_kit=.. ;; esac
+rkpb_kit="$(CDPATH='' cd -- "$rkpb_kit" && pwd)"
+# shellcheck source=SCRIPTDIR/ended.sh
+. "$rkpb_kit/scripts/ended.sh"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rkpb_kit/scripts/program.sh"
+rkpb_die() { echo "ReleaseKit: $1" >&2; exit 1; }
+rkpb_store="$1" rkpb_wanted="$2" rkpb_root="${3:-}"
+
+# lockf holds it until this script, which it starts again, has ended, however it ends.
+if [ "${4:-}" != locked ]; then
+  (umask 077 && mkdir -p "$rkpb_store") || rkpb_die "its programs can't be kept in $rkpb_store"
+  exec /usr/bin/lockf -k "$rkpb_store/lock" "$BASH" "${BASH_SOURCE[0]}" "$rkpb_store" "$rkpb_wanted" "$rkpb_root" locked
+fi
+
+rkpb_work="$rkpb_store/building"
+# shellcheck disable=SC2016 # expanded as it ends
+rk_on_exit 'rm -rf "${rkpb_work:?}"'
+rm -rf "${rkpb_work:?}"
+mkdir -m 700 "$rkpb_work"
+: >"$rkpb_work/began"
+rkpb_key="$(rk_program_key "$rkpb_kit")" || rkpb_die "its program's sources in $rkpb_kit couldn't be read"
+[ -z "$rkpb_wanted" ] || [ "$rkpb_key" = "$rkpb_wanted" ] || rkpb_die "its program's sources in $rkpb_kit changed as they were read"
+
+rk_program_store="$rkpb_store"
+if ! rk_program_there "$rkpb_key"; then
+  echo "ReleaseKit: building its program, once for these sources…" >&2
+  # Behind clean-env, since a build saves the environment it is given.
+  "$rkpb_kit/bin/clean-env" swift build -c release --product releasekit --package-path "$rkpb_kit" --scratch-path "$rkpb_work/build" \
+    >"$rkpb_work/log" 2>&1 || { tail -n 40 "$rkpb_work/log" >&2; rkpb_die "swift couldn't build its program, so nothing was checked"; }
+  # An edit made meanwhile would be in a program kept as another's.
+  [ "$(rk_program_key "$rkpb_kit")" = "$rkpb_key" ] || rkpb_die "its program's sources changed while it was being built: run this again"
+  mkdir "$rkpb_work/made"
+  cp "$rkpb_work/build/release/releasekit" "$rkpb_work/made/releasekit" || rkpb_die "swift built no program of its own"
+  rm -rf "${rkpb_store:?}/$rkpb_key"
+  mv "$rkpb_work/made" "$rkpb_store/$rkpb_key"
+  # Those of sources no one has built here for two months.
+  find "${rkpb_store:?}" -mindepth 1 -maxdepth 1 -type d -name '????????????????????????????????????????????????????????????????' -mtime +60 \
+    -exec rm -rf {} +
+fi
+if [ -n "$rkpb_root" ]; then
+  mkdir -p "$rkpb_store/at$rkpb_root"
+  printf '%s\n' "$rkpb_key" >"$rkpb_work/key"
+  touch -r "$rkpb_work/began" "$rkpb_work/key"
+  mv -f "$rkpb_work/key" "$rkpb_store/at$rkpb_root/key"
+fi
+rk_done

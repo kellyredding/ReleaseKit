@@ -231,7 +231,6 @@ refuses "gh saying nothing of the release" 1 "bin/release: could not look up the
   "${signing[@]}" bin/release --dry-run
 rm -f "${RKT_STATE:?}/released"
 
-ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
 refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
   env "$(tip_env MISSING_TOOL)" PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
 tip_never_said MISSING_TOOL "the 1Password CLI (op) is not installed."

@@ -446,21 +446,34 @@ sub makefile {
   return join "\0", file("$from/Makefile"), map { of_kit($from, $_) } @kit;
 }
 
+# The sources of the kit's own program in the kit at KIT, by name.
+sub swift_in {
+  my ($kit) = @_;
+  my @found;
+  my @left = ('Sources/ReleaseTools', 'Sources/releasekit');
+  while (defined(my $at = shift @left)) { for (entries("$kit/$at")) { if (-d "$kit/$at/$_") { push @left, "$at/$_" } elsif (/\.swift\z/) { push @found, "$at/$_" } } }
+  return @found;
+}
 sub assembly {
   my ($asked) = @_;
   my $app = $asked->{in}[0];
   real() unless $asked->{file}[0] eq "$app/vendor/ReleaseKit/scripts/vendor-check.sh";
   $asked->{says} = join "\n", map { slurp("$root/scripts/$_") // real() } qw(vendor-check.sh settings.sh);
-  return join "\0", (map { of_kit($app, "scripts/$_") } qw(vendor-check.sh settings.sh disclosure-core.sh)),
+  # The program's sources too, as the whole names the program by their checksum (program.sh's
+  # rk_program_key): each there or here, so that one more or one less is the real one's.
+  my %sources = map { $_ => 1 } map { swift_in($_) } $root, "$app/vendor/ReleaseKit";
+  return join "\0", (map { of_kit($app, $_) } (map { "scripts/$_" } qw(vendor-check.sh settings.sh disclosure-core.sh program.sh program-build ended.sh)),
+    'bin/clean-env', 'Package.swift', sort keys %sources),
     map { maybe("$app/$_") } qw(vendor/ReleaseKit/VERSION releasekit.conf scripts/check-disclosure.app.sh scripts/check-disclosure.sh);
 }
-# This tree's core, after an app's half that only names kinds and lists. One that asks for
-# this machine's names is the real one's, as no key holds them.
+# This tree's core, after an app's half that only names kinds and lists, and the checksum of
+# the very program it starts. One that asks for this machine's names is the real one's, as no
+# key holds them.
 sub private_lists {
   my ($asked) = @_;
   my ($script, $given) = @{$asked->{file}};
   my $text = slurp($script) // real();
-  my $core = slurp("$root/scripts/disclosure-core.sh") // real();
+  my $core = join '', map { slurp("$root/scripts/$_") // real() } qw(program.sh disclosure-core.sh);
   real() unless $script =~ m{/scripts/check-disclosure\.sh\z} && length $text > length $core && substr($text, -length $core) eq $core;
   # Of no file given, it searches the repository it is in itself.
   real() unless defined $given || $script eq "$asked->{from}/scripts/check-disclosure.sh";
@@ -469,7 +482,7 @@ sub private_lists {
   my @lists;
   my $words = qr{(?:\s+(?:"[^"`\$\\]*"|'[^']*'))*};
   for (split /\n/, substr $text, 0, length($text) - length $core) {
-    next if /\A\s*(?:#.*)?\z/;
+    next if /\A\s*(?:#.*)?\z/ || /\Arkd_assembled_key=[0-9a-f]{64}\z/;
     if (/\ARK_PRIVATE_LISTS=\(((?:"[^"`\$\\]*"\s*)*)\)\z/) { push @lists, map { (split /\|/)[2] // real() } $1 =~ /"([^"]*)"/g; next }
     real() unless /\A(?:rk_disclosure_kinds\(\) \{)?\s*(?::;?|rk_disclosure_(?!machine_names)\w+$words;?)?\s*\}?\z/;
   }

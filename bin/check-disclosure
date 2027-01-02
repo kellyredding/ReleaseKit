@@ -7,7 +7,7 @@
 #   bin/check-disclosure [--staged | --message FILE | --push REMOTE | --history | …]
 
 # The names are private, so they are in a list outside the repository.
-# shellcheck disable=SC2034,SC2088 # the core reads it, and expands the ~ itself
+# shellcheck disable=SC2034,SC2088 # the core reads it, and the ~ is expanded there
 RK_PRIVATE_LISTS=("name on the private list|RELEASEKIT_PRIVATE_LIST|~/.config/releasekit/private-names.txt|patterns|exact-case")
 
 # A letter in brackets keeps a pattern from being a find in this file.
@@ -29,4 +29,6 @@ rk_disclosure_advice() {
   echo "Allowing a value in bin/check-disclosure is only for a find by its shape."
 }
 
-. "$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)/scripts/disclosure-core.sh"
+case "${BASH_SOURCE[0]}" in */*) rkd_half="${BASH_SOURCE[0]%/*}" ;; *) rkd_half=. ;; esac
+# shellcheck source=SCRIPTDIR/../scripts/disclosure-core.sh
+. "$rkd_half/../scripts/disclosure-core.sh"

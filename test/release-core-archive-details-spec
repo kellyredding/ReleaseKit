@@ -7,11 +7,11 @@
 # before the archive is unpacked and before any tag. So do the
 # tag's message, before any check, build or signing, and the release's
 # description, before any tag; and a tag already made is said to be deleted only
-# when it was never pushed. disclosure-spec holds what it finds. Its own sample
-# app, origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
-# security and codesign are fakes, PATH holds nothing else but the system's and
-# rg, and HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
-# The words and names are made up.
+# when it was never pushed. Tests/ReleaseToolsTests holds what it finds. Its own
+# sample app, origin and scratch folder; the setup is lib/release-core-setup.sh. gh,
+# op, security and codesign are fakes, PATH holds nothing else but the system's, and
+# HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain. The words
+# and names are made up.
 #
 # What a release asks on its way that isn't this spec's subject is answered in its own
 # shell (lib/release-stand-ins.sh): the repository's look, the assembly's, the gate
@@ -49,13 +49,6 @@ both_gates=(RKT_RELEASE_GATES="check spec-check")
 line_of() { grep -nF -- "$1" "$rkt_tmp/out" | tail -n 1 | cut -d: -f1; }
 
 echo "release-core: the archive's private details, for an app with no list"
-
-mkdir -p "$rkt_tmp/no-rg"
-for tool in gh op security codesign jq; do ln -s "$fakebin/$tool" "$rkt_tmp/no-rg/$tool"; done
-: >"$RKT_HOOKS"
-refuses "no rg" 1 "bin/release: ripgrep (rg) is not installed" \
-  "${signing[@]}" "${both_gates[@]}" PATH="$rkt_tmp/no-rg:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
-rkt_check "no rg: refused before any check ran" eval '! grep -q "^checks" "$RKT_HOOKS"'
 
 rkt_run "$app" "${signing[@]}" bin/release --dry-run
 rkt_check "a dry run: its archive looked at, clean, before it is unpacked and verified" \

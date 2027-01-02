@@ -6,7 +6,8 @@
 # Makefile's targets), releasekit-xcode.mk (the Makefile of an app built with
 # Xcode), Lint/rules, Lint/rule-tests and Lint/Canary, Package.swift and
 # Sources/ (ReleaseUpdate's source, which bin/package builds
-# releasekit-update from, and ReleaseForward's, which a Swift app links) into
+# releasekit-update from, ReleaseForward's, which a Swift app links, and that of
+# the kit's own program, which scripts/program.sh builds) into
 # APP/vendor/ReleaseKit/, with VERSION holding the
 # tag (or the word main) and, on its second line, the commit, and SHA256SUMS
 # every file's checksum, and writes vendor/ReleaseKit/bin/check for the app's
@@ -27,7 +28,7 @@
 #                        left out, and nothing assembles the installer
 #
 # An app with a scripts/check-disclosure.app.sh, either way, has
-# scripts/check-disclosure.sh assembled from it and disclosure-core.sh.
+# scripts/check-disclosure.sh assembled from it, program.sh and disclosure-core.sh.
 #
 # It writes the app's four git hooks into APP/.githooks/, each calling the
 # vendored scripts/git-hook, unless releasekit.conf says git_hooks=none.

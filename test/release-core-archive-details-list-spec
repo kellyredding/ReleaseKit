@@ -4,9 +4,8 @@
 # of the tag's message for private details for an app with a list of private words, as
 # release-core-archive-details-spec does for one with none. Its own sample app, origin
 # and scratch folder; the setup is lib/release-core-setup.sh. gh, op, security and
-# codesign are fakes, PATH holds nothing else but the system's and rg, and HOME is a
-# sandbox, so no case can reach GitHub, 1Password or a keychain. The words and names
-# are made up.
+# codesign are fakes, PATH holds nothing else but the system's, and HOME is a sandbox,
+# so no case can reach GitHub, 1Password or a keychain. The words and names are made up.
 #
 # What a release asks on its way that isn't this spec's subject is answered in its own
 # shell (lib/release-stand-ins.sh): the repository's look, the assembly's, the gate

@@ -309,7 +309,6 @@ fi
 # Else a whole that looks for nothing would say the release is clean.
 bash "$rkr_dir/vendor-check.sh" disclosure "$RK_ROOT" \
   || rk_die "scripts/check-disclosure.sh isn't what scripts/check-disclosure.app.sh and ReleaseKit assemble to, so nothing says what it looks for. Put what is the app's own in scripts/check-disclosure.app.sh, $rkr_assemble, commit both files, then release again."
-command -v rg >/dev/null || rk_die "ripgrep (rg) is not installed, and every release searches its files and its archive for private details with it. Run: brew install ripgrep"
 # Run here by the kit, whatever a gate's record says: a check that passed with
 # no list, or with another, still leaves a record. --release heeds neither.
 bash scripts/check-disclosure.sh --release </dev/null >&2 \

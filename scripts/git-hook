@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # ReleaseKit's git hooks, the same in every app (README.md, "Git hooks"): each
 # file in .githooks/ runs this with its own name. The app's half,
-# scripts/git-hook.app.sh, is optional.
+# scripts/git-hook.app.sh, is optional. What is refused, ReleaseKit's own program
+# decides (Sources/ReleaseTools/Hooks): this reads the app's halves for it, and
+# runs the app's own check of a line, which is bash.
 #
 #   git-hook pre-commit
 #   git-hook commit-msg FILE
@@ -25,21 +27,18 @@ rkh_exit() {
 }
 trap rkh_exit EXIT
 
-rkh_done() { rkh_ended=1; exit 0; }
-rkh_refuse() { rkh_ended=1; echo "$rkh_hook: $1" >&2; exit 1; }
-rkh_unread() { rkh_ended=1; echo "$rkh_hook: refused; $1" >&2; exit 2; }
-rkh_usage() {
-  rkh_ended=1
-  echo "usage: git-hook pre-commit | commit-msg FILE | pre-merge-commit | pre-push REMOTE [URL] | range BASE [TIP]" >&2
-  exit 2
-}
+rkh_end() { rkh_ended=1; exit "$1"; }
+rkh_refuse() { echo "$rkh_hook: $1" >&2; rkh_end 1; }
+rkh_unread() { echo "$rkh_hook: refused; $1" >&2; rkh_end 2; }
 
 # What a hook is given after its name is git's business, so more is let by.
 case "${1:-}:$#" in
   pre-commit:* | pre-merge-commit:* | commit-msg:[2-9] | pre-push:[2-9] | range:2 | range:3) ;;
-  *) rkh_usage ;;
+  *)
+    echo "usage: git-hook pre-commit | commit-msg FILE | pre-merge-commit | pre-push REMOTE [URL] | range BASE [TIP]" >&2
+    rkh_end 2
+    ;;
 esac
-shift
 
 # git runs a hook at the top of the work tree, so it is asked only from elsewhere.
 if [ -z "${GIT_WORK_TREE:-}" ] && [ -e .git ]; then
@@ -54,8 +53,43 @@ rkh_scripts="${BASH_SOURCE[0]%/*}"
 rkh_scripts="$(CDPATH='' cd -- "$rkh_scripts" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rkh_scripts/settings.sh"
-rk_settings_check "$rkh_hook" "$rkh_root" || { rkh_ended=1; exit 2; }
-rkh_main="$(rk_setting main_commits "$rkh_root")"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rkh_scripts/program.sh"
+rk_settings_check "$rkh_hook" "$rkh_root" || rkh_end 2
+rk_program_say main-commits "$(rk_setting main_commits "$rkh_root")"
+
+# --- The app's check for private details ----------------------------------------
+
+# The app's, or ReleaseKit's own in its own checkout. The kit's own, as bin/vendor
+# assembles it, is heard here and made by the same program as all the rest; any
+# other is a program it starts, by this bash where it asks env for one.
+rkh_private() {
+  local check="$rkh_root/scripts/check-disclosure.sh" first="" second="" status=0
+  local kits='# Assembled from scripts/check-disclosure.app.sh and ReleaseKit '
+  [ ! "$rkh_scripts" -ef "$rkh_root/scripts" ] || check="$rkh_root/bin/check-disclosure" kits=""
+  if [ ! -x "$check" ]; then
+    rk_program_say private-check missing "${check#"$rkh_root"/}"
+    return 0
+  fi
+  { IFS= read -r first && IFS= read -r second; } <"$check" 2>/dev/null || true
+  if [[ "$second" == "$kits"* && "$first$second" == *ReleaseKit* ]]; then
+    # In a shell of its own, before the app's half of the hooks is read, so that
+    # nothing that half defines changes what the check looks for.
+    set +e
+    # shellcheck source=/dev/null disable=SC2034 # the check reads that name
+    rkh_disclosure="$(set --; rkd_half_alone=1; . "$check" </dev/null)"
+    status=$?
+    set -e
+    [ "$status" != 3 ] || { rk_program_say private-check assembled; return 0; }
+    rk_program_say private-check unread
+  elif [ "$first" = '#!/usr/bin/env bash' ]; then
+    rk_program_say private-check program "$BASH" "$check"
+  else
+    rk_program_say private-check program "$check"
+  fi
+}
+rkh_disclosure=""
+case "$rkh_hook" in pre-commit | commit-msg | pre-push) rkh_private ;; esac
 
 # --- The app's half -----------------------------------------------------------
 
@@ -79,6 +113,8 @@ trap() {
   rkh_refuse "refused; scripts/git-hook.app.sh calls trap: a half sets no trap, since one could let a commit through unchecked"
 }
 
+# What the kit said above is out of the half's reach, and so is what starts here.
+readonly rkh_hook rkh_root rkh_scripts rkh_disclosure rkh_said="$rk_program_told"
 if [ -f "$rkh_root/scripts/git-hook.app.sh" ]; then
   rkh_doing="scripts/git-hook.app.sh didn't load, as the lines above say"
   # shellcheck source=/dev/null
@@ -90,301 +126,48 @@ if [ -f "$rkh_root/scripts/git-hook.app.sh" ]; then
   [ "$rkh_loaded" = 0 ] || exit 1
   rkh_doing="the hook ended partway"
 fi
+rk_program_told="$rkh_said"
+rk_program_say message-ids ${RK_COMMIT_MESSAGE_IDS[@]+"${RK_COMMIT_MESSAGE_IDS[@]}"}
+rk_program_say line-ids ${RK_COMMIT_LINE_IDS[@]+"${RK_COMMIT_LINE_IDS[@]}"}
+rk_program_say id-examples ${RK_COMMIT_ID_EXAMPLES[@]+"${RK_COMMIT_ID_EXAMPLES[@]}"}
+rk_program_say skip-files ${RK_COMMIT_SKIP_FILES[@]+"${RK_COMMIT_SKIP_FILES[@]}"}
+rk_program_say comment-files ${RK_COMMIT_COMMENT_FILES[@]+"${RK_COMMIT_COMMENT_FILES[@]}"}
+rkh_judges=""
+case "$rkh_hook" in pre-commit | range) ! declare -F rk_commit_line >/dev/null || rkh_judges=1 ;; esac
+[ -z "$rkh_judges" ] || rk_program_say judges-lines
+rk_program_say end
 
-# Refuses a list of the app's that isn't pattern and sentence pairs, or holds a
-# pattern bash can't read, which would match nothing without a word.
-rkh_pairs() {
-  local name="$1" status
-  shift
-  (($# % 2 == 0)) || rkh_unread "$name takes a pattern and then its sentence, each in turn"
-  while (($#)); do
-    status=0
-    # shellcheck disable=SC2319 # the condition's status is the answer: 2
-    [[ "" =~ $1 ]] || status=$?
-    [ "$status" != 2 ] || rkh_unread "$name holds a pattern bash can't read: $1"
-    shift 2
-  done
-}
-rkh_message_ids=(${RK_COMMIT_MESSAGE_IDS[@]+"${RK_COMMIT_MESSAGE_IDS[@]}"})
-rkh_line_ids=(${RK_COMMIT_LINE_IDS[@]+"${RK_COMMIT_LINE_IDS[@]}"})
-rkh_pairs RK_COMMIT_MESSAGE_IDS ${rkh_message_ids[@]+"${rkh_message_ids[@]}"}
-rkh_pairs RK_COMMIT_LINE_IDS ${rkh_line_ids[@]+"${rkh_line_ids[@]}"}
+# --- The program --------------------------------------------------------------
 
-# --- The rules ----------------------------------------------------------------
+rk_program "" "${rkh_scripts%/*}" || rkh_unread "ReleaseKit's program couldn't be started"
+export RK_HOOK_HALF="$rk_program_told" RK_DISCLOSURE_HALF="$rkh_disclosure"
+if [ -z "$rkh_judges" ]; then
+  rkh_ended=1
+  exec "$rk_program_at" git-hook "$rkh_root" "$@"
+fi
 
-# Words that meant something only to the session that wrote them say nothing
-# once merged. Written as patterns, so this file never breaks its own rules.
-rkh_subject='^(feat|fix|docs|style|refactor|perf|test|chore)(\([^()]+\))?: [^ ]'
-rkh_message_phrases=(
-  'PR ?#'
-  'stack(s|ed) on'
-  'in (the prior|the next|a later) PR'
-  'added in PR'
-  '(before|after) PR'
-  'This (commit|change|PR|branch)'
-  'Phase '
-  'v[0-9]+ plan'
-  'pitch line'
-  'per plan (§|v[0-9])'
-)
-rkh_line_phrases=('Phase [0-9]' 'PR ?#[0-9]' 'per plan (v[0-9]|§)' 'v[0-9]+ plan')
-# A tool's name alone is not attribution: a commit may name the program it runs.
-rkh_attribution='[Cc][Oo]-[Aa][Uu][Tt][Hh][Oo][Rr][Ee][Dd]-[Bb][Yy]:|Generated with|noreply@anthropic\.com'
-
-# The run's temporary folder, made only for what reads a diff or a range.
-rkh_temporary() {
-  [ -n "$rkh_tmp" ] || rkh_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-git-hook.XXXXXX")"
-}
-
-rkh_flag() {
-  printf '%s%s\n' "$rkh_prefix" "$1" >&2
-  rkh_bad=1
-}
-
-# TEMPLATE with its first %s as VALUE, in rkh_filled.
-rkh_fill() {
-  rkh_filled="$1"
-  [[ $1 != *%s* ]] || rkh_filled="${1%%'%s'*}$2${1#*'%s'}"
-}
-
-# The app's ids in TEXT, each said AT. Usage: rkh_own message|line TEXT AT
-rkh_own() {
-  local masked="$2" i example ids=()
-  case "$1" in
-    message) ids=(${rkh_message_ids[@]+"${rkh_message_ids[@]}"}) ;;
-    *) ids=(${rkh_line_ids[@]+"${rkh_line_ids[@]}"}) ;;
-  esac
-  ((${#ids[@]})) || return 0
-  for example in ${RK_COMMIT_ID_EXAMPLES[@]+"${RK_COMMIT_ID_EXAMPLES[@]}"}; do
-    masked="${masked//"$example"/ }"
-  done
-  for ((i = 0; i < ${#ids[@]}; i += 2)); do
-    if [[ $masked =~ (^|[^A-Za-z0-9_])(${ids[i]})([^A-Za-z0-9_]|$) ]]; then
-      rkh_fill "${ids[i + 1]}" "${BASH_REMATCH[2]}"
-      rkh_flag "$3$rkh_filled"
-    fi
-  done
-}
-
-# Each way the message in FILE breaks the rules; 1 if any. Comment lines and a
-# verbose commit's diff are skipped, and a subject git writes itself lets the
-# whole message through.
-rkh_message() {
-  local file="$1" LC_ALL=en_US.UTF-8
-  local line re n=0 subject=0 rkh_bad=0 rkh_prefix="commit message: "
-  [ -r "$file" ] || rkh_unread "there's no message to read at $file"
-  while IFS= read -r line || [ -n "$line" ]; do
-    n=$((n + 1))
-    [ "$line" != "# ------------------------ >8 ------------------------" ] || break
-    case "$line" in "#"*) continue ;; esac
-    if [ "$subject" = 0 ]; then
-      [ -n "${line//[[:space:]]/}" ] || continue
-      subject=$n
-      case "$line" in "Merge "* | "fixup! "* | "squash! "* | "amend! "* | "Revert \""* | "Reapply \""*) return 0 ;; esac
-      [ "${#line}" -le 72 ] || rkh_flag "the subject is ${#line} characters; keep it to 72"
-      [[ $line =~ $rkh_subject ]] ||
-        rkh_flag "the subject isn't <type>(<scope>): <description>, with a type of feat, fix, docs, style, refactor, perf, test or chore (the scope is optional)"
-    elif [ "${#line}" -gt 80 ]; then
-      rkh_flag "line $n is ${#line} characters; wrap the body at 80"
-    fi
-    for re in "${rkh_message_phrases[@]}"; do
-      [[ ! $line =~ $re ]] ||
-        rkh_flag "line $n: \"${BASH_REMATCH[0]}\" means nothing once merged; name what changed instead"
-    done
-    [[ ! $line =~ $rkh_attribution ]] || rkh_flag "line $n: no attribution (\"${BASH_REMATCH[0]}\")"
-    rkh_own message "$line" "line $n: "
-  done <"$file"
-  return "$rkh_bad"
-}
-
-# How FILE's added lines are read, in rkh_reading: all, comments or none. The
-# kit's own copy is nothing an app can change.
-rkh_how_read() {
-  local pattern
-  rkh_reading=none
-  case "$1" in *.md | vendor/ReleaseKit/*) return 0 ;; esac
-  for pattern in ${RK_COMMIT_SKIP_FILES[@]+"${RK_COMMIT_SKIP_FILES[@]}"}; do
-    # shellcheck disable=SC2254 # the app's glob
-    case "$1" in $pattern) return 0 ;; esac
-  done
-  rkh_reading=comments
-  for pattern in ${RK_COMMIT_COMMENT_FILES[@]+"${RK_COMMIT_COMMENT_FILES[@]}"}; do
-    # shellcheck disable=SC2254 # the app's glob
-    case "$1" in $pattern) return 0 ;; esac
-  done
-  rkh_reading=all
-}
-
-# Each line the diff `git diff WHAT` adds, held to the rules; sets rkh_bad. The
-# app's globs are matched against the file's path from the repository's root.
-rkh_lines() {
-  # rk_commit_line runs inside this scope and can assign its locals: the one
-  # that keeps it called takes the kit's prefix.
-  local LC_ALL=C record at file last="" text comment re rkh_has_check="" rkh_prefix
-  rkh_bad=0
-  rkh_temporary
-  git -c core.quotePath=false diff -U0 -M --diff-filter=AMRT --no-color --no-ext-diff --no-textconv \
-    --no-relative --src-prefix=a/ --dst-prefix=b/ "$@" >"$rkh_tmp/diff" ||
-    rkh_unread "git couldn't show the lines that are added"
-  # Three lines for each added one: where it is, its text, and its comment
-  # alone, from # (not #{) or //, outside a string, and whole inside /* */.
-  # MEASURED (macOS 26.6): in a UTF-8 locale, awk stops at a byte that isn't it.
-  # A comment is looked for only where an app reads one: the search's time grows
-  # with the square of the line's length.
-  LC_ALL=C awk -v comments="${RK_COMMIT_COMMENT_FILES[*]+yes}" '
-    BEGIN { sq = sprintf("%c", 39) }
-    function comment(t, p,   hash, q, i, c) {
-      if (t ~ /^[ \t]*(\/\*|\*)/) return t
-      hash = p !~ /\.(swift|kt|kts|java|js|mjs|cjs|jsx|ts|tsx|c|h|m|mm|go|rs)$/
-      for (i = 1; i <= length(t); i++) {
-        c = substr(t, i, 1)
-        if (q != "") { if (c == "\\") i++; else if (c == q) q = ""; continue }
-        if (c == "\"" || c == "`" || c == sq) q = c
-        else if (hash && c == "#" && substr(t, i + 1, 1) != "{") return substr(t, i)
-        else if (!hash && substr(t, i, 2) == "//") return substr(t, i)
-      }
-      return ""
-    }
-    /^diff --git / { head = 1; file = ""; next }
-    head && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); sub(/\t$/, "", file); next }
-    /^@@ / {
-      head = 0
-      split($0, f, " ")
-      at = substr(f[3], 2)
-      sub(/,.*/, "", at)
-      at += 0
-      next
-    }
-    head { next }
-    /^\+/ {
-      t = substr($0, 2)
-      printf "%d\t%s\n%s\n%s\n", at, file, t, comments ? comment(t, file) : ""
-      at++
-      next
-    }
-    /^ / { at++ }
-  ' "$rkh_tmp/diff" >"$rkh_tmp/added" || rkh_unread "the lines that are added couldn't be read"
-  if declare -F rk_commit_line >/dev/null; then rkh_has_check=1; fi
-  # On a descriptor of its own, so nothing the app's check runs reads a line.
-  while IFS= read -r -u 4 record && IFS= read -r -u 4 text && IFS= read -r -u 4 comment; do
-    at="${record%%$'\t'*}" file="${record#*$'\t'}"
-    if [ "$file" != "$last" ]; then
-      last="$file"
-      rkh_how_read "$file"
-    fi
-    case "$rkh_reading" in
-      none) continue ;;
-      comments)
-        [ -n "$comment" ] || continue
-        text="$comment" ;;
-    esac
-    rkh_prefix="$file:$at: "
-    for re in "${rkh_line_phrases[@]}"; do
-      [[ ! $text =~ $re ]] ||
-        rkh_flag "\"${BASH_REMATCH[0]}\" means nothing once merged; say what the code holds instead"
-    done
-    # A commit can add tens of thousands of lines: no call where none is needed.
-    ((${#rkh_line_ids[@]} == 0)) || rkh_own line "$text" ""
-    if [ -n "$rkh_has_check" ]; then
-      rkh_doing="the app's own check of a line failed at $file:$at
-  rk_commit_line returns 0, and refuses with rk_commit_refuse"
-      rk_commit_line "$file" "$text" </dev/null 4<&-
-      rkh_doing="the hook ended partway"
-    fi
-  done 4<"$rkh_tmp/added"
-  [ ! -e "$rkh_tmp/refused" ] || rkh_bad=1
-}
-
-# --- The hooks ----------------------------------------------------------------
-
-# Asked so that no answer at all (settings.sh, rk_ask) is never taken for another
-# branch. git exits 1 on no branch.
-# shellcheck disable=SC2329 # rk_ask calls it
-rkh_branch() { git symbolic-ref --quiet --short HEAD || [ "$?" = 1 ]; }
-rkh_on_main() {
-  rk_ask rkh_branch || rkh_unread "git couldn't say which branch this is"
-  [ "$rk_answer" = main ]
-}
-rkh_refuse_main() {
-  rkh_refuse "refused; never commit on main, not even a version bump. main moves only by fast-forwarding to development at a release: commit on a feature branch off development"
-}
-# The refused merge is still open, and no rebase starts until it is aborted.
-rkh_refuse_merge() {
-  rkh_refuse "refused; history stays linear, so nothing is merged. Run git merge --abort, then rebase instead, and bring a branch up only with git merge --ff-only"
-}
-
-# The app's check for private details, or ReleaseKit's own in its own checkout.
-# One that isn't there refuses: a missing file never turns the check off.
-rkh_private() {
-  local check="$rkh_root/scripts/check-disclosure.sh"
-  [ ! "$rkh_scripts" -ef "$rkh_root/scripts" ] || check="$rkh_root/bin/check-disclosure"
-  [ -x "$check" ] ||
-    rkh_refuse "refused; ${check#"$rkh_root"/} isn't here to run, so nothing was checked for private details"
-  # One that asks env for bash is started by this one, which spares env's start.
-  local first=""
-  { IFS= read -r first <"$check"; } 2>/dev/null || true
-  if [ "$first" = '#!/usr/bin/env bash' ]; then "$BASH" "$check" "$@" >&2; else "$check" "$@" >&2; fi ||
-    rkh_refuse "refused by the disclosure audit"
-}
-
-# One group with rkh_done: an arithmetic error in rk_commit_line drops the whole
+# One group with what ends it: an arithmetic error in rk_commit_line drops the whole
 # top-level command, and bash would go on to the next one, which must not pass.
 {
-case "$rkh_hook" in
-  pre-commit)
-    [ "$rkh_main" = allowed ] || ! rkh_on_main || rkh_refuse_main
-    rkh_private --staged
-    # A merge that stopped on a conflict is finished by git commit, which runs
-    # this hook and never pre-merge-commit.
-    ! git rev-parse -q --verify MERGE_HEAD >/dev/null || rkh_refuse_merge
-    rkh_lines --cached
-    [ "$rkh_bad" = 0 ] || rkh_refuse "refused; change the lines above and commit again"
-    ;;
-  commit-msg)
-    rkh_message "$1" || rkh_refuse "refused; reword the message (it's kept in $1) and commit again"
-    rkh_private --message "$1"
-    ;;
-  pre-merge-commit)
-    rkh_refuse_merge
-    ;;
-  pre-push)
-    rkh_private --push "$1"
-    ;;
-  range)
-    # What a landing would publish, never what `git replace` shows here. Only a
-    # commit's id is said: nothing has searched its subject.
-    export GIT_NO_REPLACE_OBJECTS=1
-    cd "$rkh_root"
-    base="$(git rev-parse -q --verify "$1^{commit}")" || rkh_unread "there's no commit $1"
-    tip="$(git rev-parse -q --verify "${2:-HEAD}^{commit}")" || rkh_unread "there's no commit ${2:-HEAD}"
-    git merge-base "$base" "$tip" >/dev/null || rkh_unread "$1 and ${2:-HEAD} share no commit"
-    # Either list may be empty, so each is asked to end in a mark of its own.
-    rk_ask git rev-list --reverse "$base..$tip" || rkh_unread "git couldn't list the commits"
-    commits="$rk_answer"
-    rk_ask git rev-list --merges "$base..$tip" || rkh_unread "git couldn't list the merge commits"
-    merges="$rk_answer"
-    rkh_temporary
-    refused=0
-    for commit in $commits; do
-      short="$(git rev-parse --short "$commit")"
-      if [[ $merges == *"$commit"* ]]; then
-        echo "range: refused; commit $short is a merge commit, and history stays linear" >&2
-        refused=1
-      fi
-      git -c log.showSignature=false log -1 --format=%B "$commit" >"$rkh_tmp/message" ||
-        rkh_unread "git couldn't read commit $short"
-      rkh_message "$rkh_tmp/message" || {
-        echo "range: refused; commit $short breaks the message rules above" >&2
-        refused=1
-      }
-    done
-    rkh_lines "$base...$tip"
-    if [ "$rkh_bad" != 0 ]; then
-      echo "range: refused; lines added since $(git rev-parse --short "$base") break the rules above" >&2
-      refused=1
-    fi
-    [ "$refused" = 0 ] || { rkh_ended=1; exit 1; }
-    ;;
-esac
-rkh_done
+rkh_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-git-hook.XXXXXX")"
+rkh_record="" rkh_text="" rkh_last=""
+# On a descriptor of its own, so nothing the app's check runs reads a line. The
+# program's last line says how the hook ends; without it, this ends partway.
+while IFS= read -r -u 4 rkh_record; do
+  case "$rkh_record" in
+    E*) rkh_last="${rkh_record#E}"; break ;;
+    L*) IFS= read -r -u 4 rkh_text || break ;;
+    *) break ;;
+  esac
+  rkh_at="${rkh_record%%$'\t'*}" rkh_file="${rkh_record#*$'\t'}"
+  rkh_prefix="$rkh_file:${rkh_at#L}: "
+  rkh_doing="the app's own check of a line failed at $rkh_file:${rkh_at#L}
+  rk_commit_line returns 0, and refuses with rk_commit_refuse"
+  rk_commit_line "$rkh_file" "$rkh_text" </dev/null 4<&-
+  rkh_doing="the hook ended partway"
+done 4< <("$rk_program_at" git-hook "$rkh_root" "$@" </dev/null || printf 'E%s\t0\t\n' "$?")
+[ -n "$rkh_last" ] || exit 1
+rkh_status="${rkh_last%%$'\t'*}" rkh_last="${rkh_last#*$'\t'}"
+if [ "${rkh_last%%$'\t'*}" = 1 ] || [ -e "$rkh_tmp/refused" ]; then rkh_refuse "${rkh_last#*$'\t'}"; fi
+rkh_end "$rkh_status"
 }

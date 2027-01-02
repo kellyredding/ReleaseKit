@@ -52,12 +52,9 @@ rkt_snapshot_for_app "$rkt_tmp/snapshot"
 rkt_sandbox_home
 fakebin="$rkt_tmp/fakebin"
 rkt_fakes "$fakebin"
-# The two real tools beside the system's: approval.sh matches words with jq, and
-# the archive is searched for private details with rg.
+# The one real tool beside the system's: approval.sh matches words with jq.
 rkt_jq="$(command -v jq)" || { echo "compat: jq is not installed: brew install jq" >&2; exit 1; }
-rkt_rg="$(command -v rg)" || { echo "compat: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 ln -s "$rkt_jq" "$fakebin/jq"
-ln -s "$rkt_rg" "$fakebin/rg"
 rkt_fake_swift "$fakebin"
 # An xcodebuild that has every component the app's build needs.
 cat >"$fakebin/xcodebuild" <<'EOF'

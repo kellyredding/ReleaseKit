@@ -22,7 +22,7 @@ rkt_ready_key() {
   rkt_ready_entry="release-$({
     printf '%s\n' "$RKT_SNAPSHOT_KEY" "$RKT_SDK_ID"
     builtin umask
-    stat -Lf '%N %z %m' /System/Library/CoreServices/SystemVersion.plist "$(command -v jq)" "$(command -v rg)"
+    stat -Lf '%N %z %m' /System/Library/CoreServices/SystemVersion.plist "$(command -v jq)"
   } | shasum -a 256 | cut -c 1-24)"
 }
 # Whether this tree still goes by that name, worked out again from its files: not once one

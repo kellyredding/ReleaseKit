@@ -21,7 +21,6 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/helpers.sh"
 unset RKT_ANSWERS_AGAIN
 top="$rkt_tmp"
-rg_at="$(command -v rg)" || { echo "answers-spec: ripgrep is not installed: brew install ripgrep" >&2; exit 1; }
 jq_at="$(command -v jq)" || { echo "answers-spec: jq is not installed: brew install jq" >&2; exit 1; }
 
 # --- A small app, and its origin ------------------------------------------------
@@ -29,7 +28,7 @@ jq_at="$(command -v jq)" || { echo "answers-spec: jq is not installed: brew inst
 kept="$top/fixture"
 mkdir -p "$kept/home" "$kept/app/vendor/ReleaseKit" "$kept/app/t/deep/er" "$kept/app/dist" "$kept/app/t/Sample.app/Contents/MacOS" "$kept/app/t/Sample.app/Contents/Helpers"
 (cd "$rkt_root/test/sample-app" && tar -cf - .) | tar -xf - -C "$kept/app"
-(cd "$rkt_root" && tar -cf - scripts bin releasekit.mk) | tar -xf - -C "$kept/app/vendor/ReleaseKit"
+(cd "$rkt_root" && tar -cf - scripts bin releasekit.mk Package.swift Sources) | tar -xf - -C "$kept/app/vendor/ReleaseKit"
 printf 'v0.0.0\n%040d\n' 0 >"$kept/app/vendor/ReleaseKit/VERSION"
 printf 'RK_GATE_VARIABLES = RKT_NARROW\n' >>"$kept/app/Makefile"
 (
@@ -87,7 +86,6 @@ side() {
     printf '%s\n' "$(sed "s|url = .*|url = $rkt_tmp/origin.git|" "$rkt_tmp/app/.git/config")" >"$rkt_tmp/app/.git/config"
     [ -z "$from" ] || cp "$top/at-$from"/answers/* "$rkt_tmp/answers/"
     rkt_fakes "$rkt_tmp/fakebin"
-    ln -s "$rg_at" "$rkt_tmp/fakebin/rg"
     ln -s "$jq_at" "$rkt_tmp/fakebin/jq"
     export PATH="$rkt_tmp/fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$rkt_tmp/home" RKT_TOP="$rkt_tmp"
     # HOME is this side's now, and its rows write the global config there (helpers.sh).
@@ -690,38 +688,39 @@ again "a list of private words in the home folder" 'echo okapi >"$HOME/words.txt
 again "the text searched" 'echo "no animal" >t/searched' "$check"
 echo 0 >"$TMPDIR/gives"
 right "what a function handed on reads" 'echo 2 >"$TMPDIR/gives"' \
-  '(rg() { if [ "$(<"$TMPDIR/gives")" = 0 ]; then command rg "$@"; else return 2; fi; }; export -f rg; '"$check"')'
+  '(cat() { if [ "$(<"$TMPDIR/gives")" = 0 ]; then command cat "$@"; else return 2; fi; }; export -f cat; '"$whole"')'
 echo 0 >"$TMPDIR/gives"
 mkdir "$TMPDIR/own"
-printf '%s\n' '#!/bin/bash' '[ "$(<"$TMPDIR/gives")" = 0 ] || exit 2' 'exec "$RKT_RG" "$@"' >"$TMPDIR/own/rg"
-chmod 755 "$TMPDIR/own/rg"
-right "what a stand-in of a case's own reads, which a script starts" 'echo 2 >"$TMPDIR/gives"' '(PATH="$TMPDIR/own:$PATH"; '"$check"')'
+printf '%s\n' '#!/bin/bash' '[ "$(<"$TMPDIR/gives")" = 0 ] || exit 2' 'exec /bin/cat "$@"' >"$TMPDIR/own/cat"
+chmod 755 "$TMPDIR/own/cat"
+right "what a stand-in of a case's own reads, which a script starts" 'echo 2 >"$TMPDIR/gives"' '(PATH="$TMPDIR/own:$PATH"; '"$whole"')'
+# The whole repository's look keeps an index of its own there.
 mkdir "$TMPDIR/short-lived"
 export TMPDIR="$TMPDIR/short-lived"
-again "the folder for what it makes" 'rmdir "$TMPDIR"' "$check 2>/dev/null"
+again "the folder for what it makes" 'rmdir "$TMPDIR"' "bash scripts/check-disclosure.sh --release 2>/dev/null"
 TMPDIR="${TMPDIR%/short-lived}"
 mkdir "$TMPDIR/shut"
 export TMPDIR="$TMPDIR/shut"
-again "a folder for what it makes that can't be entered" 'chmod 600 "$TMPDIR"' "$check 2>/dev/null"
+again "a folder for what it makes that can't be entered" 'chmod 600 "$TMPDIR"' "bash scripts/check-disclosure.sh --release 2>/dev/null"
 chmod 700 "$TMPDIR"
 TMPDIR="${TMPDIR%/shut}"
 again "the repository's text" 'echo "an okapi" >t/searched' 'bash scripts/check-disclosure.sh --release | grep searched'
 eval "$pack"
 again "an archive's bytes" 'echo okapi >t/deep/er/leaf; eval "$pack"' 'bash scripts/check-disclosure.sh --archive "$TMPDIR/packed.tar.gz"'
-again "the check's own script" 'sed -i "" "s/^echo \"clean\"/echo \"very clean\"/" scripts/check-disclosure.sh' "echo none >t/searched; $check"
+again "the check's own script" 'sed -i "" "s/^rkd_ended=1\$/rkd_ended=1; echo very clean/" scripts/check-disclosure.sh' "echo none >t/searched; $check"
 bash vendor/ReleaseKit/scripts/vendor-check.sh assemble "$PWD" >/dev/null
 # A tool outside this folder, as an installed one is, in two versions.
 mkdir -p "$RKT_OUTSIDE/1" "$RKT_OUTSIDE/2"
-cp "$(realpath "$(type -P rg)")" "$RKT_OUTSIDE/1/rg"
-printf '#!/bin/dash\nexit 2\n' >"$RKT_OUTSIDE/2/rg"
-chmod 755 "$RKT_OUTSIDE/2/rg"
-ln -sfn "$RKT_OUTSIDE/1/rg" "$(type -P rg)"
-again "another version of a tool that a script starts" 'ln -sfn "$RKT_OUTSIDE/2/rg" "$(type -P rg)"' "$check"
-ln -sfn "$RKT_OUTSIDE/1/rg" "$(type -P rg)"
-again "another version of it, in the same place" 'cp -f "$RKT_OUTSIDE/2/rg" "$RKT_OUTSIDE/1/rg"' "$check"
-ln -sfn "$RKT_RG" "$RKT_TOP/fakebin/rg"
-# The rm a script starts, first on its PATH: the check an agent's shell has in front of it is
-# one with the system's, and any other is itself. Each ends in the rm that was found here.
+printf '#!/bin/dash\nexec /bin/cat "$@"\n' >"$RKT_OUTSIDE/1/cat"
+printf '#!/bin/dash\nexit 2\n' >"$RKT_OUTSIDE/2/cat"
+chmod 755 "$RKT_OUTSIDE/1/cat" "$RKT_OUTSIDE/2/cat"
+ln -sfn "$RKT_OUTSIDE/1/cat" "$RKT_TOP/fakebin/cat"
+again "another version of a tool that a script starts" 'ln -sfn "$RKT_OUTSIDE/2/cat" "$RKT_TOP/fakebin/cat"' "$whole"
+ln -sfn "$RKT_OUTSIDE/1/cat" "$RKT_TOP/fakebin/cat"
+again "another version of it, in the same place" 'cp -f "$RKT_OUTSIDE/2/cat" "$RKT_OUTSIDE/1/cat"' "$whole"
+rm -f "${RKT_TOP:?}/fakebin/cat"
+# The rm a script may start, first on its PATH: the check an agent's shell has in front of it
+# is one with the system's, and any other is itself. Each ends in the rm that was found here.
 found_rm="$(readlink "$RKT_TOP/own-rm/rm")"
 checking="$RKT_OUTSIDE/rm-guard/0123456789abcdef0123456789abcdef"
 says_it="# Stand-in for rm, first on PATH for Claude's shell commands (src/utils/shell/rmGuard.ts)."
@@ -730,9 +729,9 @@ printf '#!/bin/sh\n%s\nexec %q "$@"\n' "$says_it" "$found_rm" >"$checking/rm"
 printf '#!/bin/sh\n%s\necho "another rm"\nexec %q "$@"\n' "$says_it" "$found_rm" >"$RKT_OUTSIDE/own/rm"
 chmod 755 "$checking/rm" "$RKT_OUTSIDE/own/rm"
 same "an agent's check in front of rm" 'ln -sfn "$checking/rm" "$RKT_TOP/own-rm/rm"' "$check"
-again "an rm of a case's own, whatever it says it is" 'ln -sfn "$RKT_OUTSIDE/own/rm" "$RKT_TOP/own-rm/rm"' "$check"
+again "an rm of a case's own, whatever it says it is (the same answer)" 'ln -sfn "$RKT_OUTSIDE/own/rm" "$RKT_TOP/own-rm/rm"' "$check"
 ln -sfn "$checking/rm" "$RKT_TOP/own-rm/rm"
-again "another program kept where that check is" 'printf "#!/bin/sh\necho \"another rm\"\nexec %q \"\$@\"\n" "$found_rm" >"$checking/rm"' "$check"
+again "another program kept where that check is (the same answer)" 'printf "#!/bin/sh\necho \"another rm\"\nexec %q \"\$@\"\n" "$found_rm" >"$checking/rm"' "$check"
 ln -sfn "$found_rm" "$RKT_TOP/own-rm/rm"
 echo okapi >"$RKT_OUTSIDE/words"
 ln -sfn "$RKT_OUTSIDE/words" "$HOME/words.txt"
@@ -897,7 +896,7 @@ rows_of() {
   echo "$(($(grep -c -e '^again "' -e '^right "' -e '^same "' -e '^never "' -e '^printf .a f' "$1") + 5 * $(grep -c '^for asked in ' "$1")))"
 }
 awk -v part="$answers_part" '/^# part: / { on = part == "" || $3 == "every" || $3 == part; next } on' "$top/changes" >"$top/changes.taken"
-RKT_OUTSIDE="$top/outside" RKT_RG="$rg_at" side changed answered "" "$top/changes.taken"
+RKT_OUTSIDE="$top/outside" side changed answered "" "$top/changes.taken"
 rows="$(rows_of "$top/changes.taken")"
 rkt_check "every change was made, and every question asked ($rows of them)" \
   eval 'test "$(grep -c "	" "$top/changed.said")" = "$rows" && test "$(tail -n 1 "$top/changed.said")" = "ended with 0"'

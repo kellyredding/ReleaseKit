@@ -85,7 +85,6 @@ printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample
 rkt_assemble
 rkt_committed "a check for private details"
 printf 'nothing-here\n' >"$rkt_tmp/another-list"
-ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
 no_details=(PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" RK_NO_PRIVATE_LIST=1 SAMPLE_TOOL_WORDS="$rkt_tmp/another-list")
 refuses "no list of private words, whatever the environment says" 1 "the check for private details didn't pass, so nothing was tagged or published." \
   env "${no_details[@]}" bin/release --dry-run

@@ -53,6 +53,8 @@ rkv_app="$2"
 rkv_vendor="$rkv_app/vendor/ReleaseKit"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/settings.sh"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/program.sh"
 
 rk_settings_check vendor-check "$rkv_app" || exit 2
 rkv_installer="$(rk_setting installer "$rkv_app")"
@@ -101,7 +103,9 @@ rkv_assemble() {
 }
 
 # The check for private details, whole in one file, as a landing may run it as
-# a lone copy (README.md, "Private details"). Usage: rkv_assemble_disclosure > FILE
+# a lone copy (README.md, "Private details"): it names the very program it starts
+# by the checksum of its sources, and holds program.sh, which finds it.
+# scripts/git-hook knows one by its second line. Usage: rkv_assemble_disclosure KEY > FILE
 rkv_disclosure="scripts/check-disclosure"
 rkv_assemble_disclosure() {
   printf '%s\n' \
@@ -109,11 +113,14 @@ rkv_assemble_disclosure() {
     "# Assembled from $rkv_disclosure.app.sh and ReleaseKit $(rkv_tag)'s" \
     '# disclosure-core.sh (vendor/ReleaseKit/scripts). Edit the first, then run' \
     '# vendor/ReleaseKit/bin/assemble; vendor/ReleaseKit/bin/check refuses any' \
-    '# other edit.'
+    '# other edit.' \
+    "rkd_assembled_key=$1"
   sed '1{/^#!/d;}' "$rkv_app/$rkv_disclosure.app.sh"
-  cat "$rkv_vendor/scripts/disclosure-core.sh"
+  cat "$rkv_vendor/scripts/program.sh" "$rkv_vendor/scripts/disclosure-core.sh"
 }
-rkv_disclosure_assembled() { cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_disclosure.sh"; }
+# Into rkv_key; 1 when a source can't be read.
+rkv_program_key() { rk_ask rk_program_key "$rkv_vendor" && rkv_key="$rk_answer"; }
+rkv_disclosure_assembled() { rkv_program_key && cmp -s <(rkv_assemble_disclosure "$rkv_key") "$rkv_app/$rkv_disclosure.sh"; }
 
 # The app's .githooks/: a file a hook, each a few lines, so what a hook does is
 # the vendored copy's. git is never pointed at the vendored folder instead: on a
@@ -163,7 +170,8 @@ rkv_need_app_half() {
 case "$rkv_mode" in
   assemble)
     if [[ -f "$rkv_app/$rkv_disclosure.app.sh" ]]; then
-      rkv_assemble_disclosure > "$rkv_app/$rkv_disclosure.sh.new"
+      rkv_program_key || { echo "vendor-check: the sources of ReleaseKit's program couldn't be read in vendor/ReleaseKit: vendor again" >&2; exit 1; }
+      rkv_assemble_disclosure "$rkv_key" > "$rkv_app/$rkv_disclosure.sh.new"
       chmod 755 "$rkv_app/$rkv_disclosure.sh.new"
       mv -f "$rkv_app/$rkv_disclosure.sh.new" "$rkv_app/$rkv_disclosure.sh"
       echo "vendor-check: wrote $rkv_disclosure.sh"

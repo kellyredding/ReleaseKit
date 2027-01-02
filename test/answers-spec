@@ -641,7 +641,9 @@ sed -i '' 's/^rkgr_core_why() { echo changed; return 0;/rkgr_core_why() {/' vend
 again "the Makefile" 'printf "%s\n" "install-test: gone" >>Makefile' 'make --no-print-directory -n install-test >/dev/null 2>&1'
 printf '%s\n' "$plain" >Makefile
 # What it makes says not to make itself, or make would again for as long as the .sh is newer.
-again "what make would make the Makefile from" 'printf "%s\n" "Makefile: ;" "install-test: gone" >Makefile.sh; touch -t 203001010000 Makefile.sh' \
+# The Makefile is given an old time: MEASURED (GNU Make 3.81), make takes one it makes in the
+# second the last was written for that one.
+again "what make would make the Makefile from" 'touch -t 200001010000 Makefile; printf "%s\n" "Makefile: ;" "install-test: gone" >Makefile.sh; touch -t 203001010000 Makefile.sh' \
   'make --no-print-directory -n install-test >/dev/null 2>&1'
 rm -f Makefile.sh
 printf '%s\n' "$plain" >Makefile

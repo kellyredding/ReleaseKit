@@ -171,10 +171,15 @@ rkt_check "a branch other than main: the refusal, saying what to do, is the last
 tip_never_said NOT_ON_MAIN "releases are made from main (currently on elsewhere)."
 rkt_git -C "$app" switch -q main
 
+# Git's own settings hide the file here. Let by, it would have the release run a full check
+# whose record it could never find, as no gate is recorded for such a tree.
 : >"$app/untracked"
-refuses "a working tree with changes" 1 "bin/release: the working tree has changes. Commit them, then release again." \
-  env "$(tip_env DIRTY_TREE)" bin/release --dry-run
+git_settings="$(<"$app/.git/config")"
+printf '[status]\n\tshowUntrackedFiles = no\n' >>"$app/.git/config"
+refuses "a working tree with changes, a file git doesn't have and doesn't show" 1 \
+  "bin/release: the working tree has changes. Commit them, then release again." env "$(tip_env DIRTY_TREE)" bin/release --dry-run
 tip_never_said DIRTY_TREE "bin/release: the working tree has changes."
+printf '%s\n' "$git_settings" >"$app/.git/config"
 rm -f "${app:?}/untracked"
 
 rkt_git -C "$app" commit -q --allow-empty -m "unpushed"

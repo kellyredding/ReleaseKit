@@ -1284,7 +1284,8 @@ says how in its README commit.
   --porcelain`, as a gate's record is, so a build that rewrites a tracked file
   with its own bytes passes, and one that leaves a new file git doesn't ignore
   doesn't. Both name `--untracked-files=normal`, or a person's
-  `status.showUntrackedFiles=no` would hide that file. A `--local`
+  `status.showUntrackedFiles=no` would hide that file. `bin/release` names it too, or
+  it would run a full check whose record no such tree ever gets. A `--local`
   package to be signed with the release identity is held to it as a release is,
   or an approval is spent on a build marked otherwise. One that began with changes
   isn't: `APP update --local` installs work in progress that way, and a pinned

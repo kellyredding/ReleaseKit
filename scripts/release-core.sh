@@ -270,9 +270,10 @@ rkr_main="${RK_RELEASE_BRANCH:-main}"
 rkr_branch="$(git rev-parse --abbrev-ref HEAD)"
 [[ "$rkr_branch" == "$rkr_main" ]] \
   || rk_die "releases are made from $rkr_main (currently on $rkr_branch). Merge into $rkr_main, then release from it."
-# What git says isn't the commit's, into rk_answer.
+# What git says isn't the commit's, into rk_answer. Untracked files are asked for by name, as
+# a gate's record does: git's settings may hide them, and no check would then ever be on record.
 rkr_tree_changes() {
-  rk_ask git status --porcelain || rk_die "git couldn't say whether the working tree has changes, so nothing was tagged or published."
+  rk_ask git status --porcelain --untracked-files=normal || rk_die "git couldn't say whether the working tree has changes, so nothing was tagged or published."
 }
 rkr_tree_changes
 # shellcheck disable=SC2031 # set in this shell, by the line above

@@ -133,7 +133,7 @@ rkgr_option_why() {
 # counts one. Without it, its place can't be told. RK_GATE_GIVEN, which
 # releasekit.mk hands on, names the variables where full-check took MAKEFLAGS off.
 rkgr_make_why() {
-  local rkgr_level="${MAKELEVEL:-}" rkgr_pid="$PPID" rkgr_found=0 rkgr_comm="" rkgr_args="" rkgr_why rkgr_words=() rkgr_said
+  local rkgr_level="${MAKELEVEL:-}" rkgr_pid="$PPID" rkgr_pid_up rkgr_found=0 rkgr_comm="" rkgr_args="" rkgr_why rkgr_words=() rkgr_said
   read -r -a rkgr_words <<<"${MAKEFLAGS:-}"
   rkgr_ask rkgr_words_why FLAGS ${rkgr_words[@]+"${rkgr_words[@]}"}
   rkgr_why="$rkgr_said"
@@ -141,15 +141,20 @@ rkgr_make_why() {
   [[ -z "$rkgr_why" ]] || { echo "$rkgr_why"; return 0; }
   [[ "$rkgr_level" =~ ^[1-9][0-9]*$ ]] || { echo "the make that ran it couldn't be found"; return 0; }
   while (( rkgr_found < rkgr_level )); do
-    if ! [[ "$rkgr_pid" =~ ^[0-9]+$ ]] || (( rkgr_pid <= 1 )) || ! rkgr_comm="$(ps -ww -o comm= -p "$rkgr_pid" 2>/dev/null)"; then
+    # Its parent and its program in one asking, the program last, where ps never cuts it.
+    if ! [[ "$rkgr_pid" =~ ^[0-9]+$ ]] || (( rkgr_pid <= 1 )) || ! rkgr_comm="$(ps -ww -o ppid=,comm= -p "$rkgr_pid" 2>/dev/null)"; then
       echo "the make that ran it couldn't be found"
       return 0
     fi
+    # Less the blanks ps lines the numbers up with.
+    rkgr_comm="${rkgr_comm#"${rkgr_comm%%[! ]*}"}"
+    rkgr_pid_up="${rkgr_comm%% *}"
+    rkgr_comm="${rkgr_comm#* }"
     case "${rkgr_comm##*/}" in
       make|gmake|gnumake) rkgr_found=$(( rkgr_found + 1 )) ;;
     esac
     (( rkgr_found == rkgr_level )) && break
-    rkgr_pid="$(ps -o ppid= -p "$rkgr_pid" 2>/dev/null | tr -d ' ')" || rkgr_pid=""
+    rkgr_pid="$rkgr_pid_up"
   done
   if ! rkgr_args="$(ps -ww -o args= -p "$rkgr_pid" 2>/dev/null)" || [[ -z "$rkgr_args" ]]; then
     echo "the make that ran it couldn't be found"

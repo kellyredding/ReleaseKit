@@ -26,7 +26,7 @@ public struct Command {
                 .run(Array(arguments.dropFirst()))
         },
         Command(name: "approval") { arguments, world in say(Approval.run(arguments, world, terminal: Approval.terminal)) },
-    ]
+    ] + runners
 
     /// The program itself. Usage: the words it was started with, its own name first
     public static func main(_ words: [String]) -> Int32 {

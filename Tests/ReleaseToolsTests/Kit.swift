@@ -35,6 +35,9 @@ class KitTestCase: ToolsTestCase {
             utimes("\(root)/Package.swift", [timeval(tv_sec: 1, tv_usec: 0), timeval(tv_sec: 1, tv_usec: 0)])
         }
         XCTAssertEqual(link("\(root)/Package.swift", "\(store)/at\(root)/Package.swift"), 0, "the kit's Package.swift couldn't be linked to")
+        // Each source has its own time, whatever that is.
+        unlink("\(store)/at\(root)/times")
+        try manager.createSymbolicLink(atPath: "\(store)/at\(root)/times", withDestinationPath: root)
         return store
     }
 

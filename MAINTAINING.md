@@ -141,9 +141,14 @@ What an app writes stays bash: one bash reads it and hands the program what it s
   time to the moment before they were last summed, by bash's own `-nt`, and is
   strict, so a source of the same second is summed again. Files put in their place may
   be older than that (a vendored copy is as old as its commit), so it also holds
-  `Package.swift` to a link to the one it read, by `-ef`. A change to any file in
-  `rk_program_key`'s list makes another program, so a file that the program or its
-  build comes to read goes in that list, and in the one beside it that is looked at
+  `Package.swift` to a link to the one it read, by `-ef`. And each is held to the time
+  it had as it was read, on a copy of it in the store: MEASURED (macOS 26.6), `rsync -a`
+  and `cp -p` over a checkout change a file and leave it, and its folder, as old as
+  where they came from, where git, `bin/vendor`, `ditto`, `tar` and `unzip` leave a new
+  time or another `Package.swift`. Content that changes in a file whose time doesn't is
+  never seen. All of it takes some 4 ms (MEASURED, bash 3.2 and 5.3). A change to any
+  file in `rk_program_key`'s list makes another program, so a file that the program or
+  its build comes to read goes in that list, and in the one beside it that is looked at
   for a newer one.
 
 ## Running the checks

@@ -6,7 +6,7 @@
 #
 # With a KEY, its sources have to come to that. With ROOT, what they come to is
 # kept in STORE/atROOT/key, as of the moment before they were read, beside a link to
-# ROOT's Package.swift.
+# ROOT's Package.swift and, in times, each file with the time it had then.
 #
 # Usage: program-build STORE KEY [ROOT]
 set -euo pipefail
@@ -36,6 +36,14 @@ mkdir -m 700 "$rkpb_work"
 : >"$rkpb_work/began"
 # Where ROOT is on another disk there is no link, and each start asks again.
 [ -z "$rkpb_root" ] || ln "$rkpb_root/Package.swift" "$rkpb_work/Package.swift" 2>/dev/null || :
+# Each one's time as it is read, held by a copy. Not cp -p's, which a locked file's flag
+# would keep from ever being removed.
+if [ -n "$rkpb_root" ]; then
+  mkdir "$rkpb_work/times"
+  COPYFILE_DISABLE=1 /usr/bin/tar -cLf - --format pax --no-xattrs --no-acls --no-fflags -C "$rkpb_root" Package.swift Sources bin scripts 2>/dev/null \
+    | /usr/bin/tar -xf - -C "$rkpb_work/times" 2>/dev/null || :
+  chmod -R u+rwX "$rkpb_work/times"
+fi
 rkpb_key="$(rk_program_key "$rkpb_kit")" || rkpb_die "its program's sources in $rkpb_kit couldn't be read"
 [ -z "$rkpb_wanted" ] || [ "$rkpb_key" = "$rkpb_wanted" ] || rkpb_die "its program's sources in $rkpb_kit changed as they were read"
 
@@ -60,7 +68,9 @@ if [ -n "$rkpb_root" ]; then
   printf '%s\n' "$rkpb_key" >"$rkpb_work/key"
   touch -r "$rkpb_work/began" "$rkpb_work/key"
   # The key first: an old one beside the new link would pass for these sources'.
+  rm -rf "${rkpb_store:?}/at${rkpb_root:?}/times"
   mv -f "$rkpb_work/key" "$rkpb_store/at$rkpb_root/key"
+  mv "$rkpb_work/times" "$rkpb_store/at$rkpb_root/times"
   [ ! -e "$rkpb_work/Package.swift" ] || mv -f "$rkpb_work/Package.swift" "$rkpb_store/at$rkpb_root/Package.swift"
 fi
 rk_done

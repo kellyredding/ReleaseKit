@@ -28,9 +28,10 @@ final class ProgramStartTests: KitTestCase {
         try age(path, days: days)
     }
     private func age(_ path: String, days: Int) throws {
-        let then = [timeval(tv_sec: time(nil) - days * 86400, tv_usec: 0), timeval(tv_sec: time(nil) - days * 86400, tv_usec: 0)]
-        for entry in try Files.tree("\(folder)/\(path)").map(\.path) + ["."] { XCTAssertEqual(utimes("\(folder)/\(path)/\(entry)", then), 0) }
+        let then = timeval(tv_sec: began - days * 86400, tv_usec: 0), whole = "\(folder)/\(path)"
+        for entry in Files.isFolder(whole) ? try Files.tree(whole).map({ "\(whole)/\($0.path)" }) + [whole] : [whole] { XCTAssertEqual(utimes(entry, [then, then]), 0) }
     }
+    private let began = time(nil)
     private func starts(_ path: String, name: String = "run") throws -> pid_t {
         try start(["/bin/bash", "-c", ". \"$1/scripts/program.sh\"; rk_program '' \"$1\" && \"$rk_program_at\"", "_", "\(folder)/\(path)"], name: name, ["RK_PROGRAM_STORE": store, "PATH": "\(folder)/tools:\(Repo.path)"])
     }
@@ -67,6 +68,36 @@ final class ProgramStartTests: KitTestCase {
         // One edited where it is.
         try write("\(folder)/newer/Sources/ReleaseTools/one.swift", "the third")
         XCTAssertEqual(try says("newer"), "the third")
+    }
+
+    /// A checkout copied over another by what keeps each file's time, and each folder's: what was read there is as old as
+    /// it was where it came from, in the very file that was there or in another.
+    func testSourcesCopiedOverOthers() throws {
+        try kit("kit", "the first", days: 3)
+        XCTAssertEqual(try says("kit"), "the first")
+        for (days, words) in [(2, ["/bin/cp", "-pR"]), (1, ["/usr/bin/rsync", "-a"])] {
+            // Every other file is as it is there, by its time as well.
+            let text = "by \(words[0])", changed = "Sources/ReleaseTools/one.swift"
+            try kit("from", text, days: 3)
+            try age("from/\(changed)", days: days)
+            XCTAssertEqual(Programs.run(words[0], [words[1], "\(folder)/from/", "\(folder)/kit/"])?.status, 0)
+            for (path, days) in [("Package.swift", 3), ("Sources/ReleaseTools", 3), (changed, days)] {
+                var about = stat()
+                stat("\(folder)/kit/\(path)", &about)
+                XCTAssertEqual(about.st_mtimespec.tv_sec, began - days * 86400, "\(path) by \(words[0])")
+            }
+            XCTAssertEqual(try says("kit"), text)
+            XCTAssertEqual(try says("kit"), text)
+        }
+        XCTAssertEqual(read("builds"), "kit\nkit\nkit\n", "once for each")
+        // Nor does one that can't be written, or removed, stand in the way of the next.
+        XCTAssertEqual(chflags("\(folder)/kit/Sources/ReleaseTools/one.swift", UInt32(UF_IMMUTABLE)), 0)
+        chmod("\(folder)/kit/Sources/ReleaseTools", 0o555)
+        try write("\(folder)/kit/Package.swift", "another")
+        XCTAssertEqual(try says("kit"), "by /usr/bin/rsync")
+        XCTAssertEqual(chflags("\(folder)/kit/Sources/ReleaseTools/one.swift", 0), 0)
+        chmod("\(folder)/kit/Sources/ReleaseTools", 0o755)
+        XCTAssertEqual(try says("kit"), "by /usr/bin/rsync")
     }
 
     /// A lockf ended by itself lets the next build in while its own goes on, and neither's program is the other's.

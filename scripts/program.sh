@@ -75,7 +75,7 @@ rk_program_there() {
 # is kept by ROOT's own path, and holds while they are the same files and none is newer.
 # Usage: rk_program KEY ROOT...
 rk_program() {
-  local rkpg_key="$1" rkpg_file rkpg_kept rkpg_root
+  local rkpg_key="$1" rkpg_file rkpg_kept rkpg_root rkpg_times
   shift
   rk_program_at=""
   rk_program_find_store || { echo "ReleaseKit: this account's home folder couldn't be found, so its program can't be" >&2; return 1; }
@@ -98,11 +98,14 @@ rk_program() {
     # as their commit, and another checkout moved there has its own. So the very
     # Package.swift that was read has to be there still, held by a link to it.
     [ "${rkpg_kept%/*}/Package.swift" -ef "$1/Package.swift" ] || rkpg_key=""
-    # A folder is newer once a file of it is added, taken away or put in another's place.
-    for rkpg_file in "$1/Package.swift" "$1/Sources/ReleaseTools"{,/*,/*/*} "$1/Sources/releasekit"{,/*} \
-      "$1/bin/clean-env" "$1/scripts/"{ended.sh,program-build,program.sh}; do
-      [ "$rkpg_kept" -nt "$rkpg_file" ] || { rkpg_key=""; break; }
-    done
+    # A folder is newer once a file of it is added, taken away or put in another's place,
+    # but for a copy that keeps its times (MEASURED: rsync -a, cp -p), as old as it was
+    # elsewhere: so each has the very time it was read with too.
+    rkpg_times="${rkpg_kept%/*}/times"
+    (CDPATH='' cd -- "$1" || exit 1
+      for rkpg_file in Package.swift Sources/ReleaseTools{,/*,/*/*} Sources/releasekit{,/*} bin/clean-env scripts/{ended.sh,program-build,program.sh}; do
+        [[ "$rkpg_kept" -nt $rkpg_file && ! $rkpg_file -nt $rkpg_times/$rkpg_file && ! $rkpg_file -ot $rkpg_times/$rkpg_file ]] || exit 1
+      done) 2>/dev/null || rkpg_key=""
     if ! rk_program_there "$rkpg_key"; then
       "$BASH" "$1/scripts/program-build" "$rk_program_store" "" "$1" || return 1
       { IFS= read -r rkpg_key <"$rkpg_kept"; } 2>/dev/null || rkpg_key=""

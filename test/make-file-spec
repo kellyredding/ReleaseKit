@@ -124,22 +124,35 @@ failed() { [ "$rkt_status" != 0 ] || { echo "        it passed" >&2; sed 's/^/  
 said_alone() { [ "$(<"$rkt_tmp/out")" = "$1" ] || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
 
 part_given() {
-makes --version
-rkt_check "macOS's make is 3.81" rkt_says "GNU Make 3.81"
-
 echo "the shells it starts"
 
 # macOS's sh is bash, which SHELLOPTS has say what it runs, and PS4 by its name.
-makefile top 'first:;@echo "first ran" && true'
-traced=(SHELLOPTS=xtrace 'PS4=+[$0] ')
-# env's, since bash lets nothing set SHELLOPTS by export.
-traced_makes() { rkt_run "$app" env "${traced[@]}" "$make_bin" -j4 "$@"; }
-traced_makes first
+makefile top 'first:;@echo "first ran, make $(MAKE_VERSION)" && true'
+# make with both in its environment, and no env started to put them there: bash
+# takes no value for SHELLOPTS, but exports it once told to, and set -x adds to it.
+# shellcheck disable=SC2329 # run by rkt_run
+traced_make() { set +euo pipefail; export SHELLOPTS PS4='+[$0] '; set -x; exec "$make_bin" -j4 "$@"; }
+rkt_run "$app" traced_make first
+rkt_check "macOS's make is 3.81" rkt_says "first ran, make 3.81"
 rkt_check "a recipe that needs a shell: its /bin/sh seen" eval 'ended 0 && rkt_says "+[/bin/sh] echo"'
-for goal in first scripts-lint; do
-  traced_makes -n "$goal"
-  rkt_check "make -n $goal: none, to read the Makefile" eval 'ended 0 && rkt_not_says "[/bin/sh]"'
-done
+ran="$(<"$rkt_tmp/out")"
+# Whether that make traced no shell but its recipe's.
+# shellcheck disable=SC2329 # run by rkt_check
+only_the_recipe_traced() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "+[/bin/sh] echo 'first ran, make 3.81'" | "+[/bin/sh] true") ;;
+      *"[/bin/sh]"*) echo "        to read the Makefile for first: $line" >&2; return 1 ;;
+    esac
+  done <<<"$ran"
+}
+# -n for both goals at once: make reads the Makefile once whatever they are. With
+# scripts-lint among them it takes the way of a goal that lints, and the run above
+# the way of one that doesn't.
+rkt_run "$app" traced_make -n first scripts-lint
+rkt_check "make -n first: none, to read the Makefile" eval 'ended 0 && rkt_not_says "[/bin/sh]" && only_the_recipe_traced'
+rkt_check "make -n scripts-lint: none, to read the Makefile" eval 'ended 0 && rkt_not_says "[/bin/sh]"'
 
 echo "the test marker and the sign-in"
 start_read
@@ -147,24 +160,49 @@ start_read
 lent='!HOME='"'$rkt_tmp/real home'"' gh auth git-credential'
 # All three helpers, as git lists them: the emptying, gh's, and what says to sign in.
 all_lent=$'\n'"$lent"$'\n''!f() { [ "$1" = store ] || echo "GitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login" >&2; }; f'
+# One make in each place asks all four, each in a shell of its own under the
+# recipe's, and says each one's status after it.
+config='git config --get-all credential.https://github.com.helper'
+asked='first:;@echo "marked: $$RK_SANDBOX"; $(MAKE) -s below; echo "ended $$?"'
+asked+="; (\$(GH_GIT) $config); echo \"ended \$\$?\""
+asked+='; ($(GH_GIT) $(RK_CLEAN_ENV) /usr/bin/env | { n=0; while IFS= read -r line; do case "$$line" in (*gh?auth?git-credential*) n=$$((n + 1)) ;; esac; done; echo "$$n"; }); echo "ended $$?"'
+asked+="; (export RKT_SIGNED_OUT=1; \$(GH_GIT) $config); echo \"ended \$\$?\""
+# The N-th answer in whole, what that make said, into $rkt_tmp/out and rkt_status,
+# which is make's own where it failed. Usage: answer N
+answer() {
+  local line said="" n=0
+  rkt_status=99
+  while IFS= read -r line; do
+    case "$line" in
+      "ended "*)
+        n=$((n + 1))
+        [ "$n" != "$1" ] || { rkt_status="${line#ended }"; break; }
+        said="" ;;
+      *) said+="$line"$'\n' ;;
+    esac
+  done <<<"$whole"
+  printf '%s' "$said" >"$rkt_tmp/out"
+  [ "$made" = 0 ] || rkt_status="$made"
+}
 for place in top middle end; do
-  makefile "$place" 'first:;@echo "marked: $$RK_SANDBOX"; $(MAKE) -s below' 'below:;@echo "below: $$RK_SANDBOX"' \
-    'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper' \
-    'built:;@$(GH_GIT) $(RK_CLEAN_ENV) /usr/bin/env | /usr/bin/grep -c gh.auth.git-credential'
-  makes RK_SANDBOX=0 -s
+  makefile "$place" "$asked" 'below:;@/usr/bin/printenv RK_SANDBOX'
+  makes RK_SANDBOX=0 GH_GIT= RK_REAL_HOME="$rkt_tmp/real home" -s
+  whole="$(<"$rkt_tmp/out")" made="$rkt_status"
+  answer 1
   rkt_check "$place: the app's own first target, marked a test, and so is a make it starts, whatever the shell says" \
-    eval 'ended 0 && said_alone "marked: 1"$'"'"'\n'"'"'"below: 1"'
-  makes GH_GIT= RK_REAL_HOME="$rkt_tmp/real home" -s signed
+    eval 'ended 0 && said_alone "marked: 1"$'"'"'\n'"'"'"1"'
+  answer 2
   rkt_check "$place: GH_GIT lends gh's sign-in, and the shell's own GH_GIT never replaces it" \
     eval 'ended 0 && said_alone "$all_lent"'
-  makes RK_REAL_HOME="$rkt_tmp/real home" -s built
+  answer 3
   rkt_check "$place: ...through RK_CLEAN_ENV too" eval 'ended 0 && said_alone 1'
-  makes RK_REAL_HOME="$rkt_tmp/real home" RKT_SIGNED_OUT=1 -s signed
+  answer 4
   rkt_check "$place: ...signed out, the command runs, lent the same, and it says so" \
     eval 'ended 0 && rkt_says "make: gh isn'"'"'t signed in, so this goes on with no GitHub sign-in" && rkt_says "$lent"'
 done
 printf '%s\n' 'include ../vendor/ReleaseKit/releasekit.mk' \
   'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper; echo "marked: $$RK_SANDBOX"' >"$app/Example App/Makefile"
+start_read "$app/Example App"
 rkt_run "$app/Example App" make_in RK_REAL_HOME="$rkt_tmp/real home" -- -s signed
 rkt_check "a folder below, its own include: both there too" eval 'ended 0 && rkt_says "$lent" && rkt_says "marked: 1"'
 }

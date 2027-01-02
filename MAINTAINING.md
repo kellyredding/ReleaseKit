@@ -776,8 +776,8 @@ says how in its README commit.
 - Each job is forked with job control on (`set -m`) for that fork alone, which
   makes it a process group holding everything it starts (MEASURED, `/bin/bash`
   3.2 and bash 5.3, a background subshell and a sleep it started alike), so a
-  stop's `TERM` and `KILL` to the group reach them all. Left on, every
-  poll's `sleep` would be a group of its own too. The forked job's shell keeps
+  stop's `TERM` and `KILL` to the group reach them all. Left on, all else the
+  runner starts would be a group of its own too. The forked job's shell keeps
   the flag on (MEASURED, `/bin/bash` 3.2 and bash 5.3), so `rk_sbs_run` turns
   it off first: otherwise a run nested in the job takes it for the caller's
   own, leaves job control on, and each command the job runs after it lands in
@@ -790,6 +790,21 @@ says how in its README commit.
   2000 forks beside 48 CPU burners): so the fork's stderr is `/dev/null`, the
   job's own handed back through fd 9, and only while the caller holds no fd 9,
   whose jobs would otherwise lose it.
+- While two or more jobs run, one perl looks at them, not the runner's shell, which
+  reads its pipe and looks only at a line. A `sleep` for each look was 2 to 3
+  programs a second in every loop that waits, and the shell looking ten times a
+  second instead cost it twice the processor time the sleeps had (MEASURED, 30 s
+  on 8 jobs and on 30). The perl has the jobs' numbers alone, which can be
+  another's as soon as a job ends, so the shell looks once a second all the same,
+  by each job's status file. It ends by itself and is never signalled: its number
+  could be another's too. The shell's `read` has no `-t`: MEASURED (`/bin/bash` 3.2
+  and bash 5.3), its alarm goes off inside a trap that runs during it, so a Ctrl-C's
+  stop was cut short and its jobs ran on; and bash 5.3 collected no finished job
+  during one, so that `kill 0` still found it. A perl that ends gives the end of the
+  file, at once, and sleeps take its place. The runner's trap
+  leaves its pipe open, as it can run during the `read`: MEASURED (`/bin/bash` 3.2,
+  a trap that closed it, then read a file in a loop), bash said on stderr that the
+  descriptor was bad.
 - On an interrupt the runner stops every job with no second signal cutting
   the stop short, puts the caller's traps back, and then, with no trap of the
   caller's for that signal, sends it to its own shell, so the caller ends by

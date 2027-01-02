@@ -11,7 +11,8 @@
 # job's group noted twice, a nested run started as late as can be, who sends each
 # TERM and KILL of a stop, in what order and after how short a wait, nested runs'
 # jobs and all, a TERM during a failure's stop, the last job waited for with its
-# own status kept,
+# own status kept, one program that watches the jobs in place of a sleep for each
+# look, gone with the run, and the sleeps again where it can't serve,
 # bash's own lines from a job's fork kept off stderr while real
 # errors still reach it, the refusals, and the script run from an app's
 # vendor/ReleaseKit/.
@@ -67,6 +68,36 @@ rkt_has_lines() { [ "$(wc -l <"$1" | tr -d ' ')" -ge "$2" ]; }
 # runs traced.
 [ -z "${RKT_FD9:-}" ] || exec 9>>"$RKT_FD9"
 [ -z "${RKT_XTRACE:-}" ] || set -x
+# With RKT_WATCH, each sleep of the runner's own is noted in the case's sleeps, and
+# each watcher it starts in watcher. RKT_WATCH says which watcher it has: real, the
+# runner's own; quiet, that one with its line each second only every 150 s; strangers,
+# one given the last job's number for each; ends,
+# one that ends at once; none, as the caller holds every descriptor it might take.
+if [ -n "${RKT_WATCH:-}" ]; then
+  sleep() {
+    case "${FUNCNAME[1]-}" in rk_*) echo "$1" >>"$RKT_CASE/sleeps" ;; esac
+    command sleep "$@"
+  }
+  rkt_watcher="$(declare -f rk_sbs_watcher)"
+  if [ "$RKT_WATCH" = quiet ]; then
+    case "$rkt_watcher" in *"% 10 == 0"*) rkt_watcher="${rkt_watcher/"% 10 == 0"/% 1500 == 0}" ;; *) exit 98 ;; esac
+  fi
+  eval "rkt_$rkt_watcher"
+  rk_sbs_watcher() {
+    rkt_record "$RKT_CASE/watcher" "$(exec /bin/dash -c 'echo "$PPID"')"
+    case "$RKT_WATCH" in strangers) rk_sbs_pids=("${rk_sbs_pids[1]}" "${rk_sbs_pids[1]}") ;; ends) exit 0 ;; esac
+    rkt_rk_sbs_watcher
+  }
+  if [ "$RKT_WATCH" = none ]; then
+    for rkt_fd in 190 191 192 193 194 195 196 197 198 199; do eval "exec $rkt_fd>>\"\$RKT_CASE/held-open\""; done
+  fi
+fi
+# Whether the process PID holds its output and not fd 9. Usage: rkt_let_go PID
+rkt_let_go() {
+  local open
+  open=$'\n'"$(/usr/sbin/lsof -nP -w -a -p "$1" -d 1,9 -F f 2>/dev/null)"$'\n' || true
+  [[ "$open" == *$'\n'f1$'\n'* && "$open" != *$'\n'f9$'\n'* ]]
+}
 # With RKT_HELD, a job's name: that job's shell, its status written, becomes a
 # sleep that only a signal ends. rkt_release lets the job end and waits for that,
 # at RKT_HELD_AT: as the runner's stop starts, or at its first TERM.
@@ -156,6 +187,7 @@ err_says() {
     return 1
   }
 }
+err_empty() { [ ! -s "$rkt_tmp/err" ] || { sed 's/^/        /' "$rkt_tmp/err" >&2; return 1; }; }
 result_is() { test "$(head -1 "$RKT_CASE/result")" = "$1"; }
 # The line number in the output of the first line holding TEXT.
 line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
@@ -363,6 +395,103 @@ exit 143'
   sbs_run "$RKT_CASE/logs" last quick
   rkt_check "$v, the last job failing: its own status in its line" \
     eval 'grep -qx "    last FAILED in [0-9]* s (exit 143)" "$rkt_tmp/out" && result_is "status=1 failed=last stopped="'
+
+  # --- The wait -----------------------------------------------------------------
+  # A wait of some three seconds, which was a sleep for each look at the jobs. One
+  # is let pass: the last two can end at once, and the watcher with them.
+  sbs_case watched
+  : >"$RKT_CASE/sleeps"
+  for name in a b; do job "$name" 'sleep 3'; done
+  job c 'rkt_await "the watcher" test -s "$RKT_CASE/watcher"
+rkt_await "the watcher to let go of the fd 9 of the caller" rkt_let_go "$(cat "$RKT_CASE/watcher")"'
+  RKT_WATCH=real RKT_FD9="$RKT_CASE/nine" sbs_run "$RKT_CASE/logs" a b c
+  rkt_check "$v, while it waits: no sleep for each look, and one watcher" \
+    eval 'test "$rkt_status" = 0 -a "$(grep -c . "$RKT_CASE/sleeps" || true)" -le 1 -a "$(grep -c . "$RKT_CASE/watcher")" = 1'
+  rkt_check "$v, while it waits: the watcher holds nothing of the caller's" grep -qx '    c passed in [0-9]* s' "$rkt_tmp/out"
+  watcher_gone() { test -s "$RKT_CASE/watcher" && ! kill -0 "$(cat "$RKT_CASE/watcher")" 2>/dev/null; }
+  rkt_check "$v, after the run: its watcher gone" rkt_await watcher_gone
+
+  # A job whose whole group is killed writes no status.
+  sbs_case killed
+  job dies 'kill -KILL 0'
+  job other 'rkt_await "the killed job'\''s line" grep -q "dies FAILED" "$RKT_OUT"'
+  sbs_run "$RKT_CASE/logs" other dies
+  rkt_check "$v, a job ended by KILL: its line comes while the other runs" \
+    eval 'grep -qx "    dies FAILED in [0-9]* s (exit 137)" "$rkt_tmp/out" && result_is "status=1 failed=dies stopped="'
+
+  # Each end is the watcher's to see: without its line each second, the line of one
+  # it missed comes too late for the job that waits for it.
+  sbs_case seen
+  job first 'true'
+  before=first
+  for name in second third fourth y z; do
+    job "$name" "rkt_await 'the line of $before' grep -q '$before passed' \"\$RKT_OUT\""
+    case "$name" in y | z) ;; *) before="$name" ;; esac
+  done
+  RKT_WATCH=quiet sbs_run "$RKT_CASE/logs" first second third fourth y z
+  rkt_check "$v, each job's end: seen by the watcher as it comes" test "$rkt_status" = 0
+
+  # The quick job's number is another process's by the time the watcher asks: here,
+  # the other job's. Its line comes all the same, by its status, at the watcher's
+  # line each second, without which the other waits for it in vain.
+  sbs_case taken-number
+  job quick 'true'
+  for name in a b; do job "$name" 'rkt_await "the quick one'\''s line" grep -q "quick passed" "$RKT_OUT"'; done
+  RKT_WATCH=strangers sbs_run "$RKT_CASE/logs" a b quick
+  rkt_check "$v, a job's number taken by another process: its line still comes" test "$rkt_status" = 0
+
+  # Without a watcher, each look waits by a sleep, and nothing is said of it.
+  for watch in ends none; do
+    sbs_case "unwatched-$watch"
+    : >"$RKT_CASE/sleeps"
+    job a 'sleep 1
+if [ "$RKT_WATCH" = none ]; then echo "to the caller" >&195; fi'
+    job b 'sleep 1'
+    RKT_WATCH="$watch" sbs_run "$RKT_CASE/logs" a b
+    case "$watch" in ends) when="a watcher that ended" ;; *) when="no descriptor free" ;; esac
+    rkt_check "$v, $when: the run goes on by sleeps, and says nothing of it" \
+      eval 'test "$rkt_status" = 0 -a -s "$RKT_CASE/sleeps" -a ! -s "$rkt_tmp/err" && test "$(grep -c . "$rkt_tmp/out")" = 3'
+  done
+  rkt_check "$v, no descriptor free: no watcher, and the caller's own left as they were" \
+    test ! -e "$RKT_CASE/watcher" -a "$(cat "$RKT_CASE/held-open")" = "to the caller"
+
+  # A stop as long as its grace, from a trap that runs while the runner reads.
+  sbs_case interrupt-stubborn
+  for name in a b; do
+    job "$name" 'trap "" TERM
+sleep 300 &
+rkt_record "$RKT_CASE/pids" "$(exec /bin/dash -c '\''echo "$PPID"'\'')" "$!"
+while :; do wait || true; done'
+  done
+  rkt_status=0
+  set -m
+  RK_SIDE_BY_SIDE_GRACE=5 RKT_WATCH=real TMPDIR="$RKT_CASE/tmp" "$shell" "$rkt_tmp/driver" "$RKT_CASE/logs" a b \
+    >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+  driver=$!
+  set +m
+  rkt_check "$v, TERM as it waits, its jobs ignoring it: both started, and its watcher" \
+    eval 'wait_for_lines "$RKT_CASE/pids" 4 && rkt_await test -s "$RKT_CASE/watcher"'
+  rkt_signal TERM "$driver"
+  { wait "$driver" || rkt_status=$?; } 2>/dev/null
+  rkt_check "$v, TERM as it waits, its jobs ignoring it: the whole stop, and nothing left" \
+    eval 'test "$rkt_status" = 143 && rkt_says "Interrupted: stopped a, b. Logs: $RKT_CASE/logs" && err_empty && none_alive'
+
+  # The watcher goes with its runner, however that ends.
+  for sig in INT TERM KILL; do
+    sbs_case "watcher-$sig"
+    for name in a b; do job "$name" "$rkt_records"; done
+    set -m
+    RKT_WATCH=real TMPDIR="$RKT_CASE/tmp" "$shell" "$rkt_tmp/driver" "$RKT_CASE/logs" a b >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+    driver=$!
+    set +m
+    rkt_check "$v, $sig as it waits: it started its watcher before it" \
+      eval 'wait_for_lines "$RKT_CASE/pids" 4 && rkt_await test -s "$RKT_CASE/watcher"'
+    if [ "$sig" = INT ]; then rkt_signal INT "-$driver" 2>/dev/null || true; else rkt_signal "$sig" "$driver"; fi
+    { wait "$driver" || true; } 2>/dev/null
+    rkt_check "$v, $sig as it waits: nothing on stderr" err_empty
+    rkt_check "$v, $sig as it waits: its watcher gone" rkt_await watcher_gone
+    rkt_end_noted "$RKT_CASE/pids"
+  done
 
   # --- The runner's stderr ------------------------------------------------------
   # Under heavy load bash may write a line of its own from a job's fork, before

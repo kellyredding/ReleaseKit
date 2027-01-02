@@ -27,12 +27,12 @@ eval "$(type -P security)() { security \"\$@\"; }"
 
 # Run with -c, as this is, bash says "Done" of a job that ends while the runner
 # starts the next, which a script run from its file never does. So no stand-in
-# job ends until the runner, all of them started, first pauses.
+# job ends until the runner, all of them started, first asks after one.
 exec 11<>"$rkt_tmp/started"
 rkt_told=""
-sleep() {
+kill() {
   [ -n "$rkt_told" ] || { printf '\n\n\n' >&11; rkt_told=1; }
-  rkt_real sleep "$@"
+  builtin kill "$@"
 }
 rkt_job_waits() { read -r -t 600 _ <&11; }
 for rkt_name in make swift xcrun; do

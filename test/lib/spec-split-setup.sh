@@ -106,7 +106,7 @@ rkt_split_tools() {
     while [ -e "${2%XXXX}$rkt_n" ]; do rkt_n=$((rkt_n + 1)); done
     mkdir "${2%XXXX}$rkt_n" && printf '%s\n' "${2%XXXX}$rkt_n"
   }
-  # Only how often the runner looks at its jobs, all of them forks here.
+  # Only how often a runner that stops its jobs looks at them, all of them forks here.
   sleep() {
     local rkt_n
     [ "$*" = 0.2 ] || { rkt_real sleep "$@"; return; }

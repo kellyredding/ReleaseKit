@@ -18,13 +18,14 @@
 # Everything but a refusal goes to stdout, so `>&3` takes it all to the
 # terminal. RK_SIDE_BY_SIDE_GRACE: seconds a stopped job has before it is
 # killed (2). Every local is rk_sbs_, so rk_job sees the caller's variables.
+# A run leaves $! changed.
 
 rk_side_by_side() {
   local rk_sbs_stop_on_failure=false rk_sbs_logdir rk_sbs_name rk_sbs_i rk_sbs_how=""
   local rk_sbs_pending rk_sbs_stopping=false rk_sbs_traps rk_sbs_monitor=false
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
-  local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=()
+  local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=() rk_sbs_watch=""
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -106,7 +107,7 @@ rk_side_by_side() {
       rm -f "${rk_sbs_old[@]}"
     fi
     # Job control for each job's fork alone, which puts the job and all it
-    # starts in a process group of its own; left on, every poll's sleep would be.
+    # starts in a process group of its own; left on, all else it starts would be.
     rk_sbs_forking=true
     set -m
     if $rk_sbs_quiet; then
@@ -124,7 +125,7 @@ rk_side_by_side() {
   rk_sbs_pending=${#rk_sbs_names[@]}
   while [ "$rk_sbs_pending" -gt 0 ]; do
     for rk_sbs_i in "${!rk_sbs_names[@]}"; do
-      [ -z "$rk_sbs_interrupted" ] || return 130
+      [ -z "$rk_sbs_interrupted" ] || break 2
       [ -z "${rk_sbs_ended[$rk_sbs_i]}" ] || continue
       # The status is written last, so a job is done once it is there, or once
       # its process is gone, should a signal have ended it first, or once the
@@ -133,12 +134,13 @@ rk_side_by_side() {
         || [ -f "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] \
         || ! kill -0 "${rk_sbs_pids[$rk_sbs_i]}" 2>/dev/null; then
         rk_sbs_end "$rk_sbs_i" "$rk_sbs_stopping" "$rk_sbs_reaped"
-        [ -z "$rk_sbs_interrupted" ] || return 130
+        [ -z "$rk_sbs_interrupted" ] || break 2
         rk_sbs_ended[rk_sbs_i]="$rk_sbs_how"
         rk_sbs_pending=$((rk_sbs_pending - 1))
         if [ "$rk_sbs_how" = failed ] && $rk_sbs_stop_on_failure && ! $rk_sbs_stopping \
           && [ "$rk_sbs_pending" -gt 0 ]; then
           rk_sbs_stopping=true
+          rk_sbs_unwatch
           rk_sbs_stop
         fi
       else
@@ -147,11 +149,13 @@ rk_side_by_side() {
     done
     # The last job is waited for, not polled, so its line comes as it ends.
     if [ "$rk_sbs_pending" = 1 ] && ! $rk_sbs_stopping; then
+      rk_sbs_unwatch
       rk_sbs_await "$rk_sbs_left"
     else
-      [ "$rk_sbs_pending" = 0 ] || $rk_sbs_stopping || sleep 0.2
+      [ "$rk_sbs_pending" = 0 ] || $rk_sbs_stopping || rk_sbs_pause
     fi
   done
+  rk_sbs_unwatch
   [ -z "$rk_sbs_interrupted" ] || return 130
   trap - INT TERM HUP
   eval "$rk_sbs_traps"
@@ -222,6 +226,46 @@ rk_sbs_run() {
   rk_sbs_status=$?
   echo "$rk_sbs_status $((SECONDS - rk_sbs_began))" >"$2/$1.status"
   exit "$rk_sbs_status"
+}
+
+# Waits for the next look at the jobs: until the run's one watcher says one has
+# ended, or about a second. It starts here, once every job is forked, so that none
+# holds its pipe. With nothing to read (no descriptor free, no watcher), it sleeps.
+rk_sbs_pause() {
+  local rk_sbs_fd=190
+  if [ -z "$rk_sbs_watch" ]; then
+    # Not one the caller holds.
+    while [ "$rk_sbs_fd" -lt 200 ] && eval "{ true <&$rk_sbs_fd; } 2>/dev/null"; do rk_sbs_fd=$((rk_sbs_fd + 1)); done
+    if [ "$rk_sbs_fd" = 200 ] || ! { eval "exec $rk_sbs_fd< <(rk_sbs_watcher)"; } 2>/dev/null; then rk_sbs_fd=none; fi
+    rk_sbs_watch=$rk_sbs_fd
+  fi
+  # No -t: MEASURED (bash 3.2 and 5.3), its alarm goes off inside a trap that runs
+  # during the read, and cuts an interrupt's stop short, its jobs left running.
+  [ "$rk_sbs_watch" = none ] || ! read -r -u "$rk_sbs_watch" _ || return 0
+  sleep 0.2
+}
+
+# A line when a job has gone, and every second for one whose number is another's by
+# then. Nothing ends it by number: it ends with one job left, or with its runner. It
+# lets go (6 is close) of all the caller holds open, such as a lock.
+rk_sbs_watcher() {
+  # shellcheck disable=SC2016 # perl's own
+  exec /usr/bin/perl -e '
+    syscall(6, $_) for 3 .. 255;
+    my ($runner, $looks, @jobs) = (getppid, 0, grep { $_ } @ARGV);
+    while (getppid == $runner) {
+      my @left = grep { kill 0, $_ } @jobs;
+      last if (@left < @jobs || ++$looks % 10 == 0) && !syswrite(STDOUT, "\n");
+      last if @left < 2;
+      @jobs = @left;
+      select(undef, undef, undef, 0.1);
+    }' "${rk_sbs_pids[@]}" </dev/null 2>/dev/null
+}
+
+# Closes the watcher's pipe. Never from a trap, which may run during its read.
+rk_sbs_unwatch() {
+  case "$rk_sbs_watch" in '' | none) ;; *) eval "exec $rk_sbs_watch<&-" ;; esac
+  rk_sbs_watch=""
 }
 
 # Usage: rk_sbs_await INDEX: waits for the job at INDEX, the last one

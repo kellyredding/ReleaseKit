@@ -56,7 +56,10 @@
 set -euo pipefail
 
 rk2_self="${BASH_SOURCE[0]}"
-rk2_kit="$(cd "$(dirname "$rk2_self")/.." && pwd)"
+# The folder as dirname finds it, in bash: "." for a bare name.
+rk2_kit="${rk2_self%/*}"
+[[ "$rk2_self" == */* ]] || rk2_kit=.
+rk2_kit="$(cd "$rk2_kit/.." && pwd)"
 # shellcheck source=SCRIPTDIR/../scripts/side-by-side.sh
 . "$rk2_kit/scripts/side-by-side.sh"
 

@@ -34,7 +34,10 @@
 # couldn't run; an interrupt stops every job and ends it by that signal.
 set -euo pipefail
 
-rkfc_vendored="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The folder as dirname finds it, in bash: "." for a bare name.
+rkfc_vendored="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || rkfc_vendored=.
+rkfc_vendored="$(cd "$rkfc_vendored/.." && pwd)"
 # shellcheck source=SCRIPTDIR/../scripts/gates.sh
 . "$rkfc_vendored/scripts/gates.sh"
 

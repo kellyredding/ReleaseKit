@@ -26,7 +26,10 @@
 # fails.
 set -euo pipefail
 
-rkit_vendored="$(cd "$(dirname "$0")/.." && pwd)"
+# The folder as dirname finds it, in bash: "." for a bare name.
+rkit_vendored="${0%/*}"
+[[ "$0" == */* ]] || rkit_vendored=.
+rkit_vendored="$(cd "$rkit_vendored/.." && pwd)"
 rkit_app="$(cd "$rkit_vendored/../.." && pwd)"
 # shellcheck source=SCRIPTDIR/../scripts/sandbox-home.sh
 . "$rkit_vendored/scripts/sandbox-home.sh"

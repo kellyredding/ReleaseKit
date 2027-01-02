@@ -42,6 +42,7 @@ esac
 shift
 
 rkh_root="$(git rev-parse --show-toplevel)" || rkh_unread "this isn't a git checkout"
+[ -n "$rkh_root" ] || rkh_unread "git couldn't say where this checkout is"
 # A CDPATH in the shell would send a relative folder elsewhere, and print it.
 rkh_scripts="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh
@@ -289,7 +290,14 @@ rkh_lines() {
 
 # --- The hooks ----------------------------------------------------------------
 
-rkh_on_main() { [ "$(git symbolic-ref --quiet --short HEAD || true)" = main ]; }
+# Asked so that no answer at all (settings.sh, rk_ask) is never taken for another
+# branch. git exits 1 on no branch.
+# shellcheck disable=SC2329 # rk_ask calls it
+rkh_branch() { git symbolic-ref --quiet --short HEAD || [ "$?" = 1 ]; }
+rkh_on_main() {
+  rk_ask rkh_branch || rkh_unread "git couldn't say which branch this is"
+  [ "$rk_answer" = main ]
+}
 rkh_refuse_main() {
   rkh_refuse "refused; never commit on main, not even a version bump. main moves only by fast-forwarding to development at a release: commit on a feature branch off development"
 }
@@ -339,8 +347,11 @@ case "$rkh_hook" in
     base="$(git rev-parse -q --verify "$1^{commit}")" || rkh_unread "there's no commit $1"
     tip="$(git rev-parse -q --verify "${2:-HEAD}^{commit}")" || rkh_unread "there's no commit ${2:-HEAD}"
     git merge-base "$base" "$tip" >/dev/null || rkh_unread "$1 and ${2:-HEAD} share no commit"
-    commits="$(git rev-list --reverse "$base..$tip")" || rkh_unread "git couldn't list the commits"
-    merges="$(git rev-list --merges "$base..$tip")" || rkh_unread "git couldn't list the merge commits"
+    # Either list may be empty, so each is asked to end in a mark of its own.
+    rk_ask git rev-list --reverse "$base..$tip" || rkh_unread "git couldn't list the commits"
+    commits="$rk_answer"
+    rk_ask git rev-list --merges "$base..$tip" || rkh_unread "git couldn't list the merge commits"
+    merges="$rk_answer"
     rkh_temporary
     refused=0
     for commit in $commits; do

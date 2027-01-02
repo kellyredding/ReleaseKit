@@ -82,7 +82,8 @@ hook="$base/vendor/ReleaseKit/scripts/git-hook"
 # folder, "" for one of its own. given_git=real asks git itself.
 given_branch=side given_merge="" given_diff=none given_fails="" given_commits="" given_merges="" given_git=""
 given_input=/dev/null given_tmp="$rkt_tmp/fork" given_status=1
-export given_branch given_merge given_diff given_fails given_status given_commits given_merges given_git given_tmp rkt_tmp
+given_unasked=""
+export given_branch given_merge given_diff given_fails given_status given_commits given_merges given_git given_tmp given_unasked rkt_tmp
 
 # The programs git-hook calls, as functions: git's answers as given, any other
 # question an error, and awk run once for each diff.
@@ -90,6 +91,8 @@ export given_branch given_merge given_diff given_fails given_status given_commit
 stand_ins() {
   git() {
     local given="$*"
+    # shellcheck disable=SC2254 # a pattern
+    case "$given" in $given_unasked) exit 0 ;; esac
     case "$given" in
       "rev-parse --show-toplevel") echo . ;;
       *)
@@ -497,6 +500,24 @@ program range start
 rkt_check "$with: a refused subject, then the app's check dividing by zero: exit 1, naming the file and line" \
   eval 'test "$rkt_status" = 1 && said "range: refused; commit short-bad1 breaks the message rules above" "range: refused; the app'"'"'s own check of a line failed at src/x.sh:1"'
 given_commits="" given_diff=none
+
+echo "git-hook, an answer of git's that never came ($with)"
+# One bash has no pipe to open for is empty, with status 0 (settings.sh, rk_ask):
+# a git that ends the substitution's own shell at the question stands for it.
+half ""
+given_commits=bad1 given_unasked="rev-list --reverse *"
+asked range start
+rkt_check "$with: a range's commits: refused, never none to read" refused "range: refused; git couldn't list the commits"
+given_commits=good1 given_merges=good1 given_unasked="rev-list --merges *"
+asked range start
+rkt_check "$with: ...its merge commits: refused, never none" refused "range: refused; git couldn't list the merge commits"
+given_commits="" given_merges="" given_unasked="rev-parse --show-toplevel"
+asked range start
+rkt_check "$with: where the checkout is: refused, never taken for one with no half" refused "git couldn't say where this checkout is"
+given_branch=main given_unasked="symbolic-ref *"
+asked pre-commit
+rkt_check "$with: the branch: refused, never taken for another than main" refused "git couldn't say which branch this is"
+given_branch=side given_unasked=""
 app="$plain"
 for words in range "range a b c" "" "commit-msg" "pre-push" "prepare-commit-msg"; do
   # shellcheck disable=SC2086 # the words of one call

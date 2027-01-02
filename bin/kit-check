@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# ReleaseKit's own whole check, on the clock every app's is (MAINTAINING.md,
+# "Running the checks"): bin/two-stage over one build, `swift build
+# --build-tests`, then the tests, `swift test --skip-build`, which have 300 s,
+# ending in its "full check:" lines. Each swift runs behind bin/clean-env, which
+# is given the settings named here:
+#
+#   bin/kit-check [NAME=VALUE]...
+#
+# A setting goes after the script, as it does after clean-env. RKT_ONLY_SPEC and
+# RKT_QUICK=1 run a part, which ends PASSED IN PART. RKT_ANSWERS_AGAIN is
+# refused: it takes some specs longer than the clock allows. This is the kit's
+# alone: bin/vendor gives an app none of it.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# A job of two-stage's, its settings handed on a line each. The build is held by
+# test-limit too, with no limit: SwiftPM starts compilers in process groups of
+# their own, which a stop of the job's group alone would leave running.
+if [ "${1:-}" = --job ]; then
+  given=()
+  while IFS= read -r line; do
+    [ -z "$line" ] || given+=("$line")
+  done <<<"${RKKC_SETTINGS-}"
+  case "${2:-}" in
+    build) exec bin/test-limit -- bin/clean-env ${given[@]+"${given[@]}"} swift build --build-tests ;;
+    # RK_TESTS_FILE is two-stage's: ScriptsTests writes each job's seconds there.
+    tests) exec bin/clean-env ${given[@]+"${given[@]}"} "RK_TESTS_FILE=$RK_TESTS_FILE" swift test --skip-build ;;
+    *) echo "kit-check: no job of this name: ${2:-}" >&2; exit 2 ;;
+  esac
+fi
+
+# Asking every kept answer again is run by hand, with no clock, wherever it was
+# set: dropped in silence, a release would take it for done.
+no_clock() {
+  echo "kit-check: RKT_ANSWERS_AGAIN has no place on a clock. Run, by hand: bin/clean-env RKT_ANSWERS_AGAIN=1 RKT_ONLY_SPEC=SPEC,... swift test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide" >&2
+  exit 2
+}
+[ -z "${RKT_ANSWERS_AGAIN-}" ] || no_clock
+# One set before the script never reaches swift, so the run would be another than
+# the one asked for.
+for name in RKT_ONLY_SPEC RKT_QUICK; do
+  [ -z "${!name-}" ] || { echo "kit-check: give $name after the script, as bin/kit-check $name=..." >&2; exit 2; }
+done
+part=()
+for word in "$@"; do
+  [[ "$word" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "usage: kit-check [NAME=VALUE]..." >&2; exit 2; }
+  case "$word" in
+    RKT_ANSWERS_AGAIN=?*) no_clock ;;
+    RKT_ONLY_SPEC=?*) part+=(--not-run "the other specs|RKT_ONLY_SPEC names only some") ;;
+    RKT_QUICK=1) part+=(--not-run "unchanged specs|RKT_QUICK leaves out what passed on the same inputs") ;;
+  esac
+done
+RKKC_SETTINGS="$(printf '%s\n' "$@")"
+export RKKC_SETTINGS
+exec bin/two-stage --with "bin/kit-check --job" ${part[@]+"${part[@]}"} --builds build --tests tests

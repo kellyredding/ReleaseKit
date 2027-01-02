@@ -6103,7 +6103,8 @@ registrations, and never touches a privacy grant.
 
 ## The gate
 
-`bin/clean-env swift test` from the repository root runs everything: the specs,
+`bin/kit-check` from the repository root runs everything: `swift test`, its
+tests held to 300 s (`MAINTAINING.md`, "Running the checks"). That is the specs,
 the optimizer sweep (`ast-grep` over every Swift file with the rules in
 `Lint/rules/`), `shellcheck` over every script, the script specs under
 `test/` (every one that signs does so in a sandboxed `HOME`, and fails if this
@@ -6112,7 +6113,7 @@ app's bundle with a throwaway identity made for the run; another holds an app on
 last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,
-read from a private list; without one, `bin/clean-env RK_NO_PRIVATE_LIST=1 swift test`).
+read from a private list; without one, `bin/kit-check RK_NO_PRIVATE_LIST=1`).
 It needs `ast-grep`, `crystal`, `ripgrep`, `shellcheck` and `xcodegen`
 (`brew install ast-grep crystal ripgrep shellcheck xcodegen`),
 and fails without any one of them: nothing but `test/forwarder-crystal-spec` compiles

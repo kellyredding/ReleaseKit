@@ -93,10 +93,18 @@ together, and only when it wants what the release brings.
 
 ## Running the checks
 
-Run it as `bin/clean-env swift test`, and any `swift build` here the same way:
-SwiftPM saves the environment it is given in `.build` (`README.md`, "What a
-build is given"). A setting for the specs goes between the two, as below,
-since clean-env leaves out one set before it.
+Run the whole check as `bin/kit-check`: `swift build --build-tests`, then
+`swift test --skip-build`, under `bin/two-stage`, so the tests have 300 s and
+the run ends in its `full check:` lines, the slowest jobs among them. When the
+tests fail, their log is shown, whole up to 200 lines and past that its FAIL
+and error: lines and its end, the whole of it at the path the run says. The
+command is the kit's alone: `bin/vendor` gives an app none of it.
+
+Each swift runs behind `bin/clean-env`, since SwiftPM saves the environment it
+is given in `.build` (`README.md`, "What a build is given"), so run any other
+`swift build` or `swift test` here the same way. A setting for the specs goes
+after the script, `bin/kit-check NAME=VALUE` or `bin/clean-env NAME=VALUE swift
+test`, since clean-env leaves out one set before it.
 
 `swift test` runs every script spec side by side, one job per script through
 `xargs -P`, and shows a failing script's whole log. It finds the specs by the
@@ -119,8 +127,9 @@ cases would fail every time.
   long job never starts last. A new spec that is slow goes in the list at the
   place its time earns. A spec that is slow in a part of its own starts that
   part first (`rkt_halves`' slow job). To refresh the list, take the per-job
-  lines a whole `swift test` prints after "ScriptsTests: N jobs" (`ok  56 s
-  test/installer-selftest`), keep the jobs of 25 s or more, in the order
+  lines a whole `bin/clean-env swift test` prints after "ScriptsTests: N jobs"
+  (`ok  56 s test/installer-selftest`; `bin/kit-check` names only the slowest),
+  keep the jobs of 25 s or more, in the order
   printed (the longest first), and replace `slowOrder` with them. Nothing is
   kept between runs, so the order is the same on every machine.
 
@@ -141,13 +150,13 @@ cases would fail every time.
   can't part; the sandbox leaves every other `RK_` name, an app's own
   settings. `test/spec-environment-spec` holds the specs, and an app's test
   in the vendored sandbox, to it.
-- **A quick check, never a release:** `bin/clean-env RKT_QUICK=1 swift test` skips the specs
+- **A quick check, never a release:** `bin/kit-check RKT_QUICK=1` skips the specs
   that passed on unchanged inputs (records under `.build/rkt-quick/`), says how
   many it skipped and that it is not a whole run; only the spec runner reads it,
   and a release (`bin/release`, `bin/package`, the app's gate) never sets or uses it.
   It refuses, failing with one line, when `RK_GATE_*`, `RK_RELEASE_RUN` or
   `RK_INSTALL_TEST[_RUN]` is set, or HEAD is tagged `vX.Y.Z` or is the README
-  commit for a version not yet tagged; the `swift test` before that commit is
+  commit for a version not yet tagged; the `bin/kit-check` before that commit is
   yours to run plain. Beside `RKT_ANSWERS_AGAIN` (below) it refuses too: it would
   skip the specs that is for.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
@@ -240,12 +249,13 @@ cases would fail every time.
   groups of rows, the asking again, the dry run) run only by hand. All of it is
   `bin/clean-env bash test/answers-spec`: run that after any change to the spec,
   `answers.pl` or `test/lib/answers.sh`, before a review of one, and before the kit is
-  tagged or taken into an app. `RKT_ANSWERS_AGAIN=1 swift test` runs all of it too, and
+  tagged or taken into an app. `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test`, which
+  has no clock, runs all of it too, and
   `bin/clean-env RKT_ANSWERS_PART=scripts bash test/answers-spec` one part.
 - **Each kept answer asked again:** `RKT_ANSWERS_AGAIN=1` has the release specs start
   the real program behind every answer they are given, and fail on any difference, or on
   a file it wrote that its form doesn't name, by the program and its words. Nothing else
-  finds a form that reads more than it says. A whole `swift test` does it for one of the
+  finds a form that reads more than it says. A whole `bin/kit-check` does it for one of the
   specs that set `rkt_ready=1`, picked by the tree's own name and said as the run starts,
   so each has its turn as the tree changes. A picked spec that fails has to be run by name
   after its fix (as below), since the changed tree may pick another. Run it for them all
@@ -254,8 +264,11 @@ cases would fail every time.
   case changes may be what no key holds, and before every tag (below):
   `bin/clean-env RKT_ANSWERS_AGAIN=1 RKT_ONLY_SPEC=release-core-refusals-spec,… swift
   test --filter ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`, with
-  `compat-release-spec` and each spec that sets `rkt_ready=1`, or the whole `swift test`,
-  since the other specs pass over it. All of `test/answers-spec` has to pass first.
+  `compat-release-spec` and each spec that sets `rkt_ready=1`, or the whole
+  `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test`, since the other specs pass over
+  it. Never through `bin/kit-check`, which refuses it: some specs take longer asked
+  again than its clock allows the whole run. All of `test/answers-spec` has to pass
+  first.
 - **The release specs' ready app:** a spec that sets `rkt_ready=1` before
   `test/lib/release-core-setup.sh` begins with a dry run already made, its archive, its
   gate's record and its answers, made once for the whole tree
@@ -311,8 +324,12 @@ cases would fail every time.
 
 Releases are tags only; there are no GitHub releases.
 
-1. `bin/clean-env RKT_ANSWERS_AGAIN=1 swift test` passes from the repository root: the
-   whole run, with each kept answer of the release specs asked again (above).
+1. `bin/kit-check` passes: the whole check, on its clock. Then, by hand and with
+   no clock, each kept answer of the release specs is asked again (above), and
+   passes: `bin/clean-env RKT_ANSWERS_AGAIN=1
+   RKT_ONLY_SPEC=release-core-refusals-spec,… swift test --filter
+   ScriptsTests/testEveryScriptSpecAndCheckRunsSideBySide`, naming
+   `compat-release-spec` and each spec that sets `rkt_ready=1`.
 2. Commit to `main` and push.
 3. Point the README at the new version in a commit of its own,
    `docs(readme): point the installation example at X.Y.Z`: the status line,
@@ -320,7 +337,7 @@ Releases are tags only; there are no GitHub releases.
    vX.Y.Z`), not by a package's `exact:` requirement, and the release
    `update-forward.sh` names, then `bin/write-forwarder-text`. Then
    `bin/clean-env swift test --filter ForwarderTests` and
-   `test/update-forward-spec` pass, before the commit: step 1's run came
+   `test/update-forward-spec` pass, before the commit: step 1's runs came
    before this change, and nothing else sees a forgotten rewrite, or a
    forgotten release in `update-forward.sh`, before the tag, whose forwarder
    every Swift app then ships. The commit's body says why the bump is major, minor or patch, and a

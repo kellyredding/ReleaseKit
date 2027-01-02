@@ -428,8 +428,17 @@ final class ScriptsTests: XCTestCase {
         log="$1/$(printf %s "$2" | tr / _)"
         [ "$2" != "$3" ] || export RKT_ANSWERS_AGAIN=1
         [ "$2" != test/answers-spec ] || [ -n "${RKT_ANSWERS_AGAIN:-}" ] || export RKT_ANSWERS_PART="${RKT_SNAPSHOT_KEY:-unnamed}"
+        # bin/two-stage's file of what each test took (bin/kit-check), so its
+        # "full check:" lines name the slowest jobs, a stopped run's too. The
+        # ready app's maker is no check, so it never fails there.
+        events="${RK_TESTS_FILE-}"
+        unset RK_TESTS_FILE
+        [ -z "$events" ] || printf 'started\t%s\t%s\n' "$(date +%s)" "$2" >>"$events"
         "$2" >"$log.log" 2>&1 </dev/null
         status=$?
+        result=passed
+        [ "$status" = 0 ] || [ "$2" = test/lib/release-ready-make.sh ] || result=failed
+        [ -z "$events" ] || printf '%s\t%s\t%s\n' "$result" "$SECONDS" "$2" >>"$events"
         echo "$status $SECONDS" >"$log.status"
         """#
         var environment = ["RKT_PART_JOBS": String(partJobs)]

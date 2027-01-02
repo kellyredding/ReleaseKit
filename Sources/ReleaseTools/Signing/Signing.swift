@@ -113,7 +113,10 @@ final class Signing {
         for step in steps {
             let name = (step.path as NSString).lastPathComponent
             guard let answer = world.start(step.words(identity: identity, keychain: keychain)) else { throw Stop("codesign couldn't be started, so \(name) wasn't signed") }
-            let lines = RawText.decode(answer.out + answer.said).split(separator: "\n").filter { !$0.contains("replacing existing signature") }
+            // The path in it may hold a line break.
+            let replacing = ": replacing existing signature"
+            let lines = RawText.decode(answer.out + answer.said).replacingOccurrences(of: "\(step.path)\(replacing)", with: replacing)
+                .split(separator: "\n").filter { !$0.contains(replacing) }
             say(lines.map { "\($0)\n" }.joined())
             guard answer.status == 0 else { throw Stop(lines.isEmpty ? "codesign failed, so \(name) wasn't signed" : "", status: answer.status) }
         }

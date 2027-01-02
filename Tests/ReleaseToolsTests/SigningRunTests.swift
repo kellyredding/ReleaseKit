@@ -263,10 +263,12 @@ final class SigningRunTests: KitTestCase {
 
     func testRealAdHocSignatures() throws {
         let bundle = "\(folder)/app/Sample Viewer.app", contents = "\(bundle)/Contents", sample = "\(Self.root)/test/sample-app/src"
-        for name in ["MacOS", "Helpers"] { try FileManager.default.createDirectory(atPath: "\(contents)/\(name)", withIntermediateDirectories: true) }
+        // A line break in a folder's name, which a list by lines would part in two.
+        let broken = "\(contents)/Helpers/a\nfolder/other-helper"
+        for name in ["MacOS", "Helpers/a\nfolder"] { try FileManager.default.createDirectory(atPath: "\(contents)/\(name)", withIntermediateDirectories: true) }
         try FileManager.default.copyItem(atPath: "\(sample)/viewer/Info.plist", toPath: "\(contents)/Info.plist")
         unlink(tool)
-        for (from, to) in [("sample-tool.c", tool), ("viewer/helper.c", "\(contents)/Helpers/sample-helper"), ("viewer/helper.c", "\(contents)/MacOS/Sample Viewer")] {
+        for (from, to) in [("sample-tool.c", tool), ("viewer/helper.c", "\(contents)/Helpers/sample-helper"), ("viewer/helper.c", broken), ("viewer/helper.c", "\(contents)/MacOS/Sample Viewer")] {
             let made = try XCTUnwrap(Programs.run("/usr/bin/xcrun", ["clang", "-o", to, "\(sample)/\(from)"]))
             XCTAssertEqual(made.status, 0, RawText.decode(made.said))
         }
@@ -282,7 +284,7 @@ final class SigningRunTests: KitTestCase {
         let alone = ["PATH": path, "TMPDIR": "\(folder)/tmp", "RK_BINARY_ID_PREFIX": "com.example.sample-tool", "RK_PROGRAM_STORE": try store(root: kit)].merging(entitled) { $1 }
         XCTAssertEqual(wait(try start(["/bin/bash", "\(kit)/scripts/sign.sh", "adhoc", bundle, tool], alone)), 0, said)
         XCTAssertEqual(said, "")
-        for (path, identifier, flags) in [(tool, "com.example.sample-tool.sample-tool", "(adhoc)"), (bundle, "com.example.sample-tool.viewer", "(adhoc,runtime)"), ("\(contents)/Helpers/sample-helper", "com.example.sample-tool.sample-helper", "(adhoc,runtime)")] {
+        for (path, identifier, flags) in [(tool, "com.example.sample-tool.sample-tool", "(adhoc)"), (bundle, "com.example.sample-tool.viewer", "(adhoc,runtime)"), ("\(contents)/Helpers/sample-helper", "com.example.sample-tool.sample-helper", "(adhoc,runtime)"), (broken, "com.example.sample-tool.other-helper", "(adhoc,runtime)")] {
             let shown = RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/codesign", ["-dv", path])).said)
             XCTAssertTrue(shown.contains("\nIdentifier=\(identifier)\n") && shown.contains(flags), shown)
         }

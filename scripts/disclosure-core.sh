@@ -35,6 +35,17 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 # the environment: any of them can hold what is being kept out.
 rkd_refuse() { rkd_ended=1; echo "check-disclosure.sh: $1" >&2; exit 2; }
 
+# Whether TEXT, as a $( ) gave it, ends in rkd_end. MEASURED (bash 3.2 and 5.3,
+# settings.sh's rk_ask): one bash has no pipe to open for is empty, with status 0.
+rkd_marked() { [[ "$1" == "$rkd_end" || "$1" == *$'\n'"$rkd_end" ]]; }
+
+# FILE's text in rkd_text, read by the shell itself, since a $(<FILE) can come back
+# empty the same way. Refuses with WHY where it can't be read. Usage: rkd_text_of FILE WHY
+rkd_text_of() {
+  rkd_text=""
+  { IFS= read -r -d '' rkd_text || :; } <"$1" || rkd_refuse "$2, so nothing is proved clean"
+}
+
 # --- What an app's half calls, in its rk_disclosure_kinds ---------------------
 
 rkd_kinds=() rkd_files=() rkd_patterns=() rkd_allowed=() rkd_reads=()
@@ -149,13 +160,13 @@ rk_disclosure_clouds() {
 # it runs, since a path or a prompt copied from its terminal carries them. One under
 # four letters is in ordinary words, and the short host name can be one.
 rk_disclosure_machine_names() {
-  local key name
+  local key name length unread="this machine's name couldn't be read, so nothing is proved clean"
   for key in ComputerName LocalHostName; do
-    name="$(scutil --get "$key" 2>/dev/null)" && [ -n "$name" ] \
-      || rkd_refuse "this machine's name couldn't be read, so nothing is proved clean"
+    name="$(scutil --get "$key" 2>/dev/null)" && [ -n "$name" ] || rkd_refuse "$unread"
     # Here a length counts bytes.
-    [ "$(printf %s "$name" | LC_ALL=en_US.UTF-8 wc -m)" -ge 4 ] || continue
-    name="$(printf %s "$name" | sed 's/[][\.*^$+?(){}|#&~-]/\\&/g')"
+    length="$(printf %s "$name" | LC_ALL=en_US.UTF-8 wc -m)" && [ -n "$length" ] || rkd_refuse "$unread"
+    [ "$length" -ge 4 ] || continue
+    name="$(printf %s "$name" | sed 's/[][\.*^$+?(){}|#&~-]/\\&/g')" && [ -n "$name" ] || rkd_refuse "$unread"
     # A kind's search folds the case of ASCII alone.
     rk_disclosure_kind "$1" "" "(?u:$name)" "${@:2}"
   done
@@ -336,7 +347,7 @@ rkd_own_repository() {
   local here="${BASH_SOURCE[0]}" told="${GIT_DIR:-}" own up inside
   case "$here" in */*) here="${here%/*}" ;; *) here=. ;; esac
   CDPATH='' cd -- "$here/.." || rkd_refuse "its own folder can't be entered"
-  [ -z "$told" ] || told="$(git rev-parse --absolute-git-dir 2>/dev/null)" || told=none
+  [ -z "$told" ] || { told="$(git rev-parse --absolute-git-dir 2>/dev/null)" && [ -n "$told" ]; } || told=none
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
   # In .git, where a lone copy may be, git gives --show-cdup no line at all.
   own="$(git rev-parse --absolute-git-dir --show-cdup --is-inside-work-tree --is-shallow-repository \
@@ -381,7 +392,8 @@ rkd_tree() {
   rkd_said="$rkd_work/said" rkd_git add --all . || rkd_refuse "a file here couldn't be read"
   # MEASURED (git 2.54): git passes over a folder it can't open, and a changed file
   # in one it can't enter, saying so and exiting 0. Its other warnings are harmless.
-  case "$(<"$rkd_work/said")" in
+  rkd_text_of "$rkd_work/said" "what git said couldn't be read"
+  case "$rkd_text" in
     *"could not open directory"* | *": Permission denied"* | *": Operation not permitted"*)
       rkd_refuse "a folder here, or a file in one, couldn't be read, so nothing is proved clean"
       ;;
@@ -794,7 +806,7 @@ rkd_cover() {
 # or digits is a version or a drawing's numbers. A dash is a minus sign, but
 # beside a word or another address.
 rkd_addresses() {
-  rkd_hits="$(printf '%s' "$rkd_hits" | awk -v quad='[0-9]{1,3}(\\.[0-9]{1,3}){3}' '
+  rkd_hits="$(printf '%s' "$rkd_hits" | awk -v mark="$rkd_end" -v quad='[0-9]{1,3}(\\.[0-9]{1,3}){3}' '
     # After words of three letters or more (zm is a drawing), and before a port
     # after a dot, as netstat prints one.
     function is_address(piece) { return piece ~ ("^([A-Za-z][A-Za-z][A-Za-z]+\\.)*" quad "(\\.([^0-9].*|[0-9]{4,5})?)?$") }
@@ -817,7 +829,10 @@ rkd_addresses() {
         }
         at++
       }
-    }')"$'\n' || rkd_refuse "an address couldn't be read"
+    }
+    END { print mark }')" || rkd_hits=""
+  rkd_marked "$rkd_hits" || rkd_refuse "an address couldn't be read"
+  rkd_hits="${rkd_hits%"$rkd_end"}"
 }
 
 # Drops from rkd_hits each find that an "allowed:" text holds the whole of. A
@@ -825,7 +840,7 @@ rkd_addresses() {
 # Usage: rkd_excuse WHAT READS
 rkd_excuse() {
   [ -n "$rkd_fine" ] && [ -n "$rkd_hits" ] || return 0
-  rkd_hits="$(printf '%s\n%s' "$rkd_fine" "$rkd_hits" | awk -v reads="$2" '
+  rkd_hits="$(printf '%s\n%s' "$rkd_fine" "$rkd_hits" | awk -v mark="$rkd_end" -v reads="$2" '
     $0 == "" { hits = 1; next }
     {
       line = $0 + 0; rest = substr($0, index($0, ":") + 1); from = rest + 0
@@ -834,7 +849,11 @@ rkd_excuse() {
       if (reads == "home" && rest ~ /\.$/) to--
       for (i = 1; i <= held[line]; i++) if (start[line, i] <= from && to <= end[line, i]) next
       print
-    }')" || rkd_refuse "what the lists allow for \"$1\" couldn't be told"
+    }
+    END { print mark }')" || rkd_hits=""
+  rkd_marked "$rkd_hits" || rkd_refuse "what the lists allow for \"$1\" couldn't be told"
+  rkd_hits="${rkd_hits%"$rkd_end"}"
+  rkd_hits="${rkd_hits%$'\n'}"
 }
 
 # Usage: rkd_keep KIND COVERED LISTED: notes each line in rkd_hits, of "few".
@@ -1014,6 +1033,7 @@ rkd_report() {
       if (commented) print "\nA line of the message that starts with # may be a comment of git, which names the\nfiles there: git commit -m has none."
       if (numbered["file"]) print "\nA file whose name is itself a find is given by its number, N. In a terminal of your own:\n  " lookup
       if (numbered["ref"]) print "\nSo is a branch or a tag:\n  " ref_lookup
+      print end
     }' "$rkd_work/found" || rkd_refuse "what was found couldn't be placed"
 }
 
@@ -1069,7 +1089,8 @@ case "$rkd_mode" in
         [ "$rkd_shallow" = false ] || rkd_refuse "this clone is shallow, so it doesn't hold the whole history"
         rkd_said="$rkd_work/said" rkd_git for-each-ref --format='%(objectname) %(refname)' refs/remotes/origin refs/tags >"$rkd_work/refs" \
           || rkd_refuse "the branches and tags couldn't be listed"
-        case "$(<"$rkd_work/said")" in
+        rkd_text_of "$rkd_work/said" "what git said couldn't be read"
+        case "$rkd_text" in
           *"warning: ignoring "*) rkd_refuse "a branch or tag here is broken and git passes it over, so nothing is proved clean" ;;
         esac
         rkd_history --remotes=origin --tags
@@ -1088,8 +1109,17 @@ if [ "$rkd_mode" != --archive ] || declare -F rk_disclosure_kinds >/dev/null; th
 [ "$rkd_mode" != --archive ] || rkd_archive_kinds
 rkd_find
 rkd_found="$(rkd_report)"
+rkd_marked "$rkd_found" || rkd_refuse "what was found couldn't be placed, so nothing is proved clean"
+# The mark is the report's last line. One of git's may stand inside it, as a lookup.
+rkd_found="${rkd_found%"$rkd_end"}"
+while [[ "$rkd_found" == *$'\n' ]]; do rkd_found="${rkd_found%$'\n'}"; done
 case "$rkd_found" in *"$rkd_end"*) rkd_kept_lookup ;; esac
-[ "$rkd_mode" != --archive ] || [ ! -s "$rkd_work/recorded" ] || rkd_found+="${rkd_found:+$'\n'}$(<"$rkd_work/recorded")"
+if [ "$rkd_mode" = --archive ] && [ -s "$rkd_work/recorded" ]; then
+  rkd_text_of "$rkd_work/recorded" "what the archive records couldn't be read"
+  while [[ "$rkd_text" == *$'\n' ]]; do rkd_text="${rkd_text%$'\n'}"; done
+  [ -n "$rkd_text" ] || rkd_refuse "what the archive records couldn't be read, so nothing is proved clean"
+  rkd_found+="${rkd_found:+$'\n'}$rkd_text"
+fi
 echo "private details: looked at $rkd_looked"
 [ -z "$rkd_found" ] || printf '%s\n' "$rkd_found"
 printf '%s' "$rkd_notes"

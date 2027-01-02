@@ -761,6 +761,52 @@ the_rest() {
   with='rg() { return 0; }' look --file "$lone/blank"
   rkt_check "...and a search that does, in a check like any other" refuses 'the search for "anything private"'
 
+  echo "disclosure: an answer that comes back empty, and its own file that can't be read"
+  # One bash has no pipe to open for is empty, with status 0: a program that says
+  # nothing stands for it. Usage: silent TEXT: the awk whose program holds TEXT.
+  # It reads its input, or what writes it could end of SIGPIPE, a failure seen.
+  silent() { printf 'awk() { case "$*" in *%q*) while IFS= read -r _; do :; done; return 0 ;; esac; command awk "$@"; }' "$1"; }
+  script="$lone/empty"
+  script_at "$script" "$listing" 'rk_disclosure_kinds() { rk_disclosure_addresses "network address" "127\.0\.0\.1"; }'
+  put_list zebrafish 'allowed: a zebrafish'
+  echo zebrafish >"$lone/listed"
+  echo "$q" >"$lone/addressed"
+  printf '%s\n' 'a zebrafish' zebrafish >"$lone/excused"
+  with="$(silent by_number)" look --file "$lone/listed"
+  rkt_check "a report that comes back empty: refused, never clean" refuses "what was found couldn't be placed"
+  with="$(silent is_address)" look --file "$lone/addressed"
+  rkt_check "...and the addresses found" refuses "an address couldn't be read"
+  with="$(silent 'reads == "home"')" look --file "$lone/excused"
+  rkt_check "...and what is left of the finds once the allowed are taken out" refuses "what the lists allow for"
+  usual_list
+  # This machine's name, with the two tools that prepare it, made up.
+  made_up='scutil() { echo madeupbox; }; wc() { /usr/bin/wc "$@"; }; sed() { /usr/bin/sed "$@"; }'
+  script="$lone/named"
+  script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_machine_names "machine name"; }'
+  echo 'on madeupbox today' >"$lone/box"
+  with="$made_up" look --file "$lone/box"
+  rkt_check "a machine's name: found" finds "machine name|$lone/box:1"
+  with="$made_up; wc() { :; }" look --file "$lone/box"
+  rkt_check "...and refused where its length comes back empty, never passed over" refuses "this machine's name couldn't be read"
+  with="$made_up; sed() { :; }" look --file "$lone/box"
+  rkt_check "...or the name itself, made into a pattern" refuses "this machine's name couldn't be read"
+  repo_at "$rkt_tmp/unsaid" "$two_kinds"
+  put a fine
+  git -C "$app" add a
+  git -C "$app" commit -qm "in"
+  with="export GIT_DIR=$rkt_tmp/elsewhere/.git; git() { [ \"\$*\" = 'rev-parse --absolute-git-dir' ] || command git \"\$@\"; }" look
+  rkt_check "git told to work on another, its folder coming back empty: refused still" refuses "git is working on another repository"
+  # Usage: unread_said PATTERN: what git said made unreadable once a call like it ends.
+  unread_said() { printf 'git() { command git "$@" || return; case "$*" in %s) chmod 000 "$rkd_work/said" ;; esac; }' "$1"; }
+  with="$(unread_said '*"add --all ."')" look
+  rkt_check "what git said of the tree, unreadable: refused, never taken for nothing" refuses "what git said couldn't be read"
+  mkdir -p "$app/.git/refs/remotes/origin"
+  cp "$app/.git/refs/heads/main" "$app/.git/refs/remotes/origin/main"
+  echo zebrafish >"$app/.git/refs/remotes/origin/zebrafish"
+  with="$(unread_said '*for-each-ref*')" look --history
+  rkt_check "...and of the branches, one of them broken" refuses "what git said couldn't be read"
+  script="$lone/script"
+
   echo "disclosure: no list on the machine"
 
   mv "$list" "$list.away"
@@ -999,6 +1045,8 @@ the_rest() {
   rkt_check "a ._ file, and not a path too long for a file's own record" hits "$extra|1 of the archive's 7 entries"
   rkt_check "the name of the file gzip packed" hits "a name or a comment in gzip's own header|the archive"
   rkt_check "...each enough by itself, with nothing else found" no_more
+  with='rg() { case "$*" in *--quiet*) chmod 000 "$rkd_work/recorded" ;; esac; command rg "$@"; }' look --archive "$archive"
+  rkt_check "what the archive records, unreadable: refused, never clean" refuses "what the archive records couldn't be read"
 
   placeholders=(me you someone example Example Shared)
   fill "${placeholders[@]/#//Users/}" 'a zebrafish' "/Users/example /Users/""$me" "/Users/""yours"

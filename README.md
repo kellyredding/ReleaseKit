@@ -3497,9 +3497,9 @@ takes a full check's record away; a full check's takes the other's place.
 
 **A full check that ended well records itself as well,** as `full-check`, since each gate
 is recorded even where the run then failed: at another gate, the install test or the
-keychain guard. Without that record, a full check and a release trust no gate's. The next
-full check on the same tree takes it away as it begins, so one that fails, or that Ctrl-C
-stops, leaves none.
+keychain guard. Without that record, a full check trusts no gate's, and a release only
+that of a gate with no lists. The next full check on the same tree takes it away as it
+begins, so one that fails, or that Ctrl-C stops, leaves none.
 
 - **Written only by a pass.** `RK_GATE_PASSED`, from `releasekit.mk`, runs
   `vendor/ReleaseKit/scripts/gate-record --passed TARGET COVERED...`, the

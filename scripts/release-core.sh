@@ -131,9 +131,10 @@ Usage: bin/release [--dry-run] [--fresh]
 
 A release right after a dry run of the same commit reuses that run's archive
 instead of rerunning every check and rebuilding; it is verified again first.
-Without a full check's record on this same tree, make full-check is run first,
-a dry run too, before anything is signed. Any other check whose gate passed on
-this tree, recorded by its make target, isn't run again.
+In an app whose checks have lists, make full-check is run first when no full
+check is recorded on this same tree, a dry run too, before anything is signed.
+Any other check whose gate passed on this tree, recorded by its make target,
+isn't run again.
 
 A failing check stops the release. Fix it and release again: a check is never
 rerun until it passes.

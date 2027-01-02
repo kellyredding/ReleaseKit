@@ -11,7 +11,8 @@ called() { echo "$*" >>"$RKT_CALLS"; }
 given() { [[ $'\n'"$(compgen -e)"$'\n' == *$'\n'"$1"$'\n'* ]]; }
 # Waits for FILE, or for the spec to be gone, starting nothing: each look ends in a
 # read of the spec's fifo RKT_NAP, where nothing is ever written, that times out. An
-# hour at most, for a spec killed outright, whose folder stays. Usage: until_there FILE
+# hour at most, for a spec killed outright, whose folder stays. Only for a shell no
+# signal is sent to: the held xcodebuild below waits in perl. Usage: until_there FILE
 until_there() {
   local by=$((SECONDS + 3600))
   until [ -e "$1" ] || [ ! -e "$RKT_CALLS" ]; do
@@ -97,7 +98,10 @@ xcodebuild() (
     # would what bash says of it, written to a pipe nobody reads any more.
     trap '' PIPE
     : >"$RKT_HELD"
-    until_there "$RKT_RELEASE" || true
+    # In a program, not in this shell: the signal cases send it INT, TERM and HUP as it
+    # waits, and bash 5.3.9 is suspected of never ending a timed read a signal arrives in.
+    command /usr/bin/perl -e 'alarm 3600; select(undef, undef, undef, 0.05) until -e $ARGV[0] || !-e $ARGV[1]' \
+      "$RKT_RELEASE" "$RKT_CALLS" || true
   fi
   called "xcodebuild ended"
 )

@@ -68,10 +68,13 @@ EOF
 # it ends of itself once RKT_CALLS is gone (stand-ins.sh).
 # shellcheck disable=SC2317 # run by the trap
 ends() {
-  local jobs
-  jobs="$(jobs -rp)"
-  # shellcheck disable=SC2086,SC2119 # a job a word; and no file noted, so jobs alone
-  { rkt_end_left; wait $jobs || true; } 2>/dev/null
+  local one running=()
+  # The jobs by way of a file, with no $( ): bash 5.3.9 spins for good at one once a
+  # trap has run into a timed read, as the spec's own waits are.
+  jobs -rp >"$rkt_tmp/running"
+  while read -r one; do running+=("$one"); done <"$rkt_tmp/running"
+  # shellcheck disable=SC2119 # no file noted, so jobs alone
+  { rkt_end_left; wait ${running[@]+"${running[@]}"} || true; } 2>/dev/null
   command rm -rf "${rkt_tmp:?}"
   rkt_exit_guard
 }

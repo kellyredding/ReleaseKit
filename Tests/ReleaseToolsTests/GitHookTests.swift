@@ -122,10 +122,16 @@ final class GitHookTests: ToolsTestCase {
             for (check, says) in [(GitHook.PrivateCheck.missing("scripts/check-disclosure.sh"), "refused; scripts/check-disclosure.sh isn't here to run, so nothing was checked for private details\n"),
                                   (.unread, audit), (.program(["/nowhere/check"]), audit)] {
                 (settings.check, said) = (check, "")
-                XCTAssertEqual(GitHook(settings: settings, world: repo.world(), say: { said += $0 + "\n" }, hand: { _ in }).run(words), 1)
+                XCTAssertEqual(GitHook(settings: settings, world: repo.world(input: []), say: { said += $0 + "\n" }, hand: { _ in }).run(words), 1)
                 XCTAssertEqual(said, "\(words[0]): " + says)
             }
         }
+    }
+
+    /// What git says is pushed, lost, would read as nothing at all, which an app's own check passes.
+    func testAPushThatCouldntBeReadIsNoPass() throws {
+        let passes = hook("pre-push", "origin", world: repo.world()) { $0.check = .program(["/usr/bin/true"]) }
+        XCTAssertTrue(passes == (2, "pre-push: refused; what is being pushed couldn't be read\n", ""), "\(passes)")
     }
 
     /// The kit's own check, unable to look for a list that isn't here: 2, which is no pass.

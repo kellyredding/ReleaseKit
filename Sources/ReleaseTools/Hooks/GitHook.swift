@@ -195,7 +195,7 @@ struct GitHook {
             return base
         case .program(let given):
             guard let answer = Programs.run(given[0], given.dropFirst() + words(for: what), environment: world.environment,
-                                            in: world.folder, input: pushed(what)) else { throw refused }
+                                            in: world.folder, input: try pushed(what)) else { throw refused }
             say(whole: RawText.decode(answer.out) + RawText.decode(answer.said))
             guard answer.status == 0 else { throw refused }
             return nil
@@ -208,8 +208,10 @@ struct GitHook {
         default: ["--staged"]
         }
     }
-    private func pushed(_ what: CheckDisclosure.Mode.What) -> Programs.Input {
-        if case .push = what { .bytes(world.input() ?? []) } else { .nothing }
+    private func pushed(_ what: CheckDisclosure.Mode.What) throws -> Programs.Input {
+        guard case .push = what else { return .nothing }
+        guard let lines = world.input() else { throw Refusal("what is being pushed couldn't be read") }
+        return .bytes(lines)
     }
     private func say(whole words: String) {
         var words = words

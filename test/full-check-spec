@@ -97,16 +97,16 @@ exit 124
 EOF
 chmod +x "$rkt_tmp"/{job,installer,security,limit}
 export RKT_JOB="$rkt_tmp/job" RK_GUARD_SECURITY="$rkt_tmp/security" \
-  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_BREAKS="" RKT_LATER=""
+  RKT_FAILS="" RKT_WRITES="" RKT_HOLDS="" RKT_SPOILS="" RKT_BREAKS="" RKT_LATER="" RKT_COUNTED=""
 
-# The app every run has a copy of: two gates, which share a job, and a check its package
-# runs, which records itself.
+# The app the runs are of: two gates, which share a job, a check its package runs, which
+# records itself, and in RKT_COUNTED the programs whose tests check must show.
 lists=('RK_BUILDS_check = b1' 'RK_TESTS_check = t1 shared' 'RK_BUILDS_app-check = b2' 'RK_TESTS_app-check = shared t2')
 # With make's own shell named for them, and nothing in a line for a shell to do, make
 # starts a job itself, with no shell in between.
 jobs=('.PHONY: b1 b2 t1 t2 shared sweep' 'b1 b2 t1 t2 shared sweep: SHELL := /bin/sh'
   "b1 b2 t1 t2 shared:;@'\$(RKT_JOB)' \$@" 'sweep:' "	@'\$(RKT_JOB)' \$@" '	@$(RK_GATE_PASSED)')
-rkt_gate_app "$rkt_tmp/app" "${lists[@]}" "${jobs[@]}"
+rkt_gate_app "$rkt_tmp/app" "${lists[@]}" "${jobs[@]}" 'RK_COUNTED_check = $(RKT_COUNTED)'
 ln -sf "$rkt_tmp/installer" "$rkt_tmp/app/vendor/ReleaseKit/test/installer"
 rkt_git -C "$rkt_tmp/app" commit -qam "an installer test that says what it is given"
 
@@ -126,16 +126,24 @@ for one in "${cases[@]}"; do
 done
 mkdir -p "${folders[@]}" "$rkt_tmp/made-up"
 mkfifo "${fifos[@]}"
+# The cases that leave the app as it is share one, and those with a space in their name
+# one with a space in its path. A case that changes it has its own.
+cp -R "$rkt_tmp/app" "$rkt_tmp/shared app"
+cp -R "$rkt_tmp/app" "$rkt_tmp/cases/changed/app"
+cp -R "$rkt_tmp/app" "$rkt_tmp/cases/limit/app"
 # Usage: new_case NAME
 new_case() {
   in_case "$1"
   : >"$HOME/Library/Keychains/login.keychain-db"
-  cp -R "$rkt_tmp/app" "$app"
   printf '%s\n' "$HOME/Library/Keychains/login.keychain-db" >"$RKT_LIST"
   : >"$RKT_RUNS"
 }
 in_case() {
-  at="$rkt_tmp/cases/$1" app="$rkt_tmp/cases/$1/app"
+  at="$rkt_tmp/cases/$1" app="$rkt_tmp/app"
+  case "$1" in
+    changed | limit) app="$at/app" ;;
+    *" "*) app="$rkt_tmp/shared app" ;;
+  esac
   export HOME="$at/home" TMPDIR="$at/tmp" RKT_RUNS="$at/runs" RKT_LIST="$at/list"
   store="$HOME/Library/Caches/ReleaseKit/gate-records"
 }
@@ -296,9 +304,7 @@ begins MAKEFLAGS=e make check
 new_case variable
 begins SPEC_SPLIT=0%4 make check
 new_case counted
-echo 'RK_COUNTED_check = Shown' >>"$app/Makefile"
-rkt_git -C "$app" commit -qam "a program whose tests must show"
-begins make full-check
+begins RKT_COUNTED=Shown make full-check
 new_case limit
 ln -sf "$rkt_tmp/limit" "$app/vendor/ReleaseKit/bin/test-limit"
 rkt_git -C "$app" commit -qam "a limit soon reached"

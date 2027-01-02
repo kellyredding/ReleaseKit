@@ -11,6 +11,7 @@ rkt_tmp="$(cd "$rkt_tmp" && pwd -P)"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+rkt_compat_releases=1
 # shellcheck source=SCRIPTDIR/lib/compat-setup.sh
 . "$here/lib/compat-setup.sh"
 # The dry run asks most things twice, packaging and then verifying, and is given the

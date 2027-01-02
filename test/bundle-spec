@@ -46,13 +46,18 @@ pin="$(/usr/bin/openssl x509 -in "$identity/cert.pem" -noout -fingerprint -sha1 
 
 app="$rkt_tmp/app"
 rkt_sample_app "$rkt_tmp/snapshot" "$app"
+# The full check its release asks for, a stand-in: the real one would install the app.
+# shellcheck source=SCRIPTDIR/lib/full-check-setup.sh
+. "$here/lib/full-check-setup.sh"
+rkt_stand_in_full_check "$app"
 # shellcheck disable=SC2016 # expanded when the app runs
 printf '%s\n' \
   "RK_RELEASE_SHA1=\"$pin\"" \
   'rk_key_source() { cp "$RKT_P12" "$5"; RK_KEY_VIA=remote RK_KEY_PASSWORD="$RKT_P12_PASSWORD"; }' \
   'rk_key_done() { echo "key done $*" >>"$RKT_HOOKS"; }' \
   >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool's throwaway identity"
+rkt_git -C "$app" add -A
+rkt_git -C "$app" commit -qm "sample-tool's throwaway identity"
 origin="$rkt_tmp/origin.git"
 rkt_git init -q --bare "$origin"
 rkt_git -C "$app" remote add origin "$origin"
@@ -63,7 +68,7 @@ echo "a bundle, with a throwaway identity"
 : >"$RKT_HOOKS"
 rkt_run "$app" env -i PATH="$fakebin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" TMPDIR="$rkt_tmp" \
   RKT_LOGS="$RKT_LOGS" RKT_STATE="$RKT_STATE" RKT_ASSET="$RKT_ASSET" RKT_HOOKS="$RKT_HOOKS" \
-  RKT_P12="$RKT_P12" RKT_P12_PASSWORD="$RKT_P12_PASSWORD" RK_SANDBOX=1 RKT_SKIP_INSTALL_TEST=1 \
+  RKT_P12="$RKT_P12" RKT_P12_PASSWORD="$RKT_P12_PASSWORD" RK_SANDBOX=1 RKT_SKIP_INSTALL_TEST=1 RK_GUARD_SECURITY="$RK_GUARD_SECURITY" \
   SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item \
   bin/release --dry-run
 rkt_check "a dry run: exits 0" test "$rkt_status" = 0

@@ -49,7 +49,7 @@ Every app's packaging, signing, release and install go through the same cores,
 the same way. Each way an app differs is one of three things, and nothing
 else: a name (an `RK_` variable the app sets: its names, paths and lists), a
 choice (a `releasekit.conf` line, one of a few values ReleaseKit knows,
-listed in `scripts/settings.sh`), or a hook (an `rk_` function the app
+listed in `Choices.Key`), or a hook (an `rk_` function the app
 defines). A new difference gets a generic name in one of those, a line in
 `README.md`'s "Settings and hooks", and a spec; never a branch of a core that
 only one app takes, and never an app's name.
@@ -416,7 +416,7 @@ says how in its README commit.
   `rk_die`, `rk_usage_die`, `approval.sh` and `RK_DISPLAY_NAME`'s default are
   in place, since the file's guard reads as too old before them, and before
   the options, which its `rk_app_option` takes. Both loaders find, refuse and
-  show a file through `scripts/source-file.sh`.
+  show a file through `scripts/source-file.sh`, and `SourceFile` says who could change it.
 - 1Password at this machine is waited for by time (`RK_SIGNING_WAIT`), never
   by a count of tries: an unanswered prompt takes `op` about a minute to give
   up (OBSERVED by an adopting app), so twenty tries once kept a signing
@@ -914,7 +914,7 @@ says how in its README commit.
   store as `GateStore.trusted` would before it copies, since a copy is this
   user's whatever its source was; the package's own trust check then decides,
   unchanged, and no variable points the core at another store. The real home
-  comes from the password database, as `git-credentials.sh` finds it, with
+  comes from the password database (`Home.account`), with
   `RK_REAL_HOME` for the specs alone. `GateTests` and `GateMakeTests` hold each.
 - A check that runs puts its own records for the tree by as it begins
   (`GateStore.begin`), so an earlier pass never stays on record after a failure: each

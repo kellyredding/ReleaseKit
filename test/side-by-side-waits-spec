@@ -139,7 +139,7 @@ rkt_check "$v, --stop-on-failure: ends naming the stopped ones" \
 rkt_check "$v, --stop-on-failure: shows only the failure's log" rkt_not_says "--- long1"
 rkt_check "$v, --stop-on-failure: each stopped by its TERM" \
   test "$(count_lines "long1 got TERM" "$RKT_CASE/signals") $(count_lines "long2 got TERM" "$RKT_CASE/signals") $(count_lines "*" "$RKT_CASE/signals")" = "1 1 2"
-rkt_check "$v, --stop-on-failure: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+rkt_check "$v, --stop-on-failure: at once, within 60 s of a 600 s grace" test "$rkt_took" -lt 60
 rkt_check "$v, --stop-on-failure: every process of theirs is gone" none_alive
 rkt_check "$v, --stop-on-failure: no note from bash of the jobs it stopped" test ! -s "$rkt_tmp/err"
 
@@ -166,7 +166,7 @@ rkt_check "$v, a nested run inside a job: it left job control off, as the job ha
 rkt_check "$v, a nested run inside a job: the outer stop stops the job" \
   eval 'test "$rkt_status" = 1 && result_is "status=1 failed=bad stopped=nest"'
 rkt_check "$v, a nested run inside a job: the long command it ran after is gone too" none_alive
-rkt_check "$v, a nested run inside a job: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+rkt_check "$v, a nested run inside a job: at once, within 60 s of a 600 s grace" test "$rkt_took" -lt 60
 
 # A nested run stopped while its jobs run: the outer stop's TERM reaches the
 # job's own run, which takes none of the outer run's traps for the caller's
@@ -191,7 +191,7 @@ rkt_check "$v, a nested run stopped: the nested run says so once, naming its job
     && has_line "Interrupted: stopped x, y. Logs: $RKT_CASE/inner-logs" "$RKT_CASE/inner-out" \
     || { head -5 "$RKT_CASE/inner-out" | sed "s/^/        /" >&2; false; }'
 rkt_check "$v, a nested run stopped: the outer run says Interrupted not at all" rkt_not_says "Interrupted"
-rkt_check "$v, a nested run stopped: at once, not at the end of a 600 s grace" test "$rkt_took" -lt 600
+rkt_check "$v, a nested run stopped: at once, within 60 s of a 600 s grace" test "$rkt_took" -lt 60
 rkt_check "$v, a nested run stopped: nothing of its jobs left" none_alive
 
 # --- An interrupt -------------------------------------------------------------

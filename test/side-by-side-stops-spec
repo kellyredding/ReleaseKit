@@ -30,7 +30,7 @@ RK_SIDE_BY_SIDE_GRACE=2 sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
 rkt_check "$v, a job that ignores TERM: stopped" has_line '    stubborn stopped after +([0-9]) s'
 rkt_check "$v, a job that ignores TERM: sent TERM first" has_line "stubborn got TERM" "$RKT_CASE/signals"
 rkt_check "$v, a job that ignores TERM: killed only once its 2 s grace was up" test "$rkt_took" -ge 2
-rkt_check "$v, a job that ignores TERM: killed, not left to its 900 s" test "$rkt_took" -lt 900
+rkt_check "$v, a job that ignores TERM: killed within 60 s, not left to its 900 s" test "$rkt_took" -lt 60
 rkt_check "$v, a job that ignores TERM: every process of its is gone" none_alive
 rkt_check "$v, a job that ignores TERM: no note from bash of the job it killed" test ! -s "$rkt_tmp/err"
 # The same on a busy machine, where each of the stop's 0.2 s polls takes a

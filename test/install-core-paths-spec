@@ -203,6 +203,17 @@ ins_stand_ins="$was"
 rkt_check "...its list of bundles can't be read: refused, never taken for none listed" \
   eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" \
     && rkt_says "install.sh: example-tool-darwin-arm64.tar.gz'"'"'s manifest couldn'"'"'t be read; nothing was installed"'
+# The full archive's, which is there, and then one that isn't.
+mkdir -p "$rkt_tmp/second-gone"
+cp -R "$rkt_tmp/full/stage" "$rkt_tmp/second-gone/stage"
+text="$(<"$rkt_tmp/full/stage/example-tool/manifest.json")"
+printf '%s\n' "${text/$'\n'  ]/,
+    {\"name\": \"Second.app\", \"version\": \"0.0.2\"\}
+  ]}" >"$rkt_tmp/second-gone/stage/example-tool/manifest.json"
+(cd "$rkt_tmp/second-gone/stage" && COPYFILE_DISABLE=1 tar -czf "$rkt_tmp/second-gone/example-tool-darwin-arm64.tar.gz" example-tool)
+installs "$rkt_tmp/home-no-app" "$install_sh" "$rkt_tmp/second-gone/example-tool-darwin-arm64.tar.gz"
+rkt_check "...missing the second of two it lists: refused, naming that one" \
+  eval 'test "$rkt_status" = 1 -a ! -e "$rkt_tmp/home-no-app/.example-tool" && rkt_says "(no Second.app, which its manifest lists)"'
 rkt_check "an archive holding the bundle its manifest lists: installs (above, every full install)" \
   test -d "$rkt_tmp/home-full/Applications/Example.app"
 

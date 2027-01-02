@@ -150,7 +150,7 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(ran.hooks.first, "preflight")
         XCTAssertEqual(ran.hooks.sorted(), ["preflight", "syntax", "smoke-build false 14.0 allowed", "build false 14.0 3 !HOME='\(folder)/real home' gh auth git-credential",
                                             "after false 2 sample-tool Sample Viewer.app [] alone", "version sample-copy"].sorted())
-        // The app's own step once every job has ended, and a binary's version only once it is signed.
+        // The app's own step once every job has ended, and a binary's version once all is staged.
         XCTAssertEqual(ran.hooks.suffix(2).map { String($0.prefix { $0 != " " }) }, ["after", "version"])
         XCTAssertEqual(read("gh"), "auth status\n")
         XCTAssertEqual(ran.err, "looked for a graphics card\n")
@@ -191,10 +191,10 @@ final class PackageRunTests: KitTestCase {
         XCTAssertEqual(try Files.read("\(package)/share/src/viewer/helper.c"), try Files.read("\(app.root)/src/viewer/helper.c"))
         XCTAssertEqual(try Files.read("\(package)/share/one/version.h"), try Files.read("\(app.root)/src/version.h"))
         XCTAssertEqual(read("dist/sample-tool.tar.gz.sha256"), "\(try Checksum.sha256(file: archive))  sample-tool.tar.gz\n")
-        // All but its programs and its manifest are in its list, signed as they are.
+        // All but its programs are in its list, the manifest too, signed as they are.
         let list = read("unpacked/sample-tool/files.sha256")
         XCTAssertEqual(list, try FileList.text(package, tool: "sample-tool", version: "0.0.1", commit: head))
-        XCTAssertTrue(list.hasPrefix("files of sample-tool 0.0.1 (\(head))\n") && ["VERSION", "share/one/version.h", "share/src/viewer/helper.c"].allSatisfy { list.contains("  ./\($0)\n") }, list)
+        XCTAssertTrue(list.hasPrefix("files of sample-tool 0.0.1 (\(head))\n") && ["VERSION", "manifest.json", "share/one/version.h", "share/src/viewer/helper.c"].allSatisfy { list.contains("  ./\($0)\n") }, list)
         let by = ["--detached", "\(package)/files.sha256.signature", "\(package)/files.sha256"]
         XCTAssertEqual(Programs.run("/usr/bin/codesign", ["--verify", "--strict"] + by)?.status, 0)
         XCTAssertTrue(RawText.decode(try XCTUnwrap(Programs.run("/usr/bin/codesign", ["-dv"] + by)).said).contains("\nIdentifier=com.example.sample-tool.files.sha256\n"))
@@ -337,18 +337,22 @@ final class PackageRunTests: KitTestCase {
         XCTAssertTrue(unknown.status == 2 && unknown.hooks.isEmpty && unknown.err.contains("releasekit.conf") && unknown.err.contains("hardened_runtime=some"), unknown.all)
     }
 
-    /// Once it is signed, which only the archive's own files still hold.
-    func testWhatStopsItOnceSigned() throws {
-        for (lines, says) in [
-            ("rk_manifest_fields() { echo '\"a\": nope'; }", "manifest.json is not JSON a property list can hold; check the app's manifest fields:\n{\n"),
-            ("RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { echo soon; }", "the app's version for bin/other is 'soon', not a version like 1.2.3."),
-            ("RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { false; echo 1.2.3; }", "the app's version for bin/other couldn't be read; nothing was packaged."),
+    /// What the app says of its binaries and a file no list can hold, before anything is signed; the manifest as it is;
+    /// and then only the archive's own files.
+    func testWhatStopsItLast() throws {
+        for (signs, lines, says) in [
+            (false, "RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { echo soon; }", "the app's version for bin/other is 'soon', not a version like 1.2.3."),
+            (false, "RK_BINARY_COPIES=other=sample-tool; rk_binary_version() { false; echo 1.2.3; }", "the app's version for bin/other couldn't be read; nothing was packaged."),
+            (true, "mkdir -p \"$R/odd\"; ln -sfn /etc/hosts \"$R/odd/link\"; RK_STAGED_PATHS=../odd=odd", "odd/link is a link to /etc/hosts, which isn't a file or folder of the archive\n"),
+            (true, "rk_manifest_fields() { echo '\"a\": nope'; }", "manifest.json is not JSON a property list can hold; check the app's manifest fields:\n{\n"),
             // The archive written, and its checksum not.
-            ("during() { mkdir -p \"$R/dist/sample-tool.tar.gz.sha256/a\"; }", "it ended partway, so this is a failure\n"),
+            (true, "during() { mkdir -p \"$R/dist/sample-tool.tar.gz.sha256/a\"; }", "it ended partway, so this is a failure\n"),
         ] {
             let ran = try packages(lines)
             XCTAssertEqual(ran.status, 1)
             XCTAssertTrue(ran.err.contains("bin/package: \(says)"), ran.err)
+            XCTAssertEqual(ran.out.contains("==> Signing"), signs, ran.out)
+            XCTAssertFalse(ran.err.contains("signing failed"), ran.err)
             XCTAssertFalse(exists("dist/sample-tool.tar.gz") || exists("dist/sample-tool.tar.gz.sha256"))
         }
         // One that says nothing of a binary leaves it out, and a helper is never asked about.
@@ -549,6 +553,11 @@ final class PackageRunTests: KitTestCase {
         try says("package-installed-key-source", "", "--local --sign op", installed)
         XCTAssertEqual(read("security"), "\"create-keychain\"\n\"unlock-keychain\"\n\"import\"\n\"set-key-partition-list\"\n")
         XCTAssertTrue(try manifest().contains("\n  \"signing\": \"op\",\n  \"certificate_sha1\": \"\(pin)\",\n"))
+        // In that one signing, the manifest holds what the program came to, and the list what the manifest did.
+        let package = "\(folder)/unpacked/sample-tool"
+        XCTAssertEqual(Manifest(try manifest())?["binary_sha256"], try Checksum.sha256(file: "\(package)/bin/sample-tool"))
+        XCTAssertTrue(read("unpacked/sample-tool/files.sha256").contains("\n\(try Checksum.sha256(file: "\(package)/manifest.json"))  ./manifest.json\n"))
+        XCTAssertEqual(Programs.run("/usr/bin/codesign", ["--verify", "--strict", "--detached", "\(package)/files.sha256.signature", "\(package)/files.sha256"])?.status, 0)
         // A signature by another certificate never ships, and one the app pins anew as it is built is never signed with.
         for (lines, more, says) in [("", ["SIGNED_BY": "another"], "sign.sh: sample-tool is signed by certificate \(Checksum.sha1(Bytes("another".utf8))), not the pinned \(pin)\n"),
                                     ("RK_RELEASE_SHA1= RK_CERTIFICATE=release.der\nduring() { cp \"$R/other.der\" \"$RK_ROOT/release.der\"; }\n", [:], "nothing was signed.\n")] {

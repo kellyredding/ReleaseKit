@@ -362,18 +362,24 @@ An app moving from 0.11 changes what this touches:
 - **An archive lists its files, signed** ("The list of an archive's files"): two
   files more at its top, `files.sha256` and `files.sha256.signature`, signed with the
   programs in the one signing. What `RK_INSTALLED_PATHS` names is installed only as
-  the list has it. What an app does:
-  - one with `RK_INSTALLED_PATHS` and a pin names the archives it released before
-    this in `RK_EARLIER_ARCHIVES`, in the commit that vendors this release. **Without
-    that, its `install.sh` installs no release that holds those paths until its next
-    one is made,** a first install and every `APP update` included, and no older one
-    after;
+  the list has it, and an installer with a pin reads the manifest only as the list
+  has it. What an app does:
+  - **every app with a pin** (`RK_CERTIFICATE`, or `RK_RELEASE_SHA1`, in
+    `install.app.sh`) **that has released before this names those archives in
+    `RK_EARLIER_ARCHIVES`,** in the commit that vendors this release, whether or not
+    it sets `RK_INSTALLED_PATHS`. Without that, its `install.sh` installs no release
+    until its next one is made, a first install and every `APP update` included, and
+    no older one after. `vendor/ReleaseKit/bin/check` fails until it is set, where the
+    checkout has the app's release tags;
   - one that stages a link leading out of what it stages, or to nothing, or a name
     with a control character, a `\` or a ` -> ` in it, changes that: `bin/package`
     refuses it;
   - a test of its own that holds the archive's very layout takes the two files in,
     and a stand-in `codesign` gives the real one `--detached SIGNATURE FILE` too, or
-    answers for it.
+    answers for it. One that changes an archive's manifest and installs it with a pin
+    lists and signs it again;
+  - one whose `rk_binary_version` reads what signing makes reads something else: it is
+    asked before the signing now.
 
   Any other app changes nothing, and a person notices nothing.
 - **An assembled `install.sh` always runs under macOS's own bash** ("The
@@ -1260,8 +1266,9 @@ the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
 file isn't the tag's (or commit's), and, naming the line, when one of the
-app's own starts a build without `clean-env` ("What a build is given"). It
-writes the app's four git hooks into `.githooks/` too ("Git hooks"). The app
+app's own starts a build without `clean-env` ("What a build is given"). It fails
+too for a pinned installer that names no archives from before they were listed
+(`RK_EARLIER_ARCHIVES`, "The installer"). bin/vendor writes the app's four git hooks into `.githooks/` too ("Git hooks"). The app
 commits `vendor/ReleaseKit/` as it is and never edits it. `bin/package` builds
 `releasekit-update` from it there, so nothing is fetched to build it, offline
 included, and the vendoring is its one pin.
@@ -1990,6 +1997,38 @@ helper its own. The summary's "Signed by:" line names one
 signer, or, when the archive's artifacts aren't all signed by one, each
 signer with what it signed.
 
+**With a pin, the manifest is held to the archive's signed list too** ("The list of
+an archive's files"), once the programs and the list itself have been held to the pin,
+and before any field of it is used or shown, in a preview as in an install. One that
+isn't as it is listed, or isn't listed, installs nothing: "what ASSET holds isn't what
+its files.sha256 lists".
+
+**An app with a pin names its archives from before the list** in
+`RK_EARLIER_ARCHIVES`, in `install.app.sh`. An installer with a pin of its own takes
+an archive that has no list, as each has that was made before ReleaseKit wrote one,
+only where that names it by its SHA-256. Any other installs nothing: "ASSET is not a
+release archive of APP (no files.sha256, and RK_EARLIER_ARCHIVES doesn't name it)". So
+every app with a pin that has released before names each earlier release it still wants
+to install, its latest among them, in the commit that vendors ReleaseKit's first
+release with the list:
+
+```bash
+# 1.1.0 and 1.2.0
+RK_EARLIER_ARCHIVES="
+  9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
+"
+```
+
+Each is what `shasum -a 256 ARCHIVE` prints of the archive as it was released. Leave
+the line there once newer releases are out, for who goes back to one of these. An app
+with no pin, and one whose every release has the list, sets none, and a package kept
+for the way back needs no name, as it goes back with the `install.sh` it came with.
+`vendor/ReleaseKit/bin/check` fails on a pin with no such line once the checkout's own
+tags (`vX.Y.Z`) hold a release from before the list, and names the first. It asks no
+network, so a checkout with no tags is told nothing: run it where they are
+(`git fetch --tags`) as the app vendors the release.
+
 Beyond its binaries, helpers and bundles, in this order:
 
 - **`RK_INSTALLED_PATHS`**, paths of the archive folder (as `RK_STAGED_PATHS`
@@ -2008,24 +2047,7 @@ Beyond its binaries, helpers and bundles, in this order:
   What the archive holds at these paths must be what its `files.sha256` lists
   there, each file, each link and nothing else, and the list's signature is held
   to the pin as a program's is ("The list of an archive's files"). Otherwise
-  nothing is installed: "what ASSET holds isn't what its files.sha256 lists". An
-  installer with a pin of its own takes an archive that holds these paths and has
-  no list, as each has that was made before ReleaseKit wrote one, only where
-  **`RK_EARLIER_ARCHIVES`** names it by its SHA-256. An app names there each
-  earlier release it still wants to install, its latest until the next one among
-  them, in the commit that vendors ReleaseKit's first release with the list:
-
-  ```bash
-  # 1.1.0 and 1.2.0
-  RK_EARLIER_ARCHIVES="
-    9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
-    60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752
-  "
-  ```
-
-  Each is what `shasum -a 256 ARCHIVE` prints of the archive as it was released.
-  An app whose releases never held these paths names none, and a package kept for
-  the way back needs no name, as it goes back with the `install.sh` it came with.
+  nothing is installed: "what ASSET holds isn't what its files.sha256 lists".
 - **`RK_RETIRED_PATHS`**, paths under `RK_ROOT_DIR` an older install left
   and this one no longer installs (a script under `lib/`, a binary of `bin/`
   the app dropped), are removed, each said `Removed PATH, which APP no
@@ -2349,9 +2371,10 @@ was built. The archive gives every file's owner as `root` and its group as
 alone: a bundle's other files, and whatever `RK_STAGED_PATHS` stages.
 
 **The list of an archive's files,** `files.sha256`, names each file beside its
-programs, its bundles and its manifest: `VERSION` and what was staged. It is made
-once everything is staged, and signed in the same signing as the programs, by the
-same identity, into `files.sha256.signature` beside it, so no one is asked twice.
+programs and its bundles: `VERSION`, `manifest.json` and what was staged. The manifest
+holds the signed programs' checksums, so both are made partway through the signing,
+once the programs are signed, and the list is signed last, by the same identity, into
+`files.sha256.signature` beside it: one signing, so no one is asked twice.
 Its first line says what it is of, and each other line is a file's checksum, as
 `shasum` prints it, or a link and where it leads:
 
@@ -2359,6 +2382,7 @@ Its first line says what it is of, and each other line is a file's checksum, as
 files of example-tool 1.2.3 (0123456789ab)
 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  ./VERSION
 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752  ./lib/key-source.sh
+2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae  ./manifest.json
 link  ./skills/one/README.md -> SKILL.md
 ```
 
@@ -2568,9 +2592,8 @@ or comes out the same as what is committed (a project's generated
 Nor does a package see one made after it, while the signing waits for an
 approval, say. That touches nothing that ships but what is read from the
 checkout only then: each `RK_ENTITLEMENTS` plist and `releasekit.conf`, as the
-code is signed, and any file the app's `rk_binary_version` reads. So leave those
-as they are until the package is written. A release looks once more before it
-publishes, and refuses an edit to any file that is still there ("Releasing").
+code is signed. So leave those as they are until the package is written. A release
+looks once more before it publishes, and refuses an edit to any file that is still there ("Releasing").
 
 **`RK_INSTALL_TEST` tells the hooks and jobs which run this is:** `true` in
 the run `make install-test` starts, `false` in every other, a real package
@@ -4952,7 +4975,7 @@ reaches ReleaseKit.
 | `RK_UPDATE_MARKERS` | package | no (`bin/package install.sh`) | files whose presence makes a checkout the app's, for `releasekit-update --local`, which also takes a checkout only when its `install.sh` names `RK_REPO` and `RK_ASSET`, each as a word of its own: an assembled one always does, so every app's checkout is told from another app's without a marker of its own, and one an app sets still holds |
 | `RK_APPS_DIR` | installer | no (`~/Applications`) | where each bundle installs; an app that sets it passes it to `releasekit-update --doctor` as `--apps-dir` |
 | `RK_INSTALLED_PATHS` | installer | no (none) | paths of the archive folder, as `RK_STAGED_PATHS` staged them, installed at the same path under `RK_ROOT_DIR`, renamed into place, with group and other write cleared; an archive without one leaves the installed copy; each file must be as the archive's `files.sha256` lists it; `bin/`, `packages/`, the record or a bundle is refused ("The installer") |
-| `RK_EARLIER_ARCHIVES` | installer | no (none) | with a pin and `RK_INSTALLED_PATHS`, the SHA-256s, words, in lower case, of the archives released before ReleaseKit wrote a `files.sha256`, which install as they are; any other that holds those paths and has no list is refused ("The installer") |
+| `RK_EARLIER_ARCHIVES` | installer | no (none) | with a pin, the SHA-256s, words, in lower case, of the archives released before ReleaseKit wrote a `files.sha256`, which install as they are; any other with no list is refused. Every app with a pin that released before it sets this, or `bin/check` fails where the release tags are ("The installer") |
 | `RK_RETIRED_PATHS` | installer | no (none) | paths under `RK_ROOT_DIR`, words, that an older install left and this one no longer installs: each removed before `rk_before_record`, a link as a link, never through a folder under the root that is a link, and never a path the installer installs, or one in `packages/`, which is refused before anything ("The installer"); the installer test's `--retired` holds them |
 | `RK_LAUNCH_AGENT` | installer | no (none) | the label of the launch agent that runs the app's bundle, or the binary `RK_LAUNCH_AGENT_BINARY` names: a copy still running the build from before an install is restarted through it (`launchctl kickstart -k gui/UID/LABEL`), unless `--no-register`, and said restarted only once its old processes have ended, within 10 seconds; without it, when that fails, or when one still runs, the closing line says the app must be restarted now ("The installer") |
 | `RK_LAUNCH_AGENT_BINARY` | installer | no (none: the agent runs the bundle) | the binary of `RK_BINARIES` or `RK_HELPERS` that `RK_LAUNCH_AGENT`'s launch agent runs, in place of a bundle: a copy launchd started (parent pid 1) still running it from `RK_ROOT_DIR/bin` from before an install is restarted and said as a bundle's is, by the app's name; one a person or a command started is left alone. Set without `RK_LAUNCH_AGENT`, or to another name, the install is refused before anything ("The installer") |
@@ -5067,7 +5090,7 @@ alone.
 | `rk_after_build ARTIFACT...` | package | once every job of the run has ended (the builds, `releasekit-update`, the gates), before anything is signed, in a subshell under `set -e`, its input `/dev/null`, its output in its own log; given each path `rk_build` printed, and `RK_UPDATE_BUILT`, the built helper's path, exported (empty without one) | non-zero stops the package with that status, its log shown ("Packaging") |
 | `rk_preflight` | package | with `--preflight` and before every build, in a subshell | non-zero refuses: "this machine can't build NAME: REASON.", the reason being the last line it printed (on stdout or stderr), if any |
 | `rk_manifest_fields VERSION` | package | once everything is staged, before the signing, in a subshell | prints fields of the app's own, one a line, each `"key": <one line of JSON>`; a field the manifest owns (`archs`, `min_macos` and `binary_versions` among them), or what a property list can't hold (`null`), is refused |
-| `rk_binary_version NAME` | package | for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |
+| `rk_binary_version NAME` | package | once everything is staged, before the signing, for each binary in `bin/` but `RK_TOOL` and the helpers, in a subshell under `set -e` | prints its version, `X.Y.Z` (a suffix after `-` or `+` allowed), for the manifest's `binary_versions`, which the release holds to its `--version`'s last word; nothing leaves it out; anything else, or a failure, refuses the build |
 | `rk_app_option OPTION [VALUE]` | release | for an option the core doesn't know | 0 having set `RK_OPTION_TAKES` to 1 or 2; non-zero when it doesn't know it either |
 | `rk_approve DRY_RUN TOOL VERSION` | release | before anything else can refuse | non-zero, or an exit, refuses; may set `RK_RECORD_LINE` |
 | `rk_approval_help` | release | for `--help`, after `RK_HELP`, in a subshell under `set -e`; an installed approval source's, or the app's own | prints its lines; its status is ignored |

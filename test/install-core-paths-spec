@@ -147,14 +147,15 @@ rkt_check "an archive with a list: installs, each file, link and name as it was"
     && test "$(readlink "$h/.example-tool/skills/one/README.md") $(readlink "$h/.example-tool/skills/lib")" = "SKILL.md ../lib"'
 rkt_check "...and the list itself isn't installed" test -z "$(find "$h" -name 'files.sha256*')"
 h="$rkt_tmp/home-unlisted"
-# Usage: unlike WHAT COMMAND...: the stage changed so, and then as it was
+# Usage: unlike WHAT COMMAND...: the stage changed so, $unlike_sh run, and then as it was
+unlike_sh="$full_sh"
 unlike() {
   local what="$1"
   shift
   cp -R "$pkg" "$list_dir/was"
   (cd "$pkg" && "$@")
   archive_again "$list_dir"
-  installs "$h" "$full_sh" "$listed_archive"
+  installs "$h" "$unlike_sh" "$listed_archive"
   rkt_check "$what: refused, nothing installed" \
     eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" \
       && rkt_says "what example-tool-darwin-arm64.tar.gz holds isn'"'"'t what its files.sha256 lists; nothing was installed"'
@@ -213,6 +214,75 @@ assembled "$rkt_tmp/earlier.sh" "${pins[@]}" "RK_EARLIER_ARCHIVES=\"
 installs "$h" "$rkt_tmp/earlier.sh" "$full"
 rkt_check "an archive from before there was a list, named by its checksum: installs" \
   eval 'test "$rkt_status" = 0 && test -f "$h/.example-tool/skills/two/SKILL.md"'
+
+# The manifest is held to the list before any of it is read.
+h="$rkt_tmp/home-pinned-unlike"
+mkdir -p "$h"
+unlike_sh="$pinned_sh"
+# Usage: says_more LINE: the manifest with LINE among its fields
+says_more() {
+  local text
+  text="$(<manifest.json)"
+  printf '%s\n' "${text/  \"dirty\"/  $1,$'\n'  \"dirty\"}" >manifest.json
+}
+unlike "a pinned installer, a manifest that isn't as it is listed" says_more '"archs": "other"'
+rkt_check "...and none of its fields used" rkt_not_says "this archive runs on"
+without_line() {
+  local line lines=""
+  while IFS= read -r line; do case "$line" in *"  ./$1") ;; *) lines="$lines$line"$'\n' ;; esac; done <files.sha256
+  printf '%s' "$lines" >files.sha256
+}
+unlike "...a manifest the list doesn't name" without_line manifest.json
+no_paths_sh="$rkt_tmp/no-paths.sh"
+# shellcheck disable=SC2034 # read in the eval'd check
+no_list="is not a release archive of example-tool (no files.sha256, and RK_EARLIER_ARCHIVES doesn't name it)"
+assembled "$no_paths_sh" "${pins[@]:0:2}"
+unlike_sh="$no_paths_sh"
+unlike "...with no RK_INSTALLED_PATHS, a manifest that isn't as it is listed" says_more '"archs": "other"'
+for sh in "$pinned_sh" "$no_paths_sh"; do
+  installs "$h" "$sh" "$archive"
+  rkt_check "${sh##*/}, an archive with no list that isn't named: refused, nothing installed" \
+    eval 'test "$rkt_status" = 1 -a ! -e "$h/.example-tool" && rkt_says "$no_list"'
+done
+earlier_sum="$(shasum -a 256 "$archive")"
+assembled "$rkt_tmp/no-paths-earlier.sh" "${pins[@]:0:2}" "RK_EARLIER_ARCHIVES=${earlier_sum%% *}"
+h="$rkt_tmp/home-pinned-earlier"
+mkdir -p "$h"
+installs "$h" "$rkt_tmp/no-paths-earlier.sh" "$archive"
+rkt_check "...and one that is named: installs" eval 'test "$rkt_status" = 0 && test -x "$h/.example-tool/bin/example-tool"'
+
+# Two of the release's builds, one over the other, and back by what was kept.
+# Usage: signed_build COMMIT PIN: its manifest, listed and archived
+signed_build() {
+  printf '{\n  "version": "0.0.2",\n  "commit": "%s",\n  "dirty": false,\n  "signing": "op",\n  "certificate_sha1": "%s"\n}\n' "$1" "$2" >"$pkg/manifest.json"
+  listed "$list_dir" "$1"
+}
+h="$rkt_tmp/home-pinned-back"
+mkdir -p "$h"
+for commit in 0123456789ac 0123456789ad; do
+  signed_build "$commit" "$pinned_sum"
+  installs "$h" "$pinned_sh" "$listed_archive"
+  rkt_check "a pinned installer, build $commit: installs" test "$rkt_status" = 0
+done
+kept="$h/.example-tool/packages/previous"
+installs "$h" "$kept/install.sh" "$kept/example-tool-darwin-arm64.tar.gz"
+rkt_check "...and the package kept goes back by its own installer" \
+  eval 'test "$rkt_status" = 0 && rkt_says "example-tool 0.0.2 (0123456789ac) is installed."'
+signed_build 0123456789ac "$(printf '%040d' 0)"
+installs "$h" "$pinned_sh" "$listed_archive"
+rkt_check "a listed manifest that records another pin: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "'"'"'s manifest records the certificate $(printf "%040d" 0), not the pinned $pinned_sum; nothing was installed"'
+
+# A release from before its repository was renamed, held to its list as it was made.
+RKT_UPDATE_FIELD='{"command": "example-tool update", "repository": "example/old-name", "fetch": "gh"}' \
+  archived "$rkt_tmp/former" example-tool releasekit-update
+listed "$rkt_tmp/former" 0123456789ab 0.0.1
+assembled "$rkt_tmp/renamed.sh" "${pins[@]}" 'RK_HELPERS="releasekit-update"' 'RK_FORMER_REPOS="example/old-name"'
+h="$rkt_tmp/home-pinned-renamed"
+mkdir -p "$h"
+installs "$h" "$rkt_tmp/renamed.sh" "$rkt_tmp/former/example-tool-darwin-arm64.tar.gz"
+rkt_check "a listed release of a former name: installs, and its record names the repository as it is now" \
+  eval 'test "$rkt_status" = 0 && test "$(count_like "*\"repository\": \"example/example-tool\"*" "$h/.example-tool/installed-manifest.json")" = 1'
 ins_stand_ins="$was"
 for bad in "${earlier_sum:0:63}" "${earlier_sum:0:63}G" 1.2.3; do
   assembled "$rkt_tmp/bad-earlier.sh" "RK_EARLIER_ARCHIVES=\"$bad\""

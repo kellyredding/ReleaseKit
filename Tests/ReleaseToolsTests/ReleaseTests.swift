@@ -677,6 +677,13 @@ final class ReleaseTests: ToolsTestCase {
         try refused(unlike, put("VERSION", Bytes("0.0.2\n".utf8)))
         try refused(unlike, put("notes.txt", Bytes("notes\n".utf8)))
         try refused(unlike) { try FileManager.default.removeItem(atPath: "\($0)/VERSION") }
+        // The manifest among them, whose every field is as the release's settings have it here.
+        try refused(unlike) { try Made.edit($0, "\"dirty\": false,", "\"dirty\": false,\n  \"update\": {\"command\": \"sample-tool update\"},", listed: false) }
+        try refused(unlike) { tree in
+            let list = RawText.decode(try Files.read("\(tree)/files.sha256")).components(separatedBy: "\n")
+            XCTAssertEqual(list.filter { $0.hasSuffix("  ./manifest.json") }.count, 1)
+            try Data(list.filter { !$0.hasSuffix("  ./manifest.json") }.joined(separator: "\n").utf8).write(to: URL(fileURLWithPath: "\(tree)/files.sha256"))
+        }
 
         // Its programs' rules and its signature, as ArtifactTests holds each: asked of all it holds, here.
         try refused("bin/release: sample-tool has no x86_64 slice, though RK_ARCHS says it runs on x86_64 (it holds: arm64)\n", more: { $0.values["RK_ARCHS"] = "arm64 x86_64" }) { _ in }

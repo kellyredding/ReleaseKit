@@ -223,7 +223,7 @@ final class MadeRelease: AppShell {
         try put("VERSION", Bytes("0.0.1\n".utf8))
         let manifest = Manifest.Made(tree, viewer)
         try put("manifest.json", Bytes(manifest.text.utf8))
-        try put(FileList.name, RawText.encode(FileList.text(tree, tool: "sample-tool", version: "0.0.1", commit: String(Self.head.prefix(12)))))
+        try Self.list(tree)
         try put(FileList.signature, Bytes("a signature".utf8))
         try change(tree)
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -237,10 +237,16 @@ final class MadeRelease: AppShell {
         drop("dist")
         try put("dist/.checked-commit", "\(Self.head) \(try archive(into: "\(root)/dist", change))\n")
     }
-    static func edit(_ tree: String, _ old: String, _ new: String) throws {
+    /// The list bin/package would write of TREE as it is now.
+    static func list(_ tree: String) throws {
+        try Data(RawText.encode(FileList.text(tree, tool: "sample-tool", version: "0.0.1", commit: String(head.prefix(12))))).write(to: URL(fileURLWithPath: "\(tree)/\(FileList.name)"))
+    }
+    /// The manifest with NEW in place of OLD, and listed so, unless it is to be as no list says.
+    static func edit(_ tree: String, _ old: String, _ new: String, listed: Bool = true) throws {
         let path = "\(tree)/manifest.json", text = RawText.decode(try Files.read(path))
         guard text.contains(old) else { throw Refusal("the manifest holds no \(old): \(text)") }
         try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: URL(fileURLWithPath: path))
+        if listed { try list(tree) }
     }
 
     private func codesign(_ words: [String], _ folder: String?) -> Answer? {

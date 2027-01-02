@@ -85,17 +85,28 @@ final class SigningTests: ToolsTestCase {
     }
 
     /// An archive's list is signed in the same signing, last, into a file of its own, and held to the pin as the rest.
+    /// It is made once all else is signed, with the key asked for once.
     func testAListWithWhatItSigns() throws {
-        let list = try made.write("\(made.folder)/app/files.sha256", "a list"), signature = "\(list).signature"
-        XCTAssertEqual(try made.sign([tool], list: (list, signature)), 0, made.said)
-        XCTAssertEqual(made.signed.map(\.path), [tool, list])
-        XCTAssertEqual(Array(made.signed[1].words.dropFirst(4)), ["--identifier", "com.example.sample-tool.files.sha256", "--sign", MadeSigning.pin, "--timestamp=none", "--detached", signature, list])
-        XCTAssertEqual(made.did.filter { ["rkse_obtain", "codesign", "extract"].contains($0) }, ["rkse_obtain", "codesign", "codesign", "extract", "extract"])
+        let path = "\(made.folder)/app/files.sha256", signature = "\(path).signature"
+        let list = Signing.List(path: path, signature: signature) { [unowned made] in made!.did.append("made"); try made!.write(path, "a list") }
+        XCTAssertEqual(try made.sign([tool], list: list), 0, made.said)
+        XCTAssertEqual(made.signed.map(\.path), [tool, path])
+        XCTAssertEqual(Array(made.signed[1].words.dropFirst(4)), ["--identifier", "com.example.sample-tool.files.sha256", "--sign", MadeSigning.pin, "--timestamp=none", "--detached", signature, path])
+        XCTAssertEqual(made.did.filter { ["rkse_obtain", "codesign", "made", "extract"].contains($0) }, ["rkse_obtain", "codesign", "made", "codesign", "extract", "extract"])
         XCTAssertTrue(made.given.contains(signature))
         clean()
-        made.signs = { $0 == list ? "another's" : "the release's" }
-        XCTAssertEqual(try made.sign([tool], list: (list, signature)), 1)
+        XCTAssertEqual(try made.sign([tool], "adhoc", list: list), 0, made.said)
+        XCTAssertEqual(made.did, ["codesign", "made", "codesign"])
+        made.signs = { $0 == path ? "another's" : "the release's" }
+        XCTAssertEqual(try made.sign([tool], list: list), 1)
         XCTAssertEqual(made.said, "sign.sh: files.sha256 is signed by certificate \(MadeSigning.other), not the pinned \(MadeSigning.pin)\n")
+        clean()
+        // One that can't be made ends the signing there, and the key is gone as it is after any other.
+        made.hasKeySource()
+        XCTAssertEqual(try made.sign([tool], list: .init(path: path, signature: signature) { throw Stop("no list", status: 4) }), 4)
+        XCTAssertEqual(made.said, "sign.sh: no list\n")
+        XCTAssertEqual(made.signed.map(\.path), [tool])
+        XCTAssertTrue(made.did.last!.hasPrefix("rkse_report sample-tool failed "))
         clean()
     }
 

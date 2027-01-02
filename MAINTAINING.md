@@ -609,9 +609,19 @@ says how in its README commit.
   changed, added or taken fails, and a signature in the file's own attributes is
   never read beside one that is named. `tar` gives a letter with an accent back as
   two characters, whatever went in, so the list names it so.
-- It is made before the signing, so that the one signing, and one approval, covers
-  it too. Its first line names the app, the version and the commit, as the manifest
-  does, and an installer holds the two to each other.
+- It is made partway through the signing (`Signing.List`), since it holds the
+  manifest's checksum, and the manifest the signed programs': so the one signing, and
+  one approval, covers it all. Nothing of the app's runs there, with the key at hand:
+  its hooks are asked before, and what no list can hold is refused before too. Its
+  first line names the app, the version and the commit, as the manifest does, and an
+  installer holds the two to each other. An installer with a pin reads the manifest
+  only after that, so a new field of it is read below `rki_hold_archive`. Without one
+  the pin itself is the manifest's, so there it is read first.
+- `vendor-check` tells an app that forgot `RK_EARLIER_ARCHIVES` by its tags: whether
+  the first that holds an `install.sh` vendors `FileList.swift` too. So that file
+  keeps its path, or each later release would count as one with no list. It reads a
+  tag's tree and never a file's text, which a partial clone would fetch. A gate's
+  record is of the tree, so a pass recorded before the tags were fetched stands.
 - `releasekit-update`'s guard on a test's update (`TestUpdateGuard`) knows a
   test without the test's help, since the update that once replaced an
   installed app ran from a spec with the real `HOME` and no marker: it takes
@@ -1230,11 +1240,10 @@ says how in its README commit.
   all that builds and after everything staged is copied, `RK_STAGED_PATHS`'
   files straight from the checkout among it, so no change made until then is
   missed; and before the signing, so that no approval is asked for a build that
-  can't ship. The app's manifest fields are asked for before it, since nothing
-  after the signing holds them to anything. What is read from the checkout after
-  it does ship: `RK_ENTITLEMENTS`' files and `releasekit.conf`, which the signing
-  reads, and whatever files `rk_binary_version` reads. Only a release covers
-  those, which looks once more (below). It is held to `git status --porcelain`,
+  can't ship. The app's manifest fields and its binaries' versions are asked for
+  before it, since nothing after the signing holds them to anything. What is read from
+  the checkout after it does ship: `RK_ENTITLEMENTS`' files and `releasekit.conf`,
+  which the signing reads. Only a release covers those, which looks once more (below). It is held to `git status --porcelain`,
   as a gate's record is, so a build that rewrites a tracked file with its own
   bytes passes, and one that leaves a new file git doesn't ignore doesn't. Both name `--untracked-files=normal`, or a person's
   `status.showUntrackedFiles=no` would hide that file. `bin/release` names it too, or

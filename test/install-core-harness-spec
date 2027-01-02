@@ -221,8 +221,8 @@ rkt_check "...its certificate checked in a folder of its own" \
 other_pin_sh="$rkt_tmp/other-pin.sh"
 assembled "$other_pin_sh" "RK_RELEASE_SHA1=\"$(printf '%040d' 0)\""
 pin_installs "$other_pin_sh" "$rkt_tmp/every-stand-ins.sh"
-rkt_check "a pinned installer, the manifest recording another pin: refused, naming both" \
-  eval 'test "$rkt_status" = 1 && rkt_says "example-tool-darwin-arm64.tar.gz'"'"'s manifest records the certificate $stand_in_pin, not the pinned $(printf "%040d" 0); nothing was installed"'
+rkt_check "a pinned installer, the archive signed with another certificate: refused, naming both" \
+  eval 'test "$rkt_status" = 1 && rkt_says "is signed by a certificate whose SHA-1 is $stand_in_pin, not the pinned $(printf "%040d" 0); nothing was installed"'
 
 echo "install-core.sh, who signed it"
 

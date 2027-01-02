@@ -1,6 +1,6 @@
 import Foundation
 
-/// The list an archive holds of its files beside its programs, its bundles and manifest.json: VERSION, and what
+/// The list an archive holds of its files beside its programs and its bundles: VERSION, manifest.json, and what
 /// was staged. It is signed with the programs, into a file beside it, as a plain file's own signature would be
 /// in its attributes, which no archive keeps.
 ///
@@ -38,7 +38,7 @@ enum FileList {
     /// Whether what is at PATH, from the archive's folder, is the list's to name.
     static func isListed(_ path: String) -> Bool {
         let top = path.prefix { $0 != "/" }
-        return top != "bin" && !top.hasSuffix(".app") && ![name, signature, "manifest.json"].contains(path)
+        return top != "bin" && !top.hasSuffix(".app") && ![name, signature].contains(path)
     }
     /// A name as an archive gives it back. MEASURED (macOS 26.6, bsdtar 3.5.3): a letter with an accent, in a name
     /// or a link's target, comes out as two characters, as Apple's own form has it, whatever went in.

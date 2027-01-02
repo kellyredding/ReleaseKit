@@ -137,6 +137,7 @@ struct VendorCheck {
         }
         faults += hookFaults(tag: name, others: whole)
         if whole {
+            faults += earlierFaults()
             let lines = BuildLines.run([app], world)
             faults += lines.out.split(separator: "\n").map(String.init)
             switch lines.status {
@@ -169,6 +170,26 @@ struct VendorCheck {
             return [(error as? Refusal)?.words ?? (error as? Stop).map { $0.words.replacingOccurrences(of: "vendor-check: ", with: "") } ?? "install.sh couldn't be held to its assembly"]
         }
     }
+
+    /// A pinned installer takes an archive with no list of its files only where RK_EARLIER_ARCHIVES names it, so an
+    /// app that released any sets that. Its own tags say so, here: a checkout with none to read is told nothing.
+    private func earlierFaults() -> [String] {
+        let home = world.environment["HOME"]
+        guard isAssembled, (try? Pin(at: app, home: home))?.sha1 != nil, let named = InstallerHalf.values(app, ["RK_EARLIER_ARCHIVES"], home: home),
+              Names.words(named[0]).isEmpty, let tag = Self.releasedWithNoList(world.git(app, ["GIT_NO_LAZY_FETCH": "1"])) else { return [] }
+        return ["install.app.sh pins a certificate and sets no RK_EARLIER_ARCHIVES, though \(tag) was released before an archive listed its files: name the SHA-256 of each such archive install.sh is still to install, the latest among them (README.md, \"The installer\"), then run vendor/ReleaseKit/bin/assemble"]
+    }
+    /// The first release GIT has a tag for, where its bin/package wrote no list. A tag with no install.sh is none of
+    /// the app's. Its tree alone is read, as a clone may hold no more of it.
+    static func releasedWithNoList(_ git: Git) -> String? {
+        let installer = "install.sh", list = "vendor/ReleaseKit/Sources/ReleaseTools/Artifacts/FileList.swift"
+        for tag in git.lines(["tag", "--list", "v*", "--sort=version:refname"]) ?? [] where Version.isPlain(String(tag.dropFirst())) {
+            guard let held = git.lines(["ls-tree", "--name-only", "refs/tags/\(tag)", "--", installer, list]), held.contains(installer) else { continue }
+            return held.contains(list) ? nil : tag
+        }
+        return nil
+    }
+
     /// Of an install.sh that isn't its assembly: the pin is named first, when it is what differs.
     static func faults(installer: Bytes, pin: Assembly.Pin?) -> [String] {
         let held = Assembly.pin(in: installer)

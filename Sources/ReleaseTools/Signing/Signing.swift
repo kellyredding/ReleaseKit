@@ -28,6 +28,13 @@ final class Signing {
         }
     }
 
+    /// A plain file signed last, in the same signing, into the file SIGNATURE. MAKE writes it once all else is
+    /// signed, as it may hold what those came to.
+    struct List {
+        var path: String, signature: String
+        var make: () throws -> Void
+    }
+
     private let shell: AppShell, scripts: String
     private var world: World
     private let say: (String) -> Void, complain: (String) -> Void
@@ -45,16 +52,16 @@ final class Signing {
         }
     }
 
-    /// PIN, where it is given, is the one this was to be signed with when its build began. LIST, a plain file, is
-    /// signed last, in the same signing, into the file SIGNATURE.
-    func run(_ words: [String], pin: String? = nil, list: (path: String, signature: String)? = nil) throws -> Int32 {
+    /// PIN, where it is given, is the one this was to be signed with when its build began.
+    func run(_ words: [String], pin: String? = nil, list: List? = nil) throws -> Int32 {
         do {
             guard let mode = words.first, ["op", "adhoc"].contains(mode), words.count > 1 else {
                 complain("usage: sign.sh op|adhoc <artifact>...\n")
                 return 2
             }
             let steps = try plan(Array(words.dropFirst()), list: list)
-            if mode == "adhoc" { try sign(steps, identity: "-", keychain: nil) } else { try signWithIdentity(steps, held: pin) }
+            let make = list?.make ?? {}
+            if mode == "adhoc" { try sign(steps, make, identity: "-", keychain: nil) } else { try signWithIdentity(steps, make, held: pin) }
             return 0
         } catch let stop as Stop {
             if !stop.words.isEmpty { complain("\(Self.who): \(stop.words)\n") }
@@ -67,7 +74,7 @@ final class Signing {
     private var root: String?
 
     /// Every piece, in the order it is signed, all of it listed before a key is asked for.
-    private func plan(_ paths: [String], list: (path: String, signature: String)?) throws -> [Step] {
+    private func plan(_ paths: [String], list: List?) throws -> [Step] {
         for path in paths where !Artifact.isFile(path) && !Artifact.isBundle(path) { throw Stop("not a binary or a .app bundle: \(path)", status: 2) }
         let values = try shell.values(["RK_BINARY_ID_PREFIX", "RK_ENTITLEMENTS", "RK_ROOT", "PATH", "HOME", "TMPDIR"])
         // As the shell has them now: a key source's own folder may be on PATH.
@@ -112,8 +119,10 @@ final class Signing {
         }
     }
 
-    private func sign(_ steps: [Step], identity: String, keychain: String?) throws {
+    /// MAKE writes the list, just before it is signed.
+    private func sign(_ steps: [Step], _ make: () throws -> Void, identity: String, keychain: String?) throws {
         for step in steps {
+            if step.detached != nil { try make() }
             let name = (step.path as NSString).lastPathComponent
             guard let answer = world.start(step.words(identity: identity, keychain: keychain)) else { throw Stop("codesign couldn't be started, so \(name) wasn't signed") }
             // The path in it may hold a line break.
@@ -127,7 +136,7 @@ final class Signing {
 
     // MARK: - With the release identity
 
-    private func signWithIdentity(_ steps: [Step], held: String?) throws {
+    private func signWithIdentity(_ steps: [Step], _ make: () throws -> Void, held: String?) throws {
         var settings = try SigningSettings.read(shell, root: root, who: Self.who, home: world.environment["HOME"])
         // A package's own, from when it began, which the certificate is held to again below.
         if let held, settings["RK_RELEASE_SHA1"] == held, !settings["RK_CERTIFICATE"].isEmpty { settings.values["RK_RELEASE_SHA1"] = nil }
@@ -220,7 +229,7 @@ final class Signing {
         _ = try asked(security.run(["list-keychains", "-d", "user", "-s"] + checkedList(security, fail) + [keychain]))
 
         do {
-            try sign(steps, identity: pin, keychain: keychain)
+            try sign(steps, make, identity: pin, keychain: keychain)
             let rules = SignatureRules(how: .identity, world: world)
             for step in steps {
                 let label = (step.path as NSString).lastPathComponent, sha1 = try rules.certificate(of: step.path, label: label, detached: step.detached)

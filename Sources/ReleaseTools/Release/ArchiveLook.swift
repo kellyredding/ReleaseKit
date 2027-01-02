@@ -1,7 +1,7 @@
 import Foundation
 
 /// Holds an unpacked archive to its manifest, and both to the release: every program and bundle, its checksum,
-/// its version, what it runs on and who signed it; and its other files to their signed list.
+/// its version, what it runs on and who signed it; and its other files, the manifest too, to their signed list.
 struct ArchiveLook {
     /// The folder of the tool's name that it was unpacked to.
     var folder: String
@@ -52,7 +52,8 @@ struct ArchiveLook {
         return try update(manifest)
     }
 
-    /// Every other file, held to the list, and the list to its signature, by the pinned identity.
+    /// Every other file, the manifest among them, held to the list, and the list to its signature, by the pinned
+    /// identity.
     private func checkList() throws {
         let list = "\(folder)/\(FileList.name)", signature = "\(folder)/\(FileList.signature)"
         guard Artifact.isFile(list), Artifact.isFile(signature), let bytes = try? Files.read(list) else { throw Stop("the archive holds no \(FileList.name), the signed list of its files") }

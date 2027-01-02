@@ -59,12 +59,18 @@ struct PackageSigning {
     }
     private func hasOp() throws -> Bool { try half.run("command", ["-v", "op"], .answer, output: .nothing) == 0 }
 
-    /// Signs each of ARTIFACTS as SETTLED, and the list of the archive's other files in FOLDER. WHAT tells whoever
-    /// approves it what is being signed. The signing's own status passes through unchanged, a key source's codes too.
-    func sign(_ artifacts: [String], listIn folder: String, _ settled: Settled, what: String) throws {
+    /// Signs each of ARTIFACTS as SETTLED, and then the list of the archive's other files in FOLDER, which MAKE
+    /// writes once they are signed: one signing, and one approval. WHAT tells whoever approves it what is being
+    /// signed. The signing's own status passes through unchanged, a key source's codes too, and so does what MAKE
+    /// throws.
+    func sign(_ artifacts: [String], listIn folder: String, _ settled: Settled, what: String, make: @escaping () throws -> Void) throws {
         try half.set("RK_SIGNING_WHAT", what)
-        let status = try Signing(half, scripts: scripts, world: world).run([settled.mode] + artifacts, pin: settled.pin,
-                                                                           list: ("\(folder)/\(FileList.name)", "\(folder)/\(FileList.signature)"))
+        var unmade: Error?
+        let list = Signing.List(path: "\(folder)/\(FileList.name)", signature: "\(folder)/\(FileList.signature)") {
+            do { try make() } catch { unmade = error; throw Stop("") }
+        }
+        let status = try Signing(half, scripts: scripts, world: world).run([settled.mode] + artifacts, pin: settled.pin, list: list)
+        if let unmade { throw unmade }
         if status != 0 { throw Stop("signing failed", status: status) }
     }
 }

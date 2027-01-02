@@ -391,6 +391,49 @@ final class VendorTests: ToolsTestCase {
         XCTAssertEqual(text("install.sh"), pinless)
     }
 
+    /// An app with a pin that released before archives listed their files is told to name those, by its own tags alone.
+    func testTheArchivesFromBeforeTheList() throws {
+        let half = text("install.app.sh"), repo = try Repo(app, home: "\(app)/../home")
+        func assembled(_ more: String) throws {
+            try write("\(app)/install.app.sh", half + more)
+            XCTAssertEqual(run("assemble"), 0, "\(err)")
+        }
+        func released(_ tag: String, without: String...) throws {
+            try repo.git("add", "-A")
+            for path in without { try repo.git("rm", "-rqf", "--cached", path) }
+            try repo.git("commit", "-q", "--allow-empty", "-m", tag)
+            try repo.git("tag", tag)
+        }
+        func untag(_ tags: String...) throws { for tag in tags { try repo.git("tag", "-d", tag) } }
+        let list = "vendor/ReleaseKit/Sources/ReleaseTools/Artifacts/FileList.swift", pin = "RK_RELEASE_SHA1=\(String(repeating: "A", count: 40))\n"
+        func forgotten(_ tag: String) -> String {
+            "install.app.sh pins a certificate and sets no RK_EARLIER_ARCHIVES, though \(tag) was released before an archive listed its files: name the SHA-256 of each such archive install.sh is still to install, the latest among them (README.md, \"The installer\"), then run vendor/ReleaseKit/bin/assemble"
+        }
+        // One that never released, or only with the list, though its repository held tags before it, or of other forms.
+        try assembled(pin)
+        try released("v0.0.9", without: "install.sh", "vendor")
+        try released("v0.0.10-beta", without: list)
+        finds()
+        try released("v1.0.0")
+        finds()
+        // One that released before it, and since.
+        try untag("v1.0.0")
+        try released("v0.1.0", without: "vendor")
+        try released("v0.2.0", without: list)
+        try released("v0.10.0")
+        finds(forgotten("v0.1.0"))
+        XCTAssertEqual(run("copy"), 0, "only the app's own check says so")
+        try assembled(pin + "RK_EARLIER_ARCHIVES=\"\n  \(Checksum.sha256([]))\n\"\n")
+        finds()
+        // One with no pin, and a checkout with no tags.
+        try assembled("")
+        finds()
+        try assembled(pin)
+        finds(forgotten("v0.1.0"))
+        try untag("v0.0.9", "v0.0.10-beta", "v0.1.0", "v0.2.0", "v0.10.0")
+        finds()
+    }
+
     // MARK: - The git hooks
 
     func testTheGitHooks() throws {

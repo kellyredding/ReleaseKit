@@ -5,7 +5,7 @@ import Foundation
 /// scripts/package-core.sh, whose shell has the app's settings and hooks and runs each hook it is asked for.
 ///
 /// The archive holds one folder, RK_TOOL, with bin/<each binary>, each .app bundle, the paths RK_STAGED_PATHS
-/// names, VERSION, manifest.json, and the signed list of its files that are no program or bundle (FileList).
+/// names, VERSION, manifest.json, and the signed list of these last (FileList).
 final class Package {
     private var world: World
     private let half: AppHalf
@@ -124,17 +124,23 @@ final class Package {
         let staged = try stage(built, version: version, commit: commit)
         // Asked here, as nothing after the signing holds them to anything, so what they read is under the look
         // below.
-        let fields = try appFields(version)
+        let fields = try appFields(version), versions = try binaryVersions(staged, app: version)
         let dirty = try lookAgain(began, commit: commit, signing: sign.mode)
         let from = "\(commit)\(dirty ? ", uncommitted changes" : "")"
 
         Self.say("Signing \(settings.progressLabel) (\(sign.mode))")
-        // Listed before the signing, so one signing, and one approval, covers the list too.
-        try Data("\(version)\n".utf8).write(to: URL(fileURLWithPath: "\(staged.folder)/VERSION"))
-        try Data(RawText.encode(FileList.text(staged.folder, tool: settings.tool, version: version, commit: commit))).write(to: URL(fileURLWithPath: "\(staged.folder)/\(FileList.name)"))
-        try signing.sign(staged.artifacts, listIn: staged.folder, sign, what: "\(settings.name) \(version) (\(from))")
-        let manifest = try manifest(staged, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign, fields: fields)
-        try writeArchive(staged, manifest)
+        try write(Bytes("\(version)\n".utf8), to: "VERSION", in: staged)
+        func list() throws -> String { try FileList.text(staged.folder, tool: settings.tool, version: version, commit: commit) }
+        // What no list can hold is refused before anyone is asked to approve.
+        _ = try list()
+        try signing.sign(staged.artifacts, listIn: staged.folder, sign, what: "\(settings.name) \(version) (\(from))") { [self] in
+            // The manifest holds what each program came to once it was signed, and the list what the manifest did.
+            try writeManifest(staged, Self.fields(settings, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign,
+                                                  sums: try signedSums(staged), versions: versions) + fields, version: version)
+            try write(RawText.encode(list()), to: FileList.name, in: staged)
+        }
+        try holdSigned(staged, version: version, commit: commit, sign: sign)
+        try writeArchive(staged)
         Self.packaged = true
         // A release says where it puts it itself: this folder is its own, and gone when it ends.
         if caller.release != nil { return 0 }
@@ -467,34 +473,52 @@ final class Package {
         return true
     }
 
-    // MARK: - Once it is signed
+    // MARK: - As it is signed, and once it is
 
-    private func manifest(_ stage: Stage, version: String, commit: String, dirty: Bool, builtAt: String, sign: PackageSigning.Settled, fields: [Manifest.Named]) throws -> Manifest {
-        // A copy carries its source's signature: copied after signing, byte for byte.
+    private func write(_ bytes: Bytes, to name: String, in stage: Stage) throws { try Data(bytes).write(to: URL(fileURLWithPath: "\(stage.folder)/\(name)")) }
+
+    /// What each program comes to, its signature in it, each copy made first: a copy carries its source's
+    /// signature, byte for byte.
+    private func signedSums(_ stage: Stage) throws -> [Manifest.Named] {
         for copy in settings.copies {
             guard world.start(["cp", "-p", "\(stage.folder)/bin/\(copy.source)", "\(stage.folder)/bin/\(copy.name)"], errors: .own)?.status == 0 else { throw Stop("\(copy.name) couldn't be copied from \(copy.source)") }
         }
+        return try programs(stage).filter { Files.isFile("\(stage.folder)/bin/\($0)") }.map { .init(name: $0, value: try Artifact("\(stage.folder)/bin/\($0)").checksum()) }
+    }
+
+    private func writeManifest(_ stage: Stage, _ fields: [Manifest.Named], version: String) throws {
+        let bundles = try stage.bundles.map {
+            Manifest.Bundle(name: $0.name, identifier: $0.plist("CFBundleIdentifier") ?? "", version: version, sha256: try $0.checksum())
+        }
+        let text = Manifest(fields: fields, bundles: bundles).text
+        try write(RawText.encode(text), to: "manifest.json", in: stage)
+        // A field of the app's that isn't JSON would reach every install record.
+        guard world.start(["plutil", "-convert", "xml1", "-o", "/dev/null", "--", "\(stage.folder)/manifest.json"])?.status == 0 else {
+            throw Stop("manifest.json is not JSON a property list can hold; check the app's manifest fields:\n\(text)")
+        }
+    }
+
+    /// Every signature as the app's settings ask for it: each program's, each bundle's, and the list's.
+    private func holdSigned(_ stage: Stage, version: String, commit: String, sign: PackageSigning.Settled) throws {
         let rules = SignatureRules(how: sign.mode == "op" ? .identity : .adhoc, hardenedRuntime: choices[.hardened_runtime], entitlements: settings.entitlements,
                                    prefix: settings.prefix, world: world)
-        var sums: [Manifest.Named] = [], versions: [Manifest.Named] = []
-        for name in try programs(stage) {
-            let program = "\(stage.folder)/bin/\(name)", signedAs = settings.copies.first { $0.name == name }?.source ?? name
-            guard Files.isFile(program) else { continue }
-            try rules.check(program, bundle: false, identifier: "\(settings.prefix).\(signedAs)", label: name)
-            sums.append(.init(name: name, value: try Artifact(program).checksum()))
-            if let version = try binaryVersion(name, app: version) { versions.append(.init(name: name, value: version)) }
+        for name in try programs(stage) where Files.isFile("\(stage.folder)/bin/\(name)") {
+            let signedAs = settings.copies.first { $0.name == name }?.source ?? name
+            try rules.check("\(stage.folder)/bin/\(name)", bundle: false, identifier: "\(settings.prefix).\(signedAs)", label: name)
         }
-        var bundles: [Manifest.Bundle] = []
         for bundle in stage.bundles {
-            let identifier = bundle.plist("CFBundleIdentifier") ?? ""
-            try rules.check(bundle: bundle, identifier: identifier)
+            try rules.check(bundle: bundle, identifier: bundle.plist("CFBundleIdentifier") ?? "")
             try bundle.checkStamp(version: version, commit: commit)
-            bundles.append(.init(name: bundle.name, identifier: identifier, version: version, sha256: try bundle.checksum()))
         }
         try rules.check("\(stage.folder)/\(FileList.name)", bundle: false, identifier: "\(settings.prefix).\(FileList.name)", label: FileList.name, detached: "\(stage.folder)/\(FileList.signature)")
-        let all = Self.fields(settings, version: version, commit: commit, dirty: dirty, builtAt: builtAt, sign: sign, sums: sums,
-                              versions: Files.isFile("\(stage.folder)/bin/\(settings.tool)") ? versions : nil)
-        return Manifest(fields: all + fields, bundles: bundles)
+    }
+
+    /// Each binary's version, as the manifest gives them; nil for an archive with no RK_TOOL. They are asked for
+    /// before the signing, which stops for nothing of the app's.
+    private func binaryVersions(_ stage: Stage, app: String) throws -> [Manifest.Named]? {
+        let names = try (programs(stage) + settings.copies.map(\.name)).sorted(by: Files.bytesBefore)
+        let versions = try names.compactMap { name in try binaryVersion(name, app: app).map { Manifest.Named(name: name, value: $0) } }
+        return names.contains(settings.tool) ? versions : nil
     }
 
     /// A binary's version: RK_TOOL's is VERSION's, a helper has none, and another's is what the app says.
@@ -531,13 +555,7 @@ final class Package {
         return fields
     }
 
-    private func writeArchive(_ stage: Stage, _ manifest: Manifest) throws {
-        let file = "\(stage.folder)/manifest.json"
-        try Data(RawText.encode(manifest.text)).write(to: URL(fileURLWithPath: file))
-        // A field of the app's that isn't JSON would reach every install record.
-        guard world.start(["plutil", "-convert", "xml1", "-o", "/dev/null", "--", file])?.status == 0 else {
-            throw Stop("manifest.json is not JSON a property list can hold; check the app's manifest fields:\n\(manifest.text)")
-        }
+    private func writeArchive(_ stage: Stage) throws {
         try Files.makeFolder(out)
         // tar records this account's name and number, and each file's attributes and flags as ._ entries or extra
         // records, unless told not to. macOS's own by its path: another on PATH may not take these options.

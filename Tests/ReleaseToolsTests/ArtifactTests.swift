@@ -110,7 +110,7 @@ final class ArtifactTests: ToolsTestCase {
         try link("lib/folder", to: "../lib")
         func line(_ path: String, as spelled: String? = nil) -> String { "\(Checksum.sha256(Bytes(path.utf8)))  ./\(spelled ?? path)\n" }
         let whole = "files of sample-tool 1.2.3 (0123456789ab)\n" + line("VERSION") + line("lib.sh") + line("lib/.hidden") + line("lib/a b.sh") + line("lib/b.sh")
-            + line("lib/\u{E9}.sh", as: "lib/e\u{301}.sh") + "link  ./lib/folder -> ../lib\nlink  ./lib/link -> ../VERSION\n" + line("lib/u\u{308}.sh") + line("lib/\u{2126}.sh")
+            + line("lib/\u{E9}.sh", as: "lib/e\u{301}.sh") + "link  ./lib/folder -> ../lib\nlink  ./lib/link -> ../VERSION\n" + line("lib/u\u{308}.sh") + line("lib/\u{2126}.sh") + line("manifest.json")
         let listed = try list()
         XCTAssertEqual(Bytes(listed.utf8), Bytes(whole.utf8), listed)
         // As it still is once it has been archived and unpacked.

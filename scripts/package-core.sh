@@ -112,7 +112,8 @@
 #   rk_binary_version NAME
 #                         prints bin/NAME's version, X.Y.Z, for the manifest's
 #                         binary_versions (RK_TOOL's is VERSION's, and a
-#                         helper has none); nothing leaves it out
+#                         helper has none); nothing leaves it out; asked before
+#                         anything is signed
 #   rk_after_build ARTIFACT...
 #                         a step of the app's own once every job has ended
 #                         (the build, releasekit-update, the gates), before

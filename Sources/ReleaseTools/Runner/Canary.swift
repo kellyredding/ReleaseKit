@@ -71,6 +71,8 @@ struct Canary {
         guard file >= 0 else { return .ended(126) }
         defer { close(file) }
         guard case .success(let pid) = Spawn.start(words, environment: environment, place: .group, out: file) else { return .ended(127) }
+        // A process of that number that began since is another's, once this one is waited for.
+        let by = system.now()
         events.watch(process: pid)
         var job = Job(), told: Int32?, late = false, killAt: Double?
         let deadline = system.clock() + Double(seconds)
@@ -92,7 +94,7 @@ struct Canary {
         if told != nil || late {
             // What is left of it: its group, and what was seen under it.
             if let table = system.table() { job.seen = Self.family(of: pid, in: table, seen: job.seen) }
-            _ = Signals.send(SIGKILL, toGroup: pid, startedBy: system.now(), system)
+            _ = Signals.send(SIGKILL, toGroup: pid, startedBy: by, system)
             for (process, started) in job.seen { Signals.send(SIGKILL, to: Proc(pid: process, parent: 0, group: 0, started: started), system) }
         }
         if let told { return .stopped(told) }

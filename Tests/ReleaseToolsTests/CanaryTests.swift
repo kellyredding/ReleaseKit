@@ -173,6 +173,45 @@ final class CanaryTests: KitTestCase {
         }
     }
 
+    /// Told to stop at each moment of its start, the one its folder is made in among them.
+    func testStoppedAsItBeginsItLeavesNoFolder() throws {
+        try standIns()
+        for moment in 0..<12 {
+            let caller = try starts()
+            usleep(useconds_t(moment * 4_000))
+            kill(caller, SIGTERM)
+            XCTAssertEqual(wait(caller), 143, out)
+            XCTAssertTrue(nothingLeft, "\(moment)")
+        }
+    }
+
+    private func within(_ seconds: Int, _ body: String, _ change: (inout System) -> Void) throws -> Canary.Ran {
+        var canary = Canary(kit: kit, environment: ["RK_SANDBOX": "1", "RKT_CANARY_KILL_GRACE": "1", "PATH": Repo.path, "R": folder])
+        change(&canary.system)
+        return canary.within(seconds, [Self.bash, "-c", body], out: "\(folder)/within", events: Events())
+    }
+
+    func testWithNoTableToBeHadItsGroupIsKilledAllTheSame() throws {
+        XCTAssertEqual(try within(1, "trap '' INT; sleep 900 & echo $! >>\"$R/pids\"; echo $$ >>\"$R/pids\"; wait") { $0.table = { nil } }, .outOfTime)
+        noneAlive(2)
+    }
+
+    /// Once its job has been waited for, a process that began since may have its number.
+    func testAGroupWhoseNumberIsAnothersByTheEndGetsNoKILL() throws {
+        var sent: [String] = []
+        let ran = try within(1, "echo $$ >>\"$R/pids\"; exec sleep 900") { system in
+            system.table = { nil }
+            system.one = { .there(Proc(pid: $0, parent: 1, group: $0, started: System.real.now())) }
+            system.send = { to, signal in
+                sent.append(Machine.names[signal] ?? "\(signal)")
+                if signal == SIGINT { kill(to, signal) }
+            }
+        }
+        XCTAssertEqual(ran, .outOfTime)
+        XCTAssertEqual(sent, ["INT"])
+        noneAlive(1)
+    }
+
     /// A number seen before, with another start by now, is another process's; none but a plain number above
     /// 1 is ever one of the family.
     func testTheFamilyIsTheCommandsAlone() {

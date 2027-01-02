@@ -2,7 +2,8 @@
 # shellcheck disable=SC2016,SC2034,SC2317 # each stand-in program is expanded when it runs; fails_line is read in eval; each case_ function is called by its name
 # test/forwarder against stand-in apps that break rule 13, one way each, each
 # failing the check that holds it, the test itself started with SIGPIPE
-# ignored failing as it can't tell, and words it doesn't take exiting 2. The
+# ignored failing as it can't tell, words it doesn't take exiting 2, and the
+# numbers its stand-ins won't signal. The
 # forwarders that keep the rule are in test/forwarder-bash-spec, and the
 # compiled ones, with the cases that run them, in test/forwarder-compiled-spec.
 # The setup, and how the cases run side by side in a sandbox of their own
@@ -334,6 +335,43 @@ case_4build_10_silent_reader() {
   as_an_app "$RKT_FWD_TMP/silent-reader" --app "Example Tool" --only-check 4 "$apps/good"
   rkt_check "a reader that ends with no word, sending no lone TERM: check 4 not checked, exit 3, never ok" \
     eval 'test "$rkt_status" = 3 && rkt_says "BUSY  4 not checked" && rkt_not_says "ok    4" && rkt_not_says "FAIL"'
+}
+
+# One of the two programs test/forwarder writes out, its stand-in helper's text
+# (fw_helper) or its reader's (fw_reader), in part. Usage: forwarder_part NAME
+forwarder_part() {
+  IFS= read -r -d '' part <"$rkt_root/test/forwarder" || true
+  part="${part#*"$1 <<'EOF' || true"$'\n'}"
+  part="${part%%$'\n'EOF$'\n'*}"
+}
+# The reader, built with each kill in it a line of what it would have signalled;
+# never built with one left.
+reader_noting() {
+  local part
+  forwarder_part fw_reader
+  part="${part//kill(/asked(}"
+  [[ "$part" == *"asked("* && "$part" != *[Kk]ill* ]] || { echo "the reader holds a kill this doesn't know" >&2; return 1; }
+  printf '%s\n' '#include <stdio.h>' '#include <sys/types.h>' \
+    'static int asked(pid_t pid, int sig) { printf("asked %d %d\n", pid, sig); return 0; }' "$part" >"$rkt_tmp/reader.c"
+  xcrun clang -o "$rkt_tmp/reader" "$rkt_tmp/reader.c"
+}
+# It run as the helper runs it, from a program this shell started, TEST the number
+# it is given for the test's; what it would signal is in asked.
+# Usage: reader_asks TEST alone|group
+reader_asks() {
+  "$BASH" -c '"$@"; exit "$?"' _ "$rkt_tmp/reader" "$1" 0 "$rkt_tmp/log" "$rkt_tmp/said" "$2" 15 >"$rkt_tmp/asked" 2>&1 || true
+  asked="$(<"$rkt_tmp/asked")"
+}
+case_5numbers_01_the_tests() {
+  local asked number
+  reader_noting
+  reader_asks "$$" alone
+  rkt_check "a lone signal, given the test's own number: to the program the test started" \
+    eval '[[ "$asked" =~ ^asked\ [1-9][0-9]+\ 15$ ]]'
+  for number in 1 0 01 "" word " 1" +1 1x -1 4294967295 4294967296 4294967297; do
+    reader_asks "$number" alone
+    rkt_check "...given \"$number\" for it: to none" test -z "$asked"
+  done
 }
 
 fwd_case_child "$@"

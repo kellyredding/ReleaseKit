@@ -248,6 +248,7 @@ fwd_run_cases() {
         1keep) echo "test/forwarder: forwarders that keep rule 13" ;;
         2fail) echo "test/forwarder: forwarders that don't" ;;
         4build) echo "test/forwarder --build: what it keeps for the runs after it" ;;
+        5numbers) echo "test/forwarder: the numbers its stand-ins signal" ;;
         *) echo "test/forwarder: words it doesn't take" ;;
       esac
     fi

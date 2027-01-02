@@ -294,7 +294,12 @@ static void say(const char *path, int how, const char *line) {
 
 int main(int argc, char **argv) {
   if (argc != 5 && argc != 7) return 2;
-  pid_t test = atoi(argv[1]), helper = getppid(), program = helper;
+  // A plain number above 1 alone: with launchd's, 1, the walk below goes past the
+  // test to what this all runs in, a terminal's own app say, and signals that.
+  char *end;
+  long given = strtol(argv[1], &end, 10);
+  if (argv[1][0] < '1' || argv[1][0] > '9' || *end || given == 1 || given != (pid_t)given) return 2;
+  pid_t test = (pid_t)given, helper = getppid(), program = helper;
   double wait = atof(argv[2]);
   int sig = argc == 7 ? atoi(argv[6]) : 0, gone = 0, noted = 0;
   long since = -1;

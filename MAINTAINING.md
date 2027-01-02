@@ -876,7 +876,10 @@ says how in its README commit.
   need no file: MEASURED (graces of 3, 2 and 1 s, three runs deep, beside 48 CPU
   burners on 16 cores), the innermost's second took more than 2.4 by the time it
   was up, and the run above killed it first, its job left running, in 6 stops of
-  80. By the file, none was in 653.
+  80. By the file, none was in 653. `bin/spec-split` is the exception, giving its
+  dry run and processes none as another runner's job, since it has a folder to
+  remove before that runner's `KILL`; the file still names its jobs, should that
+  `KILL` beat its own.
 - `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
   run, and a build saves the environment it is given.
 - A gate's record is written by the gate's own last line and nothing else
@@ -1059,12 +1062,25 @@ says how in its README commit.
   runner runs once every job has stopped: it removes the run's folder, then
   sends the signal again with no trap for it. MEASURED (both bashes, both
   again): without it, the runner sent a TERM or a HUP again with the default
-  back, and the shell ended without its EXIT trap, leaving the folder. A
-  process's `TMPDIR` must leave a spec 64 of the 103 bytes Crystal takes for
-  a socket's path (MEASURED, Crystal 1.18: 104 refused), since a spec makes
-  its socket in a folder of its own under it, the longest seen 54 bytes past
-  it; under macOS's own temp folder none does, so the spec's processes'
-  folders are under `/tmp`, as an app's are. It holds a run to every listed
+  back, and the shell ended without its EXIT trap, leaving the folder. As a job
+  of another runner, that one KILLs the splitter its grace after its TERM, so
+  the splitter's own processes get none then (MEASURED: with as long a grace,
+  one that outlived its TERM left the folder every time), and the folder is
+  removed in a process group of its own (MEASURED: behind a guard in front of
+  `rm`, on a busy host, what was left of the grace was too short). A stop's
+  clean-up that takes a program can't count on that grace. A KILL can still beat
+  the removal, so the next run removes the folder the build folder's record
+  names, where the folder's owner file holds the record's token and the device
+  and inode of the lock file this run holds, read from its descriptor. That
+  number is what says the run that made it held this very lock and so has ended.
+  The path can't say it: a checkout copied as its specs run takes the record with
+  it, even to the old path, and a run after a `make clean` makes another lock
+  there. The owner file is removed last, so a removal cut short can be finished.
+  A process's `TMPDIR` must leave a spec 64 of the 103 bytes Crystal takes for a
+  socket's path (MEASURED, Crystal 1.18: 104 refused), since a spec makes its
+  socket in a folder of its own under it, the longest seen 54 bytes past it;
+  under macOS's own temp folder none does, so the spec's processes' folders are
+  under `/tmp`, as an app's are. It holds a run to every listed
   example exactly once by place and name, never by the count alone: a
   process that ran one example twice and missed another matches the count.
   The kept times are an app's, in its build folder, never under `TMPDIR` or

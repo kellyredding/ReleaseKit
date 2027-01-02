@@ -99,6 +99,25 @@ rkt_split_tools() {
   local rkt_t
   # A folder reached through a link is none the file tools will change a file in.
   for rkt_t in mv rm mkdir rmdir; do eval "$rkt_t() (cd -P . && rkt_tool $rkt_t \"\$@\")"; done
+  # RKT_CUT_SHORT: the splitter, in a bash of its own, KILLed partway through removing
+  # a run's folder, its owner file gone first wherever one removal holds it. $$ is
+  # the splitter's only in that bash, split_own's script; in a fork it is the spec's.
+  [ -z "${RKT_CUT_SHORT:-}" ] || rm() {
+    local rkt_a
+    [[ "$0" == */own.sh ]] || { echo "        RKT_CUT_SHORT needs split_own: nothing killed" >&2; return 99; }
+    for rkt_a in "$@"; do
+      case "$rkt_a" in */rks.*) ;; *) continue ;; esac
+      if [ -f "$rkt_a/owner" ]; then (rkt_tool rm -f "$rkt_a/owner"); else (cd -P . && rkt_tool rm -rf "$rkt_a"); fi
+      kill -KILL "$$"
+    done
+    (cd -P . && rkt_tool rm "$@")
+  }
+  # RKT_SLOW_RM: rm is the fixtures' program, slow to remove a run's folder.
+  if [ -n "${RKT_SLOW_RM:-}" ]; then
+    unset -f rm
+    PATH="$RKT_FIXTURES/slow-rm:$PATH"
+    export RKT_OWN_RM="$rkt_own_rm"
+  fi
   # The same name each time there is none by it, so a path is the same question to awk.
   mktemp() {
     local rkt_n=1000
@@ -107,9 +126,10 @@ rkt_split_tools() {
     mkdir "${2%XXXX}$rkt_n" && printf '%s\n' "${2%XXXX}$rkt_n"
   }
   # Only how often a runner that stops its jobs looks at them, all of them forks here.
+  # It makes a stop's grace no time at all, so RKT_REAL_SLEEP keeps the real one.
   sleep() {
     local rkt_n
-    [ "$*" = 0.2 ] || { rkt_real sleep "$@"; return; }
+    [ "$*" = 0.2 ] && [ -z "${RKT_REAL_SLEEP:-}" ] || { rkt_real sleep "$@"; return; }
     for ((rkt_n = 0; rkt_n < 3000; rkt_n++)); do :; done
   }
   sysctl() { if [ "$*" = "-n hw.ncpu" ]; then echo 3; else rkt_real sysctl "$@"; fi; }
@@ -251,13 +271,17 @@ $rkt_text
     # clean-env, for what the cases hand crystal. The real one is the whole runs'.
     eval "$RKT_APP/vendor/ReleaseKit/bin/clean-env() { env -u CRYSTAL_OPTS \"\$@\"; }"
   fi
-  # The run's lock, which a run that is no case of it takes for granted.
+  # The run's lock, which a run that is no case of it takes for granted. RKT_LOCK_NEW,
+  # a file, then takes the lock's path, as a lock made anew while it waited would.
   eval '/usr/bin/perl() {
     case "${RKT_LOCKS:-}$#$1 ${3:-} ${4:-}" in
-      "4-e build/.spec-split.lock spec run" | "4-e out/.spec-split.lock spec run") ;;
+      "4-e build/.spec-split.lock spec run" | "4-e out/.spec-split.lock spec run")
+        [ -z "${RKT_LOCK_NEW:-}" ] || command mv -f "$RKT_LOCK_NEW" "$3" ;;
       *) command /usr/bin/perl "$@" ;;
     esac
   }'
+  # RKT_NO_NUMBER: stat can't say which lock is held.
+  eval '/usr/bin/stat() { [ -z "${RKT_NO_NUMBER:-}" ] || return 1; command /usr/bin/stat "$@"; }'
 }
 
 # --- The stand-in app -------------------------------------------------------------
@@ -392,8 +416,18 @@ split_held() {
   split_afresh "$tool"
   rkt_split_script "$rkt_tmp/own.sh" "$@"
   echo "$rkt_last_line" >>"$rkt_tmp/own.sh"
+  local rkt_script="$rkt_tmp/own.sh"
+  if [ -n "${rkt_as_job:-}" ]; then
+    rkt_script="$rkt_tmp/job.sh"
+    mkdir -p "$rkt_tmp/outer"
+    {
+      printf '. %q\n' "$rkt_root/scripts/side-by-side.sh"
+      printf 'rk_job() { "$BASH" %q; }\nRK_SIDE_BY_SIDE_GRACE=5\n' "$rkt_tmp/own.sh"
+      printf 'rk_side_by_side %q split\n' "$rkt_tmp/outer"
+    } >"$rkt_script"
+  fi
   set -m
-  (cd "$tool" && exec -c "$BASH" "$rkt_tmp/own.sh") >"$rkt_tmp/out" 2>&1 </dev/null 17>"$rkt_tmp/ends" &
+  (cd "$tool" && exec -c "$BASH" "$rkt_script") >"$rkt_tmp/out" 2>&1 </dev/null 17>"$rkt_tmp/ends" &
   held_pid=$!
   set +m
   exec 5<"$rkt_tmp/ends"
@@ -406,6 +440,13 @@ split_held() {
       break
     fi
   done
+}
+# As split_held, the splitter a job of another runner, as a check's two-stage has it,
+# that runner giving a job 5 s after its TERM: held_pid is that runner's, and the
+# job's output is in $rkt_tmp/outer/split.log. Usage: split_job HOLDS [VAR=VALUE]... -- WORD...
+split_job() {
+  local rkt_as_job=1
+  split_held "$@"
 }
 # Sends it SIGNAL, or with "" nothing, and waits for it; sets rkt_status, and let_go to
 # the stand-ins that held on until they were let go, now: none that a signal stopped.

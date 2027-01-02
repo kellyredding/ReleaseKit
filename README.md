@@ -3123,7 +3123,9 @@ a build in `rk_build`.
   a nested run's too, may then be left running. An app whose jobs need longer to
   clean up sets `RK_SIDE_BY_SIDE_GRACE` where the outermost run sees it, since
   that run kills a nested run's jobs at the end of its own wait, and has such a
-  tool wait longer too.
+  tool wait longer too. `bin/spec-split` as another runner's job is the
+  exception: its dry run and processes get no grace, whatever this says
+  ("Splitting a Crystal app's specs").
 - **A run nested in a job** tells each run around it the groups of its jobs, in a
   `NAME.groups` beside that run's log, by `RK_SIDE_BY_SIDE_GROUPS`, which the
   runner sets in each job. One started without that variable, behind
@@ -4776,7 +4778,7 @@ reaches ReleaseKit.
 | `RK_CLEAN_KEEP` | `bin/clean-env`, read from the environment | no (none) | variables, words, that a build is given beside `bin/clean-env`'s own short list ("What a build is given"): what a test's stand-in `swift` or `xcodebuild` reads, or what an app's build truly needs. Never a secret: the build saves it to disk. A word that isn't a variable's name is refused, exit 2, without showing it |
 | `RK_NO_CLEAN_ENV` | `bin/check`, read from the app's files | no (none) | not a variable but a comment, `# RK_NO_CLEAN_ENV: REASON`, at the end of a line that starts a build or right above it: the line is meant to go without `bin/clean-env`, for that reason ("What a build is given"). One with no reason, or that leaves no build line out, is refused |
 | `RK_SPEC_SHARED_DIR` | the app's specs; set by `bin/spec-split` | — | in a split run, one folder every process of the run shares, the dry run's too, empty at its start and removed at its end: where a spec keeps what every process may reuse (a stand-in program written once and linked from each process, so the machine checks it at its first start alone). Unset in a run of one process, where a spec keeps its own. No app sets it ("Splitting a Crystal app's specs") |
-| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`2`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, up to one more, though a busy machine can send the `KILL` later; anything but a whole number is warned of in one line, and 2 holds |
+| `RK_SIDE_BY_SIDE_GRACE` | side by side | no (`2`) | seconds a stopped job's process group has after `TERM` before `KILL`, by the clock, up to one more, though a busy machine can send the `KILL` later; anything but a whole number is warned of in one line, and 2 holds; a `bin/spec-split` that is another runner's job gives its dry run and processes none |
 | `RK_SIDE_BY_SIDE_GROUPS` | side by side, set by the runner in each job | — | the files, one a line, where a run nested in the job notes each of its jobs' process groups, `+` as it starts, with the time, and `-` as it ends, for the runs around it to kill with the rest at a stop. No app sets it |
 | `RK_DEVICE_PACKAGE` | `device-push.sh` | yes, for a push | the app's package name on a client device ("A build on a client device") |
 | `RK_DEVICE_DISPLAY_NAME` | `device-push.sh` | no (`RK_DISPLAY_NAME`, else `RK_TOOL`, else `RK_DEVICE_PACKAGE`) | the build's name in the push's "building …" and "opened … on …" lines, set in the client's own settings; a push never sets `RK_DISPLAY_NAME`, the app's own name |
@@ -5290,6 +5292,20 @@ Ctrl-C does, or this script alone, as `kill` does, stops every build, the
 dry run and every process, each in a process group of its own, says what it
 stopped, removes the run's folder, and ends it by that signal
 (130 for Ctrl-C, 143 for TERM, 129 for HUP).
+
+As another runner's job, `two-stage`'s say, its processes get no grace when it
+is stopped: that runner KILLs it a grace after its TERM, which a process slow
+to end would use up, leaving the folder behind. After such a stop a log doesn't
+give the reasons for the failures so far, which Crystal prints on a `TERM`. The
+folder is then removed in a process group of its own, which that KILL doesn't
+reach, since removing can take longer than the grace; under `two-stage`,
+`test-limit` ends what is still removing some six seconds after the stop. A
+folder a KILL left all the same, the next run in the same build folder removes:
+only the one the last run noted in `DIR/spec-split/run-folder`, and only while
+its owner file holds that run's token and the device and inode of the lock file
+this run holds. A copy of a checkout, one put at the old path too, takes the
+note with it and has a lock of its own, so it leaves the other's folder alone,
+though that run may still be going.
 
 It needs Crystal only where it runs. The kit's own test of it drives it with
 a stand-in `crystal` and a stand-in spec binary that takes Crystal's

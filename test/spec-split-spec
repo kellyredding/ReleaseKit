@@ -334,6 +334,9 @@ rkt_check "$v: a second run says it waits, and builds nothing meanwhile" \
 # One that never waited uses the same tools as the first, so it ends before the signal.
 [ "$waited" = "$waiting" ] || behind_ends second
 later_spec
+# The second would remove what the first leaves before any check here could look,
+# and without the record it can't.
+rm -f "${tool:?}/build/spec-split/run-folder"
 split_ends TERM
 # Before the second can have made its own.
 [ "$waited" != "$waiting" ] || behind_ends second
@@ -424,6 +427,136 @@ split_ends TERM
 rkt_check "$v: TERM mid-dry-run of one process: ends by it (143), the dry run stopped, no plain run" \
   eval 'test "$rkt_status" = 143 && test -z "$let_go" && test "$(ran)" = "dry " \
     && rkt_says "Interrupted: stopped dry-run. Logs: build/spec-split"'
+
+echo "spec-split ($v): the run's folder, however the run is stopped"
+record="$tool/build/spec-split/run-folder"
+# Two stand-ins hold, and a process each leaves in its group, which a TERM doesn't end.
+split_held 4 RKT_LOCKS= RKT_HOLD=1 RKT_STUBBORN=1 RKT_REAL_SLEEP=1 -- --processes 2
+split_ends TERM
+rkt_check "$v: by hand, a TERM: its processes get their 2 s, and then the folder goes" \
+  eval 'test "$rkt_status" = 143 && test "$(lines_as "$RKT_RUNS" tidied)" = 2 && no_run_left && test ! -e "$record"'
+# Its own processes are set more grace than the runner above gives it, so a splitter
+# that waited for them would always be KILLed first.
+split_job 4 RKT_LOCKS= RKT_HOLD=1 RKT_STUBBORN=1 RKT_REAL_SLEEP=1 RK_SIDE_BY_SIDE_GRACE=20 -- --processes 2
+split_ends TERM
+rkt_check "$v: as another runner's job, KILLed sooner than its processes' grace would end: the folder gone all the same" \
+  eval 'test "$rkt_status" = 143 && has_line "$rkt_tmp/outer/split.log" "Interrupted: stopped shard0, shard1. Logs: build/spec-split" \
+    && no_run_left && test ! -e "$record"'
+
+# That runner's KILL comes 5 s after its TERM, and this rm takes 8 s.
+split_job 2 RKT_LOCKS= RKT_HOLD=1 RKT_REAL_SLEEP=1 RKT_SLOW_RM=1 -- --processes 2
+split_ends TERM
+rkt_check "$v: ...though removing it takes past that runner's KILL" eval 'test "$rkt_status" = 143 && no_run_left && test ! -e "$record"'
+
+# Killed outright, it can remove nothing, and its processes still use the folder.
+split_held 2 RKT_HOLD=1 -- --processes 2
+{ rkt_signal KILL "$held_pid"; wait "$held_pid" || true; } 2>/dev/null
+killed=("$TMPDIR"/rks.*)
+split_behind second own -- --processes 2
+second_line
+rkt_check "$v: a run killed outright: its folder stands while its processes run, the next run waiting" \
+  eval 'test "$line" = "$waiting" && test -f "${killed[0]}/owner" && test -f "$record"'
+hold_release 2
+behind_ends second
+rkt_check "$v: ...and removed by that run, once they have ended" \
+  eval 'test "$behind_status" = 0 && no_run_left && test ! -e "$record"'
+next_line 5 "all the killed run started to end" || true
+exec 5<&-
+hold_drained
+
+{ split_own RKT_LOCKS= RKT_CUT_SHORT=1 -- --processes 2; } 2>/dev/null
+rkt_check "$v: a run killed partway through removing its folder: some of it left" \
+  eval 'test "$rkt_status" = 137 && ! no_run_left'
+split -- --processes 2
+rkt_check "$v: ...which the next run removes" eval 'test "$rkt_status" = 0 && no_run_left && test ! -e "$record"'
+
+# Folders no record proves: another's token, its own token with no lock's number
+# under it, no owner file at all, and its own token with another lock's number.
+held="$(/usr/bin/stat -f '%d:%i' "$lock")"
+: >"$rkt_tmp/other-lock"
+mkdir "$TMPDIR/rks.else" "$TMPDIR/rks.bare" "$TMPDIR/rks.short" "$TMPDIR/rks.other"
+printf '%s\n' another "$held" >"$TMPDIR/rks.else/owner"
+echo mine >"$TMPDIR/rks.short/owner"
+printf '%s\n' mine "$(/usr/bin/stat -f '%d:%i' "$rkt_tmp/other-lock")" >"$TMPDIR/rks.other/owner"
+for left_one in else bare short other; do
+  : >"$TMPDIR/rks.$left_one/kept"
+  echo "mine $TMPDIR/rks.$left_one" >"$record"
+  split -- --processes 2
+  rkt_check "$v: a record naming a folder that doesn't prove it made it ($left_one): left as it is" \
+    eval 'test "$rkt_status" = 0 && test -f "$TMPDIR/rks.$left_one/kept" && test ! -e "$record"'
+done
+rm -rf "${TMPDIR:?}/rks.else" "${TMPDIR:?}/rks.bare" "${TMPDIR:?}/rks.short" "${TMPDIR:?}/rks.other"
+
+# One its record proves, with a folder in it closed to writes.
+mkdir -p "$TMPDIR/rks.shut/in"
+: >"$TMPDIR/rks.shut/in/kept"
+printf '%s\n' mine "$held" >"$TMPDIR/rks.shut/owner"
+chmod 500 "$TMPDIR/rks.shut/in"
+echo "mine $TMPDIR/rks.shut" >"$record"
+split -- --processes 2
+rkt_check "$v: a folder left that can't all be removed: the run goes on, and asks no more of it" \
+  eval 'test "$rkt_status" = 0 && test -f "$TMPDIR/rks.shut/in/kept" && test ! -e "$record"'
+rkt_check "$v: ...proved by the number of the lock held: its owner file gone" test ! -e "$TMPDIR/rks.shut/owner"
+chmod 700 "$TMPDIR/rks.shut/in"
+rm -rf "${TMPDIR:?}/rks.shut"
+
+# No number to be had, beside an owner file that names none.
+mkdir "$TMPDIR/rks.blank"
+printf '%s\n' mine "" >"$TMPDIR/rks.blank/owner"
+echo "mine $TMPDIR/rks.blank" >"$record"
+split RKT_NO_NUMBER=1 -- --processes 2
+rkt_check "$v: the held lock's number not to be had: the run goes on, and removes nothing left" \
+  eval 'test "$rkt_status" = 0 && test -f "$TMPDIR/rks.blank/owner"'
+rm -rf "${TMPDIR:?}/rks.blank"
+
+# The run holds one lock file, and the path names one made since, whose run left this.
+: >"$rkt_tmp/new-lock"
+mkdir "$TMPDIR/rks.since"
+printf '%s\n' mine "$(/usr/bin/stat -f '%d:%i' "$rkt_tmp/new-lock")" >"$TMPDIR/rks.since/owner"
+echo "mine $TMPDIR/rks.since" >"$record"
+split RKT_LOCK_NEW="$rkt_tmp/new-lock" -- --processes 2
+rkt_check "$v: a lock made anew at the path since this run's was taken: the held one counts, and that folder stands" \
+  eval 'test "$rkt_status" = 0 && test ! -e "$rkt_tmp/new-lock" && test -f "$TMPDIR/rks.since/owner"'
+rm -rf "${TMPDIR:?}/rks.since"
+
+# A stop to the whole group as the run removes its folder at its end, which ends that rm.
+split_held 1 RKT_LOCKS= RKT_SLOW_RM=1 RKT_RM_ONCE="$rkt_tmp/rm-once" -- --processes 2
+split_ends INT
+rkt_check "$v: a stop that ends its rm as it removes its folder at its end: removed all the same" \
+  eval 'test "$rkt_status" = 130 && test -e "$rkt_tmp/rm-once" && no_run_left && test ! -e "$record"'
+rm -f "${rkt_tmp:?}/rm-once"
+
+# A checkout copied as its specs run takes the note with it, and has a lock of its own.
+split_held 2 RKT_HOLD=1 -- --processes 2
+live=("$TMPDIR"/rks.*)
+whole="$(echo "${live[0]}"/* "${live[0]}"/*/*)"
+rm -rf "${app:?}/copy"
+cp -R "$tool" "$app/copy"
+split_at "$app/copy" -- --processes 2
+rkt_check "$v: a run in a copy of the checkout, taken as a run's specs run: that run's folder stands, whole" \
+  eval 'test "$rkt_status" = 0 && test -f "${live[0]}/owner" && test "$(echo "${live[0]}"/* "${live[0]}"/*/*)" = "$whole"'
+rkt_check "$v: ...and the copy's note is its own from then, asking no more of that folder" \
+  test ! -e "$app/copy/build/spec-split/run-folder"
+split_ends
+rkt_check "$v: ...which the run then removes itself" eval 'test "$rkt_status" = 0 && no_run_left && test ! -e "$record"'
+rm -rf "${app:?}/copy"
+
+echo "spec-split ($v): what the docs say of a stop"
+# Usage: words_of FILE, its words in said, one space apart; says TEXT
+words_of() { local all=(); read -r -d '' -a all <"$1" || true; said="${all[*]}"; }
+says() { [[ "$said" == *"$1"* ]]; }
+words_of "$rkt_root/README.md"
+rkt_check "$v: README.md says RK_SIDE_BY_SIDE_GRACE gives a spec run under another runner no grace" \
+  says "\`bin/spec-split\` as another runner's job is the exception: its dry run and processes get no grace, whatever this says"
+rkt_check "$v: ...in the settings table too" \
+  says "a \`bin/spec-split\` that is another runner's job gives its dry run and processes none |"
+rkt_check "$v: ...what specs lose at that stop" \
+  says "After such a stop a log doesn't give the reasons for the failures so far, which Crystal prints on a \`TERM\`."
+rkt_check "$v: ...and that a folder left is known by the lock held, so a copy's run leaves it" \
+  says "only while its owner file holds that run's token and the device and inode of the lock file this run holds. A copy of a checkout, one put at the old path too, takes the note with it and has a lock of its own"
+words_of "$rkt_root/MAINTAINING.md"
+rkt_check "$v: MAINTAINING.md says which run gives a nested grace of none, and why" \
+  says "\`bin/spec-split\` is the exception, giving its dry run and processes none as another runner's job, since it has a folder to remove before that runner's \`KILL\`"
 
 }
 

@@ -1064,6 +1064,12 @@ says how in its README commit.
   a number can come round again as soon as its process has gone, since macOS's
   count may already be just below it. No process of a run's is signalled any
   other way.
+- Whom a script would signal when a lookup fails, or tells it of strangers with odd
+  parents and numbers, is `test/test-limit-own-spec`'s and
+  `test/side-by-side-own-spec`'s to hold. Nothing in them can send a signal, a broken
+  guard or not: `test/lib/only-records.sh` writes each down instead, and refuses a
+  perl that could send one some other way. A new case of that kind goes there, with
+  made-up numbers macOS never hands out.
 - `rk_lock` (`lock.sh`) takes its lock on fd 8, since `rk_side_by_side` uses
   9, and every child inherits it, on purpose: a build outlives a run that was
   killed, and goes on writing where the next one would. So what runs an app's

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each case's body is expanded by the case's own shell
+# scripts/side-by-side.sh, by whom a stop would signal: never a number that isn't
+# a job's own, whatever a nested run's notes hold.
+#
+# No case here can signal anything, even with the guard it tests broken: no kill or
+# perl of the case's shell can send one (test/lib/only-records.sh), and every
+# number is one macOS never hands out, but for the 0 and 1 a case is about.
+# What a stop's signals reach, and that it leaves none of a job running, is
+# test/side-by-side-spec's. Every case runs under /bin/bash and this spec's bash.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-own-spec.XXXXXX")"
+trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves side-by-side-own-spec
+rkt_half_setup
+
+# The cases, all in one shell: run SCRIPT ONLY-RECORDS DIR.
+cat >"$rkt_tmp/run" <<'EOF'
+set -uo pipefail
+. "$1"
+. "$2"
+rkt_only_records "$3/sent" "$1"
+# What was sent since the last time, a line for each. Usage: sent NAME
+sent() {
+  local line
+  echo "$1:"
+  while IFS= read -r line; do echo "$1 $line"; done <"$RKT_SENT"
+  : >"$RKT_SENT"
+}
+
+# --- What a nested run noted --------------------------------------------------------
+# A job whose notes are these, the last one sound. The system says of every number that
+# its process is gone, as it does of a job that has ended and left others in its group,
+# so nothing but the note itself can spare it.
+mkdir "$3/logs"
+rk_sbs_logdir="$3/logs" rk_sbs_names=(nest) rk_sbs_pids=(7000020) rk_sbs_gone=()
+now="$(/bin/date +%s)"
+printf '%s\n' "+0 $now" "+1 $now" "+00 $now" "+01 $now" "+0" "+1" "+" "+ $now" "+-1 $now" "+7000030" "+7000031 " \
+  "7000032 $now" "+7000033 $now 1" "+ 7000034 $now" "+7000035 later" "*" "" "+7000040 $now" >"$rk_sbs_logdir/nest.groups"
+rk_sbs_kill_nested
+sent notes
+# Cut off as it was written: in its time, then in its number.
+printf '%s\n%s' "+7000040 $now" "+7000041 " >"$rk_sbs_logdir/nest.groups"
+rk_sbs_kill_nested
+sent cut-time
+printf '%s\n%s' "+7000040 $now" "+1" >"$rk_sbs_logdir/nest.groups"
+rk_sbs_kill_nested
+sent cut-number
+echo "ran to its end"
+EOF
+
+n=0
+for shell in "${rkt_shells[@]}"; do
+  n=$((n + 1))
+  d="$rkt_tmp/bash$n"
+  mkdir "$d"
+  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "rk_side_by_side, whom it signals ($v)"
+  said=$'\n'"$("$shell" "$rkt_tmp/run" "$rkt_root/scripts/side-by-side.sh" "$here/lib/only-records.sh" "$d" 2>&1 || true)"$'\n'
+  shows() { printf '%s\n' "$said" | sed 's/^/        /' >&2; }
+  # Usage: sends NAME [LINE]...: NAME sent just these.
+  sends() {
+    local name="$1" line got="" want=""
+    shift
+    [[ "$said" == *$'\n'"$name:"$'\n'* ]] || { shows; return 1; }
+    while IFS= read -r line; do case "$line" in "$name "*) got+="${line#"$name "}"$'\n' ;; esac; done <<<"$said"
+    for line; do want+="$line"$'\n'; done
+    [ "$got" = "$want" ] || { shows; return 1; }
+  }
+  rkt_check "$v, the cases ran to their end, and no way to signal was refused" \
+    eval '[[ "$said" == *$'\''\n'\''"ran to its end"$'\''\n'\''* && "$said" != *refused* ]] || { shows; false; }'
+  rkt_check "$v, a nested run's notes of 0, of 1, of no number, with no time or with more: only the sound one's group gets the KILL" \
+    sends notes "perl -KILL 7000040"
+  rkt_check "$v, a note cut off before its time: left alone" sends cut-time "perl -KILL 7000040"
+  rkt_check "$v, a note cut off in its number: left alone" sends cut-number "perl -KILL 7000040"
+done
+
+rkt_done side-by-side-own-spec

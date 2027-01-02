@@ -5,7 +5,8 @@
 # each example by file and line, for a run that finishes and for one stopped
 # partway; the file holds a line as each example starts and ends, none for a dry
 # run or a pending one with no body; nothing a spec starts is handed the file;
-# and with no RK_TESTS_FILE nothing is written.
+# and with no RK_TESTS_FILE nothing is written. One build serves every run, and
+# two-stage runs with a stand-in for test-limit.
 # Without Crystal it fails: the stand-in spec program compiles nothing.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -47,7 +48,7 @@ printf '%s\n' \
   '    pending!' \
   '  end' \
   '  it "leaves its child no tests file" do' \
-  '    Process.run("/bin/sh", ["-c", "echo ${RK_TESTS_FILE-unset} >\"$SEEN\""])' \
+  '    Process.run("/bin/dash", ["-c", "echo ${RK_TESTS_FILE-unset} >\"$SEEN\""])' \
   '  end' \
   'end' >"$app/spec/a_spec.cr"
 # Told to, its last example stops the whole run, as a limit would, and never ends.
@@ -70,9 +71,10 @@ printf '%s\n' \
   '  end' \
   'end' >"$app/spec/stop_spec.cr"
 # One build for every run below, which compiling makes the slow part: under one
-# name for the check, whatever two-stage calls its own.
-printf '%s\n' 'specs-run:' \
-  $'\t@RK_CHECK_RUN=made "$(KIT)/bin/spec-split" --processes 2 --tmpdir "$(ROOT)" --together spec/stop_spec.cr --run-only' \
+# name for the check, whatever two-stage calls its own. Single quotes and an
+# export, so make needs no shell to run the recipe.
+printf '%s\n' 'export RK_CHECK_RUN = made' 'specs-run:' \
+  $'\t@\'$(KIT)/bin/spec-split\' --processes 2 --tmpdir \'$(ROOT)\' --together spec/stop_spec.cr --run-only' \
   >"$app/Makefile"
 export CRYSTAL_CACHE_DIR="$rkt_tmp/crystal-cache" KIT="$rkt_root" ROOT="$rkt_tmp" SEEN="$rkt_tmp/seen" TMPDIR="$rkt_tmp"
 rkt_run "$app" env RK_CHECK_RUN=made "$BASH" "$rkt_root/bin/spec-split" --build-only
@@ -81,7 +83,13 @@ rkt_check "a program with a spec file of each kind builds with it" \
 # Every check after it needs the program, so would only bury the compiler's words.
 [ "$rkt_status" = 0 ] || rkt_done spec-times-crystal-spec || exit 1
 
-two_stage=("$BASH" "$rkt_root/bin/two-stage" --builds "" --tests specs-run)
+# two-stage as it is, but for a test-limit that only runs the command: the real
+# one's looks cost seconds each run, and test/test-limit-spec's they are.
+mkdir -p "$rkt_tmp/kit/bin" "$rkt_tmp/kit/scripts"
+cp "$rkt_root/bin/two-stage" "$rkt_tmp/kit/bin/"
+cp "$rkt_root/scripts/side-by-side.sh" "$rkt_tmp/kit/scripts/"
+printf '%s\n' 'while [ "$1" != -- ]; do shift 2; done' 'shift' 'exec "$@"' >"$rkt_tmp/kit/bin/test-limit"
+two_stage=("$BASH" "$rkt_tmp/kit/bin/two-stage" --builds "" --tests specs-run)
 rkt_run "$app" "${two_stage[@]}"
 rkt_check "a run that finishes passes, its pending examples no skip" \
   eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" || { cat "$rkt_tmp/out" >&2; false; }'
@@ -93,7 +101,7 @@ rkt_check "...and what a spec starts isn't handed the file" eval 'test "$(<"$SEE
 
 # exec keeps the process, so the spec's signal reaches two-stage itself. The
 # redirection hides only bash's own line that the signal ended it.
-{ rkt_run "$app" /bin/sh -c 'export STOP_PID=$$; exec "$@"' sh "${two_stage[@]}"; } 2>/dev/null
+{ rkt_run "$app" /bin/dash -c 'export STOP_PID=$$; exec "$@"' dash "${two_stage[@]}"; } 2>/dev/null
 rkt_check "a run stopped partway ends by the signal" eval 'test "$rkt_status" = 143 || { cat "$rkt_tmp/out" >&2; false; }'
 rkt_check "...naming the example that finished, the one that failed and the one still running, each by file and line" \
   eval 'rkt_says " s, spec/stop_spec.cr:4 a stop ends before it" \

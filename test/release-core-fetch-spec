@@ -13,6 +13,7 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 rkt_ready=1
+rkt_answer_looks=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
 
@@ -21,11 +22,7 @@ echo "release-core: the main binary's version, and fetch"
 # --- The main binary's version -------------------------------------------------
 
 # The ready app's archive, reused, its main binary a script that answers TEXT:
-# bin/package asks it for no version, so nothing need compile one that does. The
-# look in it for private details, which other specs hold, answers at once.
-cat >>"$rkt_tmp/answers.given" <<'EOF'
-bash() { case "$*" in *"check-disclosure.sh --archive "*) ;; *) rkt_ask 0 bash "$@" ;; esac; }
-EOF
+# bin/package asks it for no version, so nothing need compile one that does.
 # Usage: tool_says TEXT
 tool_says() {
   rm -rf "${rkt_tmp:?}/says"

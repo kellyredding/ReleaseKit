@@ -225,6 +225,35 @@ rkt_check "a wait goes on ten minutes at least by the clock, and ends as its com
 rkt_check "...and past them fails at once, whatever its count of looks" awaited 601 0 1/1
 rkt_check "...saying how long it waited" \
   eval '[[ "$(<"$rkt_tmp/awaited")" == *"timed out after 60"[1-9]" s waiting for: later" ]]'
+# The two pauses of a wait that passes at its third look: each read that times out,
+# a line in paused with how many subshells down it was, its words and whether what
+# it reads is a fifo; and a line for a sleep.
+# shellcheck disable=SC2031,SC2329 # this shell's clock, and rkt_pause calls these
+paused() (
+  looks=0 step=0 on=3 at=$BASH_SUBSHELL
+  : >"$rkt_tmp/paused"
+  sleep() { echo "sleep $*" >>"$rkt_tmp/paused"; }
+  read() {
+    local fifo=no
+    [ ! -p /dev/stdin ] || fifo=fifo
+    echo "$((BASH_SUBSHELL - at)) $* $fifo" >>"$rkt_tmp/paused"
+    # shellcheck disable=SC2162 # the caller's own words, -r among them
+    builtin read "$@"
+  }
+  rkt_await later
+)
+rkt_check "its pauses start no program: a tenth of a second's read of a fifo, in a subshell, where none of the waiting shell's traps runs" \
+  eval 'paused && [ "$(<"$rkt_tmp/paused")" = $'"'"'1 -r -t 0.1 _ fifo\n1 -r -t 0.1 _ fifo'"'"' ]'
+# Usage: old_bash: the same wait under /bin/bash, whose read takes no tenth.
+old_bash() {
+  : >"$rkt_tmp/paused"
+  /bin/bash -c "$(declare -f rkt_await rkt_pause)"'
+    rkt_tmp="$1" looks=0
+    sleep() { echo "sleep $*" >>"$rkt_tmp/paused"; }
+    third() { looks=$((looks + 1)); [ "$looks" = 3 ]; }
+    rkt_await third' _ "$rkt_tmp" && [ "$(<"$rkt_tmp/paused")" = $'sleep 0.1\nsleep 0.1' ]
+}
+rkt_check "...and under /bin/bash, whose read takes whole seconds alone, by sleep" old_bash
 
 shell="$BASH" v="bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"
 export RKT_SHELL="$shell"

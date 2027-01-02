@@ -214,8 +214,23 @@ rkt_await() {
       echo "        timed out after $((SECONDS - rkt_began)) s waiting for: $*" >&2
       return 1
     fi
-    sleep 0.1
+    rkt_pause
   done
+}
+# 0.1 s with no program started: a read that times out, of a fifo in rkt_tmp that
+# no one writes, made at the first pause. In a subshell, which has none of the
+# caller's traps: bash 5.3.9 may spin for good where a trap starts during a
+# read -t, runs past the read's time and then meets a $( ). By sleep where there
+# is no rkt_tmp to make the fifo in, or the bash's read takes whole seconds alone
+# (3.2). Usage: rkt_pause
+rkt_pause() {
+  local rkt_nap="${rkt_tmp:-}/rkt-nap"
+  if [ "${BASH_VERSINFO[0]}" -ge 4 ] && [ -n "${rkt_tmp:-}" ] \
+    && { [ -p "$rkt_nap" ] || mkfifo "$rkt_nap" 2>/dev/null || [ -p "$rkt_nap" ]; }; then
+    (read -r -t 0.1 _ <>"$rkt_nap" || :)
+  else
+    sleep 0.1
+  fi
 }
 
 # COMMAND..., a program and its words, which is killed with everything it started,

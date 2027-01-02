@@ -1,5 +1,6 @@
 #!/usr/bin/perl
-# The shapes a run's processes take, for Tests/ReleaseToolsTests/LimitTests:
+# The shapes a run's processes take, for LimitTests and KeeperTests in
+# Tests/ReleaseToolsTests:
 #
 #   runs.pl SHAPE NAME [WORD]...
 #
@@ -59,6 +60,26 @@ my %shape = (
     exit if fork;
     deaf();
     pair($name);
+  },
+  # A program that makes a daemon of itself as it starts: no parent, a session of its
+  # own and every file closed before any look.
+  detached => sub {
+    my $name = shift;
+    exit if fork;
+    POSIX::setsid(); closes(); deaf();
+    exit if fork;
+    pair($name);
+  },
+  # Its parent gone, and waiting for good on a pipe no one writes, by a program that
+  # can't end by itself: the alarm it keeps does, ten minutes on.
+  pipe => sub {
+    my $name = shift;
+    exit if fork;
+    deaf();
+    POSIX::mkfifo("$case/$name.pipe", 0600);
+    alarm 600;
+    note($name);
+    exec '/bin/cat', "$case/$name.pipe";
   },
   # A daemon's: a session of its own and every file closed, with two below it.
   # WORD is for its command line.

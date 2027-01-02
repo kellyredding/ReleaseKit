@@ -180,6 +180,7 @@ final class AppHalfTests: ToolsTestCase {
             XCTAssertThrowsError(try script.half.run("rk_dies", [], .shell)) { XCTAssertTrue($0 is AppHalf.Gone, bash) }
             XCTAssertThrowsError(try script.half.value("RK_TOOL"), bash)
             kill(pid_t(try String(contentsOfFile: "\(script.folder)/left", encoding: .utf8).trimmingCharacters(in: .newlines))!, SIGKILL)
+            XCTAssertEqual(try script.ended().status, 137, bash)
         }
         // The program's.
         try eachShell("rk_it() { :; }") { script, bash in

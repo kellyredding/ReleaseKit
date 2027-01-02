@@ -237,6 +237,21 @@ cases would fail every time.
   one named keychain in a folder of the test's own. `TestGuardTests` holds all this. Not
   held: what a test asks of a program already running (launchd, Launch Services), and
   what runs in a sandbox of its own through `sandbox-exec`, as `swift build` has a manifest do.
+- **No run leaves a program running,** however it ends: by itself, a failure, a Ctrl-C, a
+  `TERM`, or a `KILL` of it or of the `swift test` that started it. Beside each sandbox
+  runs its keeper (`Keeper`, the `test-keep` subcommand), which a new test or spec has
+  without asking. Once the run has ended it sends `TERM`, and then `KILL`, to all that is
+  left. What a run started is known by the sandbox itself, which macOS hands on to
+  everything in it: MEASURED (macOS 26.6), a process with no parent, a session of its own
+  and every file closed is still seen in it, and no stranger is. What makes a sandbox of
+  its own is known as `bin/test-limit` knows a run's, by its parent, its group and its
+  session. Each gets a signal only while it is the process that started then. At a run's
+  own end what it left is named as it is ended, and one that can't be told for the run's,
+  or can't be ended, is named, left alone, and fails the run. So a test ends what it
+  starts all the same, and the keeper is for the run that is cut off. Not held: a `KILL`
+  of the keeper too, and a process in a sandbox of its own whose parent had gone before
+  a look, two seconds apart, saw it. `KeeperTests` cuts off real runs in each of those
+  ways, each in a sandbox made inside its own (`RKT_GUARD_AROUND`).
 - **No setting from the shell:** each spec starts by unsetting every `RK_`
   variable it was handed (`rkt_clear_settings`, in `test/lib/helpers.sh`),
   but the harness's own markers, `RK_SANDBOX` and `RK_REAL_HOME`, and sets

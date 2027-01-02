@@ -18,6 +18,8 @@ final class Closer {
     /// The mark: the descriptor it is held under, and the file.
     let mark: (fd: Int32, file: FileID)
     var spare: [String]
+    /// Whether other work may share a daemon the run started, which is then spared.
+    var sharing = true
     var running: String?
     /// Where what one look hands the next is kept, for whoever takes over.
     var save: (Saved) -> Void = { _ in }
@@ -35,6 +37,8 @@ final class Closer {
     private var parts = Tracker.Parts()
     private var names: [pid_t: String] = [:]
     private var blind = false
+    /// None that held the mark as a sweep began had gone by its end, having started another meanwhile, say.
+    private var settled = true
     private var held: [Proc] = []
     private var how = How.stop
 
@@ -60,7 +64,10 @@ final class Closer {
     }
 
     private func part() {
-        (parts, names) = Tracker.parts(found, run: who.run, arguments: system.arguments, spare: spare + Self.always + (how == .ended ? Self.whenEnded : []))
+        let shared = sharing ? Self.always + (how == .ended ? Self.whenEnded : []) : []
+        (parts, names) = Tracker.parts(found, run: who.run, arguments: system.arguments, spare: spare + shared)
+        // With none to spare, a command line that can't be read hides none.
+        if !sharing { (parts.end, parts.unread) = (parts.end + parts.unread, []) }
     }
 
     /// A look that asks who holds the mark as well. One that holds it is taken only when it was the same
@@ -69,7 +76,7 @@ final class Closer {
         blind = false
         var marked: [pid_t: UInt64] = [:]
         if let table = system.table() {
-            for process in table where process.pid > 1 && system.holds(process.pid, mark.fd, mark.file) {
+            for process in table where process.pid > 1 && !process.ended && system.holds(process.pid, mark.fd, mark.file) {
                 if case .there(let now) = system.one(process.pid), now.started == process.started { marked[process.pid] = process.started }
             }
         } else {
@@ -78,6 +85,9 @@ final class Closer {
         // The one looking holds it too: an answer without it is no answer.
         if marked[who.me] == nil { blind = true }
         if !look(held: marked) { blind = true }
+        settled = marked.allSatisfy { pid, started in
+            [who.me, who.runner, who.asking].contains(pid) || found.contains { $0.pid == pid && $0.started == started }
+        }
         part()
     }
 
@@ -107,7 +117,7 @@ final class Closer {
         defer { release() }
         for _ in 0..<10 {
             sweep()
-            if !any { return true }
+            if !any, settled { return true }
             var last: Set<pid_t> = [], count = 0
             while Set(parts.end.map(\.pid)) != last, count < 20 {
                 last = Set(parts.end.map(\.pid))
@@ -159,7 +169,7 @@ final class Closer {
             untilNone(1)
         }
         sweep()
-        if any {
+        if any || !settled {
             if how == .ended, !parts.end.isEmpty { say("the run ended and left these running, so they are ended now: \(named(parts.end))") }
             signal(SIGTERM, parts.end.filter { $0.group != told })
             untilNone(second)

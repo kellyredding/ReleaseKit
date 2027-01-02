@@ -15,7 +15,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # Under /bin/bash, forks and all: it runs an app's installer where Homebrew isn't yet.
 [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-install-core-reads-spec.XXXXXX")"
-trap 'chmod -R u+rwx "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"' EXIT
+trap 'chmod -R u+rwx "${rkt_tmp:?}"; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 

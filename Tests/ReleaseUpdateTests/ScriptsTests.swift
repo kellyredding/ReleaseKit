@@ -347,7 +347,7 @@ final class ScriptsTests: XCTestCase {
         "xctest/ReleaseToolsTests.KeyAskingTests", "xctest/ReleaseToolsTests.FullCheckTests",
         "xctest/ReleaseToolsTests.VendorTests", "xctest/ReleaseToolsTests.SigningRunTests",
         "xctest/ReleaseToolsTests.SpecSplitTests", "xctest/ReleaseToolsTests.GateMakeTests",
-        "xctest/ReleaseToolsTests.CanaryTests",
+        "xctest/ReleaseToolsTests.CanaryTests", "xctest/ReleaseToolsTests.KeeperTests",
         "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
         "test/saved-env-spec", "test/installer-selftest",
         "test/compat-release-spec",
@@ -630,7 +630,7 @@ final class ScriptsPoolTests: BesideThePoolTestCase {
         XCTAssertEqual(shared.keys.sorted(),
                        ["RKT_PREBUILT_SHARED", "RKT_PROGRAM_STORE", "RKT_SDK_ID", "RKT_SHARED_FAKES", "RKT_SNAPSHOT_KEY"])
         // The program a script finds there is this build's, with nothing built.
-        let found = Process(), said = Pipe()
+        let found = TestGuard.process(), said = Pipe()
         found.executableURL = URL(fileURLWithPath: "/bin/bash")
         found.arguments = ["-c", #". test/lib/helpers.sh && . scripts/program.sh && rk_program "" "$PWD" && printf %s "$rk_program_at" && "$rk_program_at" vendor-check paths"#]
         found.currentDirectoryURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

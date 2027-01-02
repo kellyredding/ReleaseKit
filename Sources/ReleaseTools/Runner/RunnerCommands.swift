@@ -17,6 +17,7 @@ extension Command {
             }
         },
         Command(name: "test-limit-guard") { arguments, _ in Limit.watch(arguments) },
+        Command(name: "test-keep") { arguments, _ in Keeper.keep(arguments) },
         Command(name: "two-stage") { arguments, world in
             Descriptors.standard()
             switch TwoStage.read(arguments) {

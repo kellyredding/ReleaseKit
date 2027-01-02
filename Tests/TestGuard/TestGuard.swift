@@ -6,7 +6,7 @@ import XCTest
 /// Keeps every native test, and all it starts, in the sandbox of test/lib/guard.sh, which says what that
 /// stops: entered as the tests' bundle is loaded (TestGuardStart), before any test and for good.
 public enum TestGuard {
-    /// The sandbox's rules, its home and what it hides, gone with the process that made it.
+    /// The sandbox's rules, its home and what it hides, gone with the process that made it and all it left.
     public private(set) static var folder = ""
     /// The account's own PATH, with what no test may find hidden from whatever looks along it.
     public static var path: String { ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin" }
@@ -27,22 +27,80 @@ public enum TestGuard {
     // MARK: - As the tests start
 
     fileprivate static func start() {
-        if let given = getenv("RKT_GUARD").map({ String(cString: $0) }), isHeld(given) { folder = given } else { enter() }
+        func setting(_ name: String) -> String? { getenv(name).map { String(cString: $0) } }
+        if let given = setting("RKT_GUARD"), isHeld(given) {
+            folder = given
+            // Started in a sandbox made for it, as a spec is.
+            if setting("RKT_GUARD_MAKER") == "\(getpid())" { keep() }
+        } else {
+            enter()
+            keep()
+        }
         Programs.hold = look
     }
     /// It can see the mark and not read it.
     private static func isHeld(_ folder: String) -> Bool { access("\(folder)/mark", F_OK) == 0 && access("\(folder)/mark", R_OK) != 0 }
 
+    private static func say(_ words: String) { FileHandle.standardError.write(Data("\(words)\n".utf8)) }
+
+    /// Starts what ends all this process leaves, however it ends (test-keep), and waits until it looks.
+    private static func keep() {
+        final class Here {}
+        func stop(_ why: String) -> Never {
+            try? FileManager.default.removeItem(atPath: folder)
+            say("What ends all that the tests leave (test/lib/guard.sh) couldn't be started, so no test was run: \(why)")
+            _exit(1)
+        }
+        // The program this very build made, beside the tests' bundle.
+        let built = Bundle(for: Here.self).bundleURL.deletingLastPathComponent().appendingPathComponent("releasekit").path
+        let program = getenv("RKT_GUARD_KEEPER").map { String(cString: $0) } ?? built
+        unsetenv("RKT_GUARD_KEEPER")
+        let asked = open("\(folder)/asked", O_RDWR | O_CLOEXEC), told = open("\(folder)/told", O_RDWR | O_CLOEXEC)
+        guard asked >= 0, told >= 0 else { stop("it can't be spoken to") }
+        let keeper: pid_t
+        switch Spawn.start([program, "test-keep", folder, "\(getpid())", "\(getppid())"], environment: ["PATH": "/usr/bin:/bin"], place: .session, also: [(2, 1)]) {
+        case .failure(let failure): stop(failure.words)
+        case .success(let pid): keeper = pid
+        }
+        /// The next line it says: "" once it has gone, or for none in a minute.
+        func hear() -> String {
+            var line: [UInt8] = [], byte: UInt8 = 0, waits = pollfd(fd: told, events: Int16(POLLIN), revents: 0), gone = false
+            let until = Date(timeIntervalSinceNow: 60)
+            while until.timeIntervalSinceNow > 0 {
+                if poll(&waits, 1, gone ? 0 : 200) > 0 {
+                    guard read(told, &byte, 1) == 1, byte != 0x0A else { break }
+                    line.append(byte)
+                } else if gone { break } else { gone = Spawn.ended(keeper) != nil }
+            }
+            return String(decoding: line, as: UTF8.self)
+        }
+        guard hear() == "ready" else { stop("it never said it looks") }
+        Self.leave = {
+            put("ended\n", to: asked)
+            let said = hear()
+            if said == "clean" { return }
+            if said != "left" {
+                try? FileManager.default.removeItem(atPath: folder)
+                say("What ends all that the tests leave has gone, so some of it may be running.")
+            }
+            // What it couldn't tell or end, it has named.
+            fflush(nil)
+            _exit(1)
+        }
+        atexit { TestGuard.leave() }
+    }
+    nonisolated(unsafe) private static var leave: () -> Void = {}
+
     private static func enter() {
         func stop(_ why: String) -> Never {
-            FileHandle.standardError.write(Data("The tests' sandbox (test/lib/guard.sh) couldn't be made, so no test was run: \(why)\n".utf8))
-            exit(1)
+            say("The tests' sandbox (test/lib/guard.sh) couldn't be made, so no test was run: \(why)")
+            try? FileManager.default.removeItem(atPath: folder)
+            _exit(1)
         }
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path + "/test/lib/guard.sh"
         var template = Array("\(NSTemporaryDirectory())/releasekit-guard.XXXXXX".utf8CString)
         guard let made = mkdtemp(&template), let real = realpath(made, nil) else { stop("no folder for it") }
         folder = String(cString: real)
-        atexit { try? FileManager.default.removeItem(atPath: TestGuard.folder) }
         guard let said = Programs.run("/bin/bash", ["-p", "-c", ". \"$1\" && rkt_guard_make \"$2\" && rkt_guard_settings \"$2\"", "_", script, folder]),
               said.status == 0, let rules = try? String(contentsOfFile: "\(folder)/rules", encoding: .utf8) else { stop("its rules couldn't be written") }
         for setting in RawText.decode(said.out).split(separator: "\n") {

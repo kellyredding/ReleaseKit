@@ -23,7 +23,7 @@ final class ProgramStartTests: KitTestCase {
             try write("\(folder)/\(path)/\(name)", bytes: try Files.read("\(Self.root)/\(name)"))
             chmod("\(folder)/\(path)/\(name)", 0o755)
         }
-        for name in ["Package.swift", "Sources/releasekit/main.swift", "Sources/ReleaseTools/More/two.swift"] { try write("\(folder)/\(path)/\(name)", "one for them all") }
+        for name in ["Package.swift", "Sources/releasekit/main.swift", "Sources/ReleaseTools/More/two.swift", "Sources/ReleaseSandbox/one.c", "Sources/ReleaseSandbox/include/one.h"] { try write("\(folder)/\(path)/\(name)", "one for them all") }
         try write("\(folder)/\(path)/Sources/ReleaseTools/one.swift", text)
         try age(path, days: days)
     }

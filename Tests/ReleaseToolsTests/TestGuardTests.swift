@@ -115,6 +115,8 @@ final class TestGuardTests: KitTestCase {
             let text = try String(contentsOfFile: "\(Self.root)/test/\(spec)", encoding: .utf8)
             XCTAssertTrue(text.contains("\n. \"$here/lib/helpers.sh\"\n"), spec)
             XCTAssertFalse(text.contains("sandbox-exec"), spec)
+            // One with an exit trap of its own fails there for what it left that couldn't be told or ended.
+            if text.range(of: #"(?m)^ *trap .* EXIT"#, options: .regularExpression) != nil { XCTAssertTrue(text.contains("rkt_exit_guard"), spec) }
         }
     }
 }

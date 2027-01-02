@@ -425,8 +425,8 @@ rkt_parts() {
   done
 }
 
-# Last in each spec's EXIT trap: the sandbox's own folder, gone with the spec that
-# made it (guard.sh). Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# Last in each spec's EXIT trap: what the spec left running is ended, and its
+# sandbox's folder goes (guard.sh). Usage: trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_exit_guard() { rkt_guard_leave; }
 
 # What rkt_snapshot and rkt_sample_app make, kept under TMPDIR between specs

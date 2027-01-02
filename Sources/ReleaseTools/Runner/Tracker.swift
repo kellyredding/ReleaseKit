@@ -53,6 +53,10 @@ enum Tracker {
         var me: pid_t
         /// The runner's parent as the run began.
         var origin: pid_t
+        /// The run started the one looking, which finds out for itself when the run is over (Keeper).
+        var keeps = false
+        /// One of the run's that waits to be told what it left, so is none of that itself.
+        var asking: pid_t?
     }
 
     /// One look. HELD is who was seen holding the mark, each with when it started. Nil where the table has no
@@ -117,7 +121,7 @@ enum Tracker {
             let row = rows[pid]!
             used.insert(sessions[pid] ?? 0)
             next.seen[pid] = row.started
-            if !row.ended { found.append(row) }
+            if !row.ended, pid != who.asking { found.append(row) }
         }
         for pid in others where !ours.contains(pid) && unsure[pid] == rows[pid]!.started {
             next.unsure[pid] = rows[pid]!.started
@@ -148,7 +152,7 @@ enum Tracker {
         var alone = parent != who.origin && parent != who.runner
         for (pid, at) in above ?? [:] where rows[pid]?.started != at { alone = true }
         let gone = who.me != who.runner && rows[who.me]!.parent != who.runner
-        return Look(found: found, unsure: doubted, state: gone ? .gone : alone ? .alone : .here, kept: next, round: round)
+        return Look(found: found, unsure: doubted, state: who.keeps ? .here : gone ? .gone : alone ? .alone : .here, kept: next, round: round)
     }
 
     // MARK: - What is ended, and what is asked about again

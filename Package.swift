@@ -28,7 +28,8 @@ let package = Package(
         .target(name: "ReleaseForward"),
         .executableTarget(name: "releasekit-update", dependencies: ["ReleaseUpdate"]),
         // What the kit's scripts decide, a subcommand each, started by scripts/program.sh. Never shipped.
-        .target(name: "ReleaseTools"),
+        .target(name: "ReleaseTools", dependencies: ["ReleaseSandbox"]),
+        .target(name: "ReleaseSandbox"),
         .executableTarget(name: "releasekit", dependencies: ["ReleaseTools"]),
     ] + specs,
     swiftLanguageModes: [.v5]

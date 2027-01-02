@@ -30,7 +30,7 @@ rk_program_key() {
   local rkpg_sums
   # By bytes, so that the names come in one order everywhere.
   rkpg_sums="$(cd "$1" && export LC_ALL=C && shasum -a 256 Package.swift Sources/ReleaseTools/*.swift Sources/ReleaseTools/*/*.swift \
-    Sources/releasekit/*.swift bin/clean-env scripts/ended.sh scripts/program-build scripts/program.sh 2>/dev/null)" && [ -n "$rkpg_sums" ] || return 1
+    Sources/releasekit/*.swift Sources/ReleaseSandbox/*.c Sources/ReleaseSandbox/include/*.h bin/clean-env scripts/ended.sh scripts/program-build scripts/program.sh 2>/dev/null)" && [ -n "$rkpg_sums" ] || return 1
   rkpg_sums="$(printf '%s\n' "$rkpg_sums" | shasum -a 256)" || return 1
   rkpg_sums="${rkpg_sums%% *}"
   [[ "$rkpg_sums" =~ ^[0-9a-f]{64}$ ]] || return 1
@@ -103,7 +103,7 @@ rk_program() {
     # elsewhere: so each has the very time it was read with too.
     rkpg_times="${rkpg_kept%/*}/times"
     (CDPATH='' cd -- "$1" || exit 1
-      for rkpg_file in Package.swift Sources/ReleaseTools{,/*,/*/*} Sources/releasekit{,/*} bin/clean-env scripts/{ended.sh,program-build,program.sh}; do
+      for rkpg_file in Package.swift Sources/{ReleaseTools,ReleaseSandbox}{,/*,/*/*} Sources/releasekit{,/*} bin/clean-env scripts/{ended.sh,program-build,program.sh}; do
         [[ "$rkpg_kept" -nt $rkpg_file && ! $rkpg_file -nt $rkpg_times/$rkpg_file && ! $rkpg_file -ot $rkpg_times/$rkpg_file ]] || exit 1
       done) 2>/dev/null || rkpg_key=""
     if ! rk_program_there "$rkpg_key"; then

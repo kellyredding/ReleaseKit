@@ -63,9 +63,9 @@ rkt_check "...with one gate recorded and one to run: refused" eval 'refused 1 &&
 given_why=""
 
 # The time bin/release --fresh, whose child this is, trusts records from.
-decide "${gating[@]}" RK_RELEASE_RUN="$PPID $(($(date +%s) + 3600))"
+decide "${gating[@]}" RK_RELEASE_RUN="$PPID $(($(date +%s) + 3600)) $given_commit"
 rkt_check "a record from before the time a release gives: never trusted" trusts_nothing
-decide "${gating[@]}" RK_RELEASE_RUN="$PPID 1"
+decide "${gating[@]}" RK_RELEASE_RUN="$PPID 1 $given_commit"
 rkt_check "...and one from after it is" trusts_it
 
 # An answer that never came is none of "nothing is wrong" and "as the record says".

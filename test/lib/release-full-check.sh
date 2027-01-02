@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2154,SC2034 # the setup's names, and the specs' to read
-# What release-core-full-check-spec, its -stops-, its -again- and its -real- one share: the
-# sample app with two gates a full check holds and one it doesn't, a release of it, and
-# what its hooks said, in order. Sourced after lib/release-core-setup.sh.
+# What release-core-full-check-spec, its -stops-, its -again- and its -real- one, and
+# release-core-moved-spec share: the sample app with two gates a full check holds and one
+# it doesn't, a release of it, and what its hooks said, in order. Sourced after
+# lib/release-core-setup.sh.
 #
 # What comes before the gates and isn't about them, the two looks for private details,
 # the fetch and the question about the installer test, answers at once, in the release's

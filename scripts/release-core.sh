@@ -282,6 +282,13 @@ git fetch -q origin "$rkr_main" --tags
 rkr_head="$(git rev-parse HEAD)"
 [[ -n "$rkr_head" && "$rkr_head" == "$(git rev-parse "origin/$rkr_main")" ]] \
   || rk_die "$rkr_main is not origin/$rkr_main. Pull, or push what is unpushed, and release again."
+# Refuses a checkout that has moved since. Usage: rkr_same_commit WHAT-WASN'T-DONE
+rkr_same_commit() {
+  rk_ask git rev-parse HEAD || rk_die "git couldn't say which commit the checkout is on, so $1."
+  # shellcheck disable=SC2031 # set in this shell, by the line above
+  [[ "$rk_answer" == "$rkr_head" ]] \
+    || rk_die "the checkout is on commit ${rk_answer:0:12} now, not ${rkr_head:0:12}, the one this release checked and was approved for, so $1. Release again with nothing else moving it."
+}
 [[ -s "$release_notes" ]] \
   || rk_die "$release_notes is missing. Write the notes with the version bump, and release once they are on $rkr_main."
 gh auth status >/dev/null 2>&1 || rk_die "gh is not signed in. Run: gh auth login"
@@ -563,10 +570,13 @@ else
     [[ -z "$rk_answer" ]] || rk_die "the checks modified the working tree:"$'\n'"$rk_answer"
   fi
 
-  # The preflight has run: bin/package, this script's own child, skips it.
+  # A clean tree with a full check's record can be another commit's.
+  rkr_same_commit "nothing was packaged or signed"
+  # The preflight has run: bin/package, this script's own child, skips it. It holds
+  # itself to the commit too, as it begins and again right before it signs.
   rk_say "Packaging"
   rm -rf "${rkr_dist:?}"
-  RK_RELEASE_RUN="$$ $rkr_since" "$RK_ROOT/bin/package" --sign op --out "$rkr_dist"
+  RK_RELEASE_RUN="$$ $rkr_since $rkr_head" "$RK_ROOT/bin/package" --sign op --out "$rkr_dist"
 fi
 
 # --- Verify, always: a reused archive is checked as hard as a new one -------
@@ -804,6 +814,8 @@ rkr_notes="$rkr_verify/release-description"
 } > "$rkr_notes"
 rkr_search_text "$rkr_notes" "the release's description" \
   "$rkr_put_right rk_description_preamble's, $release_notes, and RK_RECORD_LINE, which the approval may set"
+# The notes, and what looked at the archive, were read from the checkout too.
+rkr_same_commit "nothing was tagged or published"
 
 if $dry_run; then
   rk_say "Dry run: stopping before the tag. Archive: $rkr_dist/$RK_ASSET"
@@ -817,7 +829,7 @@ fi
 
 if [[ -z "$rkr_tag_commit" ]]; then
   rk_say "Tagging $tag"
-  git tag -a "$tag" -F "$rkr_tag_message"
+  git tag -a "$tag" -F "$rkr_tag_message" "$rkr_head"
 fi
 if ! $rkr_tag_pushed; then
   rk_say "Pushing $tag"

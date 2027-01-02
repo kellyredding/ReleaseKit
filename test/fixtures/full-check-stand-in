@@ -11,6 +11,7 @@
 #   unrecorded  PASSED IN PART, and no record
 #   edits       a file of the app's changed meanwhile, and no record
 #   moves       its gates recorded, but another commit was made meanwhile
+#   leaves      the same, and the checkout put on RKT_MOVES_TO
 set -euo pipefail
 case "${RKT_REAL_FULL_CHECK:-}$*" in
   1* | *--record* | *--job*) exec "${BASH_SOURCE[0]}-real" "$@" ;;
@@ -45,8 +46,10 @@ for rkt_i in "${!rkt_gates[@]}"; do
   # shellcheck disable=SC2086 # a word each
   rk_gate_write "${rkt_gates[rkt_i]}" "$rkt_head" tree "$(rk_gate_kit "$rkt_kit/scripts")" "$rkt_toolchain" ${rkt_covers[rkt_i]}
 done
-if [ "${RKT_FULL_CHECK:-}" = moves ]; then
-  echo "/* another commit's */" >>"$rkt_app/src/sample-tool.c"
-  git -C "$rkt_app" -c user.name=Example -c user.email=example@example.com -c core.hooksPath=/dev/null commit -qam "made meanwhile"
-fi
+case "${RKT_FULL_CHECK:-}" in
+  leaves) git -C "$rkt_app" reset -q --hard "$RKT_MOVES_TO" ;;
+  moves)
+    echo "/* another commit's */" >>"$rkt_app/src/sample-tool.c"
+    git -C "$rkt_app" -c user.name=Example -c user.email=example@example.com -c core.hooksPath=/dev/null commit -qam "made meanwhile" ;;
+esac
 echo "full check: PASSED"

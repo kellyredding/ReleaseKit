@@ -285,16 +285,18 @@ fi
 rkp_clear_archive() { rm -f "${rkp_out:?}/${RK_ASSET:?}" "${rkp_out:?}/${RK_ASSET:?}.sha256"; }
 $rkp_preflight || rkp_clear_archive || rk_die "the archive already in $rkp_out couldn't be removed, so nothing was packaged."
 # bin/release has run the preflight already when it started this very run, its
-# own child: RK_RELEASE_RUN holds its process id, and, after --fresh, the time
-# its run began, before which no gate's record is trusted. Anyone else's value,
-# a nested run's included, changes nothing.
+# own child: RK_RELEASE_RUN holds its process id, the time --fresh began, before
+# which no gate's record is trusted (0 without it), and the commit it checked and
+# was approved for. Anyone else's value, a nested run's included, changes nothing.
 rkp_preflighted=false
 rkp_since=0
+rkp_release_commit=""
 if [[ -n "${RK_RELEASE_RUN:-}" ]]; then
-  read -r rkp_word rkp_since_word <<<"$RK_RELEASE_RUN" || true
+  read -r rkp_word rkp_since_word rkp_commit_word <<<"$RK_RELEASE_RUN" || true
   if [[ "$rkp_word" == "$PPID" && "${rkp_since_word:-}" =~ ^[0-9]+$ ]]; then
     rkp_preflighted=true
     rkp_since="$rkp_since_word"
+    rkp_release_commit="${rkp_commit_word:-}"
   fi
 fi
 unset RK_RELEASE_RUN
@@ -466,6 +468,9 @@ fi
 # checkout again" below). Untracked files are asked for by name, both times: a
 # person's status.showUntrackedFiles=no would hide them.
 rkp_began_on="$(git rev-parse HEAD)"
+if $rkp_preflighted && [[ "$rkp_began_on" != "$rkp_release_commit" ]]; then
+  rk_die "the checkout is on commit ${rkp_began_on:0:12} now, not ${rkp_release_commit:0:12}, the one this release checked and was approved for, so nothing was packaged or signed. Release again with nothing else moving it."
+fi
 rkp_dirty=false
 rk_ask git status --porcelain --untracked-files=normal \
   || rk_die "git couldn't say whether the working tree has changes; nothing was packaged or signed."

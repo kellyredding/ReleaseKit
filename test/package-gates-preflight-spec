@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, its variables read then
 # package-core.sh, up to where its build would start, covers the preflight once
-# a release, and an installed key source loaded before the build: which one it
+# a release, which names the commit it may package, and an installed key source loaded before the build: which one it
 # signs with, which it refuses, and when it is never sourced. A whole packaging
 # signed by one is package-gates-records-spec's, and compat-key-source-spec's.
 # The setup is lib/package-decides.sh, and nothing is built or signed.
@@ -27,10 +27,16 @@ started() {
   RK_ROOT="$app" BASH_ENV="$rkt_tmp/decided-tools" given_dirty=yes \
     rkt_run_held "$app" /bin/bash -c "$1" _ "$rkt_tmp/package" "${@:2}"
 }
-as_child='RK_RELEASE_RUN="$$ 0" /bin/bash "$@"; exit $?'
+as_child='RK_RELEASE_RUN="$$ 0 $given_commit" /bin/bash "$@"; exit $?'
 started "$as_child" --local --sign adhoc
 rkt_check "run by the bin/release that names itself: packages, the preflight skipped" eval 'would_build && test "$(hooked preflight)" = 0'
-started 'RK_RELEASE_RUN="$$ 0" /bin/bash -c '"'"'/bin/bash "$@"; exit $?'"'"' _ "$@"; exit $?' --local --sign adhoc
+other=3333333333333333333333333333333333333333
+for named in "$other" ""; do
+  decide RK_RELEASE_RUN="$PPID 0 $named"
+  rkt_check "...which says it checked ${named:-no commit}, the checkout on another: refused, naming both" \
+    eval 'refused 1 && rkt_says "bin/package: the checkout is on commit ${given_commit:0:12} now, not ${named:0:12}, the one this release checked and was approved for, so nothing was packaged or signed."'
+done
+started 'RK_RELEASE_RUN="$$ 0 $given_commit" /bin/bash -c '"'"'/bin/bash "$@"; exit $?'"'"' _ "$@"; exit $?' --local --sign adhoc
 rkt_check "a nested run, the release's grandchild: the preflight runs" eval 'would_build && test "$(hooked preflight)" = 1'
 decide RK_RELEASE_RUN="1 0"
 rkt_check "naming another process: the preflight runs" eval 'would_build && test "$(hooked preflight)" = 1'

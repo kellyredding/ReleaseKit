@@ -353,7 +353,7 @@ rkt_check "as new as origin's, with uncommitted changes: would build, marked as 
   eval 'would_build && rkt_says "(${given_commit:0:12}, uncommitted changes), signing: adhoc" && started "branch fetch "'
 decides RK_SANDBOX=1
 rkt_check "a test's package: never asked, nothing fetched, never refused" eval 'would_build && started ""'
-decides RK_RELEASE_RUN="$PPID 0"
+decides RK_RELEASE_RUN="$PPID 0 $given_commit"
 rkt_check "a release's own, whose commit it has held to origin's: not asked again" eval 'would_build && started ""'
 for option in --preflight --toolchain --help; do
   decides -- "$option"

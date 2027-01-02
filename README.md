@@ -2972,6 +2972,12 @@ that changes while it is packaged stops it too, naming what changed, before
 anything is signed ("Packaging"), and so does a source or a package from outside
 the repository ("An app built with Xcode").
 
+Only the commit the release checked and was approved for is signed, tagged and
+published. A checkout that has moved to another by the time it packages, signs or tags
+stops it, naming both, whatever is recorded of the other: `bin/release: the checkout is on
+commit 0123456789ab now, not 89abcdef0123, the one this release checked and was approved
+for, so nothing was packaged or signed.`
+
 ```text
 ==> Releasing example-tool 1.2.0
 ==> Passed before, on this same tree (commit 0123456789ab), so not run again: make check, make app-check
@@ -4699,7 +4705,7 @@ reaches ReleaseKit.
 | `RK_INSTALL_TEST_ARCHIVE` | `bin/install-test`; set by `bin/release` | no (none) | a ready archive for `make install-test` to test in place of packaging the checkout: `bin/release` sets it to the archive it has just signed and verified ("Releasing"); a path to no file is refused, exit 2. An app sets it only to test an archive it already has by hand |
 | `RK_RELEASE_GATES` | release | yes | every check the release runs, make targets: those that have lists by a full check, unless its record of them is there, and any other side by side before packaging, unless a gate's record says it passed on this very tree; `--fresh` trusts none ("Releasing") |
 | `RK_FULL_CHECK_SINCE` | `bin/full-check`, set by `bin/release --fresh` | — | the time, in whole seconds since 1970, that a full check trusts records from, so it can only have more run; anything else is refused, exit 2. No app sets it |
-| `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran. Any other process's value, a nested run's included, changes nothing. No app sets it |
+| `RK_RELEASE_RUN` | package, set by `bin/release` | — | `bin/release`'s process id, then the time `--fresh` trusts records from (`0` without it), then the commit it checked and was approved for, for the `bin/package` it runs itself: that run skips the preflight `bin/release` ran, and refuses a checkout on any other commit. Any other process's value, a nested run's included, changes nothing. No app sets it |
 | `RK_XCODE_COMPONENTS` | package | no (none) | Xcode's components its build needs (`MetalToolchain`, say), words: the preflight asks `xcodebuild -showComponent NAME` for each, `xcodebuild` joining the tools it checks, and refuses one that isn't "Status: installed": "this machine can't build NAME: Xcode's COMPONENT component isn't installed. Run: xcodebuild -downloadComponent COMPONENT." `bin/package --xcode-components` asks only that, in the same words, trusting a pass stamped for this Xcode, and `make releasekit-xcode-components` runs it for a build target that depends on it ("In every app") |
 | `RK_BINARY_COPIES` | package, release | no | `COPY=SOURCE` words: `bin/COPY` is the signed `SOURCE` copied after signing, carrying its signature |
 | `RK_STAGED_PATHS` | package, release | no | `SRC=DEST` words: `SRC`, under the app's root, staged as `DEST` in the archive folder, as it is and unsigned |

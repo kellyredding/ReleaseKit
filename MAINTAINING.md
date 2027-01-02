@@ -177,7 +177,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs twenty-four, the signing spec three, the compat spec five, the forwarder
+  specs twenty-five, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the
@@ -1252,6 +1252,14 @@ says how in its README commit.
   parent's (`PPID`), then unsets it. A value left in a shell, or inherited by
   a nested `bin/package` (`make install-test` inside a gate), names another
   process and changes nothing.
+- A release signs and tags the commit it checked and was approved for, never the one the
+  checkout is on by then: a tree can be clean, with a full check's record, and be another
+  commit's. So `bin/release` looks at `HEAD` right before it packages, when minutes of
+  checks have gone by, and names its commit in `RK_RELEASE_RUN`, which holds
+  `bin/package` to it from its own first look to its last, right before it signs. What is
+  signed is the staged copy, so a move after that changes nothing in the archive. The
+  release's notes, and the scripts that look at the archive, are still the checkout's: it
+  looks once more before it tags, and names the commit to git.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and

@@ -312,6 +312,7 @@ rkt_in_fork_tools() {
       printf '%s\n' "$rkt_l"
       rkt_n=$((rkt_n - 1))
     done
+    rkt_drain
   }
   tail() {
     local LC_ALL=C rkt_text rkt_t
@@ -334,7 +335,8 @@ rkt_in_fork_tools() {
     local rkt_text="" rkt_took="" rkt_s=0
     rkt_fork_grep "$@" || rkt_s=$?
     [ "$rkt_s" = 70 ] || return "$rkt_s"
-    if [ -n "$rkt_took" ]; then printf '%s' "$rkt_text" | rkt_real grep "$@"; else rkt_real grep "$@"; fi
+    # Not down a pipe: a grep -q leaves at its match, and the writer's failure would count.
+    if [ -n "$rkt_took" ]; then rkt_real grep "$@" < <(printf '%s' "$rkt_text"); else rkt_real grep "$@"; fi
   }
   # The one form signing uses: it drops what security -i adds to a failure.
   sed() {

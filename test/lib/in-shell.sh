@@ -163,6 +163,14 @@ rkt_real() {
   if [ "$1" = rm ]; then shift; "$rkt_own_rm" "$@"; else command "$@"; fi
 }
 
+# A head reads on past its lines: bash writes a pipe a line at a time, so a writer
+# its reader has left fails, and with it a pipe under pipefail. No more than 10000
+# lines, so a writer that never ends is still ended.
+rkt_drain() {
+  local rkt_l rkt_n=10000
+  while [ "$rkt_n" -gt 0 ] && IFS= read -r rkt_l; do rkt_n=$((rkt_n - 1)); done
+}
+
 # The functions themselves, in a shell of a case's own or the spec's.
 # shellcheck disable=SC2329 # called by the script under test
 rkt_in_shell_tools() {
@@ -231,7 +239,7 @@ rkt_in_shell_tools() {
   head() {
     local rkt_l=""
     [ "$*" = -1 ] || { rkt_real head "$@"; return; }
-    if IFS= read -r rkt_l; then printf '%s\n' "$rkt_l"; else printf '%s' "$rkt_l"; fi
+    if IFS= read -r rkt_l; then rkt_drain; printf '%s\n' "$rkt_l"; else printf '%s' "$rkt_l"; fi
   }
   cut() {
     local rkt_l rkt_o=""
@@ -264,8 +272,7 @@ rkt_in_shell_tools() {
   # The installer's five: a field of a manifest, the bundles it lists, who signed,
   # a checksum's file by another name, and what a record holds outside its strings.
   sed() {
-    # rkt_n ends each line but a last one that has no line break. All of it is
-    # printed at once: `sed | head -1` can end before a second print, which fails.
+    # rkt_n ends each line but a last one that has no line break.
     local rkt_l rkt_k rkt_o="" rkt_n=$'\n' rkt_field='": "\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1/p'
     case "$#$1 ${2:-}" in
       '3-n s/^  "'*"$rkt_field")

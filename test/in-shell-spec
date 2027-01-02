@@ -367,6 +367,18 @@ for shell in "${rkt_shells[@]}"; do
     "cut -d' ' -f1 <'$rkt_tmp/many' | head -1 >/dev/null || failed=\$((failed + 1))" 'done' 'echo "$failed failed"' >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
   rkt_check "the first line of many, piped to head, never fails the pipe" test "$(<"$rkt_tmp/out")" = "0 failed"
+  # More than a pipe holds, so a head that leaves at its first line cuts its writer
+  # off every time, not only on a busy machine.
+  for _ in {1..1000}; do printf 'Authority=%0100d\n' 0; done >"$rkt_tmp/much"
+  printf '%s\n' 'set -o pipefail' \
+    "sed -n 's/^Authority=//p' <'$rkt_tmp/much' | head -1 >/dev/null; echo \"sed \$?\"" \
+    "cut -d' ' -f1 <'$rkt_tmp/much' | head -1 >/dev/null; echo \"cut \$?\"" >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+  rkt_check "...nor the first line of more than a pipe holds" test "$(<"$rkt_tmp/out")" = $'sed 0\ncut 0'
+  printf '%s\n' 'set -o pipefail' '/usr/bin/seq 100000 2>/dev/null | head -1' 'echo "status $?"' >"$rkt_tmp/script"
+  rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "" "$rkt_tmp/script"
+  rkt_check "a writer that goes on and on is still ended by head" \
+    test "$(grep -cx -e 1 -e 'status [1-9][0-9]*' "$rkt_tmp/out")" = 2
   printf '%s\n' 'answer() { echo "the stand-in"; }' >"$rkt_tmp/stand-ins"
   echo answer >"$rkt_tmp/script"
   rkt_in_shell "$shell" "$rkt_tmp/home" /usr/bin:/bin "$rkt_tmp/stand-ins" "$rkt_tmp/script"

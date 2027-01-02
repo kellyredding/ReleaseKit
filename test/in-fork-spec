@@ -257,6 +257,32 @@ chmod +x "$rkt_tmp/own-id/id"
 rkt_fork "$rkt_tmp" PATH="$rkt_tmp/own-id:/usr/bin:/bin" -- id -u
 rkt_check "another tool a case has on PATH: that one" ended 0 "the id of the case"
 
+# More than a pipe holds, so a reader that leaves at the first line cuts its writer
+# off every time. The é has grep hand what it read to the real one.
+{ echo 'axb é'; for _ in {1..1000}; do printf '%0100d\n' 0; done; } >"$rkt_tmp/much"
+# shellcheck disable=SC2329 # run in the fork
+rkt_first_of_much() {
+  set -o pipefail
+  cat <"$rkt_tmp/much" | head -1 >/dev/null; echo "head -1 $?"
+  cat <"$rkt_tmp/much" | head -n 3 >/dev/null; echo "head -n 3 $?"
+  cat <"$rkt_tmp/much" | grep -q 'a.b'; echo "grep -q $?"
+}
+: >"$rkt_real_starts"
+rkt_fork "$rkt_tmp" -- rkt_first_of_much
+rkt_check "head in a fork reads on past its lines, so the writer before it never fails the pipe" \
+  eval 'rkt_says "head -1 0" && rkt_says "head -n 3 0"'
+rkt_check "...nor does the one before a grep -q handed to the real grep" \
+  eval 'rkt_says "grep -q 0" && test "$(<"$rkt_real_starts")" = "grep -q a.b"'
+# shellcheck disable=SC2329 # run in the fork
+rkt_first_of_endless() {
+  set -o pipefail
+  /usr/bin/seq 100000 2>/dev/null | head -1
+  echo "status $?"
+}
+rkt_fork "$rkt_tmp" -- rkt_first_of_endless
+rkt_check "a writer that goes on and on is still ended by head in a fork" \
+  test "$(grep -cx -e 1 -e 'status [1-9][0-9]*' "$rkt_tmp/out")" = 2
+
 # shellcheck disable=SC2329 # run in the fork
 rkt_finds() {
   found="$(type -P security)" || found="none"

@@ -46,6 +46,9 @@
 #   NAME.log     XCTest's own lines. A start has no time there, so one still
 #                running is given what its job ran less its finished tests
 #
+# One that ends well but ran no test fails, by what a test tool prints then, by
+# JUnit XML with no test in it, or by that file or folder made and left empty.
+#
 # Exit 0 PASSED or PASSED IN PART; 1 FAILED or STOPPED, its logs kept; 2 it
 # couldn't run. An interrupt (INT, TERM or HUP) stops every job and ends it by
 # that signal, with no ending line.
@@ -68,12 +71,12 @@ rk2_in() {
 }
 
 # Usage: rk2_read LOGS NAME BEGAN STOP: what job NAME's tests came to, a line
-# each, tabs between: T SECONDS NAME (finished), F NAME (failed), S NAME
+# each, tabs between: T SECONDS NAME (finished), F NAME [WHY] (failed), S NAME
 # (skipped), R SECONDS NAME (running at STOP), and for a job that said what its
-# tests were, C PASSED JOB. BEGAN is when the tests began; STOP when the run was
-# stopped, or empty when it wasn't.
+# tests were, or only that some ran, C PASSED JOB. BEGAN is when the tests began;
+# STOP when the run was stopped, or empty when it wasn't.
 rk2_read() {
-  local rk2_job="$1/$2" rk2_status="" rk2_took="" rk2_format=tests rk2_files rk2_file
+  local rk2_job="$1/$2" rk2_status="" rk2_took="" rk2_format=tests rk2_files rk2_file rk2_none=0
   [ ! -f "$rk2_job.status" ] || read -r rk2_status rk2_took <"$rk2_job.status" || true
   rk2_files=("$rk2_job.tests")
   if [ ! -s "$rk2_job.tests" ]; then
@@ -84,9 +87,10 @@ rk2_read() {
     if [ "${#rk2_files[@]}" = 0 ]; then
       rk2_format=xctest rk2_files=("$rk2_job.log")
       [ -f "$rk2_job.log" ] || rk2_files=(/dev/null)
+      if [ -e "$rk2_job.tests" ] || [ -d "$rk2_job.junit" ]; then rk2_none=1; fi
     fi
   fi
-  RK2_HERE="$PWD/" RK2_REAL="$(pwd -P)/" LC_ALL=C awk -v format="$rk2_format" -v job="$2" \
+  RK2_HERE="$PWD/" RK2_REAL="$(pwd -P)/" LC_ALL=C awk -v format="$rk2_format" -v job="$2" -v none="$rk2_none" \
     -v status="$rk2_status" -v took="$rk2_took" -v began="$3" -v stop="$4" '
     function result(word, seconds, name) {
       any = 1
@@ -144,7 +148,7 @@ rk2_read() {
       in_case = 0
     }
     # A record for each tag, so one is read however the report breaks its lines.
-    BEGIN { if (format == "junit") RS = "<" }
+    BEGIN { if (format == "junit") { RS = "<"; none = 1 } }
     format == "tests" {
       if (split($0, field, "\t") < 3) next
       name = substr($0, length(field[1]) + length(field[2]) + 3)
@@ -163,6 +167,11 @@ rk2_read() {
       else if ($0 ~ /^skipped[ \t\r\n\/>]/) case_word = "skipped"
       else if ($0 ~ /^\/testcase[ \t\r\n]*>/) close_case()
     }
+    # What `swift test`, Swift Testing (Swift 6.4.4) and Crystal (1.18) say of a whole
+    # run. A job may hold several, and XCTest counts 0 beside tests of Swift Testing.
+    # Anywhere in a line: SwiftPM says it waits for another job with no line break.
+    format == "xctest" && /Executed 0 tests, with |warning: No matching test cases were run|Test run with 0 tests |^0 examples, / { none = 1 }
+    format == "xctest" && /Executed [1-9][0-9]* tests?, with |\[[0-9]+\/[0-9]+\] Testing |Test run with [1-9][0-9]* tests? |^[1-9][0-9]* examples?(,| in) / { some++ }
     format == "xctest" {
       if (!(at = index($0, "Test Case \047-["))) next
       line = substr($0, at + 13)
@@ -187,7 +196,9 @@ rk2_read() {
         }
       }
       if (any) print "C\t" passed + 0 "\t" job
-      if (!any && status != "") result(status == 0 ? "passed" : "failed", took, job)
+      else if (status != "" && status == 0 && (some || none)) print "C\t" some + 0 "\t" job
+      if (!any && !some && none && status != "" && status == 0) print "F\t" job "\tno test ran"
+      else if (!any && status != "") result(status == 0 ? "passed" : "failed", took, job)
       else if (cut) { if (!ran) running(stop - began, job) }
       else if (!failed && status != "0") print "F\t" job
     }
@@ -274,7 +285,7 @@ rk2_summary() {
     }
     $1 == "T" { sum += $2; took[++tests] = $2; test[tests] = $3 }
     $1 == "R" { has[++running] = $2; still[running] = $3 }
-    $1 == "F" { failed[++failures] = $2 }
+    $1 == "F" { failed[++failures] = $2 ($3 == "" ? "" : ", " $3) }
     $1 == "S" { skipped[++skips] = $2 }
     END {
       printf "full check: all tests added up %.0f s, %d tests\n", sum, tests

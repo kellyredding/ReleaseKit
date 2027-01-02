@@ -321,7 +321,9 @@ An app moving from 0.11 changes what this touches:
   - gives each test that compiles something a target of its own for the build.
 
   Until it has lists, `make check` is refused. A check over the 300 seconds fails,
-  and nothing raises them. `make full-check` no longer trusts a gate run by itself
+  and nothing raises them. So does one where a job is a test run that ran no test,
+  as with a `--filter` that matches none ("Builds, then tests on a clock").
+  `make full-check` no longer trusts a gate run by itself
   ("A gate's record").
 
 What it adds, each additive:
@@ -3245,10 +3247,11 @@ full check: PASSED
   is ended. A failed test stops no other. Tests on a screen, an emulator or a
   client are tests like the others, on the same clock.
 - **`--counted "NAME..."` names the programs whose tests must show up.** A job
-  that dies early and still reports success, or runs none of its tests, is
-  otherwise one passing test. Each NAME needs a line of a test job's output that
-  holds nothing else, `NAME: N passed, M failed`, or, for a NAME that is a test
-  job, result files with a test that passed. With neither, with 0 passed, or
+  that dies early and still reports success is otherwise one passing test, and so
+  is a script that runs none of its checks. Each NAME needs a line of a test job's
+  output that holds nothing else, `NAME: N passed, M failed`, or, for a NAME that is
+  a test job, result files or a test tool's own lines (below) with a test that
+  passed. With neither, with 0 passed, or
   with M above 0 in a job that passed, the run fails. One job may print several
   names. A run that leaves a job out with `--not-run` leaves its names out too.
 - **`--not-run "NAME|WHY"`** names what this run leaves out, and why. A pass
@@ -3264,6 +3267,17 @@ full check: PASSED
   give each task a folder in it, as Gradle's results are copied), or by XCTest's
   own lines in its output. With none of these the job is one test. The file's
   format is at the top of the script.
+- **A test run that ran no test fails,** with nothing to name: `full check: failed
+  test unit-run, no test ran`. Its own lines say so, XCTest's `Executed 0 tests`,
+  `swift test`'s `No matching test cases were run` or Crystal's `0 examples`, or
+  its JUnit XML with no test in it, or the file or folder above, made and left
+  empty. One run that ran some is enough for a job of several. A lint or a script
+  is no test run, and stays one test. A job that hands over nothing and prints none
+  of these, as Gradle does where a task has no tests, can't be told from one: name
+  it in `--counted`, or have it make the folder before it copies.
+- **Swift Testing's tests, and XCTest's under `swift test --parallel`,** aren't read
+  one by one: such a job is one test, named by the job, and passes `--counted` when
+  its output says that some ran. A test of Swift Testing's that is skipped passes.
 - **Results are read only from a folder made for the run,** so
   an earlier run's never count. A job that copies them out of a tool's own folder
   clears that folder first.

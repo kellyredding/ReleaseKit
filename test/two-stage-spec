@@ -263,6 +263,20 @@ job_does broken 'exit 4'
 start --builds made --tests "smoke skips empty dead broken" \
   --counted "Hidden Nothing Missing skips empty dead broken" --passed "told who"
 
+# What `swift test --skip-build` printed (Swift 6.4.4) for a target with no test, for
+# Swift Testing's tests alone and, with --parallel, for one of XCTest's.
+new_case ran-none
+job_does hollow 'printf "%s\n" "Test Suite '"'All tests'"' passed at 2026-01-01 00:00:00.000." \
+  "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.020) seconds" \
+  "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds."'
+start --builds "" --tests "hollow lint" --passed "told who"
+new_case ran-others
+job_does testing 'printf "%s\n" "	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.044) seconds" \
+  "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds." \
+  "✔ Test run with 3 tests in 1 suite passed after 0.001 seconds."'
+job_does parallel 'echo "waiting until that process has finished execution...[1/1] Testing ExampleTests.SumTests/testAdds"'
+start --builds "" --tests "testing parallel" --counted "testing parallel"
+
 # A build names two more tests, one of them named already. Of the tests, one fails, and
 # another then writes that it ended well where the runner keeps each job's status; one
 # is skipped.
@@ -449,12 +463,19 @@ rkt_check "--with \"PROGRAM ARG\": each job runs as PROGRAM ARG NAME" \
 
 of uncounted
 rkt_check "a name with no line, 0 passed, a failure its job passed over, or no test in its files: failed" \
-  failed_are "broken Hidden Nothing Missing skips empty dead"
+  failed_are "empty, no test ran broken Hidden Nothing Missing skips dead"
 rkt_check "...each said why, and FAILED" eval 'test "$rkt_status" = 1 && rkt_says "full check: FAILED" \
   && rkt_says "two-stage: Hidden must show a test that passed: it says it failed, and its job smoke passed" \
   && rkt_says "two-stage: Nothing must show a test that passed: a line of it in smoke says 0 passed" \
   && rkt_says "two-stage: dead must show a test that passed: no line \"dead: N passed, M failed\" and no result file" \
   && rkt_says "two-stage: skips must show a test that passed: no test passed in its result files"'
+
+of ran-none
+rkt_check "a Swift test run that ran none fails with no --counted, saying so; a job that is no test run is one test" \
+  eval 'test "$rkt_status" = 1 && failed_are "hollow, no test ran" && rkt_says ", 1 tests" && rkt_says "full check: FAILED"'
+of ran-others
+rkt_check "...one of Swift Testing's tests, or of --parallel's, passes, with --counted too" \
+  eval 'test "$rkt_status" = 0 && rkt_says "full check: PASSED" && rkt_says ", 2 tests"'
 
 echo "two-stage: the tests a build adds, and what --passed is told"
 
@@ -474,6 +495,8 @@ rkt_check "...and what it says is one of the run's lines, before the ending" \
 of told-some
 rkt_check "a job failed, whatever the file beside its log says since, and one with a skipped test: not told of" \
   eval 'test "$rkt_status" = 1 && grep -q "^0 0" "$RKT_CASE"/releasekit-two-stage.*/bad.status && told_of "who made unit liar "'
+of ran-none
+rkt_check "a job that ran no test: not told of" told_of "who lint "
 of lost-read
 rkt_check "what a job's tests came to is lost: fails, naming the job, which isn't told of" \
   eval 'test "$rkt_status" = 1 && failed_are "unit" && rkt_says "what unit'"'"'s tests came to couldn'"'"'t be read" \
@@ -747,6 +770,42 @@ rkt_check "none of them: the job is one test, its seconds the runner's" eval 're
 F|empty" empty'
 rkt_check "...never ended: still running at a stop, failed without one" \
   eval 'reads "R|30.0|gone" gone 130 && reads "F|gone" gone'
+
+# Each way a tool says it ran none, in its own words: a built bundle or a class with no
+# test left, a --filter that matches none, Swift Testing alone, and Crystal. SwiftPM,
+# made to wait for another job of the package, ends that line with no line break.
+ran_none() {
+  local line n=0 waited="Another instance of SwiftPM (PID: 123) is already running using '/tmp/example/.build', waiting until that process has finished execution..."
+  for line in $'\t Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds' \
+    "warning: No matching test cases were run" "${waited}warning: No matching test cases were run" "✔ Test run with 0 tests in 0 suites passed after 0.001 seconds." \
+    "0 examples, 0 failures, 0 errors, 0 pending"; do
+    n=$((n + 1))
+    echo "$line" >"$logs/none-$n.log"
+    echo "0 4" >"$logs/none-$n.status"
+    reads "C|0|none-$n
+F|none-$n|no test ran" "none-$n" || return 1
+  done
+}
+rkt_check "a tool's own line that it ran none: no test, and failed" ran_none
+echo '<testsuite tests="0" skipped="0" errors="0" failures="0" time="0.0"></testsuite>' >"$logs/crystal.junit/output.xml"
+mkdir "$logs/made.junit"
+: >"$logs/made.tests"
+echo "0 3" >"$logs/made.status"
+echo "0 3" >"$logs/crystal.status"
+rkt_check "...JUnit XML with no case in it, or a file and a folder made for tests and left empty: the same" eval 'reads "C|0|crystal
+F|crystal|no test ran" crystal && reads "C|0|made
+F|made|no test ran" made'
+printf '%s\n' "0 examples, 0 failures, 0 errors, 0 pending" "2 examples, 0 failures, 0 errors, 0 pending" >"$logs/made.log"
+rkt_check "...one run of a job's that ran some is enough, and a job stopped first is still running" eval 'reads "C|1|made
+T|3.000|made" made && : >"$logs/none-1.status" && reads "R|30.0|none-1" none-1 130'
+printf '%s\n' "shard 0: 12 examples, 0 failures, 3 s" "12 examples in 4 processes, 3 s" "0 examples, 0 failures, 0 errors, 0 pending" >"$logs/split.log"
+echo "0 examples, 0 failures, 0 errors, 0 pending" >"$logs/events.log"
+printf 'started\t100\tspec/a_spec.cr:3 adds\npassed\t1\tspec/a_spec.cr:3 adds\n' >"$logs/events.tests"
+echo "0 5" >"$logs/split.status"
+echo "0 5" >"$logs/events.status"
+rkt_check "...so an empty Crystal run after one bin/spec-split split passes, by its lines or by NAME.tests" eval 'reads "C|1|split
+T|5.000|split" split && reads "T|1.000|spec/a_spec.cr:3 adds
+C|1|events" events'
 
 # Twelve tests, out of order, and two still running.
 for n in 3 12 1 7 5 9 2 11 4 10 6 8; do printf 'T\t%s.04\tt%s\n' "$n" "$n"; done >"$rkt_tmp/results"

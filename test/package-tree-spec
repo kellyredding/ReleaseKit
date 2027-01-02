@@ -36,32 +36,7 @@ export RKT_SDK_ID=none
 rkt_fork_fakes "$fakebin"
 # shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
 . "$here/lib/package-in-shell.sh"
-
-# package_in_shell writes its case as ever, and calls this where it would start a
-# bash for it: a fork of this one instead, made like a new one, given the same.
-# Usage: rkt_in_shell SHELL HOME PATH STAND-INS SCRIPT [ARG]...
-rkt_case=0
-rkt_in_shell() {
-  shift 3
-  rkt_case=$((rkt_case + 1))
-  rkt_fork "$app" -i HOME="$HOME" PATH="$rkt_tmp/own-rm:$PATH" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
-    GIT_CONFIG_NOSYSTEM=1 -- rkt_forked "$@"
-}
-# Usage: rkt_forked STAND-INS SCRIPT [ARG]...
-rkt_forked() {
-  # A fork's $$ is the spec's, so each package has its own second: bin/package
-  # names its run by the two, and no two runs may share a name.
-  SECONDS=$((rkt_case * 3600))
-  # $0 as that bash would have it, by which bin/package finds its app.
-  BASH_ARGV0=bash
-  [ "$0" = bash ] || { echo "package-tree-spec: needs bash 5, which can set \$0" >&2; exit 70; }
-  # shellcheck source=/dev/null
-  . "$1"
-  rkt_script="$2"
-  shift 2
-  # shellcheck source=/dev/null
-  . "$rkt_script" "$@"
-}
+rkt_package_forks
 
 # What this spec's cases need of the tools, over package-in-shell.sh's.
 cat >>"$rkt_package_tools" <<'EOF'

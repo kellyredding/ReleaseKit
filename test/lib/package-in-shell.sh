@@ -344,3 +344,35 @@ signed_as() {
   while read -r kind id _; do [ "$kind" != signed ] || as="$id"; done <"$1"
   echo "$as"
 }
+
+# From here on each package_in_shell runs in a fork of the spec's own shell, the
+# latest bash, made like a new one and given the same (lib/in-fork.sh, sourced
+# and rkt_in_fork_start called before), rather than a bash started for it.
+# Usage: rkt_package_forks
+rkt_package_forks() {
+  rkt_case=0
+  # Usage: rkt_in_shell SHELL HOME PATH STAND-INS SCRIPT [ARG]...
+  # shellcheck disable=SC2329 # called by package_in_shell
+  rkt_in_shell() {
+    local rkt_home="$2" rkt_path="$3"
+    shift 3
+    rkt_case=$((rkt_case + 1))
+    rkt_fork "$app" -i HOME="$rkt_home" PATH="$rkt_tmp/own-rm:$rkt_path" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+      GIT_CONFIG_NOSYSTEM=1 -- rkt_forked "$@"
+  }
+}
+# Usage: rkt_forked STAND-INS SCRIPT [ARG]...
+rkt_forked() {
+  # A fork's $$ is the spec's, so each package has seconds of its own: bin/package
+  # names its run by the two, and no two runs may share a name.
+  SECONDS=$((rkt_case * 3600))
+  # $0 as that bash would have it, by which bin/package finds its app.
+  BASH_ARGV0=bash
+  [ "$0" = bash ] || { echo "package-in-shell.sh: a fork needs bash 5, which can set \$0" >&2; exit 70; }
+  # shellcheck source=/dev/null
+  . "$1"
+  rkt_script="$2"
+  shift 2
+  # shellcheck source=/dev/null
+  . "$rkt_script" "$@"
+}

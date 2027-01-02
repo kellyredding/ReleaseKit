@@ -23,7 +23,16 @@ trap '[ -z "$group" ] || kill -KILL -- "-$group" 2>/dev/null || true; rm -rf "${
 # each name so that macOS looks at it once.
 if [ -z "${RKT_SWEEP_SHARED:-}" ]; then
   export RKT_SWEEP_SHARED="$rkt_tmp/shared"
-  mkdir -p "$RKT_SWEEP_SHARED/bin" "$RKT_SWEEP_SHARED/slow-rm" "$RKT_SWEEP_SHARED/early" "$RKT_SWEEP_SHARED/compiler"
+  mkdir -p "$RKT_SWEEP_SHARED/bin" "$RKT_SWEEP_SHARED/slow-rm" "$RKT_SWEEP_SHARED/early" "$RKT_SWEEP_SHARED/compiler" "$rkt_tmp/tools"
+  # git and make from the developer folder, ahead of /usr/bin's, which only find
+  # and start these: a git is one program rather than two, a make rather than
+  # three. DEVELOPER_DIR names the folder, so no toolchain asks xcode-select.
+  [ -n "${DEVELOPER_DIR:-}" ] || DEVELOPER_DIR="$(xcode-select -p)"
+  export DEVELOPER_DIR
+  [ -n "${RKT_XCODE_GIT:-}" ] || RKT_XCODE_GIT="$DEVELOPER_DIR/usr/bin/git"
+  rkt_git_link "$rkt_tmp/tools"
+  ln -s "${RKT_XCODE_GIT%/*}/gnumake" "$rkt_tmp/tools/make"
+  export PATH="$rkt_tmp/tools:$PATH"
   rkt_snapshot_for_app "$rkt_tmp/snapshot"
   rkt_sandbox_home
   rkt_sample_app "$rkt_tmp/snapshot" "$RKT_SWEEP_SHARED/app"

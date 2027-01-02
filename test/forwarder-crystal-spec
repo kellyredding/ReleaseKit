@@ -5,7 +5,8 @@
 # it leaves the copy as vendored and passes the vendored test/forwarder. Then
 # what that test doesn't look at, the cases both fronts are held to
 # (lib/forwarder-front-cases.sh), and what this one alone has: its step after
-# the update, and ~ for the home folder in a check.
+# the update, and ~ for the home folder in a check. The program is built once
+# for all it is made from (lib/kept-build.sh).
 # Without Crystal it fails: nothing else compiles the file before an app does.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,6 +14,8 @@ if ! command -v crystal >/dev/null 2>&1; then
   echo "forwarder-crystal-spec: crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal" >&2
   exit 1
 fi
+# The vendoring is a fork's (lib/vendor-in-fork.sh), which /bin/bash alone can make.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-crystal-spec.XXXXXX")"
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -22,6 +25,8 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/vendor-setup.sh"
 # shellcheck source=SCRIPTDIR/lib/forwarder-front-cases.sh
 . "$here/lib/forwarder-front-cases.sh"
+# shellcheck source=SCRIPTDIR/lib/kept-build.sh
+. "$here/lib/kept-build.sh"
 
 echo "update-forward.cr: an app built with it, from vendor/ReleaseKit"
 
@@ -30,17 +35,59 @@ rkt_check "with no crystal on PATH this spec fails, saying so" \
   eval 'test "$rkt_status" = 1 && rkt_says "crystal is missing, so nothing checked scripts/update-forward.cr. Run: brew install crystal"'
 
 app="$rkt_tmp/app"
-vendored_app "$app"
+# In a shell of its own, which takes the file tools' functions with it.
+(
+  # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
+  . "$here/lib/vendor-in-fork.sh"
+  rkt_vendor_start
+  rkt_fresh_app "$app"
+  rkt_vendor "$app" v0.0.0
+  [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
+  exit "$rkt_status"
+)
 mkdir -p "$app/tool/src"
 cp "$here/fixtures/forwarder/forward.cr" "$app/tool/src/example-tool.cr"
-program="$rkt_tmp/build/example-tool"
-mkdir -p "$rkt_tmp/build" "$rkt_tmp/tmp"
+# The program, and how its build ended.
+made="$rkt_tmp/made"
+program="$made/example-tool"
+mkdir -p "$rkt_tmp/tmp"
 export CRYSTAL_CACHE_DIR="$rkt_tmp/crystal-cache"
-rkt_run "$app/tool" crystal build -o "$program" src/example-tool.cr
-rkt_check "a program that requires it builds" \
-  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+# Sets rkt_kept to the name of the build of what is there now, with the
+# compiler $version names and each setting crystal build reads.
+named() {
+  local said
+  said="$version"$'\n'"$(printf '%s\n' "${CRYSTAL_PATH-}" "${CRYSTAL_OPTS-}" "${CRYSTAL_LIBRARY_PATH-}" \
+    "${CC-}" "${LDFLAGS-}" "${LIBRARY_PATH-}" "${PKG_CONFIG_PATH-}" && echo .)" || return 1
+  rkt_kept_name forwarder-crystal "$said" "$app/vendor/ReleaseKit/scripts" \
+    update-forward.cr update-forward.sh update-forward-no-bash.txt \
+    -- test/forwarder-crystal-spec test/fixtures/forwarder/forward.cr
+}
+# Whether each library the kept program loads from outside the system is still
+# the one it was built against.
+links_hold() { [ ! -s "$made/linked" ] || shasum -a 256 -c "$made/linked" >/dev/null 2>&1; }
+built=true
+if version="$(crystal --version && echo .)" && named && rkt_cache_take "$rkt_kept" "$made" && links_hold; then
+  built=false
+  echo "  (the program kept from a run with these very inputs)"
+else
+  mkdir -p "$made"
+  rkt_run "$app/tool" crystal build -o "$program" src/example-tool.cr
+  echo "$rkt_status" >"$made/status"
+  if [ "$rkt_status" = 0 ]; then
+    said="$(otool -L "$program" && echo .)"
+    linked=()
+    while read -r lib _; do
+      case "$lib" in /usr/lib/* | /System/* | *: | .) ;; /*) linked+=("$lib") ;; esac
+    done <<<"$said"
+    : >"$made/linked"
+    [ ${#linked[@]} = 0 ] || shasum -a 256 "${linked[@]}" >"$made/linked"
+  else
+    cat "$rkt_tmp/out" >&2
+  fi
+fi
+rkt_check "a program that requires it builds" test "$(<"$made/status")" = 0
 # Every check after it needs the program, so would only bury the compiler's words.
-[ "$rkt_status" = 0 ] || rkt_done forwarder-crystal-spec || exit 1
+[ "$(<"$made/status")" = 0 ] || rkt_done forwarder-crystal-spec || exit 1
 rkt_run "$rkt_root" crystal tool format --check scripts/update-forward.cr test/fixtures/forwarder/forward.cr
 rkt_check "...and is written as crystal tool format writes it" \
   eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
@@ -68,28 +115,59 @@ rkt_check "a check's text with a byte that isn't text: printed, the byte replace
   printed $'0/\nok   a\357\277\275b\nwarn the cache is large'
 
 ln -s "$home" "$rkt_tmp/linked"
-# Usage: said HOME PATHS: the check holding PATHS, as printed with that HOME
-said() {
+# Whether the check holding PATHS, printed with that HOME, holds TEXT.
+# Usage: says_of HOME PATHS TEXT
+says_of() {
+  local line said=""
   tool HOME="$1" EXAMPLE_TOOL_PATHS="$2" doctor-own-checks 0
-  sed -n 's/^info //p' "$rkt_tmp/out"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" != "info "* ]] || said="$said${said:+$'\n'}${line#info }"
+  done <"$rkt_tmp/out"
+  [ "$said" = "$3" ] || { printf '        %s\n' "$said" >&2; return 1; }
 }
 whole="$home/a: $home, ($home) '$home' $rkt_tmp/linked/b"
 rkt_check "~ for HOME, as given and with its links resolved, where it is a whole path" \
-  test "$(said "$rkt_tmp/linked" "$whole")" = "~/a: ~, (~) '~' ~/b"
-rkt_check "...and with a / at its end" test "$(said "$home/" "$home/a")" = "~/a"
+  says_of "$rkt_tmp/linked" "$whole" "~/a: ~, (~) '~' ~/b"
+rkt_check "...and with a / at its end" says_of "$home/" "$home/a" "~/a"
 rkt_check "never for a folder whose name only starts or ends as HOME does, nor a copy of HOME in another" \
-  test "$(said "$home" "${home}2/a x$home /Volumes/b$home/a")" = "${home}2/a x$home /Volumes/b$home/a"
+  says_of "$home" "${home}2/a x$home /Volumes/b$home/a" "${home}2/a x$home /Volumes/b$home/a"
 mkdir "$rkt_tmp/a+b"
-rkt_check "a HOME holding what a pattern reads as its own" test "$(said "$rkt_tmp/a+b" "$rkt_tmp/a+b/c")" = "~/c"
-rkt_check "a HOME that isn't there" test "$(said /nonexistent/example "/nonexistent/example/a")" = "~/a"
+rkt_check "a HOME holding what a pattern reads as its own" says_of "$rkt_tmp/a+b" "$rkt_tmp/a+b/c" "~/c"
+rkt_check "a HOME that isn't there" says_of /nonexistent/example "/nonexistent/example/a" "~/a"
 for none in "" / relative; do
   rkt_check "with HOME '$none', which names no home folder, the text as it was" \
-    test "$(said "$none" "/a $home: relative/b /")" = "/a $home: relative/b /"
+    says_of "$none" "/a $home: relative/b /" "/a $home: relative/b /"
 done
-rkt_check "a byte that isn't text stops nothing" test "$(said "$home" "$home/a"$'\377')" = $'~/a\357\277\275'
+rkt_check "a byte that isn't text stops nothing" says_of "$home" "$home/a"$'\377' $'~/a\357\277\275'
 
 echo "update-forward.cr: what both fronts do"
 
 front_cases
 
+echo "update-forward.cr: the program kept between runs"
+# Whether what is there now is another build than the one named WAS, one no run
+# has kept. Usage: built_again WAS
+built_again() { named && [ "$rkt_kept" != "$1" ] && [ ! -e "$rkt_cache/$rkt_kept.tar" ]; }
+named
+was="$rkt_kept"
+source="$app/vendor/ReleaseKit/scripts/update-forward.cr"
+cp "$source" "$rkt_tmp/source-was"
+echo "# changed" >>"$source"
+rkt_check "a changed source builds again" built_again "$was"
+mv "$rkt_tmp/source-was" "$source"
+CRYSTAL_OPTS="--release" rkt_check "a changed setting builds again" built_again "$was"
+rkt_kept="$was"
+# rkt_kept_done as a run that FAILED so many checks and BUILT or not would end,
+# in a cache of the case's own. Usage: ends FAILED BUILT
+ends() (
+  rkt_cache="$rkt_tmp/cache" rkt_kept=probe rkt_failed="$1"
+  rkt_kept_done "$2" "$made"
+)
+rkt_check "a build a check failed on, one cut off among them, is never kept" \
+  eval 'ends 1 true && test ! -e "$rkt_tmp/cache/probe.tar"'
+rkt_check "...one that passed every check is" eval 'ends 0 true && test -f "$rkt_tmp/cache/probe.tar"'
+rkt_check "...and a kept one a check then fails on is dropped, so the next run builds" \
+  eval 'ends 1 false && test ! -e "$rkt_tmp/cache/probe.tar"'
+
+rkt_kept_done "$built" "$made"
 rkt_done forwarder-crystal-spec

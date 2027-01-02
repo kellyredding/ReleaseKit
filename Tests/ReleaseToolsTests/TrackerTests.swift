@@ -316,6 +316,47 @@ final class TrackerTests: ToolsTestCase {
         XCTAssertEqual(parts(nil), [[], [], [20, 50, 51]])
     }
 
+    /// What is to be spared may be named in the command's own words, and all it started would then be too.
+    func testTheCommandItselfIsNeverOneToSpare() {
+        aRun()
+        machine.add(50, parent: 20, words: ["/example/daemon-x"])
+        machine.add(51, parent: 50, words: ["/example/helper"])
+        machine.arguments[n(20)] = ["bash", "run", "daemon-x"]
+        let closer = closer()
+        closer.spare = ["daemon-x"]
+        XCTAssertTrue(closer.close(.stop))
+        XCTAssertEqual(Set(machine.processes.keys), Set([10, 11, 30, 33, 34, 50, 51].map(n)), "\(machine.sent)")
+        XCTAssertEqual(said, ["left running, as other work may share it: daemon-x (pid \(n(50))), helper (pid \(n(51)))"])
+    }
+
+    /// A guard that was killed before it was told of the run: what takes over was told.
+    func testWhoTakesOverKeepsTheRunItWasToldOf() {
+        aRun()
+        machine.holders = []
+        let closer = closer(mark: [])
+        closer.take(over: Closer.Saved())
+        XCTAssertEqual(closer.who.run, n(20))
+        closer.close(.stop)
+        XCTAssertEqual(Set(machine.processes.keys), Set([10, 11, 30, 33, 34].map(n)), "\(machine.sent)")
+        closer.take(over: Closer.Saved(run: n(21)))
+        XCTAssertEqual(closer.who.run, n(21))
+    }
+
+    /// The table can't be had as the mark's holders are asked about, and can a moment later.
+    func testASweepWhoseFirstTableFailsSaysItCouldntAsk() {
+        base()
+        machine.processes[n(20)] = nil
+        machine.holders = [n(11)]
+        var system = machine.system, asked = 0
+        let table = system.table
+        system.table = { asked += 1; return asked == 3 ? nil : table() }
+        let closer = Closer(who: .init(run: n(20), runner: n(10), me: n(11), origin: 1), mark: (200, FileID(device: 1, inode: 2)), spare: [], system: system)
+        closer.say = { self.said.append($0) }
+        XCTAssertFalse(closer.close(.ended))
+        XCTAssertEqual(asked, 4, "each of two sweeps asks for it twice")
+        XCTAssertEqual(said, ["couldn't ask the system which processes are the run's, so some may be left running"])
+    }
+
     func testAProgramIsNamedByItselfAndWhatItRuns() {
         for (words, name) in [(["/bin/bash", "/tmp/run", "-x"], "bash /tmp/run"), (["make", "check"], "make check"), (["python3.12", "a.py"], "python3.12 a.py"),
                               (["/usr/bin/perl", "-e", "secret"], "perl"), (["make", "KEY=secret"], "make"), (["/example/tool", "secret"], "tool"),

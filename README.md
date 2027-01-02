@@ -3494,7 +3494,8 @@ test-limit [--limit SECONDS] [--running FILE] [--spare TEXT]... -- COMMAND [ARG]
 - **It exits as COMMAND did;** 124 when it went over its limit; by the signal it
   was sent; 2 when it can't run it. Leave `--limit` out and there is none.
 - **`--running FILE`** gets a line for each process running when it was stopped.
-  **`--spare TEXT`** leaves running a process whose command line holds TEXT.
+  **`--spare TEXT`** leaves running a process whose command line holds TEXT, and
+  what that one started, but never COMMAND itself.
 - **What it can't reach:** a process that closed the files it was handed, began a
   session of its own and lost its parent, all between two looks; another user's;
   and what COMMAND asked another program to start, such as the tests under

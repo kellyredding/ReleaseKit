@@ -163,12 +163,14 @@ enum Tracker {
     }
 
     /// Parts FOUND by each one's command line. Of a line, which may hold a secret, only a name is ever kept.
-    static func parts(_ found: [Proc], arguments: (pid_t) -> [String]?, spare: [String]) -> (parts: Parts, names: [pid_t: String]) {
+    /// RUN, the command itself, is never one to spare, whatever its words name: all it started would be too, and
+    /// nothing would hold it to its limit.
+    static func parts(_ found: [Proc], run: pid_t? = nil, arguments: (pid_t) -> [String]?, spare: [String]) -> (parts: Parts, names: [pid_t: String]) {
         var spared: Set<pid_t> = [], unsure: Set<pid_t> = [], names: [pid_t: String] = [:]
         for process in found {
             guard let words = arguments(process.pid), !words.isEmpty, !words[0].isEmpty else { continue }
             let line = words.joined(separator: " ")
-            if spare.contains(where: { !$0.isEmpty && line.contains($0) }) { spared.insert(process.pid) }
+            if process.pid != run, spare.contains(where: { !$0.isEmpty && line.contains($0) }) { spared.insert(process.pid) }
             names[process.pid] = name(words)
         }
         /// Each with a parent in the set is in it too.

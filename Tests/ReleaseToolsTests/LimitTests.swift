@@ -34,10 +34,13 @@ final class LimitTests: KitTestCase {
             XCTAssertEqual(left, [], "\(name)\n\(read("run.err"))", file: file, line: line)
         }
     }
-    /// COUNT of those NAME noted still run: each shape notes two, a daemon three, the bystanders six.
+    /// COUNT of those NAME noted still run: each shape notes two, a daemon three, the bystanders six. One held
+    /// suspended doesn't.
     private func lives(_ name: String, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(alive(noted(name)).count, count, name, file: file, line: line)
+        let states = alive(noted(name)).map { pid in RawText.decode(Programs.run("/bin/ps", ["-o", "stat=", "-p", "\(pid)"])?.out ?? []) }
+        XCTAssertEqual(states.filter { !$0.isEmpty && !$0.hasPrefix("T") }.count, count, "\(name) \(states)", file: file, line: line)
     }
+    private func process(_ pid: pid_t) -> Proc? { if case .there(let found) = System.real.one(pid) { return found }; return nil }
     private var noFolder: Bool { (try? FileManager.default.contentsOfDirectory(atPath: "\(folder)/tmp"))?.isEmpty == true }
     private var err: String { read("run.err") }
     private var out: String { read("run.out") }
@@ -106,6 +109,7 @@ final class LimitTests: KitTestCase {
         func holds(_ pid: pid_t) -> Bool { (200..<210).contains { Processes.holds(pid, $0, mark) } }
         XCTAssertTrue(noted("plain").allSatisfy(holds))
         XCTAssertFalse(noted("closes-files", "starter-gone").contains(where: holds))
+        XCTAssertTrue(noted("leaves-group").compactMap(process).contains { $0.parent == 1 && $0.group == $0.pid }, "it leads a group of its own, its parent gone")
         kill(limited, SIGTERM)
         XCTAssertEqual(wait(limited), 143)
         for name in shapes.keys { none(name) }
@@ -131,6 +135,8 @@ final class LimitTests: KitTestCase {
         wait
         """, bystanders: false)
         ready(["gradle": 3, "nested": 2, "clean-env": 2, "expect": 1, "spawned": 2])
+        let spawned = noted("spawned").compactMap(process)
+        XCTAssertTrue(spawned.contains { $0.parent == noted("expect")[0] && getsid($0.pid) == $0.pid }, "expect's child, in a session of its own: \(spawned)")
         kill(limited, SIGTERM)
         XCTAssertEqual(wait(limited), 143)
         none("gradle", "nested", "clean-env", "expect", "spawned")
@@ -165,6 +171,7 @@ final class LimitTests: KitTestCase {
         try limit("echo $$ >>\"$R/pids/script\"\nr rest plain &\nwait", ["--running", "\(folder)/running"])
         ready(["script": 1, "plain": 2, "bystanders": 6])
         looked("script", "plain")
+        let parents = Dictionary(uniqueKeysWithValues: noted("script", "plain").compactMap(process).map { ("\($0.pid)", "\($0.parent)") })
         kill(limited, SIGINT)
         XCTAssertEqual(wait(limited), 130, err)
         none("script", "plain")
@@ -173,6 +180,7 @@ final class LimitTests: KitTestCase {
         XCTAssertEqual(Set(lines.map { $0[0] }), Set(noted("script", "plain").map(String.init)), read("running"))
         XCTAssertEqual(lines.map { $0[3] }.sorted(), ["bash \(folder)/body", "perl \(runs)", "perl \(runs)"])
         XCTAssertEqual(lines.first { $0[3].hasPrefix("bash") }?[1], "\(limited)")
+        XCTAssertEqual(Dictionary(lines.map { ($0[0], $0[1]) }) { $1 }, parents, "each with its parent's number")
         XCTAssertNotNil(lines[0][2].range(of: "^[0-9]{2}:[0-9]{2}$", options: .regularExpression))
     }
 
@@ -196,6 +204,29 @@ final class LimitTests: KitTestCase {
             XCTAssertTrue(noFolder)
         }
         signal(SIGPIPE, SIG_DFL)
+    }
+
+    /// Another user's, by sudo, say: its guard has closed the run, and nothing holds the command any more.
+    func testACommandThatCantBeEndedHoldsNoOneUp() throws {
+        let guardian = try write("\(folder)/guard", "#!/bin/bash\necho ready >&211\nexec 211>&-\nwhile [ ! -s \"$RKT_CASE/pids/kept\" ]; do sleep 0.05; done\n: >\"$2/over\"\nexit 1")
+        XCTAssertEqual(chmod(guardian, 0o755), 0)
+        var limit = Limit(limit: 1, command: [Self.bash, "-c", "echo $$ >\"$RKT_CASE/pids/kept\"; exec sleep 60"])
+        (limit.program, limit.signals) = (guardian, [])
+        limit.environment = ["TMPDIR": "\(folder)/tmp", "PATH": Repo.path, "RKT_CASE": folder]
+        let began = System.real.clock()
+        XCTAssertEqual(limit.run().status, 124)
+        XCTAssertLessThan(System.real.clock() - began, 40)
+        lives("kept", 1)
+        signal(SIGPIPE, SIG_DFL)
+    }
+
+    /// Its own words name what it spares, and it is held to its limit all the same.
+    func testACommandNamedForWhatItSparesIsStillStopped() throws {
+        try limit("r rest plain &\nr daemon spared \"$R/body-daemon\" &\nwait", ["--limit", "3", "--spare", "body"], bystanders: false)
+        ready(["plain": 2, "spared": 3])
+        XCTAssertEqual(wait(limited), 124, err)
+        none("plain")
+        lives("spared", 3)
     }
 
     func testNothingInTheCallersEnvironmentSwitchesTheLimitOff() throws {

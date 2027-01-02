@@ -134,7 +134,7 @@ struct Limit {
         events.watch(process: run)
 
         var status: Int32?, watched: Int32?, sent: Int32?
-        var closer: Closer?
+        var closer: Closer?, until: Double?
         while status == nil || watched == nil {
             if status == nil, let ended = Spawn.ended(run) {
                 status = ended
@@ -152,6 +152,12 @@ struct Limit {
                 continue
             }
             if status != nil, watched != nil { break }
+            // The run has been closed, and the command couldn't be ended (another user's, by sudo, say), which was
+            // said. Nothing is left to hold it to its limit, so nor is whoever waits for this one.
+            if watched != nil {
+                if let until, system.clock() > until { break }
+                until = until ?? system.clock() + 2
+            }
             for signal in events.wait(0.2).signals where sent == nil {
                 sent = signal
                 tell("stop")

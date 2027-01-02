@@ -42,8 +42,9 @@ final class Closer {
         (self.who, self.mark, self.spare, self.system) = (who, mark, spare, system)
     }
 
+    /// The run's number only where it was saved: a guard may be gone before it was told of one.
     func take(over saved: Saved) {
-        (kept, found, held, who.run) = (saved.tracked, saved.found, saved.held, saved.run)
+        (kept, found, held, who.run) = (saved.tracked, saved.found, saved.held, saved.run ?? who.run)
     }
 
     private func keep() { save(Saved(tracked: kept, found: found, held: held, run: who.run)) }
@@ -59,7 +60,7 @@ final class Closer {
     }
 
     private func part() {
-        (parts, names) = Tracker.parts(found, arguments: system.arguments, spare: spare + Self.always + (how == .ended ? Self.whenEnded : []))
+        (parts, names) = Tracker.parts(found, run: who.run, arguments: system.arguments, spare: spare + Self.always + (how == .ended ? Self.whenEnded : []))
     }
 
     /// A look that asks who holds the mark as well. One that holds it is taken only when it was the same

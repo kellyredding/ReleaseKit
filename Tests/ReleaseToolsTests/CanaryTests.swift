@@ -164,7 +164,8 @@ final class CanaryTests: KitTestCase {
             try write("\(folder)/\(version ? "version.hang" : "task-tuple.build")", Self.hang)
             let caller = try starts()
             waitFor("pids", 2)
-            kill(group ? -caller : caller, signal)
+            // Over and over, as it stops its job and as it removes its folder too.
+            for _ in 0..<100 { kill(group ? -caller : caller, signal); usleep(1_000) }
             XCTAssertEqual(wait(caller), 128 + signal, out)
             XCTAssertFalse(out.contains("fixed"))
             noneAlive(2)

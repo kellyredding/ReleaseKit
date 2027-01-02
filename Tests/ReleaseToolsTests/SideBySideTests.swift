@@ -164,6 +164,23 @@ final class SideBySideTests: ToolsTestCase {
         XCTAssertEqual(machine.slept, 2, accuracy: 1.1)
     }
 
+    /// One that ignores TERM can start a run of its own up to its KILL, so the notes are read only after it.
+    func testAJobThatStartsANestedRunAsItIsKilledLeavesNothing() throws {
+        let machine = Machine(), n = Machine.number
+        machine.does = { machine, to, signal in
+            guard signal == SIGKILL else { return }
+            if to == -n(20) {
+                machine.add(31)
+                try? self.notes("+\(n(31)) \(Machine.at(40) / 1_000_000)")
+            }
+            machine.processes = machine.processes.filter { $0.value.group != -to }
+        }
+        machine.add(20)
+        try notes("")
+        XCTAssertEqual(stopNest(machine, grace: 0).stopped, ["nest"])
+        XCTAssertEqual(machine.sent, ["TERM \(-n(20))", "KILL \(-n(20))", "KILL \(-n(31))"])
+    }
+
     func testAStopSignalsNoNumberThatIsNotStillItsJob() throws {
         let machine = Machine()
         // Nothing, 0, 1 and what is too large are no job's, and the caller's own group is never one.

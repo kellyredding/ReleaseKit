@@ -42,7 +42,8 @@ final class SmallCheckTests: KitTestCase {
         XCTAssertTrue(changed.status == 1 && changed.err.contains("list changed while /bin/dash -c"), changed.err)
         XCTAssertEqual(read("list"), "\(login)\nmore\n", "nothing is put back")
         XCTAssertEqual(try run([guarding], more), Outcome(status: 2, err: "usage: keychain-list-guard COMMAND [ARG...]\n"))
-        XCTAssertEqual(try run([guarding, "/usr/bin/false"], ["RK_GUARD_SECURITY": "/nowhere"]).status, 1)
+        XCTAssertEqual(try run([guarding, "/bin/echo", "ran"], ["RK_GUARD_SECURITY": "/nowhere"]),
+                       Outcome(status: 1, err: "keychain-list-guard: RK_GUARD_SECURITY names /nowhere, which can't be run, so nothing was run\n"))
         // A Ctrl-C reaches the command too, and is waited out.
         let pid = try start([guarding, "/bin/bash", "-c", "trap 'sleep 0.3; echo stopped; exit 5' TERM; echo $$ >>\"$R/pids\"; while :; do sleep 0.05; done"], more)
         waitFor("pids")
@@ -175,6 +176,18 @@ final class SmallCheckTests: KitTestCase {
         let script = ["\(Self.root)/scripts/install-guard"] + live + ["Example", "\(account)/.example-tool/bin"]
         XCTAssertEqual(try self.run(script, ["CLAUDECODE": "1", "HOME": account, "RK_REAL_HOME": account]).status, 1)
         XCTAssertEqual(try self.run(script, ["HOME": account]), Outcome(status: 0))
+        // As README.md has one: the recipe's first line, the build after it, so make -j can't start that beside it.
+        try write("\(folder)/app/Makefile", "install:", "\t@\"$$KIT/scripts/install-guard\" --live '~/.example-tool' Example \"$(BINDIR)\"", "\t@$(MAKE) --no-print-directory build",
+                  "\t@mkdir -p \"$(BINDIR)\" && cp build/tool \"$(BINDIR)/tool\"", "build:", "\t@mkdir -p build && echo built >build/tool")
+        func makes(_ place: String, _ more: [String: String]) throws -> Outcome {
+            try self.run(["/usr/bin/make", "-j4", "install", "BINDIR=\(place)"], ["HOME": account, "RK_REAL_HOME": account].merging(more) { $1 }, in: "\(folder)/app")
+        }
+        let stopped = try makes("\(account)/.example-tool/bin", ["CLAUDECODE": "1"])
+        XCTAssertTrue(stopped.status != 0 && stopped.err.contains("an agent can't install Example over its live install") && !exists("app/build"), stopped.err)
+        XCTAssertEqual(try makes("\(scratch)/made", ["CLAUDECODE": "1"]).status, 0)
+        XCTAssertEqual(read("scratch/made/tool"), "built\n")
+        XCTAssertEqual(try makes("\(account)/.example-tool/bin", [:]).status, 0)
+        XCTAssertEqual(read("account/.example-tool/bin/tool"), "built\n")
     }
 
     // MARK: - gh's sign-in

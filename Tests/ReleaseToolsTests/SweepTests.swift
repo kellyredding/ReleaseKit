@@ -147,11 +147,13 @@ final class SweepTests: KitTestCase {
         }
         passed(1, sweep("Sources"))
         // A rule leaving a folder out by an ignore of its own.
-        let path = "\(kit)/Lint/rules/task-closure-tuple-await.yml", was = try String(contentsOfFile: path, encoding: .utf8), ignore = "\"**/Canary/**\""
-        XCTAssertTrue(was.contains(ignore), was)
-        try write(path, was.replacingOccurrences(of: ignore, with: "\(ignore)\n  - \"**/App/**\""))
-        refused("    Sources/App/Main.swift\n", sweep("Sources"))
-        try write(path, was)
+        for rule in ["task-closure-reassigned-var", "task-closure-tuple-await"] {
+            let path = "\(kit)/Lint/rules/\(rule).yml", was = try String(contentsOfFile: path, encoding: .utf8), ignore = "\"**/Canary/**\""
+            XCTAssertTrue(was.contains(ignore), was)
+            try write(path, was.replacingOccurrences(of: ignore, with: "\(ignore)\n  - \"**/App/**\""))
+            refused("    Sources/App/Main.swift\n", sweep("Sources"))
+            try write(path, was)
+        }
         // The kinds a task's other forms match by, renamed: its sample is still found, and its tests refuse it.
         let reassigned = "\(kit)/Lint/rules/task-closure-reassigned-var.yml", whole = try String(contentsOfFile: reassigned, encoding: .utf8)
         let renamed = whole.components(separatedBy: "\n").map { line in
@@ -193,7 +195,8 @@ final class SweepTests: KitTestCase {
         chmod("\(folder)/slow/ast-grep", 0o755)
         let stopped = try start(["\(Self.root)/scripts/sweep", "\(app.root)/Sources"], environment.merging(["PATH": "\(folder)/slow:\(Repo.path)"]) { $1 })
         waitFor("pids")
-        kill(stopped, SIGTERM)
+        // Over and over, as it removes its folder too.
+        for _ in 0..<100 { kill(stopped, SIGTERM); usleep(1_000) }
         XCTAssertEqual(wait(stopped), 128 + SIGTERM)
         noneAlive(1)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: "\(folder)/tmp"), [])

@@ -296,6 +296,71 @@ final class RunTests: ToolsTestCase {
         XCTAssertFalse(everythingSaid.contains("zebrafish"))
     }
 
+    /// A linked worktree, committed in by naming files: git checks an index of that commit's own there, and
+    /// takes it away once the commit is refused.
+    func testFilesCommittedByNamingThemInAWorktree() throws {
+        try repo.put("zebrafish", "a")
+        try repo.put("quiet", "fine")
+        try repo.git("add", "-A")
+        try repo.git("commit", "-q", "--no-verify", "-m", "chore: start")
+        let aside = "\(repo.root).aside"
+        try repo.git("worktree", "add", "-q", aside, "-b", "other")
+        symlink("\(repo.root)/vendor", "\(aside)/vendor")
+        for (name, text) in ["zebrafish": "zebrafish", "zebrafish-new": "fine", "beside": "zebrafish", "quiet": "zebrafish"] { try write("\(aside)/\(name)", text) }
+        _ = try repo.tried(["add", "beside", "zebrafish-new"], in: aside)
+        let refused = try repo.tried(["commit", "-qm", "fix: one", "--", "zebrafish", "zebrafish-new"], in: aside)
+        XCTAssertNotEqual(refused.status, 0)
+        XCTAssertEqual(Set(Said.read(refused.err).map(\.place)), ["file 1:1", "file 2: its name"], refused.err)
+        // The command it gives leads back to that file, though the index has gone.
+        let lookup = try XCTUnwrap(refused.err.components(separatedBy: "\n  git ").last?.components(separatedBy: " | sed").first)
+        XCTAssertEqual(try repo.tried(lookup.components(separatedBy: " "), in: aside).out.components(separatedBy: "\n")[1], "zebrafish-new")
+        // Its lines are held to the rules too.
+        try write("\(aside)/w.sh", "# \(Self.phase) 2")
+        _ = try repo.tried(["add", "w.sh"], in: aside)
+        let lines = try repo.tried(["commit", "-qm", "fix: two", "--", "w.sh"], in: aside)
+        XCTAssertTrue(lines.status != 0 && lines.err.contains("w.sh:1: \"\(Self.phase) 2\""), lines.err)
+    }
+
+    /// The check an app keeps of its own in the kit's place, and none at all.
+    func testWhicheverCheckIsThere() throws {
+        let check = "\(repo.root)/scripts/check-disclosure.sh", lines = "refs/heads/a 1 refs/heads/a 0\n"
+        func pushes() throws -> Outcome { try run([Self.bash, "\(kit)/scripts/git-hook", "pre-push", "origin"], input: lines) }
+        // One that asks env for bash is run by the hook's own.
+        try write(check, "#!/usr/bin/env bash", "echo \"checked by $BASH: $* $(cat)\" >&2", "exit 1")
+        XCTAssertEqual(try pushes(), Outcome(status: 1, err: "checked by \(Self.bash): --push origin refs/heads/a 1 refs/heads/a 0\npre-push: refused by the disclosure audit\n"))
+        try write(check, "#!/bin/dash", "# another's words, and not ReleaseKit's", "echo \"$* $(cat)\" >&2")
+        XCTAssertEqual(try pushes(), Outcome(status: 0, err: "--push origin refs/heads/a 1 refs/heads/a 0\n"))
+        let none = "scripts/check-disclosure.sh isn't here to run, so nothing was checked for private details\n", message = try write("\(repo.root)/message", "fix: a")
+        for gone in [{ _ = chmod(check, 0o644) }, { _ = unlink(check) }] {
+            gone()
+            XCTAssertEqual(try pushes(), Outcome(status: 1, err: "pre-push: refused; \(none)"))
+            XCTAssertEqual(try hook("pre-commit"), Outcome(status: 1, err: "pre-commit: refused; \(none)"))
+            XCTAssertEqual(try hook("commit-msg", message), Outcome(status: 1, err: "commit-msg: refused; \(none)"))
+        }
+        // Where git's answer to where this is never came, it is no checkout with no half.
+        let tools = try scratch(), git = try XCTUnwrap(Programs.find("git", path: Repo.path))
+        try write("\(tools)/git", "#!/bin/bash", "[ \"$*\" != 'rev-parse --show-toplevel' ] || exit 0", "exec '\(git)' \"$@\"")
+        chmod("\(tools)/git", 0o755)
+        XCTAssertEqual(try run([Self.bash, "\(kit)/scripts/git-hook", "pre-commit"], in: "\(repo.root)/scripts", ["PATH": "\(tools):\(Repo.path)"]),
+                       Outcome(status: 2, err: "pre-commit: refused; git couldn't say where this checkout is\n"))
+    }
+
+    /// What a half runs reads nothing of what git says is pushed, or the check would be told of less.
+    func testAHalfThatReadsItsInput() throws {
+        try repo.put("a", "fine")
+        try repo.git("add", "-A")
+        try repo.git("commit", "-q", "--no-verify", "-m", "chore: start")
+        try repo.git("remote", "add", "origin", "nowhere")
+        let id = try repo.git("rev-parse", "HEAD"), half = "\(repo.root)/scripts/check-disclosure.app.sh"
+        try write(half, bytes: try Files.read(half) + Bytes("rk_disclosure_kinds() { cat >/dev/null; rk_disclosure_keys key; }\nrk_disclosure_advice() { cat >/dev/null; }\n".utf8))
+        XCTAssertEqual(try run([Self.bash, "\(kit)/scripts/vendor-check.sh", "assemble", repo.root]).status, 0)
+        try self.half("cat >/dev/null")
+        for words in [["\(kit)/scripts/git-hook", "pre-push", "origin"], ["\(repo.root)/scripts/check-disclosure.sh", "--push", "origin"]] {
+            let pushed = try run([Self.bash] + words, input: "refs/heads/development \(id) refs/heads/development 0\n")
+            XCTAssertTrue(pushed.status == 0 && (pushed.out + pushed.err).contains("looked at 1 commits"), "\(words) \(pushed)")
+        }
+    }
+
     /// git's own commands that commit with no hook run, and those that do after a conflict, as README.md
     /// says: here each hook there is refuses, naming itself.
     func testWhatCommitsWithNoHook() throws {

@@ -49,6 +49,9 @@ tool() {
     ${envs[@]+"${envs[@]}"} "$home/.local/bin/example-tool" "$@"
 }
 printed() { test "$rkt_status/$(<"$rkt_tmp/out")" = "$1" || { sed 's/^/        /' "$rkt_tmp/out" >&2; return 1; }; }
+# COMMAND with its stdin, or its stderr, closed.
+rkt_stdin_closed() { "$@" <&-; }
+rkt_stderr_closed() { "$@" 2>&-; }
 
 # Every case, over front_app's program, which it leaves removed.
 front_cases() {
@@ -103,10 +106,10 @@ off  Example Tool's own checks printed no checks"
   {"part": "install", "level": "ok", "detail": "the install record"},
   {"part": "app", "level": "off", "detail": "the app'"'"'s own check"},
   {"part": "app", "level": "warn", "detail": "the cache is large"}]}'
-  for given in "stdin <&-" "stderr 2>&-"; do
-    rkt_run "$rkt_tmp" env -i HOME="$home" PATH=/usr/bin:/bin EXAMPLE_TOOL_SLOW=1 /bin/bash -c "exec \"\$@\" ${given#* }" _ \
+  for given in stdin stderr; do
+    rkt_run "$rkt_tmp" "rkt_${given}_closed" env -i HOME="$home" PATH=/usr/bin:/bin EXAMPLE_TOOL_SLOW=1 \
       "$home/.local/bin/example-tool" doctor --json </dev/null
-    rkt_check "doctor --json, started with its ${given%% *} closed: its own checks are there" \
+    rkt_check "doctor --json, started with its $given closed: its own checks are there" \
       printed '0/{"schema": 1, "app": "Example Tool", "ok": true, "checks": [
   {"part": "install", "level": "ok", "detail": "the install record"},
   {"part": "app", "level": "ok", "detail": "the app'"'"'s own check"},

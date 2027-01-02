@@ -30,6 +30,10 @@ final class MadeRelease: AppShell {
     var signedIn = true, release: Said = (1, "release not found"), missing: Set<String> = [], narrowed = "", listed: [String] = []
     /// The gates recorded, each with whether a full check wrote it.
     var records: [String: Bool] = ["check": false], make: [String: () -> Int32] = [:], makeSays = ""
+    /// When make last began each gate since the tree was watched, and when its record is from, in seconds since 1970.
+    var began: [String: Double] = [:], recordedAt: [String: Int] = [:], watched = true
+    /// Whether the mark was there before the tree was watched, and a gate begun between the two is missed.
+    private(set) var markedFirst = false
     var narrowFails = false, listsFail: String?, finds: Set<String> = [], disclosure: Int32 = 0
     /// What the package makes of the tree it starts with, and how it ends.
     var build: (String) throws -> Void = { _ in }, packages: Int32 = 0, signature: (String) -> String? = { _ in nil }
@@ -79,9 +83,11 @@ final class MadeRelease: AppShell {
             },
             records: { [unowned self] in
                 asked.append("records")
-                return { [unowned self] gate, since, full in records[gate].flatMap { since == 0 || asked.contains("make full-check") ? ($0 || !full ? Self.passed : nil) : nil } }
+                return { [unowned self] gate, since, full in records[gate].flatMap { since <= recordedAt[gate] ?? 0 || asked.contains("make full-check") ? ($0 || !full ? Self.passed : nil) : nil } }
             },
-            run: { [unowned self] gates, _ in try gates.reduce(true) { try start(["make", $1]).status == 0 && $0 } }),
+            run: { [unowned self] gates, _ in try gates.reduce(true) { try start(["make", $1]).status == 0 && $0 } },
+            watch: { [unowned self] in (watched, markedFirst) = (true, holds("dist/.checked-commit")) },
+            began: { [unowned self] gate in watched ? began[gate] : .infinity }),
             say: { [unowned self] in said += $0 }, complain: { [unowned self] in said += $0 })
         release.terminal = typed.map { typed in { [unowned self] prompt in said += prompt + "\n"; return typed } }
         return try release.run(words)

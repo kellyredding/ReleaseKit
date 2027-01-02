@@ -58,11 +58,13 @@ final class GateTests: ToolsTestCase {
     func testTheTreeAsItIs() throws {
         XCTAssertEqual(GateTree("\(commit) \(tree)"), at)
         for words in ["", "-", commit, "\(commit)  \(tree)", "\(commit) \(tree) ", "\(commit) HEAD^{tree}", "\(commit.uppercased()) \(tree)"] { XCTAssertNil(GateTree(words), words) }
-        func clean(_ status: Answer?, _ ids: Answer?) -> GateTree? { .clean(Git { words, _ in words[0] == "status" ? status : ids }) }
+        let some = Answer(out: Bytes("H a\nH b c\n".utf8))
+        func clean(_ status: Answer?, _ ids: Answer?, files: Answer? = some) -> GateTree? { .clean(Git { words, _ in words[0] == "status" ? status : words == Git.everyFile ? files : ids }) }
         let ids = Answer(out: Bytes("\(commit)\n\(tree)\n".utf8))
         XCTAssertEqual(clean(Answer(), ids), at)
         // Never clean where git didn't say so.
         for status in [nil, Answer(status: 1), Answer(out: Bytes("?? new\n".utf8))] as [Answer?] { XCTAssertNil(clean(status, ids)) }
+        for files in [nil, Answer(status: 128, out: some.out), Answer(out: Bytes("H a\nh b c\n".utf8)), Answer(out: Bytes("S a\nH b c\n".utf8))] as [Answer?] { XCTAssertNil(clean(Answer(), ids, files: files)) }
         for answer in [nil, Answer(status: 128, out: ids.out), Answer(), Answer(out: Bytes("\(commit)\n".utf8))] as [Answer?] { XCTAssertNil(clean(Answer(), answer)) }
 
         let folder = try scratch(), repo = try Repo("\(folder)/app", home: "\(folder)/home")
@@ -71,6 +73,19 @@ final class GateTests: ToolsTestCase {
         try repo.git("commit", "-qm", "chore: start")
         let git = repo.world().git(repo.root, [:])
         XCTAssertEqual(GateTree.clean(git)?.words, try repo.git("rev-parse", "HEAD", "HEAD^{tree}").replacingOccurrences(of: "\n", with: " "))
+        // An edit git was told to overlook, which its status never shows, from a folder below the top too.
+        try repo.put("a", "edited")
+        for (told, back) in [("--assume-unchanged", "--no-assume-unchanged"), ("--skip-worktree", "--no-skip-worktree")] {
+            try repo.git("update-index", told, "a")
+            XCTAssertEqual(try repo.git("status", "--porcelain"), "", told)
+            XCTAssertNil(GateTree.clean(git), told)
+            try repo.put("below/x", "x")
+            XCTAssertNil(GateTree.clean(repo.world().git("\(repo.root)/below", [:])), told)
+            try FileManager.default.removeItem(atPath: "\(repo.root)/below")
+            try repo.git("update-index", back, "a")
+        }
+        try repo.git("checkout", "-q", "--", "a")
+        XCTAssertNotNil(GateTree.clean(git))
         try repo.put("new", "b")
         try repo.git("config", "status.showUntrackedFiles", "no")
         XCTAssertNil(GateTree.clean(git))
@@ -222,6 +237,37 @@ final class GateTests: ToolsTestCase {
         chmod("\(store.folder)/trees/\(tree)", 0o700)
     }
 
+    /// What a release asks of a gate that may leave no record: whether it has begun since its tree was watched.
+    func testWhenAGateLastBegan() throws {
+        let store = GateStore(home: try scratch()), folder = "\(store.folder)/trees/\(tree)"
+        XCTAssertEqual(store.began("gate", at), .infinity, "no one watched")
+        try store.begin(["gate"], at, process: 41)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder), "nor is anything kept for no one")
+        try store.watch(at)
+        XCTAssertNil(store.began("gate", at))
+        let before = Date().timeIntervalSince1970
+        try store.begin(["gate", "a/b"], at, process: 41)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(store.began("gate", at)), before - 1)
+        XCTAssertLessThan(try XCTUnwrap(store.began("gate", at)), before + 60)
+        XCTAssertNil(store.began("other", at))
+        XCTAssertTrue(store.records(at).isEmpty, "a note is no record")
+        // Noted by a make whose records couldn't be put by, as it runs them all the same.
+        try store.write(record("other"))
+        chflags("\(folder)/other", UInt32(UF_IMMUTABLE))
+        XCTAssertThrowsError(try store.begin(["other"], at, process: 41))
+        chflags("\(folder)/other", 0)
+        XCTAssertNotNil(store.began("other", at))
+        // Where it can't be noted no one knows, nor where another may write.
+        XCTAssertEqual(mkdir("\(folder)/.ran.third", 0o700), 0)
+        try store.begin(["third"], at, process: 41)
+        XCTAssertEqual(store.began("fourth", at), .infinity)
+        try store.watch(at)
+        XCTAssertNil(store.began("fourth", at))
+        chmod(folder, 0o777)
+        XCTAssertEqual(store.began("fourth", at), .infinity)
+        chmod(folder, 0o700)
+    }
+
     // MARK: - What make was told
 
     private let ignoring = "make was told to ignore failing commands", overriding = "make was told to let the environment override the Makefile"
@@ -301,11 +347,11 @@ final class GateTests: ToolsTestCase {
 
     func testARecordIsWrittenOnlyForAGateThatRanAsWritten() throws {
         let home = try scratch(), root = "/app", scripts = "/app/vendor/ReleaseKit/scripts"
-        var status: Answer? = Answer(), says: Answer? = Answer(out: Bytes("a stand-in toolchain\n".utf8))
+        var status: Answer? = Answer(), files = Answer(out: Bytes("H a\n".utf8)), says: Answer? = Answer(out: Bytes("a stand-in toolchain\n".utf8))
         let base = ["HOME": home, "MAKELEVEL": "2", "RK_GATE_ROOT": root, "RK_GATE_START": at.words]
         func run(_ words: [String], _ more: [String: String?] = [:]) -> Outcome {
             var world = World.made(base.merging(more.compactMapValues { $0 }) { $1 }, git: { words, _ in
-                words[0] == "status" ? status : Answer(out: Bytes("\(self.commit)\n\(self.tree)\n".utf8))
+                words[0] == "status" ? status : words == Git.everyFile ? files : Answer(out: Bytes("\(self.commit)\n\(self.tree)\n".utf8))
             })
             for (name, value) in more where value == nil { world.environment[name] = nil }
             world.program = { words, _ in words == ["/app/bin/package", "--toolchain"] ? says : nil }
@@ -355,6 +401,11 @@ final class GateTests: ToolsTestCase {
         try write("\(home)/Library/Caches/ReleaseKit/gate-records", "in its place")
         unrecorded("gate passed, but it wasn't recorded: \(store.folder)/trees isn't this user's alone\n", full: 1)
         unlink(store.folder)
+        // A file git was told to overlook, by the gate's last line or, from the start, by its first.
+        files = Answer(out: Bytes("h a\n".utf8))
+        unrecorded("gate passed, but the tree changed while it ran, so it wasn't recorded for the tree it started on (commit \(commit.prefix(12)))\n", full: 1)
+        XCTAssertEqual(run(["--start", "gate"]).out, "-\n")
+        files = Answer(out: Bytes("H a\n".utf8))
         status = dirty
         unrecorded("gate passed, but the tree changed while it ran, so it wasn't recorded for the tree it started on (commit \(commit.prefix(12)))\n", full: 1)
         XCTAssertEqual(run(["--start", "gate"]).out, "-\n")

@@ -15,10 +15,11 @@ struct GateTree: Equatable {
     var words: String { "\(commit) \(tree)" }
 
     /// ROOT's, when its tree is clean: nothing git status lists, new files included, whatever the person's
-    /// git settings show. Nil where it isn't, or git couldn't say.
+    /// git settings show, and no file git was told to overlook. Nil where it isn't, or git couldn't say.
     static func clean(_ git: Git) -> GateTree? {
         // Asked first, as every make asks this and a tree being worked on has changes.
         guard git.answer(["status", "--porcelain", "--untracked-files=normal"]) == [] else { return nil }
+        guard let files = git.lines(Git.everyFile), Git.overlooked(files).isEmpty else { return nil }
         return git.lines(["rev-parse", "HEAD^{commit}", "HEAD^{tree}"]).flatMap { GateTree($0.joined(separator: " ")) }
     }
 }
@@ -168,6 +169,8 @@ struct GateStore {
     /// Takes away the records of the GATES that are about to run on TREE in PROCESS, a full check's of them
     /// too, so an earlier pass never stays on record after a failure. What takes them again is `kept`.
     func begin(_ gates: [String], _ tree: GateTree, process: pid_t) throws {
+        // First, as a make goes on to run them whatever this comes to.
+        note(gates, tree)
         for name in names(tree) where gates.contains(name) || gates.contains(where: { name == $0 + GateRecord.full }) {
             let path = "\(folder(of: tree))/\(name)", aside = "\(folder(of: tree))/\(Begun.file(name, process))"
             guard rename(path, aside) == 0 || (errno == ENOENT || unlink(path) == 0) else {
@@ -176,6 +179,37 @@ struct GateStore {
             // Its place in time is now, which tells this process from an earlier one of the same number.
             utimes(aside, nil)
         }
+    }
+
+    // MARK: - What has run since
+
+    private static let ran = ".ran."
+    /// A gate may leave no record however it ends, so where a release watches, that it ran is noted. Where that
+    /// can't be, no one watches any more.
+    private func note(_ gates: [String], _ tree: GateTree) {
+        guard access(watched(tree), F_OK) == 0, Self.isPrivate(folders(tree)) else { return }
+        for gate in gates where GateRecord.isName(gate) && !Self.touch("\(folder(of: tree))/\(Self.ran)\(gate)") { unlink(watched(tree)) }
+    }
+    private func watched(_ tree: GateTree) -> String { "\(folder(of: tree))/.watched" }
+    private static func touch(_ path: String) -> Bool {
+        let file = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        return futimes(file, nil) == 0
+    }
+
+    /// From now on each gate that begins on TREE is noted, for a release that holds an archive to what it ran.
+    func watch(_ tree: GateTree) throws {
+        try makeFolders(tree)
+        guard Self.touch(watched(tree)) else { throw Refusal("couldn't write in \(folder(of: tree))") }
+    }
+    /// When GATE last began on TREE, in seconds since 1970; nil where it hasn't since TREE was watched, and no
+    /// end of time where it isn't watched, so no one knows.
+    func began(_ gate: String, _ tree: GateTree) -> Double? {
+        var about = stat()
+        guard Self.isPrivate(folders(tree) + [watched(tree)]) else { return .infinity }
+        guard lstat("\(folder(of: tree))/\(Self.ran)\(gate)", &about) == 0 else { return errno == ENOENT ? nil : .infinity }
+        return Double(about.st_mtimespec.tv_sec) + Double(about.st_mtimespec.tv_nsec) / 1e9
     }
 
     /// Puts back those that a process above this one put by, as WANTED says of each: a check that wasn't run
@@ -193,20 +227,24 @@ struct GateStore {
         }
     }
 
+    private func makeFolders(_ tree: GateTree) throws {
+        let folders = folders(tree)
+        try? FileManager.default.createDirectory(atPath: (folders[0] as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        // One by one, as each is made only in one that is this user's, and the one that isn't is named.
+        for folder in folders {
+            mkdir(folder, 0o700)
+            guard Self.isPrivate([folder]) else { throw Refusal("\(folder) isn't this user's alone") }
+        }
+    }
+
     // MARK: - One that passed
 
     /// By rename, in folders made this user's alone. A full check's, which vouches for more, takes the gate's
     /// own away. Folders of trees, or of commits from before, untouched for 30 days go.
     func write(_ record: GateRecord) throws {
         guard !Names.words(record.kit).isEmpty, !Names.words(record.toolchain).isEmpty else { throw Refusal("the kit's version or this machine's toolchain couldn't be read") }
-        let manager = FileManager.default, folders = folders(record.at)
-        try? manager.createDirectory(atPath: (folders[0] as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        // One by one, as each is made only in one that is this user's, and the one that isn't is named.
-        for folder in folders {
-            mkdir(folder, 0o700)
-            guard Self.isPrivate([folder]) else { throw Refusal("\(folder) isn't this user's alone") }
-        }
-        let folder = folders[3], place = "\(folder)/\(record.file)"
+        try makeFolders(record.at)
+        let folder = folder(of: record.at), place = "\(folder)/\(record.file)"
         // As mktemp does it: 600, whatever umask says.
         var template = Array("\(folder)/.\(record.gate).XXXXXX".utf8CString)
         let file = mkstemp(&template), made = String(cString: template)

@@ -244,6 +244,45 @@ final class ReleaseTests: ToolsTestCase {
         XCTAssertTrue(app.said.contains("Reusing the archive") && !app.said.contains(gone) && !app.did("make full-check"))
     }
 
+    /// A gate with no lists, which may leave no record: its failure since is known by its having run.
+    func testAGateWithNoListsThatRanAfterTheDryRun() throws {
+        let now = Date().timeIntervalSince1970
+        // A whole dry run watches the tree, before it leaves its mark, and its own run of the gate is no other.
+        (app.watched, app.records) = (false, [:])
+        app.make["check"] = { [unowned self] in app.began["check"] = Date().timeIntervalSince1970; return 0 }
+        try released("--dry-run")
+        XCTAssertTrue(app.watched && !app.markedFirst)
+        try released("--dry-run")
+        XCTAssertTrue(app.said.contains("Reusing the archive") && !app.did("make check"), app.said)
+        // It ran again and failed, leaving nothing.
+        app.began["check"] = now + 60
+        app.make["check"] = { 1 }
+        XCTAssertEqual(try app.run(), 1)
+        XCTAssertTrue(app.said.contains("==> Not reusing the archive a dry run built: make check has run since, and no pass of it from then is on record\n"), app.said)
+        XCTAssertTrue(app.said.contains("a check failed; nothing was packaged") && app.untouched && !app.holds("dist/.checked-commit"), app.said)
+        // A record from before it began again says nothing of how that ended; one from after does.
+        for (recorded, reused) in [(Int(now) + 30, false), (Int(now) + 61, true)] {
+            app = try MadeRelease(try scratch())
+            try app.checkedArchive()
+            app.began["check"] = now + 60.5
+            app.recordedAt["check"] = recorded
+            try released("--dry-run")
+            XCTAssertEqual(app.said.contains("Reusing the archive"), reused, app.said)
+        }
+        // No one watched: a mark of an earlier kit's, or a store that is gone.
+        app = try MadeRelease(try scratch())
+        try app.checkedArchive()
+        app.watched = false
+        try released("--dry-run")
+        XCTAssertTrue(app.said.contains("make check may have run since, and no pass of it from then is on record") && app.did("bin/package --sign op"), app.said)
+        // One a full check holds is the full check's to say.
+        app = try MadeRelease(try scratch())
+        (app.listed, app.records, app.began) = (["check"], ["full-check": false, "check": true], ["check": now + 60])
+        try app.checkedArchive()
+        try released("--dry-run")
+        XCTAssertTrue(app.said.contains("Reusing the archive"), app.said)
+    }
+
     func testOneStoppedAsItPublishes() throws {
         try app.checkedArchive()
         // As a Ctrl-C has it, all there is to clean up is done while gh runs.

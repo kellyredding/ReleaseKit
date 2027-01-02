@@ -5,7 +5,8 @@ extension Release.Checks {
     static func real(_ shell: AppHalf, kit: String, root: String, _ world: World) -> Release.Checks {
         var asking = world
         asking.program = { words, _ in try? shell.answer(words, world) }
-        let questions = GateQuestions(root: root, world: asking)
+        let questions = GateQuestions(root: root, world: asking), store = GateStore(home: world.environment["HOME"])
+        func clean() -> GateTree? { GateTree.clean(world.git(root, [:])) }
         return Release.Checks(
             narrowed: {
                 do { return try questions.why() } catch is Refusal {
@@ -18,17 +19,19 @@ extension Release.Checks {
                 }
             },
             records: {
-                let store = GateStore(home: world.environment["HOME"])
                 let toolchain = try shell.answer(["\(root)/bin/package", "--toolchain"], world)
                 let said = toolchain.status == 0 ? RawText.decode(toolchain.out).trimmingCharacters(in: .newlines) : ""
-                guard let tree = GateTree.clean(world.git(root, [:])), !said.isEmpty else { return { _, _, _ in nil } }
+                guard let tree = clean(), !said.isEmpty else { return { _, _, _ in nil } }
                 let now = GateNow(at: tree, kit: GateNow.kit("\(kit)/scripts"), toolchain: said)
                 return { gate, since, full in store.trusted(gate, now, since: since, full: full) }
             },
             // Each to its end, so one run says all that is wrong.
             run: { gates, logs in
                 try AppJobs.run(gates.map { ($0, ["make", "--no-print-directory", $0]) }, logs: logs, stopOnFailure: false, shell, world).status == 0
-            })
+            },
+            // A store that can't be written only has the next release check again.
+            watch: { if let tree = clean() { try? store.watch(tree) } },
+            began: { gate in clean().map { store.began(gate, $0) } ?? .infinity })
     }
 }
 

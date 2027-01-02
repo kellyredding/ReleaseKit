@@ -242,7 +242,9 @@ An app moving from 0.11 changes what this touches:
 - **A release holds to what git has and to the last full check** ("Releasing"). It
   refuses a file git was told to overlook, and notes that aren't committed, before
   anything slow, and reuses no dry run's archive
-  once a full check has failed on that tree since. An `rk_approve` that turns
+  once a full check has failed on that tree since, or another of its gates has run
+  there and isn't on record as passed from then. Nor is a gate recorded while git is
+  told to overlook a file. An `rk_approve` that turns
   `set -e` off refuses by what it returns, as any other does, and an approval source
   that exits as it is read ends the release, a dry run too. An app changes nothing.
 - **A bundle whose code can't all be listed is refused** ("Signing"), by the
@@ -3133,8 +3135,9 @@ again first, as hard as a new one, and installing it again; `--fresh` builds
 it anew. It reuses that very archive, by its checksum, and no other: after a
 `bin/package` into `dist/`, `--local` or not, it runs the checks and packages
 again. Nor does it reuse it once the full check's record is gone, as one that failed
-on this same tree since takes it away: it says so, and runs the full check again. A
-release that doesn't reuse it takes the dry run's stamp away before it
+on this same tree since takes it away, nor once a gate of `RK_RELEASE_GATES` with no
+lists has been run there by `make` since without a record that it passed: it says so,
+and runs its checks again. A release that doesn't reuse it takes the dry run's stamp away before it
 does anything else, so a `--fresh` that fails leaves nothing for the next one to
 reuse. In order, a release:
 
@@ -3677,7 +3680,8 @@ begins, so one that fails, or that Ctrl-C stops, leaves none.
   tree once, as the first make in the app's folder reads the Makefile: the
   commit and its tree's id (`git rev-parse 'HEAD^{tree}'`) when the tree is
   clean (`git status --porcelain` empty, untracked files included, whatever
-  the person's git settings show), exported
+  the person's git settings show, and no file git was told to overlook, by
+  `--assume-unchanged`, `--skip-worktree` or a sparse checkout), exported
   (`RK_GATE_START`, `RK_GATE_ROOT`) so the makes a gate starts there inherit
   it. The last line reads the tree again. Clean and the same tree: recorded,
   saying `check passed on 0123456789ab: recorded, so a package of it won't run it

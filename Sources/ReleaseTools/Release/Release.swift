@@ -31,6 +31,11 @@ final class Release {
         var records: () throws -> Records
         /// Runs them side by side, whether every one passed.
         var run: (_ gates: [String], _ logs: String) throws -> Bool
+        /// Has each gate that begins on this tree from now on noted.
+        var watch: () throws -> Void
+        /// When make last began a gate here, in seconds since 1970: nil where it hasn't since `watch`, and no end
+        /// of time where that can't be told.
+        var began: (_ gate: String) throws -> Double?
 
         /// The commit GATE passed on, by a record no older than SINCE and, where FULL, one a full check wrote.
         typealias Records = (_ gate: String, _ since: Int, _ full: Bool) throws -> String?
@@ -304,7 +309,7 @@ final class Release {
     /// status never says that one was changed, and a build would take it for the commit's.
     private func committedFiles() throws -> Set<String> {
         guard let said = try git("ls-files", "-v", "--", ":/"), !said.isEmpty else { throw Stop("git couldn't list the files of this commit, so \(Self.nothingDone).") }
-        let files = said.components(separatedBy: "\n"), overlooked = files.filter { !$0.hasPrefix("H ") }.map { String($0.dropFirst(2)) }
+        let files = said.components(separatedBy: "\n"), overlooked = Git.overlooked(files)
         guard overlooked.isEmpty else {
             throw Stop("git was told to overlook changes in \(overlooked.prefix(3).joined(separator: ", "))\(overlooked.count > 3 ? " and \(overlooked.count - 3) more" : ""), so nothing would say what was changed there, and \(Self.nothingDone). Undo it, then release again:\n    git update-index --no-assume-unchanged FILE, or --no-skip-worktree FILE, or git sparse-checkout disable")
         }
@@ -446,13 +451,26 @@ final class Release {
         return nil
     }
     /// Whether the full check is still on record as it was for the dry run. One that has failed on this same tree
-    /// since takes its record away, and the archive is no better than the check it was made after.
+    /// since takes its record away, and the archive is no better than the check it was made after. A gate with no
+    /// lists may leave no record either way, so one that has run since the mark has to have a pass from after that.
     private func stillPasses() throws -> Bool {
         let listed = try checks.listed()
-        guard !listed.isEmpty, try !byFullCheck(listed, checks.records()).missing.isEmpty else { return true }
-        step("Not reusing the archive a dry run built: no full check that passed is on record for this same tree any more")
-        return false
+        if !listed.isEmpty, try !byFullCheck(listed, checks.records()).missing.isEmpty {
+            step("Not reusing the archive a dry run built: no full check that passed is on record for this same tree any more")
+            return false
+        }
+        var about = stat()
+        let marked = lstat(mark, &about) == 0 ? Double(about.st_mtimespec.tv_sec) + Double(about.st_mtimespec.tv_nsec) / 1e9 : 0
+        for gate in alone(listed) {
+            guard let began = try checks.began(gate), began > marked else { continue }
+            if began.isFinite, try checks.records()(gate, Int(began), false) != nil { continue }
+            step("Not reusing the archive a dry run built: make \(gate) \(began.isFinite ? "has run" : "may have run") since, and no pass of it from then is on record")
+            return false
+        }
+        return true
     }
+    /// The gates a full check doesn't hold, which are run by themselves.
+    private func alone(_ listed: [String]) -> [String] { gates.filter { !listed.contains($0) && ($0 != "full-check" || listed.isEmpty) } }
     /// The bytes themselves, whatever a name there leads to.
     private func copyBoth(_ asset: String, from: String, to: String) throws {
         for name in [asset, "\(asset).sha256"] { try Data(Files.read("\(from)/\(name)")).write(to: URL(fileURLWithPath: "\(to)/\(name)")) }
@@ -518,7 +536,7 @@ final class Release {
         }
         // Any other gate that passed on this tree, by its record, isn't run again.
         var left: [String] = []
-        for gate in gates where !listed.contains(gate) && (gate != "full-check" || listed.isEmpty) {
+        for gate in alone(listed) {
             if let commit = try records(gate, since, false) { spared.append((gate, commit)) } else { left.append(gate) }
         }
         GateWords.trusted(spared.map { ($0.commit, "make \($0.name)") }).forEach(step)
@@ -661,6 +679,7 @@ final class Release {
     /// Marks the archive as checked, for the next release.
     private func leave(_ archive: Archive) throws {
         try same(archive, Self.nothingDone)
+        try checks.watch()
         try write(ReleaseWords.mark(commit: commit, sum: archive.sum), mark)
     }
     private func same(_ archive: Archive, _ undone: String) throws {

@@ -39,6 +39,12 @@ struct Git {
         return lines
     }
 
+    /// Asks for every file git has here, each after a letter for how it has it.
+    static let everyFile = ["ls-files", "-v", "--", ":/"]
+    /// Those of its LINES that git was told to overlook (assume-unchanged, skip-worktree): its status never says
+    /// that one was changed, so a tree that holds one can't be said to be clean.
+    static func overlooked(_ lines: [String]) -> [String] { lines.filter { !$0.hasPrefix("H ") }.map { String($0.dropFirst(2)) } }
+
     /// Each object by its id, whole, in the order asked: a commit's, a tag's or a file's type and bytes.
     func objects(_ ids: [String]) -> [(type: String, bytes: ArraySlice<UInt8>)]? {
         guard !ids.isEmpty else { return [] }

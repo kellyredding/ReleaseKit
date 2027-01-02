@@ -147,6 +147,25 @@ final class GateMakeTests: KitTestCase {
         XCTAssertEqual(failed.status, 2)
         XCTAssertFalse((failed.out + failed.err).contains("recorded"))
         XCTAssertEqual(files, [])
+        // An edit git was told to overlook, which is no part of the commit.
+        try app.git("update-index", "--assume-unchanged", "bin/package")
+        try app.put("bin/package", "#!/bin/dash", "[ \"$1\" = --toolchain ] && echo 'a stand-in toolchain' # edited")
+        XCTAssertEqual(try app.git("status", "--porcelain"), "")
+        XCTAssertEqual(try make("gate"), Outcome(status: 0))
+        XCTAssertEqual(files, [])
+    }
+
+    /// A release that holds an archive to what ran has each gate noted as its make begins, recorded or not.
+    func testAGateThatLeavesNoRecordIsNotedWhereAReleaseWatches() throws {
+        XCTAssertEqual(try make("broken").status, 2)
+        XCTAssertEqual(store.began("broken", tree), .infinity)
+        try store.watch(tree)
+        XCTAssertNil(store.began("broken", tree))
+        XCTAssertEqual(try make("-n", "broken").status, 0)
+        XCTAssertNil(store.began("broken", tree))
+        XCTAssertEqual(try make("broken").status, 2)
+        XCTAssertLessThan(try XCTUnwrap(store.began("broken", tree)), Date().timeIntervalSince1970 + 1)
+        XCTAssertEqual(files, [])
     }
 
     /// Each kind: what it puts in MAKEFLAGS, in the environment and on its own command line, and, for some,

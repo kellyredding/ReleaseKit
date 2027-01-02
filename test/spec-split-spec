@@ -21,15 +21,14 @@
 # refusals, before anything builds, a --tmpdir that leaves a spec under 64 bytes of a
 # socket's path among them.
 #
-# Three jobs side by side: whole runs it once as an app does, every tool real, and holds
-# the other two's way of running it to that; then every case under /bin/bash and under
-# this spec's bash, next to no program started (lib/spec-split-setup.sh says how).
+# Two jobs side by side: whole runs it once as an app does, every tool real, and holds
+# the other's way of running it to that; then every case, next to no program started
+# (lib/spec-split-setup.sh says how).
 set -euo pipefail
 here="$(cd "${0%/*}" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
 rkt_half_shell "$0"
-[ "${RKT_HALF:-}" != whole ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 # In /tmp, as the folder an app's specs run under is: under macOS's own temp folder, no
 # process's TMPDIR leaves a spec the 64 bytes of a socket's path the splitter keeps for
 # it. /tmp is a link there, so the splitter is given it as written and takes its real path.

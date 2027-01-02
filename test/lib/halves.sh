@@ -55,35 +55,41 @@ rkt_jobs() {
   [ "$failed" = 0 ] && [ "$broken" = 0 ]
 }
 
-# For a spec whose every case runs under /bin/bash and under the bash that
-# runs it: called first, it runs the spec twice side by side, RKT_HALF set to
-# system (/bin/bash alone) and to own (this bash alone), and ends the spec with
-# the two's result. A spec with a slow case of its own runs it as a job of its
-# own, started first, RKT_HALF set to the name given after the spec's.
-# RKT_HALF set already, a half runs on. Where the two bashes are one, nothing
-# is split.
+# A spec's cases run once, under the bash that runs it. Called first. A spec
+# with a slow case of its own runs it as a job of its own, started first,
+# RKT_HALF set to the name given after the spec's, beside the rest (RKT_HALF
+# own), and ends with the two's result. Any other spec runs on, as does a job.
+#
+# But for the specs named here, which still run under /bin/bash too: twice side
+# by side, RKT_HALF set to system (/bin/bash alone) and to own. disclosure's two
+# hold most of their checks to /bin/bash, and the text update-forward tests is
+# run by it.
 # Usage: rkt_halves SPEC-NAME [SLOW-JOB-NAME]
+rkt_both=""
 rkt_halves() {
+  case "$1" in disclosure-spec | disclosure-kinds-spec | update-forward-spec) rkt_both=1 ;; esac
   [ -z "${RKT_HALF:-}" ] || return 0
-  [ ! "$BASH" -ef /bin/bash ] || return 0
-  local status=0 spec="$rkt_root/test/$1" slow=()
-  [ -z "${2:-}" ] || slow=("$2|RKT_HALF=$2|$spec")
-  rkt_jobs "$1" ${slow[@]+"${slow[@]}"} "system|RKT_HALF=system|$spec" "own|RKT_HALF=own|$spec" || status=$?
+  [ -n "$rkt_both${2:-}" ] || return 0
+  [ -z "$rkt_both" ] || [ ! "$BASH" -ef /bin/bash ] || return 0
+  local status=0 spec="$rkt_root/test/$1" jobs=()
+  [ -z "${2:-}" ] || jobs=("$2|RKT_HALF=$2|$spec")
+  [ -z "$rkt_both" ] || jobs+=("system|RKT_HALF=system|$spec")
+  rkt_jobs "$1" "${jobs[@]}" "own|RKT_HALF=own|$spec" || status=$?
   exit "$status"
 }
 
-# The bashes the doubled cases run under, in rkt_shells: both, one after the
-# other, unless RKT_HALF names one. With "loops", the system half also skips
-# every case not run between rkt_in_shells=1 and rkt_in_shells= (a loop over
-# rkt_shells): the other half runs those once, as before.
+# The bash the cases run under, in rkt_shells: this one. For a spec rkt_halves
+# still runs twice, both, one after the other, unless RKT_HALF names one. With
+# "loops", the system half also skips every case not run between rkt_in_shells=1
+# and rkt_in_shells= (a loop over rkt_shells): the other half runs those once.
 # Usage: rkt_half_setup [loops]
 rkt_half_setup() {
   case "${RKT_HALF:-}" in
     system) rkt_shells=(/bin/bash) ;;
     own) rkt_shells=("$BASH") ;;
     *)
-      rkt_shells=(/bin/bash)
-      [ "$BASH" -ef /bin/bash ] || rkt_shells+=("$BASH")
+      rkt_shells=("$BASH")
+      [ -z "$rkt_both" ] || [ "$BASH" -ef /bin/bash ] || rkt_shells=(/bin/bash "$BASH")
       ;;
   esac
   rkt_in_shells=

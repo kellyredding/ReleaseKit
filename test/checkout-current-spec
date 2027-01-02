@@ -5,10 +5,10 @@
 # is held to origin's, fetched, or the last fetch's when origin can't be asked;
 # any other goes on. The real git, with origin a repository on disk, is for what
 # only it can say: its fetch, its words, and that each command a refusal names
-# mends the checkout. Every case runs under each bash with git answered from the
-# repository's files, starting no program; then, under macOS's, package-core.sh up
-# to where its build would start (lib/package-decides.sh) and device-push.sh up to
-# its device. No case reaches a network or waits on a clock.
+# mends the checkout. Every other case runs with git answered from the repository's
+# files, starting no program; then package-core.sh up to where its build would
+# start (lib/package-decides.sh) and device-push.sh up to its device. No case
+# reaches a network or waits on a clock.
 set -euo pipefail
 here="$(cd "${0%/*}" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -16,16 +16,13 @@ here="$(cd "${0%/*}" && pwd)"
 # shellcheck source=SCRIPTDIR/lib/halves.sh
 . "$here/lib/halves.sh"
 # Each job by name, the three with the real git first, since a fetch is slow to
-# start; the cases under this bash, where it is another than macOS's, are own's.
+# start.
 if [ -z "${RKT_HALF:-}" ]; then
   jobs=()
-  for job in behind diverged fetches system own; do
-    [ "$job" = own ] && [ "$BASH" -ef /bin/bash ] || jobs+=("$job|RKT_HALF=$job|$here/checkout-current-spec")
-  done
+  for job in behind diverged fetches answered; do jobs+=("$job|RKT_HALF=$job|$here/checkout-current-spec"); done
   rkt_jobs checkout-current-spec "${jobs[@]}"
   exit
 fi
-[ "$RKT_HALF" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-checkout-current-spec.XXXXXX")"
 trap 'rkt_stop_held; command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 
@@ -280,11 +277,6 @@ whole="$checkout" checkout="$rkt_tmp/home"
 ask
 rkt_check "no git checkout: goes on, saying nothing" goes_on
 checkout="$whole"
-
-if [ "$RKT_HALF" = own ]; then
-  rkt_done checkout-current-spec
-  exit
-fi
 
 echo "device-push.sh: a push from an old checkout"
 

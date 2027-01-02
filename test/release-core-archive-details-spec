@@ -2,8 +2,9 @@
 # shellcheck disable=SC2016 # the app's lines and each eval'd check are as written
 # release-core.sh and package-core.sh through the sample app, cover the check of
 # the finished archive for private details: a dry run, a reused archive and a
-# release all go through it, by the app's own check, with a list and without; and
-# each refusal comes before the archive is unpacked and before any tag. So do the
+# release all go through it, by the app's own check, here one with no list of private
+# words (release-core-archive-details-list-spec has one); and each refusal comes
+# before the archive is unpacked and before any tag. So do the
 # tag's message, before any check, build or signing, and the release's
 # description, before any tag; and a tag already made is said to be deleted only
 # when it was never pushed. disclosure-spec holds what it finds. Its own sample
@@ -11,6 +12,13 @@
 # security and codesign are fakes, PATH holds nothing else but the system's and
 # rg, and HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 # The words and names are made up.
+#
+# What a release asks on its way that isn't this spec's subject is answered in its own
+# shell (lib/release-stand-ins.sh): the repository's look, the assembly's, the gate
+# question and the install test's, each with its real run where
+# release-core-refusals-spec's head says. The looks at an archive, a tag's message and
+# the description are real here, and so is the fetch, as its tag cases hang on what
+# the origin holds.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-archive-details-spec.XXXXXX")"
@@ -20,6 +28,9 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
+export RKT_REAL_FETCH=1
+# shellcheck source=SCRIPTDIR/lib/release-stand-ins.sh
+. "$here/lib/release-stand-ins.sh"
 
 refused="bin/release: the check of the archive for private details didn't pass, so nothing was tagged or published."
 # Usage: repacked FILE LINE [TAR-OPTION]...: the dry run's archive, LINE added to
@@ -108,25 +119,5 @@ rkt_check "...before all else" eval 'rkt_says "Reusing the archive" && before_al
 repacked VERSION "" --uname=pat
 refuses "an archive that names its owner, a release" 1 "$refused" "${signing[@]}" bin/release
 
-echo "release-core: the archive's private details, for an app with a list"
-
-mkdir -p "$HOME/.config/sample-tool"
-printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
-  'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
-rkt_assemble
-rkt_landed "a check for private details"
-printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
-# The word is in no file of the repository, only in what this build makes.
-refuses "a listed word only the build writes, a release that packages afresh" 1 "$refused" \
-  "${signing[@]}" RKT_TOOL_SAYS="sample-tool 0.0.1 zebrafish" bin/release
-rkt_check "...by the app's own list, before all else, its archive not marked checked" \
-  eval 'rkt_says "  listed word (line 1 of the list)" && rkt_says "    sample-tool/bin/sample-tool:" && rkt_not_says zebrafish && before_all_else \
-    && test ! -e "$app/dist/.checked-commit"'
-printf 'nothing-here\n' >"$rkt_tmp/another-list"
-refuses "a listed word in the record line, the environment naming another list" 1 "$in_tag" \
-  "${signing[@]}" SAMPLE_TOOL_WORDS="$rkt_tmp/another-list" RKT_APPROVE=record RKT_APPROVER=zebrafish bin/release
-rkt_run "$app" "${signing[@]}" bin/release
-rkt_check "a clean one: looked at before the tag is made, then released" \
-  eval 'test "$rkt_status" = 0 && test "$(line_of "looked at the archive")" -lt "$(line_of "==> Tagging v0.0.1")" && test "$(git -C "$origin" tag -l)" = v0.0.1'
-
+rkt_stand_ins_knew
 rkt_done release-core-archive-details-spec

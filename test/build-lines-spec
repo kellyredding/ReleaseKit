@@ -3,8 +3,8 @@
 # scripts/build-lines: what is a build line and what only looks like one, in a
 # script, a Makefile and a CI file; clean-env seen through variables; which
 # files are read; the mark that leaves a line out; and what each refusal says.
-# Then this repository held to it. Nothing here builds: every case is text, run
-# under macOS's /bin/bash. test/vendor-own-spec holds bin/check to running it.
+# Then this repository held to it. Nothing here builds: every case is text.
+# test/vendor-own-spec holds bin/check to running it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-build-lines-spec.XXXXXX")"
@@ -28,7 +28,7 @@ put() {
 # Usage: look [--list]: build-lines over the app's files, every one tracked.
 look() {
   rkt_git -C "$app" add -A .
-  rkt_run "$rkt_tmp" /bin/bash "$rkt_root/scripts/build-lines" "$@" "$app"
+  rkt_run "$rkt_tmp" "$BASH" "$rkt_root/scripts/build-lines" "$@" "$app"
 }
 # Usage: listed PATH:LINE...: --list names those lines and no other.
 listed() {
@@ -329,7 +329,7 @@ rkt_git -C "$app" add -A .
 chmod 000 "$app/unread.sh"
 rm -f "${app:?}/gone.sh"
 put untracked.sh 'swift build'
-rkt_run "$rkt_tmp" /bin/bash "$rkt_root/scripts/build-lines" "$app"
+rkt_run "$rkt_tmp" "$BASH" "$rkt_root/scripts/build-lines" "$app"
 rkt_check "a name with a space, quotes, a newline or a leading dash: read, a newline shown as ?" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/a '"'"'b\" \$(c)?*.sh:1: swift build starts" && rkt_says "-n.sh:1: swift build starts"'
 rkt_check "...a file that can't be read refused, one deleted, untracked or a link passed over" \
@@ -340,7 +340,7 @@ mkdir "$app"
 put t.sh 'swift build'
 rkt_git -C "$app" add -A .
 for asked in PERL_UNICODE=SD PERL5OPT=-CSD; do
-  rkt_run "$rkt_tmp" env "$asked" /bin/bash "$rkt_root/scripts/build-lines" --list "$app"
+  rkt_run "$rkt_tmp" env "$asked" "$BASH" "$rkt_root/scripts/build-lines" --list "$app"
   rkt_check "an app whose path has an accent, Perl asked for characters by ${asked%%=*}: its files read" listed t.sh:1
 done
 

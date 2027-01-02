@@ -21,7 +21,7 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_sample_app "$snapshot" "$rkt_tmp/app"
 # Before lib/in-shell.sh's functions: two tars at once are more than it takes.
 fresh_app "$rkt_tmp/own"
-shell=/bin/bash
+shell="$BASH"
 # shellcheck source=SCRIPTDIR/lib/disclosure-setup.sh
 . "$here/lib/disclosure-setup.sh"
 

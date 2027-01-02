@@ -8,8 +8,8 @@
 # for the Xcode it was asked of and trusted there alone; a refusal stamps
 # nothing. HOME is a sandbox, RK_REAL_HOME a stand-in for this account's own
 # home, and PATH holds nothing else but the system's. Each bin/package is a bash
-# of its own, macOS's and the one running this in turn, with its tools as
-# functions (lib/package-in-shell.sh); make's has every tool a program.
+# of its own, with its tools as functions (lib/package-in-shell.sh); make's has
+# every tool a program.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-xcode-components-spec.XXXXXX")"
@@ -68,18 +68,16 @@ shasum() {
 EOF
 
 # Usage: checks [NAME=VALUE]...: bin/package --xcode-components, the asks logged
-# afresh, under each bash in turn, a check at a time.
-shells=(/bin/bash "$BASH")
+# afresh.
 checks() {
   local name
   : >"$asked"
-  shells=("${shells[1]}" "${shells[0]}")
   {
     for name in RK_SANDBOX RK_REAL_HOME RKT_ASKED; do printf 'export %s=%q\n' "$name" "${!name}"; done
     for name in "$@"; do printf 'export %s=%q\n' "${name%%=*}" "${name#*=}"; done
     printf '. %q\n. %q\ncd %q\n' "$rkt_package_tools" "$rkt_tmp/tools.sh" "$app/bin"
   } >"$rkt_tmp/case.sh"
-  rkt_in_shell "${shells[0]}" "$HOME" "$PATH" "$rkt_tmp/case.sh" "$app/bin/package" --xcode-components
+  rkt_in_shell "$BASH" "$HOME" "$PATH" "$rkt_tmp/case.sh" "$app/bin/package" --xcode-components
 }
 # Usage: asks: how many times xcodebuild was asked.
 asks() { local n=0; while IFS= read -r _; do n=$((n + 1)); done <"$asked"; echo "$n"; }

@@ -191,8 +191,24 @@ st_empty() {
   [ "$# ${2:-} ${3:-} ${4:-}" = "16 -mindepth 1 !" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ -x "$1" ] || return 1
   (shopt -s nullglob dotglob; st_held=("$1"/*); [ "${#st_held[@]}" = 0 ])
 }
+# What `head -c 4096 /dev/urandom` gives: that many bytes, by chance.
+st_random() {
+  local st_i st_one st_bytes=""
+  for ((st_i = 0; st_i < 4096; st_i++)); do
+    printf -v st_one '\\x%02x' $((RANDOM % 256))
+    st_bytes="$st_bytes$st_one"
+  done
+  printf '%b' "$st_bytes"
+}
+# What `readlink -f PATH` says of a file that is there. Usage: st_real_path PATH
+st_real_path() {
+  local st_at st_folder
+  st_links "$1" || return
+  st_folder="$(cd "${st_at%/*}" && pwd -P)" || return
+  printf '%s\n' "$st_folder/${st_at##*/}"
+}
 {
-  declare -f st_mv st_links st_inode st_empty
+  declare -f st_mv st_links st_inode st_empty st_sort st_random st_real_path
   echo 'mv() { st_mv "$@"; }'
   # In-shell's find for any other.
   # shellcheck disable=SC2016 # expanded by the shell that loads it
@@ -263,6 +279,17 @@ cat() {
   local st_text=""
   IFS= read -r -d '' st_text || true
   printf '%s' "$st_text"
+}
+head() {
+  [ "$*" = "-c 4096 /dev/urandom" ] || { rkt_real head "$@"; return; }
+  st_random
+}
+sort() {
+  [ "$# ${LC_ALL:-}" = "0 C" ] || { rkt_real sort "$@"; return; }
+  st_sort
+}
+readlink() {
+  if [ "$# ${1:-}" = "2 -f" ] && [ -e "$2" ]; then st_real_path "$2"; else rkt_tool readlink "$@"; fi
 }
 stat() {
   [ "$# ${1:-} ${2:-} ${3:-}" != "4 -L -f %i" ] || { st_inode "$4"; return; }
@@ -463,6 +490,10 @@ find "$1" -type d -name "A Viewer.app" -prune -print -quit
 for st_folder in "$2/empty" "$2/full" "$2/locked"; do
   find "$st_folder" -mindepth 1 ! \( ! -type d \( -name a -o -name .a.new \) \) 2>&1 || echo "status $?"
 done
+readlink -f "$1/.local/bin/tool"
+readlink -f "$1/.tool/bin/tool"
+printf '%s\n' b A "a b" a B | LC_ALL=C sort
+head -c 4096 /dev/urandom >"$3"
 EOF
 # An empty folder, one that holds a file the installer leaves there and one it
 # doesn't, and one that can't be read.
@@ -470,11 +501,13 @@ mkdir -p "$scratch/held/empty" "$scratch/held/full" "$scratch/held/locked"
 echo a >"$scratch/held/full/a"
 echo b >"$scratch/held/full/other"
 chmod 000 "$scratch/held/locked"
-rkt_run "$scratch" /bin/bash "$scratch/same.sh" "$st_same" "$scratch/held"
+rkt_run "$scratch" /bin/bash "$scratch/same.sh" "$st_same" "$scratch/held" "$scratch/held/real-bytes"
 local st_real
 st_real="$rkt_status $(<"$scratch/out")"
-rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same" "$scratch/held"
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/same.sh" "$st_same" "$scratch/held" "$scratch/held/stood-bytes"
 chmod 700 "$scratch/held/locked"
+[ "$(rkt_tool listed '%z' "$scratch/held/stood-bytes")" = "$(rkt_tool listed '%z' "$scratch/held/real-bytes")" ] \
+  || st_fail "the stand-in for head writes another number of bytes than the real one"
 [ "$rkt_status $(<"$scratch/out")" = "$st_real" ] \
   || { printf '%s\n' "the real tools:" "$st_real" "the stand-ins:" >&2; cat "$scratch/out" >&2; st_fail "a stand-in for find or stat answers otherwise than the real one"; }
 

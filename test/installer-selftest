@@ -159,8 +159,32 @@ st_mv() {
   st_text="$(rkt_tool readlink "$1")" || return
   rkt_tool ln -sfn "$st_text" "$st_to" && rkt_tool rm -f "$1"
 }
+# Where the links at PATH's end lead, in st_at; fails after 32 of them.
+# Usage: st_links PATH
+st_links() {
+  local st_text st_left=32
+  st_at="$1"
+  while [ -L "$st_at" ]; do
+    [ "$st_left" -gt 0 ] || return 1
+    st_left=$((st_left - 1))
+    st_text="$(rkt_tool readlink "$st_at")" || return
+    case "$st_text" in /*) st_at="$st_text" ;; *) st_at="${st_at%/*}/$st_text" ;; esac
+  done
+}
+# What `stat -L -f %i PATH` says. Usage: st_inode PATH
+st_inode() {
+  local st_at st_listed
+  if ! st_links "$1" || [ ! -e "$st_at" ]; then
+    echo "stat: $1: stat: No such file or directory" >&2
+    return 1
+  fi
+  # A folder's own line comes first, before those of what it holds.
+  st_listed="$(rkt_tool listed '%N	%i' "$st_at")" || return
+  st_listed="${st_listed%%$'\n'*}"
+  echo "${st_listed#.	}"
+}
 {
-  declare -f st_mv
+  declare -f st_mv st_links st_inode
   echo 'mv() { st_mv "$@"; }'
 } >"$scratch/stand-ins.sh"
 
@@ -229,6 +253,7 @@ cat() {
   printf '%s' "$st_text"
 }
 stat() {
+  [ "$# ${1:-} ${2:-} ${3:-}" != "4 -L -f %i" ] || { st_inode "$4"; return; }
   case "${1:-} ${2:-}" in "-f %N %i %Fm" | "-f %i") ;; *) rkt_real stat "$@"; return ;; esac
   local st_how="${2/\%N /}" st_named="" st_file st_line st_listed st_status=0
   case "$2" in "%N "*) st_named=1 ;; esac
@@ -416,6 +441,9 @@ cd "$1"
 stat -f '%N %i %Fm' "$1/.tool/bin/tool" "$1/.local/bin/tool" "$1/Applications/A Viewer.app" "$1/absent" 2>/dev/null || echo "status $?"
 stat -f '%N %i %Fm' "$1/.local/bin/gone"
 stat -f %i "$1/.tool/bin/tool" "$1/.tool/installed-manifest.json"
+stat -L -f %i "$1/.local/bin/tool"
+stat -L -f %i "$1/.tool"
+stat -L -f %i "$1/absent" || echo "status $?"
 find . -exec stat -f '%N %i %Fm' {} + | LC_ALL=C sort
 find "$1" -type l | LC_ALL=C sort
 find "$1" -name installed-manifest.json -type f -print -quit

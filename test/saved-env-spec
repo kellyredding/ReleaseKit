@@ -10,16 +10,33 @@
 # machine's.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-saved-env-spec.XXXXXX")"
-trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
+# A folder of this spec's own. Usage: own_folder
+own_folder() { rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-saved-env-spec.XXXXXX")"; }
+# Its parts side by side (rkt_parts), each this spec again with a folder of its
+# own, all in this one: swift build and xcodebuild, and the stand-in looks beside
+# them.
+if [ -z "${RKT_PART:-}" ]; then
+  own_folder
+  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+  rkt_parts "$here/saved-env-spec" swift xcode looks
+  rkt_done saved-env-spec
+  exit
+fi
+# A part run alone makes, and removes, a folder of its own.
+if [ -n "${RKT_PARTS_DIR:-}" ]; then
+  rkt_tmp="${RKT_PARTS_DIR%/*}/$RKT_PART"
+  mkdir "$rkt_tmp"
+  trap rkt_exit_guard EXIT
+else
+  own_folder
+  trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+fi
 
 saved_env="$rkt_root/test/saved-env"
 clean_env="$rkt_root/bin/clean-env"
 planted=RELEASEKIT_PLANTED_VALUE
-
-echo "saved-env: what it finds"
 
 # Usage: looks FOLDER... -- SCRIPT: saved-env over a stand-in build, dash running
 # SCRIPT in a new folder, where build, clean, silent and gone are, with the
@@ -37,6 +54,9 @@ looks() {
 }
 never_shown() { ! grep -qaF -f "$stand_in/value" "$rkt_tmp/out"; }
 found() { rkt_says "holds the environment it was built in: build/$1"; }
+
+part_looks() {
+echo "saved-env: what it finds"
 
 # Every form in one build, beside many files that hold nothing.
 looks build clean silent gone -- '
@@ -85,11 +105,45 @@ looks build -- 'echo "$V" >build/text; exit 7'
 rkt_check "the build failing: its own status" test "$rkt_status" = 7
 rkt_run "$rkt_tmp" "$saved_env" build
 rkt_check "no command: usage, 2" eval 'test "$rkt_status" = 2 && rkt_says "usage: saved-env FOLDER"'
+}
 
-echo "clean-env: real builds"
+build="$rkt_tmp/build-folder"
+# The bash script that builds, LINEs its own, and what it loads first, which
+# exports a secret made up for the run. Usage: build_by LINE...
+build_by() {
+  mkdir -p "$build" "$rkt_tmp/home" "$rkt_tmp/build-tmp"
+  printf 'made-up-%s\n' "$(uuidgen)" >"$rkt_tmp/startup-value"
+  printf 'export RKT_STARTUP_SECRET=%s\n' "$(cat "$rkt_tmp/startup-value")" >"$rkt_tmp/startup"
+  printf '%s\n' '#!/bin/bash' 'set -e' 'clean_env="$1"' "$@" >"$rkt_tmp/build"
+  chmod +x "$rkt_tmp/build"
+}
+# saved-env over a real build, started by a bash script that loads the startup
+# file, as an agent's shell has every one do. KEPT is what clean-env is told to
+# keep. A part's second build is over its first, so it costs little.
+# Usage: builds [KEPT]
+builds() {
+  rkt_run "$rkt_tmp" env BASH_ENV="$rkt_tmp/startup" HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/build-tmp" RK_CLEAN_KEEP="${1:-}" \
+    RKT_BUILD_TMP="$rkt_tmp" "$saved_env" "$build" -- "$rkt_tmp/build" "$clean_env" "$build"
+}
+# Whether saved-env named a file whose path matches. Usage: named PATTERN
+named() { grep -qE "built in: .*$1\$" "$rkt_tmp/out"; }
+startup_saved() { test -n "$(grep -rlaF -f "$rkt_tmp/startup-value" "$build" | grep -v '/phase-saw$')"; }
+phase_saw() { test "$(find "$build" -name phase-saw -exec cat {} +)" = "$1"; }
+# What either build is held to, with clean-env and then without.
+passes() {
+  rkt_check "with it: $1 passes, and no file holds the value" \
+    eval 'test "$rkt_status" = 0 && rkt_says "none holds the environment" || { cat "$rkt_tmp/out" >&2; false; }'
+}
+fails() {
+  rkt_check "without it: the value is found" \
+    eval 'test "$rkt_status" = 1 || { cat "$rkt_tmp/out" >&2; false; }'
+}
+
+part_swift() {
+echo "clean-env: real builds: swift build"
 
 pkg="$rkt_tmp/pkg"
-mkdir -p "$pkg/Sources/Sample" "$pkg/Plugins/Script" "$rkt_tmp/home" "$rkt_tmp/build-tmp"
+mkdir -p "$pkg/Sources/Sample" "$pkg/Plugins/Script"
 cat >"$pkg/Package.swift" <<'EOF'
 // swift-tools-version: 6.0
 import PackageDescription
@@ -122,6 +176,22 @@ EOF
 chmod +x "$pkg/script"
 echo "public let sample = made" >"$pkg/Sources/Sample/Sample.swift"
 
+build_by 'cd "$RKT_BUILD_TMP/pkg"' \
+  '"$clean_env" swift build --scratch-path "$2/spm" --cache-path "$2/cache" --config-path "$2/config" --security-path "$2/security"'
+builds
+passes "swift build"
+rkt_check "...the plugin's state file among those looked at" \
+  eval 'test -n "$(find "$build" -path "*/plugins/cache/*-state.json")"'
+rkt_check "...and none saved" eval '! startup_saved'
+builds "$planted BASH_ENV RKT_STARTUP_SECRET"
+fails
+rkt_check "...in the state file of a package's plugin" named '/plugins/cache/[^/]+-state\.json'
+rkt_check "...and the startup file's secret is saved with it" startup_saved
+}
+
+part_xcode() {
+echo "clean-env: real builds: xcodebuild"
+
 # A bundle with an Info.plist and a bash phase, and nothing to compile.
 mkdir -p "$rkt_tmp/project/Sample.xcodeproj"
 cat >"$rkt_tmp/project/Sample.xcodeproj/project.pbxproj" <<'EOF'
@@ -145,42 +215,19 @@ cat >"$rkt_tmp/project/Sample.xcodeproj/project.pbxproj" <<'EOF'
 }
 EOF
 
-# What bash loads before a script, exporting a secret made up for the run.
-printf 'made-up-%s\n' "$(uuidgen)" >"$rkt_tmp/startup-value"
-printf 'export RKT_STARTUP_SECRET=%s\n' "$(cat "$rkt_tmp/startup-value")" >"$rkt_tmp/startup"
-
-# saved-env over a real build of each, started by a bash script that loads the
-# startup file, as an agent's shell has every one do. KEPT is what clean-env is
-# told to keep. The second is built over the first, so it costs little.
-# Usage: builds [KEPT]
-build="$rkt_tmp/build-folder"
-mkdir -p "$build"
-printf '%s\n' '#!/bin/bash' 'set -e' 'clean_env="$1"' 'cd "$RKT_BUILD_TMP/pkg"' \
-  '"$clean_env" swift build --scratch-path "$2/spm" --cache-path "$2/cache" --config-path "$2/config" --security-path "$2/security"' \
-  'cd ../project' '"$clean_env" xcodebuild -target Sample SYMROOT="$2/xcode" OBJROOT="$2/xcode" build' >"$rkt_tmp/build"
-chmod +x "$rkt_tmp/build"
-builds() {
-  rkt_run "$rkt_tmp" env BASH_ENV="$rkt_tmp/startup" HOME="$rkt_tmp/home" TMPDIR="$rkt_tmp/build-tmp" RK_CLEAN_KEEP="${1:-}" \
-    RKT_BUILD_TMP="$rkt_tmp" "$saved_env" "$build" -- "$rkt_tmp/build" "$clean_env" "$build"
-}
-# Whether saved-env named a file whose path matches. Usage: named PATTERN
-named() { grep -qE "built in: .*$1\$" "$rkt_tmp/out"; }
-startup_saved() { test -n "$(grep -rlaF -f "$rkt_tmp/startup-value" "$build" | grep -v '/phase-saw$')"; }
-phase_saw() { test "$(find "$build" -name phase-saw -exec cat {} +)" = "$1"; }
-
+build_by 'cd "$RKT_BUILD_TMP/project"' '"$clean_env" xcodebuild -target Sample SYMROOT="$2/xcode" OBJROOT="$2/xcode" build'
 builds
-rkt_check "with it: both build, and no file holds the value" \
-  eval 'test "$rkt_status" = 0 && rkt_says "none holds the environment" || { cat "$rkt_tmp/out" >&2; false; }'
-rkt_check "...the plugin's state file and the attachments among those looked at" \
-  eval 'test -n "$(find "$build" -path "*/plugins/cache/*-state.json")" && test -n "$(find "$build" -path "*/attachments/*" -type f)"'
+passes xcodebuild
+rkt_check "...the attachments of its build description among those looked at" \
+  eval 'test -n "$(find "$build" -path "*/attachments/*" -type f)"'
 rkt_check "...the bash script given no secret, the startup file never loaded" phase_saw nothing
 rkt_check "...and none saved" eval '! startup_saved'
 builds "$planted BASH_ENV RKT_STARTUP_SECRET"
-rkt_check "without it: the value is found" \
-  eval 'test "$rkt_status" = 1 || { cat "$rkt_tmp/out" >&2; false; }'
-rkt_check "...in the state file of a package's plugin" named '/plugins/cache/[^/]+-state\.json'
-rkt_check "...and in the attachments of Xcode's build description" named '/attachments/[^/]+'
+fails
+rkt_check "...in the attachments of Xcode's build description" named '/attachments/[^/]+'
 rkt_check "...the startup file's secret reaches a bash script the build runs" phase_saw "$(cat "$rkt_tmp/startup-value")"
 rkt_check "...and is saved with the rest" startup_saved
+}
 
+"part_$RKT_PART"
 rkt_done saved-env-spec

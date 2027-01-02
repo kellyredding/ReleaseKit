@@ -240,6 +240,14 @@ sub is_program {
   $at = Cwd::abs_path($at) // real();
   return ours($at) ? told(held($at)) : join ' ', $at, (Time::HiRes::stat($at))[1, 7, 9, 10];
 }
+# Whether PROGRAM is the check an agent's shell has in front of rm, by the folder it is kept
+# in and its own first lines: it looks at what it is asked to remove, then starts the next
+# rm. Any other rm, one that only says it is that check or is kept in such a folder too, isn't.
+sub checks_rm {
+  my ($at) = @_;
+  return 0 if ours($at) || $at !~ m{/rm-guard/[0-9a-f]{32}/rm\z};
+  return (slurp($at) // '') =~ m{\A#!/bin/sh\n# Stand-in for rm, first on PATH for Claude's shell commands };
+}
 # What a program that starts others by name finds: every one in PATH's folders, but the
 # system's, which this machine's macOS stands for.
 sub on_path {
@@ -255,7 +263,10 @@ sub on_path {
       my $at = Cwd::abs_path("$folder/$name") // real();
       # Nor what a stand-in of a case's own reads, but for two no script answered here starts.
       real() if ours($at) && $name !~ /\A(?:swift|xcodebuild)\z/ && (slurp($at) // real()) ne (slurp("$stand_ins/$name") // '');
-      push @said, "$folder/$name " . is_program($at);
+      # The ready app is made with the system's rm first on PATH, and an agent's specs start
+      # with that check of it there: all a script answered here removes is what it made, which
+      # the check lets go. So the two are said alike, and which one runs is as it was.
+      push @said, "$folder/$name " . is_program($name eq 'rm' && checks_rm($at) ? '/bin/rm' : $at);
     }
   }
   return join "\n", @said;
@@ -505,10 +516,15 @@ sub known_of {
     my $read = sub { join "\0", map { $_->() } @reads };
     my $now = $read->();
     my %before = map { $_ => held($_) } @writes;
+    # Which package asks, its process and its time, is never the same twice: that one does is
+    # enough, unless what is run says the name. An answer that says it all the same, from a
+    # program that came by it another way, isn't kept (ran).
+    my $run = $env->{RK_PACKAGE_RUN} // '';
+    $env = { %$env, RK_PACKAGE_RUN => 'one' } if length $run && $asked{says} !~ /\bRK_PACKAGE_RUN\b/;
     # A name of the specs' own counts where what is run says it. Every other one does.
     my @env = $form->{no_settings} ? () : grep { !/\A(?:_|SHLVL|PWD|OLDPWD)\z/ && (!/\A(?:RKT_|RK_TIP_|SAMPLE_TOOL_)/ || $asked{says} =~ /\b\Q$_\E\b/) } sort keys %$env;
     return { read => $read, now => $now, writes => \@writes, before => \%before, filters => $form->{filters}, logs => ours($at) ? $env->{RKT_LOGS} // real() : undef,
-      env => join("\1", map { "$_=$env->{$_}" } @env) };
+      env => join("\1", map { "$_=$env->{$_}" } @env), run => $run };
   }
   real();
 }
@@ -598,9 +614,11 @@ sub ran {
   my $answer = { status => $status, out => hide($out), err => hide($err), changed => \@changed };
   compare($asked, $answer, $asks == $id) if $again;
   # Not kept when it couldn't start, a signal ended it or git failed (128), when what it
-  # read changed meanwhile, or when it says this folder's name in a way hide doesn't know.
-  (my $last = $physical) =~ s{.*/}{};
-  if (!$asked->{held} && $status < 126 && !grep({ index($_, $last) >= 0 } $answer->{out}, $answer->{err}, map { @$_[0, 3] } @changed)
+  # read changed meanwhile, or when it says this folder's name in a way hide doesn't know, or
+  # which package asked.
+  my ($last) = $physical =~ m{([^/]*)\z};
+  my $once = join '|', map { quotemeta } grep { length($_ // '') } $last, $asked->{run};
+  if (!$asked->{held} && $status < 126 && !grep({ /$once/ } $answer->{out}, $answer->{err}, map { @$_[0, 3] } @changed)
       && (eval { $asked->{read}->() } // '') eq $asked->{now}) {
     $kept{$asked->{key}} = $answer;
     Storable::nstore($answer, "$store/.$$") && rename "$store/.$$", "$store/$asked->{key}";

@@ -266,6 +266,10 @@ cases would fail every time.
   that reads anything more isn't slower, it is wrong: it is given an old answer, and a
   run of one spec never says so. So add one only with its rows, and only where it saves
   many starts. A signing is never answered: it writes into the very thing it reads.
+  A key names two things by what they are and not by which one, or no answer would be
+  given twice: the package that asks (`RK_PACKAGE_RUN`), unless what is run says that
+  name, and an agent's check in front of `rm`, which is one with the system's. An answer
+  that says which package asked is never kept.
 - **A whole run takes only the quick rows of `test/answers-spec`:** comparing every form
   and row with the real programs takes longer than the check it is in may, so `swift test`
   runs a few quick rows and one part quick enough for it (only the filters' rows, so far),

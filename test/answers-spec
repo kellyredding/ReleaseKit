@@ -502,6 +502,12 @@ unset RKT_GH_SIGNED_OUT
 again "a commit, asked of the git linked beside the stand-ins" \
   'git -c core.hooksPath=/dev/null -c commit.gpgsign=false -c user.name=Example -c user.email=example@example.com commit -q --allow-empty -m quick' \
   'git rev-parse HEAD'
+# A package's own run, its process and its time, as bin/package gives it to all it starts.
+one_run=12345-1798800000
+another_run=54321-1798800099
+export RK_PACKAGE_RUN="$one_run"
+same "which package asks" 'RK_PACKAGE_RUN="$another_run"' 'sw_vers -productVersion'
+again "that a package asks at all (the same answer)" 'unset RK_PACKAGE_RUN' 'sw_vers -productVersion'
 # part: filters
 again "where a link leads" 'ln -sfn deep/other t/to-leaf' 'awk "{ print }" t/to-leaf'
 word=2
@@ -700,6 +706,20 @@ again "another version of a tool that a script starts" 'ln -sfn "$RKT_OUTSIDE/2/
 ln -sfn "$RKT_OUTSIDE/1/rg" "$(type -P rg)"
 again "another version of it, in the same place" 'cp -f "$RKT_OUTSIDE/2/rg" "$RKT_OUTSIDE/1/rg"' "$check"
 ln -sfn "$RKT_RG" "$RKT_TOP/fakebin/rg"
+# The rm a script starts, first on its PATH: the check an agent's shell has in front of it is
+# one with the system's, and any other is itself. Each ends in the rm that was found here.
+found_rm="$(readlink "$RKT_TOP/own-rm/rm")"
+checking="$RKT_OUTSIDE/rm-guard/0123456789abcdef0123456789abcdef"
+says_it="# Stand-in for rm, first on PATH for Claude's shell commands (src/utils/shell/rmGuard.ts)."
+mkdir -p "$checking" "$RKT_OUTSIDE/own"
+printf '#!/bin/sh\n%s\nexec %q "$@"\n' "$says_it" "$found_rm" >"$checking/rm"
+printf '#!/bin/sh\n%s\necho "another rm"\nexec %q "$@"\n' "$says_it" "$found_rm" >"$RKT_OUTSIDE/own/rm"
+chmod 755 "$checking/rm" "$RKT_OUTSIDE/own/rm"
+same "an agent's check in front of rm" 'ln -sfn "$checking/rm" "$RKT_TOP/own-rm/rm"' "$check"
+again "an rm of a case's own, whatever it says it is" 'ln -sfn "$RKT_OUTSIDE/own/rm" "$RKT_TOP/own-rm/rm"' "$check"
+ln -sfn "$checking/rm" "$RKT_TOP/own-rm/rm"
+again "another program kept where that check is" 'printf "#!/bin/sh\necho \"another rm\"\nexec %q \"\$@\"\n" "$found_rm" >"$checking/rm"' "$check"
+ln -sfn "$found_rm" "$RKT_TOP/own-rm/rm"
 echo okapi >"$RKT_OUTSIDE/words"
 ln -sfn "$RKT_OUTSIDE/words" "$HOME/words.txt"
 echo "a zebrafish" >t/searched
@@ -782,6 +802,25 @@ never() {
   case "$1" in *"(the same answer)") ;; *) [ "$one" != "$two" ] || printf '; the second answer was the first: %s' "$two" ;; esac
   printf '\n'
 }
+# A stand-in taken for the one helpers.sh writes, to do what that one doesn't.
+known() { rm -f "$RKT_TOP/answers-stand-ins/$1" "$RKT_TOP/fakebin/$1"; cat >"$RKT_TOP/fakebin/$1"; chmod 755 "$RKT_TOP/fakebin/$1"; cp "$RKT_TOP/fakebin/$1" "$RKT_TOP/answers-stand-ins/$1"; }
+# What turns on which package asks: one that says the name it reads, and one that comes by
+# it another way, so that only its answer tells.
+export RK_PACKAGE_RUN="$one_run"
+known gh <<'END'
+#!/bin/bash
+case "$RK_PACKAGE_RUN" in 12345-*) echo "the first" ;; *) echo "a later one" ;; esac
+END
+again "which package asks, of a program that says it" 'RK_PACKAGE_RUN="$another_run"' 'gh auth status'
+RK_PACKAGE_RUN="$one_run"
+known gh <<'END'
+#!/bin/bash
+name=RK_PACKAGE
+name="${name}_RUN"
+echo "made by ${!name}"
+END
+right "which package asks, in the answer of a program that never says the name" 'RK_PACKAGE_RUN="$another_run"' 'gh auth status'
+unset RK_PACKAGE_RUN
 mkdir -p "$TMPDIR/counts"
 printf '%s\n' '#!/bin/bash' 'echo x >>"$TMPDIR/counted"' 'echo $(($(wc -l <"$TMPDIR/counted")))' >"$TMPDIR/counts/otool"
 chmod 755 "$TMPDIR/counts/otool"
@@ -798,8 +837,6 @@ export RKT_EMPTY_FROM=2
 : >"$RKT_LOGS/security"
 never "a stand-in told to answer otherwise the next time" 'security list-keychains -d user'
 unset RKT_EMPTY_FROM
-# Three stand-ins taken for the ones helpers.sh writes, to do what those don't.
-known() { rm -f "$RKT_TOP/answers-stand-ins/$1" "$RKT_TOP/fakebin/$1"; cat >"$RKT_TOP/fakebin/$1"; chmod 755 "$RKT_TOP/fakebin/$1"; cp "$RKT_TOP/fakebin/$1" "$RKT_TOP/answers-stand-ins/$1"; }
 known gh <<'END'
 #!/bin/bash
 kill -KILL $$

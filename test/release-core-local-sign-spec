@@ -7,7 +7,9 @@
 # fakes, PATH holds nothing else but the system's, and HOME is a sandbox, so no
 # case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-local-sign-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -29,6 +31,7 @@ rkt_check "no local_sign line, no op and no key source: refused before the check
     && rkt_says "bin/package: local_sign=op signs a local build with the release identity, and the 1Password CLI (op) is not installed."'
 rkt_run "$app" bin/package --help
 rkt_check "no local_sign line: --help says --local never falls back" rkt_says "Signs with the release identity or fails, never falling back"
+conf_as_committed="$(<"$app/releasekit.conf")"
 printf 'local_sign=auto\n' >>"$app/releasekit.conf"
 : >"$rkt_tmp/logs/codesign"
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" bin/package --local --out "$rkt_tmp/dist-auto"
@@ -38,8 +41,7 @@ rkt_check "...the command, the bundle and both programs inside it each signed" \
   test "$(grep -c " --sign - " "$rkt_tmp/logs/codesign")" = 4
 rkt_run "$app" bin/package --help
 rkt_check "local_sign=auto: --help says --local signs ad hoc without op" rkt_says "ad-hoc otherwise."
-rkt_git -C "$app" checkout -q releasekit.conf
-printf 'local_sign=op\n' >>"$app/releasekit.conf"
+printf '%s\nlocal_sign=op\n' "$conf_as_committed" >"$app/releasekit.conf"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${signing[@]}" PATH="$no_op_path" RKT_NO_KEY_SOURCE=1 bin/package --local --out "$rkt_tmp/dist-op"
 rkt_check "local_sign=op, no op and no key source: exits 1" test "$rkt_status" = 1

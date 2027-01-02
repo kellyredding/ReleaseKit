@@ -9,7 +9,7 @@ any app take it and keeps the repository fit to open. `bin/check-disclosure`
 refuses such names, and private details, in every file git doesn't ignore and
 in each one's name, and `swift test` runs it. It is the check every app takes
 (`README.md`, "Private details") with rules of ReleaseKit's own, and
-`test/disclosure-boundary-spec` holds those rules. No file is left out of it,
+`RunTests.testReleaseKitsOwnBoundary` holds those rules. No file is left out of it,
 itself among them.
 
 **The names are private too,** so they aren't here: they are in a list at
@@ -81,6 +81,9 @@ only one app takes, and never an app's name.
   exiting with its status. `Package.swift` declares the specs' targets
   only where `Tests/` is, since a vendored copy has none and SwiftPM fails a
   package with a target missing its folder.
+- **`releasekit`**, ReleaseKit's own program ("ReleaseKit's own program", below),
+  which decides for the vendored scripts and ships in nothing: each machine builds
+  it from the vendored source, through `scripts/program.sh`.
 - **`ReleaseForward`**, the library a Swift app's program forwards with, by
   the path of its vendored copy (`README.md`, "A Swift program"). It is no part
   of `ReleaseUpdate` and depends on nothing, so no app links the update itself.
@@ -90,6 +93,38 @@ only one app takes, and never an app's name.
 
 Each app moves to a new release on its own schedule, scripts and helper
 together, and only when it wants what the release brings.
+
+## ReleaseKit's own program
+
+What a script decides belongs in `Sources/ReleaseTools`, a library, and is asked of
+`releasekit`, the one executable over it, a subcommand for each script that asks.
+What an app writes stays bash: one bash reads it and hands the program what it says.
+
+- **A function that decides** takes plain values and returns an answer: no file, no
+  git, no setting of its own (`CommitRules`, `Search`, `Diff`, `Archive`). One thin
+  type for a subcommand reads what those need (`GitHook`, `CheckDisclosure`), from a
+  `World`, which holds the settings, the input, git and this machine's names, so a
+  test gives it each. What can't be read is a `Refusal`, thrown, never an empty
+  answer.
+- **To add a subcommand:** a folder in `Sources/ReleaseTools` with its deciding
+  functions and its type, a line for it in `Command.all` (`Commands.swift`), and in
+  its script `rk_program "" KIT`, then `exec "$rk_program_at" NAME …`. What an app's
+  half says goes in the environment through `rk_program_say`, each call a record,
+  the last of them `end`, and is read by `ShellHalf`, which takes nothing without
+  that last. Nothing private goes in an argument, which any program here can read.
+- **To add its tests:** a class in `Tests/ReleaseToolsTests` that calls those
+  functions in one process, a row a case, with a made-up `World` (`World.made`) or a
+  real git in a throwaway repository (`Repo`). Only what a real run alone shows, the
+  shell around the program or a git that heeds it, goes in `RunTests`, which builds
+  the program once for them all.
+- **Run them** with `bin/clean-env swift test --filter ReleaseToolsTests`. A whole
+  `swift test` runs them after the pool, as it does `ForwarderTests`.
+- **The start** costs no program once it is built: `program.sh` holds each source's
+  time to the moment before they were last summed, by bash's own `-nt`, and is
+  strict, so a source of the same second is summed again. A change to any file in
+  `rk_program_key`'s list makes another program, so a file that the program or its
+  build comes to read goes in that list, and in the one beside it that is looked at
+  for a newer one.
 
 ## Running the checks
 
@@ -1455,27 +1490,46 @@ says how in its README commit.
   fails there, and someone looks at how. That half is still built under
   clean-env, told to keep the made-up values, so a spec never saves this
   machine's credentials.
-- `disclosure-core.sh` never says clean of what it didn't read. Every search
-  also looks for a line it put last, so an `rg` that broke, whatever it exits
-  with, is told from one that found nothing; what it read is held to git's own
-  count; and only its last line may exit 0, as MEASURED (`/bin/bash` 3.2), a
-  shell ended by an unset variable exits with its EXIT trap's status. It reads
-  one text made of git's own diff, by one path for a commit, a landing, a push,
-  the tree and the history: a mode of its own for one would miss what the
-  others learn. A release's archive is that text too, made of tar's own blocks,
-  since unpacking drops the owner and the records it keeps of each file; and it
-  is held to the count of entries, a checksum each, and nothing after its end.
-  What a list allows is held to each find by its place, never
-  blanked out of the text first: blanking a word would lose a longer listed one
-  that holds it. The files a kind is for are matched by `rg` as well, never by
-  `awk`: MEASURED (macOS 26.6, awk 20200816), a `^` inside a longer pattern, a
-  `\b` and a `\d` are no error there and match nothing, so a kind was switched
-  off and the check said clean. `test/disclosure-spec` counts the programs it
-  starts, since a landing hands it hundreds of files. Nothing it prints holds a
-  match, a term, a message or a private name, and `rg`'s and git's own errors
-  are never shown, since they can. What an assembled copy takes and gives back
-  (`--file PATH…`, `PATH:LINE` under a kind two spaces in, 0, 1 or 2) other
+- The check for private details never says clean of what it didn't read. What git
+  lists of the files and the commits comes in the same answer as their lines, and the
+  two are held to each other (`Diff.read`, `Reader.commits`), as is each object to its
+  size. It reads one text (`SearchText`) by one path for a commit, a landing, a push,
+  the tree and the history: a mode of its own for one would miss what the others
+  learn. A release's archive is that text too, made of tar's own blocks, since
+  unpacking drops the owner and the records it keeps of each file; and it is held to
+  the count of entries, a checksum each, and nothing after its end.
+- Of that text, each kind and each listed word looks through the lines by itself, so
+  no match hides another's, and a file's own name is never searched on a find's way
+  out. What a list allows is held to each find by its place, never blanked out of the
+  text first: blanking a word would lose a longer listed one that holds it.
+- A pattern is an app's, written for ripgrep, and Foundation reads some of that
+  otherwise without a word: `\w` and a word's edge, letters in any case, `++`. So
+  `PatternSyntax` reads each part itself, writes it out with nothing left to
+  Foundation's own reading, and refuses what it doesn't know: a form let through as
+  it stands could match nothing and say clean. What differs from ripgrep is in
+  README.md, and a new difference goes there with a row in `SearchTests`.
+- Foundation's matching tries every place a match may start, so a pattern that starts
+  with a run of some characters takes the square of a line's length. `PatternSyntax`
+  has it start only where such a run does, or where the last match ended, and a line
+  is looked through only where it holds a text every match needs (`needs`). A new
+  kind of the kit's keeps to both (`SearchTests`' line of a megabyte). Any other
+  pattern has a minute for a line, then refuses.
+- The half of an assembled check is read by a fork of the hook's shell before the
+  app's half of the hooks, never after, or what that half defines could change what
+  it looks for. That fork ends at 3, never at 0, so the name that asks for the half
+  alone can't make a check say clean.
+- Nothing the check or a hook says holds a find, a listed word, a pattern of a list or
+  a message's own text, but for the words a rule on messages or lines quotes, and git's
+  own errors are never shown, since they can. What an assembled copy takes and gives
+  back (`--file PATH…`, `PATH:LINE` under a kind two spaces in, 0, 1 or 2) other
   tools read, so it never changes meaning.
+- `pre-commit` takes the rules on lines from the diff the check has read, which shows
+  a renamed file's old lines and a binary's too: it can say that no line breaks a
+  rule, never that one does. So where one seems to, git is asked for the diff proper,
+  as it always is for an app with an `rk_commit_line`. Both are asked with the same
+  plain words, never as `git diff`, which reads a person's settings.
+- An app's own ids in the hooks are bash's patterns, and go to the system's
+  `regcomp`, as bash's own `=~` does (`Ere`), never to Foundation.
 - `bin/release` refuses an app with no `scripts/check-disclosure.app.sh` rather
   than search its files by the kit's own kinds: which names are private, and
   which shapes are fine, only the app can say, so a pass by the kit's alone

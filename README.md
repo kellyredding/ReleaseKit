@@ -90,6 +90,15 @@ An app moving from 0.11 changes what this touches:
   token than most halves held: any `gh?_` one, `github_pat_`, an `sk-` key with a
   dash in it, and Slack's `xapp-` and `xwfp-`. A release's archive is held to
   both.
+- **The check for private details and the git hooks are ReleaseKit's own
+  program** ("ReleaseKit's own program"), which each machine builds from the
+  vendored source, once for a release of the kit, the first time a hook, a check
+  or a release asks for it, some 20 seconds. So a machine that commits to an app
+  needs Xcode's command-line tools, and none needs `rg` any more. An app changes
+  nothing in its halves, unless a pattern of one is a form listed under "Private
+  details", or its `rk_disclosure_advice` does more than print: it is asked
+  before the search now. In an app with an `rk_commit_line`, what that refuses is
+  said after the kit's own refusals, not line by line among them.
 - **A release without a check for private details is refused** ("Private
   details"), and so is a dry run, before anything is built or signed: in an app
   with no `scripts/check-disclosure.app.sh`, 0.11 released without a word of its
@@ -1151,10 +1160,9 @@ An app moving from 0.4 changes what each of these touches:
 - `jq` for an app whose approval holds words to naming it
   (`rk_refuse_unless_named`)
 - `shellcheck` wherever an app's checks run, for `make scripts-lint`
-- Swift tools 6.0 (language mode 5), to build `releasekit-update`
-- `rg` (ripgrep) for a release, which checks the app's files, its archive and what
-  it publishes with it for private details, and for an app that checks its
-  repository for them
+- Swift tools 6.0 (language mode 5), to build `releasekit-update`, and ReleaseKit's
+  own program wherever an app's hooks, its check for private details or a release
+  runs
 - `ast-grep` for an app that sweeps its Swift ("Code Swift miscompiles")
 - Crystal only for an app whose program is written in it or whose Makefile
   runs `bin/spec-split`, and for the kit's own checks ("The gate")
@@ -1201,7 +1209,8 @@ hold is refused. Every app words its commit of the copy the same way:
 `bin/two-stage`, `bin/test-limit`, `bin/spec-split`, `bin/clean-env`,
 `releasekit.mk`, `releasekit-xcode.mk`, `Lint/rules/`, `Lint/rule-tests/`, `Lint/Canary/`,
 `Package.swift` and `Sources/`
-(`ReleaseUpdate`'s and `ReleaseForward`'s source, without their specs) into
+(the source of `ReleaseUpdate`, `ReleaseForward` and ReleaseKit's own program,
+without their specs) into
 the app's `vendor/ReleaseKit/`, with `VERSION` holding the tag (or `main`)
 and, on its second line, the commit, and `SHA256SUMS` each file's checksum, and writes
 `vendor/ReleaseKit/bin/check`: it fails, naming the file, when a vendored
@@ -1211,6 +1220,21 @@ writes the app's four git hooks into `.githooks/` too ("Git hooks"). The app
 commits `vendor/ReleaseKit/` as it is and never edits it. `bin/package` builds
 `releasekit-update` from it there, so nothing is fetched to build it, offline
 included, and the vendoring is its one pin.
+
+### ReleaseKit's own program
+
+What the git hooks refuse and what the check for private details finds is decided
+by one program, `releasekit`, whose source is vendored with the scripts. Nobody
+runs it by name: `scripts/git-hook` and `scripts/check-disclosure.sh` read the
+app's halves, which stay bash, and start it. It ships in no app.
+
+The first of them to run on a machine builds it, with `swift` behind `clean-env`,
+and says so. That takes some 20 seconds, and nothing is fetched. It is kept in
+`~/Library/Caches/ReleaseKit/programs/`, by a checksum of its source, so every
+checkout and every app on the same release of the kit share one build, a sandboxed
+test's `HOME` changes nothing, and one that is there is started at once. Two that
+want it at the same moment make one build. Anything there may be deleted: it is
+built again. A build that fails refuses the commit, the check or the release.
 
 ### In every app
 
@@ -1515,8 +1539,8 @@ rk_commit_line() {
   with its file and its text, the comment alone in a comment file. It calls
   `rk_commit_refuse SENTENCE` for each thing wrong, which prints the file, the
   line and the sentence, and it returns 0: any other status refuses the commit,
-  saying the check failed. It runs under `set -euo pipefail`, and is called for
-  every line, so it looks cheaply first.
+  saying the check failed. It runs under `set -euo pipefail`, one bash over every
+  line, so it looks cheaply first. What it refuses is said after the kit's own.
 - A half that doesn't load, or holds a pattern bash can't read, refuses. Once
   it is loaded the kit sets `set -euo pipefail` again.
 - A half sets no trap, since one could let a commit through unchecked: calling
@@ -1544,10 +1568,13 @@ messages, authors, and the names of branches and tags, for two things: shapes
 (an address, a token), which can stand in the script, and words on a list kept
 outside the repository. A find prints its place and its kind, never the text.
 
-The app writes its half, and `bin/vendor` assembles the whole from it and
-`disclosure-core.sh`; `vendor/ReleaseKit/bin/assemble` does again after an edit
-to the half, and `vendor/ReleaseKit/bin/check` refuses any other edit. It is one
-complete file, since a landing tool may run a lone copy of it.
+The app writes its half, and `bin/vendor` assembles the whole from it,
+`program.sh` and `disclosure-core.sh`; `vendor/ReleaseKit/bin/assemble` does again
+after an edit to the half, and `vendor/ReleaseKit/bin/check` refuses any other
+edit. It is one complete file, since a landing tool may run a lone copy of it. It
+names the very build of ReleaseKit's program it was assembled with, which a lone
+copy starts too: where that isn't built yet, one run from the app's checkout builds
+it, and any other refuses, saying so.
 
 ```bash
 # scripts/check-disclosure.app.sh
@@ -1568,8 +1595,8 @@ rk_disclosure_kinds() {
   rk_disclosure_kind "host in a fixture" "fixtures/" '://[a-z0-9.-]+' '(?i)://([a-z0-9-]+\.)*example\.com'
 }
 
-# Optional: what to do about a find, in the app's own words. It is printed after
-# any find, so have it say two things: take a listed word out and never add it to
+# Optional: what to do about a find, in the app's own words. It is asked for before
+# the search and printed after any find, so have it only print, and say two things: take a listed word out and never add it to
 # any file in the repository, since only an `allowed:` line in the private list
 # itself excuses one; and allowing a value here is only for a find by its shape.
 rk_disclosure_advice() {
@@ -1606,14 +1633,29 @@ rest are the half's to call, each as `rk_disclosure_NAME KIND [FINE]…`:
   are fine: `settings.local.json` is `settings` to `local_hosts`, and
   `ui/home/Screen.swift` is `'Screen\.swift'` to `homes`.
 - **What is fine matches the whole of what was found,** so it never excuses the
-  rest of its line, nor a file by its name. A pattern is ripgrep's, any case and
-  by bytes, and is written so it doesn't find itself (`l[o]cal`).
-- **The files a kind is for** are a pattern of ripgrep's too, by bytes but its
-  case as written, tried from the start of each folder and name in a path.
+  rest of its line, nor a file by its name. A pattern is written as ripgrep takes
+  one, and is so it doesn't find itself (`l[o]cal`). What is looked for is in any
+  case, and what is fine in its own, unless it says `(?i)`.
+- **A letter, a digit and a word's edge** (`\w`, `\d`, `\s`, `\b`) are ASCII's in a
+  kind's pattern, and any alphabet's after `(?u:` and in a list of patterns.
+- **Where a pattern differs from ripgrep's own reading:**
+  - An accented letter, or any other character past ASCII, is one character to `.`
+    and to a set such as `[^/]`, where it was each of its bytes, and it can be
+    written in a set (`[é]`) or as `\p{L}`. `\x80` to `\xff` stand for a byte that
+    is no UTF-8, and never for a part of a letter.
+  - In a list of patterns, `.` takes a byte that is no UTF-8 too.
+  - Refused, each by its kind or its line, where ripgrep took them: a repeat of a
+    repeat (`a++`, `a**`), sums of sets (`[a-z&&[^b]]`, `--` and `~~`), the flags
+    `x`, `U` and `R`, a repeat over 1000, and a pattern for a kind or a list that
+    can match nothing at all (`x*`).
+  - A pattern that takes over a minute on one line refuses, as `(.*,)*;` may on a
+    line of a megabyte. ripgrep's time never grew so.
+- **The files a kind is for** are such a pattern too, its case as written, tried
+  from the start of each folder and name in a path.
   `fixtures/` takes in `fixtures/a` and `lib/fixtures/a`, and `^fixtures/` the
   same: a landing tool gives full paths, so none can mean the top folder alone.
   Every Kotlin file is `[^/]*\.kt$`, where `\.kt$` is only a file named `.kt`.
-  One that ripgrep can't read, or that has a `/` at a start, is refused. One
+  One that can't be read, or that has a `/` at a start, is refused. One
   that matches no file here is no failure, but the check of the whole tree says
   its kind was looked for in none.
 - **Leave `.invalid` addresses out of what is fine:** a landing tool may test the
@@ -4903,7 +4945,7 @@ alone.
 | `rk_after_update STATUS` | update (`rk_update_forward`, and `releasekit-forward update`) | once, just before the update exits: once the helper has ended, however it ended (an exit of any status, a signal, Ctrl-C), `STATUS` the helper's, which the update exits with (`update --doctor --json` makes a helper's 0 a 1 when it printed no check that can be read, and gives the step that 1); and when no helper started (none beside the program, or one that can't be run), `STATUS` the word `not-started`, never a number a helper could exit with, after ReleaseKit's line, the update still exiting 1. In a subshell under `set -e`, its input and output the update's, with `SIGINT`, `SIGQUIT`, `SIGHUP` and `SIGTERM` as the program had them before the update, so Ctrl-C stops it; it must end on its own. A bash program defines it before calling `rk_update_forward`; a Crystal program gives its body to `update` ("A Crystal program"); a program in another language puts it in the text it gives bash, ahead of `update-forward.sh`'s ("A program in another language") | lets go of what the app held around the update (a mark that an install is under way, say), whether a helper started or not; its status is ignored, and the update's exit is the helper's, or 1 when none started |
 | `rk_keystore_build` | `keystore-core.sh` | once the key is checked against the pin (or made, with `--throwaway`), its path and password exported in the variables `RK_KEYSTORE_FILE_VAR` and `RK_KEYSTORE_PASSWORD_VAR` name, no `OP_` variable left, in a subshell under `set -e`, its output the terminal's; `RK_KEYSTORE_THROWAWAY` is `true` with `--throwaway` | its status is the run's |
 | `rk_disclosure_kinds` | `check-disclosure.sh` | once, before it searches | calls `rk_disclosure_kind` and its like for each kind of detail ("Private details"); required in an app's half |
-| `rk_disclosure_advice` | `check-disclosure.sh` | after a find; optional | prints what to do about one, never what was found. It is printed after any find, so have it say that a listed word is taken out and never added to any file in the repository, since only an `allowed:` line in the private list itself excuses one, and that allowing a value in the app's half is only for a find by its shape; it has to succeed, or the check ends 2 in place of 1 |
+| `rk_disclosure_advice` | `check-disclosure.sh` | once, before it searches; optional | prints what to do about a find, never what was found. That is shown after any find, so have it say that a listed word is taken out and never added to any file in the repository, since only an `allowed:` line in the private list itself excuses one, and that allowing a value in the app's half is only for a find by its shape; it has to succeed, or the check ends 2 in place of 1 |
 | `rk_commit_line FILE TEXT` | git hooks (`pre-commit`, `git-hook range`), defined in the app's half; optional | for each added line the rules read, its comment alone in a comment file | calls `rk_commit_refuse SENTENCE` for each thing wrong, and returns 0; any other status refuses ("Git hooks") |
 | `rk_job NAME` | `rk_side_by_side` | for each job, all at once, each in a subshell under `set -e` and a process group of its own, its input `/dev/null` and its output in `LOGDIR/NAME.log` | non-zero fails the job |
 | `rk_device_build` | `device-push.sh` | only when the build is missing, older than its sources or not signed with the release key, in a subshell under `set -e`, its output the terminal's | non-zero ends the push with its status, nothing installed; a build it leaves unsigned by the release key is refused |
@@ -6264,8 +6306,8 @@ last minor's settings to that minor's output, byte for byte), the installer
 self-test against both stand-ins (`fixtures/example-tool` and
 `test/sample-app`), and the boundary (`bin/check-disclosure`, which refuses any app's or person's name,
 read from a private list; without one, `bin/kit-check RK_NO_PRIVATE_LIST=1`).
-It needs `ast-grep`, `crystal`, `ripgrep`, `shellcheck` and `xcodegen`
-(`brew install ast-grep crystal ripgrep shellcheck xcodegen`),
+It needs `ast-grep`, `crystal`, `shellcheck` and `xcodegen`
+(`brew install ast-grep crystal shellcheck xcodegen`),
 and fails without any one of them: nothing but `test/forwarder-crystal-spec` compiles
 `scripts/update-forward.cr` before an app's own build does, and nothing but
 `test/spec-times-crystal-spec` compiles `scripts/spec-times.cr`.

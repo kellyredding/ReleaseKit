@@ -42,11 +42,13 @@ rk_gate_store() { printf '%s\n' "$HOME/Library/Caches/ReleaseKit/gate-records"; 
 # included, whatever the person's git settings show), else "-". Every record is
 # written and trusted for this.
 rk_gate_head() {
-  local rkg_commit rkg_tree
+  local rkg_commit rkg_tree rkg_changes
   rkg_commit="$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || rkg_commit=""
   rkg_tree="$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)" || rkg_tree=""
-  if ! rk_gate_is_head "$rkg_commit $rkg_tree" \
-     || [[ "$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo .)" != . ]]; then
+  # Clean only where git said so to its end: MEASURED (/bin/bash 3.2), a bash with no
+  # pipe to open for a $(…) gives nothing and goes on, which would read as no changes.
+  rkg_changes="$(git -C "$1" status --porcelain --untracked-files=normal 2>/dev/null && echo "all said")" || rkg_changes=""
+  if ! rk_gate_is_head "$rkg_commit $rkg_tree" || [[ "$rkg_changes" != "all said" ]]; then
     echo -
   else
     echo "$rkg_commit $rkg_tree"

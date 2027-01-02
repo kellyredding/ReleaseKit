@@ -101,6 +101,19 @@ rkgr_words_why() {
   done
 }
 
+# What FUNCTION prints, in rkgr_said. One that answers by saying nothing is never read
+# so where its answer was lost: a bash with no pipe to open for a $(…) gives nothing
+# and goes on (gates.sh, rk_gate_head). Usage: rkgr_ask FUNCTION [ARG]...
+rkgr_unread="what make was told couldn't be read"
+rkgr_ask() {
+  rkgr_said="$("$@"; echo "all said")"
+  case "$rkgr_said" in
+    "all said") rkgr_said="" ;;
+    *$'\n'"all said") rkgr_said="${rkgr_said%$'\n'"all said"}" ;;
+    *) rkgr_said="$rkgr_unread" ;;
+  esac
+}
+
 # Usage: rkgr_option_why OPTION: one make option's change, in plain words.
 rkgr_option_why() {
   case "$1" in
@@ -120,9 +133,10 @@ rkgr_option_why() {
 # counts one. Without it, its place can't be told. RK_GATE_GIVEN, which
 # releasekit.mk hands on, names the variables where full-check took MAKEFLAGS off.
 rkgr_make_why() {
-  local rkgr_level="${MAKELEVEL:-}" rkgr_pid="$PPID" rkgr_found=0 rkgr_comm="" rkgr_args="" rkgr_why rkgr_words=()
+  local rkgr_level="${MAKELEVEL:-}" rkgr_pid="$PPID" rkgr_found=0 rkgr_comm="" rkgr_args="" rkgr_why rkgr_words=() rkgr_said
   read -r -a rkgr_words <<<"${MAKEFLAGS:-}"
-  rkgr_why="$(rkgr_words_why FLAGS ${rkgr_words[@]+"${rkgr_words[@]}"})"
+  rkgr_ask rkgr_words_why FLAGS ${rkgr_words[@]+"${rkgr_words[@]}"}
+  rkgr_why="$rkgr_said"
   [[ -n "$rkgr_why" || -z "${RK_GATE_GIVEN:-}" ]] || rkgr_why="make was given a variable on its command line"
   [[ -z "$rkgr_why" ]] || { echo "$rkgr_why"; return 0; }
   [[ "$rkgr_level" =~ ^[1-9][0-9]*$ ]] || { echo "the make that ran it couldn't be found"; return 0; }
@@ -177,14 +191,16 @@ rkgr_names_said() {
 # to change, or nothing. Run as releasekit.mk's releasekit-gate-why, under
 # the same make, environment and checks as a gate's last line.
 rkgr_core_why() {
-  local rkgr_why rkgr_names=() rkgr_words=()
+  local rkgr_why rkgr_names=() rkgr_words=() rkgr_said
   read -r -a rkgr_words <<<"${MAKEFLAGS:-}"
-  rkgr_why="$(rkgr_words_why FLAGS ${rkgr_words[@]+"${rkgr_words[@]}"})"
+  rkgr_ask rkgr_words_why FLAGS ${rkgr_words[@]+"${rkgr_words[@]}"}
+  rkgr_why="$rkgr_said"
   if [[ -n "$rkgr_why" ]]; then
     printf '%s\n' "$rkgr_why" "Unset MAKEFLAGS"
     return 0
   fi
-  rkgr_why="$(rkgr_make_why)"
+  rkgr_ask rkgr_make_why
+  rkgr_why="$rkgr_said"
   if [[ -n "$rkgr_why" ]]; then
     printf '%s\n' "$rkgr_why" "Run it from a shell rather than from inside a make"
     return 0
@@ -196,6 +212,12 @@ rkgr_core_why() {
     *) printf '%s\n' "$(rkgr_names_said "${rkgr_names[@]}") are set in the environment" \
          "Unset $(rkgr_names_said "${rkgr_names[@]}")" ;;
   esac
+}
+
+# Why the gate that just ran is recorded for no one, in rkgr_said, or nothing.
+rkgr_unrecorded() {
+  rkgr_ask rkgr_make_why
+  [[ -n "$rkgr_said" ]] || rkgr_ask rkgr_environment_why
 }
 
 # What it exits with where a record it should have written couldn't be.
@@ -243,10 +265,13 @@ shift
 # The tree as make found it, in this app: a clean tree, or nothing to record.
 rkgr_start="${RK_GATE_START:-}"
 [[ "${RK_GATE_ROOT:-}" == "$rkgr_root" ]] && rk_gate_is_head "$rkgr_start" || exit 0
-rkgr_why="$(rkgr_make_why)"
-[[ -n "$rkgr_why" ]] || rkgr_why="$(rkgr_environment_why)"
-if [[ -n "$rkgr_why" ]]; then
-  echo "$rkgr_gate ran, but $rkgr_why, so it wasn't recorded" >&2
+rkgr_unrecorded
+if [[ "$rkgr_said" == "$rkgr_unread" ]]; then
+  echo "$rkgr_gate passed, but $rkgr_said, so it wasn't recorded" >&2
+  exit "$rkgr_missed"
+fi
+if [[ -n "$rkgr_said" ]]; then
+  echo "$rkgr_gate ran, but $rkgr_said, so it wasn't recorded" >&2
   exit 0
 fi
 # The same tree at the end, clean: the commit may have moved over it (an amend

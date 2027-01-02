@@ -422,6 +422,38 @@ why_says "$variable"$'\nUnset MAKEFLAGS' TOOLS=one ""
 why_says $'RKT_LISTED is set in the environment\nUnset RKT_LISTED' "" RKT_LISTED
 why_says $'RKT_DEFAULTED and RKT_LISTED are set in the environment\nUnset RKT_DEFAULTED and RKT_LISTED' "" "RKT_DEFAULTED RKT_LISTED"
 
+echo "gate-record and gates.sh: an answer that is lost"
+
+# A $(…) with no pipe to be had gives nothing and a status of 0: here, one whose shell
+# ends before it prints. Usage: lost FUNCTION: that one ends the shell it is asked in.
+lost() { eval "$1() { exit 0; }"; }
+# Usage: unread_when FUNCTION: what gate-record then says of a make told nothing.
+# shellcheck disable=SC2154,SC2329 # set by, and called by, gate-record's own functions
+unread_when() (
+  [ "$1" = rkgr_make_why ] || rkgr_make_why() { :; }
+  lost "$1"
+  MAKEFLAGS="" RK_GATE_ENVIRONMENT="" rkgr_unrecorded
+  echo "$rkgr_said"
+)
+unread="what make was told couldn't be read"
+rkt_check "whether make was told anything: no record, saying it couldn't be read" test "$(unread_when rkgr_make_why)" = "$unread"
+rkt_check "...or its environment held anything" test "$(unread_when rkgr_environment_why)" = "$unread"
+rkt_check "...what MAKEFLAGS holds, within the first" \
+  test "$(lost rkgr_words_why; MAKELEVEL=1 MAKEFLAGS=i rkgr_make_why)" = "$unread"
+rkt_check "...and for a core about to run a gate: a reason to refuse" \
+  test "$(lost rkgr_make_why; MAKEFLAGS="" RK_GATE_ENVIRONMENT="" rkgr_core_why | head -1)" = "$unread"
+# shellcheck disable=SC2154,SC2329 # the same
+rkt_check "...while with every answer there and nothing told, nothing is said" \
+  test "$(rkgr_make_why() { :; }; MAKEFLAGS="" RK_GATE_ENVIRONMENT="" rkgr_unrecorded; echo "[$rkgr_said]")" = "[]"
+: >"$app/untracked"
+# shellcheck disable=SC2329 # rk_gate_head calls it
+changes_lost() (
+  git() { case "$*" in *" status "*) exit 0 ;; *) command git "$@" ;; esac; }
+  rk_gate_head "$app"
+)
+rkt_check "whether the tree has changes: never read as clean" test "$(changes_lost)" = -
+rm -f "${app:?}/untracked"
+
 echo "gate-record: the store"
 
 rm -rf "${store:?}"

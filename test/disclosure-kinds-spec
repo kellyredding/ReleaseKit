@@ -11,7 +11,8 @@
 set -euo pipefail
 # Every bash started from here would run the file this names first.
 unset BASH_ENV
-here="$(cd "$(dirname "$0")" && pwd)"
+case "$0" in */*) here="${0%/*}" ;; *) here=. ;; esac
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-disclosure-kinds-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -22,14 +23,14 @@ shell="$BASH"
 
 # This machine's own names are never read here: a stand-in gives made-up ones, and
 # a name given as - can't be read. The short host name is a plain word, which the
-# check is to leave alone.
+# check is to leave alone. What wc and sed make of a name is asked once.
 desk='Zz Désk (two) No.1' host=zz-desk-two
 # Usage: names_are DESK HOST: this machine's names from now on.
 names_are() {
   printf -v stand_ins '%s\n' "sample_desk=$(printf %q "$1") sample_host=$(printf %q "$2")" \
     'scutil() { local name="$sample_host"; [ "$2" != ComputerName ] || name="$sample_desk"; [ "$name" != - ] || return 1; printf "%s\n" "$name"; }' \
     'hostname() { echo otter; }' \
-    'wc() { started wc; command wc "$@"; }; sed() { started sed; command sed "$@"; }'
+    'wc() { answered_of wc "$@"; }; sed() { answered_of sed "$@"; }'
 }
 names_are "$desk" "$host"
 for tool in wc sed; do ln -s "$(type -P "$tool")" "$rkt_tmp/only/$tool"; done
@@ -67,7 +68,7 @@ judge() {
   checks=()
 }
 
-echo "disclosure: each kind, under $(dirname "$shell")'s bash"
+echo "disclosure: each kind, under ${shell%/*}'s bash"
 
 fresh 'rk_disclosure_kinds() {' \
   '  rk_disclosure_emails "email" "[^@]*@example\.com"' \
@@ -391,21 +392,34 @@ fresh 'rk_disclosure_kinds() {' '  rk_disclosure_addresses "address" "127\.0\.0\
   '  rk_disclosure_references "vault"; rk_disclosure_op_accounts "account"; rk_disclosure_op_ids "id"' \
   '  rk_disclosure_tailnets "tailnet"; rk_disclosure_clouds "cloud"; rk_disclosure_machine_names "this machine"' '}'
 mkdir -p "$app/vendor/ReleaseKit"
+# vendor-check.sh's list, sourced in a fork of this shell, which its exit ends.
+# shellcheck source=SCRIPTDIR/../scripts/vendor-check.sh
 while IFS= read -r path; do
   case "$path" in */*) mkdir -p "$app/vendor/ReleaseKit/${path%/*}" ;; esac
   cp -R "$rkt_root/$path" "$app/vendor/ReleaseKit/$path"
-done < <(bash "$rkt_root/scripts/vendor-check.sh" paths)
+done < <(. "$rkt_root/scripts/vendor-check.sh" paths)
 look
 rkt_check "all an app vendors passes every kind, with nothing said to be fine" clean
 
+said='each right after a `_`, a percent code such as `%0A` or a written `\n` too'
 rkt_check "README.md says a token is still found after what hides a word's start" \
-  grep -qF -- 'each right after a `_`, a percent code such as `%0A` or a written `\n` too' "$rkt_root/README.md"
+  eval '[[ "$(<"$rkt_root/README.md")" == *"$said"* ]]'
 
-printf '%s\n' "${planted[@]}" >"$rkt_tmp/planted"
-printf '%s' "$everything" >"$rkt_tmp/everything"
-rkt_check "neither of this machine's names was ever printed" \
-  eval '! grep -qiF -e "$desk" -e "$host" "$rkt_tmp/everything"'
-rkt_check "nothing found was ever printed" eval '! LC_ALL=C grep -qiF -f "$rkt_tmp/planted" "$rkt_tmp/everything"'
+# Usage: never_printed TEXT...: no line of one was, in any case. Fails with none
+# to look for.
+never_printed() {
+  local each line lines=() was=0
+  for each in "$@"; do
+    while IFS= read -r line || [ -n "$line" ]; do [ -z "$line" ] || lines+=("$line"); done <<<"$each"
+  done
+  [ ${#lines[@]} -gt 0 ] || return 1
+  shopt -s nocasematch
+  for line in "${lines[@]}"; do [[ "$everything" != *"$line"* ]] || was=1; done
+  shopt -u nocasematch
+  return "$was"
+}
+rkt_check "neither of this machine's names was ever printed" never_printed "$desk" "$host"
+LC_ALL=C rkt_check "nothing found was ever printed" never_printed "${planted[@]}"
 rkt_check "nothing left in the temporary folder" test "$(echo "$TMPDIR"/*)" = "$TMPDIR/*"
 
 rkt_done disclosure-kinds-spec

@@ -7,6 +7,8 @@ enum Spawn {
         case group
         /// A session of its own, so no terminal.
         case session
+        /// The group this program is in.
+        case here
     }
 
     struct Failure: Error { let words: String }
@@ -25,6 +27,7 @@ enum Spawn {
         switch place {
         case .group: flags |= POSIX_SPAWN_SETPGROUP; posix_spawnattr_setpgroup(&attributes, 0)
         case .session: flags |= POSIX_SPAWN_SETSID
+        case .here: break
         }
         posix_spawnattr_setflags(&attributes, Int16(flags))
         var every = sigset_t(), none = sigset_t()

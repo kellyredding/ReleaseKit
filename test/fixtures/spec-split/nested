@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # nested is for what sources this
-# Sourced, for test/lib/spec-split-setup.sh, by what a run of the splitter started: runs
+# Sourced, for Tests/ReleaseToolsTests/SpecSplitTests, by what a run of the splitter started: runs
 # the splitter again in this same folder (RKT_NEST, a script), started afresh, with
 # nothing of the first's in its environment. Prints what it says, and sets nested to
 # its status, or to "waited", having ended it, as soon as it says that it waits.

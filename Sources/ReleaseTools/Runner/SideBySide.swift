@@ -12,6 +12,8 @@ struct SideBySide {
         var command: [String]
         /// Set over the run's own for this job.
         var environment: [String: String] = [:]
+        /// Descriptors of this program's the job is to hold, each under another number.
+        var holding: [(from: Int32, to: Int32)] = []
     }
 
     struct Result: Equatable {
@@ -226,7 +228,7 @@ struct SideBySide {
                 defer { close(log) }
                 var environment = run.environment.merging(job.environment) { $1 }
                 environment[SideBySide.groups] = (inherited + [run.path(job.name, "groups")]).joined(separator: "\n")
-                switch Spawn.start(job.command, environment: environment, in: run.folder, place: .group, out: log) {
+                switch Spawn.start(job.command, environment: environment, in: run.folder, place: .group, out: log, also: job.holding) {
                 case .failure(let failure): return "\(job.name) couldn't be started (\(failure.words))"
                 case .success(let pid):
                     member.pid = pid

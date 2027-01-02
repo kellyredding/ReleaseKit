@@ -87,13 +87,7 @@ rkt_check "a program with a spec file of each kind builds with it" \
 # Every check after it needs the program, so would only bury the compiler's words.
 [ "$rkt_status" = 0 ] || rkt_done spec-times-crystal-spec || exit 1
 
-# two-stage as it is, but for a test-limit that only runs the command: the real
-# one's looks cost seconds each run, and test/test-limit-spec's they are.
-mkdir -p "$rkt_tmp/kit/bin" "$rkt_tmp/kit/scripts"
-cp "$rkt_root/bin/two-stage" "$rkt_tmp/kit/bin/"
-cp "$rkt_root/scripts/side-by-side.sh" "$rkt_tmp/kit/scripts/"
-printf '%s\n' 'while [ "$1" != -- ]; do shift 2; done' 'shift' 'exec "$@"' >"$rkt_tmp/kit/bin/test-limit"
-two_stage=("$BASH" "$rkt_tmp/kit/bin/two-stage" --builds "" --tests specs-run)
+two_stage=("$BASH" "$rkt_root/bin/two-stage" --builds "" --tests specs-run)
 rkt_run "$app" env PUT_OFF=1 "${two_stage[@]}"
 rkt_check "a pending example fails the run, partway or from the start, each named by file and line, saying which" \
   eval 'test "$rkt_status" = 1 && rkt_says "full check: FAILED" && rkt_not_says "full check: failed test" \
@@ -131,22 +125,20 @@ rkt_check "with neither, the run passes, and in one process names its examples t
     && rkt_says " s, spec/a_spec.cr:14 an example is put off partway" || { cat "$rkt_tmp/out" >&2; false; }'
 
 # exec keeps the process, so the spec's signal reaches two-stage itself. The
-# redirection hides only bash's own line that the signal ended it. rm is slow at
-# the run's folder, so a removal two-stage's KILL can reach is cut short every time.
-{ rkt_run "$app" env PATH="$rkt_root/test/fixtures/spec-split/slow-rm:$PATH" RKT_OWN_RM="$(type -P rm)" \
-    /bin/dash -c 'export STOP_PID=$$; exec "$@"' dash "${two_stage[@]}"; } 2>/dev/null
+# redirection hides only bash's own line that the signal ended it.
+{ rkt_run "$app" /bin/dash -c 'export STOP_PID=$$; exec "$@"' dash "${two_stage[@]}"; } 2>/dev/null
 rkt_check "a run stopped partway ends by the signal" eval 'test "$rkt_status" = 143 || { cat "$rkt_tmp/out" >&2; false; }'
 rkt_check "...naming the example that finished, the one that failed and the one still running, each by file and line" \
   eval 'rkt_says " s, spec/stop_spec.cr:4 a stop ends before it" \
     && rkt_says "full check: failed test spec/stop_spec.cr:7 a stop fails when told to" \
     && rkt_says "full check: still running " && rkt_says " s, spec/stop_spec.cr:11 a stop hangs when told to" \
     && ! grep -qE "still running [0-9.]+ s, specs-run$" "$rkt_tmp/out"'
-# What removes the run's folder holds the run's lock until it ends, so taking the
-# lock waits for it. Before the next run, which would remove a folder left.
+# Before the next run, which would remove a folder left. The run's jobs hold
+# its lock until they end, so taking the lock waits for them.
 # shellcheck source=SCRIPTDIR/../scripts/lock.sh
 (. "$rkt_root/scripts/lock.sh" && rk_lock "$app/build/.spec-split.lock" "spec run") 2>/dev/null
 left=("$rkt_tmp"/rks.*)
-rkt_check "...and no run folder left, though removing it outlasts that KILL" test ! -e "${left[0]}"
+rkt_check "...and no run folder left" test ! -e "${left[0]}"
 
 echo "spec-times.cr: by hand"
 

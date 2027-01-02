@@ -28,6 +28,25 @@ extension Command {
             }
         },
         Command(name: "two-stage-jobs") { arguments, world in TwoStage(asked: .init(), world: world).jobs(arguments) },
+        Command(name: "spec-split") { arguments, world in
+            Descriptors.standard()
+            guard let kit = arguments.first else { return 2 }
+            guard let asked = SpecSplit.read(Array(arguments.dropFirst())) else {
+                put(SpecSplit.usage + "\n", to: 2)
+                return 2
+            }
+            return SpecSplit(asked: asked, kit: kit, world: world).run()
+        },
+        Command(name: "spec-build") { arguments, world in SpecSplit.build(arguments, world) },
+        Command(name: "spec-shard") { arguments, world in SpecSplit.shard(arguments, world) },
+        Command(name: "spec-held") { arguments, world in SpecSplit.held(arguments, world) },
+        Command(name: "spec-clean") { arguments, _ in
+            guard arguments.count == 2 else { return 2 }
+            SpecSplit.remove(folder: arguments[0])
+            unlink(arguments[1])
+            return 0
+        },
+        Command(name: "lock-holder") { arguments, _ in SpecSplit.hold(arguments) },
         Command(name: "kit-check") { arguments, world in
             Descriptors.standard()
             return KitCheck.command(arguments, world)

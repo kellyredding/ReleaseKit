@@ -1,5 +1,5 @@
 #!/bin/bash
-# crystal build -o OUT FILE..., for test/lib/spec-split-setup.sh: notes its start,
+# crystal build -o OUT FILE..., for Tests/ReleaseToolsTests/SpecSplitTests: notes its start,
 # waits with RKT_BOTH until the build beside it has started, fails with
 # RKT_CRYSTAL_FAILS, then makes OUT, with OUT.files beside it holding its folder and
 # FILE...: a link to RKT_STANDIN where that is set, and otherwise a file no one runs, for

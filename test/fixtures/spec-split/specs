@@ -1,6 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC1091,SC2153,SC2154 # nested, found as it runs, sets nested
-# The spec program, for test/lib/spec-split-setup.sh, which the stand-in crystal leaves
+# The spec program, for Tests/ReleaseToolsTests/SpecSplitTests, which the stand-in crystal leaves
 # its folder and spec files beside: as with Crystal, --location finds an example only
 # from a folder named the same. An example is each line holding `it "NAME"`, at its
 # FILE:LINE, and `# times=K` makes K of them there, as a loop does; each took 0.25 s, by

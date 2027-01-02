@@ -39,11 +39,11 @@ class KitTestCase: ToolsTestCase {
     }
 
     /// A script of the case's, started in a session of its own: its output in NAME.out, errors in NAME.err.
-    func start(_ words: [String], name: String = "run", _ more: [String: String] = [:]) throws -> pid_t {
+    func start(_ words: [String], name: String = "run", in at: String? = nil, _ more: [String: String] = [:]) throws -> pid_t {
         let out = open("\(folder)/\(name).out", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
         let err = open("\(folder)/\(name).err", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
         defer { close(out); close(err) }
-        switch Spawn.start(words, environment: try environment(more), in: folder, place: .session, also: [(out, 1), (err, 2)]) {
+        switch Spawn.start(words, environment: try environment(more), in: at ?? folder, place: .session, also: [(out, 1), (err, 2)]) {
         case .failure(let failure): throw Refusal(failure.words)
         case .success(let pid):
             if case .there(let process) = System.real.one(pid) { noted.append(process) }

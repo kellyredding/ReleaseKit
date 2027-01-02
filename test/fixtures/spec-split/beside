@@ -1,5 +1,5 @@
 #!/bin/bash
-# make dev, for test/lib/spec-split-setup.sh: the app's own program, built beside the
+# make dev, for Tests/ReleaseToolsTests/SpecSplitTests: the app's own program, built beside the
 # specs, waiting with RKT_BOTH until the spec build has started, then until it has
 # ended, so this ends last and the specs have it to wait for. With RKT_LEAVES it leaves
 # a process running, its pid and what left it in RKT_LEFT.

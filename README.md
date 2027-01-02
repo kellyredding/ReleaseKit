@@ -2678,6 +2678,9 @@ a build in `rk_build`.
   reaches a process that put itself in a group of its own, such as a build
   tool's daemon, or what a test tool keeps to clean up after a `KILL`: it ends
   when it chooses. How long a stop takes depends on how busy the machine is.
+  A job is called by its own status only if it had written it before the stop
+  began: any later, a 0 too, it is stopped, since a program may answer `TERM`
+  by ending well with its work unfinished.
   Something else may end the run first, as a landing tool does that kills the
   runner 5 seconds after asking its checks to stop: a job that ignores `TERM`,
   a nested run's too, may then be left running. An app whose jobs need longer to

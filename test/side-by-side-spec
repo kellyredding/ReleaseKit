@@ -67,6 +67,26 @@ rkt_has_lines() { [ "$(wc -l <"$1" | tr -d ' ')" -ge "$2" ]; }
 # runs traced.
 [ -z "${RKT_FD9:-}" ] || exec 9>>"$RKT_FD9"
 [ -z "${RKT_XTRACE:-}" ] || set -x
+# With RKT_HELD, a job's name: that job's shell, its status written, becomes a
+# sleep that only a signal ends. rkt_release lets the job end and waits for that,
+# at RKT_HELD_AT: as the runner's stop starts, or at its first TERM.
+if [ -n "${RKT_HELD:-}" ]; then
+  exit() {
+    if [ "${FUNCNAME[1]-}" != rk_sbs_run ] || [ "${rk_sbs_groups##*/}" != "$RKT_HELD.groups" ]; then builtin exit "$@"; fi
+    rkt_record "$RKT_CASE/pids" "$(exec /bin/dash -c 'echo "$PPID"')"
+    : >"$RKT_CASE/held"
+    exec /bin/sleep 300
+  }
+  rkt_release() {
+    [ ! -e "$RKT_CASE/release" ] || return 0
+    : >"$RKT_CASE/release"
+    rkt_await "the held job" test -e "$RKT_CASE/held"
+  }
+  case "$RKT_HELD_AT" in
+    start) eval "rkt_$(declare -f rk_sbs_stop)"; rk_sbs_stop() { rkt_release; rkt_rk_sbs_stop; } ;;
+    term) kill() { [ "$1" != -TERM ] || rkt_release; builtin kill "$@"; } ;;
+  esac
+fi
 # With RKT_EVENTS, each TERM and KILL to a group is noted in that file, by the
 # log folder of the run that sends it, and the clock stands still: SECONDS, once
 # unset, is a variable like any other, so a stop's wait ends by its count alone.
@@ -722,6 +742,63 @@ false'
     eval 'test "$rkt_status" = 143 && rkt_says "bad FAILED" && rkt_await none_alive'
   rkt_check "$v, TERM during a failure's stop: the stop begun again, then each job killed by the outermost run" \
     stop_went 3 again
+
+  # --- A job that ends as the stop comes ----------------------------------------
+  # Each time the job "held" is between writing its status and exiting when the
+  # stop's TERM reaches it, so the wait for it says 143 whatever it wrote.
+  # Usage: held_job STATUS: it, started, ending with STATUS once released.
+  held_job() {
+    job held ': >"$RKT_CASE/started"
+rkt_await "the stop" test -e "$RKT_CASE/release"
+exit '"$1"
+  }
+  # WHEN|STATUS|how its line reads|what RK_FAILED and RK_STOPPED then hold.
+  # shellcheck disable=SC2034 # the checks' eval strings read them
+  for held in "start|0|passed in [0-9]* s|bad stopped=" "start|3|FAILED in [0-9]* s (exit 3)|bad held stopped=" \
+    "term|0|stopped after [0-9]* s|bad stopped=held" "term|143|stopped after [0-9]* s|bad stopped=held"; do
+    IFS='|' read -r when status line named <<<"$held"
+    sbs_case "held-$when-$status"
+    held_job "$status"
+    job bad 'rkt_await "the held job to start" test -e "$RKT_CASE/started"
+exit 4'
+    RKT_HELD=held RKT_HELD_AT="$when" RK_SIDE_BY_SIDE_GRACE=60 sbs_run --stop-on-failure "$RKT_CASE/logs" bad held
+    case "$when" in start) when="before the stop" ;; *) when="after its TERM" ;; esac
+    rkt_check "$v, a job that wrote $status $when, then got the signal: called by that" \
+      eval 'grep -qx "    held $line" "$rkt_tmp/out" && result_is "status=1 failed=$named" && test -e "$RKT_CASE/held"'
+    rkt_check "$v, a job that wrote $status $when: nothing of it left" rkt_await none_alive
+  done
+  # An interrupt says the same of each: which it stopped.
+  for held in "start|3|Interrupted." "term|0|Interrupted: stopped held." "term|143|Interrupted: stopped held."; do
+    IFS='|' read -r when status line <<<"$held"
+    sbs_case "held-interrupt-$when-$status"
+    held_job "$status"
+    rkt_status=0
+    set -m
+    RKT_HELD=held RKT_HELD_AT="$when" RK_SIDE_BY_SIDE_GRACE=60 TMPDIR="$RKT_CASE/tmp" \
+      "$shell" "$rkt_tmp/driver" "$RKT_CASE/logs" held >"$rkt_tmp/out" 2>"$rkt_tmp/err" &
+    driver=$!
+    set +m
+    rkt_check "$v, an interrupt as a job ends: it started before it" rkt_await test -e "$RKT_CASE/started"
+    rkt_signal TERM "$driver"
+    wait "$driver" || rkt_status=$?
+    echo "$driver" >>"$RKT_CASE/pids"
+    case "$when" in start) when="before the stop" ;; *) when="after its TERM" ;; esac
+    rkt_check "$v, interrupted, its job having written $status $when: says what it stopped" \
+      eval 'test "$rkt_status" = 143 && test -e "$RKT_CASE/held" && rkt_says "$line Logs: $RKT_CASE/logs" && rkt_await none_alive'
+  done
+  # With no job held: one whose program answers TERM by exiting 0, under a caller
+  # that ignores TERM, so the job's shell outlives it too and writes that 0.
+  sbs_case ends-well
+  job well 'exec /usr/bin/perl -e '\''$SIG{TERM} = sub { exit 0 }; open my $f, ">", "$ENV{RKT_CASE}/started"; close $f;
+  sleep 300'\'''
+  job bad 'rkt_await "the job that ends well to start" test -e "$RKT_CASE/started"
+exit 4'
+  rkt_status=0
+  (trap '' TERM; RK_SIDE_BY_SIDE_GRACE=60 TMPDIR="$RKT_CASE/tmp" exec "$shell" "$rkt_tmp/driver" \
+    --stop-on-failure "$RKT_CASE/logs" bad well) >"$rkt_tmp/out" 2>"$rkt_tmp/err" || rkt_status=$?
+  rkt_check "$v, a job that writes 0 because the stop's TERM ended it: stopped, not passed" \
+    eval 'grep -qx "    well stopped after [0-9]* s" "$rkt_tmp/out" && result_is "status=1 failed=bad stopped=well" \
+      && [[ "$(<"$RKT_CASE/logs/well.status")" == "0 "* ]]'
 
   # --- An interrupt -------------------------------------------------------------
   # INT to the caller's process group, as Ctrl-C sends it, and TERM to the

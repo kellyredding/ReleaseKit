@@ -24,7 +24,7 @@ rk_side_by_side() {
   local rk_sbs_pending rk_sbs_stopping=false rk_sbs_traps rk_sbs_monitor=false
   local rk_sbs_grace rk_sbs_started rk_sbs_pids=() rk_sbs_ignored=false
   local rk_sbs_interrupted="" rk_sbs_forking=false rk_sbs_quiet=false
-  local rk_sbs_left rk_sbs_reaped="" rk_sbs_old
+  local rk_sbs_left rk_sbs_reaped="" rk_sbs_old rk_sbs_told=false rk_sbs_ran=()
   if [ "${1:-}" = --stop-on-failure ]; then
     rk_sbs_stop_on_failure=true
     shift
@@ -254,10 +254,9 @@ rk_sbs_await() {
 # Usage: rk_sbs_end INDEX STOPPING [STATUS]. Reaps the job at INDEX, or takes
 # STATUS for it when rk_sbs_await's wait reaped it already, so no job is
 # waited for twice; prints how it ended, and sets rk_sbs_how to passed, failed
-# or stopped. With STOPPING true, a job that wrote no status was ended by the
-# stop, not by itself.
+# or stopped. With STOPPING true, rk_sbs_stopped says whether the stop ended it.
 rk_sbs_end() {
-  local rk_sbs_status=0 rk_sbs_seconds rk_sbs_job="${rk_sbs_names[$1]}"
+  local rk_sbs_status=0 rk_sbs_seconds="" rk_sbs_said="" rk_sbs_job="${rk_sbs_names[$1]}"
   if [ -n "${3:-}" ]; then
     rk_sbs_status=$3
   else
@@ -266,14 +265,16 @@ rk_sbs_end() {
   [ -z "$rk_sbs_interrupted" ] || return 0
   rk_sbs_note - "${rk_sbs_pids[$1]}"
   rk_sbs_pids[$1]=""
-  if [ -f "$rk_sbs_logdir/$rk_sbs_job.status" ]; then
-    read -r _ rk_sbs_seconds <"$rk_sbs_logdir/$rk_sbs_job.status" || rk_sbs_seconds=""
-  elif $2; then
+  if $2 && rk_sbs_stopped "$1"; then
     rk_sbs_how=stopped
     echo "    $rk_sbs_job stopped after $((SECONDS - rk_sbs_started)) s"
     return 0
   fi
-  [ -n "${rk_sbs_seconds:-}" ] || rk_sbs_seconds=$((SECONDS - rk_sbs_started))
+  [ ! -s "$rk_sbs_logdir/$rk_sbs_job.status" ] \
+    || read -r rk_sbs_said rk_sbs_seconds <"$rk_sbs_logdir/$rk_sbs_job.status" || true
+  # What the job wrote, not what ended its shell once it had.
+  rk_sbs_status="${rk_sbs_said:-$rk_sbs_status}"
+  [ -n "$rk_sbs_seconds" ] || rk_sbs_seconds=$((SECONDS - rk_sbs_started))
   if [ "$rk_sbs_status" = 0 ]; then
     rk_sbs_how=passed
     echo "    $rk_sbs_job passed in $rk_sbs_seconds s"
@@ -282,6 +283,11 @@ rk_sbs_end() {
     echo "    $rk_sbs_job FAILED in $rk_sbs_seconds s (exit $rk_sbs_status)"
   fi
 }
+
+# Whether the stop ended the job at INDEX: its own status counts only if it was
+# written before the stop began. A later 0 doesn't either, as a program may
+# answer TERM by ending well with its work unfinished. Usage: rk_sbs_stopped INDEX
+rk_sbs_stopped() { [ -z "${rk_sbs_ran[$1]-}" ]; }
 
 # Usage: rk_sbs_note +|- GROUP: tells each run this one is nested in, by the
 # file that run keeps for its job (RK_SIDE_BY_SIDE_GROUPS, one a line), that
@@ -323,7 +329,15 @@ rk_sbs_nested() {
 # stand-in sleep that returns at once still ends the wait. A job that ended has
 # no pid left here.
 rk_sbs_stop() {
-  local rk_sbs_pid rk_sbs_alive rk_sbs_polls=0 rk_sbs_until rk_sbs_under IFS=$' \t\n'
+  local rk_sbs_pid rk_sbs_alive rk_sbs_polls=0 rk_sbs_until rk_sbs_under rk_sbs_i IFS=$' \t\n'
+  # Which jobs had written their status before any was told to stop: noted by
+  # the first stop alone, should an interrupt begin another.
+  if ! $rk_sbs_told; then
+    rk_sbs_told=true
+    for rk_sbs_i in ${rk_sbs_pids[@]+"${!rk_sbs_pids[@]}"}; do
+      [ ! -s "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || rk_sbs_ran[rk_sbs_i]=1
+    done
+  fi
   rk_sbs_until=$((SECONDS + rk_sbs_grace))
   for rk_sbs_pid in ${rk_sbs_pids[@]+"${rk_sbs_pids[@]}"}; do
     [ -z "$rk_sbs_pid" ] || kill -TERM -- "-$rk_sbs_pid" 2>/dev/null || true
@@ -372,7 +386,7 @@ rk_sbs_interrupt() {
     wait "${rk_sbs_pids[$rk_sbs_i]}" || true
     rk_sbs_note - "${rk_sbs_pids[$rk_sbs_i]}"
     rk_sbs_pids[rk_sbs_i]=""
-    [ -f "$rk_sbs_logdir/${rk_sbs_names[$rk_sbs_i]}.status" ] || RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}")
+    ! rk_sbs_stopped "$rk_sbs_i" || RK_STOPPED+=("${rk_sbs_names[$rk_sbs_i]}")
   done
   echo ""
   if [ "${#RK_STOPPED[@]}" -gt 0 ]; then

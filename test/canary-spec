@@ -108,7 +108,7 @@ EOF
 fi
 
 if [ -z "${RKT_PART:-}" ]; then
-  rkt_parts "$here/canary-spec" real unknown answers limits signals
+  rkt_parts "$here/canary-spec" real unknown answers limits signals numbers
   rkt_done canary-spec
   exit
 fi
@@ -474,6 +474,37 @@ rkt_check "stopped as its folder is made: no pass, nothing left under TMPDIR" ev
 stand_ins
 rkt_run "$app" against TMPDIR="$rkt_tmp/none-there" /bin/bash "$canary"
 rkt_check "no temp folder to be had: no pass" eval 'test "$rkt_status" != 0 && rkt_not_says "shape: fixed"'
+}
+
+part_numbers() {
+echo "releasekit-canary: the numbers its limit signals"
+
+# The limiter's own stop, over made-up rows of ps, 4242 standing for its command:
+# what it would signal is written down. It never runs with a kill left in it.
+cat >"$rkt_tmp/stop.pl" <<'EOF'
+use strict;
+use warnings;
+my ($file, @rows) = @ARGV;
+open my $in, '<', $file or die;
+my ($stop) = join('', <$in>) =~ /^(sub stop_all \{\n.*?^\}\n)/ms or die "no stop_all\n";
+$stop =~ s/\bkill\b/asked/g;
+$stop =~ s/`ps [^`]*`/rows()/ or die "it asks no ps\n";
+die "a kill is left\n" if $stop =~ /kill|syscall|system|exec|`/i;
+sub rows { return map { "$_\n" } @rows }
+sub asked { my $signal = shift; print join(' ', $signal, sort @_), "\n" }
+my ($pid, @stops, $tells, %seen) = (4242);
+eval "$stop; 1" or die $@;
+stop_all('INT');
+EOF
+started_at="Mon Jan  1 00:00:00 2001"
+# Usage: would_signal ROW...: what it would signal, a line for each time.
+would_signal() { /usr/bin/perl "$rkt_tmp/stop.pl" "$canary" "4242 1 $started_at" "$@" 2>&1; }
+rkt_check "a child, and that one's: signalled, after the command's group" \
+  test "$(would_signal "4300 4242 $started_at" "4301 4300 $started_at")" = $'INT -4242\nINT 4242 4300 4301'
+for number in 1 0 01 012 "" word -1 +5 5x 4294967295 4294967296 4294967297; do
+  rkt_check "\"$number\" given as a child's number: never signalled, and the child beside it is" \
+    test "$(would_signal "$number 4242 $started_at" "4300 4242 $started_at")" = $'INT -4242\nINT 4242 4300'
+done
 }
 
 "part_$RKT_PART"

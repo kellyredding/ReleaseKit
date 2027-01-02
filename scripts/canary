@@ -62,6 +62,9 @@ sub stop_all {
     $SIG{$_} = $tells for @stops;
     for (@running) {
         my ($child, $parent, $start) = split ' ', $_, 3;
+        # Only a plain number above 1 is ever signalled: 0 is this group, and
+        # -1, which one past nine digits can come to, is every process there is.
+        next if ($child // '') !~ /^(?!1\z)[1-9][0-9]{0,8}\z/;
         push @{ $children{$parent} }, $child;
         $started{$child} = $start;
     }

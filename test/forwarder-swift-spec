@@ -7,9 +7,13 @@
 # doesn't look at, the cases both fronts are held to
 # (lib/forwarder-front-cases.sh): what the app printed before it hands over, how
 # its own checks and ReleaseKit's exit together, and a bash that won't start. Last,
-# a program built with ReleaseUpdate from the same copy, offline too.
+# a program built with ReleaseUpdate from the same copy, offline too. The two
+# builds are made once for all they are made from (lib/kept-build.sh), with what
+# they were seen to do, and the checks read that.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The vendoring is a fork's (lib/vendor-in-fork.sh), which /bin/bash alone can make.
+[ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-forwarder-swift-spec.XXXXXX")"
 rkt_tmp="$(cd -P "$rkt_tmp" && pwd -P)"
 trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
@@ -19,11 +23,22 @@ trap 'rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 . "$here/lib/vendor-setup.sh"
 # shellcheck source=SCRIPTDIR/lib/forwarder-front-cases.sh
 . "$here/lib/forwarder-front-cases.sh"
+# shellcheck source=SCRIPTDIR/lib/kept-build.sh
+. "$here/lib/kept-build.sh"
 
 echo "ReleaseForward: an app built with it, from vendor/ReleaseKit"
 
 app="$rkt_tmp/app"
-vendored_app "$app"
+# In a shell of its own, which takes the file tools' functions with it.
+(
+  # shellcheck source=SCRIPTDIR/lib/vendor-in-fork.sh
+  . "$here/lib/vendor-in-fork.sh"
+  rkt_vendor_start
+  rkt_fresh_app "$app"
+  rkt_vendor "$app" v0.0.0
+  [ "$rkt_status" = 0 ] || printf '%s\n' "$(<"$rkt_tmp/out")" >&2
+  exit "$rkt_status"
+)
 mkdir -p "$app/tool/Sources/example-tool"
 cp "$here/fixtures/forwarder/forward.swift" "$app/tool/Sources/example-tool/main.swift"
 cat >"$app/tool/Package.swift" <<'EOF'
@@ -41,14 +56,37 @@ let package = Package(
 )
 EOF
 build="$rkt_tmp/build"
-rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build"
+# The two programs, and what their builds were seen to do.
+made="$rkt_tmp/made"
+# Sets rkt_kept to the name of the two builds of what is there now, with the
+# compiler $swift_said names.
+named() {
+  rkt_kept_name forwarder-swift "$swift_said" "$app/vendor/ReleaseKit" Package.swift Sources \
+    -- test/forwarder-swift-spec test/fixtures/forwarder/forward.swift test/lib/vendor-setup.sh bin/clean-env
+}
+built=true
+if swift_said="$(xcrun swift --version 2>&1 && echo .)" && named && rkt_cache_take "$rkt_kept" "$made"; then
+  built=false
+  echo "  (both builds kept from a run with these very inputs)"
+else
+  mkdir -p "$made"
+  rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build"
+  echo "$rkt_status" >"$made/first-status"
+  [ "$rkt_status" = 0 ] || cat "$rkt_tmp/out" >&2
+  # A build that failed may have made no folder: its checks say so, not find.
+  mkdir -p "$build"
+  find "$build" -name "ReleaseForward*" -print -quit >"$made/first-forward"
+  find "$build" -name "ReleaseUpdate*" -print -quit >"$made/first-update"
+  [ ! -e "$app/tool/Package.resolved" ] || echo locked >"$made/first-lock"
+  [ "$rkt_status" != 0 ] || cp "$build/release/example-tool" "$made/example-tool"
+fi
 rkt_check "a program depending on vendor/ReleaseKit by path builds with the network out of reach" \
-  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+  test "$(<"$made/first-status")" = 0
 rkt_check "...with nothing of ReleaseUpdate's in its build" \
-  eval 'test -n "$(find "$build" -name "ReleaseForward*" -print -quit)" && test -z "$(find "$build" -name "ReleaseUpdate*" -print -quit)"'
-rkt_check "...and no lock file for it" test ! -e "$app/tool/Package.resolved"
+  eval 'test -s "$made/first-forward" && test -f "$made/first-update" && test ! -s "$made/first-update"'
+rkt_check "...and no lock file for it" test ! -e "$made/first-lock"
 
-program="$build/release/example-tool"
+program="$made/example-tool"
 mkdir -p "$rkt_tmp/tmp"
 rkt_run "$app" env TMPDIR="$rkt_tmp/tmp" RK_SANDBOX=1 vendor/ReleaseKit/test/forwarder \
   --app "Example Tool" --doctor "$program"
@@ -95,16 +133,39 @@ EOF
 rkt_run "$app" offline "$rkt_root/bin/clean-env" /bin/dash -c 'echo "$https_proxy $HTTPS_PROXY $ALL_PROXY"'
 rkt_check "the network is out of reach behind clean-env too" \
   test "$(<"$rkt_tmp/out")" = "http://127.0.0.1:9 http://127.0.0.1:9 http://127.0.0.1:9"
-rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build" --product example-update
+if $built; then
+  rkt_run "$app" offline "$rkt_root/bin/clean-env" swift build -c release --package-path tool --scratch-path "$build" --product example-update
+  echo "$rkt_status" >"$made/second-status"
+  [ "$rkt_status" = 0 ] || cat "$rkt_tmp/out" >&2
+  { find "$build/checkouts" "$build/repositories" -mindepth 1 2>/dev/null || true; } >"$made/second-fetched"
+  [ ! -e "$app/tool/Package.resolved" ] || echo locked >"$made/second-lock"
+  [ "$rkt_status" != 0 ] || cp "$build/release/example-update" "$made/example-update"
+fi
 rkt_check "a program depending on ReleaseUpdate by path builds with the network out of reach" \
-  eval 'test "$rkt_status" = 0 || { cat "$rkt_tmp/out" >&2; false; }'
+  test "$(<"$made/second-status")" = 0
 rkt_check "...fetching nothing: its build folder's checkouts and repositories are empty" \
-  test -z "$(find "$build/checkouts" "$build/repositories" -mindepth 1 2>/dev/null)"
-rkt_check "...and pinning nothing by URL" test ! -e "$app/tool/Package.resolved"
-rkt_run "$app" "$build/release/example-update" help
+  eval 'test -f "$made/second-fetched" && test ! -s "$made/second-fetched"'
+rkt_check "...and pinning nothing by URL" test ! -e "$made/second-lock"
+rkt_run "$app" "$made/example-update" help
 rkt_check "what it built is the update command" \
   eval 'test "$rkt_status" = 0 && rkt_says "sample-tool update - Install the latest sample-tool, or your local changes"'
 rkt_run "$app" vendor/ReleaseKit/bin/check
 rkt_check "both built, and nothing written into vendor/ReleaseKit: bin/check passes" test "$rkt_status" = 0
+
+echo "ReleaseForward and ReleaseUpdate: the builds kept between runs"
+# Whether what is there now is another build than the one named WAS, one no run
+# has kept. Usage: built_again WAS
+built_again() { named && [ "$rkt_kept" != "$1" ] && [ ! -e "$rkt_cache/$rkt_kept.tar" ]; }
+named
+was="$rkt_kept"
+source="$app/vendor/ReleaseKit/Sources/ReleaseForward/Forwarder.swift"
+cp "$source" "$rkt_tmp/source-was"
+echo "// changed" >>"$source"
+rkt_check "a changed source builds again" built_again "$was"
+mv "$rkt_tmp/source-was" "$source"
+MACOSX_DEPLOYMENT_TARGET=13.0 rkt_check "a changed setting builds again" built_again "$was"
+rkt_kept="$was"
+
+rkt_kept_done "$built" "$made"
 
 rkt_done forwarder-swift-spec

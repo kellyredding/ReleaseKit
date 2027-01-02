@@ -1277,8 +1277,9 @@ says how in its README commit.
   anyway, so nothing is kept between runs. A call of `swift build` starts some
   thirty programs even with nothing to do, MEASURED (Xcode 27.3, Swift 6.4.4), so the
   packaging that `update --local` runs takes the slices the first one built.
-  `forwarder-swift-spec` builds the same source offline every run too, after
-  `ReleaseForward`'s and in the same folder, which had nothing of it until then.
+  `forwarder-swift-spec` builds the same source offline too, after `ReleaseForward`'s
+  and in the same folder, which had nothing of it until then, and keeps both builds
+  between runs (above).
 - `bin/clean-env` starts with `#!/bin/bash -p`, and refuses to run without
   it: MEASURED (`/bin/bash` 3.2), a bash script loads `BASH_ENV`'s file before
   its first line, so one that changes `PATH` would change what the build is

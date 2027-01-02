@@ -205,6 +205,11 @@ final class FullCheckTests: KitTestCase {
         try refused("RK_MORE_GATES is below the include of releasekit.mk", ["make", "-n", "full-check"])
         lines = ["RK_TESTS_check = t1"]
         try refused("RK_MORE_GATES is set outside the Makefile", ["make", "-n", "check"], ["RK_MORE_GATES": "server-test"])
+        // README's lines for the sweep and the canaries, taken as they are.
+        let readme = try String(contentsOfFile: "\(Self.root)/README.md", encoding: .utf8), section = try XCTUnwrap(readme.components(separatedBy: "\n### Code Swift miscompiles\n").last)
+        lines = try XCTUnwrap(section.components(separatedBy: "```make\n").dropFirst().first?.components(separatedBy: "\n```").first).components(separatedBy: "\n")
+        XCTAssertEqual(try asks(["make", "-n", "check"]), 0, said)
+        self.line("--tests 'releasekit-sweep releasekit-canary'")
         lines = []
         XCTAssertEqual(try asks(["make", "-s", "releasekit-gate-lists"]), 0, said)
         XCTAssertEqual(read("run.out"), "\nthat is all\n")

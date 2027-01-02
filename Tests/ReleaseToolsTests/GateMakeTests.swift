@@ -179,6 +179,18 @@ final class GateMakeTests: KitTestCase {
         XCTAssertTrue(narrowed.err.contains("gate ran, but RK_SWEEP_FOLDERS was set in its environment, so it wasn't recorded\n"), narrowed.err)
         try app.put("more.mk", "include Makefile", "RK_SWEEP_FOLDERS = Sources")
         XCTAssertFalse(try make("-f", "more.mk", "releasekit-sweep", with: ["RK_SWEEP_FOLDERS": "Other"]).err.contains(none))
+        // Nor is it swept by a make inside a make, where none names it.
+        try app.put("nested.mk", "include Makefile", "nested-sweep: ; @$(MAKE) releasekit-sweep")
+        XCTAssertTrue(try make("-f", "nested.mk", "nested-sweep", with: ["RK_SWEEP_FOLDERS": "Sources"]).err.contains(none))
+        // Named among RK_GATE_VARIABLES too, it is said once; and one the Makefile exports reaches a make inside.
+        let makefile = try String(contentsOfFile: "\(app.root)/Makefile", encoding: .utf8)
+        try app.put("Makefile", makefile, "RK_GATE_VARIABLES += RK_SWEEP_FOLDERS", "export RK_SWEEP_FOLDERS ?= Sources", "nested-sweep: ; @$(MAKE) releasekit-sweep")
+        try app.git("add", "-A")
+        try app.git("commit", "-qm", "chore: names it and sets it")
+        let named = try make("gate", with: ["RK_SWEEP_FOLDERS": "Sources"])
+        XCTAssertTrue(named.err.contains("gate ran, but RK_SWEEP_FOLDERS was set in its environment, so it wasn't recorded\n"), named.err)
+        let inside = try make("nested-sweep")
+        XCTAssertTrue(inside.err.contains("sweep: ") && !inside.err.contains(none), inside.err)
     }
 
     /// An app's landing script's one line, and the script going on after it.

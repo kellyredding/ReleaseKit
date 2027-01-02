@@ -214,5 +214,39 @@ final class DevicePushTests: KitTestCase {
         XCTAssertTrue(twice.status == 2 && twice.err.hasPrefix("push: RK_TOOL is 'other' in the app's settings but 'example-tool' in install.app.sh"), twice.err)
         XCTAssertEqual(try push("x", with: ["CERT": ""]).err, "push: no release key is pinned: set RK_DEVICE_CERT_SHA256 (or RK_KEYSTORE_CERT_SHA256), or none for a build no release key signs\npush: takes no arguments without rk_device_connect, not: x\n")
         XCTAssertFalse(exists("calls"), "nothing was asked of the device")
+        // A name of the build's own, and the app's is never set from it.
+        let own = try push(with: ["RK_DEVICE_DISPLAY_NAME": "Example Client"])
+        XCTAssertTrue(own.status == 0 && own.out.contains("== building Example Client: there is none yet\n") && own.out.contains("== opened Example Client on Model\n") && own.out.hasSuffix(after), own.out + own.err)
+        try write("\(folder)/other/install.app.sh", "RK_DISPLAY_NAME='Example Other Name'")
+        XCTAssertTrue(try push(with: ["RK_ROOT": "\(folder)/other"]).out.contains("== opened Example Other Name on Model\n"), "RK_ROOT's install.app.sh wins")
+
+        // A checkout behind origin's: refused before the device is looked for, or anything built.
+        let origin = try Repo("\(folder)/origin", home: "\(folder)/git home")
+        try origin.put("a", "one")
+        try origin.git("add", "-A")
+        try origin.git("commit", "-qm", "chore: one")
+        let checkout = try Repo(app, home: "\(folder)/git home")
+        try checkout.git("remote", "add", "origin", origin.root)
+        try checkout.git("fetch", "-q", "origin")
+        try checkout.git("reset", "-q", "origin/main")
+        try origin.put("a", "two")
+        try origin.git("commit", "-qam", "chore: two")
+        unlink("\(folder)/calls")
+        // make marks all it runs a test; with HOME the account's own, which the case's stands in for, a push is no
+        // test's.
+        let own_home = ["RK_REAL_HOME": folder, "GIT_CONFIG_NOSYSTEM": "1"]
+        let old = try push(with: own_home)
+        XCTAssertTrue(old.status == 1 && old.out == after && old.err.hasPrefix("push: this checkout is 1 commit behind origin's main, so this would build old code; nothing was built."), old.out + old.err)
+        XCTAssertFalse(exists("calls") || FileManager.default.fileExists(atPath: "\(app)/out.apk"))
+
+        // A Ctrl-C while origin is asked ends git, in a session of its own, and all it started.
+        let git = try write("\(folder)/hung/git", "#!/bin/bash", "case \"$*\" in *symbolic-ref*) echo refs/heads/main ;; *\" fetch \"*) sleep 60 & echo $! >>\"$R/pids\"; echo $$ >>\"$R/pids\"; wait ;; esac")
+        chmod(git, 0o755)
+        let pid = try start(["\(app)/push"], own_home.merging(["PATH": "\(folder)/hung:\(folder)/stand:\(Repo.path)", "RK_PROGRAM_STORE": try store(root: "\(app)/vendor/ReleaseKit")]) { $1 })
+        waitFor("pids", 2)
+        kill(-pid, SIGINT)
+        XCTAssertNotEqual(wait(pid, seconds: 20), 0)
+        noneAlive(2)
+        XCTAssertFalse(exists("calls"), "and the device is never looked for")
     }
 }

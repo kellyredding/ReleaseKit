@@ -54,6 +54,9 @@ final class ReadmeTests: ToolsTestCase {
         for words in ["`Lint/rule-tests/`,", "counts as one of them, named or not", "\n| `RK_SWEEP_FOLDERS` |", "`Lint/rules/`", "`Lint/Canary/`", "It exits 0 when each is fixed or affected", "\nRK_SWEEP_FOLDERS = ",
                       "RK_TOOLS=\"ast-grep\"   # with any other tools it names\nRK_PACKAGE_GATES=\"releasekit-sweep releasekit-canary\""] { XCTAssertTrue(readme.contains(words), words) }
         XCTAssertFalse(readme.contains("without the rules"))
+        let maintaining = try String(contentsOfFile: "\(Self.root)/MAINTAINING.md", encoding: .utf8).split { $0.isWhitespace }.joined(separator: " ")
+        XCTAssertTrue(maintaining.contains("An app that names none is still asked about `RK_SWEEP_FOLDERS`"))
+        XCTAssertFalse(maintaining.contains("records as 0.7.0 did"))
     }
 
     func testTheChecksKinds() throws {

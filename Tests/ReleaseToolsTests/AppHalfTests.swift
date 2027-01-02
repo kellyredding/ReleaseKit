@@ -186,7 +186,7 @@ final class AppHalfTests: ToolsTestCase {
     func testASignal() throws {
         let hook = """
         rk_it() { RK_KEY=kept; echo ready >"$PWD/ready"; sleep 30; echo "went on"; }
-        rk_after_it() { sleep 0.2; echo "after: $RK_KEY"; }
+        rk_after_it() { echo >"$PWD/cleaning"; sleep 0.2; echo "after: $RK_KEY"; }
         rk_program() { rk_program_at="\(Self.program)"; }
         """
         for bash in Self.shells {
@@ -220,6 +220,11 @@ final class AppHalfTests: ToolsTestCase {
                 case "program": kill(program, number); kill(sleep, SIGKILL)
                 default: kill(shell, number); kill(sleep, SIGKILL)
                 }
+                // Told again while it cleans up, the program still does all of it.
+                if whom == "program" {
+                    for _ in 0..<400 where !FileManager.default.fileExists(atPath: "\(folder)/cleaning") { usleep(5_000) }
+                    kill(program, number)
+                }
                 var status: Int32 = 0, waited = 0
                 while waitpid(shell, &status, WNOHANG) == 0 {
                     usleep(20_000)
@@ -230,7 +235,7 @@ final class AppHalfTests: ToolsTestCase {
                 // Now and then bash 3.2 ends with the signal's status, and not by it.
                 XCTAssertTrue(status & 0x7F == number || (bash == "/bin/bash" && status >> 8 == 128 + number), "\(bash) \(number) \(whom) \(status): \(said)")
                 XCTAssertTrue(said.hasSuffix("after: kept\n") && !said.contains("went on"), "\(bash) \(number) \(whom): \(said)")
-                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).sorted(), ["app", "out", "ready"], bash)
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).sorted(), ["app", "cleaning", "out", "ready"], bash)
             }
         }
     }

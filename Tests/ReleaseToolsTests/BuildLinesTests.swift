@@ -73,6 +73,8 @@ final class BuildLinesTests: KitTestCase {
         XCTAssertEqual(try listed(["t.sh": ["#!/bin/bash", "xcodebuild \\", "  -scheme Example \\", "  build", "bin/clean-env \\", "  EXAMPLE=1 \\", "  swift test", "bin/helper --quiet \\", "  swift test", "xcodebuild \\", "  -version"]]),
                        ["t.sh:2", "t.sh:7+", "t.sh:9"])
         XCTAssertEqual(try listed(["t.sh": ["swift \\\r", "  build\r"]]), ["t.sh:1"])
+        // Each is named by its tool, and what it is asked to do.
+        XCTAssertEqual(try look(["t.sh": ["#!/bin/bash", "xcodebuild \\", "  build", "bin/helper --quiet \\", "  swift test"]]).out, "t.sh:2: xcodebuild, with no clean-env\nt.sh:5: swift test, with no clean-env\n")
     }
 
     func testAScriptsVariables() throws {

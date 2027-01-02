@@ -73,6 +73,9 @@ final class SweepTests: KitTestCase {
         chmod("\(app.root)/Sources/App/Locked.swift", 0)
         let found = sweep("Sources")
         refused("sweep: ast-grep didn't read these with both rules (a file it can't open, one too big for it, or one in a folder named Canary, which the rules leave alone):\n    Sources/App/Big.swift\n    Sources/App/Locked.swift\n    Sources/Deep/Canary/More/Break.swift\n", found)
+        // A Canary folder that is itself named.
+        try app.put("Other/Canary/Only.swift", "let answer = 42")
+        refused("leave alone):\n    Other/Canary/Only.swift\n", sweep("Other/Canary"))
     }
 
     func testWhatGitListsNoFileOf() throws {
@@ -88,8 +91,8 @@ final class SweepTests: KitTestCase {
         XCTAssertEqual(sweep("One").err, nested)
         try app.put("Three/a.swift", "let a = 1")
         symlink("../Tests", "\(app.root)/Three/Shared")
-        for _ in 0..<2 {
-            XCTAssertEqual(sweep("Three").err, "sweep: Three/Shared is a link to a folder, whose files the sweep of Three can't list. Nothing was swept.\n")
+        for named in ["Three", "./Three/"] {
+            XCTAssertEqual(sweep(named).err, "sweep: Three/Shared is a link to a folder, whose files the sweep of \(named) can't list. Nothing was swept.\n")
             try app.git("add", "Three")
         }
     }
@@ -131,9 +134,10 @@ final class SweepTests: KitTestCase {
     func testTheRulesAndTheirTests() throws {
         for rule in ["task-closure-reassigned-var", "task-closure-tuple-await"] {
             let path = "\(kit)/Lint/rules/\(rule).yml", tests = "\(kit)/Lint/rule-tests/\(rule)-test.yml", was = try String(contentsOfFile: path, encoding: .utf8)
-            try write(path, was.replacingOccurrences(of: "kind: lambda_literal", with: "kind: for_statement"))
-            XCTAssertNotEqual(try String(contentsOfFile: path, encoding: .utf8), was + "\n")
-            XCTAssertEqual(sweep("Sources").status, 1, rule)
+            // One that no longer matches its shape.
+            XCTAssertTrue(was.contains("kind: control_transfer_statement"), rule)
+            try Data(was.replacingOccurrences(of: "kind: control_transfer_statement", with: "kind: comment").utf8).write(to: URL(fileURLWithPath: path))
+            refused("sweep: this ast-grep doesn't find the shape \(rule) refuses", sweep("Sources"))
             unlink(path)
             refused("Lint/rules/\(rule).yml is missing. Nothing was swept.", sweep("Sources"))
             try write(path, was)
@@ -147,6 +151,15 @@ final class SweepTests: KitTestCase {
         XCTAssertTrue(was.contains(ignore), was)
         try write(path, was.replacingOccurrences(of: ignore, with: "\(ignore)\n  - \"**/App/**\""))
         refused("    Sources/App/Main.swift\n", sweep("Sources"))
+        try write(path, was)
+        // The kinds a task's other forms match by, renamed: its sample is still found, and its tests refuse it.
+        let reassigned = "\(kit)/Lint/rules/task-closure-reassigned-var.yml", whole = try String(contentsOfFile: reassigned, encoding: .utf8)
+        let renamed = whole.components(separatedBy: "\n").map { line in
+            ["call_suffix", "value_argument", "constructor_suffix"].first { line.hasSuffix("kind: \($0)") }.map { "\(line.dropLast($0.count))comment" } ?? line
+        }.joined(separator: "\n")
+        XCTAssertNotEqual(renamed, whole)
+        try Data(renamed.utf8).write(to: URL(fileURLWithPath: reassigned))
+        refused("sweep: the rules don't pass their own tests", sweep("Sources"))
     }
 
     func testAstGrepAmongTheAppsTools() {
@@ -173,6 +186,9 @@ final class SweepTests: KitTestCase {
         let pid = try start(["\(Self.root)/scripts/sweep", Self.root], environment)
         XCTAssertEqual(wait(pid), 0, read("run.err"))
         XCTAssertTrue(read("run.out").hasSuffix("hold neither shape Swift miscompiles at -O\n"))
+        // No folder to be had for its samples: no pass.
+        XCTAssertNotEqual(wait(try start(["\(Self.root)/scripts/sweep", "\(app.root)/Sources"], environment.merging(["TMPDIR": "\(folder)/none-there"]) { $1 })), 0)
+        XCTAssertFalse(read("run.out").contains("hold neither"), read("run.out"))
         try write("\(folder)/slow/ast-grep", "#!/bin/bash", "echo $$ >>\"$R/pids\"", "exec sleep 30")
         chmod("\(folder)/slow/ast-grep", 0o755)
         let stopped = try start(["\(Self.root)/scripts/sweep", "\(app.root)/Sources"], environment.merging(["PATH": "\(folder)/slow:\(Repo.path)"]) { $1 })

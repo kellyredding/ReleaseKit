@@ -128,5 +128,15 @@ final class SettingsTests: ToolsTestCase {
             XCTAssertEqual(RawText.decode(answer.out), "curl|assembled|an app|ABC||2|2|2", bash + RawText.decode(answer.said))
             for words in ["not a setting: fetch=no", "RK_TOOL is 'other'", "install.app.sh isn't there"] { XCTAssertTrue(RawText.decode(answer.said).contains("x: ") && RawText.decode(answer.said).contains(words), words) }
         }
+        // What the shell still says for itself, and the program too: the names install.app.sh shares, and the app's.
+        let both = """
+        . "\(Self.root)/scripts/settings.sh"
+        rk_settings_from_installer() { shift 2; printf '%s ' "$@"; }
+        rk_settings_shared x "$1"; echo
+        rk_app_name; echo; RK_TOOL=app; rk_app_name; echo; RK_DISPLAY_NAME=; rk_app_name; echo; RK_DISPLAY_NAME='An App'; rk_app_name
+        """
+        let said = try XCTUnwrap(Programs.run("/bin/bash", ["-c", both, "_", root], environment: ["PATH": "/usr/bin:/bin"]))
+        XCTAssertEqual(RawText.decode(said.out), InstallerHalf.shared.map { "\($0) " }.joined() + "\n"
+            + [[:], ["RK_TOOL": "app"], ["RK_TOOL": "app", "RK_DISPLAY_NAME": ""], ["RK_TOOL": "app", "RK_DISPLAY_NAME": "An App"]].map { Names.app($0) }.joined(separator: "\n"))
     }
 }

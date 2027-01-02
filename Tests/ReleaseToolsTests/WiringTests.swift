@@ -55,7 +55,9 @@ final class WiringTests: KitTestCase {
         """)
         try put("app/Makefile", ".PHONY: syntax smoke-build listed-only\nsyntax:\n\t@echo syntax >>\"$$RKT_HOOKS\"\nsmoke-build: syntax\nplain-build:\n\t@echo plain >>\"$$RKT_HOOKS\"")
         try put("bin/op", "#!/bin/bash\necho op >>\"$RKT_HOOKS\"")
-        chmod("\(folder)/bin/op", 0o755)
+        // Each start of make noted, and one that says nothing where a case asks for it.
+        try put("bin/make", "#!/bin/bash\necho make >>\"$RKT_HOOKS.make\"\n[ -z \"${RKT_NO_MAKE:-}\" ] || exit 2\nexec /usr/bin/make \"$@\"")
+        for name in ["op", "make"] { chmod("\(folder)/bin/\(name)", 0o755) }
         try FileManager.default.createDirectory(atPath: "\(app)/vendor/ReleaseKit", withIntermediateDirectories: true)
         for name in ["scripts", "bin", "Sources", "Package.swift"] { symlink("\(Self.root)/\(name)", "\(app)/vendor/ReleaseKit/\(name)") }
     }
@@ -147,12 +149,19 @@ final class WiringTests: KitTestCase {
     func testTheTargets() throws {
         let words = ["--key-source", "none", "--names", "Example Tool, example-tool"], each = "each of bin/package's gates and package jobs is a .PHONY target"
         has(try wired(words, ["RKT_GATES": "syntax", "RKT_JOBS": "smoke-build"]), "ok \(each)")
+        XCTAssertEqual(read("hooks.make"), "make\n", "one make for them all")
+        // One whose words can't be read says so, and the other checks still run.
+        let unread = try wired(words, ["RKT_GATES": "syntax", "RKT_NO_MAKE": "1"])
+        has(unread, "FAIL what make reads in the Makefile couldn't be read, so no gate or package job was held to it", "ok the key source: none")
+        XCTAssertEqual(unread.filter { $0.hasPrefix("FAIL") }.count, 1, "\(unread)")
         // Make prints the environment too, a value that is no UTF-8 in it.
         let bad = try wired(words, ["RKT_GATES": "syntax absent", "RKT_JOBS": "smoke-build plain-build listed-only", "RKT_ODD": "\u{1F511} made-up-secret\n# Files: made-up-secret"])
         has(bad, "FAIL no .PHONY target with a rule in the Makefile, so an earlier build's file could ship: absent, plain-build, listed-only")
         XCTAssertFalse(bad.joined().contains("made-up-secret"))
         XCTAssertEqual(read("hooks"), "", "make ran none of them")
+        unlink("\(folder)/hooks.make")
         XCTAssertFalse(try wired(["--key-source", "none"], ["RKT_JOBS": "absent"]).joined().contains(".PHONY"), "without the names, as make wiring-check's second run has none")
+        XCTAssertFalse(exists("hooks.make"), "and no make")
         unlink("\(app)/Makefile")
         XCTAssertNil(WiringCheck.unbuilt(["a"], Bytes("make: nothing\n".utf8)))
         XCTAssertNil(WiringCheck.unbuilt(["a"], []))
@@ -172,7 +181,8 @@ final class WiringTests: KitTestCase {
             let answer = try XCTUnwrap(Programs.run("\(app)/vendor/ReleaseKit/scripts/wiring-check", words, environment: try given(["RK_PROGRAM_STORE": try store(root: "\(app)/vendor/ReleaseKit")].merging(more) { $1 }), in: folder))
             return Outcome(status: answer.status, out: RawText.decode(answer.out), err: RawText.decode(answer.said))
         }
-        try put("security", "#!/bin/bash\necho \"\\\"$HOME/Library/Keychains/login.keychain-db\\\"\"")
+        // With RKT_CHANGES, the second look finds one keychain more than the first.
+        try put("security", "#!/bin/bash\necho \"\\\"$HOME/Library/Keychains/login.keychain-db\\\"\"\n[ -z \"${RKT_CHANGES:-}\" ] || { [ ! -e \"$RKT_CHANGES\" ] || echo other; : >\"$RKT_CHANGES\"; }")
         chmod("\(folder)/security", 0o755)
         let sources = ["RK_KEY_SOURCE_PATH": "\(home)/keys/plain.sh", "RK_APPROVAL_SOURCE_PATH": "\(home)/approvers/old.sh", "RKT_SEEN": "\(folder)/seen", "RK_GUARD_SECURITY": "\(folder)/security"]
         let sandboxed = try run("--sandbox", "--key-source", "ready", "--approval-source", "old", with: sources)
@@ -181,6 +191,8 @@ final class WiringTests: KitTestCase {
         let seen = read("seen").trimmingCharacters(in: .newlines).components(separatedBy: "|")
         XCTAssertTrue(seen[0].hasPrefix("\(folder)/releasekit-wiring-check.") && seen[0].hasSuffix("/home") && seen[1] == "1", "\(seen)")
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder).contains { $0.hasPrefix("releasekit-wiring-check") })
+        let changed = try run("--sandbox", "--key-source", "ready", "--approval-source", "old", with: sources.merging(["RKT_CHANGES": "\(folder)/changes"]) { $1 })
+        XCTAssertTrue(changed.status == 1 && changed.err.contains("FAIL  this machine's keychain search list changed while the test ran"), changed.out + changed.err)
         let failed = try run("--key-source", "ready")
         XCTAssertTrue(failed.status == 1 && failed.out.contains("FAIL  the key source: none, where the app expects ready\n"), failed.out + failed.err)
         XCTAssertEqual(try run().status, 2)

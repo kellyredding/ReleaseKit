@@ -170,6 +170,7 @@ final class SmallCheckTests: KitTestCase {
             XCTAssertEqual(run(given, agent: nil), Outcome(status: 2, err: "install-guard: \(why)\n" + usage))
         }
         XCTAssertEqual(run(["Example", "\(scratch)/a", "--nope"]), Outcome(status: 0), "a destination, after the name")
+        XCTAssertEqual(run(["Example", "\(account)/\(bin)"]), words("\(account)/\(bin) is the live install at \(account)/\(bin)"), "live with no --live")
         // First in an app's install, by its script.
         let script = ["\(Self.root)/scripts/install-guard"] + live + ["Example", "\(account)/.example-tool/bin"]
         XCTAssertEqual(try self.run(script, ["CLAUDECODE": "1", "HOME": account, "RK_REAL_HOME": account]).status, 1)
@@ -234,6 +235,22 @@ final class SmallCheckTests: KitTestCase {
         let out = try built(["/bin/sh"], lend + lend + "echo \"$GIT_CONFIG_COUNT\"; " + fill, ["OUT": "1"])
         XCTAssertEqual(out.out, "3\nGitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login\npassword=example-keychain-password\n")
         XCTAssertTrue(out.err.hasPrefix("make: gh isn't signed in, so this goes on"), out.err)
+        // A sign-in taken says nothing; one GitHub refuses says to sign in, and isn't kept.
+        let login = #"printf 'protocol=https\nhost=github.com\nusername=x\npassword=example-gh-password\n\n'"#
+        let told = try built(["/bin/sh"], lend + login + " | git credential approve && echo taken >&2 && " + login + " | git credential reject")
+        XCTAssertEqual([told.status == 0 ? "" : "failed", told.err], ["", "taken\nGitHub wants a sign-in for this, and gh has none it takes. Run: gh auth login\n"])
+        XCTAssertTrue(read("log").split(separator: "\n").allSatisfy { $0.hasPrefix("gh auth ") }, read("log"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: real), [], "nothing is written in the real home")
+        // And no script of the kit's, nor the program, asks gh for a token or to set up git, or reads one.
+        for part in ["scripts", "bin", "Sources"] {
+            for name in try XCTUnwrap(FileManager.default.enumerator(atPath: "\(Self.root)/\(part)")).compactMap({ $0 as? String }) {
+                let lines = ((try? String(contentsOfFile: "\(Self.root)/\(part)/\(name)", encoding: .utf8)) ?? "").components(separatedBy: "\n")
+                for line in lines.map({ $0.trimmingCharacters(in: .whitespaces) }) where !line.hasPrefix("#") && !line.hasPrefix("//") {
+                    let rest = line.replacingOccurrences(of: #""-u", "GH_TOKEN""#, with: "").replacingOccurrences(of: "env -u GH_TOKEN", with: "")
+                    XCTAssertFalse(["auth token", #""auth", "token""#, "setup-git", "GH_TOKEN"].contains { rest.contains($0) }, "\(part)/\(name): \(line)")
+                }
+            }
+        }
         // A helper of the caller's own may hold a token, which tracing never prints.
         let traced = try built(["/bin/sh"], "set -x; " + lend + "echo on", ["GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "x.y", "GIT_CONFIG_VALUE_0": "a-made-up-helper"])
         XCTAssertTrue(traced.out == "on\n" && traced.err.contains("+ echo on") && !traced.err.contains("made-up"), traced.err)

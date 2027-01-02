@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016 # the app's lines, each eval and `gh` are as written
 # release-core.sh and package-core.sh through the sample app, cover each refusal
-# before the slow part: the approval hook and the words that name the app, a
-# release nothing approves, VERSION and the file that must match it, however it
-# writes the version, the pin, the branch, the tree, the origin, the notes, gh,
-# the check for private details and an app with none, a tag, op, the signing variables, a failing check, and an installed approval
-# source loaded in the core's own order. Its own sample app,
-# origin and scratch folder; the setup is lib/release-core-setup.sh. gh, op,
+# before the checks: the approval hook and the words that name the app, a release
+# nothing approves, VERSION and the file that must match it, however it writes the
+# version, the pin, the branch, the tree, the origin, the notes, gh, a tag, op and
+# the signing variables. The check for private details has
+# release-core-refusals-looks-spec, and the checks and an installed approval source
+# release-core-refusals-build-spec. Its own sample app, origin and scratch folder;
+# the setup is lib/release-core-setup.sh and lib/release-refusals.sh. gh, op,
 # security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 #
-# Five slow questions that a release asks on its way to most of these refusals are
-# answered in its own shell, each as the real program answers of the app made ready.
-# Each keeps a real run:
+# In all three, five slow questions that a release asks on its way to most of these
+# refusals are answered in its own shell, each as the real program answers of the
+# app made ready. Each keeps a real run:
 #   the question                                its real run
-#   check-disclosure.sh --release, the          here: "no list of private words", "a clean
-#     repository's look                           look with the app's own list goes on"
-#   vendor-check.sh disclosure                  here: "a whole that isn't its half's assembly"
+#   check-disclosure.sh --release, the          release-core-refusals-looks-spec: "no list
+#     repository's look                           of private words", "a clean look with the
+#                                                 app's own list goes on"
+#   vendor-check.sh disclosure                  release-core-refusals-looks-spec: "a whole
+#                                                 that isn't its half's assembly"
 #   git fetch                                   here: "origin ahead of this checkout"
 #   make -s releasekit-gate-why                 release-core-gate-narrowing-spec: "a variable
 #                                                 the gates read, every gate recorded"
-#   env ... make -n install-test                release-core-install-test-spec: "no
-#                                                 install-test target"
+#   env ... make -n install-test                release-core-install-test-reuse-spec:
+#                                                 "no install-test target"
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-spec.XXXXXX")"
@@ -31,80 +34,10 @@ trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 rkt_ready=1
 # shellcheck source=SCRIPTDIR/lib/release-core-setup.sh
 . "$here/lib/release-core-setup.sh"
-# The gate that logs each run too, or "no check ran" would be so whatever happened.
-export RKT_RELEASE_GATES="check spec-check"
-# The stand-ins (above), with what the ready app holds, to refuse a question asked of
-# another state. One asked what it can't answer says so in a file, which the last check
-# reads: inside a $(...) its exit would end that alone. The cases about the looks set
-# RKT_REAL_LOOKS, and the one about the fetch RKT_REAL_FETCH.
-printf 'rkt_made_makefile=%q rkt_made_look=%q rkt_made_half=%q rkt_made_origin=%q\n' "$(<"$app/Makefile")" \
-  "$(<"$app/scripts/check-disclosure.sh")" "$(<"$app/scripts/check-disclosure.app.sh")" "$origin" >>"$rkt_tmp/answers.given"
-cat >>"$rkt_tmp/answers.given" <<'EOF'
-rkt_unknown() { echo "no answer for: $*" >>"$rkt_tmp/stood-in.unknown"; exit 70; }
-# Whether FILE holds TEXT, its last line breaks aside, read with no fork.
-rkt_holds() {
-  local rkt_held=""
-  IFS= read -r -d '' rkt_held <"$1" || :
-  while [[ "$rkt_held" == *$'\n' ]]; do rkt_held="${rkt_held%$'\n'}"; done
-  [ "$rkt_held" = "$2" ]
-}
-rkt_as_made() { rkt_holds scripts/check-disclosure.sh "$rkt_made_look" && rkt_holds scripts/check-disclosure.app.sh "$rkt_made_half"; }
-if [ -z "${RKT_REAL_LOOKS:-}" ]; then
-  bash() {
-    case "$#:${1:-}:${2:-}" in
-      2:scripts/check-disclosure.sh:--release) rkt_as_made || rkt_unknown "bash $*, of other checks"; echo clean ;;
-      3:*/scripts/vendor-check.sh:disclosure) rkt_as_made || rkt_unknown "bash $*, of other checks" ;;
-      3:*/scripts/check-disclosure.sh:--release | 3:scripts/check-disclosure.sh:--archive) rkt_ask 0 bash "$@" ;;
-      *check-disclosure.sh* | *vendor-check.sh*) rkt_unknown "bash $*" ;;
-      *) rkt_ask 0 bash "$@" ;;
-    esac
-  }
-fi
-# A fetch brings nothing only while the origin's main is what this checkout last saw,
-# and the origin has no tag.
-if [ -z "${RKT_REAL_FETCH:-}" ]; then
-  git() {
-    local rkt_there="" rkt_here=""
-    case "${1:-}" in
-      fetch)
-        [ "$*" = "fetch -q origin main --tags" ] || rkt_unknown "git $*"
-        IFS= read -r rkt_there <"$rkt_made_origin/refs/heads/main" && IFS= read -r rkt_here <.git/refs/remotes/origin/main \
-          && [ "$rkt_there" = "$rkt_here" ] || rkt_unknown "git $*, the origin having moved"
-        set -- "$rkt_made_origin"/refs/tags/*
-        [ ! -e "$1" ] || rkt_unknown "git fetch, the origin holding a tag" ;;
-      *) rkt_ask 0 git "$@" ;;
-    esac
-  }
-fi
-make() {
-  case "$*" in
-    "--no-print-directory -s releasekit-gate-why")
-      [ -z "${MAKEFLAGS:-}${RKT_NARROW+set}" ] && rkt_holds Makefile "$rkt_made_makefile" \
-        || rkt_unknown "make $*, narrowed or of another Makefile"
-      : >"$RK_GATE_WHY" ;;
-    *releasekit-gate-why*) rkt_unknown "make $*" ;;
-    *) rkt_ask 0 make "$@" ;;
-  esac
-}
-env() {
-  case "$*" in
-    "-u MAKEFLAGS -u MFLAGS make --no-print-directory -n install-test")
-      rkt_holds Makefile "$rkt_made_makefile" || rkt_unknown "env $*, of another Makefile" ;;
-    *" -n install-test"*) rkt_unknown "env $*" ;;
-    *) rkt_ask 0 env "$@" ;;
-  esac
-}
-EOF
+# shellcheck source=SCRIPTDIR/lib/release-refusals.sh
+. "$here/lib/release-refusals.sh"
 
-echo "release-core: refusals, and an approval source"
-
-# A refusal's one run also carries the app's RK_TIP_NAME, which is never said:
-# tip_env NAME gives the assignment for that run, and tip_never_said NAME TEXT
-# checks the run's output, where the case that ran it again used to stand.
-tip_env() { printf "RK_TIP_%s=The app's tip for %s." "$1" "$1"; }
-tip_never_said() {
-  rkt_check "RK_TIP_$1 set: the refusal, and never the tip" tip_unsaid "$2" "The app's tip for $1."
-}
+echo "release-core: refusals before the checks"
 
 refuses "an unknown option" 2 "unknown option '--nope'" bin/release --dry-run --nope
 refuses "an app option without its value" 2 "--approver needs a value" bin/release --approver
@@ -280,71 +213,6 @@ rkt_as_ready
 refuses "gh signed out" 1 "gh is not signed in" env "$(tip_env GH_SIGNED_OUT)" RKT_GH_SIGNED_OUT=1 bin/release --dry-run
 tip_never_said GH_SIGNED_OUT "bin/release: gh is not signed in"
 
-# An app with no half of the check for private details, whatever it keeps as the
-# whole of it: nothing would look in its files, so no release goes on, nor a dry run.
-export RKT_REAL_LOOKS=1
-no_half="bin/release: there's no scripts/check-disclosure.app.sh, so nothing would look for private details in this repository's files, and every release needs that check. Write it (\"Private details\" in ReleaseKit's own README.md),"
-rm -f "${app:?}/scripts/check-disclosure.app.sh"
-rkt_committed "no half"
-: >"$RKT_HOOKS"
-refuses "no half of the check for private details, a dry run" 1 \
-  "$no_half run vendor/ReleaseKit/bin/assemble, commit both files, then release again." "${signing[@]}" bin/release --dry-run
-cp "$rkt_tmp/out" "$rkt_tmp/dry-run-said"
-refuses "no half of the check for private details, a release" 1 "$no_half" "${signing[@]}" bin/release
-rkt_check "...in the dry run's very words" cmp "$rkt_tmp/dry-run-said" "$rkt_tmp/out"
-rkt_check "...before any preflight, check or package" \
-  eval '! grep -qE "^(preflight|checks)" "$RKT_HOOKS" && test ! -e "$app/dist/$RKT_ASSET"'
-# bin/vendor writes no bin/assemble for an app with its own installer and no half.
-rm -f "${app:?}/vendor/ReleaseKit/bin/assemble"
-rkt_committed "nothing to assemble"
-refuses "no half, and no bin/assemble to run" 1 \
-  "$no_half vendor ReleaseKit again, which assembles scripts/check-disclosure.sh from it, commit both files, then release again." \
-  "${signing[@]}" bin/release --dry-run
-rkt_as_ready
-
-# The half that refusal gives, taken from its own line: never assembled, then
-# assembled, which the release goes on past to its next refusal.
-sed -n 's/^    \(rk_disclosure_kinds() {.*}\)$/\1/p' "$rkt_tmp/dry-run-said" >"$app/scripts/check-disclosure.app.sh"
-rkt_check "no half: the refusal gives the least one, a line by itself" test -s "$app/scripts/check-disclosure.app.sh"
-rm -f "${app:?}/scripts/check-disclosure.sh"
-rkt_committed "that half, never assembled"
-refuses "a half never assembled" 1 \
-  "bin/release: scripts/check-disclosure.app.sh was never assembled: there's no scripts/check-disclosure.sh, so nothing would look for private details. To write it, run vendor/ReleaseKit/bin/assemble, commit it, then release again." \
-  bin/release --dry-run
-rkt_check "...in no words of bash's" rkt_not_says "No such file"
-rkt_assemble
-rkt_committed "that half, assembled"
-refuses "that half, assembled, goes on" 2 "SAMPLE_TOOL_SIGNING_OP_ACCOUNT is not set" bin/release --dry-run
-rkt_check "...its files looked at" eval 'rkt_says "private details: looked at " && grep -qx clean "$rkt_tmp/out"'
-# A whole that isn't its assembly may look for nothing, and say so of anything.
-printf '%s\n' '#!/bin/bash' 'echo fine' >"$app/scripts/check-disclosure.sh"
-rkt_committed "a check that only says fine"
-refuses "a whole that isn't its half's assembly" 1 \
-  "bin/release: scripts/check-disclosure.sh isn't what scripts/check-disclosure.app.sh and ReleaseKit assemble to, so nothing says what it looks for. Put what is the app's own in scripts/check-disclosure.app.sh, run vendor/ReleaseKit/bin/assemble, commit both files, then release again." \
-  "${signing[@]}" bin/release --dry-run
-rkt_check "...and is never run" eval '! grep -qx fine "$rkt_tmp/out"'
-rkt_as_ready
-
-# The kit runs the check for private details itself, so no record, setting or
-# list of the environment's lets a release out without the app's own list.
-mkdir -p "$HOME/.config/sample-tool"
-printf '%s\n' 'RK_PRIVATE_LISTS=("listed word|SAMPLE_TOOL_WORDS|~/.config/sample-tool/words.txt|words|any-case")' \
-  'rk_disclosure_kinds() { :; }' >"$app/scripts/check-disclosure.app.sh"
-rkt_assemble
-rkt_committed "a check for private details"
-printf 'nothing-here\n' >"$rkt_tmp/another-list"
-ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
-no_details=(PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" RK_NO_PRIVATE_LIST=1 SAMPLE_TOOL_WORDS="$rkt_tmp/another-list")
-refuses "no list of private words, whatever the environment says" 1 "the check for private details didn't pass, so nothing was tagged or published." \
-  env "${no_details[@]}" bin/release --dry-run
-rkt_check "...saying which list" rkt_says "there's no list of private words at ~/.config/sample-tool/words.txt"
-printf 'zebrafish\n' >"$HOME/.config/sample-tool/words.txt"
-refuses "a clean look with the app's own list goes on" 1 "the 1Password CLI (op) is not installed." \
-  env "${no_details[@]}" bin/release --dry-run
-rm -rf "${HOME:?}/.config"
-rkt_as_ready
-unset RKT_REAL_LOOKS
-
 rkt_git -C "$app" tag v0.0.1 HEAD~1
 rkt_run "$app" env "$(tip_env TAG_EXISTS)" bin/release --dry-run
 rkt_check "a tag at another commit: exits 1" test "$rkt_status" = 1
@@ -358,6 +226,7 @@ refuses "gh saying nothing of the release" 1 "bin/release: could not look up the
   "${signing[@]}" bin/release --dry-run
 rm -f "${RKT_STATE:?}/released"
 
+ln -s "$rkt_rg" "$rkt_tmp/no-op/rg"
 refuses "op missing" 1 "the 1Password CLI (op) is not installed." \
   env "$(tip_env MISSING_TOOL)" PATH="$rkt_tmp/no-op:/usr/bin:/bin:/usr/sbin:/sbin" bin/release --dry-run
 tip_never_said MISSING_TOOL "the 1Password CLI (op) is not installed."
@@ -375,95 +244,5 @@ refuses "bin/package refuses a release signed ad hoc" 1 "a release must be signe
   bin/package --sign adhoc
 refuses "bin/package refuses an unknown signing" 2 "--sign takes op or adhoc, not 'other'" bin/package --sign other
 
-: >"$RKT_HOOKS"
-refuses "a failing check" 1 "a check failed; nothing was packaged. Fix it, then release again." \
-  "${signing[@]}" "$(tip_env CHECK_FAILED)" RKT_CHECKS=fail-first bin/release --dry-run
-rkt_check "a failing check that isn't the last line of its gate still fails the release" \
-  eval 'grep -qx checks "$RKT_HOOKS" && ! grep -q "^spec-check went on" "$RKT_HOOKS"'
-rkt_check "a failing check: nothing was packaged" test ! -e "$app/dist/$RKT_ASSET"
-rkt_check "a failing check: its log is shown" rkt_says "a passing check's noise"
-rkt_check "a failing check: named once as failed" test "$(grep -c "^    spec-check FAILED" "$rkt_tmp/out")" = 1
-rkt_check "a failing check: the refusal is the last line" \
-  last_line_is "bin/release: a check failed; nothing was packaged. Fix it, then release again."
-tip_never_said CHECK_FAILED "a check failed; nothing was packaged."
-refuses "a check writing into the tree" 1 "the checks modified the working tree" \
-  "${signing[@]}" RKT_CHECKS=write bin/release --dry-run
-rm -f "${app:?}/untracked-by-a-check"
-# package-tree-spec holds the package to the whole of it.
-refuses "a file edited while the package is built" 1 "the checkout changed while it was being built, so what was built isn't commit" \
-  "${signing[@]}" RKT_RELEASE_GATES=check RKT_BUILD_EDITS=1 bin/release --dry-run
-rkt_check "a file edited while the package is built: named, no archive or stamp left" \
-  eval 'grep -qxF "     M src/sample-tool.c" "$rkt_tmp/out" && test ! -e "$app/dist/$RKT_ASSET" && test ! -e "$app/dist/.checked-commit"'
-rkt_git -C "$app" checkout -q -- src/sample-tool.c
-
-# --- An installed approval source, loaded in the core's own order -------------
-
-# A stand-in another app would install: guarded on every function the frozen
-# list lets it call, so loaded before bin/release defines them it would read
-# as too old; its own option, its approval and its help.
-source_file="$HOME/approver/lib/approval-source.sh"
-mkdir -p "$(dirname "$source_file")"
-cat >"$source_file" <<'EOF'
-declare -F rk_die rk_say rk_usage_die rk_refuse_unless_named >/dev/null || return 0
-rk_app_option() {
-  case "$1" in
-    --word) [ $# -ge 2 ] || rk_usage_die "--word needs the word"; rkt_source_word="$2"; RK_OPTION_TAKES=2 ;;
-    *) return 1 ;;
-  esac
-}
-rk_approve() {
-  echo "source approves $*" >>"$RKT_HOOKS"
-  [ -n "${rkt_source_word:-}" ] || rk_die "the source wants a word"
-  [ -z "${RKT_SOURCE_MESSAGE:-}" ] || rk_refuse_unless_named "$RKT_SOURCE_MESSAGE" "$rkt_source_word" "the source's message"
-  RK_RECORD_LINE="Released on the source's word: $rkt_source_word"
-}
-rk_approval_help() { echo "The source's own help: bin/release --word WORD"; }
-EOF
-chmod go-w "$source_file"
-sourcing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$source_file")
-: >"$RKT_HOOKS"
-# The one dry run here that goes to its end, on the ready app's own archive: the
-# source's, whose approval passes through the most of the core, being loaded, taking
-# an option of its own and writing the description's record line. The rest stop at the
-# VERSION refusal past the approval.
-rkt_archive_back
-rkt_run "$app" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run --word yes
-rkt_check "an approval source, loaded after the core's own helpers: ready, its rk_approve asked" \
-  eval 'test "$rkt_status" = 0 && grep -qx "source approves true sample-tool 0.0.1" "$RKT_HOOKS" && rkt_not_says "different version"'
-rkt_check "...its own option taken, its record line ending the description" rkt_says "Released on the source's word: yes"
-rkt_run "$app" env "${sourcing[@]}" RK_HELP="The app's own help." bin/release --help
-rkt_check "--help: the source's help after the app's own" \
-  eval 'test "$rkt_status" = 0 && rkt_says "The source'"'"'s own help: bin/release --word WORD" \
-    && test "$(grep -n "The app'"'"'s own help." "$rkt_tmp/out" | cut -d: -f1)" -lt "$(grep -n "The source'"'"'s own help" "$rkt_tmp/out" | cut -d: -f1)"'
-refuses "the source refusing" 1 "bin/release: the source wants a word" "${signing[@]}" "${sourcing[@]}" bin/release --dry-run
-refuses "the source holding its message and quote to naming the app, the quote cut short" 1 \
-  "bin/release: the quoted words don't name sample-tool as a word of its own, though the source's message does: quote the words that name sample-tool, e.g. \"go, release sample-tool\", with no need to ask again." \
-  "${signing[@]}" "${sourcing[@]}" RKT_SOURCE_MESSAGE="Ready to go, release sample-tool" bin/release --dry-run --word "Ready to go"
-missing=(RKT_SOURCE_APPROVES=1 RKT_APPROVAL_SOURCE_PATH="$HOME/approver/lib/nothing.sh")
-printf 'nope\n' >"$app/VERSION"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" "${missing[@]}" bin/release --dry-run
-rkt_check "no approval source, a dry run: its line, then on, needing no approval" \
-  eval 'test "$rkt_status" = 1 && rkt_says "Approving at this machine: there'"'"'s no approval source at ~/approver/lib/nothing.sh" \
-    && rkt_says "VERSION holds '"'"'nope'"'"'"'
-: >"$RKT_HOOKS"
-refuses "no approval source, a real release" 1 \
-  "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none." \
-  "${signing[@]}" "${missing[@]}" RK_TIP_NOT_APPROVED="Install the approver." bin/release
-rkt_check "no approval source, a real release: the refusal last, an app's tip never said" \
-  last_line_is "bin/release: no approval source could be loaded, so nothing can approve this release; a dry run needs none."
-rkt_check "no approval source, a real release: refused before any check" eval '! grep -q "^checks" "$RKT_HOOKS"'
-chmod g+w "$source_file"
-refuses "an approval source others may write, a real release" 1 "nothing can approve this release" \
-  "${signing[@]}" "${sourcing[@]}" bin/release
-chmod go-w "$source_file"
-: >"$RKT_HOOKS"
-rkt_run "$app" "${signing[@]}" RKT_APPROVAL_SOURCE_PATH="$source_file" bin/release --dry-run
-rkt_check "the app's own rk_approve: the source never loaded" \
-  eval 'test "$rkt_status" = 1 && rkt_says "VERSION holds" && ! grep -q "^source approves" "$RKT_HOOKS" && grep -q "^approve true" "$RKT_HOOKS"'
-rkt_git -C "$app" checkout -q VERSION
-rm -rf "${app:?}/dist"
-rkt_check "every stand-in was asked only what it knows" \
-  eval '[ ! -s "$rkt_tmp/stood-in.unknown" ] || { cat "$rkt_tmp/stood-in.unknown" >&2; false; }'
-
+rkt_stand_ins_knew
 rkt_done release-core-refusals-spec

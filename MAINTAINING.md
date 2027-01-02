@@ -153,7 +153,7 @@ cases would fail every time.
 - **Inside a spec,** each `test/forwarder-*-spec` runs its cases side by side
   the same way, each in a sandbox of its own.
 - **A spec in parts:** the package specs are twenty files, the release
-  specs sixteen, the signing spec three, the compat spec five, the forwarder
+  specs eighteen, the signing spec three, the compat spec five, the forwarder
   spec three (and `test/forwarder-swift-spec` and `test/forwarder-crystal-spec`,
   which each build an app with `ReleaseForward` or `update-forward.cr` from a
   vendored copy, and run the same cases over it), the vendor spec three and the

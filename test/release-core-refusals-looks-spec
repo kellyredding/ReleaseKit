@@ -8,7 +8,9 @@
 # op, security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-refusals-looks-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -32,7 +34,14 @@ refuses "no half of the check for private details, a dry run" 1 \
   "$no_half run vendor/ReleaseKit/bin/assemble, commit both files, then release again." "${signing[@]}" bin/release --dry-run
 cp "$rkt_tmp/out" "$rkt_tmp/dry-run-said"
 refuses "no half of the check for private details, a release" 1 "$no_half" "${signing[@]}" bin/release
-rkt_check "...in the dry run's very words" cmp "$rkt_tmp/dry-run-said" "$rkt_tmp/out"
+# Whether two files of text hold the same bytes, compared with no program.
+same_words() {
+  local first="" second=""
+  IFS= read -r -d '' first <"$1" || :
+  IFS= read -r -d '' second <"$2" || :
+  [ "$first" = "$second" ]
+}
+rkt_check "...in the dry run's very words" same_words "$rkt_tmp/dry-run-said" "$rkt_tmp/out"
 rkt_check "...before any preflight, check or package" \
   eval '! grep -qE "^(preflight|checks)" "$RKT_HOOKS" && test ! -e "$app/dist/$RKT_ASSET"'
 # bin/vendor writes no bin/assemble for an app with its own installer and no half.
@@ -45,7 +54,9 @@ rkt_as_ready
 
 # The half that refusal gives, taken from its own line: never assembled, then
 # assembled, which the release goes on past to its next refusal.
-sed -n 's/^    \(rk_disclosure_kinds() {.*}\)$/\1/p' "$rkt_tmp/dry-run-said" >"$app/scripts/check-disclosure.app.sh"
+while IFS= read -r line; do
+  [[ "$line" != "    rk_disclosure_kinds() {"*"}" ]] || printf '%s\n' "${line#    }"
+done <"$rkt_tmp/dry-run-said" >"$app/scripts/check-disclosure.app.sh"
 rkt_check "no half: the refusal gives the least one, a line by itself" test -s "$app/scripts/check-disclosure.app.sh"
 rm -f "${app:?}/scripts/check-disclosure.sh"
 rkt_committed "that half, never assembled"

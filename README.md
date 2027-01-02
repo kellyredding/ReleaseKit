@@ -3047,8 +3047,9 @@ it anew. In order, a release:
 3. checks the archive for private details, verifies it, then runs the app's
    `rk_verify`;
 4. installs the archive in a throwaway home, `make install-test`;
-5. writes `dist/.checked-commit`, the stamp a later release's reuse reads, then
-   checks the description for private details;
+5. checks the description for private details and that the checkout is still on
+   that commit, then writes `dist/.checked-commit`, the stamp a later release's
+   reuse reads;
 6. stops there for a dry run; otherwise tags, pushes the tag and publishes.
 
 ### Running checks side by side

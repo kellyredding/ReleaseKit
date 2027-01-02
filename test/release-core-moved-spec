@@ -96,14 +96,19 @@ signs RKT_RELEASE_GATES=check RKT_MOVES_AT=package RKT_MOVES_TO="$unpushed" bin/
 rkt_check "as its package begins: the package refuses" refused_on "$unpushed" bin/package "nothing was packaged or signed"
 rkt_check "...no key asked for" no_key_asked "approved "
 
-# On the ready app's own commit, whose dry run left a signed archive.
+# On the ready app's own commit, whose dry run left a signed archive. Its mark ends with a
+# blank line here, which a release reads past and doesn't write, so marking it again shows.
 released="$rkt_ready_commit"
 back_on "$released"
 rkt_pushed
 rkt_archive_back
+printf '%s\n\n' "$released" >"$app/dist/.checked-commit"
+not_marked() { local said=""; IFS= read -r -d '' said <"$app/dist/.checked-commit" || true; test "$said" = "$released"$'\n\n'; }
 releases RKT_RELEASE_GATES=check RKT_MOVES_AT=archive RKT_MOVES_TO="$older" bin/release
 rkt_check "once the archive is signed: refused, nothing tagged or published" \
   eval 'refused_on "$older" bin/release "nothing was tagged or published" && untouched'
+rkt_check "...and the archive not marked as checked, or the next release would reuse it" \
+  eval 'rkt_says "==> Reusing the archive" && not_marked'
 back_on "$released"
 rkt_archive_back
 releases RKT_RELEASE_GATES=check RKT_MOVES_AT=tag RKT_MOVES_TO="$older" bin/release

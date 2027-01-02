@@ -1333,9 +1333,11 @@ says how in its README commit.
   commit's. So `bin/release` looks at `HEAD` right before it packages, when minutes of
   checks have gone by, and names its commit in `RK_RELEASE_RUN`, which holds
   `bin/package` to it from its own first look to its last, right before it signs. What is
-  signed is the staged copy, so a move after that changes nothing in the archive. The
-  release's notes, and the scripts that look at the archive, are still the checkout's: it
-  looks once more before it tags, and names the commit to git.
+  signed is the staged copy, so a move after that changes no program in the archive. What
+  the package reads later is still the checkout's (above), as are the release's notes and
+  the scripts that look at the archive: so it looks once more before it tags, and names the
+  commit to git. Only after that look is the archive marked as checked, or the next release
+  would reuse one that holds another commit's words.
 - Every release installs its own signed archive, once it is verified and
   before the stamp and the tag, through the app's `make install-test` handed
   it in `RK_INSTALL_TEST_ARCHIVE`, so `bin/install-test` packages nothing and

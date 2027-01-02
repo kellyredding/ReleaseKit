@@ -415,8 +415,9 @@ fi
 
 # --- Check and package, unless a dry run already did for this commit -------
 
-# Written only after a run's checks pass and its archive verifies, holding the
-# commit it was for. A new commit, a changed archive or --fresh means a full run.
+# Written only after a run's checks pass, its archive verifies and the checkout is
+# still on the commit it was for, which it holds. A new commit, a changed archive or
+# --fresh means a full run.
 rkr_dist="$RK_ROOT/dist"
 rkr_stamp="$rkr_dist/.checked-commit"
 rkr_reuse=false
@@ -759,7 +760,6 @@ if [[ -z "${RKT_SKIP_INSTALL_TEST:-}" || "${RK_SANDBOX:-}" != 1 ]]; then
   echo "    install-test passed in $(( $(date +%s) - rkr_install_began )) s"
   rm -rf "${rkr_install_logs:?}"
 fi
-printf '%s\n' "$rkr_head" > "$rkr_stamp"
 
 # --- Release description ---------------------------------------------------
 
@@ -821,8 +821,10 @@ rkr_notes="$rkr_verify/release-description"
 } > "$rkr_notes"
 rkr_search_text "$rkr_notes" "the release's description" \
   "$rkr_put_right rk_description_preamble's, $release_notes, and RK_RECORD_LINE, which the approval may set"
-# The notes, and what looked at the archive, were read from the checkout too.
+# The notes, what looked at the archive, and some of what the package put in it after its
+# own last look, were read from the checkout too. Only then is the archive one to reuse.
 rkr_same_commit "nothing was tagged or published"
+printf '%s\n' "$rkr_head" > "$rkr_stamp"
 
 if $dry_run; then
   rk_say "Dry run: stopping before the tag. Archive: $rkr_dist/$RK_ASSET"

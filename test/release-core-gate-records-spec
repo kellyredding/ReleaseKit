@@ -9,7 +9,9 @@
 # security and codesign are fakes, PATH holds nothing else but the system's, and
 # HOME is a sandbox, so no case can reach GitHub, 1Password or a keychain.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here=.
+[[ "$0" != */* ]] || here="${0%/*}"
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-release-gate-records-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
@@ -42,12 +44,14 @@ reached_signing() {
   test "$rkt_status" = 4 && rkt_says "bin/package: signing failed" && grep -q "^key source" "$RKT_HOOKS"
 }
 records="$HOME/Library/Caches/ReleaseKit/gate-records"
-rkt_check "the record the app brings is there" test -f "$records/trees/$(git -C "$app" rev-parse 'HEAD^{tree}')/check+full"
+# Asked in the words the release asks it, from the app's folder as cd names it, so
+# its kept answer is the release's own.
+rkt_check "the record the app brings is there" test -f "$records/trees/$(cd "$app" && git -C "$PWD" rev-parse -q --verify 'HEAD^{tree}')/check+full"
 : >"$RKT_HOOKS"
 rkt_run "$app" "${unsigned[@]}" bin/release --dry-run
 rkt_check "a record for the commit: that gate isn't run again" \
   eval 'reached_signing \
-    && rkt_says "==> Passed before, on this same tree (commit $(git -C "$app" rev-parse --short=12 HEAD)), so not run again: make check"'
+    && rkt_says "==> Passed before, on this same tree (commit ${rkt_ready_commit:0:12}), so not run again: make check"'
 rkt_check "...the other still runs" rkt_says "==> Running every other check side by side: make spec-check"
 rkt_check "...and the package step's doesn't, trusted" rkt_says "so not run again: make syntax"
 

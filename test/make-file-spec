@@ -39,6 +39,10 @@ printf '%s\n' '#!/bin/dash' \
 chmod +x "$tools/gh"
 system=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH="$tools:$system"
+# make itself, asked for once: MEASURED (Xcode 27.3), /usr/bin/make and what
+# `xcrun -f make` names are each a program that only starts gnumake. One case,
+# from a folder below, still goes through /usr/bin/make.
+make_bin="$(xcrun -f gnumake)"
 
 app="$rkt_tmp/app"
 mkdir -p "$app/vendor/ReleaseKit" "$app/Example App"
@@ -62,7 +66,43 @@ makefile() {
 makes() {
   local envs=()
   while [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
-  if [ ${#envs[@]} = 0 ]; then rkt_run "$app" /usr/bin/make -j4 "$@"; else rkt_run "$app" env "${envs[@]}" /usr/bin/make -j4 "$@"; fi
+  rkt_run "$app" make_in ${envs[@]+"${envs[@]}"} -- -j4 "$@"
+}
+# make, each NAME=VALUE exported first, in the subshell rkt_run gives it, so none
+# reaches the next case. Usage: rkt_run DIR make_in [NAME=VALUE]... -- [ARG]...
+# shellcheck disable=SC2329 # run by rkt_run
+make_in() {
+  while [ "$1" != -- ]; do export "${1?}"; shift; done
+  shift
+  exec "$make_bin" "$@"
+}
+# A script read by a fork of this shell, in DIR, each NAME=VALUE in its
+# environment, where make would add nothing of its own: it starts no bash, no
+# dirname, and asks git nothing already known here (git_local, the variables that
+# point git elsewhere). sysctl says forked_cores. Sets rkt_status.
+# Usage: forked DIR SCRIPT [NAME=VALUE]...
+forked() {
+  local forked_in="$1" forked_script="$2"
+  shift 2
+  set +e
+  (
+    set +euo pipefail
+    cd "$forked_in" || exit 98
+    # shellcheck disable=SC2046 # a word each
+    unset -f $(compgen -A function rk_)
+    [ $# = 0 ] || export "${@?}"
+    set --
+    # shellcheck disable=SC2329 # the script calls them
+    {
+      dirname() { printf '%s\n' "${1%/*}"; }
+      git() { if [ "$*" = "rev-parse --local-env-vars" ]; then printf '%s\n' "$git_local"; else command git "$@"; fi; }
+      sysctl() { echo "$forked_cores"; }
+    }
+    # shellcheck source=/dev/null
+    . "$forked_script"
+  ) >"$rkt_tmp/out" 2>&1 </dev/null
+  rkt_status=$?
+  set -e
 }
 # Tells the makes in DIR that the gates' start was read already, so none starts
 # gate-record, and git under it, to read it: for the cases that record no gate.
@@ -84,10 +124,12 @@ echo "the shells it starts"
 # macOS's sh is bash, which SHELLOPTS has say what it runs, and PS4 by its name.
 makefile top 'first:;@echo "first ran" && true'
 traced=(SHELLOPTS=xtrace 'PS4=+[$0] ')
-makes "${traced[@]}" first
+# env's, since bash lets nothing set SHELLOPTS by export.
+traced_makes() { rkt_run "$app" env "${traced[@]}" "$make_bin" -j4 "$@"; }
+traced_makes first
 rkt_check "a recipe that needs a shell: its /bin/sh seen" eval 'ended 0 && rkt_says "+[/bin/sh] echo"'
 for goal in first scripts-lint; do
-  makes "${traced[@]}" -n "$goal"
+  traced_makes -n "$goal"
   rkt_check "make -n $goal: none, to read the Makefile" eval 'ended 0 && rkt_not_says "[/bin/sh]"'
 done
 
@@ -115,7 +157,7 @@ for place in top middle end; do
 done
 printf '%s\n' 'include ../vendor/ReleaseKit/releasekit.mk' \
   'signed:;@$(GH_GIT) git config --get-all credential.https://github.com.helper; echo "marked: $$RK_SANDBOX"' >"$app/Example App/Makefile"
-rkt_run "$app/Example App" env RK_REAL_HOME="$rkt_tmp/real home" /usr/bin/make -s signed
+rkt_run "$app/Example App" make_in RK_REAL_HOME="$rkt_tmp/real home" -- -s signed
 rkt_check "a folder below, its own include: both there too" eval 'ended 0 && rkt_says "$lent" && rkt_says "marked: 1"'
 }
 
@@ -123,17 +165,11 @@ part_hooks() {
 echo "make hooks"
 start_read
 
-# What make hooks runs, run by itself where make would add nothing of its own: the
-# script in the app at DIR, there, each NAME=VALUE in its environment.
+git_local="$(git rev-parse --local-env-vars)"
+# What make hooks runs, forked (above): the script in the app at DIR, there. make
+# hooks, below, runs it whole, with every real tool.
 # Usage: hooks_on DIR [NAME=VALUE]...
-hooks_on() { rkt_run "$1" hooks_run "$@"; }
-# shellcheck disable=SC2329 # run by rkt_run
-hooks_run() {
-  local at="$1"
-  shift
-  [ $# = 0 ] || export "${@?}"
-  exec "$BASH" "$at/vendor/ReleaseKit/scripts/hooks-on"
-}
+hooks_on() { forked "$1" "$1/vendor/ReleaseKit/scripts/hooks-on" "${@:2}"; }
 
 # What the checkout's own config says, read with no git started for it.
 # shellcheck disable=SC2329 # run by rkt_check
@@ -178,6 +214,7 @@ done
 rkt_run "$app" git -c user.name=Example -c user.email=example@example.com commit --allow-empty -qm "a commit"
 rkt_check "...and git runs it" eval 'ended 0 && rkt_says "the hook ran"'
 printf 'include ../vendor/ReleaseKit/releasekit.mk\n' >"$app/Example App/Makefile"
+# Through the shim, as a person types it.
 rkt_run "$app/Example App" /usr/bin/make hooks
 rkt_check "from a folder below: this checkout's .githooks/ still" eval 'ended 0 && hooks_path .githooks'
 hooks_on "$app" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=elsewhere
@@ -399,13 +436,25 @@ lint_file() { local file="$lint/$1"; shift; printf '%s\n' "$@" >"$file"; }
 # What make scripts-lint runs, run by itself where make would add nothing of its
 # own, on the files as they are now. Usage: lints [NAME=VALUE]...
 lints() { rkt_git -C "$lint" add -A; lint_runs "$@"; }
-lint_runs() { rkt_run "$lint" lint_run "$@"; }
-# shellcheck disable=SC2329 # run by rkt_run
-lint_run() {
-  [ $# = 0 ] || export "${@?}"
-  exec "$BASH" "$lint/vendor/ReleaseKit/scripts/scripts-lint"
+git_local="$(git rev-parse --local-env-vars)"
+forked_cores="$(sysctl -n hw.ncpu)"
+lint_runs() { forked "$lint" "$lint/vendor/ReleaseKit/scripts/scripts-lint" "$@"; }
+made() { rkt_git -C "$lint" add -A; rkt_run "$lint" "$make_bin" -j4 scripts-lint; }
+# Whether the run named PATH's line 2, with SC2086 under it and before the next
+# file's.
+# shellcheck disable=SC2329 # run by rkt_check
+faulted() {
+  local line its=""
+  while IFS= read -r line; do
+    case "$line" in
+      "In ./$1 line 2:") its=1 ;;
+      "In "*) its="" ;;
+      *'^-- SC2086'*) [ -z "$its" ] || return 0 ;;
+    esac
+  done <"$rkt_tmp/out"
+  echo "        ./$1 not named with its SC2086" >&2
+  return 1
 }
-made() { rkt_git -C "$lint" add -A; rkt_run "$lint" /usr/bin/make -j4 scripts-lint; }
 
 lint_file README.md '# A page' '#!/bin/sh' "$fault"
 lint_file bin/tool.rb '#!/usr/bin/env ruby' "$fault"
@@ -423,13 +472,21 @@ for head in "${heads[@]}"; do lint_file "${head%%|*}" "${head#*|}" "$good"; done
 lints
 rkt_check "every kind of script, none at fault: passes, saying how many" \
   eval 'ended 0 && said_alone "scripts-lint: shellcheck passed all ${#heads[@]} scripts"'
+lint_file bin/run '#!/usr/bin/env bash' "$fault"
+lints
+rkt_check "a fault in bin/run alone: fails, naming it alone" \
+  eval 'failed && faulted bin/run && test "$(grep -c "^In " "$rkt_tmp/out")" = 1'
+for head in "${heads[@]}"; do lint_file "${head%%|*}" "${head#*|}" "$fault"; done
+# One batch of shellcheck's at a time, so no report is written into another's.
+cores="$forked_cores" forked_cores=1
+lints
+forked_cores="$cores"
 for head in "${heads[@]}"; do
-  lint_file "${head%%|*}" "${head#*|}" "$fault"
-  lints
-  rkt_check "a fault in ${head%%|*}: fails, naming it alone" \
-    eval 'failed && rkt_says "In ./${head%%|*} line 2:" && rkt_says "SC2086" && test "$(grep -c "^In " "$rkt_tmp/out")" = 1'
-  lint_file "${head%%|*}" "${head#*|}" "$good"
+  rkt_check "a fault in ${head%%|*}, beside the others: named, with its line and code" faulted "${head%%|*}"
 done
+rkt_check "...all ${#heads[@]} at fault: fails, naming those and no other" \
+  eval 'failed && test "$(grep -c "^In " "$rkt_tmp/out")" = "${#heads[@]}"'
+for head in "${heads[@]}"; do lint_file "${head%%|*}" "${head#*|}" "$good"; done
 lint_file later.sh "$good"
 lints
 rkt_check "a .sh whose first line says no shell: fails, asking for one" eval 'failed && rkt_says "In ./later.sh line 1:" && rkt_says "SC2148"'
@@ -452,6 +509,8 @@ rkt_check "one git doesn't track: left alone" eval 'ended 0 && rkt_says "all ${#
 for n in $(seq 30); do lint_file "bin/many-$n" '#!/bin/sh' "$good"; done
 lints
 rkt_check "one at fault among many: fails" eval 'failed && rkt_says "In ./bin/new line 2:"'
+# No case below is about how many there are, and each would lint them all again.
+rm -f "${lint:?}"/bin/many-*
 printf 'disable=SC2086\n' >"$rkt_tmp/lint/.shellcheckrc"
 lints SHELLCHECK_OPTS="-e SC2086"
 rkt_check "...whatever the person's own shellcheck settings leave out" eval 'failed && rkt_says "In ./bin/new line 2:"'

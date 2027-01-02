@@ -426,4 +426,42 @@ final class SideBySideShellTests: KitTestCase {
         XCTAssertEqual(try side([]), 2)
         XCTAssertEqual(err, "usage: side-by-side [--stop-on-failure] TARGET...\n")
     }
+
+    /// A KILL of the runner itself: the jobs still running are stopped all the same, one that ignores TERM too.
+    func testARunnerThatIsKilledLeavesNoJobRunning() throws {
+        try write("\(folder)/Makefile", """
+        held: ; @trap '' TERM; sleep 600 & echo $$! >>"$$R/pids"; echo $$$$ >>"$$R/pids"; wait
+        plain: ; @echo $$$$ >>"$$R/pids"; exec sleep 600
+        quick: ; @echo quick
+        """)
+        for words in [["side-by-side", "held", "plain", "quick"], ["two-stage", "--builds", "held plain quick", "--tests", "never"]] {
+            try? FileManager.default.removeItem(atPath: "\(folder)/pids")
+            let runner = try start([Self.bash, "\(Self.root)/bin/\(words[0])"] + words.dropFirst(), ["RK_SIDE_BY_SIDE_GRACE": "1"])
+            waitFor("pids", 3)
+            func until(_ what: String, _ so: () -> Bool) {
+                for _ in 0..<1500 { if so() { return }; usleep(20_000) }
+                XCTFail("never: \(what)\n\(out)\(err)")
+            }
+            until("quick over") { out.contains("quick passed") }
+            kill(runner, SIGKILL)
+            XCTAssertEqual(wait(runner), 137)
+            // The one that had ended is none of those it stops.
+            until("it says so") { out.contains("Interrupted: stopped held, plain. Logs: ") }
+            XCTAssertTrue(err.contains("side-by-side: this run has gone, so what it was running is stopped\n"), err)
+            noneAlive(3)
+        }
+    }
+
+    /// Its jobs are known by what the guard was told of each, and one whose number is another's by now gets nothing.
+    func testWhatOutlivesTheRunnerStopsOnlyWhatItWasToldOf() throws {
+        let n = Machine.number, machine = Machine()
+        XCTAssertEqual(SideBySide.running("+30 5 a b\n+31 6 c\n-30\n+1 5 x\n+0 5 x\n+32\n+33 x y\n-34\n*\n\n+35 7 cut").map(\.name), ["c"])
+        for number in [30, 31, 32] { machine.add(number) }
+        try FileManager.default.createDirectory(atPath: "\(folder)/logs", withIntermediateDirectories: true)
+        var run = SideBySide(logs: "\(folder)/logs")
+        (run.system, run.signals, run.output, run.caller, run.grace, run.environment) = (machine.system, [], nil, nil, 0, [:])
+        (run.say, run.asked) = ({ _ in true }, { SIGHUP })
+        _ = run.takeOver([("a", n(30)), ("b", n(31))], started: [n(30): Machine.at(30), n(31): Machine.at(3)])
+        XCTAssertEqual(Set(machine.processes.keys), Set([31, 32].map(n)), "\(machine.sent)")
+    }
 }

@@ -145,7 +145,10 @@ struct TwoStage {
             let began = Self.now()
             var building = environment
             building["RK_MORE_TESTS"] = "\(logs)/more-tests"
-            let result = runner(logs, building).run(asked.builds.map { Self.job($0, with: asked.with, logs: logs) })
+            var builds = runner(logs, building)
+            // The tests have the limit for that.
+            builds.program = program
+            let result = builds.run(asked.builds.map { Self.job($0, with: asked.with, logs: logs) })
             if let signal = result.interrupted { return end(by: signal) }
             if result.status > 1 { return result.status }
             compiled = Self.now() - began

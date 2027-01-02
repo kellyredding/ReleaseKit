@@ -3323,8 +3323,11 @@ a build in `rk_build`.
   began: any later, a 0 too, it is stopped, since a program may answer `TERM`
   by ending well with its work unfinished.
   Something else may end the run first, as a landing tool does that kills the
-  runner 5 seconds after asking its checks to stop: a job that ignores `TERM`,
-  a nested run's too, may then be left running. An app whose jobs need longer to
+  runner 5 seconds after asking its checks to stop. `bin/side-by-side`, and
+  `bin/two-stage` for its builds, start a process of their own beside the jobs,
+  which then stops those still running the same way. A hook's run that is killed
+  with its shell has none, so a job of its that ignores `TERM`, a nested run's too,
+  may be left running. An app whose jobs need longer to
   clean up sets `RK_SIDE_BY_SIDE_GRACE` where the outermost run sees it, since
   that run kills a nested run's jobs at the end of its own wait, and has such a
   tool wait longer too. `bin/spec-split` as another runner's job is the

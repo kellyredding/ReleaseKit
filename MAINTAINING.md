@@ -901,8 +901,15 @@ says how in its README commit.
   noted with its time, and a note with none gets no signal.
 - `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
   run, and a build saves the environment it is given.
-- `bin/clean-env` doesn't keep `RK_SIDE_BY_SIDE_GROUPS`: its value differs in every
-  run, and a build saves the environment it is given.
+- No runner hears a `KILL` of itself, so `bin/side-by-side`, and `bin/two-stage` for its
+  builds, start a second process (`side-by-side-guard`), in a group of its own, which is
+  told of each job as it starts and ends by a pipe. That closes with the runner, and the
+  jobs still running are then stopped as an interrupt would. The runner never waits for
+  it, and runs without it where it can't be started: it is a start more for every run of
+  an app's, and a run never fails for want of it. Two-stage's tests have the limit's guard
+  instead, and jobs a shell forks have that shell. It knows a job by its number and when
+  it started. Left open: a job the runner starts in the instant before its `KILL`, and
+  has not yet told of.
 - A gate's record is written by the gate's own last line and nothing else
   (`scripts/gate-record --passed`, which refuses outside make): make stops a
   recipe at its first failing line, so that line is reached only by a pass.

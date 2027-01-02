@@ -48,6 +48,9 @@ struct SideBySide {
     /// The process that started this one, whose end ends the run; nil for none.
     var caller: pid_t? = getppid()
     var parent: () -> pid_t = getppid
+    /// This program, for the run to start one that stops its jobs should a KILL end this process; nil for
+    /// none, as where a limit around the run does.
+    var program: String?
 
     private static let groups = "RK_SIDE_BY_SIDE_GROUPS"
 
@@ -91,20 +94,86 @@ struct SideBySide {
             return Result(status: 2)
         }
         clear(jobs.map(\.name))
-        return Run(self, jobs.map { Member($0.name, job: $0) }).go()
+        let run = Run(self, jobs.map { Member($0.name, job: $0) })
+        if let program, !jobs.isEmpty { run.guardian = Guardian(self, program) }
+        defer { run.guardian?.end() }
+        return run.go()
     }
 
     /// Jobs that are running already, each the first process of a group of its own.
-    func watch(_ jobs: [(name: String, pid: pid_t)]) -> Result {
+    func watch(_ jobs: [(name: String, pid: pid_t)]) -> Result { takeOver(jobs, started: [:]) }
+
+    /// The same, where STARTED says when each did.
+    func takeOver(_ jobs: [(name: String, pid: pid_t)], started: [pid_t: UInt64]) -> Result {
         let members = jobs.map { job -> Member in
             let member = Member(job.name, job: nil)
             member.pid = job.pid
             // One that has gone started before now, whenever it did.
-            if case .there(let found) = system.one(job.pid) { member.started = found.started } else { member.started = system.now() }
+            if let at = started[job.pid] { member.started = at } else if case .there(let found) = system.one(job.pid) { member.started = found.started } else { member.started = system.now() }
             member.began = system.clock()
             return member
         }
         return Run(self, members).go()
+    }
+
+    /// What stops the jobs of a run that a KILL ended: a process in a group of its own, told of each job as it
+    /// starts and as it ends by a pipe that closes with the run. One that can't be started is no reason not to run.
+    private final class Guardian {
+        private var line: [Int32] = [-1, -1], process: Proc?
+        private let system: System
+
+        init(_ run: SideBySide, _ program: String) {
+            system = run.system
+            guard pipe(&line) == 0 else { return }
+            line.forEach(Descriptors.mine)
+            _ = fcntl(line[1], F_SETNOSIGPIPE, 1)
+            let logs = run.logs.hasPrefix("/") ? run.logs : "\(run.folder)/\(run.logs)"
+            // It holds only the run's output, and no lock the run does.
+            if case .success(let pid) = Spawn.start([program, "side-by-side-guard", logs, "\(run.grace)"], environment: run.environment, in: run.folder, place: .group,
+                                                    also: [(line[0], 212), (1, 1), (2, 2)], alone: true),
+               case .there(let found) = system.one(pid) { process = found }
+            close(line[0])
+        }
+        func started(_ name: String, _ pid: pid_t, _ at: UInt64) { put("+\(pid) \(at) \(name)\n", to: line[1]) }
+        func over(_ pid: pid_t) { put("-\(pid)\n", to: line[1]) }
+        /// Its work is over with the run's. A child not yet waited for, so the number is its own.
+        func end() {
+            if let process, Signals.send(SIGKILL, to: process, system) { _ = Spawn.ended(process.pid, wait: true) }
+            close(line[1])
+        }
+    }
+
+    /// `side-by-side-guard LOGS GRACE`, reading what Guardian tells it at 212: waits until the run has gone,
+    /// which this outlives only where it was killed, then stops the jobs that were running, as an interrupt would.
+    static func stand(_ words: [String], _ world: World, system: System = .real) -> Int32 {
+        for number in [SIGINT, SIGQUIT, SIGTERM, SIGHUP, SIGPIPE] { signal(number, SIG_IGN) }
+        guard words.count == 2, let grace = Int(words[1]) else { return 2 }
+        Descriptors.mine(212)
+        var text = Bytes(), piece = Bytes(repeating: 0, count: 4096)
+        while true {
+            let count = read(212, &piece, piece.count)
+            if count > 0 { text += piece[0..<count] } else if count == 0 || errno != EINTR { break }
+        }
+        let jobs = running(RawText.decode(text))
+        if jobs.isEmpty { return 0 }
+        put("side-by-side: this run has gone, so what it was running is stopped\n", to: 2)
+        var run = SideBySide(logs: words[0])
+        (run.grace, run.environment, run.folder, run.system, run.signals, run.output, run.caller) = (grace, world.environment, world.folder, system, [], nil, nil)
+        run.asked = { SIGHUP }
+        let result = run.takeOver(jobs.map { ($0.name, $0.pid) }, started: Dictionary(jobs.map { ($0.pid, $0.at) }) { $1 })
+        return result.left.isEmpty ? 0 : 1
+    }
+
+    /// The jobs it was told had started and not that they had ended. A line cut short is none.
+    static func running(_ text: String) -> [(name: String, pid: pid_t, at: UInt64)] {
+        var jobs: [(name: String, pid: pid_t, at: UInt64)] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).dropLast() {
+            let words = line.dropFirst().split(separator: " ", maxSplits: 2)
+            guard let first = words.first, let pid = pid_t(first), Signals.number(Int(pid)) else { continue }
+            if line.first == "-" { jobs.removeAll { $0.pid == pid } }
+            if line.first == "+", words.count == 3, let at = UInt64(words[1]) { jobs.append((String(words[2]), pid, at)) }
+        }
+        return jobs
     }
 
     private final class Member {
@@ -134,6 +203,7 @@ struct SideBySide {
         var began = 0.0
         var closed = false
         var interrupted: Int32?
+        var guardian: Guardian?
         let inherited: [String]
 
         init(_ run: SideBySide, _ members: [Member]) {
@@ -148,6 +218,7 @@ struct SideBySide {
         }
 
         private func note(_ sign: String, _ pid: pid_t) {
+            if sign == "-" { guardian?.over(pid) }
             let line = sign == "+" ? "+\(pid) \(system.now() / 1_000_000)\n" : "-\(pid)\n"
             for file in inherited {
                 // Its folder may be gone, with the run that made it.
@@ -236,6 +307,7 @@ struct SideBySide {
                     member.pid = pid
                     member.began = system.clock()
                     if case .there(let found) = system.one(pid) { member.started = found.started } else { member.started = system.now() }
+                    guardian?.started(job.name, pid, member.started)
                     note("+", pid)
                     events.watch(process: pid)
                     running += 1

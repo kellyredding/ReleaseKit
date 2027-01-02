@@ -69,6 +69,7 @@ extension Command {
             Descriptors.standard()
             return RunnerCommands.sideBySide(arguments, world)
         },
+        Command(name: "side-by-side-guard") { arguments, world in SideBySide.stand(arguments, world) },
         Command(name: "side-by-side-check") { arguments, world in RunnerCommands.check(arguments, world) },
         Command(name: "side-by-side-watch") { arguments, world in
             for number in [SIGINT, SIGTERM, SIGHUP, SIGPIPE] { signal(number, SIG_IGN) }
@@ -105,7 +106,7 @@ enum RunnerCommands {
         }
         let logs = String(cString: made)
         var run = SideBySide(logs: logs)
-        (run.stopOnFailure, run.environment, run.folder) = (stopOnFailure, environment, world.folder)
+        (run.stopOnFailure, run.environment, run.folder, run.program) = (stopOnFailure, environment, world.folder, Limit.program)
         let grace = SideBySide.grace(environment["RK_SIDE_BY_SIDE_GRACE"])
         run.grace = grace.seconds
         put("==> make \(words.joined(separator: " ")) side by side\n", to: 1)

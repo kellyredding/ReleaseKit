@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 # lib/in-shell.sh, which runs a script under test with its tools as functions:
-# each form of each tool it answers, held to the real tool, under the bash
-# running this. The same lines run on a copy of the same files with the real
+# each form of each tool it answers, held to the real tool, under the latest bash
+# and, side by side, /bin/bash, which the installer's specs run them under. The same
+# lines run on a copy of the same files with the real
 # tools and with the functions, and each line's status and output, and every file
 # left, must be the same. Then what running a script this way keeps true of it: a
 # process of its own, ended as a signal ends one, with nothing of this environment.
 # shellcheck disable=SC2016,SC2033,SC2034 # the scripts' own words; find's and xargs's own tools; read in eval'd checks
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+if [ -z "${RKT_HALF:-}" ]; then
+  # shellcheck source=SCRIPTDIR/lib/helpers.sh
+  . "$here/lib/helpers.sh"
+  # shellcheck source=SCRIPTDIR/lib/halves.sh
+  . "$here/lib/halves.sh"
+  rkt_jobs in-shell-spec "latest|RKT_HALF=latest|$here/in-shell-spec" "system|RKT_HALF=system|$here/in-shell-spec"
+  exit
+fi
+[ "$RKT_HALF" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-shell-spec.XXXXXX")"
 # `command`, since the function ends this shell when the file tools have ended.
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT

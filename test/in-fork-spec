@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034 # each eval'd check is expanded when it runs, and reads what is set for it
-# lib/in-fork.sh: each form its tools answer in
+# lib/in-fork.sh, under the latest bash and, side by side, /bin/bash, which the
+# installer's specs are forks of: each form its tools answer in
 # bash is the real tool's, status, output and all, a form they don't know goes
 # to the real one, and a fork starts as a new bash does, with op, security and
 # codesign functions only where PATH has the spec's own. This machine's own are
@@ -9,6 +10,15 @@
 set -euo pipefail
 unset BASH_ENV
 here="$(cd "$(dirname "$0")" && pwd)"
+if [ -z "${RKT_HALF:-}" ]; then
+  # shellcheck source=SCRIPTDIR/lib/helpers.sh
+  . "$here/lib/helpers.sh"
+  # shellcheck source=SCRIPTDIR/lib/halves.sh
+  . "$here/lib/halves.sh"
+  rkt_jobs in-fork-spec "latest|RKT_HALF=latest|$here/in-fork-spec" "system|RKT_HALF=system|$here/in-fork-spec"
+  exit
+fi
+[ "$RKT_HALF" != system ] || [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 # shellcheck source=SCRIPTDIR/lib/in-fork.sh
 . "$here/lib/in-fork.sh"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-in-fork-spec.XXXXXX")"

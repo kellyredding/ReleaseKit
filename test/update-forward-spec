@@ -5,10 +5,18 @@
 # one line it says when there is none, which the README quotes for every app.
 # The helper is a stand-in that logs what it was given; nothing is installed.
 # What a run leaves is read and matched by the shell's own commands.
-# It runs under /bin/bash, which is what starts the update text. What packaging
-# reads of a file is asked of the latest bash, which runs it.
+# It runs under /bin/bash, which is what starts the update text, and beside that as a
+# bash app that sources it does, whose own bash is the latest.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+if [ -z "${RKT_HALF:-}" ]; then
+  # shellcheck source=SCRIPTDIR/lib/helpers.sh
+  . "$here/lib/helpers.sh"
+  # shellcheck source=SCRIPTDIR/lib/halves.sh
+  . "$here/lib/halves.sh"
+  rkt_jobs update-forward-spec "system|RKT_HALF=system|$here/update-forward-spec" "latest|RKT_HALF=latest|$here/update-forward-spec"
+  exit
+fi
 [ "$BASH" -ef /bin/bash ] || exec /bin/bash "$0"
 latest="$(type -P bash)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-update-forward-spec.XXXXXX")"
@@ -202,7 +210,9 @@ app_pid() {
 # shellcheck source=SCRIPTDIR/../scripts/update-forward.sh
 line="$(. "$forward" && rk_update_forward_line APP FOLDER)"
 
+  # The app's own bash.
   shell=/bin/bash
+  [ "$RKT_HALF" = system ] || shell="$latest"
   echo "update-forward.sh: forwarding"
 
   runs "$shell" "$local_bin/example-tool" -- --version 1.2.3 "two words" "" force
@@ -432,6 +442,12 @@ word </Applications/My Apps>"
   rkt_sub=doctor runs "$shell" "$broken/example-tool" RKT_DISPLAY="Example Tool" --
   rkt_check "doctor with a link to nothing: no helper, the doctor's line for none" \
     said "Error: there's no releasekit-update in $broken, so this copy of Example Tool can't check its install; run the installed copy's doctor, or install Example Tool again."
+
+# The rest is no app's bash's to change.
+if [ "$RKT_HALF" = latest ]; then
+  rkt_done update-forward-spec
+  exit
+fi
 
 echo "update-forward.sh: the line every app says"
 readme=$'\n'"$(<"$rkt_root/README.md")"$'\n' rules="$(<"$rkt_root/RULES.md")"

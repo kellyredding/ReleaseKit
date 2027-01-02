@@ -292,8 +292,9 @@ cases would fail every time.
   update text (`test/update-forward-spec`, and the other-language forms in
   `test/doctor-json-spec`), `bin/clean-env` (`test/clean-env-spec`) and
   the shell of `scripts/git-credentials.sh`, which make's own `/bin/sh` reads
-  (`SmallCheckTests`). `test/in-shell-spec` and `test/in-fork-spec` run under both, as
-  the specs that stand on what they hold do. A
+  (`SmallCheckTests`). What really runs under both is run under both, as two jobs side
+  by side: the update text, which a bash app sources into the latest too, and what
+  `test/in-shell-spec` and `test/in-fork-spec` hold, as the specs that stand on it do. A
   spec with a slow part of its own runs it as a job beside the rest
   (`rkt_halves`, in `test/lib/halves.sh`).
 - **What a spec's time goes on is starting programs,** not work: MEASURED (macOS

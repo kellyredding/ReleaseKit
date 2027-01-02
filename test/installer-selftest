@@ -442,13 +442,15 @@ printf '{\n  "version": "0.0.0",\n  "commit": "0123456789ab",\n  "dirty": true\n
 archive="$scratch/example-tool-darwin-arm64.tar.gz"
 (cd "$scratch/stage" && COPYFILE_DISABLE=1 tar -czf "$archive" example-tool)
 
+# What the example installer installs and keeps.
+st_example_options=(--expect .example-tool/bin/example-tool --expect .local/bin/example-tool
+  --expect .example-tool/installed-manifest.json --keep .example-tool/state/settings.json --keep .config/example-tool/token
+  --version-cmd .local/bin/example-tool)
 # Usage: st_example INSTALL-SH [OPTION]...
 st_example() {
   local install_sh="$1"
   shift
-  st_run "$install_sh" "$archive" --expect .example-tool/bin/example-tool --expect .local/bin/example-tool \
-    --expect .example-tool/installed-manifest.json --keep .example-tool/state/settings.json --keep .config/example-tool/token \
-    --version-cmd .local/bin/example-tool "$@"
+  st_run "$install_sh" "$archive" "${st_example_options[@]}" "$@"
 }
 
 # The negative fixture must differ from the installer only by its wrapper and
@@ -496,13 +498,34 @@ st_example "$fixtures/install.sh" --fetch curl
 st_fails "3 the release run fetched nothing through curl"
 
 echo "installer-selftest: a retired path outside the sandbox HOME, refused"
-for st_path in /tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./; do
-  st_before="$(echo "$scratch"/tmp/*)"
-  st_example "$fixtures/install.sh" --retired "$st_path"
-  [ "$st_status" = 2 ] || { cat "$scratch/out" >&2; st_fail "--retired $st_path exits $st_status, not 2"; }
-  [ "$(<"$scratch/out")" = "installer: --retired takes a path inside the sandbox HOME, relative to it, with no empty, . or .. part, not '$st_path'" ] \
-    || { cat "$scratch/out" >&2; st_fail "--retired $st_path was not refused in the kit's line"; }
-  [ "$(echo "$scratch"/tmp/*)" = "$st_before" ] || st_fail "--retired $st_path made a sandbox before it was refused"
+# test/installer refuses each before it starts anything, so each is read in a
+# fork of one shell. Each run's words and status are left in REFUSED/N, and
+# whether it made anything under TMPDIR in REFUSED/N.made.
+# Usage: refused.sh INSTALLER REFUSED PATH... -- OPTION...
+st_write >"$scratch/refused.sh" <<'EOF'
+st_installer="$1" st_refused="$2" st_paths=()
+shift 2
+while [ "$1" != -- ]; do st_paths+=("$1"); shift; done
+shift
+for st_i in "${!st_paths[@]}"; do
+  st_before="$(echo "$TMPDIR"/*)"
+  (. "$st_installer" "$@" --retired "${st_paths[st_i]}") >"$st_refused/$st_i" 2>&1
+  echo "$?" >"$st_refused/$st_i.status"
+  [ "$(echo "$TMPDIR"/*)" = "$st_before" ] || : >"$st_refused/$st_i.made"
+done
+EOF
+local st_paths=(/tmp/old-helper.sh ../old-helper.sh .example-tool/../../old-helper.sh .example-tool//old-helper.sh . ./) st_i
+mkdir "$scratch/refused"
+rkt_in_shell /bin/bash "$scratch/home" /usr/bin:/bin:/usr/sbin:/sbin "$scratch/installer-tools.sh" "$scratch/refused.sh" \
+  "$here/installer" "$scratch/refused" "${st_paths[@]}" -- --install-sh "$fixtures/install.sh" --archive "$archive" \
+  --pass --no-register --env "BASH_ENV=$scratch/tools.sh" "${st_example_options[@]}"
+[ "$rkt_status" = 0 ] || { cat "$scratch/out" >&2; st_fail "the runs with --retired did not all end"; }
+for st_i in "${!st_paths[@]}"; do
+  st_path="${st_paths[st_i]}" st_status="$(<"$scratch/refused/$st_i.status")"
+  [ "$st_status" = 2 ] || { cat "$scratch/refused/$st_i" >&2; st_fail "--retired $st_path exits $st_status, not 2"; }
+  [ "$(<"$scratch/refused/$st_i")" = "installer: --retired takes a path inside the sandbox HOME, relative to it, with no empty, . or .. part, not '$st_path'" ] \
+    || { cat "$scratch/refused/$st_i" >&2; st_fail "--retired $st_path was not refused in the kit's line"; }
+  [ ! -e "$scratch/refused/$st_i.made" ] || st_fail "--retired $st_path made a sandbox before it was refused"
 done
 
 # No case here moves a file a run should leave alone, so a stand-in that answered

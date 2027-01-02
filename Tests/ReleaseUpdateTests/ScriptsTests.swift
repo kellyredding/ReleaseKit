@@ -346,7 +346,7 @@ final class ScriptsTests: XCTestCase {
     /// the whole waits on alone. Those that begin from the ready app come last of
     /// them: started before it is made, each would hold a slot only to wait for it.
     private static let slowOrder = [
-        "test/xcode-app-spec", "test/forwarder-swift-spec", "test/side-by-side-spec", "test/spec-times-crystal-spec",
+        "test/xcode-app-spec", "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
         "test/saved-env-spec", "test/installer-selftest", "test/xcode-build-spec", "test/full-check-spec",
         "test/disclosure-spec", "test/disclosure-boundary-spec", "test/compat-release-spec", "test/bundle-spec",
         "test/forwarder-crystal-spec", "test/gate-record-spec", "test/package-jobs-run-spec", "test/vendor-update-spec",
@@ -357,11 +357,12 @@ final class ScriptsTests: XCTestCase {
         "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec", "test/package-gates-records-spec",
         "test/in-shell-spec", "test/sign-keychain-spec", "test/test-limit-own-spec", "test/test-limit-spec",
         "test/forwarder-fails-spec",
-        "test/compat-package-spec", "test/vendor-assembled-spec", "test/compat-key-source-spec",
+        "test/side-by-side-spec", "test/compat-package-spec", "test/vendor-assembled-spec", "test/compat-key-source-spec",
         "test/install-core-keeps-spec", "test/package-build-paths-spec", "test/git-hook-spec", "test/device-push-spec",
-        "test/compat-signing-spec", "test/install-core-harness-spec", "test/git-credentials-spec",
-        "test/install-core-paths-spec", "test/install-core-record-spec", "test/package-artifacts-system-spec",
-        "test/spec-split-spec", "test/update-forward-spec", "test/install-core-reads-spec", "test/package-failures-spec",
+        "test/compat-signing-spec", "test/side-by-side-stops-spec", "test/install-core-harness-spec",
+        "test/git-credentials-spec", "test/install-core-paths-spec", "test/install-core-record-spec",
+        "test/package-artifacts-system-spec", "test/spec-split-spec", "test/side-by-side-waits-spec",
+        "test/update-forward-spec", "test/install-core-reads-spec", "test/package-failures-spec",
         "test/forwarder-compiled-spec", "test/install-core-closing-spec", "test/key-source-spec",
         "test/package-artifacts-bundle-spec", "test/forwarder-bash-spec", "test/in-fork-spec", "test/package-slices-spec",
         "test/check-tooling-spec", "test/two-stage-spec", "test/sign-safety-spec", "test/spec-environment-spec",

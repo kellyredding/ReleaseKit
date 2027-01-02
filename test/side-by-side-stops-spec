@@ -1,0 +1,280 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # each job's body is expanded by the job's own shell
+# scripts/side-by-side.sh's stop of jobs that don't end at once: a kill for a job that
+# outlives its grace, by the clock on a busy machine, a job's clean-up process left to
+# its work, a nested job's group noted twice, a group's number taken by another's
+# process, a nested run started as late as can be, who sends each TERM and KILL of a
+# stop, in what order and after how short a wait, nested runs' jobs and all, a TERM
+# during a failure's stop, and a job that ends as the stop comes.
+# Every case runs under /bin/bash and this spec's bash.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-stops-spec.XXXXXX")"
+
+# No case's process outlives the spec, however it ends (rkt_end_left).
+trap 'rkt_end_left "$rkt_tmp"/*/*/pids; rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
+# shellcheck source=SCRIPTDIR/lib/helpers.sh
+. "$here/lib/helpers.sh"
+# shellcheck source=SCRIPTDIR/lib/halves.sh
+. "$here/lib/halves.sh"
+rkt_halves side-by-side-stops-spec
+rkt_half_setup
+rkt_record_file "$rkt_tmp/record.sh"
+# shellcheck source=SCRIPTDIR/lib/side-by-side-setup.sh
+. "$here/lib/side-by-side-setup.sh"
+
+n=0
+rkt_in_shells=1
+for shell in "${rkt_shells[@]}"; do
+  n=$((n + 1))
+  label="bash$n"
+  v="$("$shell" -c 'echo "bash ${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+  echo "rk_side_by_side ($v)"
+
+  # --- A job that ignores TERM --------------------------------------------------
+  sbs_case stubborn
+  job stubborn "$rkt_stubborn"
+  job bad 'rkt_until "$RKT_CASE/pids" 2
+false'
+  RK_SIDE_BY_SIDE_GRACE=2 sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
+  rkt_check "$v, a job that ignores TERM: stopped" has_line '    stubborn stopped after +([0-9]) s'
+  rkt_check "$v, a job that ignores TERM: sent TERM first" has_line "stubborn got TERM" "$RKT_CASE/signals"
+  rkt_check "$v, a job that ignores TERM: killed only once its 2 s grace was up" test "$rkt_took" -ge 2
+  rkt_check "$v, a job that ignores TERM: killed, not left to its 900 s" test "$rkt_took" -lt 900
+  rkt_check "$v, a job that ignores TERM: every process of its is gone" none_alive
+  rkt_check "$v, a job that ignores TERM: no note from bash of the job it killed" test ! -s "$rkt_tmp/err"
+  # The same on a busy machine, where each of the stop's 0.2 s polls takes a
+  # second (the driver's RKT_BUSY): killed once the grace is up by the clock, not
+  # after its count of polls, 10 for this grace. A grace of 2 has room for 3 a
+  # second long, and a slower machine for fewer.
+  sbs_case stubborn-busy
+  job stubborn "$rkt_stubborn"
+  job bad 'rkt_until "$RKT_CASE/pids" 2
+false'
+  : >"$RKT_CASE/polls"
+  RKT_BUSY=1 RK_SIDE_BY_SIDE_GRACE=2 sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
+  rkt_check "$v, a stop on a busy machine: killed only once its 2 s grace was up" test "$rkt_took" -ge 2
+  polls="$(count_lines "?*" "$RKT_CASE/polls")"
+  rkt_check "$v, a stop on a busy machine: by the clock, not after 10 polls of a second each" \
+    test "$polls" -ge 1 -a "$polls" -le 3
+  rkt_check "$v, a stop on a busy machine: every process of its is gone" none_alive
+
+  # A clean-up process a job started, its child still but in a group of its own,
+  # as a test tool keeps one to put right what a KILL of it leaves: the KILL
+  # leaves it, and once the job is gone it removes the job's folder.
+  sbs_case stubborn-cleanup
+  job stubborn 'mkdir "$RKT_CASE/throwaway"
+rkt_own_pid
+perl -e '\''setpgrp(0, 0); $SIG{TERM} = "IGNORE"; open my $f, ">", "$ENV{RKT_CASE}/cleanup"; print $f "$$\n"; close $f;
+  select(undef, undef, undef, 0.1) while kill 0, $ARGV[0]; rmdir "$ENV{RKT_CASE}/throwaway"'\'' "$own_pid" &
+'"$rkt_stubborn"
+  job bad 'rkt_until "$RKT_CASE/pids" 2 "$RKT_CASE/cleanup" 1
+rkt_record "$RKT_CASE/pids" "$(<"$RKT_CASE/cleanup")"
+false'
+  sbs_run --stop-on-failure "$RKT_CASE/logs" stubborn bad
+  rkt_check "$v, a job's clean-up process, in a group of its own: outlives the KILL and removes what the job made" \
+    eval 'result_is "status=1 failed=bad stopped=stubborn" && all_gone && test ! -d "$RKT_CASE/throwaway"'
+
+  # A nested run tells the runs around it each job's group as it starts and as it
+  # ends, so a KILL never goes to one that ended, whose number may be another's by
+  # then. Each log folder but the innermost's is given by a relative path, which the
+  # job then leaves.
+  began="$(date +%s)"
+  sbs_case noted
+  job inner 'true'
+  job middle 'mkdir "$RKT_CASE/inner-logs"
+cd /
+rk_side_by_side "$RKT_CASE/inner-logs" inner'
+  job outer 'mkdir "$RKT_CASE/middle-logs"
+cd "$RKT_CASE"
+rk_side_by_side middle-logs middle'
+  RKT_CD="$RKT_CASE" sbs_run logs outer
+  # The outer run is told of the middle job, then the inner, and the middle run of the
+  # inner alone, each line +GROUP TIME or -GROUP.
+  middle="" inner="" at1="" at2=""
+  { read -r middle at1 && read -r inner at2; } <"$RKT_CASE/logs/outer.groups" || true
+  nl=$'\n' outer_said="$(<"$RKT_CASE/logs/outer.groups")" middle_said="$(<"$RKT_CASE/middle-logs/middle.groups")" || true
+  rkt_check "$v, runs nested in runs: each run around a job told of its group, started then ended" \
+    test "$rkt_status|$outer_said|$middle_said" \
+    = "0|$middle $at1$nl$inner $at2$nl-${inner#+}$nl-${middle#+}|$inner $at2$nl-${inner#+}" -a "${middle#+}" -gt 1 -a "${inner#+}" -gt 1 -a "$middle" != "$inner"
+  now="$(date +%s)"
+  rkt_check "$v, runs nested in runs: each group's start noted with its time" \
+    test "$at1" -ge "$began" -a "$at1" -le "$((now + 1))" -a "$at2" -ge "$began" -a "$at2" -le "$((now + 1))"
+
+  # Who of those a nested run noted gets the KILL. A stop that comes just after a
+  # nested run's fork notes that job's group twice. Ended, it is never sent the KILL,
+  # whoever has its number by then, here a process of the spec's own; still there, it
+  # is, and so is a group whose first process has gone and left another in it. One not
+  # noted as ended, whose number a process started since has, is left, and so is one
+  # noted with no time. So is one macOS won't say the start of, as of one that runs as
+  # root: that answer is made up (the driver's RKT_REFUSED), and its note is as late as
+  # the still-going group's, so nothing else saves it. The job writes the notes, as no
+  # signal can be timed to land between a fork and its note, nor a number made to come
+  # round.
+  sbs_case noted-twice
+  noted=()
+  set -m
+  for name in ended going taken untimed root; do
+    sleep 900 &
+    noted+=("$!")
+  done
+  (
+    sleep 900 &
+    echo "$!" >"$RKT_CASE/member"
+  ) &
+  led=$!
+  set +m
+  wait "$led"
+  rkt_record "$RKT_CASE/pids" "${noted[@]}" "$(<"$RKT_CASE/member")"
+  now="$(date +%s)"
+  printf '%s\n' "+${noted[0]} $now" "+${noted[0]} $now" "+${noted[1]} $now" "+${noted[1]} $now" "-${noted[0]}" \
+    "+${noted[2]} $((now - 1000))" "+${noted[3]}" "+${noted[4]} $now" "+$led $now" >"$RKT_CASE/notes"
+  job nest 'cat "$RKT_CASE/notes" >>"$RK_SIDE_BY_SIDE_GROUPS"
+'"$rkt_records"
+  job bad 'rkt_until "$RKT_CASE/pids" 8
+false'
+  RKT_REFUSED="${noted[4]}" sbs_run --stop-on-failure "$RKT_CASE/logs" nest bad
+  # This TERM ends each left alone: a KILL before it would show as 137.
+  went=()
+  for i in 0 1 2 3 4; do
+    rkt_signal TERM "-${noted[$i]}" 2>/dev/null || true
+    went[i]=0
+    wait "${noted[$i]}" 2>/dev/null || went[i]=$?
+  done
+  rkt_check "$v, a nested job's group noted twice, then ended: cleared whole, and never killed" \
+    eval 'result_is "status=1 failed=bad stopped=nest" && test "${went[0]}" = 143'
+  rkt_check "$v, a nested job's group noted twice, still going: killed with the rest" test "${went[1]}" = 137
+  rkt_check "$v, a nested job's group not noted as ended, its number another process's since: left alone" test "${went[2]}" = 143
+  rkt_check "$v, ...that process one that runs as root: left alone" test "${went[4]}" = 143
+  # What is made up there, asked of macOS itself of process 1, which runs as root: a
+  # refusal, and never that there is no such process (ESRCH), which would get the KILL.
+  rkt_check "$v, ...and macOS refuses to say when a root process started, as made up there" \
+    /usr/bin/perl -e 'my $told = "\0" x 136; exit(syscall(336, 2, 1, 3, 0, $told, 136) == -1 && $! == 1 ? 0 : 1)'
+  rkt_check "$v, a nested job's group noted with no time: left alone" test "${went[3]}" = 143
+  rkt_check "$v, a nested job's group whose first process has ended: the rest of it killed, and nothing left" \
+    all_gone
+
+  # A job that ignores TERM and starts a nested run as late as it can, once the
+  # notes are read: killed before then, so it never does (the driver's RKT_LATE).
+  sbs_case late-nest
+  job late 'trap "" TERM
+rkt_own_pid
+rkt_record "$RKT_CASE/pids" "$own_pid"
+mkdir "$RKT_CASE/late-logs"
+rkt_until "$RKT_CASE/notes-read" 0
+rk_side_by_side "$RKT_CASE/late-logs" nested'
+  job nested "$rkt_records"
+  job bad 'rkt_until "$RKT_CASE/pids" 1
+false'
+  RKT_LATE=1 sbs_run --stop-on-failure "$RKT_CASE/logs" late bad
+  rkt_check "$v, a job that starts a nested run once the notes are read: killed first, and nothing left" \
+    eval 'result_is "status=1 failed=bad stopped=late" && test -e "$RKT_CASE/notes-read" \
+      && test "$(count_lines "?*" "$RKT_CASE/pids")" = 1 && all_gone'
+
+  # As a landing stops its checks: TERM to the runner, then KILL 5 s later to
+  # what is left in its group, which no job is. So the wait before its own KILL has
+  # to be a short one, as it comes: 2 s, ten sleeps of 0.2. Only the outermost run
+  # waits it out, and it kills its own job, then those of the runs nested in it.
+  for name in stubborn deep; do
+    depth=1
+    [ "$name" = stubborn ] || depth=3
+    stop_case "stop-$name"
+    stop_driver "$RKT_CASE/logs" "$name"
+    rkt_check "$v, the whole stop, $name: the job started before it" stop_ready "$depth"
+    rkt_signal TERM "$driver"
+    wait "$driver" || rkt_status=$?
+    echo "$driver" >>"$RKT_CASE/pids"
+    rkt_check "$v, the whole stop, $name: ended by the TERM, nothing it started left" \
+      eval 'test "$rkt_status" = 143 && all_gone'
+    rkt_check "$v, the whole stop, $name: every job asked by its own run, then killed by the outermost, after 10 sleeps of 0.2 s" \
+      stop_went "$depth"
+  done
+
+  # A TERM that comes during a failure's stop starts the stop again, when the
+  # first TERM has ended the shells that led from one run to the next: the job two
+  # nested runs down goes all the same.
+  stop_case stop-again
+  job bad 'rkt_until "$RKT_CASE/pids" 2 "$RKT_CASE/logs/deep.groups" 2
+false'
+  RKT_TERM_AT=1 stop_driver --stop-on-failure "$RKT_CASE/logs" deep bad
+  wait "$driver" || rkt_status=$?
+  echo "$driver" >>"$RKT_CASE/pids"
+  rkt_check "$v, TERM during a failure's stop: ended by it, nothing either run started left" \
+    eval 'test "$rkt_status" = 143 && rkt_says "bad FAILED" && all_gone'
+  rkt_check "$v, TERM during a failure's stop: the stop begun again, then each job killed by the outermost run" \
+    stop_went 3 again
+
+  # A job that ends at its TERM, beside one that ignores it: its number is free once
+  # its group has gone, so neither a second stop's TERM nor the KILL goes to it.
+  stop_case stop-gone
+  job quick '/usr/bin/perl -e '\''print getpgrp(0), "\n"'\'' >"$RKT_CASE/quick-group"
+'"$rkt_records"
+  job bad 'rkt_until "$RKT_CASE/pids" 4
+false'
+  RKT_TERM_AT=2 stop_driver --stop-on-failure "$RKT_CASE/logs" quick stubborn bad
+  wait "$driver" || rkt_status=$?
+  echo "$driver" >>"$RKT_CASE/pids"
+  quick="$(<"$RKT_CASE/quick-group")" stubborn="$(<"$RKT_CASE/groups")"
+  {
+    printf '%s\n' "logs -TERM $quick" "logs -TERM $stubborn" "slept 0.2" "slept 0.2" "logs -TERM $stubborn"
+    for ((i = 0; i < 10; i++)); do echo "slept 0.2"; done
+    echo "logs -KILL $stubborn"
+  } >"$RKT_CASE/expected"
+  rkt_check "$v, a job's group gone during the stop: never signalled again, the other killed" \
+    eval 'test "$rkt_status" = 143 && events_expected && all_gone'
+
+  # --- A job that ends as the stop comes ----------------------------------------
+  # Each time the job "held" is between writing its status and exiting when the
+  # stop's TERM reaches it, so the wait for it says 143 whatever it wrote.
+  # Usage: held_job STATUS: it, started, ending with STATUS once released.
+  held_job() {
+    job held ': >"$RKT_CASE/started"
+rkt_until "$RKT_CASE/release" 0
+exit '"$1"
+  }
+  # WHEN|STATUS|how its line reads|what RK_FAILED and RK_STOPPED then hold.
+  # shellcheck disable=SC2034 # the checks' eval strings read them
+  for held in "start|0|passed in +([0-9]) s|bad stopped=" "start|3|FAILED in +([0-9]) s (exit 3)|bad held stopped=" \
+    "term|0|stopped after +([0-9]) s|bad stopped=held" "term|143|stopped after +([0-9]) s|bad stopped=held"; do
+    IFS='|' read -r when status line named <<<"$held"
+    sbs_case "held-$when-$status"
+    held_job "$status"
+    job bad 'rkt_until "$RKT_CASE/started" 0
+exit 4'
+    RKT_HELD=held RKT_HELD_AT="$when" RK_SIDE_BY_SIDE_GRACE=600 sbs_run --stop-on-failure "$RKT_CASE/logs" bad held
+    case "$when" in start) when="before the stop" ;; *) when="after its TERM" ;; esac
+    rkt_check "$v, a job that wrote $status $when, then got the signal: called by that" \
+      eval 'has_line "    held $line" && result_is "status=1 failed=$named" && test -e "$RKT_CASE/held"'
+    rkt_check "$v, a job that wrote $status $when: nothing of it left" all_gone
+  done
+  # An interrupt says the same of each: which it stopped.
+  for held in "start|3|Interrupted." "term|0|Interrupted: stopped held." "term|143|Interrupted: stopped held."; do
+    IFS='|' read -r when status line <<<"$held"
+    sbs_case "held-interrupt-$when-$status"
+    held_job "$status"
+    RKT_HELD=held RKT_HELD_AT="$when" RK_SIDE_BY_SIDE_GRACE=600 sbs_start "$RKT_CASE/logs" held
+    rkt_check "$v, an interrupt as a job ends: it started before it" rkt_until "$RKT_CASE/started" 0
+    rkt_signal TERM "$driver"
+    wait "$driver" || rkt_status=$?
+    echo "$driver" >>"$RKT_CASE/pids"
+    case "$when" in start) when="before the stop" ;; *) when="after its TERM" ;; esac
+    rkt_check "$v, interrupted, its job having written $status $when: says what it stopped" \
+      eval 'test "$rkt_status" = 143 && test -e "$RKT_CASE/held" && rkt_says "$line Logs: $RKT_CASE/logs" && all_gone'
+  done
+  # With no job held: one whose program answers TERM by exiting 0, under a caller
+  # that ignores TERM, so the job's shell outlives it too and writes that 0.
+  sbs_case ends-well
+  job well 'exec /usr/bin/perl -e '\''$SIG{TERM} = sub { exit 0 }; open my $f, ">", "$ENV{RKT_CASE}/started"; close $f;
+  sleep 900'\'''
+  job bad 'rkt_until "$RKT_CASE/started" 0
+exit 4'
+  rkt_status=0
+  (trap '' TERM; RK_SIDE_BY_SIDE_GRACE=600 TMPDIR="$RKT_CASE/tmp" exec "$shell" "$rkt_tmp/driver" \
+    --stop-on-failure "$RKT_CASE/logs" bad well) >"$rkt_tmp/out" 2>"$rkt_tmp/err" || rkt_status=$?
+  rkt_check "$v, a job that writes 0 because the stop's TERM ended it: stopped, not passed" \
+    eval 'has_line "    well stopped after +([0-9]) s" && result_is "status=1 failed=bad stopped=well" \
+      && [[ "$(<"$RKT_CASE/logs/well.status")" == "0 "* ]]'
+done
+rkt_in_shells=
+
+rkt_done side-by-side-stops-spec

@@ -806,7 +806,7 @@ says how in its README commit.
   it off first: otherwise a run nested in the job takes it for the caller's
   own, leaves job control on, and each command the job runs after it lands in
   a group of its own that the outer stop never signals.
-  `test/side-by-side-spec` holds a job that runs a nested run, then a long
+  `test/side-by-side-waits-spec` holds a job that runs a nested run, then a long
   command, to that stop. A job in its own group never hears the terminal's
   Ctrl-C; the runner's trap stops it. Under heavy load
   the forked child sometimes can't set its process group and bash says so on
@@ -828,15 +828,22 @@ says how in its README commit.
   file, at once, and sleeps take its place. The runner's trap
   leaves its pipe open, as it can run during the `read`: MEASURED (`/bin/bash` 3.2,
   a trap that closed it, then read a file in a loop), bash said on stderr that the
-  descriptor was bad.
+  descriptor was bad. One gap is left: a perl held still, by a `STOP` to it alone,
+  hides each job's end for as long as it is held. A stop or a time limit still ends
+  the run, though bash 5.3 can then miss a first signal that lands just as the
+  `read` begins, never a second (MEASURED).
 - On an interrupt the runner stops every job with no second signal cutting
   the stop short, puts the caller's traps back, and then, with no trap of the
   caller's for that signal, sends it to its own shell, so the caller ends by
   the signal itself, as it would have without the runner, not by a status. With
   a trap of the caller's, it runs that trap itself: MEASURED (`/bin/bash`
   3.2), the signal sent with the caller's trap back never ran that trap.
-  `test/side-by-side-spec` holds each, under both bashes, and checks that no
-  process a job started outlives a run by the pids the jobs record.
+  `test/side-by-side-waits-spec` holds each, under both bashes, and checks that no
+  process a job started outlives a run by the pids the jobs record. The stops that
+  take a `KILL` are `test/side-by-side-stops-spec`'s. Those two and
+  `test/side-by-side-spec` look at files by the shell itself and wait by one program
+  each (`test/lib/side-by-side-setup.sh`): with a `grep` and a `sleep` for each look,
+  one spec took longer than the whole check may.
 - The caller's traps the runner puts back are read with `trap -p` alone, then
   stripped of the runner's own (`rk_sbs_interrupt`): MEASURED (bash 5.3), a
   subshell's `trap -p` shows its parent's traps until it sets one, so a run

@@ -10,7 +10,8 @@
 # perl of the case's shell can send one (test/lib/only-records.sh), and every
 # number is one macOS never hands out, but for the 0 and 1 a case is about.
 # What a stop's signals reach, and that it leaves none of a job running, is
-# test/side-by-side-spec's. Every case runs under /bin/bash and this spec's bash.
+# test/side-by-side-stops-spec's and -waits-spec's. Every case runs under /bin/bash
+# and this spec's bash.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-side-by-side-own-spec.XXXXXX")"

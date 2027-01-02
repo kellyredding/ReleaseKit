@@ -3,7 +3,7 @@ import XCTest
 
 /// Whether words approve a release of an app, however they are typed or dictated, and what is said where
 /// they don't.
-final class ApprovalTests: XCTestCase {
+final class ApprovalTests: ToolsTestCase {
     private let sample = Approval.App(tool: "sample-tool")
     private func app(_ names: String, others: String = "") -> Approval.App { .init(tool: "sample-tool", names: names, others: others) }
     private func ab(_ others: String = "ab-cd") -> Approval.App { .init(tool: "ab", others: others) }

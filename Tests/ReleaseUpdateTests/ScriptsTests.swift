@@ -7,8 +7,8 @@ import XCTest
 /// self-test against both stand-ins, and the boundary.
 ///
 /// Everything runs side by side, one job per script, the slowest first, beside
-/// them shellcheck's batches and the bundle's other XCTest classes, as
-/// many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
+/// them shellcheck's batches and each other XCTest class, ReleaseToolsTests'
+/// too, as many at once as `RKT_SPEC_JOBS` (as many as the cores by default),
 /// a spec's own parts at most `RKT_PART_JOBS` at once. A script is found by its name, so a new spec under
 /// test/ runs without a line here. `RKT_ONLY_SPEC=ended-spec` runs that one
 /// alone, and `RKT_ONLY_SPEC=ended-spec,clean-env-spec` those two side by side
@@ -94,6 +94,7 @@ final class ScriptsTests: XCTestCase {
 
     func testSlowOrderNamesEachJobOnce() throws {
         let jobs = try Self.files(in: "test", endingWith: "-spec") + ["test/installer-selftest", "bin/check-disclosure"]
+            + Self.otherClasses().map { "xctest/\($0)" }
         XCTAssertEqual(Self.slowOrder.filter { !jobs.contains($0) }, [], "no such job")
         XCTAssertEqual(Set(Self.slowOrder).count, Self.slowOrder.count, "a job listed twice")    }
 
@@ -294,17 +295,24 @@ final class ScriptsTests: XCTestCase {
         return scripts
     }
 
-    /// Every other XCTest class of this bundle, by the name `-XCTest` takes.
+    /// Every other XCTest class with a test, of this bundle and of ReleaseToolsTests' beside it, by the name
+    /// `-XCTest` takes.
     static func otherClasses() -> [String] {
-        var count: UInt32 = 0
-        guard let image = class_getImageName(ScriptsTests.self),
-              let names = objc_copyClassNamesForImage(image, &count) else { return [] }
-        defer { free(names) }
-        return (0..<Int(count))
-            .compactMap { NSClassFromString(String(cString: names[$0])) }
-            .filter { $0 is XCTestCase.Type && $0 != ScriptsTests.self && $0 != BesideThePoolTestCase.self }
-            .map { NSStringFromClass($0) }
-            .sorted()
+        // The other is loaded for its classes' names alone: each runs in an xctest of its own.
+        _ = Bundle(url: Bundle(for: ScriptsTests.self).bundleURL.deletingLastPathComponent()
+            .appendingPathComponent("ReleaseToolsTests.xctest"))?.load()
+        let one: [AnyClass?] = [ScriptsTests.self, NSClassFromString("ReleaseToolsTests.ToolsTestCase")]
+        // One image between them, where SwiftPM builds a single bundle.
+        let images = Set(one.compactMap { $0.flatMap(class_getImageName).map { String(cString: $0) } })
+        return images.flatMap { image -> [String] in
+            var count: UInt32 = 0
+            guard let names = objc_copyClassNamesForImage(image, &count) else { return [] }
+            defer { free(names) }
+            return (0..<Int(count))
+                .compactMap { NSClassFromString(String(cString: names[$0])) as? XCTestCase.Type }
+                .filter { $0 != ScriptsTests.self && XCTestSuite(forTestCaseClass: $0).testCaseCount > 0 }
+                .map { NSStringFromClass($0) }
+        }.sorted()
     }
 
     private static let packageRoot = URL(fileURLWithPath: #filePath)
@@ -332,6 +340,12 @@ final class ScriptsTests: XCTestCase {
     /// the longest first; the rest follow by name. A job started last is one
     /// the whole waits on alone.
     private static let slowOrder = [
+        "xctest/ReleaseToolsTests.PackageRunTests", "xctest/ReleaseToolsTests.RunTests",
+        "xctest/ReleaseToolsTests.WholeAppTests", "xctest/ReleaseToolsTests.XcodeAppTests",
+        "xctest/ReleaseToolsTests.LimitTests", "xctest/ReleaseToolsTests.ReleaseRunTests",
+        "xctest/ReleaseToolsTests.FullCheckTests", "xctest/ReleaseToolsTests.VendorTests",
+        "xctest/ReleaseToolsTests.GateMakeTests", "xctest/ReleaseToolsTests.SpecSplitTests",
+        "xctest/ReleaseToolsTests.CanaryTests",
         "test/forwarder-swift-spec", "test/spec-times-crystal-spec",
         "test/saved-env-spec", "test/installer-selftest",
         "test/compat-release-spec",
@@ -413,7 +427,12 @@ final class ScriptsTests: XCTestCase {
         unset RK_TESTS_FILE
         [ -z "$events" ] || printf 'started\t%s\t%s\n' "$(date +%s)" "$2" >>"$events"
         case "$2" in
-        xctest/*) "$3" -XCTest "${2#xctest/}" "$4" ;;
+        xctest/*)
+          # The class's module names its bundle, beside this one where it has one of its own.
+          name="${2#xctest/}"
+          bundle="${4%/*}/${name%%.*}.xctest"
+          [ -d "$bundle" ] || bundle="$4"
+          "$3" -XCTest "$name" "$bundle" ;;
         shellcheck/*)
           files=()
           while IFS= read -r file; do files+=("$file"); done <"$log.list"
@@ -442,7 +461,7 @@ final class ScriptsTests: XCTestCase {
             environment.merge(sharedByEverySpec(in: folder)) { _, made in made }
         }
         print("ScriptsTests: \(jobs.count) jobs, at most \(specJobs) at once (RKT_SPEC_JOBS), each spec at most \(partJobs) parts at once (RKT_PART_JOBS)")
-        // The runner that loaded this bundle loads it again for each class.
+        // The runner that loaded this bundle loads a class's bundle again for each.
         _ = try xargs(["-P", String(specJobs), "-I{}", "/bin/bash", "-c", script, "_", folder.path, "{}",
                        CommandLine.arguments[0], Bundle(for: ScriptsTests.self).bundlePath],
                       input: slowestFirst(jobs), output: FileHandle.nullDevice,
@@ -563,8 +582,15 @@ final class ScriptsPoolTests: BesideThePoolTestCase {
     func testEveryClassThePoolRunsIsSkippedBesideIt() {
         let classes = ScriptsTests.otherClasses()
         XCTAssertTrue(classes.contains("ReleaseUpdateTests.UpdaterTests"), "\(classes)")
-        XCTAssertEqual(classes.filter { !(NSClassFromString($0) is BesideThePoolTestCase.Type) }, [],
-                       "would run twice: not a BesideThePoolTestCase")
+        XCTAssertTrue(classes.contains("ReleaseToolsTests.LockTests"), "\(classes)")
+        XCTAssertFalse(classes.contains("ReleaseToolsTests.KitTestCase"), "it has no test of its own")
+        // The other bundle's classes leave themselves to the pool by their base.
+        let base: AnyClass? = NSClassFromString("ReleaseToolsTests.ToolsTestCase")
+        XCTAssertEqual(classes.filter { name in
+            guard let found = NSClassFromString(name) else { return true }
+            if found is BesideThePoolTestCase.Type { return false }
+            return !sequence(first: found, next: { class_getSuperclass($0) }).contains { $0 == base }
+        }, [], "would run twice: not a BesideThePoolTestCase or a ToolsTestCase")
     }
 
     func testOnlyARunAskedForEveryTestIsTakenForOne() {

@@ -38,6 +38,15 @@ extension World {
 }
 
 class ToolsTestCase: XCTestCase {
+    /// In a run of every test each class of this bundle is a job of ScriptsTests' pool, which loads the bundle
+    /// again for it by name, so the bundle's own run starts none of it, neither a set-up nor a test. Here, above
+    /// each class's set-up, as XCTest goes on to setUpWithError past a skip in any it calls sooner.
+    override func invokeTest() {
+        if !Self.isLeftToThePool(CommandLine.arguments) { super.invokeTest() }
+    }
+    /// SwiftPM names tests after -XCTest for --filter and --skip, and none for all of them.
+    static func isLeftToThePool(_ arguments: [String]) -> Bool { !arguments.contains("-XCTest") }
+
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
     /// All that any check has said, for what may never be printed.
     private(set) var everything = ""

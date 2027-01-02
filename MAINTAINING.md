@@ -136,7 +136,7 @@ What an app writes stays bash: one bash reads it and hands the program what it s
   shell around the program or a git that heeds it, goes in `RunTests`, which builds
   the program once for them all.
 - **Run them** with `bin/clean-env swift test --filter ReleaseToolsTests`. A whole
-  `swift test` runs them after the pool, as it does `ForwarderTests`.
+  `swift test` runs each class as a job of the specs' pool ("Running the checks").
 - **The start** costs no program once it is built: `program.sh` holds each source's
   time to the moment before they were last summed, by bash's own `-nt`, and is
   strict, so a source of the same second is summed again. A change to any file in
@@ -180,10 +180,14 @@ cases would fail every time.
   test`, and `swift test` hands `RKT_PART_JOBS` to every spec it starts.
 - **Beside the specs:** what would otherwise run in turn with the pool, or take
   every core beside it, is jobs of it too. In a run of every test, each other
-  XCTest class of the bundle is a job, `xctest` loading the built bundle again,
-  and the main run skips it. Such a class is a `BesideThePoolTestCase`, its
-  `setUpWithError` calls `super`'s first, and one with no passing test fails the
-  run by name. Under `--filter` or `--skip`, XCTest runs the classes itself.
+  XCTest class of the pool's bundle and of `ReleaseToolsTests` is a job, `xctest`
+  loading its built bundle again, and its own bundle's run leaves it out. Such a
+  class is a `BesideThePoolTestCase`, whose `setUpWithError` it calls first, and
+  is skipped there; or in `ReleaseToolsTests` a `ToolsTestCase`, which starts
+  nothing there, neither set-up nor test, though XCTest prints each as passed. One
+  with no passing test in its job fails the run by name. Under `--filter` or
+  `--skip`, XCTest runs the classes itself. A class runs beside every other job,
+  so a test of it waits on what it started and never on the machine being quiet.
   `ForwarderTests`, in a bundle of its own, runs after. Each batch of
   `shellcheck`'s scripts is a job whenever `testShellcheckPassesEveryScript`,
   which reads what they found, is asked for; asked for without the pool, it runs
@@ -197,7 +201,7 @@ cases would fail every time.
   part first (`rkt_halves`' slow job). To refresh the list, take the per-job
   lines a whole `bin/clean-env swift test` prints after "ScriptsTests: N jobs"
   (`ok  56 s test/installer-selftest`; `bin/kit-check` names only the slowest),
-  keep the `test/` and `bin/` jobs of 25 s or more, in the order
+  keep the `test/`, `bin/` and `xctest/` jobs of 25 s or more, in the order
   printed (the longest first), and replace `slowOrder` with them. Nothing is
   kept between runs, so the order is the same on every machine.
 

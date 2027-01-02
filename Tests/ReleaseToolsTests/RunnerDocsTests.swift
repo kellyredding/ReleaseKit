@@ -44,6 +44,14 @@ final class RunnerDocsTests: ToolsTestCase {
         try says("MAINTAINING.md", "`bin/spec-split` gives its dry run and processes none as another runner's job, since it has a folder to remove before that runner's `KILL`")
     }
 
+    /// Each class here is a job of ScriptsTests' pool, and the bundle's own run starts none of it.
+    func testWhichRunLeavesTheseTestsToThePool() throws {
+        let runner = "/base/usr/bin/xctest", bundle = "/base/ReleaseToolsTests.xctest"
+        XCTAssertTrue(ToolsTestCase.isLeftToThePool([runner, bundle]))
+        XCTAssertFalse(ToolsTestCase.isLeftToThePool([runner, "-XCTest", "ReleaseToolsTests.LockTests", bundle]))
+        try says("MAINTAINING.md", "each other XCTest class of the pool's bundle and of `ReleaseToolsTests` is a job")
+    }
+
     func testTheKitsOwnCheckIsNamedAndNoAppsIsGivenIt() throws {
         XCTAssertFalse(VendoredPaths.all.contains("bin/kit-check"))
         try says("MAINTAINING.md", "1. `bin/kit-check` passes")

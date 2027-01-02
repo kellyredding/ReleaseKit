@@ -522,16 +522,16 @@ git_hooks() {
 echo "bin/vendor and bin/check: the git hooks"
 
 hooks=(pre-commit commit-msg pre-merge-commit pre-push)
-# The two lines of the hook NAME. Usage: two_lines NAME
-two_lines() {
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
+# The hook NAME's file. Usage: hook_lines NAME
+hook_lines() {
+  printf '%s\n' '#!/usr/bin/env bash' '# shellcheck disable=SC1090,SC1091' \
+    "h=vendor/ReleaseKit/scripts/git-hook; [ -x \"\$h\" ] || h=\"\$(git rev-parse --show-toplevel)/\$h\"; . \"\$h\" $1 \"\$@\""
 }
 # shellcheck disable=SC2329 # rkt_check calls it
 kits() {
   local name
   for name in "${hooks[@]}"; do
-    test -x "$app/.githooks/$name" && cmp -s <(two_lines "$name") "$app/.githooks/$name" || return 1
+    test -x "$app/.githooks/$name" && cmp -s <(hook_lines "$name") "$app/.githooks/$name" || return 1
   done
 }
 # shellcheck disable=SC2329 # rkt_check calls it
@@ -539,7 +539,7 @@ none_written() {
   local name
   for name in "${hooks[@]}"; do test ! -e "$app/.githooks/$name" || return 1; done
 }
-rkt_check "writes the four, two lines each calling the vendored script, and can be run" kits
+rkt_check "writes the four, each running the vendored script, and can be run" kits
 rkt_check "...and no other file in .githooks/" \
   test "$(rkt_tool listed %N "$app/.githooks")" = $'.\n./commit-msg\n./pre-commit\n./pre-merge-commit\n./pre-push'
 rkt_check "...and the script they call is vendored, and can be run" test -x "$kit/scripts/git-hook"
@@ -555,7 +555,7 @@ echo 'exit 0' >>"$app/.githooks/pre-push"
 hook_fails "a hook edited" "vendor-check: .githooks/pre-push differs from ReleaseKit v0.0.0's: vendor again"
 rm -f "${app:?}/.githooks/pre-push"
 hook_fails "a hook missing" "vendor-check: .githooks/pre-push is missing: vendor again, or set git_hooks=none"
-two_lines pre-push >"$app/.githooks/pre-push"
+hook_lines pre-push >"$app/.githooks/pre-push"
 chmod 644 "$app/.githooks/pre-push"
 hook_fails "a hook git would pass over, not executable" "vendor-check: .githooks/pre-push can't be run, so git passes it over"
 chmod 755 "$app/.githooks/pre-push"

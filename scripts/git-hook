@@ -41,10 +41,17 @@ case "${1:-}:$#" in
 esac
 shift
 
-rkh_root="$(git rev-parse --show-toplevel)" || rkh_unread "this isn't a git checkout"
+# git runs a hook at the top of the work tree, so it is asked only from elsewhere.
+if [ -z "${GIT_WORK_TREE:-}" ] && [ -e .git ]; then
+  rkh_root="$PWD"
+else
+  rkh_root="$(git rev-parse --show-toplevel)" || rkh_unread "this isn't a git checkout"
+fi
 [ -n "$rkh_root" ] || rkh_unread "git couldn't say where this checkout is"
+rkh_scripts="${BASH_SOURCE[0]%/*}"
+[[ ${BASH_SOURCE[0]} == */* ]] || rkh_scripts=.
 # A CDPATH in the shell would send a relative folder elsewhere, and print it.
-rkh_scripts="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+rkh_scripts="$(CDPATH='' cd -- "$rkh_scripts" && pwd)"
 # shellcheck source=SCRIPTDIR/settings.sh
 . "$rkh_scripts/settings.sh"
 rk_settings_check "$rkh_hook" "$rkh_root" || { rkh_ended=1; exit 2; }
@@ -313,7 +320,11 @@ rkh_private() {
   [ ! "$rkh_scripts" -ef "$rkh_root/scripts" ] || check="$rkh_root/bin/check-disclosure"
   [ -x "$check" ] ||
     rkh_refuse "refused; ${check#"$rkh_root"/} isn't here to run, so nothing was checked for private details"
-  "$check" "$@" >&2 || rkh_refuse "refused by the disclosure audit"
+  # One that asks env for bash is started by this one, which spares env's start.
+  local first=""
+  { IFS= read -r first <"$check"; } 2>/dev/null || true
+  if [ "$first" = '#!/usr/bin/env bash' ]; then "$BASH" "$check" "$@" >&2; else "$check" "$@" >&2; fi ||
+    rkh_refuse "refused by the disclosure audit"
 }
 
 # One group with rkh_done: an arithmetic error in rk_commit_line drops the whole

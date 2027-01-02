@@ -1413,7 +1413,7 @@ at their top level.
 ### Git hooks
 
 Every app's git hooks are the kit's. `bin/vendor` writes four files into
-`.githooks/`, over an app's own hooks of those names, two lines each, and each
+`.githooks/`, over an app's own hooks of those names, a few lines each, and each
 runs `vendor/ReleaseKit/scripts/git-hook` with its own name.
 `vendor/ReleaseKit/bin/check` fails on one that is edited, missing or can't be
 run, and on any other file there. Each checkout turns them on once, with `make

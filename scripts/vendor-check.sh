@@ -115,13 +115,15 @@ rkv_assemble_disclosure() {
 }
 rkv_disclosure_assembled() { cmp -s <(rkv_assemble_disclosure) "$rkv_app/$rkv_disclosure.sh"; }
 
-# The app's .githooks/: a file a hook, two lines each, so what a hook does is
+# The app's .githooks/: a file a hook, each a few lines, so what a hook does is
 # the vendored copy's. git is never pointed at the vendored folder instead: on a
 # branch from before the copy it is missing, and git runs no hook without a word.
 read -r -a rkv_hooks <<<"$(rk_git_hooks)"
+# The script is sourced, sparing a second env and bash, from where git runs a
+# hook, the top: git is asked where that is only for a hook run from elsewhere.
 rkv_hook() {
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "exec \"\$(git rev-parse --show-toplevel)/vendor/ReleaseKit/scripts/git-hook\" $1 \"\$@\""
+  printf '%s\n' '#!/usr/bin/env bash' '# shellcheck disable=SC1090,SC1091' \
+    "h=vendor/ReleaseKit/scripts/git-hook; [ -x \"\$h\" ] || h=\"\$(git rev-parse --show-toplevel)/\$h\"; . \"\$h\" $1 \"\$@\""
 }
 
 # Each file in .githooks/ that isn't one of the four, a name a line.

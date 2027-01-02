@@ -124,7 +124,6 @@ stand_ins() {
     [ -f "$given_read" ] || command awk "$@" >"$given_read" || return
     given_file "$given_read"
   }
-  dirname() { printf '%s\n' "${1%/*}"; }
   mktemp() { if [ -n "$given_tmp" ]; then echo "$given_tmp"; else command mktemp "$@"; fi; }
   # A folder given is used again, until a case leaves a refusal in it.
   rm() { [ -n "$given_tmp" ] || command rm "$@"; }
@@ -815,6 +814,19 @@ if [ -n "$with_git" ]; then
   rkt_run "$r.aside" git commit -q -m "fix: x"
   rkt_check "$with: a commit on another branch, its lines read: refused" refused "w.js:1: " "$lines_line"
 
+  echo "git-hook, a hook's file run as a program ($with)"
+  fresh
+  echo "// $phase 2" >"$r/w.js"
+  git -C "$r" add w.js
+  rkt_run "$r/sub" ../.githooks/pre-commit
+  rkt_check "$with: from a folder below: refuses what it refuses at the top, git asked where that is" \
+    refused "w.js:1: " "$lines_line"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "checked by $BASH" >&2' 'exit 1' >"$r/scripts/check-disclosure.sh"
+  rkt_run "$r" .githooks/pre-commit
+  rkt_check "$with: a check that asks env for bash: run by the hook's own, and heeded" \
+    refused "checked by $(type -P bash)" "$private_line"
+  fresh
+
   # The advice, followed as it is printed: abort, rebase, then fast-forward.
   echo "git-hook, a merge, and the refusal's advice ($with)"
   ran() { [ "$rkt_status" = 0 ] || show; }
@@ -974,8 +986,8 @@ rkt_check "git am --continue commits on main" went_through
 echo "git-hook, ReleaseKit's own hooks"
 for name in pre-commit commit-msg pre-merge-commit pre-push; do
   file="$rkt_root/.githooks/$name"
-  wanted="#!/usr/bin/env bash${nl}exec \"\$(git rev-parse --show-toplevel)/scripts/git-hook\" $name \"\$@\""
-  rkt_check "$name: two lines, calling scripts/git-hook, and can be run" eval 'test -x "$file" && test "$(<"$file")" = "$wanted"'
+  wanted="#!/usr/bin/env bash${nl}# shellcheck disable=SC1090,SC1091${nl}h=scripts/git-hook; [ -x \"\$h\" ] || h=\"\$(git rev-parse --show-toplevel)/\$h\"; . \"\$h\" $name \"\$@\""
+  rkt_check "$name: sources scripts/git-hook, asking git where the top is only from elsewhere, and can be run" eval 'test -x "$file" && test "$(<"$file")" = "$wanted"'
 done
 r="$rkt_tmp/kit"
 mkdir -p "$r/bin"

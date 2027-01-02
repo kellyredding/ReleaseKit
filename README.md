@@ -2990,7 +2990,7 @@ for, so nothing was packaged or signed.`
 With no full check that passed on record:
 
 ```text
-==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check, make app-check
+==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check, make app-check. This takes minutes.
 full check: failed test app-smoke-run
 full check: FAILED
 bin/release: the full check didn't pass, so nothing was packaged or signed. Fix it, then release again. Its own last words:

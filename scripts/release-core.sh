@@ -481,7 +481,7 @@ else
         || rk_die "shellcheck is missing, and the app's checks need it. Run: brew install shellcheck"
       rkr_why="no full check is recorded on this same tree"
       ! $rkr_fresh || rkr_why="--fresh trusts no record from before"
-      rk_say "Running make full-check, before anything is signed: $rkr_why, for $(rkr_join "${rkr_missing[@]}")"
+      rk_say "Running make full-check, before anything is signed: $rkr_why, for $(rkr_join "${rkr_missing[@]}"). This takes minutes."
       # Its own lines are kept too, and are the last thing said when it doesn't pass.
       # A status that never came is a failure. Ctrl-C reaches tee as well, which with -i
       # stays for what the check says as it stops; and the release then ends by it, noted

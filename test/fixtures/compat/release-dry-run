@@ -3,7 +3,7 @@ clean
 private details: looked at tag-message
 clean
 ==> Releasing sample-tool 0.0.1
-==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check
+==> Running make full-check, before anything is signed: no full check is recorded on this same tree, for make check. This takes minutes.
 a full check's own noise
 full check: PASSED
 ==> Packaging

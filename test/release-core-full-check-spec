@@ -41,7 +41,7 @@ passed_before="==> Passed before, on this same tree (commit $(git -C "$app" rev-
 anew
 signs bin/release --dry-run
 rkt_check "no record, a dry run: says so first, and runs the full check, for each gate it holds" \
-  eval 'signing && rkt_says "$running make check, make server-check" && test "$(hooked "full check")" = 1'
+  eval 'signing && rkt_says "$running make check, make server-check. This takes minutes." && test "$(hooked "full check")" = 1'
 rkt_check "...then goes on as ever: the gate it doesn't hold, and the package" \
   eval 'rkt_says "==> Running every other check side by side: make spec-check" && rkt_says "==> Packaging sample-tool"'
 rkt_check "...the words already given checked first, no one asked, and the key only once the checks have passed" order "approved full-check spec-check key "

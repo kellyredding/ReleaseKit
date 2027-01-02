@@ -78,9 +78,39 @@ rk_gate_kit() {
 # "none". shellcheck isn't in rk_gate_kit_tools, which a build's preflight needs.
 # Usage: rk_gate_toolchain
 rk_gate_kit_tools="make"
+# The lines COMMAND prints, one for each of N things it is asked of, into the caller's
+# rkg_lines; 1 when it fails for any of them, or its lines aren't N, as no one could then
+# say which line is whose. Usage: rkg_line_each N COMMAND [ARG]...
+rkg_line_each() {
+  local rkg_n="$1" rkg_text
+  shift
+  rkg_lines=()
+  rkg_text="$("$@" 2>/dev/null)" || return 1
+  while [[ -n "$rkg_text" ]]; do
+    rkg_lines+=("${rkg_text%%$'\n'*}")
+    [[ "$rkg_text" == *$'\n'* ]] || break
+    rkg_text="${rkg_text#*$'\n'}"
+  done
+  (( ${#rkg_lines[@]} == rkg_n ))
+}
+# NAME's value in TEXT, sw_vers' "NAME:", blanks and the value, a line each, into the
+# caller's rkg_value, or nothing. Usage: rkg_value_of NAME TEXT
+rkg_value_of() {
+  rkg_value=""
+  [[ $'\n'"$2" == *$'\n'"$1:"* ]] || return 0
+  rkg_value=$'\n'"$2"
+  rkg_value="${rkg_value#*$'\n'"$1:"}"
+  rkg_value="${rkg_value%%$'\n'*}"
+  rkg_value="${rkg_value#"${rkg_value%%[![:space:]]*}"}"
+}
 rk_gate_toolchain() {
-  local rkg_tool rkg_path rkg_real rkg_said rkg_seen=" "
-  printf 'macos %s %s\n' "$(sw_vers -productVersion 2>/dev/null || true)" "$(sw_vers -buildVersion 2>/dev/null || true)"
+  local rkg_tool rkg_path rkg_said rkg_seen=" " rkg_value rkg_i rkg_n=0
+  local rkg_lines=() rkg_tools=() rkg_paths=() rkg_found=() rkg_reals=() rkg_stats=()
+  rkg_said="$(sw_vers 2>/dev/null || true)"
+  rkg_value_of ProductVersion "$rkg_said"
+  printf 'macos %s ' "$rkg_value"
+  rkg_value_of BuildVersion "$rkg_said"
+  printf '%s\n' "$rkg_value"
   printf 'developer-dir %s\n' "${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || true)}"
   printf 'toolchains %s\n' "${TOOLCHAINS:--}"
   printf 'sdk %s %s\n' "$(xcrun --show-sdk-path 2>/dev/null || true)" "$(xcrun --show-sdk-build-version 2>/dev/null || true)"
@@ -91,12 +121,32 @@ rk_gate_toolchain() {
     [[ "$rkg_seen" != *" $rkg_tool "* ]] || continue
     rkg_seen+="$rkg_tool "
     rkg_path="$(command -v "$rkg_tool" 2>/dev/null || true)"
-    if [[ "$rkg_path" != /* ]]; then
-      printf 'tool %s none\n' "$rkg_tool"
-      continue
+    [[ "$rkg_path" == /* ]] || rkg_path=""
+    rkg_tools+=("$rkg_tool")
+    rkg_paths+=("$rkg_path")
+    [[ -z "$rkg_path" ]] || rkg_found+=("$rkg_path")
+  done
+  # One realpath and one stat for all that are there, and each by itself where that
+  # doesn't give every one of them a line.
+  if (( ${#rkg_found[@]} > 0 )); then
+    if rkg_line_each "${#rkg_found[@]}" realpath "${rkg_found[@]}"; then
+      rkg_reals=("${rkg_lines[@]}")
+    else
+      for rkg_path in "${rkg_found[@]}"; do rkg_reals+=("$(realpath "$rkg_path" 2>/dev/null || echo "$rkg_path")"); done
     fi
-    rkg_real="$(realpath "$rkg_path" 2>/dev/null || echo "$rkg_path")"
-    printf 'tool %s %s %s\n' "$rkg_tool" "$rkg_real" "$(stat -f '%z %m' "$rkg_real" 2>/dev/null || echo none)"
+    if rkg_line_each "${#rkg_found[@]}" stat -f '%z %m' "${rkg_reals[@]}"; then
+      rkg_stats=("${rkg_lines[@]}")
+    else
+      for rkg_path in "${rkg_reals[@]}"; do rkg_stats+=("$(stat -f '%z %m' "$rkg_path" 2>/dev/null || echo none)"); done
+    fi
+  fi
+  for rkg_i in "${!rkg_tools[@]}"; do
+    if [[ -z "${rkg_paths[rkg_i]}" ]]; then
+      printf 'tool %s none\n' "${rkg_tools[rkg_i]}"
+    else
+      printf 'tool %s %s %s\n' "${rkg_tools[rkg_i]}" "${rkg_reals[rkg_n]}" "${rkg_stats[rkg_n]}"
+      rkg_n=$((rkg_n + 1))
+    fi
   done
 }
 

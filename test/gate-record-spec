@@ -262,6 +262,40 @@ two="$(toolchain_said)"
 ln -sfn /usr/bin/true "$rkt_tmp/tools/shellcheck"
 rkt_check "another shellcheck, which RK_TOOLS doesn't name: another toolchain" \
   eval '[[ "$one" == *$'"'\n'"'"tool shellcheck /usr/bin/true "* && "$two" == *$'"'\n'"'"tool shellcheck /usr/bin/false "* ]]'
+# All of them asked of one realpath and one stat, as functions here: where FAILS is one
+# of theirs, it ends 1, saying nothing of that one, as the real ones do; where LOST is,
+# it leaves that one out and says it went well. Usage: tools_said FAILS LOST
+# shellcheck disable=SC2329 # rk_gate_toolchain calls them
+tools_said() (
+  fails="$1" lost="$2" ended=0
+  for tool in xcrun xcode-select swift; do eval "$tool() { echo stand-in; }"; done
+  sw_vers() { printf '%s:\t\t%s\n' ProductName macOS ProductVersion 26.1 ProductVersionExtra "(a)" BuildVersion 25A1; }
+  command() { case "$2" in gone) return 1 ;; *) echo "/t/$2" ;; esac; }
+  each() {
+    for at; do
+      case "$at" in "$fails") ended=1 ;; "$lost") ;; *) echo "$at$to" ;; esac
+    done
+    return "$ended"
+  }
+  realpath() { to="/real"; each "$@"; }
+  stat() { shift 2; to=" s"; each "$@"; }
+  RK_TOOLS="one gone two one three" rk_gate_toolchain
+)
+# Each tool's line, its path and what stat says of it as given, in their order.
+# Usage: tools_are FAILS LOST TWO
+tools_are() {
+  local said
+  said="$(tools_said "$1" "$2")"
+  said="macos ${said#*macos }"
+  [ "${said%%$'\n'*}" = "macos 26.1 25A1" ] \
+    && [ "tool one ${said#*$'\n'tool one }" = "tool one /t/one/real /t/one/real s"$'\n'"tool gone none"$'\n'"tool two $3"$'\n'"tool three /t/three/real /t/three/real s"$'\n'"tool make /t/make/real /t/make/real s"$'\n'"tool shellcheck /t/shellcheck/real /t/shellcheck/real s" ] \
+    || { printf '%s\n' "$said" >&2; return 1; }
+}
+rkt_check "the tools asked for all at once: each its own line, one that isn't there none" tools_are "" "" "/t/two/real /t/two/real s"
+rkt_check "...one that neither can follow: as it was found, none, and no other's in its place" tools_are /t/two "" "/t/two none"
+rkt_check "...one that stat can't read: none, and no other's in its place" tools_are /t/two/real "" "/t/two/real none"
+rkt_check "...one left out of an answer that went well: its own left empty, and no other's in its place" \
+  tools_are "" /t/two/real "/t/two/real "
 
 echo "gate-record: nothing recorded for a gate that didn't pass as written"
 

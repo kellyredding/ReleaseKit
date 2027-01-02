@@ -70,6 +70,7 @@ decided_tools() {
   dirname() { case "$#$1" in 1?*/*[!/]) printf '%s\n' "${1%/*}" ;; *) command dirname "$@" ;; esac; }
   xcrun() { told xcrun "$@"; }
   xcode-select() { told xcode-select "$@"; }
+  # shellcheck disable=SC2120 # gates.sh asks it with no words
   sw_vers() { told sw_vers "$@"; }
   realpath() { told realpath "$@"; }
   uname() { told uname "$@"; }

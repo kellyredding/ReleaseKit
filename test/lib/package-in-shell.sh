@@ -111,11 +111,11 @@ env() (
 sw_vers() {
   case "$*" in
     -productVersion) echo "$rkt_macos" ;;
-    -buildVersion) echo 1A1 ;;
+    "") printf '%s\n' "ProductVersion: $rkt_macos" "BuildVersion: 1A1" ;;
     *) rkt_real sw_vers "$@" ;;
   esac
 }
-realpath() { echo "$1"; }
+realpath() { printf '%s\n' "$@"; }
 xcode-select() { echo /stand-in/Developer; }
 
 # A file's ARCH:MACOS words, in rkt_held. Usage: rkt_slices FILE

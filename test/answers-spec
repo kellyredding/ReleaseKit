@@ -221,6 +221,7 @@ t "shasum -a 1" shasum -a 1 t/words
 t "readlink" readlink t/to-leaf
 t "readlink of no link" readlink t/words
 t "realpath" realpath t/to-leaf
+t "realpath of several" realpath t/to-leaf t/words t/to-words
 t "realpath of nothing" realpath t/gone/there
 t "find files and links" eval 'find t \( -type f -o -type l \) -print0 | lines'
 t "find files" eval 'find t/deep -type f -print0 | lines'
@@ -245,8 +246,10 @@ t "xcrun, the SDK" xcrun --show-sdk-path
 t "xcrun, the SDK's build" xcrun --show-sdk-build-version
 t "xcrun clang of its input" eval 'echo "int main(void) { return 4; }" | xcrun clang -x c -o t/piped - && t/piped'
 t "stat, its size and time" eval 'test "$(stat -f "%z %m" t/fields)" = "$(/usr/bin/stat -f "%z %m" t/fields)"'
+t "stat, several's" eval 'test "$(stat -f "%z %m" t/fields t/to-words t/words)" = "$(/usr/bin/stat -f "%z %m" t/fields t/to-words t/words)"'
 t "stat %Lp" stat -f %Lp t/words
 t "sw_vers" sw_vers -buildVersion
+t "sw_vers, all it says" sw_vers
 t "xcode-select" xcode-select -p
 t "swift" swift --version
 t "a build's time" eval 'got="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "${got//[0-9]/N}"'

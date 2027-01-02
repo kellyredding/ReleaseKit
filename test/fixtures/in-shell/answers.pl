@@ -53,7 +53,7 @@ my ($one_name, $each_name) = map { s/([^\w ])/\\$1/gr =~ s/ /\\x20/gr } 'set +eu
   'set +eu; { rkv_open=1; ! IFS= read -r -d "" rkv_text || rkv_open=; } 2>/dev/null <"$1"; eval "$rkv_text${IFS:2}rkv_whole=\\$rkv_open" >/dev/null 2>&1; shift; for rkv_name in "$@"; do printf "%s\0" "${!rkv_name-}"; done; printf "%s\0" "$rkv_whole"';
 my @forms = (
   # Nothing but the system's files and Xcode's.
-  ['sw_vers -(product|build)Version'],
+  ['sw_vers( -(product|build)Version)?'],
   ['xcode-select -p'],
   ['xcrun --show-sdk-(path|build-version)'],
   ['swift --version'],
@@ -803,8 +803,12 @@ sub native {
     return grep({ !defined } @text) ? undef : [0, join '', @text];
   }
   return [0, readlink($at) . "\n"] if $name eq 'readlink' && @$args == 1 && -l $at;
-  return [0, Cwd::abs_path($at) . "\n"] if $name eq 'realpath' && @$args == 1 && $last !~ /\A-/ && -e $at;
-  return [0, join(' ', (lstat $at)[7, 9]) . "\n"] if $name eq 'stat' && @$args == 3 && "@$args[0, 1]" eq '-f %z %m' && defined((lstat $at)[0]);
+  return [0, join '', map { Cwd::abs_path(within($from, $_)) . "\n" } @$args]
+    if $name eq 'realpath' && @$args && !grep { /\A-/ || !-e within($from, $_) } @$args;
+  if ($name eq 'stat' && @$args > 2 && "@$args[0, 1]" eq '-f %z %m') {
+    my @held = map { [(lstat within($from, $_))[7, 9]] } @$args[2 .. $#$args];
+    return [0, join '', map { "@$_\n" } @held] unless grep { !defined $_->[0] } @held;
+  }
   return [0, time . "\n", 1] if $name eq 'date' && "@$args" eq '+%s';
   return [0, "2000-01-01T00:00:00Z\n", 1] if $name eq 'date' && "@$args" eq '-u +%Y-%m-%dT%H:%M:%SZ';
   return [0, '0123456789abcdef' x 3 . "\n", 1] if $name eq 'openssl' && "@$args" eq 'rand -hex 24';

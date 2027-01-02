@@ -7,99 +7,287 @@
 # the commit it began on; and a build that writes only what git ignores, or a
 # tracked file's own bytes again, neither; and an app or a program shipped only
 # when its record says this very run built it. Its own sample app and scratch
-# folder; the setup is lib/package-setup.sh.
+# folder; the setup is lib/package-setup.sh. HOME is a sandbox.
 #
-# The first package is real, by the system's own tools, with gh, op and security
-# alone as fakes (codesign signs ad hoc for real). Every other case is about what
-# bin/package reads and decides, so its tools are functions of its shell
-# (lib/package-in-shell.sh), but for git, which answers for the checkout itself:
-# op, security and codesign are never reached. HOME is a sandbox.
+# Every case is about what bin/package reads and decides, so each package runs in
+# a fork of this shell (lib/in-fork.sh) with its tools as functions
+# (lib/package-in-shell.sh), the app's build and git among them: git answers from
+# the checkout's own files, and git itself only where a case is about what it
+# alone does (RKT_GIT). What real tools make of an app, its bundle's stamp among
+# it, is package-artifacts-bundle-spec's.
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+here="${0%/*}"; [[ "$0" == */* ]] || here=.
+here="$(cd "$here" && pwd)"
 rkt_tmp="$(mktemp -d "${TMPDIR:-/tmp}/releasekit-package-tree-spec.XXXXXX")"
 trap 'command rm -rf "${rkt_tmp:?}"; rkt_exit_guard' EXIT
 # shellcheck source=SCRIPTDIR/lib/helpers.sh
 . "$here/lib/helpers.sh"
 # shellcheck source=SCRIPTDIR/lib/in-shell.sh
 . "$here/lib/in-shell.sh"
-rkt_in_shell_start
-# No case here is about a gate: packaged without the sample's syntax gate. The one
-# build that compiles does so for itself (RKT_REAL_BUILD), and keeps nothing by it.
+# shellcheck source=SCRIPTDIR/lib/in-fork.sh
+. "$here/lib/in-fork.sh"
+rkt_in_fork_start
+# No case here is about a gate: packaged without the sample's syntax gate. No case
+# compiles, so no SDK is asked for.
 rkt_default_gates=""
 export RKT_SDK_ID=none
 # shellcheck source=SCRIPTDIR/lib/package-setup.sh
 . "$here/lib/package-setup.sh"
-
-# The sample app, its build ending with the command RKT_DURING, run in the
-# checkout as someone else's would be, rk_after_build with RKT_DURING_AFTER, and,
-# with RKT_KEY_SOURCE, a key source that logs what it is told and refuses. As a
-# program or a bundle is copied into the archive folder, before what
-# RK_STAGED_PATHS names is, RKT_DURING_CP or RKT_DURING_COPY runs there. With
-# RKT_GIT_MUTE, git can't say what changed.
-#
-# RKT_BUNDLE is an app it names too. Each thing it names has the record a shared
-# build leaves, but for RKT_NOT_BUILT, the one thing it then names and doesn't build.
-printf '%s\n' \
-  'eval "rkt_tree_$(declare -f rk_build)"' \
-  'rkt_tree_made() {' \
-  '  local line' \
-  '  while IFS= read -r line; do' \
-  '    [ -n "${RKT_NOT_BUILT:-}" ] || rk_made "$line" passed' \
-  '    echo "$line"' \
-  '  done' \
-  '}' \
-  'rk_build() {' \
-  '  {' \
-  '    if [ -n "${RKT_NOT_BUILT:-}" ]; then echo "$RKT_NOT_BUILT"; else rkt_tree_rk_build; fi' \
-  '    [ -z "${RKT_BUNDLE:-}" ] || echo "$RKT_BUNDLE"' \
-  '  } | rkt_tree_made' \
-  '  eval "${RKT_DURING:-:}" >&2' \
-  '}' \
-  '[ -z "${RKT_DURING_AFTER:-}" ] || rk_after_build() { eval "$RKT_DURING_AFTER"; }' \
-  '[ -z "${RKT_KEY_SOURCE:-}" ] || rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }' \
-  'for rkt_name in cp ditto; do' \
-  '  if declare -F "$rkt_name" >/dev/null; then eval "rkt_tree_$(declare -f "$rkt_name")"; else eval "rkt_tree_$rkt_name() { command $rkt_name \"\$@\"; }"; fi' \
-  'done' \
-  'cp() { case "${2:-}" in *-stage.*/bin/sample-tool) eval "${RKT_DURING_CP:-:}" ;; esac; rkt_tree_cp "$@"; }' \
-  'ditto() { case "${2:-}" in *-stage.*/*.app) eval "${RKT_DURING_COPY:-:}" ;; esac; rkt_tree_ditto "$@"; }' \
-  'if declare -F git >/dev/null; then' \
-  '  eval "rkt_tree_$(declare -f git)"' \
-  '  git() {' \
-  '    case "$*" in' \
-  '      "status "*) [ -z "${RKT_GIT_MUTE:-}" ] || return 1; command git "$@" ;;' \
-  '      "rev-parse HEAD") command git "$@" ;;' \
-  '      *) rkt_tree_git "$@" ;;' \
-  '    esac' \
-  '  }' \
-  'fi' \
-  '# What another build of the checkout does to RKT_BUNDLE as it is copied: begins,' \
-  '# takes it away, ends by hand or under another package, or cleans.' \
-  'rkt_another() {' \
-  '  case "$1" in' \
-  '    hand) (unset RK_PACKAGE_RUN; rk_made "$RKT_BUNDLE" passed) ;;' \
-  '    package) (RK_PACKAGE_RUN=another; rk_made "$RKT_BUNDLE" passed) ;;' \
-  '    begins) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}/Contents/Resources" ;;' \
-  '    takes) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}" ;;' \
-  '    clean) rm -rf "${RKT_BUNDLE:?}/Contents/Resources"; rm -f "$(rk_made_record "$RKT_BUNDLE")" ;;' \
-  '  esac' \
-  '}' \
-  >>"$app/bin/lib/app.sh"
-rkt_git -C "$app" commit -qam "sample-tool's builds that end with a change"
-# For the commits a case makes, which bin/package hands no one's name.
-git -C "$app" config user.name Example
-git -C "$app" config user.email example@example.com
+rkt_fork_fakes "$fakebin"
 # shellcheck source=SCRIPTDIR/lib/package-in-shell.sh
 . "$here/lib/package-in-shell.sh"
 
-began="$(git -C "$app" rev-parse HEAD)"
+# package_in_shell writes its case as ever, and calls this where it would start a
+# bash for it: a fork of this one instead, made like a new one, given the same.
+# Usage: rkt_in_shell SHELL HOME PATH STAND-INS SCRIPT [ARG]...
+rkt_case=0
+rkt_in_shell() {
+  shift 3
+  rkt_case=$((rkt_case + 1))
+  rkt_fork "$app" -i HOME="$HOME" PATH="$rkt_tmp/own-rm:$PATH" TMPDIR="$rkt_tmp/tmp" LANG=en_US.UTF-8 \
+    GIT_CONFIG_NOSYSTEM=1 -- rkt_forked "$@"
+}
+# Usage: rkt_forked STAND-INS SCRIPT [ARG]...
+rkt_forked() {
+  # A fork's $$ is the spec's, so each package has its own second: bin/package
+  # names its run by the two, and no two runs may share a name.
+  SECONDS=$((rkt_case * 3600))
+  # $0 as that bash would have it, by which bin/package finds its app.
+  BASH_ARGV0=bash
+  [ "$0" = bash ] || { echo "package-tree-spec: needs bash 5, which can set \$0" >&2; exit 70; }
+  # shellcheck source=/dev/null
+  . "$1"
+  rkt_script="$2"
+  shift 2
+  # shellcheck source=/dev/null
+  . "$rkt_script" "$@"
+}
+
+# What this spec's cases need of the tools, over package-in-shell.sh's.
+cat >>"$rkt_package_tools" <<'EOF'
+# The functions these go over, by another name.
+for rkt_name in awk codesign cp git grep mkdir rkt_stand_in_build sed xcrun; do
+  rkt_line="$(declare -f "$rkt_name")"
+  eval "rkt_under_$rkt_name() ${rkt_line#*$'\n'}"
+done
+
+# The app's build: package-in-shell.sh's program, and the bundle RKT_BUNDLE names,
+# each with the record a shared build leaves, but for RKT_NOT_BUILT, the one thing
+# it then names and doesn't build. It ends with RKT_DURING, run in the checkout as
+# someone else's would be.
+rm -f "${rkt_tmp:?}/built" "$rkt_tmp/committed"
+rkt_stand_in_build() {
+  local rkt_made
+  {
+    if [ -n "${RKT_NOT_BUILT:-}" ]; then echo "$RKT_NOT_BUILT"; else rkt_under_rkt_stand_in_build; fi
+    [ -z "${RKT_BUNDLE:-}" ] || echo "$RKT_BUNDLE"
+  } | while IFS= read -r rkt_made; do
+    [ -n "${RKT_NOT_BUILT:-}" ] || rk_made "$rkt_made" passed
+    echo "$rkt_made"
+  done
+  eval "${RKT_DURING:-:}" >&2
+  : >"$rkt_tmp/built"
+}
+# rk_after_build with RKT_DURING_AFTER, and, with RKT_KEY_SOURCE, a key source
+# that logs what it is told and refuses.
+[ -z "${RKT_DURING_AFTER:-}" ] || rk_after_build() { eval "$RKT_DURING_AFTER"; }
+[ -z "${RKT_KEY_SOURCE:-}" ] || rk_key_source() { echo "key source told: $3" >>"$RKT_HOOKS"; return 3; }
+# As a program or a bundle is copied into the archive folder, before what
+# RK_STAGED_PATHS names is, RKT_DURING_CP or RKT_DURING_COPY runs there.
+cp() { case "${2:-}" in *-stage.*/bin/sample-tool) eval "${RKT_DURING_CP:-:}" ;; esac; rkt_under_cp "$@"; }
+ditto() {
+  case "${2:-}" in *-stage.*/*.app) eval "${RKT_DURING_COPY:-:}" ;; esac
+  # ditto makes the folders above its target, which the file tools leave to it.
+  [ -d "${2%/*}" ] || mkdir -p "${2%/*}"
+  rkt_tool ditto "$@"
+}
+# What another build of the checkout does to RKT_BUNDLE as it is copied: begins,
+# takes it away, ends by hand or under another package, or cleans.
+rkt_another() {
+  case "$1" in
+    hand) (unset RK_PACKAGE_RUN; rk_made "$RKT_BUNDLE" passed) ;;
+    package) (RK_PACKAGE_RUN=another; rk_made "$RKT_BUNDLE" passed) ;;
+    begins) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}/Contents/Resources" ;;
+    takes) rk_made "$RKT_BUNDLE"; rm -rf "${RKT_BUNDLE:?}" ;;
+    clean) rm -rf "${RKT_BUNDLE:?}/Contents/Resources"; rm -f "$(rk_made_record "$RKT_BUNDLE")" ;;
+  esac
+}
+
+# git as the checkout has it, with no git: HEAD's ref read, and its status from
+# each file's bytes against those it began with (rkt_was), none once a commit has
+# been made (rkt_tmp/committed), a new folder's files one by one. git itself
+# answers what RKT_GIT names, head or status, once the build has run, or from the
+# start with RKT_GIT_AT_START; and a status asked any other way, so a package that
+# asked for less than --untracked-files=normal would be told what git tells it.
+rkt_by_git() {
+  [[ " ${RKT_GIT:-} " == *" $1 "* ]] && { [ -n "${RKT_GIT_AT_START:-}" ] || [ -e "$rkt_tmp/built" ]; }
+}
+rkt_changes() {
+  local rkt_file rkt_text rkt_new=()
+  [ ! -e "$rkt_tmp/committed" ] || return 0
+  while IFS= read -r rkt_file; do
+    if [ -z "${rkt_was[$rkt_file]+there}" ]; then rkt_new+=("$rkt_file"); continue; fi
+    rkt_text=""
+    IFS= read -r -d '' rkt_text <"$rkt_app/$rkt_file" || true
+    [ "$rkt_text" = "${rkt_was[$rkt_file]}" ] || echo " M $rkt_file"
+  done < <(rkt_checkout_files "$rkt_app")
+  for rkt_file in "${!rkt_was[@]}"; do [ -e "$rkt_app/$rkt_file" ] || echo " D $rkt_file"; done
+  for rkt_file in ${rkt_new[@]+"${rkt_new[@]}"}; do
+    case "$rkt_file" in *' '*) echo "?? \"$rkt_file\"" ;; *) echo "?? $rkt_file" ;; esac
+  done
+}
+git() {
+  case "$*" in
+    "rev-parse HEAD") if rkt_by_git head; then rkt_real git "$@"; else rkt_app_head "$rkt_app"; fi ;;
+    "status "*)
+      case "${RKT_GIT_MUTE:-}" in 1) return 1 ;; built) [ ! -e "$rkt_tmp/built" ] || return 1 ;; esac
+      if [ "$*" != "status --porcelain --untracked-files=normal" ] || rkt_by_git status; then rkt_real git "$@"; else rkt_changes; fi ;;
+    *) rkt_under_git "$@" ;;
+  esac
+}
+
+# What no case reads: a tool's size and time, which a gate's record takes for the
+# toolchain. A folder that is there already is left as it is, and the changes a
+# package lists are indented in bash.
+stat() { case "$*" in "-f %z %m "*) echo "0 0" ;; *) rkt_tool stat "$@" ;; esac; }
+mkdir() { [ $# != 2 ] || [ "$1" != -p ] || [ ! -d "$2" ] || return 0; rkt_under_mkdir "$@"; }
+# The stand-in security counts its reads of the list.
+grep() { case "$1" in -cx) rkt_fork_grep "$@" ;; *) rkt_under_grep "$@" ;; esac; }
+sed() {
+  local rkt_l
+  case "$*" in
+    "s/^/    /") while IFS= read -r rkt_l; do printf '    %s\n' "$rkt_l"; done ;;
+    *) rkt_under_sed "$@" ;;
+  esac
+}
+
+# The tools a bundle is signed, checked and summed with. PlistBuddy reads and
+# writes its Info.plist's strings, a signature of the bundle's is a file inside
+# it, and its one program has no debug entries and no code nested under it. No
+# case reads its checksum, so its files are summed as walked, every sum zeros.
+/usr/libexec/PlistBuddy() {
+  local rkt_file="${!#}" rkt_text rkt_was rkt_key rkt_value rkt_head rkt_tail
+  rkt_text="$(<"$rkt_file")"
+  rkt_was="$rkt_text"
+  while [ "$1" = -c ]; do
+    rkt_key="${2#* :}"
+    case "$2" in
+      "Set :"*) rkt_value="${rkt_key#* }" rkt_key="${rkt_key%% *}" ;;
+      "Add :"*" string "*) rkt_value="${rkt_key#* string }" rkt_key="${rkt_key%% *}" ;;
+    esac
+    case "$2" in
+      "Print :"*)
+        [[ "$rkt_text" == *"<key>$rkt_key</key>"* ]] || return 1
+        rkt_value="${rkt_text#*"<key>$rkt_key</key>"}"
+        rkt_value="${rkt_value#*<string>}"
+        echo "${rkt_value%%</string>*}" ;;
+      "Set :"*)
+        [[ "$rkt_text" == *"<key>$rkt_key</key>"* ]] || return 1
+        rkt_head="${rkt_text%%"<key>$rkt_key</key>"*}" rkt_tail="${rkt_text#*"<key>$rkt_key</key>"}"
+        rkt_text="$rkt_head<key>$rkt_key</key>${rkt_tail%%<string>*}<string>$rkt_value</string>${rkt_tail#*</string>}" ;;
+      "Add :"*)
+        [[ "$rkt_text" != *"<key>$rkt_key</key>"* ]] || return 1
+        rkt_text="${rkt_text%</dict>*}<key>$rkt_key</key><string>$rkt_value</string></dict>${rkt_text##*</dict>}" ;;
+      *) return 1 ;;
+    esac
+    shift 2
+  done
+  [ "$rkt_text" = "$rkt_was" ] || printf '%s\n' "$rkt_text" >"$rkt_file"
+}
+codesign() {
+  local rkt_path="${!#}" rkt_id
+  [ -d "$rkt_path" ] || { rkt_under_codesign "$@"; return; }
+  case " $* " in
+    *" --sign "*)
+      rkt_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$rkt_path/Contents/Info.plist")"
+      set -- --identifier "$rkt_id" "$@" ;;
+  esac
+  rkt_under_codesign "${@:1:$#-1}" "$rkt_path/Contents/stand-in-signature"
+}
+# Every file under $1, each ended by a NUL.
+rkt_walk() (
+  shopt -s globstar dotglob nullglob
+  for rkt_file in "$1"/**/*; do [ ! -f "$rkt_file" ] || printf '%s\0' "$rkt_file"; done
+)
+find() {
+  case "$*" in
+    *"/Contents -type f -print0") rkt_walk "$1" ;;
+    ". ( -type f -o -type l ) -print0") rkt_walk . ;;
+    *"/Contents -mindepth 1 -type d ( -name *.app "*) ;;
+    *) rkt_tool find "$@" ;;
+  esac
+}
+# For a stand-in that answers only an empty input.
+rkt_nothing() {
+  local rkt_l
+  if IFS= read -r rkt_l; then echo "package-tree-spec: a stand-in for an empty input was given: $rkt_l" >&2; return 70; fi
+}
+xcrun() { case "$*" in "nm -ap -arch all "*) ;; *) rkt_under_xcrun "$@" ;; esac; }
+awk() {
+  case "$*" in
+    '-F/ { print NF "\t" $0 }' | '$2 == "-" && $5 ~ /^O?SOL?$/ { n = 1 } END { exit n }') rkt_nothing ;;
+    *) rkt_under_awk "$@" ;;
+  esac
+}
+sort() {
+  local rkt_file
+  case "$*" in
+    -z) while IFS= read -r -d '' rkt_file; do printf '%s\0' "$rkt_file"; done ;;
+    "-t "*" -k1,1nr -k2") rkt_nothing ;;
+    *) rkt_real sort "$@" ;;
+  esac
+}
+shasum() {
+  [ $# = 2 ] || { rkt_tool shasum "$@"; return; }
+  local rkt_l
+  while IFS= read -r rkt_l; do :; done
+  printf '%064d  -\n' 0
+}
+EOF
+
+# The checkout as it began, kept to be put back: the files a case edits, the
+# index a real commit writes, and git's settings, with a name for that commit,
+# which bin/package hands no one's, and none of git's upkeep after it.
+printf '%s\n' '[user]' $'\tname = Example' $'\temail = example@example.com' '[maintenance]' $'\tauto = false' >>"$app/.git/config"
+rkt_began="$rkt_tmp/began"
+mkdir "$rkt_began"
+cp "$app/src/sample-tool.c" "$rkt_began/sample-tool.c"
+cp "$app/src/version.h" "$rkt_began/version.h"
+cp "$app/.git/index" "$rkt_began/index"
+cp "$app/.git/config" "$rkt_began/config"
+# Every file of the checkout in APP but git's own and what it ignores (dist), a
+# line each, by its path there. Usage: rkt_checkout_files APP
+rkt_checkout_files() (
+  shopt -s globstar dotglob nullglob
+  for rkt_file in "$1"/**/*; do
+    rkt_file="${rkt_file#"$1"/}"
+    case "$rkt_file" in .git | .git/* | dist | dist/*) continue ;; esac
+    [ -d "$1/$rkt_file" ] || printf '%s\n' "$rkt_file"
+  done
+)
+declare -A rkt_was
+while IFS= read -r rkt_file; do
+  rkt_text=""
+  IFS= read -r -d '' rkt_text <"$app/$rkt_file" || true
+  rkt_was[$rkt_file]="$rkt_text"
+done < <(rkt_checkout_files "$app")
+
+began="$(rkt_app_head "$app")"
 signing=(SAMPLE_TOOL_SIGNING_OP_ACCOUNT=example.1password.com SAMPLE_TOOL_SIGNING_OP_ITEM=op://Vault/Item)
 an_edit='echo "/* an edit */" >>src/sample-tool.c'
 a_commit="$an_edit; git commit -qam 'someone else'"
 a_staged_edit='echo "/* an edit */" >>src/version.h'
+# A commit of all that changed, as bin/package sees one: HEAD on another commit,
+# and the tree clean.
+other=1111111111111111111111111111111111111111
+a_commit_seen="echo $other >.git/refs/heads/main; : >\"\$rkt_tmp/committed\""
 # The checkout as it began, whatever the last case left in it.
 put_back() {
-  rkt_git -C "$app" reset -q --hard "$began"
-  rkt_git -C "$app" clean -qfd
+  cp "$rkt_began/sample-tool.c" "$app/src/sample-tool.c"
+  cp "$rkt_began/version.h" "$app/src/version.h"
+  cp "$rkt_began/index" "$app/.git/index"
+  printf '%s\n' "$began" >"$app/.git/refs/heads/main"
+  rm -f "${app:?}/a stray file"
 }
 # Usage: release_package [ENV]...: bin/package as a release runs it, on a clean
 # checkout, to be signed with the release identity, which no case here reaches.
@@ -115,17 +303,27 @@ says_line() { has_line "$rkt_tmp/out" "$1" || { sed 's/^/        /' "$rkt_tmp/ou
 marked() { manifest_has "  \"commit\": \"${began:0:12}\"," && manifest_has "  \"dirty\": $1,"; }
 refused="bin/package: the checkout changed while it was being built, so what was built isn't commit ${began:0:12}; nothing was packaged or signed. Since it began:"
 said="==> The checkout changed while it was being built, so this is marked as ${began:0:12} with uncommitted changes. Since it began:"
+bundle="$rkt_tmp/the app/Release/Sample Viewer.app"
+# A bundle for the app's build to name, beside its program.
+make_bundle() {
+  rm -rf "${bundle:?}"
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  cp "$app/src/viewer/Info.plist" "$bundle/Contents/Info.plist"
+  printf '\xcf\xfa\xed\xfe a program' >"$bundle/Contents/MacOS/Sample Viewer"
+  echo resource >"$bundle/Contents/Resources/resource"
+}
 
-echo "package-core: a real local package whose checkout changes while it is being built"
+echo "package-core: a local package, its bundle among what it ships, whose checkout changes while it is being built"
 
 : >"$rkt_tmp/logs/op"
-package RKT_REAL_BUILD=1 RKT_DURING="$a_commit" RKT_STAGED="src/version.h=share/version.h" RKT_DURING_COPY="$a_staged_edit"
+make_bundle
+package_in_shell RKT_BUNDLE="$bundle" RKT_GIT="head status" RKT_DURING="$a_commit" RKT_STAGED="src/version.h=share/version.h" RKT_DURING_COPY="$a_staged_edit"
 rkt_check "a commit made, then a tracked file that ships as it is edited while a bundle is copied: packages what its own run built, marked as built with uncommitted changes, on the commit it began on" \
   eval 'test "$rkt_status" = 0 && marked true || { sed "s/^/        /" "$rkt_tmp/out" >&2; false; }'
 rkt_check "...the bundle's stamp that commit too" \
-  test "$(plutil -extract RKBuildCommit raw "$viewer/Contents/Info.plist")" = "${began:0:12}"
+  test "$(plutil -extract RKBuildCommit raw -o - "$viewer/Contents/Info.plist")" = "${began:0:12}"
 rkt_check "...saying so, the commit it is on now and the file" \
-  eval 'rkt_says "$said" && says_line "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" && says_line "     M src/version.h"'
+  eval 'now="$(rkt_app_head "$app")" && rkt_says "$said" && says_line "    now on commit ${now:0:12}" && says_line "     M src/version.h"'
 
 echo "package-core: a release whose checkout changes while it is being built"
 
@@ -137,30 +335,34 @@ rkt_check "...saying what to do, and what to look at when nothing else wrote the
 rkt_check "...nothing signed, 1Password never asked, nothing written" nothing_made
 rkt_check "a release, or a build signed ahead for one: its builds are told to refuse what is from outside the repository, whatever the shell says" \
   has_line "$RKT_HOOKS" "outside is refused"
-release_package RKT_DURING="$a_commit"
+release_package RKT_DURING="$an_edit; $a_commit_seen"
 rkt_check "a commit made: refused, naming the commit it is on now" \
-  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "    now on commit $(git -C "$app" rev-parse --short=12 HEAD)" && nothing_made'
+  eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "    now on commit ${other:0:12}" && nothing_made'
 release_package RKT_STAGED="src/version.h=share/version.h" RKT_DURING_CP="$a_staged_edit"
 rkt_check "a tracked file that ships as it is, edited while a program is copied: refused, naming it" \
   eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "     M src/version.h" && nothing_made'
-git -C "$app" config status.showUntrackedFiles no
-release_package RKT_DURING_AFTER=': >"$RK_ROOT/a stray file"'
+printf '%s\n' '[status]' $'\tshowUntrackedFiles = no' >>"$app/.git/config"
+release_package RKT_GIT=status RKT_DURING_AFTER=': >"$RK_ROOT/a stray file"'
 rkt_check "a new file, made during rk_after_build, in a checkout whose git settings hide untracked ones: refused, naming it" \
   eval 'test "$rkt_status" = 1 && rkt_says "$refused" && says_line "    ?? \"a stray file\"" && nothing_made'
-package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" -- --out "$out"
+package_in_shell "${signing[@]}" RKT_PIN_SET="$RKT_PIN" RKT_GIT=status RKT_GIT_AT_START=1 -- --out "$out"
 rkt_check "...that file there before it began: refused as any tree with changes is" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: the working tree has changes. Commit them, or use --local." && nothing_made'
-git -C "$app" config --unset status.showUntrackedFiles
+cp "$rkt_began/config" "$app/.git/config"
 
 release_package RKT_GIT_MUTE=1
 rkt_check "git failing to say whether anything changed: refused, never taken for a clean checkout" \
   eval 'test "$rkt_status" = 1 && rkt_says "bin/package: git couldn'"'"'t say whether the working tree has changes; nothing was packaged or signed." && nothing_made'
+release_package RKT_GIT_MUTE=built
+rkt_check "...or to say it again once everything is built: refused, never taken for unchanged" \
+  eval 'test "$rkt_status" = 1 && rkt_says "bin/package: git couldn'"'"'t read the checkout again after the build; nothing was packaged or signed." && nothing_made'
 
 echo "package-core: a local package whose checkout changes while it is being built"
 
 put_back
-package_in_shell RK_PACKAGE_OUTSIDE=refused \
-  RKT_DURING='mkdir -p dist && : >dist/ignored && cp src/version.h dist/version.h && cp dist/version.h src/version.h; echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' \
+mkdir -p "$app/dist"
+package_in_shell RK_PACKAGE_OUTSIDE=refused RKT_GIT=status \
+  RKT_DURING='mkdir -p dist && : >dist/ignored && printf "%s\n" "$(<src/version.h)" >dist/version.h && printf "%s\n" "$(<dist/version.h)" >src/version.h; echo "outside is $RK_PACKAGE_OUTSIDE" >>"$RKT_HOOKS"' \
   RKT_DURING_CP="rk_made '$rkt_tmp/the app/Debug/sample-tool'"
 rkt_check "a build writing what git ignores, and a tracked file's own bytes again: packages, marked clean" \
   eval 'test "$rkt_status" = 0 && marked false && rkt_not_says "The checkout changed"'
@@ -172,7 +374,7 @@ rkt_check "a file edited, no commit made: packages, marked as built with uncommi
   eval 'test "$rkt_status" = 0 && marked true && rkt_says "$said" && says_line "     M src/sample-tool.c" && rkt_not_says "now on commit"'
 put_back
 echo "/* before it began */" >>"$app/src/sample-tool.c"
-package_in_shell RKT_DURING="git commit -qam 'what it began with'"
+package_in_shell RKT_DURING="$a_commit_seen"
 rkt_check "changes before it began, committed during it: marked as it was at the start, saying nothing more" \
   eval 'test "$rkt_status" = 0 && marked true && rkt_not_says "The checkout changed"'
 put_back
@@ -197,15 +399,10 @@ taken() {
   [ "$rkt_status" = 1 ] && rkt_says "bin/package: $1 isn't the one this package built: another build in this checkout took it, so package again." \
     && rkt_says "  If nothing else was building here, none of RK_PACKAGE_JOBS built it: name its target there, and in .PHONY." && nothing_made
 }
-bundle="$rkt_tmp/the app/Release/Sample Viewer.app"
 # Usage: beside_it WHAT: packages an app whose bundle another build does WHAT to as
 # it is copied (rkt_another). It is read before that, and never signed here.
 beside_it() {
-  rm -rf "${bundle:?}"
-  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-  cp "$app/src/viewer/Info.plist" "$bundle/Contents/Info.plist"
-  printf '\xcf\xfa\xed\xfe a program' >"$bundle/Contents/MacOS/Sample Viewer"
-  echo resource >"$bundle/Contents/Resources/resource"
+  make_bundle
   package_in_shell RKT_BUNDLE="$bundle" RKT_DURING_COPY="rkt_another $1"
 }
 beside_it hand

@@ -240,8 +240,8 @@ cases would fail every time.
   starts, not about a hundred. A case about what `bin/package` reads and decides
   is one of those. What a real tool says is the real packages' to prove, those of
   `package-artifacts-system-spec`, `package-build-paths-spec`,
-  `package-artifacts-bundle-spec`, `package-tree-spec` and `compat-package-spec`, so
-  a stand-in's answer that changes is held to one of them.
+  `package-artifacts-bundle-spec` and `compat-package-spec`, so a stand-in's
+  answer that changes is held to one of them.
 - **What a package settles before it builds:** `test/lib/package-decides.sh` reads
   `package-core.sh` in a fork of the spec and stops it where the gates and the build
   would start, so it starts nothing. Which words it refuses, which gates a record

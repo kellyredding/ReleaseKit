@@ -1,417 +1,86 @@
 # shellcheck shell=bash
-# Whether the words approving a release name the app, for the app's
-# rk_approve: the hook decides where the words come from, and this decides
-# whether they name it, the same in every app. Sourced by release-core.sh
-# before rk_approve runs; an app's own specs may source it alone. Needs jq.
+# What an app's rk_approve, or an installed approval source's, calls to hold the
+# words approving a release to naming the app, and what bin/release says of who
+# releases. The hook decides where the words come from; ReleaseKit's own program
+# decides whether they name it (Sources/ReleaseTools/Release), the same in every
+# app. Sourced by release-core.sh before rk_approve runs; an app's own specs may
+# source it alone. README.md, "Words that name the app", says which words do.
 #
-#   RK_APPROVAL_NAMES   the app's names, comma-separated ("Q+, Example
-#                       Tool"), never their spoken forms, which the match
-#                       derives; the first is the one messages give
-#                       (optional; default RK_DISPLAY_NAME and RK_TOOL, in
-#                       that order, a name the two share counted once)
-#   RK_APPROVAL_OTHER_APPS  other apps' names, comma-separated, that one of
-#                       the app's names could be taken for a word of ("ab-cd"
-#                       for an app named "ab"): where the app's name stands
-#                       only inside one of them, however spelled ("ab cd",
-#                       "AB-CD"), it doesn't name the app (optional; none);
-#                       and where the rest of one ("cd", "cds") stands right by
-#                       the app's name every time it is named, they may mean that
-#                       app, so they approve nothing. Right by it: after it with
-#                       one word between at most ("ab, cd", "ab/cd", "ab sync
-#                       cd"), right before it, or said to be for, of or from it
-#                       ("the cd for ab"). A version is one word, and another of
-#                       those apps named between the two is none ("the cds for xy
-#                       and ab"). Further off it is another matter
-#                       ("the cd looks good, release ab"). Where nothing tells
-#                       the two apart, they approve neither
-#
-# A plain no to the app itself approves nothing, whatever else the words say: on one
-# line, "not", "don't", "do not" or "hold off on" right before its name, with
-# "release" or "ship" between at most, or "can wait", "not yet" or "later" right
-# after it. After a comma or a question mark those three count only where the thought
-# ends there ("release ab, later the cd" is a yes), and so do "no" and "no to" before
-# the name ("no ab issues left"). No other way of saying no is known here: the check
-# looks for the name, so whoever passes a person's words on still reads what they mean.
+#   RK_APPROVAL_NAMES   the app's names, comma-separated, never their spoken
+#                       forms; the first is the one messages give (optional;
+#                       default RK_DISPLAY_NAME and RK_TOOL, in that order)
+#   RK_APPROVAL_OTHER_APPS  other apps' names, comma-separated, that one of the
+#                       app's names could be taken for a word of (optional; none)
 #
 #   rk_refuse_unless_named MESSAGE QUOTED [WHAT]
 #       Returns 0 when the whole message approving the release and the words
-#       quoted from it both name the app as a word of their own. Otherwise it
-#       refuses the release, exiting with one line on stderr:
-#       - the message doesn't name it: exit 1, "bin/release: WHAT doesn't name
-#         APP as a word of its own, so it approves no release of APP: ask
-#         again for approval in words that name APP.";
-#       - the message names another app of RK_APPROVAL_OTHER_APPS, and the
-#         app only inside it: exit 1, "bin/release: WHAT names OTHER, another
-#         app, not APP, so it approves no release of APP: ask again for
-#         approval in words that name APP.";
-#       - the message names the app, and may mean another of those instead: exit 1,
-#         "bin/release: WHAT may mean OTHER, another app, and not APP, so it
-#         approves no release of APP: ask again for approval in words that name
-#         APP alone, such as "release APP", from whoever approves it.", those
-#         being words that pass;
-#       - the message says no to the app: exit 1, "bin/release: WHAT says no to
-#         APP, so it approves no release of APP: ask again for approval in words
-#         that name APP alone, such as "release APP", from whoever approves it.";
-#       - the message does, the quoted words don't: exit 1, "bin/release: the
-#         quoted words don't name APP as a word of its own, though WHAT does:
-#         quote the words that name APP, e.g. "…", with no need to ask
-#         again.", the example the message's own words around its name, never
-#         ending inside another app's name of RK_APPROVAL_OTHER_APPS, or,
-#         when they name it only inside another app's name, "bin/release: the
-#         quoted words name OTHER, another app, not APP, though WHAT names
-#         APP: quote the words that name APP, e.g. "…", with no need to ask
-#         again.", and the same where they may mean it, or say no to APP;
-#       - it can't tell (no names, no jq): exit 2, "bin/release: couldn't tell
-#         whether WHAT and the quoted words name APP: REASON.";
-#       - fewer than two texts: exit 2, saying the check takes both.
-#       WHAT names the message in those lines (default "the approving
-#       message"): "message m-1a2b3c", say. An approval with nothing quoted
-#       from it, a question answered, passes its whole text as both.
-#
+#       quoted from it both name the app as a word of their own; else it refuses
+#       the release, exiting 1 with a line on stderr, or 2 when it can't tell or
+#       was given one text. WHAT names the message in that line (default "the
+#       approving message"). An approval with nothing quoted from it, a question
+#       answered, passes its whole text as both.
 #   rk_refuse_unrelayed DRY_RUN APP FORMS
-#       For rk_approve when none of its approval's options were given. In an
-#       agent's shell (CLAUDECODE set, as Claude Code sets it in each shell it
-#       runs), a real release is refused, exit 1, in ReleaseKit's words: APP
-#       the app's name, FORMS how the app's check takes a relayed word (its
-#       options, "--relayed-by LEAD --message m-… --words …", say), then the
-#       key source's own help line, when it has one (rk_key_source_help). A
-#       dry run, or a person's own terminal, returns 0.
+#       For rk_approve when none of its approval's options were given: refuses a
+#       real release in an agent's shell (CLAUDECODE set), exit 1, FORMS being
+#       how the app's check takes a relayed word.
 #   rk_confirm_at_terminal DRY_RUN APP VERSION
-#       For bin/release when nothing else approves a release: no approval
-#       check of the app's own and no approval source. A dry run returns 0. A
-#       real release returns 0 only on yes typed at the terminal it runs in,
-#       asked on stderr, and any other answer refuses it, exit 1. In an
-#       agent's shell, or with no terminal to type at (its input isn't one),
-#       it is refused without asking, exit 1.
+#       For bin/release when nothing else approves a release: returns 0 only for
+#       a dry run, or on yes typed at the terminal it runs in, never in an
+#       agent's shell.
 #   rk_relay_help APP FORMS
-#       Prints what bin/release --help says of who releases, in ReleaseKit's
-#       words, FORMS after "bin/release" wrapped between words within 80
-#       columns, then the key source's own help line, when it has one. The
-#       approval check's rk_approval_help calls it, and may add lines of its
-#       own after: what each of FORMS reads.
+#       Prints what bin/release --help says of who releases.
 #
-# A name counts however speech-to-text spells it, every form derived from the
-# name itself, so no app lists its spoken forms:
-# - in any case: "SAMPLE-tool", "sAmPlE-ToOl";
-# - with any run of spaces, a "-", a "_" (spaces around it too) or nothing,
-#   wherever the name has a space, a "-", a "_" or a boundary between two of its
-#   characters: "sample tool", "sample_tool", "sampletool";
-# - with a symbol's spoken word in its place, from the one table below
-#   (rka_symbol_words): "Q plus", "Q +" and "Q+" each name Q+.
-# Never over a line break, a comma, the end of a sentence or a "-" with a space
-# beside it, where one thing ends and another may begin: "ship sample" and "Tool
-# can wait" on two lines, "sample, tool", "sample. Tool" and "sample - tool" don't
-# name sample-tool.
-# It must still name the app as a whole, beside neither a letter, a digit,
-# "_" or "-", nor any other character one of the names holds: "sample-tool-x",
-# "mysample-tool" and "sample" don't name sample-tool, and with "Q+" among the
-# names, "Q++" and "Q+1" don't name Q+. Nor does it name the app as an owner,
-# with a straight or a curly apostrophe: "Sample-Tool's fix", or "Sample
-# Tools' fix" for Sample Tools, is about something of the app's. The name in
-# single quotation marks, "'Sample Tools'", still names it.
-#
-# rk_words_name_app and rk_refuse_unnamed, which held one text at a time and
-# left which texts to the app, refuse whenever they are called.
-#
-# It gives an approval source rk_app_name too (settings.sh): the app's name
-# in words, RK_DISPLAY_NAME, else RK_TOOL, for its own lines and those it
-# passes rk_refuse_unrelayed and rk_relay_help, so no source keeps its own.
+# It gives an approval source rk_app_name too (settings.sh).
 
-# Found beside this file by bash alone, with nothing on PATH: an app's spec
-# may source this with no more than jq there.
-if [[ "${BASH_SOURCE[0]}" == */* ]]; then
-  # shellcheck source=SCRIPTDIR/settings.sh
-  . "${BASH_SOURCE[0]%/*}/settings.sh"
-else
-  # shellcheck source=SCRIPTDIR/settings.sh
-  . ./settings.sh
-fi
+# Found beside this file by bash alone.
+rka_scripts=.
+[[ "${BASH_SOURCE[0]}" != */* ]] || rka_scripts="${BASH_SOURCE[0]%/*}"
+rka_scripts="$(CDPATH='' cd -- "${rka_scripts:-/}" && pwd)"
+# shellcheck source=SCRIPTDIR/settings.sh
+. "$rka_scripts/settings.sh"
+# shellcheck source=SCRIPTDIR/program.sh
+. "$rka_scripts/program.sh"
 
-# The app's names, one a line, trimmed, each once: RK_APPROVAL_NAMES's, or
-# without it RK_DISPLAY_NAME's and RK_TOOL's, in that order. A name of
-# nothing but spaces, "-" and "_" names nothing, so it is left out.
-rka_names() {
-  local rka_parts=("${RK_DISPLAY_NAME:-}" "${RK_TOOL:-}")
-  [[ -z "${RK_APPROVAL_NAMES:-}" ]] || rka_split "$RK_APPROVAL_NAMES"
-  rka_name_lines ${rka_parts[@]+"${rka_parts[@]}"}
+# The program, or the shell ends: nothing else here may approve a release.
+rka_program() {
+  rk_program "" "${rka_scripts%/*}" && return 0
+  echo "bin/release: ReleaseKit's program couldn't be started, so nothing is approved" >&2
+  exit 2
 }
-
-# Other apps' names, from RK_APPROVAL_OTHER_APPS, one a line, the same way.
-rka_other_apps() {
-  local rka_parts=()
-  rka_split "${RK_APPROVAL_OTHER_APPS:-}"
-  rka_name_lines ${rka_parts[@]+"${rka_parts[@]}"}
+# Asks it of the app's names and TEXTs, on its input, as an argument can be read
+# by any program here. Usage: rka_ask MODE [TEXT]...
+rka_ask() {
+  rka_program
+  printf '%s\0' "${RK_DISPLAY_NAME:-}" "${RK_TOOL:-}" "${RK_APPROVAL_NAMES:-}" "${RK_APPROVAL_OTHER_APPS:-}" "$@" end \
+    | "$rk_program_at" approval words
 }
-
-# LIST cut at its commas and line breaks into the caller's rka_parts, by bash alone:
-# a here-string bash has no file for is skipped, and its names with it. Usage: rka_split LIST
-rka_split() {
-  local IFS=$',\n' globs=true
-  [[ $- != *f* ]] || globs=false
-  set -f
-  # shellcheck disable=SC2206 # cut on purpose
-  rka_parts=($1)
-  if $globs; then set +f; fi
-}
-
-# Each NAME trimmed, once, one a line. Usage: rka_name_lines [NAME]...
-# The names seen are kept in slots numbered from a name's first 20 characters,
-# read as base-64 digits, so each is looked for among a few, not in the whole
-# list. The digits are spelled out, as a range takes in accented letters in
-# some locales, and those end the arithmetic. One or two names share a slot:
-# only they (RK_DISPLAY_NAME, RK_TOOL) can hold a line break, and so each other.
-rka_name_lines() {
-  local name key slot=0 seen=() digits=0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ
-  for name in "$@"; do
-    name="${name#"${name%%[![:space:]]*}"}"
-    name="${name%"${name##*[![:space:]]}"}"
-    [[ -n "${name//[[:space:]_-]/}" ]] || continue
-    key="${name//[!$digits]/_}"
-    (( $# < 3 )) || slot=$(( (64#0${key:0:10} + 64#0${key:10:10}) % 1021 ))
-    [[ "${seen[slot]-}" != *$'\n'"$name"$'\n'* ]] || continue
-    seen[slot]="${seen[slot]-$'\n'}$name"$'\n'
-    printf '%s\n' "$name"
-  done
-}
-
-# The one table of the words said for a symbol, as JSON: a name holding the
-# symbol counts with the symbol or any of its words in its place. Every app's
-# names take it alike; an app adds no words of its own.
-rka_symbol_words() {
-  printf '%s' '{"+": ["plus"], "&": ["and"], "@": ["at"], "#": ["sharp", "hash"], ".": ["dot"], "/": ["slash"]}'
-}
-
-# The first of the app's names, for the refusals. Not through head: under
-# pipefail, a list longer than a pipe holds would end a refusal with SIGPIPE
-# before it says anything.
-rka_first_name() {
-  local app
-  app="$(rka_names)"
-  app="${app%%$'\n'*}"
-  printf '%s' "${app:-the app}"
-}
-
-# Whether TEXT names the app as a word of its own: 0 when it does, 1 when it
-# doesn't, 2 when it can't tell, leaving why in rka_why, and 3 when it names
-# the app only inside another app's name, 4 when each place it names the app may
-# mean another app, each leaving that name in rka_other, and 8 when it says no to
-# the app. With "example", it
-# prints instead the first place it plainly names the app, with up to two words on
-# each side and every run of whitespace one space. Usage: rka_names_app TEXT [example]
-rka_names_app() {
-  local names others status=0 out
-  rka_why=""
-  rka_other=""
-  # Not known isn't none: words that name another app would then pass.
-  if ! rk_ask rka_names; then rka_why="the app's names couldn't be read"; return 2; fi
-  names="$rk_answer"
-  if ! rk_ask rka_other_apps; then rka_why="the other apps' names couldn't be read"; return 2; fi
-  others="$rk_answer"
-  if [[ -z "$names" ]]; then
-    rka_why="RK_APPROVAL_NAMES, or RK_DISPLAY_NAME and RK_TOOL without it, name nothing for words to name"
-    return 2
-  fi
-  if ! command -v jq >/dev/null; then
-    rka_why="matching words against the app's names needs jq, which is not installed: brew install jq"
-    return 2
-  fi
-  out="$(jq -n -r --arg text "${1-}" --arg names "$names" --arg others "$others" --arg want "${2:-}" \
-    --argjson words "$(rka_symbol_words)" '
-    def esc: gsub("(?<c>[^[:alnum:][:space:]])"; "\\\(.c)");
-    # A name as a pattern: its characters but spaces, "-" and "_", each a
-    # symbol or one of its words where the table has it, with any spacing
-    # between each two. Escaped whole and cut once, as a name list may be
-    # long.
-    def spoken: [esc | match("\\\\.|."; "g").string
-                 | select({" ": 1, "\t": 1, "\r": 1, "\\-": 1, "\\_": 1}[.] | not)
-                 | ltrimstr("\\") as $c
-                 | if $words[$c] then "(?:" + ([., ($words[$c][] | esc)] | join("|")) + ")" else . end]
-                | join("\\s*[-_]?\\s*");
-    [$names | splits("\n") | select(length > 0)] as $n
-    | ([$n[] | scan("[^[:alnum:][:space:]_-]")] | unique | join("") | esc) as $more
-    | ("[^[:alnum:]_\\-" + $more + "]") as $edge
-    | ("(?:" + ([$n[] | spoken] | join("|")) + ")") as $name
-    # A name is looked for loosely, over line breaks, dashes and the edges of words,
-    # and each find is then held to more, so what is found loosely alone still puts
-    # the words in doubt. First, where each name of another app stands, any that is
-    # also one of the names of this app aside.
-    | [$others | splits("\n") | select(length > 0)
-       | select(ascii_downcase as $o | any($n[]; ascii_downcase == $o) | not)] as $o
-    | [$o[] as $other | $text | match($other | spoken; "gi")
-       | {s: .offset, e: (.offset + .length), name: $other}] as $taken
-    # What is left of each name of another app once a name of this one is taken
-    # out of it, where that stands in the text, a plural or not: the words may mean
-    # the other, said apart.
-    | [$o[] as $other | $n[] | spoken as $own
-       | $other | match("(?:^|[^[:alnum:]])(" + $own + ")(?=$|[^[:alnum:]])"; "gi") | .captures[0]
-       | $other[:.offset], $other[(.offset + .length):]
-       | gsub("^[^[:alnum:]]+|[^[:alnum:]]+$"; "") | sub("(?<=..)s$"; ""; "i") | select(length > 0) | spoken as $rest
-       | $text | match("(?:^|[^[:alnum:]])(" + $rest + ")s?(?=$|[^[:alnum:]])"; "gi") | .captures[0]
-       | {s: .offset, e: (.offset + .length), name: $other}] as $rests
-    # Whether a find is a name said in one go: no line break, sentence end or dash
-    # with a space beside it in it.
-    | def joined: $text[.s:.e] | test("[\\n\\r\\x0b\\x0c\u0085\u2028\u2029]|[.,;:!?]\\s|\\s-|-\\s") | not;
-    # Whether it is whole words: "crab cdrom" holds no "ab cd".
-    def whole: . as $m | ($m.s == 0 or ($text[$m.s - 1:$m.s] | test($edge))) and ($text[$m.e:$m.e + 1] | . == "" or test($edge));
-    [$taken[] | select(joined and whole)] as $others_named
-    # The name of another app that a span naming this one stands inside, or null.
-    | def inside: . as $m | first($others_named[] | select(.s <= $m.s and $m.e <= .e)) // null;
-    # Whether a span ends inside the name of another app, at either end.
-    def cuts: . as $w | any($taken[]; (.s < $w.s and $w.s < .e) or (.s < $w.e and $w.e < .e));
-    [$text | match("(?:^|" + $edge + ")(" + $name + ")(?=$|" + $edge + ")"; "gi")
-     | .captures[0] | {s: .offset, e: (.offset + .length)}] as $all
-    # Where the name stands as an owner: an apostrophe after it, past any
-    # closing marks, with an s, or without one where the name ends in s and no
-    # single quotation mark opens right before it. A place inside one, where
-    # another of the names is part of the owner, names the app no more.
-    | "[\"\u201d)*`\\]\u0027\u2019]*[\u0027\u2019]" as $mark
-    | [$text | match("(?:^|" + $edge + ")(" + $name + ")(?=" + $mark + "s?(?![[:alnum:]]))"; "gi")
-       | .captures[0] | {s: .offset, e: (.offset + .length)}
-       | select(($text[.e:] | test("^" + $mark + "s"; "i"))
-                or (($text[:.e] | test("s$"; "i")) and ($text[:.s] | test("[\u0027\u2018]$") | not)))] as $owners
-    | [$all[] | select(joined) | select(. as $m | any($owners[]; .s <= $m.s and $m.e <= .e) | not)] as $spans
-    | [$spans[] | select(inside == null)] as $own
-    | [$rests[] | select(. as $r | any($others_named[], ($all[] | select(joined)); .s <= $r.s and $r.e <= .e) | not)] as $loose
-    # Whether the rest $r stands right by a place the app is named, a version one word,
-    # and no other app named between the two counted: "the cds for xy and ab".
-    | def words: [scan("[[:alnum:]]+(?:\\.[[:alnum:]]+)*")] | length;
-    def between($from; $to): reduce ($others_named | sort_by(.s)[] | select(.s >= $from and .e <= $to)) as $t
-        ({at: $from, said: ""}; if $t.s < .at then . else {at: $t.e, said: (.said + $text[.at:$t.s])} end)
-      | .said + $text[.at:$to];
-    def near($r): if $r.s >= .e then (between(.e; $r.s) | words) <= 1
-      else between($r.e; .s) | words == 0
-        or test("^(?:[^.!?;\n]|[.!?;](?=\\S))*\\s*\\b(?:for|of|from)\\s+(?:(?:and|the)\\b|[^[:alnum:]])*$"; "i") end;
-    # The other app that such a place may mean, or null where it plainly means this one.
-    def doubt: . as $m | first(($taken[] | select(.s <= $m.s and $m.e <= .e)), ($loose[] | select(. as $r | $m | near($r)))) // null;
-    [$own[] | select(doubt == null)] as $plain
-    # Whether a plain no stands right by such a place, on its line, marks around the
-    # name aside. A yes holds the same words: "Changes? No", then "Release ab"; "no ab
-    # issues left"; "release ab, later the cd". So some count only where a thought ends.
-    | "[^\\S\\n\\r]+" as $gap
-    | "(?=\\s*(?:$|[.,;:!?\\n\\r]))" as $ends
-    | ("^[\"\u201d\u0027\u2019`*)\\]]*(?:" + $gap + "v?[0-9]+(?:\\.[0-9]+)*)?") as $named
-    | def right_before($no): test("(?:^|[^[:alnum:]])(?:" + $no + ")" + $gap + "(?:(?:releas|shipp?)(?:e|ing)?" + $gap + ")?(?:the" + $gap + ")?\\z"; "i");
-    def denied: ($text[:.s] | sub("[\"\u201c\u0027\u2018`*(\\[]+$"; "")) as $before | $text[.e:] as $after
-      | ("don[\u0027\u2019]?t|do" + $gap + "not|not") as $not
-      | ("hold" + $gap + "off" + $gap + "on") as $hold
-      | ($before | right_before($not + "|" + $hold) and (right_before("why" + $gap + "not|(?:" + $not + "|no" + $gap + "need" + $gap + "to)" + $gap + $hold) | not))
-        or (($before | test("(?:^|[^[:alnum:]])no(?:" + $gap + "to)?" + $gap + "\\z"; "i")) and ($after | test($named + "(?:" + $gap + "(?:today|tonight|yet|(?:for" + $gap + ")?now))?" + $ends; "i")))
-        or ($after | test($named + $gap + "(?:can" + $gap + "wait(?!" + $gap + "no" + $gap + "(?:longer|more))|not" + $gap + "yet|later)(?![[:alnum:]])"; "i"))
-        or ($after | test($named + "[,?]" + $gap + "(?:can" + $gap + "wait|not" + $gap + "yet|later)(?:" + $gap + "(?:please|today|tonight))?" + $ends; "i"));
-    any($own[]; denied) as $no
-    | if $want == "example" then
-        # Widened to the whole words of any other name of an app those words cut
-        # into, so the quote offered is never cut short.
-        (first($plain[]) // null)
-        | if . == null then "" else
-            {s: (.s - ($text[:.s] | match("(?:\\S+\\s+){0,2}\\S*$") | .length)),
-             e: (.e + ($text[.e:] | match("^\\S*(?:\\s+\\S+){0,2}") | .length))}
-            | until(cuts | not;
-                reduce $taken[] as $t (.;
-                  (if $t.s < .s and .s < $t.e then .s = $t.s else . end)
-                  | if $t.s < .e and .e < $t.e then .e = $t.e else . end)
-                | .s -= ($text[:.s] | match("\\S*$") | .length)
-                | .e += ($text[.e:] | match("^\\S*") | .length))
-            | $text[.s:.e] | gsub("\\s+"; " ")
-          end
-      elif $no then "denied"
-      elif $plain != [] then "names"
-      elif $own != [] then "maybe\t" + ($own[0] | doubt | .name)
-      elif $spans != [] then "other\t" + ($spans[0] | inside | .name)
-      elif $others_named != [] then "other\t" + $others_named[0].name
-      else "no"
-      end')" || status=$?
-  if (( status != 0 )); then
-    rka_why="jq failed matching words against the app's names"
-    return 2
-  fi
-  if [[ "${2:-}" == example ]]; then
-    printf '%s' "$out"
-    return 0
-  fi
-  case "$out" in
-    names) return 0 ;;
-    no) return 1 ;;
-    denied) return 8 ;;
-    other$'\t'*) rka_other="${out#*$'\t'}"; return 3 ;;
-    maybe$'\t'*) rka_other="${out#*$'\t'}"; return 4 ;;
-    *) rka_why="jq failed matching words against the app's names"; return 2 ;;
-  esac
-}
+# The app's names, and the other apps', one a line; and each NAME, trimmed, once.
+rka_names() { rka_ask names; }
+rka_other_apps() { rka_ask others; }
+rka_name_lines() { rka_ask lines "$@"; }
 
 rk_refuse_unless_named() {
-  local app what="${3:-the approving message}" status=0 example
-  app="$(rka_first_name)"
-  if (( $# < 2 )); then
-    printf 'bin/release: the approval check gave one text to hold to naming %s, where it takes two: the whole message and the words quoted from it.\n' "$app" >&2
-    printf '  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT], with an answered question as both.\n' >&2
-    exit 2
-  fi
-  # The message's answer, then the quote's: 1, 3, 4 and 8 the message's refusals,
-  # 5, 6, 7 and 9 the quote's.
-  rka_names_app "$1" || status=$?
-  if (( status == 0 )); then
-    rka_names_app "$2" || status=$?
-    case "$status" in 1) status=5 ;; 3) status=6 ;; 4) status=7 ;; 8) status=9 ;; esac
-  fi
-  if (( status >= 5 && status != 8 )); then
-    example="$(rka_names_app "$1" example)" || example=""
-    [[ -z "$example" ]] || example=", e.g. \"$example\""
-  fi
-  case "$status" in
-    0) return 0 ;;
-    1)
-      printf "bin/release: %s doesn't name %s as a word of its own, so it approves no release of %s: ask again for approval in words that name %s.\n" \
-        "$what" "$app" "$app" "$app" >&2
-      exit 1 ;;
-    3)
-      printf "bin/release: %s names %s, another app, not %s, so it approves no release of %s: ask again for approval in words that name %s.\n" \
-        "$what" "$rka_other" "$app" "$app" "$app" >&2
-      exit 1 ;;
-    4)
-      printf "bin/release: %s may mean %s, another app, and not %s, so it approves no release of %s: ask again for approval in words that name %s alone, such as \"release %s\", from whoever approves it.\n" \
-        "$what" "$rka_other" "$app" "$app" "$app" "$app" >&2
-      exit 1 ;;
-    8)
-      printf "bin/release: %s says no to %s, so it approves no release of %s: ask again for approval in words that name %s alone, such as \"release %s\", from whoever approves it.\n" \
-        "$what" "$app" "$app" "$app" "$app" >&2
-      exit 1 ;;
-    9)
-      printf "bin/release: the quoted words say no to %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
-        "$app" "$what" "$app" "$app" "$example" >&2
-      exit 1 ;;
-    5)
-      printf "bin/release: the quoted words don't name %s as a word of its own, though %s does: quote the words that name %s%s, with no need to ask again.\n" \
-        "$app" "$what" "$app" "$example" >&2
-      exit 1 ;;
-    6)
-      printf "bin/release: the quoted words name %s, another app, not %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
-        "$rka_other" "$app" "$what" "$app" "$app" "$example" >&2
-      exit 1 ;;
-    7)
-      printf "bin/release: the quoted words may mean %s, another app, and not %s, though %s names %s: quote the words that name %s%s, with no need to ask again.\n" \
-        "$rka_other" "$app" "$what" "$app" "$app" "$example" >&2
-      exit 1 ;;
-    *)
-      printf "bin/release: couldn't tell whether %s and the quoted words name %s: %s.\n" "$what" "$app" "${rka_why%.}" >&2
-      exit 2 ;;
-  esac
+  local rka_status=0
+  rka_ask texts "$@" || rka_status=$?
+  (( rka_status == 0 )) || exit "$rka_status"
 }
 
-# The key source's own help line, as it words it, or nothing: the key source
-# is loaded for it first, saying nothing, when signing hasn't loaded it yet,
-# in a subshell of its own, so nothing of the load reaches the caller's. Never
-# in an if or a ||, where bash would drop set -e inside the key source's slot;
-# the caller's errexit is given back as found.
+# The one-text forms, which left which texts to check to the app.
+rk_words_name_app() { rka_ask "old form" || true; exit 2; }
+rk_refuse_unnamed() { rk_words_name_app; }
+
+# The key source's own help line, as it words it, or nothing: the key source is
+# loaded for it first, saying nothing, in a subshell of its own. Never in an if
+# or a ||, where bash would drop set -e inside the key source's slot; the
+# caller's errexit is given back as found.
 rka_key_source_line() {
-  local rka_errexit=false rka_line rka_dir
-  rka_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  local rka_errexit=false rka_line
   [[ $- != *e* ]] || rka_errexit=true
   set +e
   rka_line="$(
     if ! declare -F rk_key_source_help_line >/dev/null; then
       # shellcheck source=SCRIPTDIR/signing-env.sh
-      . "$rka_dir/signing-env.sh" 2>/dev/null
+      . "$rka_scripts/signing-env.sh" 2>/dev/null
     fi
     rk_key_source_help_line
   )"
@@ -420,79 +89,25 @@ rka_key_source_line() {
 }
 
 rk_refuse_unrelayed() {
-  local dry_run="${1:-}" app="${2:-the app}" forms="${3:-}" line
-  [[ "$dry_run" != true && -n "${CLAUDECODE:-}" ]] || return 0
-  printf "bin/release: a release of %s goes only on its approver's word, and no agent runs it without that word. Run bin/release --dry-run, which needs none, and show what it prints.\n" "$app" >&2
-  printf 'On that word, an agent runs it relayed: bin/release %s (bin/release --help).\n' "$forms" >&2
-  line="$(rka_key_source_line)"
-  [[ -z "$line" ]] || printf '%s\n' "$line" >&2
+  local rka_line
+  [[ "${1:-}" != true && -n "${CLAUDECODE:-}" ]] || return 0
+  rka_line="$(rka_key_source_line)"
+  rka_program
+  CLAUDECODE="$CLAUDECODE" "$rk_program_at" approval unrelayed "${1:-}" "${2:-the app}" "${3:-}" "$rka_line" || true
   exit 1
 }
 
 rk_confirm_at_terminal() {
-  local dry_run="${1:-}" app="${2:-the app}" version="${3:-}" answer=""
-  [[ "$dry_run" != true ]] || return 0
-  if [[ -n "${CLAUDECODE:-}" ]]; then
-    printf "bin/release: a release of %s goes only on its approver's word, and with no approval source nothing can take that word from an agent. Run bin/release --dry-run, which needs none, and show what it prints.\n" "$app" >&2
-    exit 1
-  fi
-  if [[ ! -t 0 ]]; then
-    printf "bin/release: with no approval source, a release of %s goes on only on a yes typed at a terminal, and there's none here. Run it from a terminal, or run bin/release --dry-run, which needs none.\n" "$app" >&2
-    exit 1
-  fi
-  printf 'Release %s %s? With no approval source, it goes on your word alone. Type yes to release it: ' "$app" "$version" >&2
-  IFS= read -r answer || answer=""
-  answer="${answer#"${answer%%[![:space:]]*}"}"
-  answer="${answer%"${answer##*[![:space:]]}"}"
-  case "$answer" in
-    [Yy][Ee][Ss]) return 0 ;;
-  esac
-  printf 'bin/release: not approved, as only yes releases %s; nothing was tagged or published.\n' "$app" >&2
-  exit 1
+  local rka_status=0
+  [[ "${1:-}" != true ]] || return 0
+  rka_program
+  CLAUDECODE="${CLAUDECODE:-}" "$rk_program_at" approval confirm false "${2:-the app}" "${3:-}" || rka_status=$?
+  (( rka_status == 0 )) || exit "$rka_status"
 }
-
-# "  bin/release FORMS", wrapped between words within 80 columns, each further
-# line lined up under FORMS's first word. Counted in bytes, the same in every
-# locale, in a subshell of its own so the caller's locale stays as it was; a
-# character of several bytes only wraps a line sooner. Usage: rka_forms_lines FORMS
-rka_forms_lines() (
-  LC_ALL=C
-  local lead="  bin/release" pad="             " line word words=()
-  IFS=$' \t\n' read -r -d '' -a words <<<"${1-}" || true
-  line="$lead"
-  for word in ${words[@]+"${words[@]}"}; do
-    if [[ "$line" != "$lead" && "$line" != "$pad" ]] && (( ${#line} + 1 + ${#word} > 80 )); then
-      printf '%s\n' "$line"
-      line="$pad"
-    fi
-    line+=" $word"
-  done
-  printf '%s\n' "$line"
-)
 
 rk_relay_help() {
-  local app="${1:-the app}" forms="${2:-}" line
-  printf '%s\n' \
-    "A release of $app goes only on its approver's word, which must name $app:" \
-    "the whole message and the words quoted from it. An agent runs bin/release" \
-    "only relayed, saying how that word reached it:" \
-    ""
-  rka_forms_lines "$forms"
-  printf '%s\n' \
-    "" \
-    "bin/release can't tell who runs it, so that word, as the approval check" \
-    "reads it, is the gate. A dry run needs no word."
-  line="$(rka_key_source_line)"
-  [[ -z "$line" ]] || printf '%s\n' "" "$line"
+  local rka_line
+  rka_line="$(rka_key_source_line)"
+  rka_program
+  "$rk_program_at" approval help "${1:-the app}" "${2:-}" "$rka_line"
 }
-
-# The one-text form, which left which texts to check to the app: it refuses,
-# saying what the app's check is to call instead. Usage: rka_one_text
-rka_one_text() {
-  printf "bin/release: the approval check holds a single text to naming %s, which this ReleaseKit refuses: the whole message and the words quoted from it must both name it.\n" \
-    "$(rka_first_name)" >&2
-  printf '  rk_approve: call rk_refuse_unless_named MESSAGE QUOTED [WHAT] in place of rk_words_name_app and rk_refuse_unnamed.\n' >&2
-  exit 2
-}
-rk_words_name_app() { rka_one_text; }
-rk_refuse_unnamed() { rka_one_text; }

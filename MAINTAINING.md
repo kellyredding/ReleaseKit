@@ -356,9 +356,7 @@ cases would fail every time.
   `rkt_fork_refusing`. `test/in-fork-spec` holds its tools, and the stand-ins' words where no
   key is needed, to the real ones. A signal to a process group, and what a bash hands
   on in its environment, need a bash started anew, so those cases keep one, held
-  to the same refusals by `test/lib/own-process.sh`. Where a script's own jq program
-  is asked of hundreds of texts, `test/lib/jq-served.sh` starts one jq for them all.
-- **The spec splitter run so:** `test/lib/spec-split-setup.sh` runs `bin/spec-split` in
+  to the same refusals by `test/lib/own-process.sh`.- **The spec splitter run so:** `test/lib/spec-split-setup.sh` runs `bin/spec-split` in
   a fork too, with crystal, make and the spec program as functions, and in a bash of its
   own for a signal, the lock and one process. `test/spec-split-spec` holds that to one
   run with every tool real, word for word. A new half or option of the splitter's is

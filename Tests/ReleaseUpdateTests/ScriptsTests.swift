@@ -353,7 +353,7 @@ final class ScriptsTests: XCTestCase {
         "test/make-file-spec", "test/release-core-release-spec", "test/keystore-spec", "test/canary-spec",
         "test/install-core-stopped-spec", "test/lock-spec", "test/sweep-spec", "test/package-jobs-record-spec",
         "test/install-core-repair-spec", "test/vendor-own-spec", "test/js-check-spec",
-        "test/package-gates-run-spec", "test/approval-spec", "test/package-tree-spec",
+        "test/package-gates-run-spec", "test/package-tree-spec",
         "test/build-lines-spec", "test/compat-install-spec", "test/sign-settings-spec", "test/package-gates-records-spec",
         "test/in-shell-spec", "test/sign-keychain-spec", "test/test-limit-own-spec", "test/test-limit-spec",
         "test/forwarder-fails-spec",

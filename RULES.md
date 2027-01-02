@@ -284,9 +284,8 @@ is not checked there.
     name never releases the app, a message about another tool approves no
     release of it, and a badly cut quote is refused with how to quote
     better rather than a new ask.
-    - Not checked by `test/installer`: `test/approval-spec` holds the check
-      to every combination of the two texts, and `test/release-core-refusals-spec`
-      holds `bin/release` to it. The one-text functions earlier releases
+    - Not checked by `test/installer`: `ApprovalTests` holds the check to every
+      combination of the two texts, and `ReleaseTests` holds `bin/release` to it. The one-text functions earlier releases
       gave refuse whenever they are called.
 
 15. **No release goes out unsearched: every one looks for private details in

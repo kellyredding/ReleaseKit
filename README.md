@@ -1157,8 +1157,6 @@ An app moving from 0.4 changes what each of these touches:
   for installs unless the app says `fetch=curl`
 - 1Password's `op` for signing with a release identity, unless the app's key
   source hook gets the key another way
-- `jq` for an app whose approval holds words to naming it
-  (`rk_refuse_unless_named`)
 - `shellcheck` wherever an app's checks run, for `make scripts-lint`
 - Swift tools 6.0 (language mode 5), to build `releasekit-update`, and ReleaseKit's
   own program wherever an app's hooks, its check for private details or a release
@@ -5017,8 +5015,8 @@ that message, must both name the app, so a quote cut short inside a longer
 name ("release sample-tool" from "release sample-tool-extras's fix") never
 releases it. ReleaseKit holds that rule, the same in every app: every app's
 `rk_approve`, its own or an installed approval source's, passes both texts
-to one function `bin/release` gives it, from `scripts/approval.sh`, which
-needs `jq`, and decides nothing about which texts to check:
+to one function `bin/release` gives it, from `scripts/approval.sh`, which asks
+ReleaseKit's own program, and decides nothing about which texts to check:
 
 ```bash
 rk_refuse_unless_named "$message" "$quoted_words" "message $message_id"
@@ -5123,8 +5121,7 @@ app names it (`the approving message` when it doesn't):
   `bin/release: the quoted words say no to NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
   A quote that may mean it says so, the same way:
   `bin/release: the quoted words may mean OTHER, another app, and not NAME, though WHAT names NAME: quote the words that name NAME, e.g. "release NAME today", with no need to ask again.`
-- **It can't tell** (no names, or no `jq`): exit 2, never saying the words
-  don't name it.
+- **It can't tell** (no names): exit 2, never saying the words don't name it.
   `bin/release: couldn't tell whether WHAT and the quoted words name NAME: REASON.`
 - **One text, or none:** exit 2, saying the check takes the whole message and
   the words quoted from it, with a second line telling the app's developer

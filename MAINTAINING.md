@@ -365,8 +365,8 @@ cases would fail every time.
   `SigningRunTests` the scripts and the real program, for what a shell or a signal has a
   part in. A case that leaves a stand-in out finds none of this machine's in its place.
   The real `security` is given a throwaway keychain under a home of its own, and no list. So no
-  test shows a real codesign signing by a keychain on the search list: a change to that
-  is tried with a throwaway identity by hand.
+  test shows a real codesign signing by a keychain on the search list: that is
+  done by hand before a release ("Releasing", step 4).
 - **The runner's and the limit's tests** are in `Tests/ReleaseToolsTests`, each over
   one of two things: a made-up system (`Machine`), whose processes are numbers macOS
   never hands out and whose signals are only written down, for whatever may never be
@@ -409,7 +409,20 @@ Releases are tags only; there are no GitHub releases.
    minor's says how it breaks an app,
    as the README's "What X.Y.Z breaks" lists. It lands before the tag, because a tag is immutable once anything
    has vendored or resolved it.
-4. Before tagging, `git status --porcelain` prints nothing: a rewritten
+4. Before each release whose signing code changed since the last tag, and before the
+   first release from Swift, sign once for real, by hand. Vendor the commit to be
+   released into an app, by a throwaway tag ("Testing a change in an app before
+   releasing"), and copy `/usr/bin/true` to a temporary folder. In the app, with its
+   `RK_BINARY_ID_PREFIX`, `RK_SIGNING_OP_ACCOUNT_VAR` and `RK_SIGNING_OP_ITEM_VAR` in
+   the environment, and its pin where no `install.app.sh` names its certificate, run
+   `vendor/ReleaseKit/scripts/sign.sh op COPY`. It asks for one approval, which whoever
+   runs it must be there to give, so no agent runs it unasked. Then:
+   - `codesign --verify --strict COPY` passes, and `codesign -d
+     --extract-certificates=PREFIX COPY` writes the app's pinned certificate as
+     `PREFIX0`: its `shasum` is what the app's `bin/signing-identity pin` prints, but
+     for the letters' case.
+   - `security list-keychains -d user` prints the same as it did before.
+5. Before tagging, `git status --porcelain` prints nothing: a rewritten
    `Sources/ReleaseForward/ForwarderText.swift` left out of the release's commit
    would pass every check. Tag that commit with a lightweight tag `vX.Y.Z`, push
    the tag, and confirm with `git ls-remote --tags origin vX.Y.Z`.

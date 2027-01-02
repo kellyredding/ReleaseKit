@@ -444,9 +444,10 @@ rkd_ref_parts() {
     while kind="$(rkd_git cat-file -t "$object")" && [ "$kind" = tag ]; do
       rkd_part "" "message of ref" "$number" "$name" message
       rkd_git cat-file tag "$object" >"$rkd_work/tag" || return 1
-      rkd_indent <"$rkd_work/tag"
+      # set -e is off here: a condition is calling.
+      rkd_indent <"$rkd_work/tag" || return 1
       echo >>"$rkd_work/tags"
-      IFS=' ' read -r _ object <"$rkd_work/tag"
+      IFS=' ' read -r _ object <"$rkd_work/tag" || return 1
     done
     [ "$kind" = commit ] || return 1
   done <"$rkd_work/refs"
@@ -957,7 +958,9 @@ rkd_find() {
   for ((i = 0; i < ${#rkd_lists[@]}; i++)); do
     while IFS= read -r -u 3 term && IFS= read -r -u 4 number; do
       rkd_terms+=("$term") rkd_term_kinds+=("${rkd_list_kinds[i]} (line $number of the list)")
-    done 3<"$rkd_work/terms.$i" 4<"$rkd_work/numbers.$i"
+    # MEASURED (/bin/bash 3.2): a loop whose redirection fails is skipped, and set -e carries on.
+    done 3<"$rkd_work/terms.$i" 4<"$rkd_work/numbers.$i" \
+      || rkd_refuse "a list of private words couldn't be read again, so nothing is proved clean"
   done
   rkd_narrow 0 "${#rkd_terms[@]}"
 }
@@ -999,11 +1002,13 @@ rkd_report() {
     BEGIN {
       if (edited) while ((getline at <(out "/comments")) > 0) comment[at] = 1
       while ((getline at <(out "/lines")) > 0) at_of[++few] = at + 0
-      while ((getline run <(out "/places")) > 0) { run_at[++runs] = run; start[runs] = run + 0 }
+      # -1 is a file that cannot be opened: with no places, a kind for some files finds none.
+      while ((got = (getline run <(out "/places"))) > 0) { run_at[++runs] = run; start[runs] = run + 0 }
+      if (got < 0) exit 1
     }
     {
       at = at_of[$1]
-      if (!at) exit 1
+      if (!at || !runs) exit 1
       # A paragraph joined up is for the lists: a shape across two lines is none.
       if (at > lines && !$4) next
       place(at)
@@ -1114,11 +1119,11 @@ rkd_marked "$rkd_found" || rkd_refuse "what was found couldn't be placed, so not
 rkd_found="${rkd_found%"$rkd_end"}"
 while [[ "$rkd_found" == *$'\n' ]]; do rkd_found="${rkd_found%$'\n'}"; done
 case "$rkd_found" in *"$rkd_end"*) rkd_kept_lookup ;; esac
-if [ "$rkd_mode" = --archive ] && [ -s "$rkd_work/recorded" ]; then
+if [ "$rkd_mode" = --archive ]; then
+  # Always read: a size asked first would take a file that is gone for one with nothing.
   rkd_text_of "$rkd_work/recorded" "what the archive records couldn't be read"
   while [[ "$rkd_text" == *$'\n' ]]; do rkd_text="${rkd_text%$'\n'}"; done
-  [ -n "$rkd_text" ] || rkd_refuse "what the archive records couldn't be read, so nothing is proved clean"
-  rkd_found+="${rkd_found:+$'\n'}$rkd_text"
+  [ -z "$rkd_text" ] || rkd_found+="${rkd_found:+$'\n'}$rkd_text"
 fi
 echo "private details: looked at $rkd_looked"
 [ -z "$rkd_found" ] || printf '%s\n' "$rkd_found"

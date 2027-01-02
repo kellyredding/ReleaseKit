@@ -805,6 +805,49 @@ the_rest() {
   echo zebrafish >"$app/.git/refs/remotes/origin/zebrafish"
   with="$(unread_said '*for-each-ref*')" look --history
   rkt_check "...and of the branches, one of them broken" refuses "what git said couldn't be read"
+
+  echo "disclosure: a step that fails where set -e says nothing of it"
+  repo_at "$rkt_tmp/tagged" "$listing" "$two_kinds"
+  put a fine
+  git -C "$app" add a
+  git -C "$app" commit -qm "in"
+  git -C "$app" tag -a v2 -m 'a zebrafish'
+  # Its message is the only find. The awk that sets it out can't start.
+  IFS= read -r -d '' stand_in <<'EOF' || :
+awk() { case "$*" in '{ print " " $0 }') while IFS= read -r _; do :; done; return 126 ;; esac; command awk "$@"; }
+EOF
+  with="$stand_in" look --history
+  rkt_check "a tag's message that couldn't be read: refused, never passed over" refuses "a commit, a branch or a tag couldn't be read"
+  # Once its message is read, the tag can't be, so what it points at isn't
+  # followed; git says "commit" the next time it is asked, to end it.
+  IFS= read -r -d '' stand_in <<'EOF' || :
+awk() { local said=0; command awk "$@" || said=$?; case "$*" in '{ print " " $0 }') chmod 200 "$rkd_work/tag" ;; esac; return "$said"; }
+git() {
+  case "$*" in
+    *"cat-file tag"*) : >"$rkd_work/once" ;;
+    *"cat-file -t"*) [ ! -e "$rkd_work/once" ] || { echo commit; return; } ;;
+  esac
+  command git "$@"
+}
+EOF
+  with="$stand_in" look --history
+  rkt_check "...nor what a tag points at, where it can't be read" refuses "a commit, a branch or a tag couldn't be read"
+  script="$lone/two-lists"
+  script_at "$script" 'RK_PRIVATE_LISTS=("listed word|SAMPLE_WORDS|~/private/words.txt|words|any-case" "former name|SAMPLE_FORMER|~/private/former.txt|words|exact-case")' \
+    'rk_disclosure_kinds() { :; }'
+  echo Wombat >"$HOME/private/former.txt"
+  echo Wombat >"$lone/former"
+  with='rg() { local said=0; command rg "$@" || said=$?; case "$*" in *--file=*) chmod 000 "$rkd_work/terms.1" ;; esac; return "$said"; }' \
+    look --file "$lone/former"
+  rkt_check "a list that can't be read a second time: refused, its words never left out" refuses "a list of private words couldn't be read again"
+  rm -f "${HOME:?}/private/former.txt"
+  script="$lone/hosted"
+  script_at "$script" 'rk_disclosure_kinds() { rk_disclosure_kind "host in a fixture" "^fixtures/" "://[a-z.]+"; }'
+  echo 'http://host' >"$lone/fixtures/hosted"
+  with='awk() { case "$*" in *by_number*) chmod 000 "$rkd_work/places" ;; esac; command awk "$@"; }' look --file "$lone/fixtures/hosted"
+  rkt_check "places that can't be read: refused, never a kind for some files finding none" refuses "what was found couldn't be placed"
+  with='awk() { case "$*" in *by_number*) : >"$rkd_work/places" ;; esac; command awk "$@"; }' look --file "$lone/fixtures/hosted"
+  rkt_check "...nor where they hold none, with something found" refuses "what was found couldn't be placed"
   script="$lone/script"
 
   echo "disclosure: no list on the machine"
@@ -1047,6 +1090,8 @@ the_rest() {
   rkt_check "...each enough by itself, with nothing else found" no_more
   with='rg() { case "$*" in *--quiet*) chmod 000 "$rkd_work/recorded" ;; esac; command rg "$@"; }' look --archive "$archive"
   rkt_check "what the archive records, unreadable: refused, never clean" refuses "what the archive records couldn't be read"
+  with='rg() { case "$*" in *--quiet*) rm -f "${rkd_work:?}/recorded" ;; esac; command rg "$@"; }' look --archive "$archive"
+  rkt_check "...and gone: the same" refuses "what the archive records couldn't be read"
 
   placeholders=(me you someone example Example Shared)
   fill "${placeholders[@]/#//Users/}" 'a zebrafish' "/Users/example /Users/""$me" "/Users/""yours"

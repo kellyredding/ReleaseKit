@@ -28,13 +28,20 @@ struct World {
     }
 
     static var real: World {
-        let environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment
+        // Foundation puts another character for a byte that is no UTF-8, and a pattern with one would find
+        // nothing at all.
+        for name in ["RK_DISCLOSURE_HALF", "RK_HOOK_HALF"] {
+            guard let given = getenv(name) else { continue }
+            environment[name] = RawText.decode(UnsafeBufferPointer(start: given, count: strlen(given)).map { UInt8(bitPattern: $0) })
+        }
+        let settled = environment
         return World(
-            environment: environment, folder: FileManager.default.currentDirectoryPath,
+            environment: settled, folder: FileManager.default.currentDirectoryPath,
             input: { try? Files.rest(of: 0) },
-            git: { root, more in Git(in: root, environment: environment.merging(more) { _, new in new }) },
+            git: { root, more in Git(in: root, environment: settled.merging(more) { _, new in new }) },
             machineNames: { [SCDynamicStoreCopyComputerName(nil, nil), SCDynamicStoreCopyLocalHostName(nil)].map { $0 as String? } },
-            program: starting(environment))
+            program: starting(settled))
     }
 
     func setting(_ name: String) -> String? { environment[name].flatMap { $0.isEmpty ? nil : $0 } }

@@ -14,7 +14,7 @@ public struct Command {
             guard let root = arguments.first, let half = ShellHalf(world.environment["RK_DISCLOSURE_HALF"]) else {
                 return say(CheckDisclosure.refused(Refusal("it ended partway, so nothing is proved clean")))
             }
-            return say(CheckDisclosure(half: .init(half), world: world, root: root).run(Array(arguments.dropFirst())))
+            return Ending.shared.command { say(CheckDisclosure(half: .init(half), world: world, root: root).run(Array(arguments.dropFirst()))) }
         },
         Command(name: "git-hook") { arguments, world in
             guard arguments.count > 1, let half = ShellHalf(world.environment["RK_HOOK_HALF"]) else {

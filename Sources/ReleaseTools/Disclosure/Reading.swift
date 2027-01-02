@@ -72,7 +72,9 @@ struct Reader {
         var template = Array("\(world.setting("TMPDIR") ?? "/tmp")/check-disclosure.XXXXXX".utf8CString)
         guard let made = mkdtemp(&template) else { throw Refusal("there's no temporary folder to work in") }
         let work = String(cString: made)
-        defer { try? FileManager.default.removeItem(atPath: work) }
+        // It comes to hold every file here, so it goes however this ends, by a signal too.
+        let cleanUp = Ending.shared.add { try? FileManager.default.removeItem(atPath: work) }
+        defer { Ending.shared.complete(cleanUp) }
         do {
             try FileManager.default.createDirectory(atPath: "\(work)/objects", withIntermediateDirectories: false)
             if access(repository.index, F_OK) == 0 { try FileManager.default.copyItem(atPath: repository.index, toPath: "\(work)/index") }

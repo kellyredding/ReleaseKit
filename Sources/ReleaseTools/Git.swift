@@ -19,7 +19,8 @@ struct Git {
         let settled = environment, path = Programs.find("git", path: environment["PATH"] ?? "/usr/bin:/bin")
         run = { words, input in
             guard let path else { return nil }
-            return Programs.run(path, ["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "-c", "core.hooksPath=/dev/null"] + words,
+            return Programs.run(path, ["-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false", "-c", "i18n.logOutputEncoding=UTF-8",
+                                       "-c", "core.hooksPath=/dev/null"] + words,
                                 environment: settled, in: folder, input: input.map { .bytes($0) } ?? .nothing)
         }
     }

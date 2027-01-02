@@ -295,6 +295,16 @@ final class ReadingTests: ToolsTestCase {
         XCTAssertFalse((push.outcome.out + all.outcome.out + landing.outcome.out).lowercased().contains("zebrafish"))
     }
 
+    /// git gives a commit's words in the encoding a person asks it for, where a listed word is other bytes.
+    func testAPersonsOwnEncodingForGitsWords() throws {
+        try write("\(home)/words.txt", "Été Works")
+        try repo.git("commit", "-q", "--allow-empty", "-m", "for Été Works")
+        for (name, value) in [("i18n.logOutputEncoding", "ISO-8859-1"), ("i18n.commitEncoding", "ISO-8859-1")] {
+            try repo.git("config", name, value)
+            finds(look("--commits", "HEAD").found, Said("listed word (line 1 of the list)", "\(try repo.git("rev-parse", "HEAD").prefix(7)) the message:1"))
+        }
+    }
+
     // MARK: - A list, and a machine with none
 
     func testAMachineWithNoList() throws {

@@ -227,8 +227,18 @@ package() {
   mkdir -p "$unpacked"
   if [ -f "$out/$RKT_ASSET" ]; then tar -xzf "$out/$RKT_ASSET" -C "$unpacked"; fi
 }
-flags_of() { codesign -dv "$1" 2>&1 | sed -n 's/^CodeDirectory .*flags=0x[0-9a-f]*(\([^)]*\)).*/\1/p'; }
-identifier_of() { codesign -dv "$1" 2>&1 | sed -n 's/^Identifier=//p'; }
+# Usage: flags_of FILE, identifier_of FILE: of its signature, as the system's codesign
+# says it, its words picked out in bash.
+flags_of() {
+  local line
+  while IFS= read -r line; do
+    [[ ! "$line" =~ ^CodeDirectory\ .*flags=0x[0-9a-f]*\(([^\)]*)\) ]] || echo "${BASH_REMATCH[1]}"
+  done <<<"$(/usr/bin/codesign -dv "$1" 2>&1)"
+}
+identifier_of() {
+  local line
+  while IFS= read -r line; do [[ "$line" != Identifier=* ]] || echo "${line#Identifier=}"; done <<<"$(/usr/bin/codesign -dv "$1" 2>&1)"
+}
 # Usage: has_line FILE LINE: whether LINE is one of FILE's, asked of no program.
 has_line() {
   local line
@@ -242,7 +252,14 @@ manifest_holds() {
   held="$(<"$pkg/manifest.json")" && [[ "$held" == *"$1"* ]]
 }
 viewer="$pkg/Sample Viewer.app"
-line_of() { grep -nF -- "$1" "$rkt_tmp/out" | head -1 | cut -d: -f1; }
+# Usage: line_of TEXT: the number of the last output's first line that holds TEXT.
+line_of() {
+  local line n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ "$line" != *"$1"* ]] || { echo "$n"; return; }
+  done <"$rkt_tmp/out"
+}
 manifest_lacks() { [ -s "$pkg/manifest.json" ] && ! manifest_holds "$1"; }
 builds() {
   local line n=0
